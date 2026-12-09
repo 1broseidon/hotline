@@ -161,7 +161,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 	async function mabel(faces: Record<string, string> = {}) {
 		const { useNeedsYou } = await import("../src/components/NeedsYou");
 		const { Composer } = await import("../src/components/Composer");
-		const { StatusPill } = await import("../src/components/StatusPill");
+		const { StatusRow } = await import("../src/components/StatusPill");
 		const pictured = (one: RosterEntry) => (faces[one.persona.id] === undefined ? one : ({ ...one, persona: { ...one.persona, avatar: { hash: faces[one.persona.id] } } } as RosterEntry));
 		const rosters = { [here]: [row("goldie", "Goldie", true), row("mabel", "Mabel", false)].map(pictured), [there]: [row("huck", "Huck", true)].map(pictured) };
 		function Mabel() {
@@ -169,7 +169,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 			// As the conversation draws it: the status pill in its row over the box, the card the box's first row.
 			return (
 				<>
-					<div className="status-row">{needs.work !== undefined && <StatusPill {...needs.work} />}</div>
+					<StatusRow status={needs.work} />
 					<Composer
 						personaId="mabel"
 						name="Mabel"
@@ -235,6 +235,29 @@ describe("the Needs you line in a third teammate's conversation", () => {
 			cmd: "thread.answer",
 			params: { thread: { kind: "dm", key: "huck" }, answer: { kind: "permission", requestId: "collab:quill-item@hotline", optionId: "deny" } },
 		});
+	});
+
+	test("Needs you: pressing the pill folds the card into the message box and out again, and its chevron flips", async () => {
+		await mabel();
+		const pill = () => box.querySelector<HTMLButtonElement>(".status-row[data-open] button.status-pill-key")!;
+		const card = () => box.querySelector(".composer[data-rows] > .composer-ask [data-kind=teammate-ask]");
+		// Folded: amber, its chevron pointing down to open, and no card in the box.
+		expect(pill().closest(".status-pill")?.hasAttribute("data-blocked")).toBe(true);
+		expect(pill().querySelector(".status-pill-chevron")).not.toBeNull();
+		expect(pill().getAttribute("aria-expanded")).toBe("false");
+		expect(pill().title).toBe("Show the steps");
+		expect(card()).toBeNull();
+		expect(box.querySelector(".composer")?.hasAttribute("data-rows")).toBe(false);
+		await act(async () => pill().click());
+		// Open: the card is the box's first row, below the pill, and the chevron flips to point up (index.css, on aria-expanded).
+		expect(card()).not.toBeNull();
+		expect(pill().getAttribute("aria-expanded")).toBe("true");
+		expect(pill().title).toBe("Hide the steps");
+		const css = (await import("node:fs")).readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+		expect(css).toMatch(/\.status-pill-key\[aria-expanded="true"\] \.status-pill-chevron \{\s*transform: rotate\(180deg\);/);
+		await act(async () => pill().click());
+		expect(card()).toBeNull();
+		expect(pill().getAttribute("aria-expanded")).toBe("false");
 	});
 
 	test("a card that slid in is held only until its moment passes, and never stays held after Next or closing", async () => {

@@ -18,7 +18,7 @@ import { BrowserPip } from "./BrowserPip";
 import { Composer, isDown } from "./Composer";
 import { PillRow } from "./NamePill";
 import { Starters, untouched } from "./Starters";
-import { StatusPill } from "./StatusPill";
+import { StatusRow } from "./StatusPill";
 import { useNeedsYou } from "./NeedsYou";
 import { reactionQuote, Transcript, type ReactTarget, type ReplyTarget, type ThreadRef } from "./Transcript";
 
@@ -337,20 +337,7 @@ export function Conversation({
 						<Starters persona={persona} onPick={(text) => setRefill({ text, attachments: [], nonce: Date.now() })} />
 					</div>
 				)}
-				{/* The status pill's row: held whether or not the pill shows, so neither
-				    the conversation nor the message box moves when it comes or goes. */}
-				<div className="status-row relative shrink-0 px-6">
-					<div className="mx-auto flex w-full max-w-[43rem]">
-						{status !== undefined && (
-							<StatusPill
-								activity={status.activity}
-								sleeping={status.sleeping}
-								open={status.open}
-								onToggle={status.onToggle}
-							/>
-						)}
-					</div>
-				</div>
+				<StatusRow status={status} />
 				<Composer
 					{...(above !== null && (status === undefined || status.open) ? { above, aboveInside: status !== undefined } : {})}
 					onDraftChange={setDraftHasContent}

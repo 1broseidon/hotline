@@ -1451,14 +1451,26 @@
 	 * What the teammate is doing, said in the chat (owner, 2026-12-09): the
 	 * mark and the line beside it, in the name pill's shape (30px high, round
 	 * ends, the raised plane edged with a hairline), on the bubbles' edge. The
-	 * conversation holds its row above the message box whether or not the
-	 * pill shows (.status-row), so nothing moves when it comes or goes; it
-	 * fades in, and fades out as the mark goes back to sleep. The mark is the
-	 * only thing in it that moves. A line too long for the pill ends in an
-	 * ellipsis where a bubble would stop. */
-	/* Its top tucks 8px into the conversation's foot room, so the pill sits as
+	 * conversation opens its row above the message box (.status-row) when
+	 * work starts and closes it when the teammate is truly idle again, eased,
+	 * while the conversation stays pinned to its foot so the bubbles glide.
+	 * Word changes and handoffs keep the row open (StatusRow in
+	 * StatusPill.tsx). The pill fades in, and fades out as the mark goes back
+	 * to sleep. The mark is the only thing in it that moves. A line too long
+	 * for the pill ends in an ellipsis where a bubble would stop. */
+	/* Closed: an 18px gap between the last line and the message box. Open: its
+	 * top tucks 8px into the conversation's foot room, so the pill sits as
 	 * near the last line as a reply's own time line does. */
 	.status-row {
+		height: 0;
+		margin: -6px 0 0;
+		overflow: clip;
+		overflow-clip-margin: 3px;
+		transition:
+			height 150ms var(--ease-out),
+			margin 150ms var(--ease-out);
+	}
+	.status-row[data-open] {
 		height: 30px;
 		margin: -8px 0 10px;
 	}
@@ -1545,11 +1557,11 @@
 		height: 14px;
 		margin-left: -3px;
 		color: var(--ink-3);
-		transform: rotate(180deg);
 		transition: transform var(--dur-press) var(--ease-out);
 	}
+	/* The card opens below the pill, in the message box: down to open, up to fold. */
 	.status-pill-key[aria-expanded="true"] .status-pill-chevron {
-		transform: none;
+		transform: rotate(180deg);
 	}
 	/* A thread with no message box keeps Stop at the pill's end. */
 	.status-pill:has(.status-pill-stop) .status-pill-key {

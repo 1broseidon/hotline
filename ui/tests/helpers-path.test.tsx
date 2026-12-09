@@ -264,12 +264,13 @@ describe("the path in the pane", () => {
 	test("the line under a reply opens the path, which lists the helpers as one line that unfolds, each opening its activity with Back to the path; a lone helper opens from its line", async () => {
 		tape = [...firstTurn, ...secondTurn];
 		await openHana();
-		// At rest the status row is there, empty, holding its height over the box, so nothing moves when the pill comes.
+		// At rest the status row over the box is closed and empty: it opens only while the teammate works.
 		await until(() => container.querySelector(".steps-caption") !== null, "the line under the reply");
-		const held = container.querySelector(".status-row");
-		expect(held).not.toBeNull();
-		expect(held?.querySelector(".status-pill")).toBeNull();
-		expect(held?.nextElementSibling?.querySelector(".composer")).not.toBeNull();
+		const closed = container.querySelector(".status-row");
+		expect(closed).not.toBeNull();
+		expect(closed?.hasAttribute("data-open")).toBe(false);
+		expect(closed?.querySelector(".status-pill")).toBeNull();
+		expect(closed?.nextElementSibling?.querySelector(".composer")).not.toBeNull();
 		expect(container.querySelector(".link-row")).toBeNull();
 		await press(container.querySelectorAll(".steps-caption")[0]);
 		await until(() => container.querySelector("#conversation-menu .work-page") !== null, "the path");

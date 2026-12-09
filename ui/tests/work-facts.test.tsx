@@ -228,4 +228,48 @@ describe("the status pill while a teammate works (epic-42, owner 2026-12-09)", (
 		expect(composer.querySelector(".glyph")).toBeNull();
 		expect(composer.hasAttribute("data-rows")).toBe(false);
 	});
+
+	test("Stop in the message box is a fuller square: 10px, its corners 2px round", async () => {
+		const { Composer } = await import("../src/components/Composer");
+		await act(async () => root.render(<Composer personaId="ada" name="Ada" state="thinking" replyQuote={null} onSend={() => {}} onCancel={() => {}} onClearReply={() => {}} />));
+		const square = container.querySelector('.composer [aria-label="Interrupt"] svg rect')!;
+		expect(container.querySelector('.composer [aria-label="Interrupt"] svg')?.getAttribute("width")).toBe("16");
+		expect([square.getAttribute("width"), square.getAttribute("height"), square.getAttribute("rx")]).toEqual(["10", "10", "2"]);
+	});
+
+	describe("its row over the message box", () => {
+		const thinking = { activity: { phase: "thinking", word: "Thinking" } as Activity, sleeping: false, open: false, onToggle() {} };
+		async function rowOf(status: typeof thinking | undefined) {
+			const { StatusRow } = await import("../src/components/StatusPill");
+			await act(async () => root.render(<StatusRow status={status} />));
+			return container.querySelector<HTMLElement>(".status-row")!;
+		}
+		const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+
+		test("idle, it holds no room: the row is closed and empty", async () => {
+			const row = await rowOf(undefined);
+			expect(row.hasAttribute("data-open")).toBe(false);
+			expect(row.querySelector(".status-pill")).toBeNull();
+		});
+
+		test("it opens as work starts and stays open through new words, a handoff and a moment's gap; it closes only once truly idle", async () => {
+			const { ROW_CLOSE_MS } = await import("../src/components/StatusPill");
+			expect((await rowOf(undefined)).hasAttribute("data-open")).toBe(false);
+			expect((await rowOf(thinking)).hasAttribute("data-open")).toBe(true);
+			expect((await rowOf({ ...thinking, activity: { phase: "read", word: "Reading the lease" } })).hasAttribute("data-open")).toBe(true);
+			expect((await rowOf({ ...thinking, activity: { phase: "rest", word: "1 helper working" } })).hasAttribute("data-open")).toBe(true);
+			// A gap between one state and the next, shorter than the close: the row never shuts.
+			expect((await rowOf(undefined)).hasAttribute("data-open")).toBe(true);
+			await wait(ROW_CLOSE_MS / 2);
+			expect((await rowOf({ ...thinking, activity: { phase: "blocked", word: "Needs you" } })).hasAttribute("data-open")).toBe(true);
+			await wait(ROW_CLOSE_MS + 50);
+			expect(container.querySelector(".status-row")!.hasAttribute("data-open")).toBe(true);
+			// Idle for good: it closes after the wait, and the pill is gone at once.
+			const idle = await rowOf(undefined);
+			expect(idle.querySelector(".status-pill")).toBeNull();
+			expect(idle.hasAttribute("data-open")).toBe(true);
+			await wait(ROW_CLOSE_MS + 50);
+			expect(container.querySelector(".status-row")!.hasAttribute("data-open")).toBe(false);
+		});
+	});
 });

@@ -213,6 +213,14 @@ export const StopIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/* The message box's Stop key: a fuller square, so the one way to interrupt
+ * reads at a glance in its round key. */
+export const StopKeyIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor" stroke="none" />
+	</Icon>
+);
+
 export const ChevronDownIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<path d="M4.5 6.5L8 10l3.5-3.5" />

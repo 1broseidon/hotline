@@ -239,12 +239,18 @@ async function toAgents(options: Parameters<typeof show>[0] = {}) {
 }
 
 describe("the greeting", () => {
-	test("one line and one key, a server as the quieter way in; Start goes to step 1 and Back returns", async () => {
+	test("the team shows up: six faces the desk draws over the mark, one line and one key, a server as the quieter way in; Start goes to step 1 and Back returns", async () => {
 		await show();
-		expect(text()).toContain("Welcome to Hotline");
-		expect(text()).toContain("Your own assistant team");
-		expect(primary()?.textContent).toBe("Start");
+		expect(container.querySelector("h1")?.textContent).toBe("Welcome to Hotline");
+		expect(lead()).toBe("Your own assistant team");
+		const faces = [...container.querySelectorAll<HTMLImageElement>(".wz-member-face > img")];
+		expect(faces).toHaveLength(6);
+		expect(faces.every((face) => face.src.startsWith("data:image/svg+xml"))).toBe(true);
+		expect(core().asked("avatar.preview")).toHaveLength(6);
+		expect(new Set(core().asked("avatar.preview").map((params) => (params as { seed: string }).seed)).size).toBe(6);
+		expect(container.querySelector(".wz-gathering .wz-live-mark")).not.toBeNull();
 		expect(document.activeElement?.textContent).toBe("Start");
+		expect(document.activeElement?.className).toContain("wz-key");
 		expect(text()).toContain("Team on a server?");
 		expect(button("Connect").className).not.toContain("btn-primary");
 		await press("Connect");

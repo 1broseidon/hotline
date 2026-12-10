@@ -11,7 +11,7 @@ import { Refusal } from "../ui/Refusal";
 import { Scroll } from "../ui/Scroll";
 import { wire, type Connection } from "../wire";
 import { ConnectProvider } from "./ConnectProvider";
-import { HelloLook, helloLook } from "./HelloLooks";
+import { Hello } from "./Hello";
 import { KeyPicker, keyServices, ServiceMark, signInLine, signInServices } from "./ServicePicker";
 import { hotlineLine, isReady, Nav, ReadyMark, type SignedHere, TeammateForm, useHotlineModel, useWizardAgents, WizardMark, WizardRow } from "./TeammateForm";
 
@@ -146,30 +146,6 @@ export function Welcome({
 					onCreated={onCreated}
 				/>
 			)}
-		</div>
-	);
-}
-
-function Hello({ onStart }: { onStart(): void }) {
-	// TEMPORARY (feat/welcome-pizazz): `?hello=a|b|c` shows a candidate look; remove with HelloLooks.tsx.
-	const look = helloLook();
-	if (look !== null) return <HelloLook look={look} onStart={onStart} />;
-	return <HelloAsIs onStart={onStart} />;
-}
-
-function HelloAsIs({ onStart }: { onStart(): void }) {
-	const start = useRef<HTMLButtonElement>(null);
-	useEffect(() => start.current?.focus({ preventScroll: true }), []);
-	return (
-		<div className="wz-stage wz-hello">
-			<span className="wz-mark">
-				<HotlineMark width={96} plain />
-			</span>
-			<h1 className="wz-title">Welcome to Hotline</h1>
-			<p className="wz-lead">Your own assistant team</p>
-			<button ref={start} type="button" className="control btn btn-primary wz-cta" onClick={onStart}>
-				Start
-			</button>
 		</div>
 	);
 }

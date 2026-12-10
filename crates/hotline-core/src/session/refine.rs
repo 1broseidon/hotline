@@ -136,27 +136,38 @@ pub(crate) fn tidy(answer: &str) -> Result<String, String> {
         let body = fenced.split_once('\n').map_or("", |(_, body)| body);
         text = body.trim_end().strip_suffix("```").unwrap_or(body).trim();
     }
-    let seen: String = text.chars().filter(|c| !crate::fence::unseen(*c)).collect();
+    // One line as a reader sees it: control characters (an escape sequence's
+    // ESC, a NUL, a backspace) made spaces, and what draws nothing dropped,
+    // variation selectors too (a run of them can carry bytes no one sees).
+    let seen: String = crate::fence::one_line(text)
+        .chars()
+        .filter(|c| !crate::fence::variation_selector(*c))
+        .collect();
     let joined = seen
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .replace("**", "")
         .replace("__", "");
-    let mut text = joined.trim_start_matches(['#', '>', '-', '*', ' ']).trim();
-    for label in ["Goal:", "goal:", "GOAL:"] {
-        if let Some(rest) = text.strip_prefix(label) {
-            text = rest.trim();
-        }
-    }
+    let mut text = joined.as_str();
+    // A heading mark, a label and quotes, in any nesting (a label inside
+    // quotes, quotes after a label), until none is left.
     loop {
-        let unquoted = QUOTES.iter().find_map(|(open, close)| {
+        let was = text;
+        text = text.trim_start_matches(['#', '>', '-', '*', ' ']).trim();
+        for label in ["Goal:", "goal:", "GOAL:"] {
+            if let Some(rest) = text.strip_prefix(label) {
+                text = rest.trim();
+            }
+        }
+        if let Some(inner) = QUOTES.iter().find_map(|(open, close)| {
             text.strip_prefix(*open)
                 .and_then(|rest| rest.strip_suffix(*close))
-        });
-        match unquoted {
-            Some(inner) => text = inner.trim(),
-            None => break,
+        }) {
+            text = inner.trim();
+        }
+        if text == was {
+            break;
         }
     }
     if text.is_empty() {

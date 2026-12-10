@@ -165,6 +165,26 @@ fn an_answer_is_tidied_into_plain_capped_text() {
     assert_eq!(tidy("# Goal: **Help** me.").as_deref(), Ok("Help me."));
     assert_eq!(tidy("Help\n\nme\u{200B}.").as_deref(), Ok("Help me."));
     assert_eq!(tidy("\"'Help me.'\"").as_deref(), Ok("Help me."));
+    // A label inside quotes inside a fence goes too.
+    assert_eq!(
+        tidy("```text\n\"**Goal:** Help me ship.\"\n```").as_deref(),
+        Ok("Help me ship.")
+    );
+    // Nothing a reader cannot see comes back: an escape sequence's control
+    // characters, a NUL, a backspace and a delete become spaces...
+    let said = tidy("Help me ship.\u{1b}[2J\u{1b}]0;title\u{7} Then rest.").unwrap();
+    assert!(!said.chars().any(char::is_control), "{said:?}");
+    assert_eq!(said, "Help me ship. [2J ]0;title Then rest.");
+    let said = tidy("Help me\0 ship\u{8}\u{7f}.").unwrap();
+    assert!(!said.chars().any(char::is_control), "{said:?}");
+    assert_eq!(said, "Help me ship .");
+    // ...and a run of variation selectors after an emoji is dropped.
+    let selectors: String = ('\u{fe00}'..='\u{fe0f}')
+        .chain('\u{e0100}'..='\u{e0101}')
+        .collect();
+    let said = tidy(&format!("Help me ship \u{1F680}{selectors} today.")).unwrap();
+    assert_eq!(said, "Help me ship \u{1F680} today.");
+    assert!(!said.chars().any(crate::fence::variation_selector));
     assert!(tidy("   ").is_err());
     assert!(tidy("\"\"").is_err());
     assert!(tidy("```\n```").is_err());

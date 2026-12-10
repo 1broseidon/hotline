@@ -793,6 +793,7 @@ mod welcome_tests {
             models: None,
             sign_in: None,
             checking: None,
+            link: None,
         }
     }
 

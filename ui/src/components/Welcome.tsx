@@ -1,8 +1,8 @@
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
-import { ChevronRightIcon, MoreIcon, PlusIcon } from "../icons";
+import { ChevronRightIcon, InfoIcon, MoreIcon, PlusIcon } from "../icons";
 import { openLink } from "../native";
 import { useRoomSettings } from "../room";
 import { refreshRoomRead } from "../roomReads";
@@ -354,8 +354,8 @@ function AgentsStep({
 	);
 }
 
-/** Where an other agent stands in the sheet: a row with its key, a name in the grid, or a dim name. */
-type OtherPlace = "setup" | "grid" | "missing";
+/** Where an other agent stands in the sheet: a row with its key, or a name in the grid. */
+type OtherPlace = "setup" | "grid";
 
 /**
  * Whether an other agent has something to do here: it wants a sign-in, or
@@ -367,9 +367,21 @@ function wantsSignIn(row: AgentRow, signedHere: SignedHere): boolean {
 }
 
 function otherPlaces(rows: AgentRow[], signedHere: SignedHere): Record<OtherPlace, AgentRow[]> {
-	const setup = rows.filter((row) => wantsSignIn(row, signedHere));
-	const rest = rows.filter((row) => !wantsSignIn(row, signedHere));
-	return { setup, grid: rest.filter((row) => row.state.kind !== "missing"), missing: rest.filter((row) => row.state.kind === "missing") };
+	return { setup: rows.filter((row) => wantsSignIn(row, signedHere)), grid: rows.filter((row) => !wantsSignIn(row, signedHere)) };
+}
+
+/** What the (i) beside an agent that runs the person's own install says when it is absent. */
+const NOT_INSTALLED = "Not installed. Install it yourself.";
+
+/** An agent's site as the arrow opens it: only an https address, whatever the desk sent. */
+function siteOf(row: AgentRow): { href: string; host: string } | null {
+	if (row.link === undefined) return null;
+	try {
+		const url = new URL(row.link);
+		return url.protocol === "https:" && url.hostname !== "" && url.username === "" && url.password === "" ? { href: url.href, host: url.hostname } : null;
+	} catch {
+		return null;
+	}
 }
 
 /** What Tab may land on inside the sheet. */
@@ -378,10 +390,12 @@ const STOPS = 'button:not(:disabled), [href], input:not(:disabled), [tabindex]:n
 /**
  * The agents past the first-class ones, in a sheet over step 1 (the
  * sign-in sheet's scrim, card and motion): less tested, so said to be best
- * effort. They are names to read, not keys to press: a grid of marks and
- * names. Most are the registry's, which the desk downloads on first use;
- * the ones that run the person's own install, absent here, come after
- * them, dimmer, with the setup docs one quiet link away. Only an agent that wants a sign-in, or was
+ * effort. They are names to read, not keys to press: one grid of marks and
+ * names, in the desk's order. Most are the registry's, which the desk
+ * downloads when used; one that runs the person's own install and is absent
+ * here says so in an (i) beside its name. The one thing to press in a cell
+ * is its faint arrow, which opens the agent's site; the setup docs are one
+ * quiet link at the foot. Only an agent that wants a sign-in, or was
  * signed in here, is a row with its key, above the grid; their places are
  * kept while the sheet is open. One key, Done; Escape and a press on the
  * scrim close it too. It stays mounted while closed, hidden, so a sign-in
@@ -412,7 +426,7 @@ function OthersSheet({
 	if (!open) placed.current.clear();
 	const order = rows.map((one) => one.id);
 	const grouped = otherPlaces(rows, signedHere);
-	const { setup, grid, missing } = open && loaded ? keepPlaces(grouped, placed.current, (id) => order.indexOf(id)) : grouped;
+	const { setup, grid } = open && loaded ? keepPlaces(grouped, placed.current, (id) => order.indexOf(id)) : grouped;
 
 	useEffect(() => {
 		if (open) panel.current?.focus({ preventScroll: true });
@@ -464,14 +478,26 @@ function OthersSheet({
 	const row = (agent: AgentRow) => (
 		<WizardRow key={agent.id} row={agent} lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
 	);
-	const names = (list: AgentRow[], dim = false) => (
-		<ul className="wz-others-grid" data-dim={dim || undefined}>
-			{list.map((agent) => (
-				<li key={agent.id} className="wz-other" title={dim ? "Runs your own install" : agent.name}>
-					<WizardMark row={agent} />
-					<span className="wz-other-name">{agent.name}</span>
-				</li>
-			))}
+	const names = (list: AgentRow[]) => (
+		<ul className="wz-others-grid">
+			{list.map((agent) => {
+				const site = siteOf(agent);
+				const missing = agent.state.kind === "missing";
+				return (
+					<li key={agent.id} className="wz-other" data-missing={missing || undefined}>
+						<WizardMark row={agent} />
+						<span className="wz-other-name" title={agent.name}>
+							{agent.name}
+						</span>
+						{missing && <InfoTip name={agent.name} about={NOT_INSTALLED} />}
+						{site !== null && (
+							<button type="button" className="wz-other-site" aria-label={`Open ${agent.name} site`} title={site.host} onClick={() => void openLink(site.href).catch(() => {})}>
+								<span aria-hidden="true">↗</span>
+							</button>
+						)}
+					</li>
+				);
+			})}
 		</ul>
 	);
 	return createPortal(
@@ -492,20 +518,12 @@ function OthersSheet({
 							</>
 						)}
 						{grid.length > 0 && names(grid)}
-						{missing.length > 0 && (
-							<>
-								<h3 className="menu-label">Install these yourself</h3>
-								{names(missing, true)}
-							</>
-						)}
 					</div>
 				</Scroll>
 				<div className="wz-others-foot">
-					{missing.length > 0 && (
-						<button type="button" className="control btn-quiet wz-others-docs" onClick={() => void openLink(SETUP_DOCS).catch(() => {})}>
-							Setup docs<span className="set-key-out">↗</span>
-						</button>
-					)}
+					<button type="button" className="control btn-quiet wz-others-docs" onClick={() => void openLink(SETUP_DOCS).catch(() => {})}>
+						Setup docs<span className="set-key-out">↗</span>
+					</button>
 					<button type="button" className="control btn btn-primary wz-cta" onClick={onClose}>
 						Done
 					</button>
@@ -513,6 +531,43 @@ function OthersSheet({
 			</div>
 		</div>,
 		document.body,
+	);
+}
+
+/**
+ * A small (i) beside a name whose one sentence shows in the window's own tip
+ * (`.tip`) while the pointer or the keyboard is on it, beneath it, or above
+ * when there is no room. The sentence is the key's accessible description,
+ * so it is read without the tip; a press shows it too, for a hand with no
+ * pointer to rest.
+ */
+function InfoTip({ name, about }: { name: string; about: string }) {
+	const id = useId();
+	const key = useRef<HTMLButtonElement>(null);
+	const [at, setAt] = useState<{ top: number; left: number; above: boolean } | null>(null);
+	const show = () => {
+		const box = key.current?.getBoundingClientRect();
+		if (box === undefined) return;
+		const above = box.bottom + 40 > window.innerHeight;
+		setAt({ top: above ? box.top - 6 : box.bottom + 6, left: box.left + box.width / 2, above });
+	};
+	const hide = () => setAt(null);
+	return (
+		<>
+			<button ref={key} type="button" className="wz-info" aria-label={`About ${name}`} aria-describedby={id} onPointerEnter={show} onPointerLeave={hide} onFocus={show} onBlur={hide} onClick={show}>
+				<InfoIcon />
+			</button>
+			<span
+				id={id}
+				role="tooltip"
+				className="tip wz-info-tip"
+				data-shown={at !== null || undefined}
+				data-above={at?.above || undefined}
+				style={at === null ? undefined : { top: at.top, left: at.left }}
+			>
+				{about}
+			</span>
+		</>
 	);
 }
 

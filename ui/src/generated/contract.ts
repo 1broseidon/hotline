@@ -292,7 +292,13 @@ signIn?: boolean,
  * Installed and never looked at on this desk, and being looked at now:
  * whether it wants a sign-in first is not known yet.
  */
-checking?: boolean, };
+checking?: boolean, 
+/**
+ * The agent's own site, else its repository, for a link beside its
+ * name: an `https` address to a named host, checked by the desk, which
+ * the window opens in the person's browser. Absent when it has none.
+ */
+link?: string, };
 
 /**
  * What a harness offered the last time a session of it opened on this

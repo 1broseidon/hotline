@@ -30,10 +30,16 @@ use std::time::{Duration, Instant};
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
 /// What this build keeps of each catalogue entry. A cache written by a build
-/// that kept less (before binary distributions, say) is refetched rather than
-/// trusted for the rest of its day, because the missing fields cannot be
-/// told apart from an agent that published none.
-const CATALOGUE_FORMAT: u32 = 2;
+/// that kept less (before binary distributions, or before each agent's site,
+/// say) is refetched rather than trusted for the rest of its day, because the
+/// missing fields cannot be told apart from an agent that published none.
+/// Until the refetch lands, the old cache still reads: the fields it lacks
+/// are absent.
+const CATALOGUE_FORMAT: u32 = 3;
+
+/// The longest site address Hotline offers as a link. A real one is far
+/// shorter; a longer one is refused rather than cut.
+const MAX_LINK_BYTES: usize = 300;
 
 /// How long a fetched catalogue is used before Hotline asks again.
 const CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
@@ -136,6 +142,9 @@ pub struct Backend {
     /// missing when it cannot. A missing login is not missing: that shows up
     /// when the session starts, and is not a reason to grey out the row.
     pub unavailable: Option<String>,
+    /// The agent's own site, else its repository: an `https` address only
+    /// ([`site_link`]), offered as a link the person can open.
+    pub link: Option<String>,
 }
 
 /// An agent whose own binary speaks ACP. Finding it on PATH is both the
@@ -146,6 +155,8 @@ struct Native {
     description: &'static str,
     command: &'static str,
     args: &'static [&'static str],
+    /// The agent's official site or repository.
+    link: &'static str,
 }
 
 /// An agent reached through an adapter: it does not speak ACP itself, so an
@@ -165,6 +176,8 @@ struct Adapted {
     description: &'static str,
     package: &'static str,
     client: &'static str,
+    /// The agent's official site or repository (the client's, not the adapter's).
+    link: &'static str,
 }
 
 /// Muse Code's id: the person's own `muse`, as a native agent.
@@ -208,6 +221,8 @@ const NATIVE: &[Native] = &[
         description: "The Grok Build CLI, signed in with your Grok Build account.",
         command: "grok",
         args: &["agent", "stdio"],
+        // The registry's own `website` for `grok-build`.
+        link: "https://x.ai/cli",
     },
     Native {
         id: "opencode",
@@ -215,6 +230,7 @@ const NATIVE: &[Native] = &[
         description: "The opencode CLI, with the providers you set up in opencode.",
         command: "opencode",
         args: &["acp"],
+        link: "https://opencode.ai/",
     },
     // Meta's own CLI speaks ACP itself (`muse acp`, on by default since Muse
     // 1.4.16). It ran through BrokkAi's npm adapter until 0.50; the id is
@@ -226,6 +242,8 @@ const NATIVE: &[Native] = &[
         description: "Meta's Muse Code CLI, with your Muse Code login.",
         command: "muse",
         args: &["acp"],
+        // The registry's own `website` for `muse-code`.
+        link: "https://dev.meta.ai/docs/muse-code",
     },
     Native {
         id: "gemini",
@@ -233,6 +251,7 @@ const NATIVE: &[Native] = &[
         description: "Google's Gemini CLI, with its own sign-in.",
         command: "gemini",
         args: &["--acp"],
+        link: "https://github.com/google-gemini/gemini-cli",
     },
 ];
 
@@ -243,6 +262,8 @@ const ADAPTED: &[Adapted] = &[
         description: "Anthropic's Claude Code CLI, with your Claude Code login or ANTHROPIC_API_KEY.",
         package: "@agentclientprotocol/claude-agent-acp@0.78.0",
         client: "claude",
+        // The registry lists only the adapter's repository: this is Claude Code's own.
+        link: "https://github.com/anthropics/claude-code",
     },
     Adapted {
         id: "codex-acp",
@@ -250,6 +271,8 @@ const ADAPTED: &[Adapted] = &[
         description: "OpenAI's Codex CLI, with your Codex login or OPENAI_API_KEY.",
         package: "@agentclientprotocol/codex-acp@1.12.0",
         client: "codex",
+        // The registry lists only the adapter's repository: this is Codex's own.
+        link: "https://github.com/openai/codex",
     },
 ];
 
@@ -347,6 +370,7 @@ fn native_backend(native: &Native, machine: &mut Option<Machine>) -> Backend {
         }),
         archive: None,
         unavailable,
+        link: site_link(native.link),
     }
 }
 
@@ -363,6 +387,7 @@ fn agy_backend() -> Option<Backend> {
         }),
         archive: None,
         unavailable: None,
+        link: site_link(ANTIGRAVITY_LINK),
     })
 }
 
@@ -411,6 +436,7 @@ fn adapted_backend(
         unavailable,
         launch: Some(launch),
         archive: None,
+        link: site_link(adapted.link),
     }
 }
 
@@ -439,6 +465,11 @@ fn catalogue_backend(root: &Path, agent: &Published, machine: &mut Option<Machin
         launch,
         archive,
         unavailable,
+        link: agent
+            .website
+            .as_deref()
+            .and_then(site_link)
+            .or_else(|| agent.repository.as_deref().and_then(site_link)),
     }
 }
 
@@ -535,6 +566,9 @@ const ANTIGRAVITY: &str = super::antigravity::ANTIGRAVITY;
 
 /// The name Antigravity is listed under, however it is started.
 const ANTIGRAVITY_NAME: &str = "Google Antigravity";
+
+/// Google Antigravity's site: the registry's own `website` for its entry.
+const ANTIGRAVITY_LINK: &str = "https://antigravity.google/docs/ide/extensions";
 
 /// The oldest `agy` whose own ACP server (`agy acp`) runs Antigravity
 /// teammates: 1.5.26, the first whose `agy acp` takes an MCP server over
@@ -854,6 +888,43 @@ struct Published {
     description: Option<String>,
     #[serde(default)]
     distribution: Option<Distribution>,
+    /// Its site and its repository, as published: shown only through
+    /// [`site_link`]. Anything but a string reads as absent, so one badly
+    /// published address never costs the agent its entry.
+    #[serde(
+        default,
+        deserialize_with = "text_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    website: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "text_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    repository: Option<String>,
+}
+
+fn text_or_none<'de, D: serde::Deserializer<'de>>(fields: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(fields)? {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    })
+}
+
+/// An agent's site as a link the person may press, or `None`. The address
+/// comes from the network and opens in their browser, so only what
+/// [`https`] would download from passes (https to a named host, no user or
+/// password), at most [`MAX_LINK_BYTES`] long; it is handed on as the URL
+/// parser writes it, so what is shown is what opens.
+fn site_link(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.len() > MAX_LINK_BYTES || !https(raw) {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok()?;
+    let link = String::from(parsed);
+    (link.len() <= MAX_LINK_BYTES).then_some(link)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -3030,6 +3101,143 @@ broken:x:not-a-number:1:::/bin/sh
             take_cached_backends_calls(),
             0,
             "known() must not scan all backends"
+        );
+    }
+
+    /// An agent's site comes from the network and opens in the person's
+    /// browser: only an https address to a named host, with no user or
+    /// password in it and of a sane length, is ever a link.
+    #[test]
+    fn only_a_plain_https_site_is_a_link() {
+        assert_eq!(
+            site_link("https://opencode.ai").as_deref(),
+            Some("https://opencode.ai/")
+        );
+        assert_eq!(
+            site_link("  https://x.ai/cli ").as_deref(),
+            Some("https://x.ai/cli")
+        );
+        for refused in [
+            "http://example.com/",
+            "javascript:alert(1)",
+            "JavaScript://example.com/%0Aalert(1)",
+            "file:///etc/passwd",
+            "data:text/html,hi",
+            "ftp://example.com/",
+            "https://user:secret@example.com/",
+            "https://user@example.com/",
+            "https://",
+            "//example.com/",
+            "/relative/path",
+            "not a url",
+            "",
+        ] {
+            assert_eq!(site_link(refused), None, "{refused}");
+        }
+        let fits = format!("https://example.com/{}", "a".repeat(MAX_LINK_BYTES - 20));
+        assert_eq!(fits.len(), MAX_LINK_BYTES);
+        assert_eq!(site_link(&fits), Some(fits.clone()));
+        assert_eq!(site_link(&format!("{fits}a")), None, "over-long");
+    }
+
+    /// A catalogue agent links its site, else its repository; an address that
+    /// is not a link is passed over, and one published as anything but text
+    /// reads as absent without costing the agent its entry.
+    #[test]
+    fn a_catalogue_agent_links_its_site_else_its_repository() {
+        let root = scratch("catalogue-links");
+        let npx = |id: &str| serde_json::json!({"npx": {"package": format!("{id}@1.0.0")}});
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "site", "distribution": npx("site"), "website": "https://site.example/", "repository": "https://github.com/x/site"},
+                {"id": "repo", "distribution": npx("repo"), "repository": "https://github.com/x/repo"},
+                {"id": "bad-site", "distribution": npx("bad-site"), "website": "javascript:alert(1)", "repository": "https://github.com/x/bad-site"},
+                {"id": "plain", "distribution": npx("plain"), "website": "http://plain.example/"},
+                {"id": "odd", "distribution": npx("odd"), "website": 42, "repository": {"url": "https://github.com/x/odd"}},
+                {"id": "bare", "distribution": npx("bare")},
+            ]),
+        );
+        let listed = cached_backends(&root);
+        let link = |id: &str| {
+            listed
+                .iter()
+                .find(|backend| backend.id == id)
+                .unwrap_or_else(|| panic!("{id} is listed"))
+                .link
+                .clone()
+        };
+        assert_eq!(link("site").as_deref(), Some("https://site.example/"));
+        assert_eq!(link("repo").as_deref(), Some("https://github.com/x/repo"));
+        assert_eq!(
+            link("bad-site").as_deref(),
+            Some("https://github.com/x/bad-site")
+        );
+        assert_eq!(link("plain"), None);
+        assert_eq!(link("odd"), None);
+        assert_eq!(link("bare"), None);
+        assert_eq!(known(&root, "site").unwrap().link, link("site"));
+    }
+
+    /// Every agent Hotline was taught by hand links its own official page,
+    /// and each of those passes the same rule as the catalogue's.
+    #[test]
+    fn every_hand_taught_agent_links_its_own_site() {
+        for link in NATIVE
+            .iter()
+            .map(|native| native.link)
+            .chain(ADAPTED.iter().map(|adapted| adapted.link))
+            .chain([ANTIGRAVITY_LINK])
+        {
+            assert_eq!(site_link(link).as_deref(), Some(link), "{link}");
+        }
+        let root = scratch("hand-taught-links");
+        for backend in cached_backends(&root) {
+            let taught = NATIVE.iter().any(|native| native.id == backend.id)
+                || ADAPTED.iter().any(|adapted| adapted.id == backend.id);
+            if taught {
+                assert!(backend.link.is_some(), "{}", backend.id);
+            }
+        }
+    }
+
+    /// A cache written before sites were kept still reads, its agents with
+    /// no link, and is refetched rather than kept for its day: the refetch
+    /// brings the links, and the cache on disk keeps them.
+    #[tokio::test]
+    async fn a_cache_from_before_links_reads_and_gains_them_on_the_next_refresh() {
+        let root = scratch("old-cache-links");
+        let path = paths::acp_registry_path(&root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": 2,
+                "fetchedAt": now_ms(),
+                "agents": [{"id": "amp", "name": "Amp", "distribution": {"npx": {"package": "amp@1.0.0"}}}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let amp = || {
+            cached_backends(&root)
+                .into_iter()
+                .find(|backend| backend.id == "amp")
+                .expect("amp is listed")
+        };
+        assert_eq!(amp().link, None);
+        assert!(!fresh(&read_catalogue(&root).unwrap(), now_ms()));
+
+        let body = r#"{"agents": [{"id": "amp", "name": "Amp", "website": "https://ampcode.com", "repository": "https://github.com/x/amp", "distribution": {"npx": {"package": "amp@1.0.0"}}}]}"#;
+        refresh_catalogue(&root, &endpoint(200, body, None).await).await;
+        assert_eq!(amp().link.as_deref(), Some("https://ampcode.com/"));
+        assert!(fresh(&read_catalogue(&root).unwrap(), now_ms()));
+        let cached: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(cached["agents"][0]["website"], "https://ampcode.com");
+        assert_eq!(
+            cached["agents"][0]["repository"],
+            "https://github.com/x/amp"
         );
     }
 }

@@ -1172,6 +1172,7 @@ impl RoomHandle for Desk {
                 name: backend.name,
                 description: backend.description,
                 unavailable: backend.unavailable,
+                link: backend.link,
             });
         }
         choices
@@ -1197,6 +1198,7 @@ impl RoomHandle for Desk {
             name: backend.name,
             description: backend.description,
             unavailable: backend.unavailable,
+            link: backend.link,
         })
     }
 
@@ -2105,6 +2107,7 @@ fn hotline_backend_choice() -> BackendChoice {
         models: None,
         sign_in: None,
         checking: None,
+        link: None,
     }
 }
 

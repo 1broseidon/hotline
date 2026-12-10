@@ -6199,7 +6199,7 @@
 	.wz-others-grid {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		column-gap: 8px;
+		column-gap: 20px;
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -6209,13 +6209,16 @@
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
+	/* A cell: mark, name, an (i) right after the name where it has one,
+	 * and the site's arrow on the cell's right edge, so the arrows of a
+	 * column stand in one line. The name gives way first. */
 	.wz-other {
 		display: flex;
 		min-width: 0;
 		height: 32px;
 		align-items: center;
 		gap: 12px;
-		padding: 0 8px;
+		padding: 0 4px 0 8px;
 		cursor: default;
 	}
 	.wz-other-name {
@@ -6227,7 +6230,10 @@
 		line-height: var(--row-title-line);
 		color: var(--ink);
 	}
-	/* The person's own install, absent here: the same names a step quieter, still easily read. */
+	/* One that runs the person's own install, absent here: a touch quieter, its (i) saying why. */
+	.wz-other[data-missing] .wz-other-name {
+		color: var(--ink-2);
+	}
 	/* An agent with no mark of its own wears its initial (TeammateForm.tsx WizardMark), so the names keep one edge. */
 	.wz-other > .agent-mark {
 		flex: none;
@@ -6240,19 +6246,73 @@
 		font-weight: 600;
 		color: var(--ink-2);
 	}
-	.wz-others-grid[data-dim] .wz-other-name {
+	.wz-info {
+		display: flex;
+		width: 20px;
+		height: 20px;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		margin-left: -8px;
+		border-radius: 50%;
+		color: var(--ink-3);
+		transition:
+			color var(--dur-press) var(--ease-out),
+			background-color var(--dur-press) var(--ease-out);
+	}
+	.wz-info > svg {
+		width: 14px;
+		height: 14px;
+	}
+	.wz-info:hover,
+	.wz-info:focus-visible {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	/* The window's own tip, beneath the (i) or above it, centred on it. */
+	.wz-info-tip {
+		translate: -50% 0;
+		white-space: nowrap;
+		/* On the sheet's own pop plane: a hairline keeps its edge. */
+		box-shadow:
+			0 0 0 var(--hairline) var(--line),
+			var(--shadow-float);
+	}
+	.wz-info-tip[data-above] {
+		translate: -50% -100%;
+	}
+	/* The site's arrow: faint at rest, a step up while the pointer is on its
+	 * cell, full only on itself. The cell never fills. */
+	.wz-other-site {
+		display: flex;
+		width: 24px;
+		height: 24px;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		margin-left: auto;
+		border-radius: var(--radius-control);
+		font-size: var(--text-sm);
+		line-height: 1;
+		color: color-mix(in oklab, var(--ink-4) 70%, transparent);
+		cursor: pointer;
+		transition:
+			color var(--dur-press) var(--ease-out),
+			background-color var(--dur-press) var(--ease-out);
+	}
+	.wz-other:hover .wz-other-site {
 		color: var(--ink-3);
 	}
-	.wz-others-grid[data-dim] .agent-mark {
-		opacity: 0.55;
-		filter: grayscale(1);
+	.wz-other .wz-other-site:hover,
+	.wz-other .wz-other-site:focus-visible {
+		background: var(--fill-hover);
+		color: var(--ink);
 	}
-	/* In the dark, ink-3 on the card sank too far to scan: a step up, still under the names above. */
-	:root:not([data-theme="light"]) .wz-others-grid[data-dim] .wz-other-name {
-		color: color-mix(in oklab, var(--ink-3) 45%, var(--ink-2));
-	}
-	:root:not([data-theme="light"]) .wz-others-grid[data-dim] .agent-mark {
-		opacity: 0.7;
+	@media (prefers-reduced-motion: reduce) {
+		.wz-info,
+		.wz-other-site {
+			transition: none;
+		}
 	}
 	.wz-others-foot {
 		display: flex;

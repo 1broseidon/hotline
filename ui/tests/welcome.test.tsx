@@ -346,26 +346,29 @@ describe("step 1, get an agent ready", () => {
 });
 
 describe("step 1, the other agents", () => {
-	/** The first-class agents, then other agents as a desk lists them: two to start, one signed out, two not installed. */
+	/** The first-class agents, then other agents as a desk lists them: two to start, one signed out, two of the person's own not installed; most with a site. */
 	const withOthers = (): BackendChoice[] => [
 		...twoReady().filter((one) => one.id !== "kimi"),
-		backend("amp", "Amp"),
-		backend("droid", "Factory Droid", { signIn: true }),
-		backend("junie", "Junie", { unavailable: "Not installed" }),
+		backend("amp", "Amp", { link: "https://ampcode.com/" }),
+		backend("droid", "Factory Droid", { signIn: true, link: "https://factory.ai/product/cli" }),
+		backend("gemini", "Gemini CLI", { unavailable: "Not installed", link: "https://github.com/google-gemini/gemini-cli" }),
 		backend("kimi", "Kimi CLI"),
-		backend("opencode", "OpenCode"),
-		backend("plandex", "Plandex", { unavailable: "Not installed" }),
+		backend("opencode", "OpenCode", { unavailable: "Not installed", link: "https://opencode.ai/" }),
+		// A link the desk would never send: the window opens none of these either.
+		backend("plain", "Plain Agent", { link: "http://plain.example/" }),
+		backend("trick", "Trick Agent", { link: "javascript:alert(1)" }),
 	];
 	const door = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
 	const sheet = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Other agents"]');
 	const open = () => sheet() !== null && sheet()!.closest("[hidden]") === null;
-	const grids = () => [...sheet()!.querySelectorAll(".wz-others-grid")].map((grid) => [...grid.querySelectorAll(".wz-other")].map((cell) => cell.textContent));
+	const grids = () => [...sheet()!.querySelectorAll(".wz-others-grid")].map((grid) => [...grid.querySelectorAll(".wz-other-name")].map((name) => name.textContent));
+	const cellOf = (name: string) => [...sheet()!.querySelectorAll<HTMLElement>(".wz-other")].find((cell) => cell.querySelector(".wz-other-name")?.textContent === name)!;
 	const keyDown = (target: Element, key: string, more: Record<string, unknown> = {}) =>
 		act(async () => {
 			target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, ...more }) as unknown as Event);
 		});
 
-	test("Other agents opens a sheet over the step: their names to read, your own installs after them, one key", async () => {
+	test("Other agents opens a sheet over the step: every name in one grid to read, an arrow to each site, one key", async () => {
 		listed = withOthers().filter((one) => one.id !== "droid");
 		await toAgents();
 		// The step stays behind it, as it was.
@@ -379,30 +382,46 @@ describe("step 1, the other agents", () => {
 		const words = sheet()!.textContent ?? "";
 		expect(words).toContain("Other agents");
 		expect(words).toContain("Best effort · downloaded when used");
-		// Names in a grid, alphabetical as the desk lists them, the ones to install yourself dimmer after them under one label.
-		expect(grids()).toEqual([
-			["AAmp", "KKimi CLI", "OOpenCode"],
-			["JJunie", "PPlandex"],
-		]);
-		expect(sheet()!.querySelector(".wz-others-grid[data-dim]")?.textContent).toBe("JJuniePPlandex");
-		expect([...sheet()!.querySelectorAll(".menu-label")].map((one) => one.textContent)).toEqual(["Install these yourself"]);
-		// The registry's are downloaded on first use; the dim ones run the person's own install.
-		expect([...sheet()!.querySelectorAll(".wz-others-grid[data-dim] .wz-other")].map((cell) => cell.getAttribute("title"))).toEqual(["Runs your own install", "Runs your own install"]);
-		expect(sheet()!.querySelector(".wz-others-grid:not([data-dim]) .wz-other")?.getAttribute("title")).toBe("Amp");
-		// Nothing in the grid is a key, and no row with one stands above it.
-		expect(sheet()!.querySelectorAll(".wz-others-grid :is(button, a, [tabindex])")).toHaveLength(0);
+		// Every name in one grid, in the desk's order, the ones not installed among them; no group label.
+		expect(grids()).toEqual([["Amp", "Gemini CLI", "Kimi CLI", "OpenCode", "Plain Agent", "Trick Agent"]]);
+		expect(sheet()!.querySelectorAll(".menu-label")).toHaveLength(0);
+		expect(words).not.toContain("Install these yourself");
+		// The cells are not keys: each holds exactly one, its site's arrow, when it has a site the window may open.
+		expect(sheet()!.querySelectorAll(".wz-other:is(button, a, [tabindex])")).toHaveLength(0);
+		const sites = (name: string) => [...cellOf(name).querySelectorAll<HTMLButtonElement>(".wz-other-site")];
+		expect(sites("Amp").map((one) => [one.getAttribute("aria-label"), one.getAttribute("title")])).toEqual([["Open Amp site", "ampcode.com"]]);
+		expect(sites("OpenCode").map((one) => one.getAttribute("aria-label"))).toEqual(["Open OpenCode site"]);
+		for (const name of ["Kimi CLI", "Plain Agent", "Trick Agent"]) expect(sites(name)).toHaveLength(0);
+		// The (i) stands beside the person's own installs alone, its words its description.
+		const infos = [...sheet()!.querySelectorAll<HTMLButtonElement>(".wz-info")];
+		expect(infos.map((one) => one.closest(".wz-other")?.querySelector(".wz-other-name")?.textContent)).toEqual(["Gemini CLI", "OpenCode"]);
+		for (const info of infos) {
+			const about = document.getElementById(info.getAttribute("aria-describedby") ?? "");
+			expect(about?.textContent).toBe("Not installed. Install it yourself.");
+			expect(about?.getAttribute("role")).toBe("tooltip");
+		}
+		expect(cellOf("Amp").querySelector(".wz-info")).toBeNull();
+		// Shown while the keyboard is on it, put away after.
+		const tip = () => document.getElementById(infos[0]!.getAttribute("aria-describedby") ?? "")!;
+		expect(tip().hasAttribute("data-shown")).toBe(false);
+		await act(async () => infos[0]!.focus());
+		expect(tip().hasAttribute("data-shown")).toBe(true);
+		await act(async () => infos[0]!.blur());
+		expect(tip().hasAttribute("data-shown")).toBe(false);
 		expect(sheet()!.querySelectorAll(".agent-row")).toHaveLength(0);
 		expect(words).not.toContain("Starts on first use");
-		// The docs, one quiet link; Done the one lit key.
-		expect([...sheet()!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Setup docs↗", "Done"]);
+		// The arrows open each site; the docs are one quiet link; Done the one lit key.
 		expect(sheet()!.querySelector(".btn-primary")?.textContent).toBe("Done");
+		expect([...sheet()!.querySelectorAll(".wz-others-foot button")].map((one) => one.textContent)).toEqual(["Setup docs↗", "Done"]);
 		const opened: string[] = [];
 		const link = spyOn(native, "openLink").mockImplementation(async (url: string) => {
 			opened.push(url);
 		});
-		await act(async () => [...sheet()!.querySelectorAll("button")][0]!.click());
+		await act(async () => sites("Amp")[0]!.click());
+		await act(async () => sites("OpenCode")[0]!.click());
+		await act(async () => sheet()!.querySelector<HTMLButtonElement>(".wz-others-docs")!.click());
 		link.mockRestore();
-		expect(opened).toEqual([agents.SETUP_DOCS]);
+		expect(opened).toEqual(["https://ampcode.com/", "https://opencode.ai/", agents.SETUP_DOCS]);
 
 		// Done closes it, and the focus goes back to the row that opened it.
 		await act(async () => sheet()!.querySelector<HTMLButtonElement>(".btn-primary")!.click());
@@ -450,11 +469,11 @@ describe("step 1, the other agents", () => {
 		expect(primary()?.disabled).toBe(true);
 		await act(async () => door().click());
 		const labels = () => [...sheet()!.querySelectorAll(".menu-label")].map((one) => one.textContent);
-		expect(labels()).toEqual(["Needs setup", "Available", "Install these yourself"]);
+		expect(labels()).toEqual(["Needs setup", "Available"]);
 		const droid = () => sheet()!.querySelector<HTMLElement>(".agent-row")!;
 		expect(droid().querySelector(".menu-row-title")?.textContent).toBe("Factory Droid");
 		expect(droid().querySelector(".menu-row-under")?.textContent).toBe("Signed out");
-		expect(grids()[0]).not.toContain("FFactory Droid");
+		expect(grids()[0]).not.toContain("Factory Droid");
 		await act(async () => droid().querySelector<HTMLButtonElement>(".set-key")!.click());
 		await settle();
 		await settle();

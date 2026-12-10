@@ -1021,6 +1021,7 @@ impl RoomHandle for Quiet {
                 models: None,
                 sign_in: None,
                 checking: None,
+                link: None,
             },
             crate::contract::BackendChoice {
                 id: "grok-build".to_string(),
@@ -1030,6 +1031,7 @@ impl RoomHandle for Quiet {
                 models: None,
                 sign_in: None,
                 checking: None,
+                link: None,
             },
             crate::contract::BackendChoice {
                 id: "codex".to_string(),
@@ -1039,6 +1041,7 @@ impl RoomHandle for Quiet {
                 models: None,
                 sign_in: None,
                 checking: None,
+                link: None,
             },
         ]
     }

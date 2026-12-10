@@ -531,6 +531,11 @@ pub struct BackendChoice {
     /// whether it wants a sign-in first is not known yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checking: Option<bool>,
+    /// The agent's own site, else its repository, for a link beside its
+    /// name: an `https` address to a named host, checked by the desk, which
+    /// the window opens in the person's browser. Absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 /// What a harness offered the last time a session of it opened on this

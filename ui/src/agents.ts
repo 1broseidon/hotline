@@ -44,6 +44,8 @@ export type Agent = {
 	signIn?: boolean | undefined;
 	/** Never looked at on this desk, and being looked at now: signed in or not is not known yet. */
 	checking?: boolean | undefined;
+	/** Its own site, else its repository: an https address the desk checked. */
+	link?: string | undefined;
 	/** The models it last offered here; Hotline Agent's are the room's. */
 	models: ConfigChoice[];
 };

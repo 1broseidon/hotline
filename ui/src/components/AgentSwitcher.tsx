@@ -37,6 +37,7 @@ export function useDeskAgents(models: ConfigChoice[], own?: (backendId: string) 
 		unavailable: backend.unavailable ?? undefined,
 		signIn: backend.signIn ?? undefined,
 		checking: backend.checking ?? undefined,
+		link: backend.link ?? undefined,
 		models: backend.id === HOTLINE ? models : (own?.(backend.id) ?? backend.models ?? []),
 	}));
 	const checking = anyChecking(agents);

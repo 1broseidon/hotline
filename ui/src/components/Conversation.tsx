@@ -330,6 +330,8 @@ export function Conversation({
 					onOpenWork={onOpenWork}
 					workOpen={workOpen}
 					onProviders={onProviders}
+					// Blank while the tape loads too, so a new conversation never shows another face before its opener.
+					opener={fresh || !loaded}
 				/>
 				<BrowserPip personaId={personaId} name={persona.name} view={session.browser} />
 				{fresh && (

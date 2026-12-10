@@ -24,15 +24,26 @@ describe("the starter card", () => {
 
 describe("what the starters ask", async () => {
 	const { startersFor } = await import("../src/components/Starters");
+	const { FIRST_GOAL } = await import("../src/goals");
 
-	test("a teammate in its own folder with a goal starts on that goal", () => {
+	test("the first teammate, made to help with anything, is asked what anyone asks a new helper", () => {
+		expect(startersFor({ goal: FIRST_GOAL }, true)).toEqual(["What can you do?", "Plan my week with me", "Help me write something"]);
+	});
+
+	test("a teammate in its own folder with a goal of its own starts on that goal", () => {
 		const prompts = startersFor({ goal: "Keep the household running: bills, renewals and the calendar." }, true);
-		expect(prompts[0]).toBe("Given your goal, what's the first thing you'd do?");
-		expect(prompts.join(" ")).not.toContain("command-line game");
+		expect(prompts).toContain("Where should we start?");
+		expect(prompts.join(" ")).not.toContain("game");
 	});
 
 	test("with no goal it makes something, and in a project it reads the code", () => {
-		expect(startersFor({ goal: "  " }, true)[0]).toContain("command-line game");
-		expect(startersFor({ goal: "Keep the household running." }, false)[0]).toBe("Tell me how this project is built and where to start reading.");
+		expect(startersFor({ goal: "  " }, true)).toContain("Make a small game here");
+		expect(startersFor({ goal: "Keep the household running." }, false)[0]).toBe("How is this built?");
+	});
+
+	test("every starter is a pill's few words", () => {
+		for (const [goal, own] of [[FIRST_GOAL, true], ["Code things.", true], ["", true], ["", false]] as const) {
+			for (const prompt of startersFor({ goal }, own)) expect(prompt.split(" ").length).toBeLessThanOrEqual(5);
+		}
 	});
 });

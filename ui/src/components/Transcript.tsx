@@ -126,8 +126,14 @@ export function Transcript({
 	thread,
 	more = false,
 	onEarlier,
+	opener = false,
 }: {
 	personaId: string;
+	/**
+	 * The conversation's opener stands under the tape (Starters): an empty
+	 * tape is left blank for it rather than drawing its own face and goal.
+	 */
+	opener?: boolean;
 	/** Which thread this is, so a card is answered to it; the teammate's main conversation when unset. */
 	thread?: ThreadId;
 	name: string;
@@ -603,6 +609,7 @@ export function Transcript({
 	});
 
 	if (empty) {
+		if (opener) return <div className="flex-1" />;
 		return (
 			<div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-16">
 				<Avatar id={personaId} name={name} size={48} hash={avatarHash} />

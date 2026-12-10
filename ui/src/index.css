@@ -5872,8 +5872,13 @@
 	 * last for the rest, bare at rest with a quiet disc under the pointer.
 	 * The one looked at is filled and ringed; the agent in use carries the
 	 * accent dot; one not ready yet is dimmed until it is looked at. A
-	 * hairline under it; no label over it. */
+	 * hairline under it; no label over it. Where the pane is too narrow for
+	 * every mark at 40 (seven at its narrowest, 300), each is drawn a little
+	 * smaller, all alike and still round, the gaps and the 18 glyphs as they
+	 * are, so the strip never wraps or scrolls; `--tabs` is how many it
+	 * holds (AgentSwitcher.tsx). */
 	.agent-strip {
+		container-type: inline-size;
 		display: flex;
 		gap: 6px;
 		padding: 2px 8px 12px;
@@ -5881,14 +5886,15 @@
 		box-shadow: 0 var(--hairline) 0 var(--line);
 	}
 	.agent-tab {
+		--tab: min(40px, (100cqi - (var(--tabs, 7) - 1) * 6px) / var(--tabs, 7));
 		position: relative;
 		display: flex;
-		width: 40px;
-		height: 40px;
+		width: var(--tab);
+		height: var(--tab);
 		flex: none;
 		align-items: center;
 		justify-content: center;
-		border-radius: 20px;
+		border-radius: 50%;
 		color: var(--ink-2);
 		background: transparent;
 		transition: background-color var(--dur-press) var(--ease-out);

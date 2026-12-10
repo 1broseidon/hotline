@@ -61,8 +61,8 @@ the [iPhone app on TestFlight](https://testflight.apple.com/join/wwK11AS7)
 - **Any model, or the agent you already pay for.** Run Hotline's built-in agent
   on Anthropic, OpenAI, Google, xAI, OpenRouter, a local Ollama, or any
   OpenAI-compatible server — or put a teammate on Claude Code, Codex,
-  Antigravity (`agy`), opencode, or any other ACP agent, under the subscription
-  you already have.
+  Antigravity (`agy`), Grok Build, Muse Code, opencode, or any other ACP agent,
+  under the subscription you already have.
 - **Security that stays out of the way.** Keys and secrets live in your system
   keychain, and a teammate uses them by name without being shown the value.
   Logins are typed for it in its own browser. When it meets a sign-in wall, a

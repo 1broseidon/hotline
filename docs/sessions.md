@@ -143,8 +143,8 @@ archive Hotline does not download). A missing login is not missing: that shows
 up when the session starts.
 
 The registry is data, not code. It is a table of agents Hotline has been taught
-by hand (Grok Build, opencode, Gemini CLI; Claude Code and Codex through
-their ACP adapters), the ACP registry's published catalogue fetched from
+by hand (Grok Build, opencode, Muse Code, Gemini CLI; Claude Code and Codex
+through their ACP adapters; Google Antigravity on the person's own `agy`), the ACP registry's published catalogue fetched from
 `cdn.agentclientprotocol.com` and cached for a day at
 `cache/acp-registry.json` in the data directory, and a probe of what is
 actually installed. A locally installed binary always wins over a
@@ -1484,9 +1484,11 @@ A line sent while an ACP teammate works reaches the running turn when the
 agent offers the steering extension. The agent says so in `initialize`, under
 `_meta.steering.supported`, which is what sets `capabilities.activeInput`.
 Hotline then sends the line as a `_session/steering` request carrying
-`idleBehavior: "promptRequired"`. Claude Code's, Codex's and Muse Code's
-adapters offer it. Gemini CLI, Cursor's CLI, opencode and Grok Build did not
-as of 2026-09-24; their lines wait for the turn to end, as every ACP line did before.
+`idleBehavior: "promptRequired"`. Claude Code's and Codex's adapters offer
+it, as Muse Code's did while it ran on one (until 0.50). Gemini CLI, Cursor's
+CLI, opencode and Grok Build did not as of 2026-09-24, nor Muse Code's own
+`muse acp` as of 1.4.28 (2026-12-10); their lines wait for the turn to end, as
+every ACP line did before.
 
 Lines go one at a time, in the order they were said, and only while Hotline's
 `session/prompt` is out. A line the agent does not take comes back to the

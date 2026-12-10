@@ -38,8 +38,10 @@ with the known limits of this release.
 - The conversation's menu has one Agent page for the agent a teammate runs
   on and for moving it to another. The menu's Agent row opens it, and Back
   is always the menu. Along its top is a strip of marks: Hotline Agent,
-  Claude Code, Codex, Google Antigravity and Grok Build in that order, then
-  "···" for every other agent the registry lists, marked less tested. The
+  Claude Code, Codex, Google Antigravity, Grok Build and Muse Code in that
+  order, then "···" for every other agent the registry lists, marked less
+  tested. Where the pane is too narrow for every mark at full size, each is
+  drawn a little smaller, all alike. The
   agent in use has a dot, and one that is not ready is dimmed. The page
   opens on the agent in use with its effort, Fast and models. Pressing
   another mark only looks: a ready agent lists its models, and picking one
@@ -107,6 +109,11 @@ with the known limits of this release.
   that has switched, the legacy Cursor CLI (`cursor-agent acp`), or the
   legacy Grok CLI. `cursor` is an alias of `grok-build`, and the ACP
   registry's own Cursor entry is no longer listed.
+- Muse Code is a first-class agent, with a mark of its own on the Agent page
+  and in the first run. The ACP registry's own Muse Code entry
+  (`muse-code`, a download) is no longer listed beside the person's own
+  `muse`: `muse-code` is an alias of `muse-acp`, as `cursor` is of
+  `grok-build` (`registry::ALIASES`).
 - Teammates on Cursor, and a desk default of Cursor, move to Grok Build once
   when the desk opens (`backend-id-grok-build`). Model, effort and mode come
   along; one Grok Build does not offer falls to its default, and the

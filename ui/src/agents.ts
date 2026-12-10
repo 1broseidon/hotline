@@ -15,17 +15,19 @@ export const HOTLINE = "hotline";
  * order; every other agent the desk knows is under its last mark, Other
  * agents. Change this list to change them.
  */
-export const FIRST_CLASS: readonly string[] = [HOTLINE, "claude-acp", "codex-acp", "antigravity-acp", "grok-build"];
+export const FIRST_CLASS: readonly string[] = [HOTLINE, "claude-acp", "codex-acp", "antigravity-acp", "grok-build", "muse-acp"];
 
 /** Where Set up sends the person: the docs page that says what each agent needs installed. */
 export const SETUP_DOCS = "https://hotline.dev/docs/setup/teammates/";
 
 /**
- * Ids that name another agent without being one of their own: `cursor` was
- * the Cursor CLI's id through 0.51 and is Grok Build's now (the desk's
- * `grok_build::ALIASES`). Read as that agent, never a row of their own.
+ * Ids that name another agent without being one of their own (the desk's
+ * `registry::ALIASES`): `cursor` was the Cursor CLI's id through 0.51 and is
+ * Grok Build's now; `muse-code` is the registry's own Muse Code, which the
+ * desk runs as the person's `muse` under `muse-acp`. Read as that agent,
+ * never a row of their own.
  */
-const ALIASES: Readonly<Record<string, string>> = { cursor: "grok-build" };
+const ALIASES: Readonly<Record<string, string>> = { cursor: "grok-build", "muse-code": "muse-acp" };
 
 /** The agent an id stands for: an alias is the agent it names. */
 export function canonicalAgent(id: string): string {

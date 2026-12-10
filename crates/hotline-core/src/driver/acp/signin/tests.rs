@@ -193,7 +193,8 @@ async fn a_sign_in_with_an_api_key_says_so() {
 }
 
 /// The methods each first-class agent listed to an `initialize` alone on
-/// 2026-12-08 (no session, no sign-in), as they listed them.
+/// 2026-12-08 (Muse Code on 2026-12-10; no session, no sign-in), as they
+/// listed them.
 fn listed(agent: &str) -> Vec<AuthMethod> {
     let methods = match agent {
         // codex-acp 2.13.0
@@ -215,6 +216,11 @@ fn listed(agent: &str) -> Vec<AuthMethod> {
             {"id": "oauth-business", "name": "Log in with Gemini Enterprise"},
             {"id": "gemini-api-key", "name": "Gemini API key"},
             {"id": "agent-platform", "name": "Gemini Enterprise Agent Platform"},
+        ]),
+        // muse 1.4.28 (`muse acp`)
+        "muse" => serde_json::json!([
+            {"id": "muse-login", "name": "Log in to Muse",
+             "description": "Sign in with a device code shown in your browser."},
         ]),
         // grok 2.0.15
         "grok" => serde_json::json!([{"id": "grok.com", "name": "Cursor"}]),
@@ -258,6 +264,11 @@ fn the_row_signs_in_by_the_agents_own_sign_in_before_a_terminal_and_a_key_last()
     // A key that names no provider names no variable: never the row's.
     assert_eq!(id(&listed("antigravity")[2..3], &|_| true), None);
     assert_eq!(id(&listed("grok"), &none_set).as_deref(), Some("grok.com"));
+    // Muse's one method is its own browser sign-in, not a key.
+    assert_eq!(
+        id(&listed("muse"), &none_set).as_deref(),
+        Some("muse-login")
+    );
 }
 
 #[tokio::test]

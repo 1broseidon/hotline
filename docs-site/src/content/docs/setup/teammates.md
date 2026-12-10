@@ -23,10 +23,11 @@ modes:
 | --- | --- |
 | Claude Code | the `claude` CLI, and `npx` |
 | Codex | the `codex` CLI, and `npx` |
+| Google Antigravity | `agy` 1.5.26 or newer; without it, the registry's own release |
 | Grok Build | `grok` (Grok Build 2.0), or the older `cursor-agent` or `grok` 1.x |
+| Muse Code | the `muse` CLI, Muse Code 1.4.16 or newer |
 | opencode | `opencode` |
 | Gemini CLI | `gemini` |
-| Muse Code | the `muse` CLI, and `npx` |
 
 Hotline also reads the [Agent Client Protocol](https://agentclientprotocol.com)
 registry of published agents once a day, so other agents that speak it show
@@ -35,7 +36,8 @@ missing, usually a CLI that is not installed, or installed for another
 account or outside the `PATH` Hotline sees.
 
 Hotline does not install the CLIs above for you. `npx` fetches the small
-adapter that Claude Code, Codex and Muse Code speak through. An agent the
+adapter that Claude Code and Codex speak through; the others above speak
+to Hotline themselves. An agent the
 registry publishes as a ready-made download is fetched the first time it
 starts, checked against its published checksum when there is one, and kept
 in the data directory.
@@ -51,9 +53,19 @@ its own. File reads and writes the tool asks Hotline to do stay inside the
 teammate's folders. A tool's own shell is not confined by Hotline: choosing
 one trusts its permission model.
 
-A message you send while a Claude Code, Codex or Muse Code teammate is
-working reaches the task it is on. Other tools read it when they finish the
-turn.
+A message you send while a Claude Code or Codex teammate is working
+reaches the task it is on. Other tools read it when they finish the turn.
+
+### Muse Code
+
+Hotline runs the Muse Code you use in your terminal, as `muse acp`, with
+your own Muse login. That needs Muse Code 1.4.16 or newer, where `muse acp`
+is on by default; `muse --version` says which you have. Signed out, its
+row's **Sign in** runs Muse's own login: approve the code it shows in your
+browser. `muse login` in a terminal does the same.
+
+The agent registry also publishes Muse Code as a download. Hotline does not
+list that one: Muse Code is always your own `muse`.
 
 ### Grok Build
 
@@ -90,9 +102,9 @@ The **Agent** row at the foot of the conversation's menu names the agent a
 teammate runs on and its model, and opens that agent's page: its effort,
 fast mode where the model has one, its models, and the plan it reports.
 Back from there is the list of agents: Hotline Agent, Claude Code, Codex,
-Google Antigravity and Grok Build, those ready first, then those that need
-setting up, each with the one key that does it (**Sign in**, **Set up**, or
-**Connect** for Hotline Agent without an account). **Sign in** runs the
+Google Antigravity, Grok Build and Muse Code, those ready first, then those
+that need setting up, each with the one key that does it (**Sign in**,
+**Set up**, or **Connect** for Hotline Agent without an account). **Sign in** runs the
 agent's own login right on its row, in your browser or in a small terminal
 over the window (with **Open** and the address's host when it shows a
 sign-in link), and leaves the teammate where it is; signed in, the agent

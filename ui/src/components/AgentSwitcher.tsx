@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConfigChoice } from "../generated/contract";
 import { type Agent, type AgentRow, agentPage, anyChecking, atTheDesk, canonicalAgent, FIRST_CLASS, HOTLINE, keepPlaces, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETUP_DOCS, signInTerminal, type Switching, wholeLink } from "../agents";
@@ -251,11 +251,12 @@ export function AgentPage({
  * The page's strip: one mark per first-class agent and a last one for the
  * rest. The one looked at is filled and ringed; the agent in use carries
  * the dot; one that cannot be switched to yet is dimmed until looked at.
- * The arrows move along it.
+ * The arrows move along it. It says how many marks it holds, so a pane too
+ * narrow for them all at full size draws each a little smaller, all alike.
  */
 function AgentStrip({ tabs, shown, dot, onLook }: { tabs: { id: string; name: string; dim: boolean }[]; shown: string; dot: string; onLook(id: string): void }) {
 	return (
-		<div className="agent-strip" role="tablist" aria-label="Agents" onKeyDown={onTablistKey}>
+		<div className="agent-strip" role="tablist" aria-label="Agents" style={{ "--tabs": tabs.length } as CSSProperties} onKeyDown={onTablistKey}>
 			{tabs.map((tab) => {
 				const selected = tab.id === shown;
 				return (

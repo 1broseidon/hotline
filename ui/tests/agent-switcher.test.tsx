@@ -114,9 +114,10 @@ afterEach(async () => {
 
 const opus: ConfigChoice = { id: "opus", name: "Opus 5.5" };
 const backend = (id: string, name: string, more: Partial<BackendChoice> = {}): BackendChoice => ({ id, name, description: "", ...more });
-/** A desk as the mock draws it: Claude Code in use, Codex ready, Antigravity signed out, Grok Build not installed, three more behind the door. */
+/** A desk as the mock draws it: Claude Code in use, Codex and Muse Code ready, Antigravity signed out, Grok Build not installed, more behind the door. */
 const desk = (): BackendChoice[] => [
 	backend("hotline", "Hotline Agent"),
+	backend("muse-acp", "Muse Code", { models: [{ id: "muse-wonder-1.0", name: "muse-wonder-1.0" }] }),
 	backend("grok-build", "Grok Build", { unavailable: "Not installed" }),
 	backend("antigravity-acp", "Google Antigravity", { signIn: true, models: [{ id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" }] }),
 	backend("codex-acp", "Codex", { models: [{ id: "gpt-5.5", name: "GPT-5.5" }, { id: "gpt-5.5-mini", name: "GPT-5.5 Mini" }] }),
@@ -208,10 +209,14 @@ async function reopen(row: RosterEntry = entry()) {
 const signedIn = (id: string) => { listed = listed.map((one) => (one.id === id ? { ...one, signIn: false } : one)); };
 
 test("the strip: a mark per first-class agent in its fixed order, then one for the rest; the agent in use looked at and dotted, the ones not ready dimmed", async () => {
-	expect(agents.FIRST_CLASS).toEqual(["hotline", "claude-acp", "codex-acp", "antigravity-acp", "grok-build"]);
+	expect(agents.FIRST_CLASS).toEqual(["hotline", "claude-acp", "codex-acp", "antigravity-acp", "grok-build", "muse-acp"]);
 	await showPage();
 	expect(container.querySelector('.agent-strip[role="tablist"]')).not.toBeNull();
-	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "Other agents"]);
+	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "Muse Code", "Other agents"]);
+	// Seven marks fit the pane at its narrowest: each a little smaller, all alike, never wrapped or scrolled.
+	expect(container.querySelector<HTMLElement>(".agent-strip")?.style.getPropertyValue("--tabs")).toBe("7");
+	const css = await Bun.file(new URL("../src/index.css", import.meta.url)).text();
+	expect(css).toMatch(/\.agent-tab \{\s*--tab: min\(40px, \(100cqi - \(var\(--tabs, 7\) - 1\) \* 6px\) \/ var\(--tabs, 7\)\);[^}]*width: var\(--tab\);\s*height: var\(--tab\);\s*flex: none;/);
 	expect(selected()).toBe("Claude Code");
 	expect(dotOn()).toEqual(["Claude Code"]);
 	expect(tab("Claude Code").getAttribute("aria-label")).toBe("Claude Code, in use");
@@ -220,8 +225,10 @@ test("the strip: a mark per first-class agent in its fixed order, then one for t
 	await look("Grok Build");
 	expect(dimmed()).toEqual(["Google Antigravity"]);
 	// One tab in the keys' path, the one looked at; the arrows move along the strip.
-	expect(tabs().map((one) => one.tabIndex)).toEqual([-1, -1, -1, -1, 0, -1]);
+	expect(tabs().map((one) => one.tabIndex)).toEqual([-1, -1, -1, -1, 0, -1, -1]);
 	await act(async () => tab("Grok Build").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+	expect(selected()).toBe("Muse Code");
+	await act(async () => tab("Muse Code").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
 	expect(selected()).toBe("Other agents");
 	expect(document.activeElement).toBe(tab("Other agents"));
 	await act(async () => tab("Other agents").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
@@ -572,7 +579,7 @@ test("the last mark holds the other agents: less tested, ready ones a press away
 test("the last mark stands only when the desk lists other agents", async () => {
 	listed = desk().filter((one) => agents.FIRST_CLASS.includes(one.id));
 	await showPage();
-	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
+	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "Muse Code"]);
 	expect(container.querySelector(".agent-others")).toBeNull();
 });
 
@@ -644,13 +651,44 @@ async function reopenList() {
 test("Grok Build is one mark: a teammate stored on its old id, cursor, is on it, and cursor is never one of its own", async () => {
 	listed = [...desk().map((one) => (one.id === "grok-build" ? backend("grok-build", "Grok Build") : one)), backend("cursor", "Cursor")];
 	await showPage(entry("cursor"));
-	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "Other agents"]);
+	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "Muse Code", "Other agents"]);
 	expect(selected()).toBe("Grok Build");
 	expect(dotOn()).toEqual(["Grok Build"]);
 	expect(line()).toBe("In use");
 	await look("Other agents");
 	expect(titles()).not.toContain("Cursor");
 	expect(agents.canonicalAgent("cursor")).toBe("grok-build");
+});
+
+test("Muse Code is one mark: the registry's own muse-code is read as it and is never a row of its own", async () => {
+	listed = [...desk(), backend("muse-code", "Muse Code")];
+	await showPage(entry("muse-code"));
+	expect(tabs().filter((one) => one.title === "Muse Code")).toHaveLength(1);
+	expect(selected()).toBe("Muse Code");
+	expect(dotOn()).toEqual(["Muse Code"]);
+	expect(line()).toBe("In use");
+	await look("Other agents");
+	expect(titles()).not.toContain("Muse Code");
+	expect(agents.canonicalAgent("muse-code")).toBe("muse-acp");
+});
+
+test("Muse Code stands as every first-class agent does: ready lists its models, signed out signs in on its row, not installed sets up", async () => {
+	await showPage();
+	await look("Muse Code");
+	expect(name()).toBe("Muse Code");
+	expect(line()).toBe("Ready · Pick a model to switch");
+	expect(modelNames()).toEqual(["muse-wonder-1.0"]);
+	listed = desk().map((one) => (one.id === "muse-acp" ? backend("muse-acp", "Muse Code", { signIn: true }) : one));
+	await reopen();
+	expect(dimmed()).toContain("Muse Code");
+	await look("Muse Code");
+	expect(line()).toBe("Signed out");
+	expect(key()?.textContent).toBe("Sign in");
+	listed = desk().map((one) => (one.id === "muse-acp" ? backend("muse-acp", "Muse Code", { unavailable: "Not installed" }) : one));
+	await reopen();
+	await look("Muse Code");
+	expect(line()).toBe("Not installed");
+	expect(key()?.textContent).toBe("Set up↗");
 });
 
 /** The desk's list with Antigravity not installed. */

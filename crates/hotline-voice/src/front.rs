@@ -354,7 +354,9 @@ fn person_allows(what: StopWhat, heard: &str, running: &RunningWork) -> Option<S
         }
         StopWhat::Helper(id) => {
             let item = running.helpers.iter().find(|helper| is_helper(helper, &id));
-            let kept = item.is_some_and(|item| person.keeps_helper(item));
+            // One this cannot place is not stopped while the person's words
+            // keep anything: the room may still place it, on a kept piece.
+            let kept = item.map_or(person.keeps, |item| person.keeps_helper(item));
             let named = item.is_some_and(|item| person.named.contains(&item.id));
             let allowed = !kept && (named || !person.names_any());
             allowed.then_some(StopWhat::Helper(id))
@@ -363,13 +365,16 @@ fn person_allows(what: StopWhat, heard: &str, running: &RunningWork) -> Option<S
 }
 
 /// Whether `work`, as a `stop` call names a helper, is `helper`: its id, an
-/// id's start (as the room takes it), or its title.
+/// id's start (as the room takes it), a longer piece of the id it is cut
+/// from (the room knows the whole id and takes any start of it; the front
+/// knows only the short one), or its title.
 fn is_helper(helper: &WorkItem, work: &str) -> bool {
     let work = work.trim().to_lowercase();
     let id = helper.id.to_lowercase();
     !work.is_empty()
         && (id == work
             || (work.chars().count() >= 4 && id.starts_with(&work))
+            || (!id.is_empty() && work.starts_with(&id))
             || plain(&helper.title).trim() == work)
 }
 
@@ -1808,6 +1813,20 @@ mod tests {
             person_allows(what, heard, running)
         };
         assert_eq!(allows(StopWhat::All, except, &helpers), Some(tide()));
+        // A kept piece named by more of its id than the front holds, as the
+        // room would still take it, or by nothing the front can place.
+        for spelled in ["a1b2c3d4-", "a1b2c3d4-9f0e", "A1B2C3D4-", "nothing-known"] {
+            assert_eq!(
+                allows(StopWhat::Helper(spelled.into()), except, &all),
+                None,
+                "{spelled}"
+            );
+        }
+        assert_eq!(
+            allows(StopWhat::Helper("e5f6a7b8-".into()), except, &all),
+            Some(StopWhat::Helper("e5f6a7b8-".into())),
+            "the piece they did not keep, however much of its id is given"
+        );
         assert_eq!(allows(StopWhat::All, except, &all), None);
         assert_eq!(allows(boat(), except, &all), None);
         assert_eq!(

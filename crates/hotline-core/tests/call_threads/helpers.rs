@@ -908,6 +908,13 @@ async fn a_stop_on_a_call_needs_the_persons_stop_words_and_reaches_only_the_call
             answer.starts_with("Nothing was stopped: the person's words keep that work running"),
             "{provider}: {answer}"
         );
+        // Nor by more of its id than the front holds, which the room takes.
+        stop("kept-boats-longer", &boat_key[..9]).await;
+        let answer = result(&mut asked, "kept-boats-longer").await;
+        assert!(
+            answer.starts_with("Nothing was stopped: the person's words keep that work running"),
+            "{provider}: {answer}"
+        );
         let after = check(&events, &mut asked, "after-refusals").await;
         assert!(all_run(&after), "{provider}: nothing stopped: {after}");
         // A stop said for the desk's own thread does not reach it.

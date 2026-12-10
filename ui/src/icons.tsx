@@ -209,7 +209,13 @@ export const ArrowLeftIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
-export const ArrowDownIcon = ({ className }: IconProps) => (
+export const ArrowRightIcon = ({ className }: IconProps) => (
+	<Icon className={className} strokeWidth={1.75}>
+		<path d="M3.5 8h9M8.75 4.25L12.5 8l-3.75 3.75" />
+	</Icon>
+);
+
+export const ArrowDownIcon =({ className }: IconProps) => (
 	<Icon className={className} strokeWidth={1.75}>
 		<path d="M8 3.5v9M4.25 8.75L8 12.5l3.75-3.75" />
 	</Icon>

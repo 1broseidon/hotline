@@ -3038,6 +3038,525 @@
 		font-size: var(--text-sm);
 		color: var(--ink-3);
 	}
+
+	/* TEMPORARY (feat/welcome-pizazz): the greeting's candidate looks
+	 * (HelloLooks.tsx, `?hello=a|b|c`). Every colour is named here for both
+	 * palettes; the ground fills the pane behind the stage. Motion is
+	 * transform only and never starts from nothing, so a window held at its
+	 * first frame still reads; under Reduce motion everything stands still. */
+	.wz-ground,
+	.wz-look {
+		/* The one key. Ink: near-white in dark, near-black in light, with a
+		 * mint disc carrying the arrow. Mint: a lit gem. */
+		--key-ring: oklch(78.7% 0.128 163 / 0.5);
+		--mark-top: oklch(86% 0.12 163);
+		--mark-foot: oklch(70% 0.135 166);
+		--mark-glow: oklch(78.7% 0.128 163 / 0.28);
+	}
+	.wz-key[data-tone="ink"] {
+		--key-bg: linear-gradient(180deg, oklch(99% 0.004 165), oklch(90.5% 0.012 172));
+		--key-bg-hover: linear-gradient(180deg, oklch(100% 0 0), oklch(94% 0.012 172));
+		--key-ink: oklch(18% 0.02 205);
+		--key-chip: var(--accent);
+		--key-chip-ink: var(--on-accent);
+		--key-shadow:
+			inset 0 -1px 0 oklch(0% 0 0 / 0.12),
+			0 1px 2px oklch(0% 0 0 / 0.45),
+			0 14px 34px -12px oklch(78.7% 0.128 163 / 0.42);
+		--key-shadow-hover:
+			inset 0 -1px 0 oklch(0% 0 0 / 0.12),
+			0 1px 2px oklch(0% 0 0 / 0.45),
+			0 18px 40px -12px oklch(78.7% 0.128 163 / 0.55);
+	}
+	.wz-key[data-tone="mint"] {
+		--key-bg: linear-gradient(180deg, oklch(88% 0.12 163), oklch(74% 0.14 164));
+		--key-bg-hover: linear-gradient(180deg, oklch(91% 0.11 163), oklch(78% 0.14 164));
+		--key-ink: oklch(21% 0.05 165);
+		--key-chip: oklch(21% 0.05 165 / 0.13);
+		--key-chip-ink: oklch(21% 0.05 165);
+		--key-ring: oklch(88% 0.12 163 / 0.5);
+		--key-shadow:
+			inset 0 1px 0 oklch(100% 0 0 / 0.55),
+			inset 0 -1px 0 oklch(35% 0.08 165 / 0.3),
+			0 1px 2px oklch(0% 0 0 / 0.4),
+			0 14px 36px -10px oklch(78% 0.15 163 / 0.5);
+		--key-shadow-hover:
+			inset 0 1px 0 oklch(100% 0 0 / 0.6),
+			inset 0 -1px 0 oklch(35% 0.08 165 / 0.3),
+			0 1px 2px oklch(0% 0 0 / 0.4),
+			0 18px 44px -10px oklch(78% 0.15 163 / 0.62);
+	}
+	:root[data-theme="light"] :is(.wz-ground, .wz-look) {
+		--key-ring: oklch(55% 0.13 165 / 0.4);
+		--mark-top: oklch(77% 0.15 163);
+		--mark-foot: oklch(61% 0.14 167);
+		--mark-glow: oklch(55% 0.14 163 / 0.3);
+	}
+	:root[data-theme="light"] .wz-key[data-tone="ink"] {
+		--key-bg: linear-gradient(180deg, oklch(31% 0.022 200), oklch(18.5% 0.018 212));
+		--key-bg-hover: linear-gradient(180deg, oklch(36% 0.024 200), oklch(23% 0.02 212));
+		--key-ink: oklch(99% 0.002 165);
+		--key-chip: oklch(80% 0.14 163);
+		--key-chip-ink: oklch(22% 0.05 165);
+		--key-shadow:
+			inset 0 1px 0 oklch(100% 0 0 / 0.16),
+			0 0 0 1px oklch(16% 0.02 212),
+			0 2px 4px oklch(20% 0.02 210 / 0.2),
+			0 14px 30px -12px oklch(22% 0.05 190 / 0.6);
+		--key-shadow-hover:
+			inset 0 1px 0 oklch(100% 0 0 / 0.16),
+			0 0 0 1px oklch(16% 0.02 212),
+			0 2px 4px oklch(20% 0.02 210 / 0.2),
+			0 18px 36px -12px oklch(22% 0.05 190 / 0.7);
+	}
+	:root[data-theme="light"] .wz-key[data-tone="mint"] {
+		--key-bg: linear-gradient(180deg, oklch(77% 0.15 163), oklch(64% 0.145 165));
+		--key-bg-hover: linear-gradient(180deg, oklch(80% 0.15 163), oklch(67% 0.145 165));
+		--key-ink: oklch(19% 0.05 165);
+		--key-chip: oklch(19% 0.05 165 / 0.12);
+		--key-chip-ink: oklch(19% 0.05 165);
+		--key-ring: oklch(55% 0.13 165 / 0.4);
+		--key-shadow:
+			inset 0 1px 0 oklch(100% 0 0 / 0.5),
+			0 0 0 1px oklch(50% 0.11 165 / 0.75),
+			0 2px 4px oklch(40% 0.1 165 / 0.22),
+			0 14px 30px -10px oklch(52% 0.15 163 / 0.6);
+		--key-shadow-hover:
+			inset 0 1px 0 oklch(100% 0 0 / 0.5),
+			0 0 0 1px oklch(50% 0.11 165 / 0.75),
+			0 2px 4px oklch(40% 0.1 165 / 0.22),
+			0 18px 36px -10px oklch(52% 0.15 163 / 0.7);
+	}
+
+	.welcome:has(> .wz-ground) {
+		background: var(--canvas);
+	}
+	.wz-ground {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		border-radius: inherit;
+		pointer-events: none;
+		background: var(--ground);
+	}
+	.wz-look {
+		position: relative;
+		z-index: 1;
+		width: min(560px, calc(100% - 48px));
+	}
+	.wz-look .wz-title {
+		font-size: 52px;
+		line-height: 1.04;
+		font-weight: 700;
+		letter-spacing: -0.034em;
+		text-wrap: balance;
+	}
+	.wz-look .wz-lead {
+		margin-top: 14px;
+		font-size: 18px;
+		line-height: 26px;
+		letter-spacing: -0.006em;
+	}
+	.wz-look .wz-cta {
+		margin-top: 36px;
+	}
+	@container (min-width: 720px) {
+		.wz-look:is([data-look="b"], [data-look="c"]) .wz-title {
+			font-size: 56px;
+		}
+	}
+	@container (max-width: 560px) {
+		.wz-look .wz-title {
+			font-size: 40px;
+		}
+		.wz-look .wz-lead {
+			margin-top: 10px;
+			font-size: 16px;
+			line-height: 24px;
+		}
+	}
+	.wz-key {
+		position: relative;
+		height: 50px;
+		min-width: 172px;
+		gap: 14px;
+		padding: 0 12px 0 30px;
+		border-radius: 999px;
+		font-size: 16px;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		background: var(--key-bg);
+		color: var(--key-ink);
+		box-shadow: var(--key-shadow);
+		transition:
+			transform var(--dur-open) var(--ease-out),
+			box-shadow var(--dur-open) var(--ease-out);
+	}
+	.wz-key-arrow {
+		display: inline-grid;
+		width: 30px;
+		height: 30px;
+		place-items: center;
+		border-radius: 50%;
+		background: var(--key-chip);
+		color: var(--key-chip-ink);
+		transition: transform var(--dur-move) var(--ease-out);
+	}
+	.wz-key:hover {
+		background: var(--key-bg-hover);
+		box-shadow: var(--key-shadow-hover);
+		transform: translateY(-1px);
+	}
+	.wz-key:hover .wz-key-arrow {
+		transform: translateX(3px);
+	}
+	.wz-key:active {
+		box-shadow: var(--key-shadow);
+		transform: translateY(1px) scale(0.985);
+		transition-duration: var(--dur-press);
+	}
+	:root:not([data-input="pointer"]) .wz-key:focus-visible {
+		outline: 3px solid var(--key-ring);
+		outline-offset: 3px;
+	}
+	.wz-live-mark {
+		display: block;
+		height: auto;
+		aspect-ratio: 56 / 28.5;
+		overflow: visible;
+	}
+	.wz-mark-top {
+		stop-color: var(--mark-top);
+	}
+	.wz-mark-foot {
+		stop-color: var(--mark-foot);
+	}
+	/* A blink: the lid drops over the top of each pupil, leaving its lower
+	 * rim as a closed eye, for about a fifth of a second in seven. */
+	.wz-lid {
+		transform: scaleY(0);
+		transform-box: fill-box;
+		transform-origin: 50% 0;
+		animation: wz-blink 7.2s linear 2.4s infinite;
+	}
+	@keyframes wz-blink {
+		0%,
+		95% {
+			transform: scaleY(0);
+		}
+		96.1%,
+		96.6% {
+			transform: scaleY(1);
+		}
+		98%,
+		100% {
+			transform: scaleY(0);
+		}
+	}
+
+	/* A: the team shows up. Six faces on the back half of a ring round the
+	 * mark, the mark's centre 140 down a 440 by 208 box. */
+	.wz-ground[data-look="a"] {
+		--ground:
+			radial-gradient(38% 34% at 50% 36%, oklch(78.7% 0.128 163 / 0.17), transparent 72%),
+			radial-gradient(60% 50% at 50% 112%, oklch(55% 0.08 235 / 0.2), transparent 70%),
+			linear-gradient(180deg, oklch(18% 0.014 195), oklch(14.5% 0.008 240));
+		--dot: oklch(100% 0 0 / 0.07);
+	}
+	:root[data-theme="light"] .wz-ground[data-look="a"] {
+		--ground:
+			radial-gradient(38% 34% at 50% 36%, oklch(86% 0.12 163 / 0.85), transparent 72%),
+			radial-gradient(70% 50% at 50% 115%, oklch(87% 0.06 240 / 0.85), transparent 70%),
+			linear-gradient(180deg, oklch(94.5% 0.03 170), oklch(97% 0.012 195) 55%, oklch(94% 0.016 238));
+		--dot: oklch(32% 0.04 200 / 0.14);
+	}
+	.wz-ground[data-look="a"]::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		background: radial-gradient(circle, var(--dot) 0.9px, transparent 1.4px) 50% 50% / 22px 22px;
+		mask-image: radial-gradient(48% 46% at 50% 38%, #000, transparent 78%);
+	}
+	.wz-look[data-look="a"] {
+		--gap: oklch(17% 0.012 200);
+		--drop: oklch(0% 0 0 / 0.6);
+		--orbit: oklch(100% 0 0 / 0.12);
+	}
+	:root[data-theme="light"] .wz-look[data-look="a"] {
+		--gap: oklch(100% 0 0);
+		--drop: oklch(25% 0.04 200 / 0.4);
+		--orbit: oklch(35% 0.05 180 / 0.2);
+	}
+	.wz-gathering {
+		--k: 1;
+		position: relative;
+		width: calc(440px * var(--k));
+		max-width: 100%;
+		height: calc(222px * var(--k));
+		margin-bottom: 34px;
+	}
+	@container (min-width: 720px) {
+		.wz-gathering {
+			--k: 1.16;
+		}
+	}
+	.wz-gathering-mark {
+		position: absolute;
+		top: calc(150px * var(--k));
+		width: calc(156px * var(--k));
+		left: 50%;
+		translate: -50% -50%;
+		filter: drop-shadow(0 12px 28px var(--mark-glow));
+	}
+	.wz-orbit {
+		position: absolute;
+		top: calc(30px * var(--k));
+		left: calc(50% - 186px * var(--k));
+		width: calc(372px * var(--k));
+		height: calc(240px * var(--k));
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1px var(--orbit);
+		mask-image: linear-gradient(180deg, #000 40%, transparent 66%);
+	}
+	.wz-member {
+		position: absolute;
+		top: calc((150px + var(--y)) * var(--k));
+		left: calc(50% + var(--x) * var(--k));
+		width: calc(var(--size) * var(--k));
+		height: calc(var(--size) * var(--k));
+		margin: calc(var(--size) * var(--k) / -2) 0 0 calc(var(--size) * var(--k) / -2);
+		animation: wz-gather 1200ms var(--ease-out) var(--late) both;
+	}
+	/* Each arrives from a little nearer the mark, a little smaller, and settles. */
+	@keyframes wz-gather {
+		from {
+			transform: translate(calc(var(--x) * -0.22), calc(var(--y) * -0.22)) scale(0.86);
+		}
+	}
+	.wz-member-float {
+		display: block;
+		width: 100%;
+		height: 100%;
+		animation: wz-float var(--float) var(--ease-in-out) var(--float-at) infinite alternate;
+	}
+	@keyframes wz-float {
+		from {
+			transform: translateY(-2.5px);
+		}
+		to {
+			transform: translateY(2.5px);
+		}
+	}
+	.wz-member-face {
+		display: block;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		border-radius: 50%;
+		background: color-mix(in oklab, var(--bubble-mark) 30%, var(--gap));
+		box-shadow:
+			0 0 0 2.5px var(--gap),
+			0 0 0 4px var(--bubble-mark),
+			0 12px 24px -10px var(--drop);
+	}
+	.wz-member-face > img {
+		display: block;
+		width: 100%;
+		height: 100%;
+	}
+
+	/* B: the mark comes alive, big, in a ring, on three drifting lights. */
+	.wz-ground[data-look="b"] {
+		--ground: linear-gradient(180deg, oklch(15.5% 0.016 205), oklch(12.5% 0.01 245));
+		--light-1: oklch(70% 0.14 163 / 0.36);
+		--light-2: oklch(64% 0.11 200 / 0.3);
+		--light-3: oklch(58% 0.12 258 / 0.26);
+	}
+	:root[data-theme="light"] .wz-ground[data-look="b"] {
+		--ground: linear-gradient(180deg, oklch(94.5% 0.03 168), oklch(96.5% 0.014 215));
+		--light-1: oklch(84% 0.14 163 / 0.85);
+		--light-2: oklch(87% 0.095 205 / 0.75);
+		--light-3: oklch(85% 0.08 262 / 0.7);
+	}
+	.wz-light {
+		position: absolute;
+		aspect-ratio: 1;
+		border-radius: 50%;
+		will-change: transform;
+	}
+	.wz-light[data-light="1"] {
+		top: -28%;
+		left: 4%;
+		width: 74%;
+		background: radial-gradient(closest-side, var(--light-1), transparent);
+		animation: wz-drift-1 31s var(--ease-in-out) infinite alternate;
+	}
+	.wz-light[data-light="2"] {
+		top: -6%;
+		right: -16%;
+		width: 62%;
+		background: radial-gradient(closest-side, var(--light-2), transparent);
+		animation: wz-drift-2 37s var(--ease-in-out) infinite alternate;
+	}
+	.wz-light[data-light="3"] {
+		bottom: -44%;
+		left: -12%;
+		width: 70%;
+		background: radial-gradient(closest-side, var(--light-3), transparent);
+		animation: wz-drift-3 26s var(--ease-in-out) infinite alternate;
+	}
+	@keyframes wz-drift-1 {
+		to {
+			transform: translate(12%, 8%) scale(1.08);
+		}
+	}
+	@keyframes wz-drift-2 {
+		to {
+			transform: translate(-14%, 10%) scale(0.92);
+		}
+	}
+	@keyframes wz-drift-3 {
+		to {
+			transform: translate(16%, -8%) scale(1.1);
+		}
+	}
+	.wz-look[data-look="b"] {
+		--halo: oklch(78.7% 0.128 163 / 0.2);
+		--disc: oklch(100% 0 0 / 0.035);
+		--disc-edge: inset 0 1px 0 oklch(100% 0 0 / 0.08);
+		--ring: oklch(100% 0 0 / 0.1);
+		--ring-lit: oklch(86% 0.12 163 / 0.9);
+	}
+	:root[data-theme="light"] .wz-look[data-look="b"] {
+		--halo: oklch(100% 0 0 / 0.6);
+		--disc: oklch(100% 0 0 / 0.62);
+		--disc-edge: inset 0 1px 0 oklch(100% 0 0 / 0.9), 0 24px 48px -20px oklch(40% 0.1 170 / 0.35);
+		--ring: oklch(40% 0.06 175 / 0.14);
+		--ring-lit: oklch(62% 0.13 165 / 0.7);
+	}
+	.wz-halo {
+		position: relative;
+		display: grid;
+		width: 280px;
+		height: 280px;
+		margin-bottom: 30px;
+		place-items: center;
+	}
+	.wz-halo::before {
+		content: "";
+		position: absolute;
+		inset: -24px;
+		border-radius: 50%;
+		background: radial-gradient(closest-side, var(--halo), transparent);
+	}
+	.wz-halo-ring {
+		position: absolute;
+		inset: 0;
+		border-radius: 50%;
+		background: var(--disc);
+		box-shadow:
+			inset 0 0 0 1px var(--ring),
+			var(--disc-edge);
+	}
+	.wz-halo-ring::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: 50%;
+		background: conic-gradient(from 200deg, transparent 0deg, var(--ring-lit) 70deg, transparent 140deg);
+		mask-image: radial-gradient(closest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px));
+		animation: wz-turn 48s linear infinite;
+	}
+	@keyframes wz-turn {
+		to {
+			transform: rotate(1turn);
+		}
+	}
+	.wz-halo .wz-live-mark {
+		position: relative;
+		filter: drop-shadow(0 18px 36px var(--mark-glow));
+	}
+
+	/* C: the waterline. The mark is the horizon, so wide its pupils sit just
+	 * above the pane's foot; the words stand in the sky over it. */
+	:is(.wz-ground, .wz-look)[data-look="c"] {
+		--mark-w: min(700px, 104cqi);
+		--mark-top: oklch(82% 0.125 163);
+		--mark-foot: oklch(50% 0.1 172);
+	}
+	:root[data-theme="light"] :is(.wz-ground, .wz-look)[data-look="c"] {
+		--mark-top: oklch(78% 0.15 163);
+		--mark-foot: oklch(56% 0.13 170);
+	}
+	.wz-ground[data-look="c"] {
+		--ground: linear-gradient(180deg, oklch(15% 0.01 235), oklch(17% 0.018 195) 62%, oklch(21% 0.04 172));
+		--sky-glow: oklch(78.7% 0.128 163 / 0.2);
+		--water: oklch(15% 0.02 190);
+		--surface: oklch(100% 0 0 / 0.22);
+	}
+	:root[data-theme="light"] .wz-ground[data-look="c"] {
+		--ground: linear-gradient(180deg, oklch(96.5% 0.018 225), oklch(95% 0.03 185) 55%, oklch(89% 0.07 168));
+		--sky-glow: oklch(88% 0.12 163 / 0.7);
+		--water: oklch(95.5% 0.022 185);
+		--surface: oklch(100% 0 0 / 0.95);
+	}
+	.wz-sky {
+		position: absolute;
+		inset: 0;
+		background: radial-gradient(60% 48% at 50% 100%, var(--sky-glow), transparent 75%);
+	}
+	.wz-rise {
+		position: absolute;
+		bottom: calc(var(--mark-w) * -0.2);
+		left: calc(50% - var(--mark-w) / 2);
+		width: var(--mark-w);
+		animation: wz-rise 1600ms var(--ease-out) both;
+	}
+	@keyframes wz-rise {
+		from {
+			transform: translateY(56px);
+		}
+	}
+	.wz-water {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		height: 64px;
+		background:
+			linear-gradient(90deg, transparent, var(--surface) 30%, var(--surface) 70%, transparent) top / 100% 1px no-repeat,
+			linear-gradient(180deg, color-mix(in oklab, var(--water) 80%, transparent), var(--water));
+		backdrop-filter: blur(6px);
+	}
+	/* Rings on the water where the mark meets it, wider than its body. */
+	.wz-ripple {
+		position: absolute;
+		bottom: 64px;
+		left: 50%;
+		width: calc(var(--mark-w) * var(--wide));
+		height: calc(var(--mark-w) * 0.05);
+		translate: -50% 50%;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1px var(--surface);
+		mask-image: linear-gradient(180deg, transparent 50%, #000 50%);
+		opacity: var(--fade);
+	}
+	.wz-look[data-look="c"] {
+		margin-top: auto;
+		margin-bottom: auto;
+		padding-bottom: calc(var(--mark-w) * 0.16);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.wz-member,
+		.wz-member-float,
+		.wz-light,
+		.wz-halo-ring::after,
+		.wz-rise,
+		.wz-lid {
+			animation: none;
+		}
+	}
 	.wz-rows {
 		display: flex;
 		flex-direction: column;

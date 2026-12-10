@@ -8,6 +8,7 @@ import { HotlineMark } from "../ui/HotlineMark";
 import { Refusal } from "../ui/Refusal";
 import { wire, type Connection } from "../wire";
 import { ConnectProvider } from "./ConnectProvider";
+import { HelloLook, helloLook } from "./HelloLooks";
 import { ServicePicker } from "./ServicePicker";
 import { isReady, Nav, type SignedHere, TeammateForm, useHotlineModel, useWizardAgents, WizardRow } from "./TeammateForm";
 
@@ -148,6 +149,13 @@ export function Welcome({
 }
 
 function Hello({ onStart }: { onStart(): void }) {
+	// TEMPORARY (feat/welcome-pizazz): `?hello=a|b|c` shows a candidate look; remove with HelloLooks.tsx.
+	const look = helloLook();
+	if (look !== null) return <HelloLook look={look} onStart={onStart} />;
+	return <HelloAsIs onStart={onStart} />;
+}
+
+function HelloAsIs({ onStart }: { onStart(): void }) {
 	const start = useRef<HTMLButtonElement>(null);
 	useEffect(() => start.current?.focus({ preventScroll: true }), []);
 	return (

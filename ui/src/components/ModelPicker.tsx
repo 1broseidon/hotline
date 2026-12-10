@@ -236,13 +236,16 @@ export function ModelPage({
 	extra,
 	notice,
 	onBack,
+	onAgents,
 }: ModelChoices & {
 	/** The agent's other choices, each a picker of its own, at the page's foot. */
 	extra?: ReactNode;
 	/** One quiet line about the agent just chosen, under the state line. */
 	notice?: ReactNode;
-	/** Back to the list of agents. */
+	/** Back to the menu. */
 	onBack(): void;
+	/** Change agent: the list of agents. */
+	onAgents(): void;
 }) {
 	const [level, setLevel] = useState<Level>({ kind: "main" });
 	// A model switch on its way: the model, whether the desk has answered,
@@ -402,24 +405,11 @@ export function ModelPage({
 			}}
 		>
 			<Band>
-				{level.kind === "main" ? (
-					// A breadcrumb: Back says where it goes, the list of agents, and the page's own name follows it.
-					<span className="menu-crumbs">
-						<button type="button" className="control menu-back" title="Back" aria-label="Back to agents" onClick={up}>
-							<ArrowLeftIcon />
-							<span className="menu-back-crumb">Agents</span>
-						</button>
-						<span className="menu-crumb-sep" aria-hidden="true">
-							/
-						</span>
-						<span className="menu-back-title menu-crumb-title">{title}</span>
-					</span>
-				) : (
-					<button type="button" className="control menu-back" title="Back" aria-label="Back" onClick={up}>
-						<ArrowLeftIcon />
-						<span className="menu-back-title">{title}</span>
-					</button>
-				)}
+				{/* Back is the menu from the agent's page, and the page from its More models; Change agent at the foot is the way to the list of agents. */}
+				<button type="button" className="control menu-back" title="Back" aria-label={level.kind === "main" ? "Back to the menu" : "Back"} onClick={up}>
+					<ArrowLeftIcon />
+					<span className="menu-back-title">{title}</span>
+				</button>
 			</Band>
 			{/* How hard it thinks stays put; only the models scroll (owner, 2026-12-01). */}
 			{level.kind === "main" && (
@@ -477,11 +467,11 @@ export function ModelPage({
 								</button>
 							)}
 							{extra}
-							{/* Usage lives on the menu's main view; the page's foot changes the agent, where the breadcrumb goes too. */}
+							{/* Usage lives on the menu's main view; the page's foot changes the agent. */}
 							<div className="model-change-flow">
 								<hr className="menu-rule" />
 								{/* No icon column: its words stand on the content edge, with the hairline, the state line and the labels. */}
-								<button type="button" className="menu-row model-change" data-quiet="" onClick={onBack}>
+								<button type="button" className="menu-row model-change" data-quiet="" onClick={onAgents}>
 									<span className="menu-row-words">
 										<span className="menu-row-title">Change agent</span>
 									</span>

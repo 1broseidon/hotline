@@ -69,6 +69,9 @@ async function page(props: Partial<Props> = {}) {
 				onAddAccount={() => {
 					calls.push("add");
 				}}
+				onAgents={() => {
+					calls.push("agents");
+				}}
 				onBack={() => {
 					calls.push("back");
 				}}
@@ -97,13 +100,13 @@ test("one row per account: a provider with two names each, a provider with one i
 	]);
 });
 
-test("the page is the agent with Back to the list of agents, a state line, the effort as a slider, and its models under each account", async () => {
+test("the page is the agent with Back to the menu, a state line, the effort as a slider, and its models under each account", async () => {
 	const calls = await page();
 	expect(shown().getAttribute("aria-label")).toBe("Hotline Agent");
-	// A breadcrumb: Back names the list it goes to, and the agent's name follows it.
-	expect(back().textContent).toBe("Agents");
-	expect(back().getAttribute("aria-label")).toBe("Back to agents");
-	expect(shown().querySelector(".band .menu-crumbs")?.textContent).toBe("Agents/Hotline Agent");
+	// Back is the page's own name and goes to the menu: no breadcrumb to the list of agents (owner, 2026-12-09).
+	expect(back().textContent).toBe("Hotline Agent");
+	expect(back().getAttribute("aria-label")).toBe("Back to the menu");
+	expect(shown().querySelector(".band .menu-crumbs, .band .menu-back-crumb")).toBeNull();
 	expect(stateLine()).toBe("In use · subscription");
 	// Effort is a slider, not tabs; model and effort stay together on the page.
 	expect(shown().querySelector(".effort-tabs, [role='menuitemradio']")).toBeNull();
@@ -121,7 +124,7 @@ test("the page is the agent with Back to the list of agents, a state line, the e
 	expect(models().map((model) => model.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
 	// The models not in use are in the explaining ink: the row carries no data-on.
 	expect(models().map((model) => model.hasAttribute("data-on"))).toEqual([true, false, false, false, false]);
-	// Change agent at the foot is the one other way to the list of agents (owner, 2026-12-09).
+	// Change agent at the foot is the one way to the list of agents (owner, 2026-12-09).
 	expect(shown().querySelectorAll(".model-change").length).toBe(1);
 	await act(async () => back().click());
 	expect(calls).toEqual(["back"]);
@@ -143,7 +146,7 @@ test("the plan names the account on the state line but its usage is not on the p
 	expect(shown().querySelector(".plan-foot, .plan-meter, [aria-label='Plan usage']")).toBeNull();
 });
 
-test("Change agent at the page's foot, after a hairline under the models, opens the list of agents as the breadcrumb does", async () => {
+test("Change agent at the page's foot, after a hairline under the models, is the one way to the list of agents", async () => {
 	const calls = await page({ choices: [], backendId: "claude-acp", modelId: "opus", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }] });
 	const flow = shown().querySelector(".menu-scroll .model-change-flow")!;
 	expect(flow.querySelector("hr.menu-rule")).not.toBeNull();
@@ -156,9 +159,7 @@ test("Change agent at the page's foot, after a hairline under the models, opens 
 	// After the models, never above them.
 	expect(models().at(-1)!.compareDocumentPosition(flow) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	await act(async () => row.click());
-	expect(calls).toEqual(["back"]);
-	// The breadcrumb is as it was.
-	expect(shown().querySelector(".menu-crumbs .menu-back-crumb")?.textContent).toBe("Agents");
+	expect(calls).toEqual(["agents"]);
 });
 
 test("choosing another model changes it and keeps the page; the model in use, chosen again, does nothing", async () => {
@@ -202,7 +203,7 @@ test("Escape on More models steps up to the page, before the menu hears it", asy
 	let heard = 0;
 	window.addEventListener("keydown", () => (heard += 1));
 	await act(async () => shown().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-	expect(back().getAttribute("aria-label")).toBe("Back to agents");
+	expect(back().getAttribute("aria-label")).toBe("Back to the menu");
 	expect(heard).toBe(0);
 });
 
@@ -250,7 +251,7 @@ async function claudePage(value: string, answer: () => Promise<string | null>, l
 
 test("on a harness the title is the agent; six levels are named short under the slider, Default as Auto which Claude decides", async () => {
 	await claudePage("xhigh", async () => null);
-	expect(shown().querySelector(".band .menu-crumb-title")?.textContent).toBe("Claude Code");
+	expect(shown().querySelector(".band .menu-back-title")?.textContent).toBe("Claude Code");
 	expect(stateLine()).toBe("In use");
 	expect(groupLabels()).toEqual([]);
 	expect(shown().querySelector(".model-page-fixed .menu-label:last-child")?.textContent).toBe("Model");

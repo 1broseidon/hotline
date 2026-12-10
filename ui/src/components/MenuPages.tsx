@@ -95,7 +95,7 @@ export function MenuPageView({
 	switch (page.kind) {
 		case "agents":
 			return (
-				<Frame key={page.others === true ? "others" : "agents"} title={page.others === true ? "Other agents" : "Agents"} label={page.others === true ? "Other agents" : `${persona.name}'s agents`} {...(page.others === true ? { to: "Agents" } : {})} onBack={onBack}>
+				<Frame key={page.others === true ? "others" : "agents"} title={page.others === true ? "Other agents" : "Agents"} label={page.others === true ? "Other agents" : `${persona.name}'s agents`} to={page.others === true ? "Agents" : "the agent"} onBack={onBack}>
 					{page.others === true ? (
 						<OtherAgentsPage entry={entry} models={models} onSaid={onSaid} onOpenAgent={() => onPage({ kind: "model" })} onProviders={onProviders} />
 					) : (
@@ -104,7 +104,7 @@ export function MenuPageView({
 				</Frame>
 			);
 		case "model":
-			return <ModelPageFor entry={entry} roster={roster} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
+			return <ModelPageFor entry={entry} roster={roster} models={models} onBack={onBack} onAgents={() => onPage({ kind: "agents" })} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
 			// A page under Settings goes back to its first page, which puts the focus back on the row that opened it.
 			if (page.section !== undefined)
@@ -217,6 +217,7 @@ function ModelPageFor({
 	roster,
 	models,
 	onBack,
+	onAgents,
 	onSaid,
 	onProviders,
 }: {
@@ -224,6 +225,7 @@ function ModelPageFor({
 	roster: RosterEntry[];
 	models: ConfigChoice[];
 	onBack(): void;
+	onAgents(): void;
 	onSaid(said: string | null): void;
 	onProviders(): void;
 }) {
@@ -256,6 +258,7 @@ function ModelPageFor({
 			// Under the state line, where the page lands: at the list's foot it was sixteen models below the fold.
 			notice={asks !== null && <p className="group-hint">{asks}</p>}
 			onBack={onBack}
+			onAgents={onAgents}
 		/>
 	);
 }

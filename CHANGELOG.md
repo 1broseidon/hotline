@@ -37,8 +37,9 @@ with the known limits of this release.
   turn first, and a line sent meanwhile waits for the switch. If the new
   agent does not start, the teammate goes back to the agent, model and
   effort it was on, the row says why ("Didn't start", "Needs sign-in") and
-  the chat gets one quiet line. The agent's model page ends with a Change
-  agent row that opens the same list.
+  the chat gets one quiet line. The menu's Agent row opens the agent in use, and
+  Back there is the menu. The page ends with a Change agent row, the one way
+  to the list of agents; Back on the list is the agent's page.
 - Sign in on an agent's row runs that agent's own login, in your browser or
   in a terminal sheet over the window, with no teammate moved; the sheet
   offers "Open" and the address's host once it shows a whole sign-in link,

@@ -325,27 +325,38 @@ describe("task-437 in the conversation", () => {
 		expect(container.querySelector(".conversation")).not.toBeNull();
 	});
 
-	test("the Agent row opens straight on the agent in use; Back is the list of agents, and Back again the menu, by key or by Escape", async () => {
+	test("the Agent row opens straight on the agent in use; Change agent is the list of agents, Back there the agent again, and Back on the agent the menu, by key or by Escape", async () => {
 		await openNell();
 		await press(key());
 		const agentRow = [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu .menu-foot button.menu-row")].find((row) => row.textContent?.startsWith("Agent"));
 		await press(agentRow);
 		const page = () => container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label");
+		const back = () => container.querySelector("#conversation-menu .menu-back");
 		expect(page()).toBe("Hotline Agent");
 		expect(container.querySelector("#conversation-menu .state-line")?.textContent).toBe("In use");
-		await press(container.querySelector("#conversation-menu .menu-back"));
+		expect(back()?.getAttribute("aria-label")).toBe("Back to the menu");
+		// Change agent at the page's foot is the one way to the list.
+		await press(container.querySelector("#conversation-menu .model-change"));
 		expect(page()).toBe("Nell's agents");
 		expect(container.querySelector("#conversation-menu .agent-row[data-in-use] .menu-row-title")?.textContent).toBe("Hotline Agent");
+		// Back from the list is the agent's page, by its key or by Escape.
+		expect(back()?.getAttribute("aria-label")).toBe("Back to the agent");
+		await press(back());
+		expect(page()).toBe("Hotline Agent");
+		await press(container.querySelector("#conversation-menu .model-change"));
+		await pressEscape();
+		expect(page()).toBe("Hotline Agent");
 		// The agent in use opens its page again from its row.
+		await press(container.querySelector("#conversation-menu .model-change"));
 		await press(container.querySelector("#conversation-menu .agent-row[data-in-use]"));
 		expect(page()).toBe("Hotline Agent");
-		await pressEscape();
-		expect(page()).toBe("Nell's agents");
-		// Back from the list, by its key, is the menu's main page.
-		expect(container.querySelector("#conversation-menu .menu-back")?.getAttribute("aria-label")).toBe("Back to the menu");
-		await press(container.querySelector("#conversation-menu .menu-back"));
+		// Back on the agent's page is the menu's main page, never the list.
+		await press(back());
 		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
 		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
+		await press(agentRow && [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu .menu-foot button.menu-row")].find((row) => row.textContent?.startsWith("Agent")));
+		await pressEscape();
+		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
 	});
 
 	test("the key stays in place as the menu opens and closes: one element in the corner, over no band, its lines an X while open", async () => {

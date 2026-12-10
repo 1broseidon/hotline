@@ -50,9 +50,10 @@ export type SettingsSection = "folders" | "computer" | "secrets" | "tools" | "sc
 
 /** Escape or Back on a page: the page it came from, else the menu (null). */
 export const pageBack = (page: MenuPage): MenuPage | null => {
-	// The agent in use and Other agents are under the list of agents.
-	if (page.kind === "model") return { kind: "agents" };
-	if (page.kind === "agents") return page.others === true ? { kind: "agents" } : null;
+	// The agent's page is under the menu; the list of agents opens from its
+	// Change agent row and goes back to it, and Other agents is under the list.
+	if (page.kind === "model") return null;
+	if (page.kind === "agents") return page.others === true ? { kind: "agents" } : { kind: "model" };
 	if (page.kind === "settings") return page.section !== undefined ? { kind: "settings" } : null;
 	if (page.kind !== "inbox") return null;
 	return page.from !== undefined ? page.from : page.item !== undefined ? { kind: "inbox" } : null;

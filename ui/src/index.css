@@ -4578,38 +4578,6 @@
 		font-weight: 600;
 		color: var(--ink);
 	}
-	/* The agent's page under the list of agents: "← Agents / Claude Code".
-	 * Back names where it goes, in the quiet ink; the page's name follows. */
-	.menu-crumbs {
-		display: flex;
-		min-width: 0;
-		align-items: center;
-	}
-	.menu-crumbs :is(.menu-back-crumb, .menu-crumb-sep, .menu-crumb-title) {
-		line-height: 24px;
-	}
-	/* The words on one baseline, 8 either side of the slash. */
-	.menu-crumbs > .menu-back {
-		flex: none;
-		gap: 8px;
-		padding-right: 6px;
-	}
-	.menu-back-crumb {
-		font-size: var(--text-lg);
-		font-weight: 400;
-	}
-	.menu-crumb-sep {
-		flex: none;
-		margin: 0 8px 0 2px;
-		font-size: var(--text-lg);
-		color: var(--ink-3);
-	}
-	.menu-crumb-title {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
 
 	/* --------------------------------------------------------- section label
 	 * One head for a section on every page: mono small caps on the content

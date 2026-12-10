@@ -9256,12 +9256,12 @@
 	}
 	/* The goal's words, every preset in one place so the place holds the
 	 * longest at any width; the chosen one shows. Custom's box fills the same
-	 * place, its words where the preset's were and its keys on its foot,
-	 * which the presets keep room for, so a switch never moves what is under. */
+	 * place, its words where the preset's were, so a switch never moves what
+	 * is under. */
 	.wz-goal {
 		--goal-pad-y: 6px;
 		--goal-pad-x: 8px;
-		--goal-foot: 22px;
+		--goal-room: 22px;
 		display: grid;
 		margin-top: 10px;
 	}
@@ -9271,7 +9271,7 @@
 	}
 	.wz-goal-words {
 		margin: 0;
-		padding: var(--goal-pad-y) var(--goal-pad-x) var(--goal-foot);
+		padding: var(--goal-pad-y) var(--goal-pad-x) var(--goal-room);
 		font-size: var(--text-md);
 		line-height: 20px;
 		color: var(--ink-3);
@@ -9280,96 +9280,13 @@
 	.wz-goal-words[data-shown] {
 		visibility: visible;
 	}
-	.wz-goal-box {
-		display: flex;
+	.wz-goal .wz-goal-field {
+		height: 100%;
 		min-height: 0;
-		flex-direction: column;
-		border-radius: var(--radius-control);
-		background: var(--well);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		transition: box-shadow var(--dur-press) var(--ease-out);
-	}
-	.wz-goal-box:focus-within {
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
-	}
-	.wz-goal-box .wz-goal-field {
-		min-height: 0;
-		flex: 1;
-		padding: var(--goal-pad-y) var(--goal-pad-x) 0;
-		background: transparent;
-		box-shadow: none;
+		resize: none;
+		padding: var(--goal-pad-y) var(--goal-pad-x);
 		font-size: var(--text-md);
 		line-height: 20px;
-	}
-	.wz-goal-box[data-busy] .wz-goal-field {
-		color: var(--ink-3);
-	}
-	.wz-goal-foot {
-		display: flex;
-		height: var(--goal-foot);
-		flex: none;
-		align-items: center;
-		gap: 2px;
-		padding: 0 3px 2px var(--goal-pad-x);
-	}
-	.wz-goal-said {
-		min-width: 0;
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--danger);
-	}
-	.wz-goal-key {
-		display: inline-flex;
-		height: 20px;
-		flex: none;
-		align-items: center;
-		justify-content: center;
-		gap: 4px;
-		padding: 0 8px;
-		border-radius: 6px;
-		font-size: var(--text-sm);
-		line-height: 1;
-		color: var(--ink-2);
-		transition:
-			background-color var(--dur-press) var(--ease-out),
-			color var(--dur-press) var(--ease-out);
-	}
-	.wz-goal-key:hover:not(:disabled) {
-		background: var(--fill-hover);
-		color: var(--ink);
-	}
-	.wz-goal-key:disabled {
-		opacity: 0.45;
-	}
-	:root:not([data-input="pointer"]) .wz-goal-key:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 0;
-	}
-	/* Refine holds one width for both its words, so nothing beside it moves. */
-	.wz-refine {
-		min-width: 84px;
-	}
-	.wz-refine > svg {
-		width: 14px;
-		height: 14px;
-		color: var(--accent-ink);
-	}
-	.wz-goal-box[data-busy] .wz-refine > svg {
-		animation: wz-refining 1.2s ease-in-out infinite;
-	}
-	@keyframes wz-refining {
-		50% {
-			opacity: 0.35;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.wz-goal-box[data-busy] .wz-refine > svg {
-			animation: none;
-		}
 	}
 
 	/* The Other agents sheet as a picker: each cell is the key, filled under

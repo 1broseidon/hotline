@@ -557,15 +557,6 @@ impl Spawned {
     ) -> Result<Self, String> {
         let folder = paths::acp_look_dir(root, backend_id);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-        Self::start_in(folder, launch)
-    }
-
-    /// [`Self::start`] in a folder the caller made, which it owns and
-    /// removes ([`super::once`]).
-    pub(super) fn start_in(
-        folder: std::path::PathBuf,
-        launch: &registry::Launch,
-    ) -> Result<Self, String> {
         let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)

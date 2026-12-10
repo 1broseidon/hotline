@@ -712,12 +712,6 @@ pub(crate) async fn run(
             })
             .await
         }
-        // Bounded by the room (`session/refine.rs`): one at a time, a minute
-        // at most, and nothing written.
-        Command::GoalRefine { backend_id, text } => room
-            .refine_goal(&backend_id, &text)
-            .await
-            .map(|text| json!(crate::contract::GoalRefined { text })),
         Command::ChapterList { persona_id } => {
             let log = log.clone();
             off_the_reactor(move || Ok(json!(chapters::list(&log, &persona_id)))).await

@@ -3513,17 +3513,6 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   harness. The updater's and the speech engine build's copies of ZIP are
   older versions, behind their own signature and pinned hash.
 
-### Refining a goal (`goal.refine`)
-
-**Refining a goal (`goal.refine`).** Before a teammate exists, the person can ask the agent they picked to rewrite their draft goal. The draft (at most 2,000 characters) and a fixed instruction leave the machine for that agent's model. Hotline Agent answers with one completion and no tools. Any other agent runs once as the person, outside the workspace wall, in an empty folder of Hotline's own (`cache/acp-once/<agent>` under the desk's data folder, emptied before and after): no capabilities, no MCP servers from Hotline, no always-approve flag, every permission it asks for refused, 60 s, then its process group is ended. Refine never starts an agent the desk would not already start for a look: it is refused for a catalogue agent that no teammate has run here, and it never downloads one. The answer is shown to the person as plain text of at most 600 characters and is theirs to edit before Create. Residual risk: the agent's own user-level configuration (its hooks, its MCP servers, tools its own rules approve without asking) applies as in any session of it, and it may keep its own history of the exchange. Desk and owner seats only; the phone and linked desks are refused.
-
-- **Tests:** `session::tests::refine::*`, `driver::acp::once::tests::*`
-  (`a_catalogue_agent_never_run_here_is_refused_and_nothing_starts`,
-  `an_agent_that_never_answers_is_ended_and_its_folder_emptied`,
-  `an_agent_asked_once_is_offered_nothing_and_refused_everything`),
-  `wire::tests::seats::a_goal_refine_is_for_the_seats_that_may_create_a_teammate`,
-  `tests/goal_refine.rs`.
-
 ### Grok Build's Always approve
 
 - **Default:** off. A Grok Build teammate asks through Hotline's cards like

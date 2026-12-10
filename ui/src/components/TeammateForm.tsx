@@ -36,7 +36,7 @@ const HARNESS_ABOUT =
  * dice (a roll draws a new name and a new face; typing changes only the
  * name), then what it runs on as a row of circles (the first-class agents,
  * and "…" for the others in a sheet) and what it helps with as chips over
- * the goal's words (Custom to write and refine its own), and one lit key.
+ * the goal's words (Custom to write its own), and one lit key.
  * The first teammate comes with a name already suggested, the goal any
  * helper starts on, and only agents that are ready; from the plus the name
  * is the person's to give, any agent this desk can start may be chosen (one
@@ -145,7 +145,6 @@ export function TeammateForm({
 		setPicked(id);
 		if (!FIRST_CLASS.includes(id)) setExtra(id);
 	};
-	const refineOff = agent !== undefined && !isReady(agent) ? "Agent not ready" : null;
 
 	const create = async () => {
 		const trimmed = name.trim();
@@ -250,7 +249,7 @@ export function TeammateForm({
 						<WizardRow row={agent} lead={false} model={model} providers={[]} signedHere={signedHere} onSignedIn={signedIn} onConnect={() => onProviders?.()} />
 					</div>
 				)}
-				<HelpsWith helps={helps} backendId={backendId} refineOff={refineOff} disabled={busy} onChange={setHelps} />
+				<HelpsWith helps={helps} disabled={busy} onChange={setHelps} />
 				{!first && (
 					<div className="set-pane">
 						<button type="button" className="set-row set-open wz-fold" aria-expanded={more} onClick={() => setMore((was) => !was)}>

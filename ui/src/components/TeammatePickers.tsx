@@ -1,10 +1,9 @@
 import { type CSSProperties, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { type AgentRow, SETUP_DOCS } from "../agents";
 import { GOALS } from "../goals";
-import { CheckIcon, SparkleIcon } from "../icons";
+import { CheckIcon } from "../icons";
 import { openLink } from "../native";
 import { Scroll } from "../ui/Scroll";
-import { wire } from "../wire";
 import { StripMark, StripMore } from "./AgentSwitcher";
 import { InfoTip, NOT_INSTALLED, Sheet } from "./SheetParts";
 import { WizardMark } from "./TeammateForm";
@@ -210,47 +209,15 @@ export function goalOf(helps: Helps): string {
 	return helps.chip === CUSTOM ? helps.custom : (GOALS.find((one) => one.label === helps.chip)?.goal ?? "");
 }
 
-/** A desk's reason short enough to say after ours on the one line. */
-const SHORT_REASON = 48;
-
 /**
  * Helps with: a chip per preset goal and Custom, one chosen, over the
  * chosen goal's words. A preset's words are quiet text; Custom puts the
  * same words in a box to edit, in the same place and size (the place is
  * held for the longest preset, so a switch never moves what is under it).
- * Custom stays chosen once picked, whatever is typed. Refine, at the box's
- * foot, has the agent the form runs on rewrite the words; Undo puts the
- * person's back until they type again. A refine that fails says so on the
- * same foot, the words untouched.
+ * Custom stays chosen once picked, whatever is typed.
  */
-export function HelpsWith({
-	helps,
-	backendId,
-	refineOff,
-	disabled,
-	onChange,
-}: {
-	helps: Helps;
-	/** The agent Refine asks. */
-	backendId: string | null;
-	/** Why Refine cannot run now, for its tooltip; null when it can. */
-	refineOff: string | null;
-	disabled: boolean;
-	onChange(helps: Helps): void;
-}) {
+export function HelpsWith({ helps, disabled, onChange }: { helps: Helps; disabled: boolean; onChange(helps: Helps): void }) {
 	const label = useId();
-	const [refining, setRefining] = useState(false);
-	const [before, setBefore] = useState<string | null>(null);
-	const [failed, setFailed] = useState<string | null>(null);
-	const live = useRef(true);
-	const latest = useRef(helps);
-	latest.current = helps;
-	useEffect(
-		() => () => {
-			live.current = false;
-		},
-		[],
-	);
 	const custom = helps.chip === CUSTOM;
 	const pick = (chip: string) => {
 		if (chip === helps.chip) return;
@@ -258,25 +225,6 @@ export function HelpsWith({
 		const words = helps.custom.trim() === "" && chip === CUSTOM ? goalOf(helps) : helps.custom;
 		onChange({ chip, custom: words });
 	};
-	const refine = async () => {
-		if (backendId === null || refining || helps.custom.trim() === "") return;
-		const was = helps.custom;
-		setRefining(true);
-		setFailed(null);
-		try {
-			const { text } = await wire.command("goal.refine", { backendId, text: was });
-			if (!live.current) return;
-			onChange({ ...latest.current, custom: text });
-			setBefore(was);
-		} catch (error) {
-			if (!live.current) return;
-			const said = (error instanceof Error ? error.message : String(error)).trim().replace(/\.$/, "");
-			setFailed(said);
-		} finally {
-			if (live.current) setRefining(false);
-		}
-	};
-	const refineKey = refineOff ?? (helps.custom.trim() === "" ? "Write a goal first" : undefined);
 	return (
 		<div className="wz-helps">
 			<p className="label" id={label}>
@@ -306,54 +254,15 @@ export function HelpsWith({
 					</p>
 				))}
 				{custom && (
-					<div className="wz-goal-box" data-busy={refining || undefined}>
-						<textarea
-							className="field wz-goal-field"
-							aria-labelledby={label}
-							placeholder="What it helps with"
-							maxLength={2000}
-							value={helps.custom}
-							readOnly={refining}
-							aria-busy={refining}
-							disabled={disabled}
-							onChange={(event) => {
-								setBefore(null);
-								setFailed(null);
-								onChange({ ...helps, custom: event.target.value });
-							}}
-						/>
-						<div className="wz-goal-foot">
-							{failed !== null ? (
-								<span className="wz-goal-said" role="status" title={failed}>
-									Couldn't refine{failed.length <= SHORT_REASON ? ` · ${failed}` : ""}
-								</span>
-							) : (
-								<span className="wz-goal-said" role="status" />
-							)}
-							{before !== null && !refining && (
-								<button
-									type="button"
-									className="wz-goal-key"
-									onClick={() => {
-										onChange({ ...helps, custom: before });
-										setBefore(null);
-									}}
-								>
-									Undo
-								</button>
-							)}
-							<button
-								type="button"
-								className="wz-goal-key wz-refine"
-								disabled={disabled || refining || refineKey !== undefined}
-								title={refineKey}
-								onClick={() => void refine()}
-							>
-								<SparkleIcon />
-								<span className="wz-refine-word">{refining ? "Refining" : "Refine"}</span>
-							</button>
-						</div>
-					</div>
+					<textarea
+						className="field wz-goal-field"
+						aria-labelledby={label}
+						placeholder="What it helps with"
+						maxLength={2000}
+						value={helps.custom}
+						disabled={disabled}
+						onChange={(event) => onChange({ ...helps, custom: event.target.value })}
+					/>
 				)}
 			</div>
 		</div>

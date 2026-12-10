@@ -457,7 +457,6 @@ fn independent(frame: &Value) -> bool {
             | Command::FileRead { .. }
             | Command::AvatarRead { .. }
             | Command::AvatarPreview { .. }
-            | Command::GoalRefine { .. }
             | Command::VoiceStatus { .. }
             | Command::VoiceModels {}
             | Command::VoiceTranscribe { .. }
@@ -579,7 +578,6 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::FileRead { .. }
                 | Command::AvatarRead { .. }
                 | Command::AvatarPreview { .. }
-                | Command::GoalRefine { .. }
                 | Command::ImagesStatus { .. }
                 | Command::WebsearchStatus { .. }
                 | Command::LinkPreview { .. }

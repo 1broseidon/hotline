@@ -38,7 +38,6 @@ mod reactions;
 mod reading;
 #[cfg(target_os = "macos")]
 mod real_computer;
-mod refine;
 mod restored;
 mod run_state;
 mod runs;
@@ -591,9 +590,6 @@ pub(crate) struct Fake {
     answer: Result<String, String>,
     /// The instructions the summariser was asked each note with, in order.
     pub(super) summarised: Arc<Mutex<Vec<String>>>,
-    /// What each single answer was asked, in order: the prompt of a
-    /// completion, and an agent's id and prompt for one from an agent.
-    pub(super) asked: Arc<Mutex<Vec<String>>>,
     /// When set, the summariser does not answer until this is notified.
     hold_note: Arc<tokio::sync::Notify>,
     holding: std::sync::atomic::AtomicBool,
@@ -724,7 +720,6 @@ impl Fake {
             mcps: Arc::new(Mutex::new(Vec::new())),
             answer,
             summarised: Arc::new(Mutex::new(Vec::new())),
-            asked: Arc::new(Mutex::new(Vec::new())),
             hold_note: Arc::new(tokio::sync::Notify::new()),
             holding: std::sync::atomic::AtomicBool::new(false),
         })
@@ -755,10 +750,9 @@ impl Agents for Fake {
         &self,
         _model_id: &str,
         system: &str,
-        prompt: &str,
+        _prompt: &str,
     ) -> Result<String, String> {
         lock(&self.summarised).push(system.to_string());
-        lock(&self.asked).push(prompt.to_string());
         if self.holding.load(std::sync::atomic::Ordering::SeqCst) {
             self.hold_note.notified().await;
         }
@@ -778,16 +772,6 @@ impl Agents for Fake {
             plan: lock(&self.driver.plan).clone(),
             catalog: lock(&self.driver.catalog).clone(),
         }
-    }
-
-    async fn answer_once(
-        &self,
-        backend_id: &str,
-        prompt: &str,
-        _bound: std::time::Duration,
-    ) -> Result<String, String> {
-        lock(&self.asked).push(format!("{backend_id}: {prompt}"));
-        self.answer.clone()
     }
 
     async fn look(&self, backend_id: &str) -> bool {

@@ -4,7 +4,7 @@ import type { BackendChoice, ConfigChoice } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 // The new teammate form's two choices: Runs on as circles (and "…" for the
-// other agents), Helps with as chips over the goal's words, and Refine.
+// other agents), Helps with as chips over the goal's words.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
 const { TeammateForm } = await import("../src/components/TeammateForm");
 const { wire } = await import("../src/wire");
@@ -35,13 +35,11 @@ let container: HTMLDivElement;
 let restores: (() => void)[];
 let teardown: () => Promise<void>;
 let asked: { cmd: string; params: Record<string, unknown> }[];
-let refined: () => Promise<{ text: string }>;
 let drawn: (seed: string) => Promise<{ svg: string }>;
 
 beforeEach(async () => {
 	restores = [];
 	asked = [];
-	refined = async () => ({ text: "Help me plan trips and keep them in one list." });
 	drawn = async () => ({ svg: SVG });
 	const installed = installDom({ ResizeObserver: NoResize });
 	teardown = installed.teardown;
@@ -62,7 +60,6 @@ beforeEach(async () => {
 		if (cmd === "backends.list") return BACKENDS;
 		if (cmd === "computer.runtimes") return [];
 		if (cmd === "avatar.preview") return drawn(params["seed"] as string);
-		if (cmd === "goal.refine") return refined();
 		if (cmd === "persona.create") return { id: "p9" };
 		if (cmd === "settings.update" || cmd === "session.start" || cmd === "avatar.generate") return null;
 		throw new Error(`Not in this test: ${cmd}`);
@@ -99,7 +96,6 @@ const circle = (name: string) => circles().find((one) => one.getAttribute("aria-
 const chip = (words: string) => [...container.querySelectorAll<HTMLButtonElement>(".wz-chip")].find((one) => one.textContent === words)!;
 const box = () => container.querySelector<HTMLTextAreaElement>("textarea.wz-goal-field");
 const shown = () => container.querySelector(".wz-goal-words[data-shown]")?.textContent ?? null;
-const key = (words: string) => [...container.querySelectorAll<HTMLButtonElement>(".wz-goal-key")].find((one) => one.textContent?.trim() === words);
 const sheet = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Other agents"]');
 const click = async (element: HTMLElement) => {
 	await act(async () => element.click());
@@ -210,58 +206,6 @@ test("Custom starts from the words on show, and what is typed is the goal", asyn
 	await type(box()!, "Keep the books.");
 	expect(chip("Custom").getAttribute("aria-checked")).toBe("true");
 	expect((await create())["goal"]).toBe("Keep the books.");
-});
-
-test("Refine asks the chosen agent and puts its words in the box; Undo puts them back", async () => {
-	await mount(true);
-	await click(circle("Codex"));
-	await click(chip("Custom"));
-	await type(box()!, "");
-	expect(key("Refine")?.disabled).toBe(true);
-	await type(box()!, "plan my trips");
-	expect(key("Refine")?.disabled).toBe(false);
-	await click(key("Refine")!);
-	expect(asked.filter((one) => one.cmd === "goal.refine").map((one) => one.params)).toEqual([{ backendId: "codex-acp", text: "plan my trips" }]);
-	expect(box()?.value).toBe("Help me plan trips and keep them in one list.");
-	await click(key("Undo")!);
-	expect(box()?.value).toBe("plan my trips");
-	expect(key("Undo")).toBeUndefined();
-	// Undo stays only until the person types.
-	await click(key("Refine")!);
-	expect(key("Undo")).toBeDefined();
-	await type(box()!, "plan my trips, mostly flights");
-	expect(key("Undo")).toBeUndefined();
-	expect((await create())["goal"]).toBe("plan my trips, mostly flights");
-});
-
-test("while it refines, the box is read-only and the key says so", async () => {
-	let answer: (value: { text: string }) => void = () => {};
-	refined = () => new Promise((resolve) => (answer = resolve));
-	await mount(true);
-	await click(chip("Custom"));
-	await type(box()!, "plan my trips");
-	await click(key("Refine")!);
-	expect(box()?.readOnly).toBe(true);
-	expect(key("Refining")?.disabled).toBe(true);
-	await act(async () => answer({ text: "Plan my trips." }));
-	await settle();
-	expect(box()?.readOnly).toBe(false);
-	expect(box()?.value).toBe("Plan my trips.");
-});
-
-test("a refine that fails says so on one line and leaves the words", async () => {
-	refined = async () => {
-		throw new Error("Sign in to this agent first.");
-	};
-	await mount(true);
-	await click(chip("Custom"));
-	await type(box()!, "plan my trips");
-	await click(key("Refine")!);
-	expect(box()?.value).toBe("plan my trips");
-	expect(container.querySelector(".wz-goal-said")?.textContent).toBe("Couldn't refine · Sign in to this agent first");
-	expect(key("Undo")).toBeUndefined();
-	await type(box()!, "plan my trips!");
-	expect(container.querySelector(".wz-goal-said")?.textContent).toBe("");
 });
 
 test("the dice rolls a new name and face, holding the old face until the new one is drawn", async () => {

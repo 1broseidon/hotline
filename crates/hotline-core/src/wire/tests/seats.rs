@@ -443,29 +443,6 @@ fn a_face_preview_is_for_the_seats_that_may_create_a_teammate() {
     assert!(Seat::Owner.permits(&preview));
 }
 
-/// Refining a goal starts an agent on the desk for a teammate not made
-/// yet, so it is asked from exactly the seats that may make one: the desk
-/// and an owner, never the phone or a linked desk.
-#[test]
-fn a_goal_refine_is_for_the_seats_that_may_create_a_teammate() {
-    let refine = Command::GoalRefine {
-        backend_id: "hotline".to_string(),
-        text: "Help me plan trips".to_string(),
-    };
-    let create = Command::PersonaCreate {
-        draft: serde_json::from_value(json!({ "name": "Ada" })).unwrap(),
-    };
-    for seat in [Seat::Desk, Seat::Owner, Seat::Phone, Seat::Link] {
-        assert_eq!(
-            seat.permits(&refine),
-            seat.permits(&create),
-            "{seat:?} refines a goal only where it may create a teammate"
-        );
-    }
-    assert!(!Seat::Phone.permits(&refine));
-    assert!(!Seat::Link.permits(&refine));
-}
-
 /// Sharing cookies reads the person's own machine, so it is the desk's
 /// alone: the phone cannot list the sources or switch one, list the sites,
 /// share one, change a share's options, or see who holds what, and there is

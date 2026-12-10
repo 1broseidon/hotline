@@ -40,7 +40,6 @@ mod live;
 pub mod models;
 pub mod modes;
 mod oauth_proxy;
-pub(crate) mod once;
 pub(crate) mod plan;
 pub mod registry;
 mod session;

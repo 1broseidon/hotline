@@ -300,7 +300,8 @@ export function ModelPage({
 	const inUse = current?.id ?? (harnessList.length === 0 && !onHotline && modelId !== "" ? modelId : null);
 	// The state line: in use, on what. A harness's plan names its account
 	// ("Max subscription"); Hotline Agent's account is the model's.
-	const on = onHotline ? (currentAccount?.detail ?? "") : planAccount(plan);
+	const held = currentAccount?.detail ?? "";
+	const on = onHotline ? held.charAt(0).toUpperCase() + held.slice(1) : planAccount(plan);
 	const stateLine = on === "" ? "In use" : `In use · ${on}`;
 
 	// A switch is done once the teammate's row says the new model; an effort

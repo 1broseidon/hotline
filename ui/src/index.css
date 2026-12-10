@@ -5119,8 +5119,8 @@
 		margin-top: -6px;
 		appearance: none;
 		border-radius: 50%;
-		background: var(--knob);
-		box-shadow: var(--knob-shadow);
+		/* The handle is ink in both themes: a white one is lost on a light pane. */
+		background: var(--ink);
 	}
 	.menu-slider:disabled {
 		cursor: default;

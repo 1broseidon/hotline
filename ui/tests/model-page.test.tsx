@@ -105,7 +105,7 @@ test("the page is Agent with Back to the menu, a state line, the effort as a sli
 	expect(back().textContent).toBe("Agent");
 	expect(back().getAttribute("aria-label")).toBe("Back to the menu");
 	expect(shown().querySelector(".band .menu-crumbs, .band .menu-back-crumb")).toBeNull();
-	expect(stateLine()).toBe("In use · subscription");
+	expect(stateLine()).toBe("In use · Subscription");
 	// Effort is a slider, not tabs; model and effort stay together on the page.
 	expect(shown().querySelector(".effort-tabs, [role='menuitemradio']")).toBeNull();
 	expect(slider()?.value).toBe("1");

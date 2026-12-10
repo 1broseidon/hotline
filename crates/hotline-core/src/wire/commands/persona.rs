@@ -8,7 +8,7 @@ use crate::contract::{
     FolderGrant, McpPolicy, Persona, PersonaComputer, PersonaDraft, PolicyMode, Reach, SessionInfo,
 };
 use crate::driver::HOTLINE_BACKEND_ID;
-use crate::driver::acp::grok_build::canonical;
+use crate::driver::acp::registry::canonical;
 use crate::log::{Log, StreamId};
 use crate::session::avatar::face;
 use crate::session::consent;

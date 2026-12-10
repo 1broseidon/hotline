@@ -42,23 +42,10 @@ use std::time::{Duration, Instant, SystemTime};
 /// The backend id, which teammates on either agent now carry.
 pub const GROK_BUILD: &str = "grok-build";
 
-/// Ids that name Grok Build without being it: read as it everywhere, listed
-/// nowhere. `cursor` was the Cursor CLI's backend through 0.51.
-pub const ALIASES: &[&str] = &["cursor"];
-
-/// The id a stored or sent backend id stands for: `cursor` is Grok Build.
-pub fn canonical(backend_id: &str) -> &str {
-    if ALIASES.contains(&backend_id) {
-        GROK_BUILD
-    } else {
-        backend_id
-    }
-}
-
-/// Whether this id is an alias rather than an agent of its own.
-pub fn is_alias(backend_id: &str) -> bool {
-    ALIASES.contains(&backend_id)
-}
+/// The id Grok Build is also known by: the Cursor CLI's backend through
+/// 0.51. Read as Grok Build everywhere and listed nowhere, with the
+/// registry's other aliases (`registry::ALIASES`).
+pub const CURSOR: &str = "cursor";
 
 /// Which CLI a version line says it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -554,15 +541,6 @@ mod tests {
         assert_eq!(missing, Install::Missing);
         assert_eq!(missing.command(), "grok");
         assert_eq!(missing.path(), None);
-    }
-
-    #[test]
-    fn cursor_is_grok_build_and_nothing_else_is() {
-        assert_eq!(canonical("cursor"), "grok-build");
-        assert_eq!(canonical("grok-build"), "grok-build");
-        assert_eq!(canonical("claude-acp"), "claude-acp");
-        assert!(is_alias("cursor"));
-        assert!(!is_alias("grok-build"));
     }
 
     #[test]

@@ -15,7 +15,7 @@
 //! process, started how", and the built-in agent has no child process, no
 //! binary to find and nothing to download.
 
-use super::grok_build::{self, GROK_BUILD};
+use super::grok_build::{self, CURSOR, GROK_BUILD};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -167,6 +167,31 @@ struct Adapted {
     client: &'static str,
 }
 
+/// Muse Code's id: the person's own `muse`, as a native agent.
+const MUSE: &str = "muse-acp";
+
+/// Ids that name an agent Hotline lists under another id, `(alias, agent)`:
+/// read as that agent everywhere, listed nowhere, and their catalogue
+/// entries never offered. `cursor` was the Cursor CLI's backend through 0.51
+/// and is Grok Build's now ([`grok_build`]). `muse-code` is the catalogue's
+/// own entry for Meta's Muse Code, a download of its release; Hotline runs
+/// Muse Code as the person's own `muse`, with their login, under `muse-acp`.
+pub const ALIASES: &[(&str, &str)] = &[(CURSOR, GROK_BUILD), ("muse-code", MUSE)];
+
+/// The id a stored or sent backend id stands for: an alias is the agent it
+/// names, any other id itself.
+pub fn canonical(backend_id: &str) -> &str {
+    ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == backend_id)
+        .map_or(backend_id, |(_, agent)| *agent)
+}
+
+/// Whether this id is an alias rather than an agent of its own.
+pub fn is_alias(backend_id: &str) -> bool {
+    ALIASES.iter().any(|(alias, _)| *alias == backend_id)
+}
+
 const NATIVE: &[Native] = &[
     // Cursor's CLI and xAI's Grok CLI, merged into one in Grok Build 2.0. Which
     // program runs it is read off the machine (`grok_build::here`); `cursor`
@@ -187,9 +212,10 @@ const NATIVE: &[Native] = &[
     },
     // Meta's own CLI speaks ACP itself (`muse acp`, on by default since Muse
     // 1.4.16). It ran through BrokkAi's npm adapter until 0.50; the id is
-    // that adapter's, kept so a teammate already on Muse stays on it.
+    // that adapter's, kept so a teammate already on Muse stays on it. The
+    // catalogue's own `muse-code` is an alias of this row (`ALIASES`).
     Native {
-        id: "muse-acp",
+        id: MUSE,
         name: "Muse Code",
         description: "Meta's Muse Code CLI, with your Muse Code login.",
         command: "muse",
@@ -438,9 +464,10 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
         .agents
         .iter()
         .filter(|agent| !backends.iter().any(|known| known.id == agent.id))
-        // An alias's own catalogue entry (Cursor's CLI, as a download) would
-        // put a second, signed-out Grok Build in front of the person.
-        .filter(|agent| !grok_build::is_alias(&agent.id))
+        // An alias's own catalogue entry (Cursor's CLI, Meta's Muse Code, each
+        // as a download) would put a second, signed-out Grok Build or Muse
+        // Code in front of the person.
+        .filter(|agent| !is_alias(&agent.id))
         .map(|agent| catalogue_backend(root, agent, &mut machine))
         .collect();
     listed.sort_by(|a, b| a.name.cmp(&b.name));
@@ -450,7 +477,7 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
 
 /// The backend with this id, or `None` when nothing on this machine knows it.
 pub fn known(root: &Path, backend_id: &str) -> Option<Backend> {
-    let backend_id = grok_build::canonical(backend_id);
+    let backend_id = canonical(backend_id);
     let mut machine: Option<Machine> = None;
     if let Some(native) = NATIVE.iter().find(|native| native.id == backend_id) {
         return Some(native_backend(native, &mut machine));
@@ -477,7 +504,7 @@ pub fn known(root: &Path, backend_id: &str) -> Option<Backend> {
 /// a teammate runs, not whether this desk could start it. `None` for an id
 /// neither this build nor the cached catalogue knows.
 pub fn name_of(root: &Path, backend_id: &str) -> Option<String> {
-    let backend_id = grok_build::canonical(backend_id);
+    let backend_id = canonical(backend_id);
     if let Some(native) = NATIVE.iter().find(|native| native.id == backend_id) {
         return Some(native.name.to_string());
     }
@@ -650,7 +677,7 @@ pub(crate) fn ask_version(path: &Path) -> Option<String> {
 /// are looked at for their models (and their sign-in) before any teammate
 /// runs on them; the catalogue's many others only once one has.
 pub fn named(backend_id: &str) -> bool {
-    let backend_id = grok_build::canonical(backend_id);
+    let backend_id = canonical(backend_id);
     NATIVE.iter().any(|native| native.id == backend_id)
         || ADAPTED.iter().any(|adapted| adapted.id == backend_id)
 }
@@ -659,7 +686,7 @@ pub fn named(backend_id: &str) -> bool {
 /// own command, or the client an adapter translates for. `None` for an agent
 /// that is only an adapter, a runner package or a fetched release.
 pub(crate) fn cli_of(backend_id: &str) -> Option<&'static str> {
-    let backend_id = grok_build::canonical(backend_id);
+    let backend_id = canonical(backend_id);
     if backend_id == GROK_BUILD {
         return Some(grok_build::here().command());
     }
@@ -2066,6 +2093,73 @@ mod tests {
         assert!(!ADAPTED.iter().any(|adapted| adapted.client == "muse"));
     }
 
+    /// The catalogue's own Muse Code (`muse-code`, Meta's release as a
+    /// download) is an alias of Hotline's: one Muse Code is listed, the
+    /// person's own `muse`, and the catalogue's id reads as it, never as the
+    /// download.
+    #[test]
+    fn the_catalogues_muse_code_is_ours_and_never_a_row_of_its_own() {
+        let root = scratch("muse-alias");
+        let target = serde_json::json!({
+            "archive": "https://example.com/muse.tar.gz",
+            "cmd": "./muse"
+        });
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "muse-acp", "name": "Muse Code", "distribution": {"npx": {"package": "@brokkai/muse-acp@99.0.0"}}},
+                {
+                    "id": "muse-code",
+                    "name": "Muse Code",
+                    "description": "Meta's coding agent.",
+                    "distribution": {
+                        "binary": {
+                            "darwin-aarch64": target,
+                            "darwin-x86_64": target,
+                            "linux-x86_64": target,
+                            "linux-aarch64": target,
+                            "windows-x86_64": target
+                        }
+                    }
+                }
+            ]),
+        );
+        let backends = cached_backends(&root);
+        let muses: Vec<&Backend> = backends
+            .iter()
+            .filter(|backend| backend.name == "Muse Code")
+            .collect();
+        assert_eq!(muses.len(), 1, "{muses:?}");
+        assert_eq!(muses[0].id, MUSE);
+        assert!(backends.iter().all(|backend| backend.id != "muse-code"));
+
+        let read = known(&root, "muse-code").unwrap();
+        assert_eq!(read.id, MUSE);
+        assert_eq!(read.archive, None);
+        assert_eq!(read.launch.unwrap().args, ["acp"]);
+        assert_eq!(name_of(&root, "muse-code").as_deref(), Some("Muse Code"));
+        assert!(named("muse-code"));
+        assert_eq!(cli_of("muse-code"), Some("muse"));
+        assert_eq!(canonical("muse-code"), MUSE);
+    }
+
+    /// Each alias names an agent listed under its own id, and no other id
+    /// is read as anything but itself.
+    #[test]
+    fn an_alias_reads_as_its_agent_and_nothing_else_does() {
+        assert_eq!(canonical("cursor"), GROK_BUILD);
+        assert_eq!(canonical("muse-code"), MUSE);
+        for id in [GROK_BUILD, MUSE, "claude-acp", "no-such-agent"] {
+            assert_eq!(canonical(id), id);
+            assert!(!is_alias(id));
+        }
+        assert!(is_alias("cursor") && is_alias("muse-code"));
+        for (alias, agent) in ALIASES {
+            assert!(NATIVE.iter().any(|native| native.id == *agent), "{alias}");
+            assert!(!is_alias(agent));
+        }
+    }
+
     /// A catalogue entry under a hand-taught adapter's id moves it to the
     /// same package at Hotline's pinned version or newer, with no arguments,
     /// and to nothing else. Another package, the same one without an exact
@@ -2909,6 +3003,8 @@ broken:x:not-a-number:1:::/bin/sh
         for id in [
             "grok-build",
             "cursor",
+            "muse-acp",
+            "muse-code",
             "gemini",
             "claude-acp",
             "codex-acp",
@@ -2918,7 +3014,7 @@ broken:x:not-a-number:1:::/bin/sh
         ] {
             let expected = all
                 .iter()
-                .find(|backend| backend.id == grok_build::canonical(id))
+                .find(|backend| backend.id == canonical(id))
                 .cloned();
             assert_eq!(known(root.path(), id), expected, "mismatch for {id}");
         }

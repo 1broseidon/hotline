@@ -557,7 +557,7 @@ pub(crate) async fn run(
             log,
             room,
             &persona_id,
-            crate::driver::acp::grok_build::canonical(&backend_id),
+            crate::driver::acp::registry::canonical(&backend_id),
             model_id.as_deref(),
         )
         .await

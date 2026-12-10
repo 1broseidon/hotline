@@ -178,7 +178,7 @@ const titles = () => rows().map((one) => one.querySelector(".menu-row-title")?.t
 const rowOf = (title: string) => rows().find((one) => one.querySelector(".menu-row-title")?.textContent === title)!;
 const lineOf = (title: string) => rowOf(title).querySelector(".menu-row-under")?.textContent;
 const keyOf = (title: string) => rowOf(title).querySelector<HTMLButtonElement>(".set-key");
-/** Hotline Agent's card at the head of step 1. */
+/** Hotline Agent's card at the head of step 1 while nothing is ready. */
 const card = () => seen(container.querySelectorAll<HTMLElement>(".wz-card"))[0];
 const cardLine = () => card()?.querySelector(".menu-row-under")?.textContent;
 /** The card's pills, by what each says to a screen reader. */
@@ -194,6 +194,9 @@ const order = () =>
 	seen(container.querySelectorAll(".wz-rows > *")).map((one) =>
 		one.classList.contains("wz-card") ? "card" : one.classList.contains("menu-label") ? one.textContent : one.tagName === "HR" ? "rule" : one.querySelector(".menu-row-title")?.textContent,
 	);
+/** Hotline Agent offered under Optional, and the pills it opens there. */
+const option = () => seen(container.querySelectorAll<HTMLElement>(".wz-option"))[0];
+const optionPills = () => [...(option()?.querySelectorAll<HTMLButtonElement>(".wz-pill") ?? [])].map((one) => one.getAttribute("aria-label"));
 /** The word a ready row ends with, beside its tick. */
 const readyWord = (row: Element | undefined) => row?.querySelector(".wz-ready-word")?.textContent ?? null;
 /** Each group's rows, in order, as the step shows them. */
@@ -202,7 +205,7 @@ const groups = () => {
 	let at = "";
 	for (const node of seen(container.querySelectorAll(".wz-rows > *"))) {
 		if (node.classList.contains("menu-label")) at = node.textContent ?? "";
-		else if (node.classList.contains("agent-row")) out[at] = [...(out[at] ?? []), node.querySelector(".menu-row-title")?.textContent ?? ""];
+		else if (node.matches(".agent-row, .wz-option")) out[at] = [...(out[at] ?? []), node.querySelector(".menu-row-title")?.textContent ?? ""];
 	}
 	return out;
 };
@@ -226,8 +229,8 @@ describe("the greeting", () => {
 		expect(serverAsked).toBe(1);
 		expect(text()).toContain("Welcome to Hotline");
 		await press("Start");
-		expect(heading()).toBe("Get an agent ready");
-		expect(document.activeElement?.textContent).toBe("Get an agent ready");
+		expect(heading()).toBe("You're ready to go");
+		expect(document.activeElement?.textContent).toBe("You're ready to go");
 		await press("Back");
 		expect(text()).toContain("Welcome to Hotline");
 	});
@@ -241,33 +244,31 @@ describe("the greeting", () => {
 });
 
 describe("step 1, get an agent ready", () => {
-	test("two ready: the person's own agents lead, ready first and saying so; Hotline Agent's card follows, calm, an option; Continue lit", async () => {
+	test("two ready: the step says so and names them; done under Ready, everything to press under Optional, Hotline Agent a row with Add; Continue lit", async () => {
 		await toAgents();
 		expect(text()).toContain("1 of 2");
-		expect(lead()).toBe("You can continue now");
-		// Hotline Agent is a card of its own, never a row among agents that are not installed; here it follows the list, before the rule.
-		expect(order()).toEqual(["Your own agents", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "card", "rule", "Other agents"]);
-		expect(card()?.getAttribute("aria-label")).toBe("Hotline Agent");
-		expect(card()?.hasAttribute("data-asking")).toBe(true);
-		// Calm: no wash, the pills still there to press.
-		expect(card()?.hasAttribute("data-lead")).toBe(false);
-		expect(pills()).toHaveLength(3);
-		expect(cardLine()).toBe("Built in · uses your subscription");
-		// A ready row says Ready beside its tick; the tick alone says it to a screen reader.
+		expect(heading()).toBe("You're ready to go");
+		expect(lead()).toBe("Claude Code and Codex found");
+		expect(order()).toEqual(["Ready", "Claude Code", "Codex", "Optional", "Hotline Agent", "Google Antigravity", "Grok Build", "Other agents"]);
+		expect(groups()).toEqual({ Ready: ["Claude Code", "Codex"], Optional: ["Hotline Agent", "Google Antigravity", "Grok Build"] });
+		// No card while something is ready: Hotline Agent is an ordinary row, its pills folded behind Add.
+		expect(card()).toBeUndefined();
+		expect(lineOf("Hotline Agent")).toBe("Built in · uses your subscription");
+		expect(keyOf("Hotline Agent")?.textContent).toBe("Add");
+		expect(keyOf("Hotline Agent")?.getAttribute("aria-expanded")).toBe("false");
+		expect(optionPills()).toEqual([]);
+		expect(text()).not.toContain("Connect with");
+		// A ready row says Ready beside its tick, nothing to press; the tick alone says it to a screen reader.
 		expect(readyWord(rowOf("Claude Code"))).toBe("Ready");
 		expect(readyWord(rowOf("Codex"))).toBe("Ready");
 		expect(rowOf("Codex").querySelector(".wz-ready-word")?.getAttribute("aria-hidden")).toBe("true");
 		expect(rowOf("Codex").querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
+		expect(rowOf("Codex").querySelector("button")).toBeNull();
 		expect(readyWord(rowOf("Grok Build"))).toBeNull();
-		expect(card()?.textContent).toContain("Connect with");
-		expect(titles()).not.toContain("Hotline Agent");
-		expect(labels()).toEqual(["Your own agents"]);
-		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(lineOf("Google Antigravity")).toBe("Not installed");
 		expect(keyOf("Google Antigravity")?.textContent).toBe("Set up↗");
 		expect(lineOf("Grok Build")).toBe("Signed out");
 		expect(keyOf("Grok Build")?.textContent).toBe("Sign in");
-		expect(keyOf("Claude Code")).toBeNull();
 		expect(text()).toContain("Best effort");
 		// The rest are only startable, never counted as ready.
 		expect(text()).not.toContain("1 ready");
@@ -275,12 +276,58 @@ describe("step 1, get an agent ready", () => {
 		expect(primary()?.disabled).toBe(false);
 	});
 
+	test("Add opens Hotline Agent's pills in place under its row: nothing above moves, the key goes, the first pill takes the focus", async () => {
+		await toAgents();
+		const above = rows().slice(0, 2);
+		const before = order();
+		await act(async () => keyOf("Hotline Agent")!.click());
+		await settle();
+		expect(order()).toEqual(before);
+		expect(rows().slice(0, 2)).toEqual(above);
+		expect(keyOf("Hotline Agent")).toBeNull();
+		expect(optionPills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
+		expect(option()!.textContent).toContain("Connect with");
+		expect(document.activeElement?.getAttribute("aria-label")).toBe("Connect with ChatGPT");
+		// A pill goes straight to its sign-in, and Back comes back to the pills, still open.
+		await act(async () => option()!.querySelector<HTMLButtonElement>('.wz-pill[aria-label="Connect with ChatGPT"]')!.click());
+		await settle();
+		expect(heading()).toBe("Connect Hotline Agent");
+		expect(core().asked("credential.login")).toEqual([{ providerId: "openai-codex" }]);
+		await press("Back");
+		await settle();
+		expect(heading()).toBe("You're ready to go");
+		expect(optionPills()).toHaveLength(3);
+		// Left and opened again, the step reads afresh: folded.
+		await press("Back");
+		await press("Start");
+		await settle();
+		expect(keyOf("Hotline Agent")?.textContent).toBe("Add");
+		expect(optionPills()).toEqual([]);
+	});
+
+	// The lead names what was found: one or two by name, more as a count, and a pair too long to say in five words as a count too.
+	test.each([
+		[["claude-acp"], "Claude Code found"],
+		[["claude-acp", "codex-acp", "grok-build"], "3 agents found"],
+		[["antigravity-acp", "grok-build"], "2 agents found"],
+	])("ready %p: the lead says %p", async (ids, words) => {
+		listed = noneReady().map((one) => (ids.includes(one.id) ? backend(one.id, one.name) : one));
+		await toAgents();
+		expect(heading()).toBe("You're ready to go");
+		expect(lead()).toBe(words);
+		expect(groups()["Ready"]).toEqual(listed.filter((one) => ids.includes(one.id)).map((one) => one.name));
+	});
+
 	test("none ready: not an error; the card leads in the accent with its sign-ins, and Continue waits, grey", async () => {
 		listed = noneReady();
 		await toAgents();
+		expect(heading()).toBe("Get an agent ready");
 		expect(lead()).toBe("One is enough to start");
 		expect(order()).toEqual(["card", "Your own agents", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
-		expect(card()?.hasAttribute("data-lead")).toBe(true);
+		expect(card()?.getAttribute("aria-label")).toBe("Hotline Agent");
+		expect(card()?.hasAttribute("data-asking")).toBe(true);
+		expect(card()?.textContent).toContain("Connect with");
+		expect(titles()).not.toContain("Hotline Agent");
 		expect(cardLine()).toBe("Built in · uses your subscription");
 		expect(labels()).toEqual(["Your own agents"]);
 		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
@@ -357,6 +404,7 @@ describe("step 1, get an agent ready", () => {
 	});
 
 	test("the card's pills come from the desk's services: the sign-ins in their order, then API key when some service takes only a key", async () => {
+		listed = noneReady();
 		await toAgents();
 		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
 		expect([...card()!.querySelectorAll(".wz-pill")].map((one) => one.textContent)).toEqual(["ChatGPT", "xAI", "API key"]);
@@ -366,11 +414,12 @@ describe("step 1, get an agent ready", () => {
 
 	test("with only sign-in services the card has no API key pill", async () => {
 		providers = allProviders().filter((one) => one.credentialKinds.includes("oauth"));
+		listed = noneReady();
 		await toAgents();
 		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI"]);
 	});
 
-	test("a pill opens that service's sign-in at once, inside the step, with one way out; Back cancels it and returns to the card; connected, the card comes back ready", async () => {
+	test("a pill opens that service's sign-in at once, inside the step, with one way out; Back cancels it and returns to the card; connected, the step comes back ready", async () => {
 		listed = noneReady();
 		await toAgents();
 		await act(async () => pill("Connect with ChatGPT").click());
@@ -406,19 +455,15 @@ describe("step 1, get an agent ready", () => {
 		expect(heading()).toBe("Connect Hotline Agent");
 		await show({ models: [gpt] });
 		await settle();
-		expect(heading()).toBe("Get an agent ready");
-		// Calm now and first, the one in use: the model it runs, Ready and ticked as a ready row is, no wash and no pills.
-		expect(lead()).toBe("You can continue now");
-		expect(order()[0]).toBe("card");
-		expect(cardLine()).toBe("GPT-5.5 · ChatGPT");
-		expect(readyWord(card())).toBe("Ready");
-		expect(card()!.querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
-		expect(card()!.hasAttribute("data-asking")).toBe(false);
-		expect(card()!.hasAttribute("data-lead")).toBe(false);
-		expect(pills()).toEqual([]);
-		expect(card()!.textContent).not.toContain("Connect with");
-		expect(labels()).toEqual(["Your own agents"]);
-		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
+		// Ready now: a row like any ready one, first under Ready, the model it runs on its line; no card, no pills.
+		expect(heading()).toBe("You're ready to go");
+		expect(lead()).toBe("Hotline Agent is connected");
+		expect(card()).toBeUndefined();
+		expect(groups()).toEqual({ Ready: ["Hotline Agent"], Optional: ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
+		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
+		expect(readyWord(rowOf("Hotline Agent"))).toBe("Ready");
+		expect(rowOf("Hotline Agent").querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
+		expect(text()).not.toContain("Connect with");
 		expect(primary()?.disabled).toBe(false);
 	});
 
@@ -459,7 +504,6 @@ describe("step 1, get an agent ready", () => {
 		await show({ models: [gpt] });
 		expect(heading()).toBe("Get an agent ready");
 		expect(card()!.hasAttribute("data-asking")).toBe(true);
-		expect(card()!.hasAttribute("data-lead")).toBe(true);
 		expect(lead()).toBe("One is enough to start");
 		expect(pills()).toHaveLength(3);
 		// Continue says what is true at once.
@@ -467,22 +511,26 @@ describe("step 1, get an agent ready", () => {
 		await press("Back");
 		await press("Start");
 		await settle();
-		expect(card()!.hasAttribute("data-asking")).toBe(false);
-		expect(lead()).toBe("You can continue now");
-		expect(cardLine()).toBe("GPT-5.5 · ChatGPT");
+		expect(card()).toBeUndefined();
+		expect(heading()).toBe("You're ready to go");
+		expect(lead()).toBe("Hotline Agent is connected");
+		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
 		expect(pills()).toEqual([]);
 	});
 
-	test("Hotline Agent connected and two of the person's own ready: its card first, Ready, then the list, ready ones saying so", async () => {
+	test("Hotline Agent connected and two of the person's own ready: all three under Ready, Hotline Agent first, counted in the lead", async () => {
 		await toAgents({ models: [gpt] });
-		expect(lead()).toBe("You can continue now");
-		expect(order()).toEqual(["card", "Your own agents", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "rule", "Other agents"]);
-		expect(readyWord(card())).toBe("Ready");
-		expect(card()!.hasAttribute("data-lead")).toBe(false);
+		expect(heading()).toBe("You're ready to go");
+		expect(lead()).toBe("3 agents found");
+		expect(order()).toEqual(["Ready", "Hotline Agent", "Claude Code", "Codex", "Optional", "Google Antigravity", "Grok Build", "Other agents"]);
+		expect(card()).toBeUndefined();
+		expect(readyWord(rowOf("Hotline Agent"))).toBe("Ready");
+		expect(keyOf("Hotline Agent")).toBeNull();
 		expect(readyWord(rowOf("Claude Code"))).toBe("Ready");
 	});
 
 	test("a service with more than one way in lists them under the head alone: no label over them", async () => {
+		listed = noneReady();
 		await toAgents();
 		await act(async () => pill("Connect with xAI").click());
 		await settle();
@@ -495,7 +543,7 @@ describe("step 1, get an agent ready", () => {
 	test("ready ones first among the person's own, in the page's order otherwise", async () => {
 		listed = noneReady().map((one) => (one.id === "grok-build" ? backend("grok-build", "Grok Build") : one));
 		await toAgents();
-		expect(groups()).toEqual({ "Your own agents": ["Grok Build", "Claude Code", "Codex", "Google Antigravity"] });
+		expect(groups()).toEqual({ Ready: ["Grok Build"], Optional: ["Hotline Agent", "Claude Code", "Codex", "Google Antigravity"] });
 	});
 });
 
@@ -532,7 +580,7 @@ describe("step 1, the other agents", () => {
 		expect(open()).toBe(true);
 		expect(sheet()!.getAttribute("aria-modal")).toBe("true");
 		expect(document.activeElement).toBe(sheet());
-		expect(heading()).toBe("Get an agent ready");
+		expect(heading()).toBe("You're ready to go");
 		const words = sheet()!.textContent ?? "";
 		expect(words).toContain("Other agents");
 		expect(words).toContain("Best effort · downloaded when used");
@@ -742,7 +790,7 @@ describe("step 2, the first teammate", () => {
 		expect(heading()).toBe("Meet your first teammate");
 		await press("Back");
 		await settle();
-		expect(heading()).toBe("Get an agent ready");
+		expect(heading()).toBe("You're ready to go");
 		expect(primary()?.disabled).toBe(false);
 		await press("Back");
 		expect(text()).toContain("Welcome to Hotline");

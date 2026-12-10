@@ -1,5 +1,6 @@
 import type {
 	Aside,
+	AvatarPreview,
 	BackupMade,
 	BackupStatus,
 	BackupSummary,
@@ -257,6 +258,8 @@ type Results = {
 	/** One part of a teammate's picture, by the hash on its record. */
 	"avatar.read": FileChunk;
 	"avatar.generate": null;
+	/** The face a teammate made with this seed is given, drawn by the desk. */
+	"avatar.preview": AvatarPreview;
 	"files.browse": {
 		path: string;
 		parent: string | null;

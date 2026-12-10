@@ -51,6 +51,7 @@ fn room() -> (tempfile::TempDir, Arc<Room>, TeammateTools) {
         secrets: None,
         secret_grants: None,
         voice: None,
+        face_seed: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
         created_at: 1,
@@ -667,4 +668,38 @@ async fn a_face_kept_before_poses_gets_one_when_the_desk_opens() {
     give_faces_their_poses(room.log()).unwrap();
     assert_eq!(room.log().load(&crate::log::StreamId::Room).len(), written);
     assert_eq!(avatar(&room).unwrap().poses, None);
+}
+
+/// The face `avatar.preview` shows for a seed is the face a teammate made
+/// with that seed is given at setup: the same drawing, kept as the same
+/// PNG, in the bubble the teammate then answers in.
+#[tokio::test]
+async fn a_previewed_face_is_the_face_the_teammate_made_from_its_seed_keeps() {
+    let (dir, room, _tools) = room();
+    let seed = "3fbb7d63-0a3e-4c6a-9c0e-8f6f8e8e6b39";
+    let previewed = face::preview(seed).unwrap();
+
+    let draft: crate::contract::PersonaDraft =
+        serde_json::from_value(serde_json::json!({ "name": "Bea", "faceSeed": seed })).unwrap();
+    let persona =
+        crate::wire::commands::persona::drafted_persona(room.log(), "bea".into(), draft).unwrap();
+    crate::wire::commands::persona::add_persona(room.log(), &persona).unwrap();
+    let kept = room.generate_avatar("bea").await.unwrap();
+    let recipe = kept.recipe.clone().unwrap();
+    assert_eq!(recipe.seed, seed);
+    assert_eq!(face::svg(&recipe).unwrap(), previewed);
+    let png = std::fs::read(
+        dir.path()
+            .join(format!("data/avatars/bea/{}.png", kept.hash)),
+    )
+    .unwrap();
+    assert_eq!(png, face::png(&recipe).unwrap());
+    assert_eq!(
+        face::bubble(&room.persona("bea").unwrap()).name,
+        face::own_bubble(seed).name
+    );
+
+    // Without a seed, the face is the id's, as before.
+    let plain = room.generate_avatar("ada").await.unwrap();
+    assert_eq!(plain.recipe.unwrap().seed, "ada");
 }

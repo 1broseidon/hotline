@@ -651,6 +651,16 @@ pub struct FileChunk {
     pub next: Option<i64>,
 }
 
+/// The face `avatar.preview` answers: the desk's own drawing as SVG, the
+/// same one a teammate made with that seed is kept as, before it is turned
+/// into a PNG. DiceBear art only, with no script and no image in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct AvatarPreview {
+    pub svg: String,
+}
+
 /// Selected laptop cookies, transported inside the sealed owner channel.
 /// `source_id` is a stable laptop ID, separating it from server browser imports.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

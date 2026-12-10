@@ -451,6 +451,25 @@ pub(crate) fn compose(
     default_seed: &str,
     made_by: FaceMaker,
 ) -> Result<Face, String> {
+    let (recipe, not_drawn) = resolve(ask, current, default_seed, made_by)?;
+    let png = png(&recipe)?;
+    let shut = shut(&recipe, &png);
+    Ok(Face {
+        recipe,
+        png,
+        shut,
+        not_drawn,
+    })
+}
+
+/// The recipe `ask` makes, as [`compose`] reads it, with the colours the
+/// call chose that nothing drawn uses; nothing rendered.
+fn resolve(
+    ask: Ask,
+    current: Option<&AvatarRecipe>,
+    default_seed: &str,
+    made_by: FaceMaker,
+) -> Result<(AvatarRecipe, Vec<String>), String> {
     let (_, parsed) = style(&ask.style)?;
     let kept = current.filter(|recipe| {
         recipe.style == ask.style && ask.seed.as_ref().is_none_or(|seed| *seed == recipe.seed)
@@ -510,14 +529,7 @@ pub(crate) fn compose(
             not_drawn.push(format!("the {name} colour: nothing drawn uses it"));
         }
     }
-    let png = png(&recipe)?;
-    let shut = shut(&recipe, &png);
-    Ok(Face {
-        recipe,
-        png,
-        shut,
-        not_drawn,
-    })
+    Ok((recipe, not_drawn))
 }
 
 /// A resolved option's value: a string, or the first of a list.
@@ -630,18 +642,59 @@ fn picture(svg: &str) -> Result<Vec<u8>, String> {
     super::kept_png(picture)
 }
 
-/// The face setup gives a teammate at once: a style picked from its id, wearing its bubble colour, the rest from its id. Seeded by the
-/// desk, so the teammate knows to make its own.
+/// The face setup gives a teammate at once: a style picked from its face
+/// seed (its id unless a draft named one), wearing its bubble colour, the
+/// rest from the same seed. Seeded by the desk, so the teammate knows to make
+/// its own.
 pub(crate) fn seeded(persona: &Persona) -> Result<Face, String> {
-    let digest = Sha256::digest(persona.id.as_bytes());
+    let seed = persona.face_seed.as_deref().unwrap_or(&persona.id);
+    compose(
+        setup_ask(seed, bubble(persona)),
+        None,
+        seed,
+        FaceMaker::Desk,
+    )
+}
+
+/// What setup asks for a face seeded from `seed` wearing `bubble`.
+fn setup_ask(seed: &str, bubble: &Bubble) -> Ask {
+    let digest = Sha256::digest(seed.as_bytes());
     let kept = &STYLES[usize::from(digest[0]) % STYLES.len()];
-    let ask = Ask {
+    Ask {
         style: kept.id.to_string(),
         parts: BTreeMap::new(),
-        colors: bubble(persona).worn_by(kept),
+        colors: bubble.worn_by(kept),
         seed: None,
-    };
-    compose(ask, None, &persona.id, FaceMaker::Desk)
+    }
+}
+
+/// The longest face seed a draft or `avatar.preview` takes.
+const SEED_MAX: usize = 64;
+
+/// A face seed as a client names one: 1 to 64 letters, digits, `-` and `_`,
+/// so it is bounded and says nothing but itself.
+pub(crate) fn checked_seed(seed: &str) -> Result<&str, String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if seed.is_empty() || seed.len() > SEED_MAX || !seed.chars().all(plain) {
+        return Err(format!(
+            "A face seed is 1 to {SEED_MAX} letters, digits, `-` and `_`."
+        ));
+    }
+    Ok(seed)
+}
+
+/// The face [`seeded`] draws for a teammate made with `seed` as its draft's
+/// face seed, as SVG: in the bubble a draft with that seed is given
+/// ([`own_bubble`] of the seed), and with nothing rendered, written or kept.
+pub(crate) fn preview(seed: &str) -> Result<String, String> {
+    let seed = checked_seed(seed)?;
+    let (recipe, _) = resolve(
+        setup_ask(seed, own_bubble(seed)),
+        None,
+        seed,
+        FaceMaker::Desk,
+    )?;
+    svg(&recipe)
 }
 
 /// The colour a teammate's bubbles are: the one the person picked, else its
@@ -652,16 +705,21 @@ pub(crate) fn bubble(persona: &Persona) -> &'static Bubble {
         .bubble
         .as_deref()
         .and_then(|name| BUBBLES.iter().find(|bubble| bubble.name == name));
-    named.unwrap_or_else(|| {
-        let mut hash: u64 = 0;
-        for unit in persona.id.encode_utf16() {
-            hash = (hash * 31 + u64::from(unit)) % 1_000_003;
-        }
-        // Face hue 0 is gold, which has no bubble of its own: grey. The
-        // rest are the bubbles in hue order.
-        let index = usize::try_from(hash % 7).expect("less than seven");
-        &BUBBLES[index]
-    })
+    named.unwrap_or_else(|| own_bubble(&persona.id))
+}
+
+/// The bubble a teammate whose id is `key` has before one is picked, as
+/// `ownBubble` works it out. A teammate made from a face seed is given the
+/// one its seed has, so the face it wears and its bubbles are one colour.
+pub(crate) fn own_bubble(key: &str) -> &'static Bubble {
+    let mut hash: u64 = 0;
+    for unit in key.encode_utf16() {
+        hash = (hash * 31 + u64::from(unit)) % 1_000_003;
+    }
+    // Face hue 0 is gold, which has no bubble of its own: grey. The rest
+    // are the bubbles in hue order.
+    let index = usize::try_from(hash % 7).expect("less than seven");
+    &BUBBLES[index]
 }
 
 /// `face_options` with no style: every style, the teammate's face now, and

@@ -50,6 +50,7 @@ async fn a_draft_that_names_things_keeps_them() {
         effort_id: None,
         computer: None,
         background_work: Some(true),
+        face_seed: None,
     };
     ask(
         &mut socket,
@@ -95,6 +96,7 @@ async fn a_chosen_working_directory_that_is_a_link_is_kept_as_its_folder() {
         effort_id: None,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
 
     ask(
@@ -452,6 +454,7 @@ async fn session_set_config_on_an_acp_teammate_goes_to_the_room() {
         effort_id: None,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     ask(
         &mut socket,
@@ -565,6 +568,7 @@ async fn session_start_writes_the_reported_model_on_an_acp_teammate() {
         effort_id: None,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     ask(
         &mut socket,
@@ -613,6 +617,7 @@ async fn session_start_keeps_the_model_mode_and_effort_an_acp_teammate_has() {
         effort_id: Some("high".to_string()),
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     ask(
         &mut socket,
@@ -703,4 +708,85 @@ async fn persona_update_of_reach_reattaches_and_a_name_patch_does_not() {
         vec![id],
         "an invalid patch must not revoke a working session"
     );
+}
+
+/// A face seed is the draft's, checked as `avatar.preview` checks it: a
+/// plain seed is kept on the teammate with the bubble its face wears, a
+/// seed that is empty, long, or not plain is refused before anything is
+/// written, and `persona.update` never changes one.
+#[tokio::test]
+async fn a_draft_keeps_a_plain_face_seed_and_refuses_any_other() {
+    let (_root, log, port) = door("face-seed");
+    let mut socket = desk(port).await;
+    let seed = "3fbb7d63-0a3e-4c6a-9c0e-8f6f8e8e6b39";
+
+    ask(
+        &mut socket,
+        json!({ "id": 1, "cmd": "avatar.preview", "params": { "seed": seed } }),
+    )
+    .await;
+    let preview = answered(&mut socket, 1).await;
+    assert_eq!(preview["ok"], true, "{preview}");
+    let svg = preview["result"]["svg"].as_str().unwrap();
+    assert!(svg.starts_with("<svg"), "{svg}");
+    assert!(!svg.contains("<script") && !svg.contains("<image"), "{svg}");
+    assert!(room::roster(&log).is_empty(), "a preview writes nothing");
+
+    ask(
+        &mut socket,
+        json!({ "id": 2, "cmd": "persona.create", "params": { "draft": { "name": "Ada", "faceSeed": seed } } }),
+    )
+    .await;
+    let made = answered(&mut socket, 2).await["result"].clone();
+    assert_eq!(made["faceSeed"], seed);
+    let id = made["id"].as_str().unwrap().to_string();
+    let worn = crate::session::avatar::face::own_bubble(seed).name;
+    if worn == crate::session::avatar::face::own_bubble(&id).name {
+        assert!(made.get("bubble").is_none(), "{made}");
+    } else {
+        assert_eq!(made["bubble"], worn);
+    }
+
+    let long = "a".repeat(65);
+    for (n, bad) in [
+        "",
+        long.as_str(),
+        "a b",
+        "../ada",
+        "ada.png",
+        "ädä",
+        "<svg>",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = i64::try_from(n).unwrap();
+        ask(
+            &mut socket,
+            json!({ "id": 10 + n, "cmd": "avatar.preview", "params": { "seed": bad } }),
+        )
+        .await;
+        let refused = answered(&mut socket, 10 + n).await;
+        assert_eq!(refused["ok"], false, "{bad:?} previewed: {refused}");
+        ask(
+            &mut socket,
+            json!({ "id": 30 + n, "cmd": "persona.create", "params": { "draft": { "name": "Bea", "faceSeed": bad } } }),
+        )
+        .await;
+        let refused = answered(&mut socket, 30 + n).await;
+        assert_eq!(refused["ok"], false, "{bad:?} made a teammate: {refused}");
+    }
+    assert_eq!(
+        room::roster(&log).len(),
+        1,
+        "a refused seed makes no teammate"
+    );
+
+    ask(
+        &mut socket,
+        json!({ "id": 50, "cmd": "persona.update", "params": { "id": id, "patch": { "faceSeed": "other" } } }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 50).await["ok"], true);
+    assert_eq!(room::roster(&log)[0].face_seed.as_deref(), Some(seed));
 }

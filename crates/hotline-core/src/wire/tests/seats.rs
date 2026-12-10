@@ -416,8 +416,31 @@ fn the_phone_seat_creates_a_teammate_narrowly_but_not_with_persona_create() {
             effort_id: None,
             computer: None,
             background_work: None,
+            face_seed: None,
         }
     }));
+}
+
+/// A face preview is part of making a teammate with `persona.create`, so
+/// it is asked from exactly the seats that may: the desk and an owner, never
+/// the phone, whose narrow create draws no face of its choosing.
+#[test]
+fn a_face_preview_is_for_the_seats_that_may_create_a_teammate() {
+    let preview = Command::AvatarPreview {
+        seed: "3fbb7d63-0a3e-4c6a-9c0e-8f6f8e8e6b39".to_string(),
+    };
+    let create = Command::PersonaCreate {
+        draft: serde_json::from_value(json!({ "name": "Ada", "faceSeed": "3fbb7d63" })).unwrap(),
+    };
+    for seat in [Seat::Desk, Seat::Owner, Seat::Phone, Seat::Link] {
+        assert_eq!(
+            seat.permits(&preview),
+            seat.permits(&create),
+            "{seat:?} previews a face only where it may create a teammate"
+        );
+    }
+    assert!(!Seat::Phone.permits(&preview));
+    assert!(Seat::Owner.permits(&preview));
 }
 
 /// Sharing cookies reads the person's own machine, so it is the desk's

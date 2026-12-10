@@ -456,6 +456,7 @@ fn independent(frame: &Value) -> bool {
             | Command::DesksUnlink { .. }
             | Command::FileRead { .. }
             | Command::AvatarRead { .. }
+            | Command::AvatarPreview { .. }
             | Command::VoiceStatus { .. }
             | Command::VoiceModels {}
             | Command::VoiceTranscribe { .. }
@@ -576,6 +577,7 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::FilesDownload { .. }
                 | Command::FileRead { .. }
                 | Command::AvatarRead { .. }
+                | Command::AvatarPreview { .. }
                 | Command::ImagesStatus { .. }
                 | Command::WebsearchStatus { .. }
                 | Command::LinkPreview { .. }

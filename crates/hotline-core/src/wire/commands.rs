@@ -703,6 +703,15 @@ pub(crate) async fn run(
                 .await
                 .map(|()| Value::Null)
         }
+        // Drawn off the reactor: a seed is at most 64 plain characters and
+        // one style's SVG, so its cost is bounded, and nothing is written.
+        Command::AvatarPreview { seed } => {
+            off_the_reactor(move || {
+                crate::session::avatar::face::preview(&seed)
+                    .map(|svg| json!(crate::contract::AvatarPreview { svg }))
+            })
+            .await
+        }
         Command::ChapterList { persona_id } => {
             let log = log.clone();
             off_the_reactor(move || Ok(json!(chapters::list(&log, &persona_id)))).await

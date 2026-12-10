@@ -83,6 +83,7 @@ impl Room {
             effort_id: None,
             computer: None,
             background_work: None,
+            face_seed: None,
         };
         let persona = drafted_persona(&self.log, new_id(), draft)?;
         let agent = if persona.backend_id == HOTLINE_BACKEND_ID {

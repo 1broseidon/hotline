@@ -849,6 +849,7 @@ pub(crate) fn persona(id: &str) -> Persona {
         secrets: None,
         secret_grants: None,
         voice: None,
+        face_seed: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
         created_at: 1_700_000_000_000,

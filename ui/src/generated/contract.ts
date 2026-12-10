@@ -243,6 +243,13 @@ export type AvatarPoses = {
 shut: string, };
 
 /**
+ * The face `avatar.preview` answers: the desk's own drawing as SVG, the
+ * same one a teammate made with that seed is kept as, before it is turned
+ * into a PNG. DiceBear art only, with no script and no image in it.
+ */
+export type AvatarPreview = { svg: string, };
+
+/**
  * A face drawn on the desk from one of DiceBear's styles: what the kept
  * PNG is a rendering of. Every part and colour is the one drawn, resolved
  * when it was made, so the face does not change when the crate's way of
@@ -789,7 +796,7 @@ size?: number, } } | { "cmd": "avatar.read", "params": { personaId: string, hash
  * The picture at most this many px wide, still a PNG, rather than
  * as kept: what a list row or a bubble's face needs.
  */
-size?: number, } } | { "cmd": "avatar.generate", "params": { personaId: string, } } | { "cmd": "mobile.push_register", "params": { token: string, platform: string, } } | { "cmd": "mobile.persona_create", "params": { requestId: string, name: string, goal?: string, backendId?: string, modelId?: string, effortId?: string, } } | { "cmd": "mobile.persona_update", "params": { id: string, name?: string, goal?: string, } } | { "cmd": "mobile.persona_access", "params": { id: string, reach?: Reach, modeId?: string, backgroundWork?: boolean, } } | { "cmd": "mobile.persona_computer", "params": { id: string, enabled?: boolean, memory?: string, cpus?: number | null, } } | { "cmd": "persona.create", "params": { draft: PersonaDraft, } } | { "cmd": "persona.update", "params": { id: string, patch: Partial<Persona>, } } | { "cmd": "persona.delete", "params": { id: string, } } | { "cmd": "collaboration.revoke", "params": { from: string, to: string, } } | { "cmd": "persona.pin", "params": { id: string, slot?: number, } } | { "cmd": "persona.arrange", "params": { ids: Array<string>, } } | { "cmd": "persona.lead", "params": { id?: string, } } | { "cmd": "settings.update", "params": { patch: Record<string, unknown>, } } | { "cmd": "images.status", "params": Record<symbol, never> } | { "cmd": "websearch.status", "params": Record<symbol, never> } | { "cmd": "websearch.set_enabled", "params": { provider: WebSearchProvider, enabled: boolean, } } | { "cmd": "websearch.set_key", "params": { provider: WebSearchProvider, key?: string, } } | { "cmd": "websearch.set_url", "params": { provider: WebSearchProvider, url?: string, } } | { "cmd": "link.preview", "params": { url: string, } } | { "cmd": "link.icon", "params": { site: string, } } | { "cmd": "ping", "params": Record<symbol, never> } | { "cmd": "capabilities.options", "params": Record<symbol, never> } | { "cmd": "credential.create", "params": { providerId: string, label: string, secret: string, } } | { "cmd": "credential.login", "params": { providerId: string, } } | { "cmd": "credential.login_cancel", "params": { loginId: string, } } | { "cmd": "credential.connect_local", "params": { baseUrl: string, } } | { "cmd": "credential.custom_save", "params": { id?: string, draft: CustomProviderDraft, } } | { "cmd": "credential.custom_models", "params": { id?: string, baseUrl: string, secret?: string, } } | { "cmd": "credential.login_status", "params": { loginId: string, } } | { "cmd": "credential.refresh_models", "params": { providerId: string, } } | { "cmd": "credential.revoke", "params": { id: string, } } | { "cmd": "credential.rename", "params": { id: string, label: string, } } | { "cmd": "credential.delete", "params": { id: string, } } | { "cmd": "backends.list", "params": Record<symbol, never> } | { "cmd": "harness.updates", "params": Record<symbol, never> } | { "cmd": "harness.updates.check", "params": Record<symbol, never> } | { "cmd": "harness.update", "params": { backendId: string, } } | { "cmd": "skills.list", "params": { personaId?: string, } } | { "cmd": "skills.add", "params": { path: string, } } | { "cmd": "skills.remove", "params": { name: string, } } | { "cmd": "skills.offer", "params": { name: string, offered: boolean, } } | { "cmd": "credential.list", "params": Record<symbol, never> } | { "cmd": "mcp.auth_start", "params": { serverId: string, } } | { "cmd": "mcp.auth_callback", "params": { loginId: string, callbackUrl: string, } } | { "cmd": "mcp.auth_status", "params": { serverId: string, } } | { "cmd": "mcp.auth_reconnect", "params": { serverId: string, } } | { "cmd": "mcp.auth_sign_out", "params": { serverId: string, } } | { "cmd": "mcp.secret_set", "params": { serverId: string, url: string, secret: string, } } | { "cmd": "providers.list", "params": Record<symbol, never> } | { "cmd": "models.list", "params": Record<symbol, never> } | { "cmd": "models.catalog", "params": { providerId: string, } } | { "cmd": "models.manual_set", "params": { providerId: string, modelIds: Array<string>, } } | { "cmd": "models.efforts", "params": { modelId: string, } } | { "cmd": "agent.auth.start", "params": { personaId: string, methodId: string, } } | { "cmd": "agent.auth.poll", "params": { personaId: string, id: string, } } | { "cmd": "agent.auth.input", "params": { personaId: string, id: string, input: string, } } | { "cmd": "agent.auth.cancel", "params": { personaId: string, id: string, } } | { "cmd": "backend.auth.start", "params": { backendId: string, 
+size?: number, } } | { "cmd": "avatar.generate", "params": { personaId: string, } } | { "cmd": "avatar.preview", "params": { seed: string, } } | { "cmd": "mobile.push_register", "params": { token: string, platform: string, } } | { "cmd": "mobile.persona_create", "params": { requestId: string, name: string, goal?: string, backendId?: string, modelId?: string, effortId?: string, } } | { "cmd": "mobile.persona_update", "params": { id: string, name?: string, goal?: string, } } | { "cmd": "mobile.persona_access", "params": { id: string, reach?: Reach, modeId?: string, backgroundWork?: boolean, } } | { "cmd": "mobile.persona_computer", "params": { id: string, enabled?: boolean, memory?: string, cpus?: number | null, } } | { "cmd": "persona.create", "params": { draft: PersonaDraft, } } | { "cmd": "persona.update", "params": { id: string, patch: Partial<Persona>, } } | { "cmd": "persona.delete", "params": { id: string, } } | { "cmd": "collaboration.revoke", "params": { from: string, to: string, } } | { "cmd": "persona.pin", "params": { id: string, slot?: number, } } | { "cmd": "persona.arrange", "params": { ids: Array<string>, } } | { "cmd": "persona.lead", "params": { id?: string, } } | { "cmd": "settings.update", "params": { patch: Record<string, unknown>, } } | { "cmd": "images.status", "params": Record<symbol, never> } | { "cmd": "websearch.status", "params": Record<symbol, never> } | { "cmd": "websearch.set_enabled", "params": { provider: WebSearchProvider, enabled: boolean, } } | { "cmd": "websearch.set_key", "params": { provider: WebSearchProvider, key?: string, } } | { "cmd": "websearch.set_url", "params": { provider: WebSearchProvider, url?: string, } } | { "cmd": "link.preview", "params": { url: string, } } | { "cmd": "link.icon", "params": { site: string, } } | { "cmd": "ping", "params": Record<symbol, never> } | { "cmd": "capabilities.options", "params": Record<symbol, never> } | { "cmd": "credential.create", "params": { providerId: string, label: string, secret: string, } } | { "cmd": "credential.login", "params": { providerId: string, } } | { "cmd": "credential.login_cancel", "params": { loginId: string, } } | { "cmd": "credential.connect_local", "params": { baseUrl: string, } } | { "cmd": "credential.custom_save", "params": { id?: string, draft: CustomProviderDraft, } } | { "cmd": "credential.custom_models", "params": { id?: string, baseUrl: string, secret?: string, } } | { "cmd": "credential.login_status", "params": { loginId: string, } } | { "cmd": "credential.refresh_models", "params": { providerId: string, } } | { "cmd": "credential.revoke", "params": { id: string, } } | { "cmd": "credential.rename", "params": { id: string, label: string, } } | { "cmd": "credential.delete", "params": { id: string, } } | { "cmd": "backends.list", "params": Record<symbol, never> } | { "cmd": "harness.updates", "params": Record<symbol, never> } | { "cmd": "harness.updates.check", "params": Record<symbol, never> } | { "cmd": "harness.update", "params": { backendId: string, } } | { "cmd": "skills.list", "params": { personaId?: string, } } | { "cmd": "skills.add", "params": { path: string, } } | { "cmd": "skills.remove", "params": { name: string, } } | { "cmd": "skills.offer", "params": { name: string, offered: boolean, } } | { "cmd": "credential.list", "params": Record<symbol, never> } | { "cmd": "mcp.auth_start", "params": { serverId: string, } } | { "cmd": "mcp.auth_callback", "params": { loginId: string, callbackUrl: string, } } | { "cmd": "mcp.auth_status", "params": { serverId: string, } } | { "cmd": "mcp.auth_reconnect", "params": { serverId: string, } } | { "cmd": "mcp.auth_sign_out", "params": { serverId: string, } } | { "cmd": "mcp.secret_set", "params": { serverId: string, url: string, secret: string, } } | { "cmd": "providers.list", "params": Record<symbol, never> } | { "cmd": "models.list", "params": Record<symbol, never> } | { "cmd": "models.catalog", "params": { providerId: string, } } | { "cmd": "models.manual_set", "params": { providerId: string, modelIds: Array<string>, } } | { "cmd": "models.efforts", "params": { modelId: string, } } | { "cmd": "agent.auth.start", "params": { personaId: string, methodId: string, } } | { "cmd": "agent.auth.poll", "params": { personaId: string, id: string, } } | { "cmd": "agent.auth.input", "params": { personaId: string, id: string, input: string, } } | { "cmd": "agent.auth.cancel", "params": { personaId: string, id: string, } } | { "cmd": "backend.auth.start", "params": { backendId: string, 
 /**
  * The size of the terminal a terminal login is shown in, so the
  * agent draws its login to fit; the desk keeps it within bounds.
@@ -2295,7 +2302,14 @@ team?: string,
  * by name. Absent is the teammate's own face hue, or grey for a gold
  * face (decision-43); `grey` is grey by choice.
  */
-bubble?: string, backendId: string, cwd: string, 
+bubble?: string, 
+/**
+ * What the face setup draws for this teammate is seeded from, in place
+ * of its id: the seed `avatar.preview` showed before `persona.create`,
+ * so the teammate gets the face the person saw. Set only by a draft,
+ * never by `persona.update`.
+ */
+faceSeed?: string, backendId: string, cwd: string, 
 /**
  * Which directory `cwd` was when the person chose it: `<volume>:<inode>`,
  * the volume named so it outlives a restart where the system keeps a
@@ -2476,7 +2490,13 @@ folders?: Array<FolderGrant>, modelId?: string, effortId?: string, computer?: Pe
  * Whether the teammate may keep its own schedules from the start. Absent
  * is off, as on the pane.
  */
-backgroundWork?: boolean, };
+backgroundWork?: boolean, 
+/**
+ * The seed of the face `avatar.preview` showed: the teammate's face is
+ * drawn from it, in its bubble colour, rather than from its id. Up to 64
+ * letters, digits, `-` and `_`. Absent is the id, as before.
+ */
+faceSeed?: string, };
 
 /**
  * The linked desktop a teammate lives on.
@@ -2516,7 +2536,14 @@ team?: string,
  * by name. Absent is the teammate's own face hue, or grey for a gold
  * face (decision-43); `grey` is grey by choice.
  */
-bubble?: string, backendId: string, cwd: string, 
+bubble?: string, 
+/**
+ * What the face setup draws for this teammate is seeded from, in place
+ * of its id: the seed `avatar.preview` showed before `persona.create`,
+ * so the teammate gets the face the person saw. Set only by a draft,
+ * never by `persona.update`.
+ */
+faceSeed?: string, backendId: string, cwd: string, 
 /**
  * Which directory `cwd` was when the person chose it: `<volume>:<inode>`,
  * the volume named so it outlives a restart where the system keeps a

@@ -390,6 +390,13 @@ pub enum Command {
     /// Refused when the person chose the current picture.
     #[serde(rename = "avatar.generate")]
     AvatarGenerate { persona_id: String },
+    /// The face setup would draw for a teammate made with this seed (a
+    /// draft's `faceSeed`), as an [`AvatarPreview`]: the same drawing in the
+    /// same style and bubble colour, with nothing written or kept. Up to 64
+    /// letters, digits, `-` and `_`. Any seat that may `persona.create` may
+    /// ask; the phone may not.
+    #[serde(rename = "avatar.preview")]
+    AvatarPreview { seed: String },
     /// Where to notify this phone: the token its push service issued, and
     /// which platform it is for. Sent by the phone after it connects.
     #[serde(rename = "mobile.push_register")]

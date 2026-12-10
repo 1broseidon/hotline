@@ -134,6 +134,12 @@ pub struct Persona {
     /// face (decision-43); `grey` is grey by choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bubble: Option<String>,
+    /// What the face setup draws for this teammate is seeded from, in place
+    /// of its id: the seed `avatar.preview` showed before `persona.create`,
+    /// so the teammate gets the face the person saw. Set only by a draft,
+    /// never by `persona.update`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_seed: Option<String>,
     pub backend_id: String,
     pub cwd: String,
     /// Which directory `cwd` was when the person chose it: `<volume>:<inode>`,
@@ -650,6 +656,11 @@ pub struct PersonaDraft {
     /// is off, as on the pane.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_work: Option<bool>,
+    /// The seed of the face `avatar.preview` showed: the teammate's face is
+    /// drawn from it, in its bubble colour, rather than from its id. Up to 64
+    /// letters, digits, `-` and `_`. Absent is the id, as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_seed: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

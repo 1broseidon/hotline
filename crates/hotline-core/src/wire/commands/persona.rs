@@ -10,6 +10,7 @@ use crate::contract::{
 use crate::driver::HOTLINE_BACKEND_ID;
 use crate::driver::acp::grok_build::canonical;
 use crate::log::{Log, StreamId};
+use crate::session::avatar::face;
 use crate::session::consent;
 use crate::wire::RoomHandle;
 use crate::{paths, room};
@@ -78,6 +79,16 @@ pub(crate) fn drafted_persona(
             .into_owned()
     }))?;
     let folders = checked_folders(draft.folders, &cwd, log.root())?;
+    let face_seed = draft
+        .face_seed
+        .map(|seed| face::checked_seed(&seed).map(str::to_string))
+        .transpose()?;
+    // A teammate drawn from a face seed answers in the bubble that face
+    // wears, which is written down only where its id would give another.
+    let bubble = face_seed.as_deref().and_then(|seed| {
+        let worn = face::own_bubble(seed).name;
+        (worn != face::own_bubble(&id).name).then(|| worn.to_string())
+    });
     let persona = Persona {
         cwd_identity,
         node: None,
@@ -86,7 +97,8 @@ pub(crate) fn drafted_persona(
         goal: given(draft.goal).unwrap_or_default(),
         avatar: None,
         team: given(draft.team),
-        bubble: None,
+        bubble,
+        face_seed,
         backend_id,
         cwd,
         // The workspace is the wall unless the draft asked for the machine,
@@ -194,6 +206,7 @@ pub(super) async fn mobile_persona_create(
         effort_id,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     build_persona(log, id, draft)
 }
@@ -655,8 +668,10 @@ pub(super) fn update_persona(
         return Err("Who may hand a teammate work is no longer set here: the person allows it on its card, and revokes it under Permissions › Collaboration.".into());
     }
     // Which directory the workspace is, is the desk's to read when the
-    // person sets it, never a client's to say.
+    // person sets it, never a client's to say; and what a face is seeded
+    // from is the draft's, checked once when the teammate is made.
     changes.remove("cwdIdentity");
+    changes.remove("faceSeed");
     // A client from before secrets were the teammate's own ticks them on
     // the computer; that tick is the teammate's grant.
     if let Some(names) = changes

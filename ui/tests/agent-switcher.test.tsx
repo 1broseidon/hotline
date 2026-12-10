@@ -4,12 +4,11 @@ import type { BackendChoice, ConfigChoice } from "../src/generated/contract";
 import type { RosterEntry } from "../src/wire";
 import { installDom } from "./dom";
 
-// The Agent page of the conversation's menu (owner's design pick,
-// 2026-12-08): the five first-class agents in their fixed order, Ready over
-// Needs setup, the agent in use with its tick and chevron, a ready row
-// pressed to switch, a quiet key where something is needed first, the rest
-// of the desk's agents behind a door, and the line under the agent in use
-// giving way whole parts at a time.
+// The menu's one Agent page (owner's pick, 2026-12-09): a strip of the
+// first-class agents' marks in their fixed order and a last one for the
+// rest, over the agent looked at. It opens on the agent in use; looking at
+// another changes nothing; a ready one lists its models and one picked moves
+// the teammate there; one that needs something says so with its one key.
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
 const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
@@ -161,316 +160,579 @@ const entry = (backendId = "claude-acp", state: RosterEntry["session"]["state"] 
 });
 
 const pressed: string[] = [];
-async function showList(row: RosterEntry = entry()) {
+async function showPage(row: RosterEntry = entry(), models: ConfigChoice[] = roomModels, strict = false) {
 	pressed.length = 0;
-	const { AgentsPage } = await import("../src/components/AgentSwitcher");
+	const { MenuPageView } = await import("../src/components/MenuPages");
+	const { StrictMode } = await import("react");
+	const page = (
+		<div className="menu-pane">
+			<MenuPageView
+				page={{ kind: "model" }}
+				entry={row}
+				roster={[row]}
+				jobs={[]}
+				models={models}
+				onPage={(next) => pressed.push(`page:${next.kind}`)}
+				onBack={() => pressed.push("back")}
+				onSaid={(said) => said !== null && pressed.push(`said:${said}`)}
+				onProviders={() => pressed.push("providers")}
+				onOpenThread={() => {}}
+				onOpenTeammateThread={() => {}}
+				onFollowUp={() => {}}
+				onGoToCard={() => {}}
+				onAskLoop={() => {}}
+				onDeleted={() => {}}
+			/>
+		</div>
+	);
 	await act(async () => {
-		root.render(
-			<div className="menu-pane">
-				<AgentsPage entry={row} models={roomModels} onSaid={() => {}} onOpenAgent={() => pressed.push("agent")} onOthers={() => pressed.push("others")} onProviders={() => pressed.push("providers")} />
-			</div>,
-		);
-	});
-	await settle();
-}
-async function showOthers(row: RosterEntry = entry()) {
-	const { OtherAgentsPage } = await import("../src/components/AgentSwitcher");
-	await act(async () => {
-		root.render(<OtherAgentsPage entry={row} models={roomModels} onSaid={() => {}} onOpenAgent={() => {}} onProviders={() => {}} />);
+		root.render(strict ? <StrictMode>{page}</StrictMode> : page);
 	});
 	await settle();
 }
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-const labels = () => [...container.querySelectorAll(".menu-label")].map((one) => one.textContent);
-const rows = () => [...container.querySelectorAll<HTMLElement>(".agent-row")];
-const rowOf = (name: string) => rows().find((one) => one.querySelector(".menu-row-title")?.textContent === name)!;
+const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+/** What is in sight: not inside anything hidden. */
+const seen = <E extends Element>(list: Iterable<E>) => [...list].filter((one) => one.closest("[hidden]") === null);
+const tabs = () => [...container.querySelectorAll<HTMLButtonElement>('.agent-strip [role="tab"]')];
+const tab = (name: string) => tabs().find((one) => one.title === name)!;
+const look = (name: string) => act(async () => tab(name).click());
+const selected = () => tabs().find((one) => one.getAttribute("aria-selected") === "true")?.title;
+const dotOn = () => tabs().filter((one) => one.querySelector(".agent-tab-dot") !== null).map((one) => one.title);
+const dimmed = () => tabs().filter((one) => one.hasAttribute("data-dim")).map((one) => one.title);
+const name = () => container.querySelector(".agent-name")?.textContent;
+const stateLine = () => seen(container.querySelectorAll<HTMLElement>(".model-page-fixed .state-line"))[0];
+const line = () => stateLine()?.textContent;
+const key = () => seen(container.querySelectorAll<HTMLButtonElement>(".agent-need-key .agent-key"))[0];
+const models = () => seen(container.querySelectorAll<HTMLButtonElement>('.menu-scroll .model-page-row[role="radio"]'));
+const modelNames = () => models().map((one) => one.querySelector(".model-page-name")?.textContent);
+const model = (title: string) => models().find((one) => one.querySelector(".model-page-name")?.textContent === title)!;
+const slider = () => container.querySelector('input[type="range"][aria-label="Effort"]');
+const labels = () => seen(container.querySelectorAll(".menu-label")).map((one) => one.textContent);
+const rows = () => seen(container.querySelectorAll<HTMLElement>(".agent-others .agent-row"));
+const rowOf = (title: string) => rows().find((one) => one.querySelector(".menu-row-title")?.textContent === title)!;
 const titles = () => rows().map((one) => one.querySelector(".menu-row-title")?.textContent);
-const under = (name: string) => rowOf(name).querySelector(".menu-row-under")?.textContent;
-const keyOf = (name: string) => rowOf(name).querySelector<HTMLButtonElement>(".set-key");
-/** The label of the group a row stands in. */
-const sectionOf = (name: string) => {
-	let label: string | null = null;
-	for (const node of container.querySelectorAll(".menu-label, .agent-row")) {
-		if (node.classList.contains("menu-label")) label = node.textContent;
-		else if (node.querySelector(".menu-row-title")?.textContent === name) return label;
-	}
-	return null;
-};
+const keyOf = (title: string) => rowOf(title).querySelector<HTMLButtonElement>(".set-key");
 /** The page closed and opened again. */
-async function reopen() {
+async function reopen(row: RosterEntry = entry()) {
 	await act(async () => root.render(<div />));
-	await showList();
+	await showPage(row);
 }
+/** The desk's list once an agent is signed in. */
+const signedIn = (id: string) => { listed = listed.map((one) => (one.id === id ? { ...one, signIn: false } : one)); };
 
-test("the five first-class agents stand in their fixed order, Ready over Needs setup, the rest behind the door", async () => {
+test("the strip: a mark per first-class agent in its fixed order, then one for the rest; the agent in use looked at and dotted, the ones not ready dimmed", async () => {
 	expect(agents.FIRST_CLASS).toEqual(["hotline", "claude-acp", "codex-acp", "antigravity-acp", "grok-build"]);
-	await showList();
-	expect(labels()).toEqual(["Ready", "Needs setup"]);
-	expect(titles()).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
-	const door = container.querySelector<HTMLButtonElement>("button.menu-row[data-quiet]")!;
-	expect(door.querySelector(".menu-row-title")?.textContent).toBe("Other agents");
-	expect(door.querySelector(".menu-row-under")?.textContent).toBe("Best effort · 2 ready");
-	await act(async () => door.click());
-	expect(pressed).toEqual(["others"]);
+	await showPage();
+	expect(container.querySelector('.agent-strip[role="tablist"]')).not.toBeNull();
+	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "Other agents"]);
+	expect(selected()).toBe("Claude Code");
+	expect(dotOn()).toEqual(["Claude Code"]);
+	expect(tab("Claude Code").getAttribute("aria-label")).toBe("Claude Code, in use");
+	// Signed out and not installed: dimmed until looked at.
+	expect(dimmed()).toEqual(["Google Antigravity", "Grok Build"]);
+	await look("Grok Build");
+	expect(dimmed()).toEqual(["Google Antigravity"]);
+	// One tab in the keys' path, the one looked at; the arrows move along the strip.
+	expect(tabs().map((one) => one.tabIndex)).toEqual([-1, -1, -1, -1, 0, -1]);
+	await act(async () => tab("Grok Build").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+	expect(selected()).toBe("Other agents");
+	expect(document.activeElement).toBe(tab("Other agents"));
+	await act(async () => tab("Other agents").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+	expect(selected()).toBe("Hotline Agent");
 });
 
-test("the agent in use has the tick and the chevron and opens its own page; a ready row has nothing at its right", async () => {
-	await showList();
-	const claude = rowOf("Claude Code");
-	expect(claude.tagName).toBe("BUTTON");
-	expect(claude.hasAttribute("data-in-use")).toBe(true);
-	expect(claude.querySelector(".agent-check svg")).not.toBeNull();
-	expect(claude.querySelector(".model-page-chevron")).not.toBeNull();
-	expect(under("Claude Code")).toBe("Opus 5.5 · High");
-	await act(async () => claude.click());
-	expect(pressed).toEqual(["agent"]);
+test("it opens on the agent in use: its name, In use, the effort and its models with the tick; Back is the menu", async () => {
+	await showPage();
+	const back = container.querySelector<HTMLButtonElement>(".band .menu-back")!;
+	expect(back.textContent).toBe("Agent");
+	expect(back.getAttribute("aria-label")).toBe("Back to the menu");
+	expect(name()).toBe("Claude Code");
+	expect(line()).toBe("In use");
+	expect(slider()).not.toBeNull();
+	expect(modelNames()).toEqual(["Opus 5.5"]);
+	expect(model("Opus 5.5").getAttribute("aria-checked")).toBe("true");
+	expect(container.querySelector(".model-change")).toBeNull();
+	await act(async () => back.click());
+	expect(pressed).toEqual(["back"]);
+});
+
+test("looking at another agent changes nothing: a ready one lists its models, none ticked, with no effort", async () => {
+	await showPage();
+	await look("Codex");
+	expect(selected()).toBe("Codex");
+	expect(name()).toBe("Codex");
+	expect(line()).toBe("Ready · Pick a model to switch");
+	expect(modelNames()).toEqual(["GPT-5.5", "GPT-5.5 Mini"]);
+	expect(models().map((one) => one.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+	expect(slider()).toBeNull();
+	expect(container.querySelector(".model-fast")).toBeNull();
+	// The teammate stays where it is, and the dot with it.
+	expect(dotOn()).toEqual(["Claude Code"]);
+	await look("Hotline Agent");
+	await look("Other agents");
+	await look("Claude Code");
 	expect(core().asked("session.set_backend")).toEqual([]);
-	const codex = rowOf("Codex");
-	expect(codex.hasAttribute("data-in-use")).toBe(false);
-	expect(codex.querySelector(".agent-check, .model-page-chevron, .set-key")).toBeNull();
-	// Only the in-use row has a tick anywhere on the page.
-	expect(container.querySelectorAll(".agent-check")).toHaveLength(1);
+	expect(pressed).toEqual([]);
 });
 
-test("a ready row switches on press, to the model its line names", async () => {
-	await showList();
-	expect(under("Codex")).toBe("GPT-5.5");
-	expect(under("Hotline Agent")).toBe("Sonnet 5");
-	await act(async () => rowOf("Codex").click());
-	await act(async () => rowOf("Hotline Agent").click());
-	expect(core().asked("session.set_backend")).toEqual([
-		{ personaId: "mack", backendId: "codex-acp", modelId: "gpt-5.5" },
-		{ personaId: "mack", backendId: "hotline", modelId: "anthropic/claude-sonnet-5" },
-	]);
+test("a model picked on a ready agent moves the teammate there on it in one press", async () => {
+	await showPage();
+	await look("Codex");
+	await act(async () => model("GPT-5.5 Mini").click());
+	expect(core().asked("session.set_backend")).toEqual([{ personaId: "mack", backendId: "codex-acp", modelId: "gpt-5.5-mini" }]);
+	// Hotline Agent's are the room's models, a way to add an account under them.
+	await showPage();
+	await look("Hotline Agent");
+	expect(line()).toBe("Ready · Pick a model to switch");
+	expect(modelNames()).toEqual(["Sonnet 5"]);
+	expect(container.querySelector(".model-add")?.textContent).toBe("Add an account");
+	await act(async () => model("Sonnet 5").click());
+	expect(core().asked("session.set_backend").at(-1)).toEqual({ personaId: "mack", backendId: "hotline", modelId: "anthropic/claude-sonnet-5" });
 });
 
-test("an agent that needs something first says what on its row, with the one quiet key that does it", async () => {
-	await showList();
-	expect(under("Google Antigravity")).toBe("Signed out");
-	expect(keyOf("Google Antigravity")?.textContent).toBe("Sign in");
-	expect(under("Grok Build")).toBe("Not installed");
-	expect(keyOf("Grok Build")?.textContent).toBe("Set up↗");
-	// A row that needs setting up is not a switch itself: only its key acts.
-	expect(rowOf("Grok Build").tagName).toBe("DIV");
-	// Hotline Agent with no account connected sends the person to connect one.
-	pressed.length = 0;
-	const { AgentsPage } = await import("../src/components/AgentSwitcher");
-	await act(async () => {
-		root.render(<AgentsPage entry={entry()} models={[]} onSaid={() => {}} onOpenAgent={() => {}} onOthers={() => {}} onProviders={() => pressed.push("providers")} />);
-	});
+test("a harness that lists no models offers its own, which switches with no model named", async () => {
+	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex") : one));
+	await showPage();
+	await look("Codex");
+	expect(modelNames()).toEqual(["Its own model"]);
+	await act(async () => model("Its own model").click());
+	expect(core().asked("session.set_backend")).toEqual([{ personaId: "mack", backendId: "codex-acp" }]);
+});
+
+test("picked, the model's tick beats while it starts and the dot moves there at once; a busy teammate's waits for the turn", async () => {
+	backendAnswer = { kind: "hold" };
+	await showPage();
+	await look("Codex");
+	await act(async () => model("GPT-5.5").click());
+	expect(line()).toBe("Starting");
+	expect(stateLine()?.getAttribute("data-tone")).toBe("moving");
+	expect(model("GPT-5.5").getAttribute("aria-checked")).toBe("true");
+	expect(model("GPT-5.5").getAttribute("aria-busy")).toBe("true");
+	expect(model("GPT-5.5").querySelector(".model-page-check.beat svg")).not.toBeNull();
+	expect(model("GPT-5.5 Mini").querySelector(".beat")).toBeNull();
+	expect(dotOn()).toEqual(["Codex"]);
+	// Pressed again, nothing more is sent.
+	await act(async () => model("GPT-5.5").click());
+	expect(core().asked("session.set_backend")).toHaveLength(1);
+	// Looking elsewhere meanwhile breaks nothing: the agent being left lists its models, and the switch still beats on return.
+	await look("Claude Code");
+	expect(line()).toBe("Ready · Pick a model to switch");
+	await look("Codex");
+	expect(model("GPT-5.5").querySelector(".beat")).not.toBeNull();
+
+	await act(async () => root.unmount());
+	root = (await import("react-dom/client")).createRoot(container);
+	await showPage(entry("claude-acp", "thinking"));
+	await look("Codex");
+	await act(async () => model("GPT-5.5").click());
+	expect(line()).toBe("After this turn");
+});
+
+test("a switch that lands leaves the page where it is: the agent looked at is now the one in use", async () => {
+	await showPage();
+	await look("Codex");
+	await act(async () => model("GPT-5.5").click());
 	await settle();
-	expect(under("Hotline Agent")).toBe("No account connected");
-	await act(async () => keyOf("Hotline Agent")!.click());
+	// The roster says it runs on Codex now.
+	const landed = entry("codex-acp");
+	landed.session = { ...landed.session, models: [{ id: "gpt-5.5", name: "GPT-5.5" }, { id: "gpt-5.5-mini", name: "GPT-5.5 Mini" }], currentModelId: "gpt-5.5" };
+	await showPage(landed);
+	expect(selected()).toBe("Codex");
+	expect(dotOn()).toEqual(["Codex"]);
+	expect(name()).toBe("Codex");
+	expect(line()).toBe("In use");
+	expect(model("GPT-5.5").getAttribute("aria-checked")).toBe("true");
+	expect(model("GPT-5.5").querySelector(".beat")).toBeNull();
+	// No page opened, none closed.
+	expect(pressed).toEqual([]);
+});
+
+test("until a mark is pressed the page looks at the agent in use, wherever it moves", async () => {
+	await showPage();
+	await showPage(entry("codex-acp"));
+	expect(selected()).toBe("Codex");
+	expect(line()).toBe("In use");
+	// Once one is pressed, it stays looked at.
+	await look("Claude Code");
+	await showPage(entry("hotline"));
+	expect(selected()).toBe("Claude Code");
+	expect(line()).toBe("Ready · Pick a model to switch");
+	expect(dotOn()).toEqual(["Hotline Agent"]);
+});
+
+test("an agent that needs something says what, with the one key that does it on its own under the line, and no models", async () => {
+	await showPage();
+	await look("Google Antigravity");
+	expect(name()).toBe("Google Antigravity");
+	expect(line()).toBe("Signed out");
+	expect(key()?.textContent).toBe("Sign in");
+	expect(models()).toEqual([]);
+	await look("Grok Build");
+	expect(line()).toBe("Not installed");
+	expect(key()?.textContent).toBe("Set up↗");
+	expect(models()).toEqual([]);
+	// Hotline Agent with no account connected sends the person to connect one.
+	await showPage(entry(), []);
+	await look("Hotline Agent");
+	expect(line()).toBe("No account connected");
+	expect(dimmed()).toEqual(["Google Antigravity", "Grok Build"]);
+	await act(async () => key()!.click());
 	expect(pressed).toEqual(["providers"]);
 });
 
-test("pressed, the tick moves to the new agent at once and beats while it starts, with no chevron; a busy teammate's waits for the turn", async () => {
-	backendAnswer = { kind: "hold" };
-	await showList();
-	await act(async () => rowOf("Codex").click());
-	const codex = rowOf("Codex");
-	expect(codex.hasAttribute("data-in-use")).toBe(true);
-	expect(codex.querySelector(".agent-check")?.classList.contains("beat")).toBe(true);
-	expect(codex.querySelector(".model-page-chevron")).toBeNull();
-	expect(under("Codex")).toBe("Starting");
-	expect(codex.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("moving");
-	// The agent being left is a plain ready row: one tick on the page.
-	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(false);
-	expect(container.querySelectorAll(".agent-check")).toHaveLength(1);
-
-	await act(async () => root.unmount());
-	root = (await import("react-dom/client")).createRoot(container);
-	await showList(entry("claude-acp", "thinking"));
-	await act(async () => rowOf("Codex").click());
-	expect(under("Codex")).toBe("After this turn");
-});
-
-test("a switch pressed here that lands opens the new agent's own page; one that is refused stays on the list", async () => {
-	await showList();
-	await act(async () => rowOf("Codex").click());
-	await settle();
-	// The desk has answered, and the teammate is not there yet: the list stands.
-	expect(pressed).toEqual([]);
-	// The roster says it runs on Codex now.
-	await act(async () => {
-		const { AgentsPage } = await import("../src/components/AgentSwitcher");
-		root.render(
-			<div className="menu-pane">
-				<AgentsPage entry={entry("codex-acp")} models={roomModels} onSaid={() => {}} onOpenAgent={() => pressed.push("agent")} onOthers={() => pressed.push("others")} onProviders={() => pressed.push("providers")} />
-			</div>,
-		);
-	});
-	await settle();
-	expect(pressed).toEqual(["agent"]);
-	// Once only: nothing more on a later render.
-	await settle();
-	expect(pressed).toEqual(["agent"]);
-
-	// A teammate that came to be on another agent without a press here opens nothing.
-	await act(async () => root.unmount());
-	root = (await import("react-dom/client")).createRoot(container);
-	await showList();
-	await showList(entry("codex-acp"));
-	expect(pressed).toEqual([]);
-
-	// Refused: the row says why and the page stays.
-	await act(async () => root.unmount());
-	root = (await import("react-dom/client")).createRoot(container);
+test("a refused switch says why in the state line, with the key that helps, and the dot never leaves the agent in use", async () => {
 	backendAnswer = { kind: "refuse", error: "Codex is not ready: Not installed" };
-	await showList();
-	await act(async () => rowOf("Codex").click());
+	await showPage();
+	await look("Codex");
+	await act(async () => model("GPT-5.5").click());
 	await settle();
-	expect(pressed).toEqual([]);
+	expect(stateLine()?.getAttribute("data-tone")).toBe("danger");
+	expect(line()).toBe("No longer installed");
+	expect(stateLine()?.title).toBe("Codex is not ready: Not installed");
+	expect(key()?.textContent).toBe("Set up↗");
+	expect(dotOn()).toEqual(["Claude Code"]);
+	expect(dimmed()).toEqual(["Google Antigravity", "Grok Build"]);
+	expect(selected()).toBe("Codex");
 });
 
-test("a refused switch says why on the row it was pressed on, with the key that helps, and the tick never leaves the agent in use", async () => {
-	backendAnswer = { kind: "refuse", error: "Codex is not ready: Not installed" };
-	await showList();
-	await act(async () => rowOf("Codex").click());
-	await settle();
-	const codex = rowOf("Codex");
-	expect(codex.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("danger");
-	expect(under("Codex")).toBe("No longer installed");
-	expect(codex.querySelector<HTMLElement>(".menu-row-under")?.title).toBe("Codex is not ready: Not installed");
-	expect(keyOf("Codex")?.textContent).toBe("Set up↗");
-	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
-	// It stays where it was pressed, under Ready.
-	expect(titles().slice(0, 3)).toEqual(["Hotline Agent", "Claude Code", "Codex"]);
-});
-
-test("the desk's word on a switch is the row's: on its way, waiting for a turn, or why it did not land with the teammate back where it was", async () => {
+test("the desk's word on a switch is the page's: on its way, waiting for a turn, or why it did not land with the teammate back where it was", async () => {
 	// On its way: the record already names Codex, and the desk says it is starting.
 	const moving = entry("codex-acp");
 	moving.session = { ...moving.session, agentSwitch: { backendId: "codex-acp" } };
-	await showList(moving);
-	expect(under("Codex")).toBe("Starting");
-	expect(rowOf("Codex").querySelector(".agent-check")?.classList.contains("beat")).toBe(true);
-	expect(container.querySelectorAll(".agent-check")).toHaveLength(1);
+	await showPage(moving);
+	expect(selected()).toBe("Codex");
+	expect(dotOn()).toEqual(["Codex"]);
+	expect(line()).toBe("Starting");
 
 	moving.session = { ...moving.session, agentSwitch: { backendId: "codex-acp", waiting: true } };
-	await showList(moving);
-	expect(under("Codex")).toBe("After this turn");
+	await showPage(moving);
+	expect(line()).toBe("After this turn");
 
-	// It did not start: the desk put the teammate back on Claude Code, and the row says why.
+	// It did not start: the desk put the teammate back on Claude Code, and Codex says why.
 	const back = entry("claude-acp");
 	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "startup", said: "Agent did not start: codex-acp never answered." } };
-	await showList(back);
-	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
-	expect(rowOf("Claude Code").querySelector(".agent-check:not(.beat)")).not.toBeNull();
-	expect(under("Codex")).toBe("Didn't start");
-	expect(rowOf("Codex").querySelector<HTMLElement>(".menu-row-under")?.title).toBe("Agent did not start: codex-acp never answered.");
-	expect(keyOf("Codex")?.textContent).toBe("Try again");
-	await act(async () => keyOf("Codex")!.click());
+	await reopen(back);
+	expect(dotOn()).toEqual(["Claude Code"]);
+	expect(line()).toBe("In use");
+	await look("Codex");
+	expect(line()).toBe("Didn't start");
+	expect(stateLine()?.title).toBe("Agent did not start: codex-acp never answered.");
+	expect(key()?.textContent).toBe("Try again");
+	await act(async () => key()!.click());
 	expect(core().asked("session.set_backend")).toEqual([{ personaId: "mack", backendId: "codex-acp", modelId: "gpt-5.5" }]);
 
 	// A sign-in that expired says so.
 	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
-	await showList(back);
-	expect(under("Codex")).toBe("Needs sign-in");
+	await reopen(back);
+	await look("Codex");
+	expect(line()).toBe("Needs sign-in");
+	expect(key()?.textContent).toBe("Sign in");
 });
 
-const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
-/** The desk's list once an agent is signed in. */
-const signedIn = (id: string) => { listed = listed.map((one) => (one.id === id ? { ...one, signIn: false } : one)); };
-
-test("Sign in signs the agent in on its own row: the line says where it got, the teammate stays, and the row moves under Ready at once, a press away", async () => {
+test("Sign in signs the agent in where it stands: the line says where it got, the teammate stays, and its models are a press away once the desk says", async () => {
 	signInPolls = [{ state: "running", output: "", method: "agent" }, { state: "succeeded", output: "" }];
-	await showList();
-	await act(async () => keyOf("Google Antigravity")!.click());
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
 	await settle();
 	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "antigravity-acp", cols: expect.any(Number), rows: 24 }]);
-	expect(under("Google Antigravity")).toBe("Finish in your browser");
-	expect(keyOf("Google Antigravity")?.textContent).toBe("Cancel");
+	expect(line()).toBe("Finish in your browser");
+	expect(key()?.textContent).toBe("Cancel");
+	expect(key()?.getAttribute("aria-label")).toBe("Cancel signing in to Google Antigravity");
 	signedIn("antigravity-acp");
 	await wait(260);
 	await settle();
-	// Under Ready at once, in the page's own order, with its model, a press
-	// away (owner, 2026-12-09): no key, and the teammate stays where it is.
-	expect(sectionOf("Google Antigravity")).toBe("Ready");
-	expect(titles().indexOf("Google Antigravity")).toBe(agents.FIRST_CLASS.filter((id) => id !== "grok-build").indexOf("antigravity-acp"));
-	expect(rowOf("Google Antigravity").tagName).toBe("BUTTON");
-	expect(under("Google Antigravity")).toBe("Gemini 3.5 Pro");
-	expect(keyOf("Google Antigravity")).toBeNull();
-	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
+	// Ready at once (owner, 2026-12-09): its models, no key, and the teammate where it was.
+	expect(line()).toBe("Ready · Pick a model to switch");
+	expect(key()).toBeUndefined();
+	expect(modelNames()).toEqual(["Gemini 3.5 Pro"]);
+	expect(dimmed()).toEqual(["Grok Build"]);
+	expect(dotOn()).toEqual(["Claude Code"]);
 	expect(core().asked("session.set_backend")).toEqual([]);
-	// Pressed, the teammate moves there.
-	await act(async () => rowOf("Google Antigravity").click());
-	await settle();
-	expect(core().asked("session.set_backend")).toHaveLength(1);
-	// The page opened again: still under Ready.
+	await act(async () => model("Gemini 3.5 Pro").click());
+	expect(core().asked("session.set_backend")).toEqual([{ personaId: "mack", backendId: "antigravity-acp", modelId: "gemini-3.5-pro" }]);
 	await reopen();
-	expect(sectionOf("Google Antigravity")).toBe("Ready");
+	await look("Google Antigravity");
+	expect(line()).toBe("Ready · Pick a model to switch");
 	// Nothing of it reaches the conversation: no prompt, no card.
 	expect(core().asked("session.prompt")).toEqual([]);
 });
 
+test("signed in, it says so with no key until the desk's list does: nothing reads ready before that", async () => {
+	signInPolls = [{ state: "succeeded", output: "" }];
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
+	await settle();
+	await settle();
+	expect(line()).toBe("Signed in");
+	expect(key()).toBeUndefined();
+	expect(models()).toEqual([]);
+});
+
 test("a sign-in runs the same when React mounts the page twice, as the dev window does", async () => {
 	signInPolls = [{ state: "running", output: "", method: "agent" }];
-	const { StrictMode } = await import("react");
-	const { AgentsPage } = await import("../src/components/AgentSwitcher");
-	await act(async () => {
-		root.render(
-			<StrictMode>
-				<AgentsPage entry={entry()} models={roomModels} onSaid={() => {}} onOpenAgent={() => {}} onOthers={() => {}} onProviders={() => {}} />
-			</StrictMode>,
-		);
-	});
-	await settle();
-	await act(async () => keyOf("Google Antigravity")!.click());
+	await showPage(entry(), roomModels, true);
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
 	await settle();
 	// Started, polled, and never cancelled: the line says where it got.
 	expect(core().asked("backend.auth.start")).toHaveLength(1);
 	expect(core().asked("backend.auth.cancel")).toEqual([]);
-	expect(under("Google Antigravity")).toBe("Finish in your browser");
+	expect(line()).toBe("Finish in your browser");
 });
 
-test("Cancel ends a sign-in under way, leaving the page ends it too, and one that fails says so with Try again", async () => {
-	await showList();
-	await act(async () => keyOf("Google Antigravity")!.click());
+test("Cancel ends a sign-in under way, leaving the page ends it too, looking elsewhere does not, and one that fails says so with Try again", async () => {
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
 	await settle();
-	expect(under("Google Antigravity")).toBe("Signing in");
-	await act(async () => keyOf("Google Antigravity")!.click());
+	expect(line()).toBe("Signing in");
+	await act(async () => key()!.click());
 	expect(core().asked("backend.auth.cancel")).toEqual([{ backendId: "antigravity-acp", id: "attempt-1" }]);
-	expect(under("Google Antigravity")).toBe("Signed out");
-	expect(keyOf("Google Antigravity")?.textContent).toBe("Sign in");
+	expect(line()).toBe("Signed out");
+	expect(key()?.textContent).toBe("Sign in");
 
-	await act(async () => keyOf("Google Antigravity")!.click());
+	// Looked away and back: it went on meanwhile.
+	await act(async () => key()!.click());
 	await settle();
+	await look("Codex");
+	await look("Google Antigravity");
+	expect(core().asked("backend.auth.cancel")).toHaveLength(1);
+	expect(line()).toBe("Signing in");
 	await act(async () => root.unmount());
 	expect(core().asked("backend.auth.cancel")).toHaveLength(2);
 	root = (await import("react-dom/client")).createRoot(container);
 
 	signInPolls = [{ state: "failed", output: "", error: "Sign-in timed out. You can try again." }];
-	await showList();
-	await act(async () => keyOf("Google Antigravity")!.click());
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
 	await settle();
 	await settle();
-	expect(under("Google Antigravity")).toBe("Sign-in didn't finish");
-	expect(rowOf("Google Antigravity").querySelector<HTMLElement>(".menu-row-under")?.title).toBe("Sign-in timed out. You can try again.");
-	expect(rowOf("Google Antigravity").querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("danger");
-	expect(keyOf("Google Antigravity")?.textContent).toBe("Try again");
+	expect(line()).toBe("Sign-in didn't finish");
+	expect(stateLine()?.title).toBe("Sign-in timed out. You can try again.");
+	expect(stateLine()?.getAttribute("data-tone")).toBe("danger");
+	expect(key()?.textContent).toBe("Try again");
 });
 
-test("a terminal login opens in a sheet over the window, titled with the agent; the row is as it was, and closing the sheet is Cancel", async () => {
+test("a terminal login opens in a sheet over the window, titled with the agent; the page is as it was, and closing the sheet is Cancel", async () => {
 	signInPolls = [{ state: "running", output: "Paste code here if prompted > ", method: "terminal" }];
-	await showList();
-	const before = titles();
-	await act(async () => keyOf("Google Antigravity")!.click());
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
 	await settle();
 	await settle();
 	const sheet = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
 	expect(sheet.getAttribute("aria-label")).toBe("Sign in to Google Antigravity");
 	expect(sheet.querySelector(".signin-sheet-title")?.textContent).toBe("Sign in to Google Antigravity");
-	// Over the window, not in the pane: the list keeps its rows and its places.
+	// Over the window, not in the pane.
 	expect(container.contains(sheet)).toBe(false);
-	expect(titles()).toEqual(before);
-	expect(under("Google Antigravity")).toBe("Finish in the terminal");
-	expect(keyOf("Google Antigravity")?.textContent).toBe("Cancel");
-	expect(rowOf("Google Antigravity").nextElementSibling).toBe(rowOf("Grok Build"));
+	expect(line()).toBe("Finish in the terminal");
+	expect(key()?.textContent).toBe("Cancel");
 	await act(async () => sheet.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
 	expect(core().asked("backend.auth.cancel")).toEqual([{ backendId: "antigravity-acp", id: "attempt-1" }]);
 	expect(document.querySelector('[role="dialog"]')).toBeNull();
-	expect(under("Google Antigravity")).toBe("Signed out");
+	expect(line()).toBe("Signed out");
+});
+
+test("a switch that did not land for want of a sign-in is signed in where it stands, then ready, the dot still on the agent the teammate went back to", async () => {
+	signInPolls = [{ state: "succeeded", output: "" }];
+	const back = entry("claude-acp");
+	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
+	await showPage(back);
+	await look("Codex");
+	expect(line()).toBe("Needs sign-in");
+	expect(dimmed()).toEqual(["Google Antigravity", "Grok Build"]);
+	await act(async () => key()!.click());
+	await settle();
+	await settle();
+	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp", cols: expect.any(Number), rows: 24 }]);
+	expect(line()).toBe("Ready · Pick a model to switch");
+	expect(key()).toBeUndefined();
+	expect(modelNames()).toEqual(["GPT-5.5", "GPT-5.5 Mini"]);
+	expect(dotOn()).toEqual(["Claude Code"]);
+	expect(core().asked("session.set_backend")).toEqual([]);
+});
+
+test("the last mark holds the other agents: less tested, ready ones a press away, a sign-in under Needs setup, and the not installed folded with their count", async () => {
+	await showPage();
+	await look("Other agents");
+	expect(name()).toBe("Other agents");
+	expect(line()).toBe("Less tested · Pick one to switch");
+	expect(models()).toEqual([]);
+	expect(labels()).toEqual(["Needs setup"]);
+	expect(titles()).toEqual(["Kimi CLI", "OpenCode", "Gemini CLI"]);
+	expect(rowOf("Kimi CLI").querySelector(".menu-row-under")).toBeNull();
+	expect(rowOf("Kimi CLI").hasAttribute("data-plain")).toBe(true);
+	expect(keyOf("Gemini CLI")?.textContent).toBe("Sign in");
+	const fold = container.querySelector<HTMLButtonElement>(".agent-fold")!;
+	expect(fold.textContent).toBe("Not installed2");
+	expect(fold.getAttribute("aria-expanded")).toBe("false");
+	await act(async () => fold.click());
+	expect(titles()).toEqual(["Kimi CLI", "OpenCode", "Gemini CLI", "Amp", "Corust Agent"]);
+	// One line each under the fold, which already says why; the reason is the tooltip.
+	expect(rowOf("Amp").querySelector(".menu-row-under")).toBeNull();
+	expect(rowOf("Corust Agent").querySelector<HTMLElement>(".menu-row-words")?.title).toBe("Desk can't see it");
+	expect(keyOf("Amp")?.textContent).toBe("Set up↗");
+	// A ready one switches at once, on its own model, the dot on the last mark while it starts.
+	backendAnswer = { kind: "hold" };
+	await act(async () => rowOf("Kimi CLI").click());
+	expect(core().asked("session.set_backend")).toEqual([{ personaId: "mack", backendId: "kimi" }]);
+	expect(dotOn()).toEqual(["Other agents"]);
+});
+
+test("the last mark stands only when the desk lists other agents", async () => {
+	listed = desk().filter((one) => agents.FIRST_CLASS.includes(one.id));
+	await showPage();
+	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
+	expect(container.querySelector(".agent-others")).toBeNull();
+});
+
+test("a teammate on one of the other agents: the dot is on the last mark, the page opens there, and that agent's in-use view stands over the list", async () => {
+	const onKimi = entry("kimi");
+	onKimi.session = { ...onKimi.session, models: [{ id: "k2", name: "Kimi K2" }], currentModelId: "k2" };
+	await showPage(onKimi);
+	expect(dotOn()).toEqual(["Other agents"]);
+	expect(selected()).toBe("Other agents");
+	expect(name()).toBe("Kimi CLI");
+	expect(line()).toBe("In use");
+	expect(model("Kimi K2").getAttribute("aria-checked")).toBe("true");
+	expect(labels()).toEqual(["Effort", "Model", "Other agents", "Needs setup"]);
+	// The one in use is the page itself, not a row of the list.
+	expect(titles()).toEqual(["OpenCode", "Gemini CLI"]);
+});
+
+test("an agent never looked at here says Checking, offers no press, is dimmed, and settles to what its look found", async () => {
+	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { checking: true }) : one));
+	await showPage();
+	expect(dimmed()).toEqual(["Codex", "Google Antigravity", "Grok Build"]);
+	await look("Codex");
+	expect(line()).toBe("Checking");
+	expect(key()).toBeUndefined();
+	expect(models()).toEqual([]);
+	// Its look lands signed out: the list is read again and the page says so.
+	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { signIn: true }) : one));
+	await wait(2_100);
+	await settle();
+	expect(line()).toBe("Signed out");
+	expect(key()?.textContent).toBe("Sign in");
+	// Settled, the list is not read again.
+	const reads = core().asked("backends.list").length;
+	await wait(2_100);
+	expect(core().asked("backends.list").length).toBe(reads);
+}, 10_000);
+
+test("a row still checking among the other agents is a step dimmer than its pressable peers", async () => {
+	listed = desk().map((one) => (one.id === "kimi" ? backend("kimi", "Kimi CLI", { checking: true }) : one));
+	await showPage();
+	await look("Other agents");
+	expect(rowOf("Kimi CLI").hasAttribute("data-checking")).toBe(true);
+	expect(rowOf("Kimi CLI").getAttribute("aria-disabled")).toBe("true");
+	const css = await Bun.file(new URL("../src/index.css", import.meta.url)).text();
+	expect(css).toMatch(/\.agent-row\[data-checking\] \.menu-row-title \{\s*color: color-mix\(in oklab, var\(--ink-3\) 55%, var\(--ink-4\)\);/);
+});
+
+test("signed in with an API key, it says so, since the key is billed, and still says so once its models are a press away", async () => {
+	signInPolls = [{ state: "running", output: "", method: "api-key" }, { state: "succeeded", output: "", method: "api-key" }];
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
+	await wait(260);
+	await settle();
+	expect(line()).toBe("Signed in with API key");
+	signedIn("antigravity-acp");
+	await reopenList();
+	expect(line()).toBe("Signed in with API key");
+	expect(modelNames()).toEqual(["Gemini 3.5 Pro"]);
+	expect(agents.failureWords({ kind: "agent_auth" }).words.split(" ").length).toBeLessThanOrEqual(5);
+});
+/** The desk's list read again with the page open. */
+async function reopenList() {
+	const { refreshRoomRead } = await import("../src/roomReads");
+	await act(async () => refreshRoomRead("backends.list"));
+	await settle();
+}
+
+test("Grok Build is one mark: a teammate stored on its old id, cursor, is on it, and cursor is never one of its own", async () => {
+	listed = [...desk().map((one) => (one.id === "grok-build" ? backend("grok-build", "Grok Build") : one)), backend("cursor", "Cursor")];
+	await showPage(entry("cursor"));
+	expect(tabs().map((one) => one.title)).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "Other agents"]);
+	expect(selected()).toBe("Grok Build");
+	expect(dotOn()).toEqual(["Grok Build"]);
+	expect(line()).toBe("In use");
+	await look("Other agents");
+	expect(titles()).not.toContain("Cursor");
+	expect(agents.canonicalAgent("cursor")).toBe("grok-build");
+});
+
+/** The desk's list with Antigravity not installed, Hotline's own copy not set up yet. */
+const agyMissing = () => desk().map((one) => (one.id === "antigravity-acp" ? backend("antigravity-acp", "Google Antigravity", { unavailable: "Not installed", models: one.models ?? [] }) : one));
+
+test("Set up on Antigravity sets its program up at the desk: Setting up, then Installed, its models a press away once the page opens again", async () => {
+	listed = agyMissing();
+	await showPage();
+	setUpPolls = [{ state: "installing" }, { state: "installing" }, { state: "installed" }];
+	await look("Google Antigravity");
+	expect(line()).toBe("Not installed");
+	// Done at the desk, not in the browser: no arrow out.
+	expect(key()?.textContent).toBe("Set up");
+	await act(async () => key()!.click());
+	await settle();
+	expect(core().asked("harness.setup")).toEqual([{ backendId: "antigravity-acp" }]);
+	expect(line()).toBe("Setting up");
+	expect(key()).toBeUndefined();
+	listed = desk();
+	signedIn("antigravity-acp");
+	await wait(1700);
+	await settle();
+	// Its line says what it is now, not the key's own words again.
+	expect(line()).toBe("Installed");
+	expect(core().asked("session.set_backend")).toEqual([]);
+	await reopen();
+	await look("Google Antigravity");
+	expect(line()).toBe("Ready · Pick a model to switch");
+});
+
+test("a set-up the desk refuses says why in its words; one that fails offers Try again; other agents' Set up still opens the docs", async () => {
+	listed = agyMissing();
+	setUpAnswer = { refuse: "Set up at the desk" };
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
+	await settle();
+	// Where it is done, said calmly as "Not installed" is: no danger tone, no key.
+	expect(line()).toBe("Set up at the desk");
+	expect(stateLine()?.hasAttribute("data-tone")).toBe(false);
+	expect(key()).toBeUndefined();
+
+	await act(async () => root.render(<div />));
+	setUpAnswer = { state: "failed", error: "Download failed" };
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
+	await settle();
+	expect(line()).toBe("Download failed");
+	expect(stateLine()?.getAttribute("data-tone")).toBe("danger");
+	expect(key()?.textContent).toBe("Try again");
+	// Grok Build, not installed, is set up from its docs as before.
+	await look("Grok Build");
+	expect(key()?.textContent).toBe("Set up↗");
+	expect(core().asked("harness.setup")).toHaveLength(2);
+});
+
+test("a sign-in the desk says is done at the desk is said calmly as the state line, with no key", async () => {
+	signInRefusal = "Sign in at the desk.";
+	await showPage();
+	await look("Google Antigravity");
+	await act(async () => key()!.click());
+	await settle();
+	expect(line()).toBe("Sign in at the desk");
+	expect(stateLine()?.hasAttribute("data-tone")).toBe(false);
+	expect(key()).toBeUndefined();
+	expect(agents.atTheDesk("Set up at the desk")).toBe("Set up at the desk");
+	expect(agents.atTheDesk("Download failed")).toBeNull();
 });
 
 test("the sheet's terminal is as many columns as fit, up to 80 and down to 40, so nothing scrolls sideways", () => {
@@ -483,174 +745,6 @@ test("the sheet's terminal is as many columns as fit, up to 80 and down to 40, s
 	expect(agents.signInTerminal(4000, 6).cols).toBe(80);
 });
 
-test("a switch that did not land for want of a sign-in is signed in on its row, then Ready, the tick still on the agent the teammate went back to", async () => {
-	signInPolls = [{ state: "succeeded", output: "" }];
-	const back = entry("claude-acp");
-	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
-	await showList(back);
-	expect(under("Codex")).toBe("Needs sign-in");
-	expect(keyOf("Codex")?.textContent).toBe("Sign in");
-	await act(async () => keyOf("Codex")!.click());
-	await settle();
-	await settle();
-	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp", cols: expect.any(Number), rows: 24 }]);
-	expect(rowOf("Codex").tagName).toBe("BUTTON");
-	expect(keyOf("Codex")).toBeNull();
-	expect(sectionOf("Codex")).toBe("Ready");
-	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
-	expect(core().asked("session.set_backend")).toEqual([]);
-});
-
-test("behind the door: less tested, ready ones one line each, a sign-in under Needs setup, and the not installed folded with their count", async () => {
-	await showOthers();
-	expect(container.querySelector(".agent-door-hint")?.textContent).toBe("Less tested, may break");
-	expect(labels()).toEqual(["Ready", "Needs setup"]);
-	expect(titles()).toEqual(["Kimi CLI", "OpenCode", "Gemini CLI"]);
-	expect(rowOf("Kimi CLI").querySelector(".menu-row-under")).toBeNull();
-	expect(rowOf("Kimi CLI").hasAttribute("data-plain")).toBe(true);
-	expect(keyOf("Gemini CLI")?.textContent).toBe("Sign in");
-	const fold = container.querySelector<HTMLButtonElement>(".agent-fold")!;
-	expect(fold.textContent).toBe("Not installed2");
-	expect(fold.getAttribute("aria-expanded")).toBe("false");
-	await act(async () => fold.click());
-	expect(titles()).toEqual(["Kimi CLI", "OpenCode", "Gemini CLI", "Amp", "Corust Agent"]);
-	// One line each under the fold, which already says why; the reason is the tooltip.
-	expect(rowOf("Amp").querySelector(".menu-row-under")).toBeNull();
-	expect(rowOf("Corust Agent").querySelector(".menu-row-under")).toBeNull();
-	expect(rowOf("Corust Agent").querySelector<HTMLElement>(".menu-row-words")?.title).toBe("Desk can't see it");
-	expect(keyOf("Amp")?.textContent).toBe("Set up↗");
-});
-
-test("a teammate on an agent behind the door: the door names it, and its row there has the tick", async () => {
-	await showList(entry("kimi"));
-	expect(container.querySelector("button.menu-row[data-quiet] .menu-row-under")?.textContent).toBe("In use · Kimi CLI");
-	expect(container.querySelectorAll(".agent-row[data-in-use]")).toHaveLength(0);
-	await showOthers(entry("kimi"));
-	expect(rowOf("Kimi CLI").hasAttribute("data-in-use")).toBe(true);
-});
-
-test("an agent never looked at here says Checking where it stands, offers no press, and settles to what its look found", async () => {
-	// Installed, never looked at on this desk: signed in or not is not known.
-	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { checking: true }) : one));
-	await showList();
-	expect(titles()).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
-	expect(under("Codex")).toBe("Checking");
-	expect(rowOf("Codex").tagName).toBe("DIV");
-	expect(keyOf("Codex")).toBeNull();
-	// Its name a step dimmer than its pressable peers (index.css).
-	expect(rowOf("Codex").hasAttribute("data-checking")).toBe(true);
-	expect(rowOf("Codex").getAttribute("aria-disabled")).toBe("true");
-	// Its look lands signed out: the list is read again and the row says so
-	// where it stands, under the pointer, with no regrouping.
-	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { signIn: true }) : one));
-	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2_100)); });
-	await settle();
-	expect(under("Codex")).toBe("Signed out");
-	expect(keyOf("Codex")?.textContent).toBe("Sign in");
-	expect(sectionOf("Codex")).toBe("Ready");
-	// Settled, the list is not read again.
-	const reads = core().asked("backends.list").length;
-	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2_100)); });
-	expect(core().asked("backends.list").length).toBe(reads);
-	// Opened again, it stands with the others that need setting up.
-	await reopen();
-	expect(sectionOf("Codex")).toBe("Needs setup");
-}, 10_000);
-
-test("a row still checking is a step dimmer than its pressable peers", async () => {
-	const css = await Bun.file(new URL("../src/index.css", import.meta.url)).text();
-	expect(css).toMatch(/\.agent-row\[data-checking\] \.menu-row-title \{\s*color: color-mix\(in oklab, var\(--ink-3\) 55%, var\(--ink-4\)\);/);
-});
-
-test("signed in with an API key, the row says so, since the key is billed", async () => {
-	signInPolls = [{ state: "running", output: "", method: "api-key" }, { state: "succeeded", output: "", method: "api-key" }];
-	await showList();
-	await act(async () => keyOf("Google Antigravity")!.click());
-	await wait(260);
-	await settle();
-	expect(under("Google Antigravity")).toBe("Signed in with API key");
-	expect(sectionOf("Google Antigravity")).toBe("Ready");
-	expect(agents.failureWords({ kind: "agent_auth" }).words.split(" ").length).toBeLessThanOrEqual(5);
-});
-
-test("Grok Build is one row: a teammate stored on its old id, cursor, is on it, and cursor is never a row of its own", async () => {
-	listed = [...desk().map((one) => (one.id === "grok-build" ? backend("grok-build", "Grok Build") : one)), backend("cursor", "Cursor")];
-	await showList(entry("cursor"));
-	expect(titles()).toEqual(["Hotline Agent", "Claude Code", "Codex", "Grok Build", "Google Antigravity"]);
-	expect(rowOf("Grok Build").hasAttribute("data-in-use")).toBe(true);
-	expect(container.querySelector("button.menu-row[data-quiet] .menu-row-under")?.textContent).toBe("Best effort · 2 ready");
-	await showOthers(entry("cursor"));
-	expect(titles()).not.toContain("Cursor");
-	expect(agents.canonicalAgent("cursor")).toBe("grok-build");
-});
-
-/** The desk's list with Antigravity not installed, Hotline's own copy not set up yet. */
-const agyMissing = () => desk().map((one) => (one.id === "antigravity-acp" ? backend("antigravity-acp", "Google Antigravity", { unavailable: "Not installed", models: one.models ?? [] }) : one));
-
-test("Set up on Antigravity sets its program up at the desk: Setting up, then a tick and Installed where it stands, under Ready once the page opens again", async () => {
-	listed = agyMissing();
-	await showList();
-	setUpPolls = [{ state: "installing" }, { state: "installing" }, { state: "installed" }];
-	expect(sectionOf("Google Antigravity")).toBe("Needs setup");
-	expect(under("Google Antigravity")).toBe("Not installed");
-	// Done at the desk, not in the browser: no arrow out.
-	expect(keyOf("Google Antigravity")?.textContent).toBe("Set up");
-	await act(async () => keyOf("Google Antigravity")!.click());
-	await settle();
-	expect(core().asked("harness.setup")).toEqual([{ backendId: "antigravity-acp" }]);
-	expect(under("Google Antigravity")).toBe("Setting up");
-	expect(keyOf("Google Antigravity")).toBeNull();
-	const before = titles();
-	listed = desk();
-	signedIn("antigravity-acp");
-	await wait(1700);
-	await settle();
-	expect(titles()).toEqual(before);
-	expect(sectionOf("Google Antigravity")).toBe("Needs setup");
-	// Its line says what it is now, not the key's own words again.
-	expect(under("Google Antigravity")).toBe("Installed");
-	expect(rowOf("Google Antigravity").querySelector(".agent-signed svg")).not.toBeNull();
-	expect(core().asked("session.set_backend")).toEqual([]);
-	await reopen();
-	expect(sectionOf("Google Antigravity")).toBe("Ready");
-});
-
-test("a set-up the desk refuses says why in its words; one that fails offers Try again; other agents' Set up still opens the docs", async () => {
-	listed = agyMissing();
-	setUpAnswer = { refuse: "Set up at the desk" };
-	await showList();
-	await act(async () => keyOf("Google Antigravity")!.click());
-	await settle();
-	// Where it is done, said calmly as "Not installed" is: no cross, no danger tone, no key.
-	expect(under("Google Antigravity")).toBe("Set up at the desk");
-	expect(rowOf("Google Antigravity").querySelector(".menu-row-under")?.hasAttribute("data-tone")).toBe(false);
-	expect(rowOf("Google Antigravity").querySelector(".menu-row-under svg")).toBeNull();
-	expect(keyOf("Google Antigravity")).toBeNull();
-
-	await act(async () => root.render(<div />));
-	setUpAnswer = { state: "failed", error: "Download failed" };
-	await showList();
-	await act(async () => keyOf("Google Antigravity")!.click());
-	await settle();
-	expect(under("Google Antigravity")).toBe("Download failed");
-	expect(keyOf("Google Antigravity")?.textContent).toBe("Try again");
-	// Grok Build, not installed, is set up from its docs as before.
-	expect(keyOf("Grok Build")?.textContent).toBe("Set up↗");
-	expect(core().asked("harness.setup")).toHaveLength(2);
-});
-
-test("a sign-in the desk says is done at the desk is said calmly on its row, with no key", async () => {
-	signInRefusal = "Sign in at the desk.";
-	await showList();
-	await act(async () => keyOf("Google Antigravity")!.click());
-	await settle();
-	expect(under("Google Antigravity")).toBe("Sign in at the desk");
-	expect(rowOf("Google Antigravity").querySelector(".menu-row-under")?.hasAttribute("data-tone")).toBe(false);
-	expect(rowOf("Google Antigravity").querySelector(".menu-row-under svg")).toBeNull();
-	expect(keyOf("Google Antigravity")).toBeNull();
-	expect(agents.atTheDesk("Set up at the desk")).toBe("Set up at the desk");
-	expect(agents.atTheDesk("Download failed")).toBeNull();
-});
 
 test("the sheet's key names where the link goes, and a long host is cut short of the note", async () => {
 	expect(agents.linkHost("https://auth.openai.com/oauth/authorize?client_id=x")).toBe("auth.openai.com");
@@ -696,11 +790,6 @@ test("rows keep the places the page opened with, in the page's order", () => {
 	expect(agents.keepPlaces({ ready: [{ id: "b" }], setup: [{ id: "a" }, { id: "c" }] }, placed, rank)).toEqual({ ready: [{ id: "a" }], setup: [{ id: "b" }, { id: "c" }] });
 });
 
-test("a row still checking is not counted as ready behind the door", () => {
-	const others = agents.agentPage([{ id: "kimi", name: "Kimi CLI", models: [], checking: true }, { id: "opencode", name: "OpenCode", models: [] }], "claude-acp", null).others;
-	expect(agents.doorWords(others)).toBe("Best effort · 1 ready");
-});
-
 test("every reason a row gives is a few words, from the core's failure kinds and the switch's refusals", () => {
 	for (const kind of ["not_ready", "no_agent", "startup", "agent_auth", "no_provider", "account_gone", "harness_outdated", "not_back", "something_new"]) {
 		const { words } = agents.failureWords({ kind });
@@ -714,39 +803,3 @@ test("every reason a row gives is a few words, from the core's failure kinds and
 	expect(agents.failureWords({ kind: "not_back" })).toEqual({ words: "Didn't start, still on it", key: null });
 });
 
-test("the in-use line gives way whole parts at a time: Fast, then the context size, and only then the model's name is cut", () => {
-	expect(agents.splitContext("Claude Opus 5.5 (1M)")).toEqual({ model: "Claude Opus 5.5", context: "1M" });
-	expect(agents.splitContext("Opus 5.5 (1M context)")).toEqual({ model: "Opus 5.5", context: "1M" });
-	expect(agents.splitContext("sonnet[1m]")).toEqual({ model: "sonnet", context: "1M" });
-	expect(agents.splitContext("GPT-5.5 (Codex)")).toEqual({ model: "GPT-5.5 (Codex)", context: null });
-	const parts = agents.lineParts({ model: "Claude Opus 5.5 (1M)", context: null, effort: "Xhigh", fast: "Fast" });
-	expect(agents.shedSteps(parts)).toEqual(["Claude Opus 5.5 (1M) · Xhigh · Fast", "Claude Opus 5.5 (1M) · Xhigh", "Claude Opus 5.5 · Xhigh"]);
-	expect(agents.shedSteps(agents.lineParts({ model: "Opus 5.5", context: null, effort: "High", fast: null }))).toEqual(["Opus 5.5 · High"]);
-});
-
-test("FitLine drops parts until the line fits its width, and says the whole line on hover", async () => {
-	const { FitLine } = await import("../src/components/AgentSwitcher");
-	// Seven pixels a character, in a line as wide as the test says.
-	let width = 200;
-	const proto = window.HTMLElement.prototype;
-	const was = { scroll: Object.getOwnPropertyDescriptor(proto, "scrollWidth"), client: Object.getOwnPropertyDescriptor(proto, "clientWidth") };
-	Object.defineProperty(proto, "scrollWidth", { configurable: true, get(this: HTMLElement) { return (this.textContent?.length ?? 0) * 7; } });
-	Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return width; } });
-	try {
-		const parts = agents.lineParts({ model: "Claude Opus 5.5 (1M)", context: null, effort: "Xhigh", fast: "Fast" });
-		const line = () => container.querySelector<HTMLElement>(".menu-row-under")!;
-		// Fast alone goes where that is enough.
-		await act(async () => root.render(<FitLine key="wide" parts={parts} />));
-		expect(line().textContent).toBe("Claude Opus 5.5 (1M) · Xhigh");
-		expect(line().title).toBe("Claude Opus 5.5 (1M) · Xhigh · Fast");
-		// Narrower, the context size goes too; what is left is cut by its ellipsis.
-		width = 120;
-		await act(async () => root.render(<FitLine key="narrow" parts={parts} />));
-		expect(line().textContent).toBe("Claude Opus 5.5 · Xhigh");
-	} finally {
-		if (was.scroll !== undefined) Object.defineProperty(proto, "scrollWidth", was.scroll);
-		else delete (proto as unknown as Record<string, unknown>)["scrollWidth"];
-		if (was.client !== undefined) Object.defineProperty(proto, "clientWidth", was.client);
-		else delete (proto as unknown as Record<string, unknown>)["clientWidth"];
-	}
-});

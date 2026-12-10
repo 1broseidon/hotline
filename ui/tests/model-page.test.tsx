@@ -3,10 +3,11 @@ import type { Root } from "react-dom/client";
 import type { ConfigChoice } from "../src/generated/contract";
 import { installDom } from "./dom";
 
-// The agent in use, a page of the conversation's menu (owner's answer 3,
-// 2026-12-08): the agent as its title with Back to the list of agents, a
-// quiet state line, the effort a slider beside the models, Fast on two
-// lines, Hotline Agent's models under each account, and Change agent after them.
+// The agent in use on the menu's one Agent page (owner, 2026-12-09): Agent
+// as its title with Back to the menu, a quiet state line, the effort a
+// slider beside the models, Fast on two lines, and Hotline Agent's models
+// under each account. The strip over it is AgentSwitcher's
+// (agent-switcher.test.tsx).
 
 let act: typeof import("react").act;
 let root: Root;
@@ -69,9 +70,6 @@ async function page(props: Partial<Props> = {}) {
 				onAddAccount={() => {
 					calls.push("add");
 				}}
-				onAgents={() => {
-					calls.push("agents");
-				}}
 				onBack={() => {
 					calls.push("back");
 				}}
@@ -100,11 +98,11 @@ test("one row per account: a provider with two names each, a provider with one i
 	]);
 });
 
-test("the page is the agent with Back to the menu, a state line, the effort as a slider, and its models under each account", async () => {
+test("the page is Agent with Back to the menu, a state line, the effort as a slider, and its models under each account", async () => {
 	const calls = await page();
-	expect(shown().getAttribute("aria-label")).toBe("Hotline Agent");
-	// Back is the page's own name and goes to the menu: no breadcrumb to the list of agents (owner, 2026-12-09).
-	expect(back().textContent).toBe("Hotline Agent");
+	expect(shown().getAttribute("aria-label")).toBe("Agent");
+	// Back is the page's own name and goes to the menu: no breadcrumb (owner, 2026-12-09).
+	expect(back().textContent).toBe("Agent");
 	expect(back().getAttribute("aria-label")).toBe("Back to the menu");
 	expect(shown().querySelector(".band .menu-crumbs, .band .menu-back-crumb")).toBeNull();
 	expect(stateLine()).toBe("In use · subscription");
@@ -124,8 +122,8 @@ test("the page is the agent with Back to the menu, a state line, the effort as a
 	expect(models().map((model) => model.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
 	// The models not in use are in the explaining ink: the row carries no data-on.
 	expect(models().map((model) => model.hasAttribute("data-on"))).toEqual([true, false, false, false, false]);
-	// Change agent at the foot is the one way to the list of agents (owner, 2026-12-09).
-	expect(shown().querySelectorAll(".model-change").length).toBe(1);
+	// No Change agent: the strip at the top is the way to the other agents (owner, 2026-12-09).
+	expect(shown().querySelector(".model-change")).toBeNull();
 	await act(async () => back().click());
 	expect(calls).toEqual(["back"]);
 });
@@ -146,26 +144,16 @@ test("the plan names the account on the state line but its usage is not on the p
 	expect(shown().querySelector(".plan-foot, .plan-meter, [aria-label='Plan usage']")).toBeNull();
 });
 
-test("Change agent floats at the page's foot: a circle with the Agent row's mark and its words inside for the pointer to open, the one way to the list of agents", async () => {
-	const calls = await page({ choices: [], backendId: "claude-acp", modelId: "opus", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }] });
-	// Over the page, never in the scroller, and no hairline with it (owner, 2026-12-09).
-	expect(shown().querySelector(".menu-scroll .model-change")).toBeNull();
-	expect(shown().querySelector("hr")).toBeNull();
-	const key = shown().querySelector<HTMLButtonElement>(":scope > button.model-change")!;
-	// Its name is its words, folded until the pointer or the keys reach it; the mark follows them, at the right.
-	expect(key.textContent).toBe("Change agent");
-	// No tooltip: its own words open under the pointer.
-	expect(key.getAttribute("aria-label")).toBe("Change agent");
-	expect(key.hasAttribute("title")).toBe(false);
-	expect(key.firstElementChild?.className).toBe("model-change-words");
-	expect(key.lastElementChild?.tagName.toLowerCase()).toBe("svg");
-	await act(async () => key.click());
-	expect(calls).toEqual(["agents"]);
-	// Under More models the page is that list alone.
-	const many = Array.from({ length: 40 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
-	await page({ choices: many, modelId: "anthropic#work/m0" });
+test("under More models the page is that list alone, its head and the effort hidden, titled for the agent when it has one list", async () => {
+	const many = Array.from({ length: 40 }, (_, at) => ({ id: `m${at}`, name: `Model ${at}` }));
+	await page({ choices: [], backendId: "claude-acp", modelId: "m0", agents: [{ id: "claude-acp", name: "Claude Code", choices: many }], head: <p className="head-probe">Head</p> });
+	expect(shown().querySelector(".head-probe")?.closest("[hidden]")).toBeNull();
 	await act(async () => shown().querySelector<HTMLButtonElement>(".model-more")!.click());
-	expect(shown().querySelector(".model-change")).toBeNull();
+	expect(back().textContent).toBe("Claude Code");
+	// Hidden, not gone: a sign-in under way in the head goes on.
+	expect(shown().querySelector(".head-probe")?.closest("[hidden]")).not.toBeNull();
+	expect(shown().querySelector(".model-page-fixed")?.hasAttribute("hidden")).toBe(true);
+	expect(models().length).toBe(30);
 });
 
 test("choosing another model changes it and keeps the page; the model in use, chosen again, does nothing", async () => {
@@ -255,9 +243,9 @@ async function claudePage(value: string, answer: () => Promise<string | null>, l
 	return calls;
 }
 
-test("on a harness the title is the agent; six levels are named short under the slider, Default as Auto which Claude decides", async () => {
+test("on a harness the title is still Agent; six levels are named short under the slider, Default as Auto which Claude decides", async () => {
 	await claudePage("xhigh", async () => null);
-	expect(shown().querySelector(".band .menu-back-title")?.textContent).toBe("Claude Code");
+	expect(shown().querySelector(".band .menu-back-title")?.textContent).toBe("Agent");
 	expect(stateLine()).toBe("In use");
 	expect(groupLabels()).toEqual([]);
 	expect(shown().querySelector(".model-page-fixed .menu-label:last-child")?.textContent).toBe("Model");
@@ -332,12 +320,4 @@ test("what runs the teammate, in the Model row's words: the model, its effort sh
 	expect(modelWords({ choices, modelId: "grok-4.7", backendId: "grok-build", effort: xhigh, fast: { on: true, hint: "" }, onModel: () => {}, onEffort: () => {} }).line).toBe("grok-4.7 · Xhigh · Fast");
 	const auto = { value: "default", choices: levels(["default", "low"]) };
 	expect(modelWords({ choices: [], modelId: "opus", backendId: "claude-acp", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }], effort: auto, onModel: () => {}, onEffort: () => {} }).line).toBe("Opus 5.5 · Auto");
-});
-
-test("the line under the agent in use comes in parts: Fast gives way first, then the context size the agent offers", async () => {
-	const { modelWords } = await import("../src/components/ModelPicker");
-	const xhigh = { value: "xhigh", choices: levels(["low", "xhigh"]) };
-	const context = { value: "1m", choices: [{ id: "300k", name: "300K" }, { id: "1m", name: "1M" }] };
-	const { parts } = modelWords({ choices: [], modelId: "opus", backendId: "claude-acp", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }], effort: xhigh, fast: { on: true, hint: "" }, context, onModel: () => {}, onEffort: () => {} });
-	expect(parts).toEqual([{ text: "Opus 5.5" }, { text: " (1M)", shed: 2 }, { text: " · Xhigh" }, { text: " · Fast", shed: 1 }]);
 });

@@ -5212,13 +5212,13 @@
 	}
 
 	/* ------------------------------------------------------------- the pages
-	 * The agent in use: its state line, the effort, then the models, which
-	 * scroll under them, and its plan after them. */
+	 * The Agent page: the strip and the agent looked at, its state line, the
+	 * effort, then the models, which scroll under them. */
 	.model-page-fixed {
 		flex-shrink: 0;
 		padding-bottom: 0;
 	}
-	.model-page-fixed + .menu-scroll .model-page-body {
+	.model-page-fixed:not([hidden]) + .menu-scroll .model-page-body {
 		padding-top: 0;
 	}
 	/* The page's state line, in the instrument face, on the content edge. */
@@ -5251,77 +5251,105 @@
 	.menu-pane .effort-slider + .model-fast {
 		margin-top: 12px;
 	}
-	/* Change agent floats at the foot of the agent's page, on the right: a
-	 * circle in the message box's surface, its 40 of height and its 16 from
-	 * the window's foot, with the Agent row's mark. Under the pointer, or
-	 * reached by the keys, it opens leftward to its words; the mark stays
-	 * where it was. It lies over the models, whose list ends clear of it. */
-	.menu-pane .model-page {
-		position: relative;
-	}
-	.menu-pane .model-page .menu-scroll .model-page-body {
-		padding-bottom: 72px;
-	}
-	.menu-pane .model-change {
-		position: absolute;
-		right: 16px;
-		bottom: 16px;
-		z-index: 1;
+	/* ------------------------------------------------------------ the agents
+	 * The Agent page's strip: one round 40 mark per first-class agent and a
+	 * last for the rest, bare at rest with a quiet disc under the pointer.
+	 * The one looked at is filled and ringed; the agent in use carries the
+	 * accent dot; one not ready yet is dimmed until it is looked at. A
+	 * hairline under it; no label over it. */
+	.agent-strip {
 		display: flex;
+		gap: 6px;
+		padding: 2px 8px 12px;
+		margin-bottom: 14px;
+		box-shadow: 0 var(--hairline) 0 var(--line);
+	}
+	.agent-tab {
+		position: relative;
+		display: flex;
+		width: 40px;
 		height: 40px;
-		min-width: 40px;
-		align-items: center;
-		justify-content: flex-end;
-		padding: 0 12px;
-		border-radius: 20px;
-		color: var(--ink);
-		background: var(--pop);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line),
-			var(--shadow-glass);
-		cursor: pointer;
-	}
-	.menu-pane .model-change > svg {
 		flex: none;
+		align-items: center;
+		justify-content: center;
+		border-radius: 20px;
 		color: var(--ink-2);
+		background: transparent;
+		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.menu-pane .model-change-words {
-		max-width: 0;
-		overflow: hidden;
-		font-size: var(--text-md);
-		font-weight: 500;
-		white-space: nowrap;
-		opacity: 0;
-		transition:
-			max-width 150ms var(--ease-out),
-			padding 150ms var(--ease-out),
-			opacity 150ms var(--ease-out);
+	.agent-tab:hover {
+		background: var(--fill-hover);
 	}
-	.menu-pane .model-change:is(:hover, :focus-visible) {
+	.agent-tab[aria-selected="true"] {
+		background: var(--pop);
+		color: var(--ink);
 		box-shadow:
 			var(--top-light),
-			0 0 0 var(--hairline) var(--line-strong),
-			var(--shadow-glass);
+			inset 0 0 0 1px var(--ink-3);
 	}
-	.menu-pane .model-change:is(:hover, :focus-visible) > svg {
+	.agent-tab[data-dim] > :not(.agent-tab-dot) {
+		opacity: 0.55;
+	}
+	:root:not([data-input="pointer"]) .agent-tab:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.agent-tab-dot {
+		position: absolute;
+		right: 1px;
+		bottom: 1px;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--accent);
+		box-shadow: 0 0 0 2px var(--well);
+	}
+	.agent-tab-more {
+		margin-top: -4px;
+		font-size: 15px;
+		letter-spacing: 1px;
+	}
+	/* The agent looked at, over its state line. */
+	.menu-pane .agent-name {
+		margin: 0;
+		padding: 0 8px 2px;
+		font-size: var(--text-lg);
+		font-weight: 600;
 		color: var(--ink);
 	}
-	.menu-pane .model-change:is(:hover, :focus-visible) .model-change-words {
-		max-width: 120px;
-		padding: 0 8px 0 4px;
-		opacity: 1;
+	.menu-pane .state-line[data-tone="moving"] {
+		color: color-mix(in oklab, var(--ink-2) 50%, var(--ink-3));
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.menu-pane .model-change-words {
-			transition: none;
-		}
+	.menu-pane .state-line[data-tone="danger"] {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--danger);
+	}
+	/* The one key an agent that needs something has, on its own under the
+	 * state line, flush left on the content edge. */
+	.agent-need-key {
+		padding: 16px 8px 0;
+	}
+	.agent-key {
+		height: 36px;
+		padding: 0 18px;
+		border-radius: 10px;
+	}
+	/* The other agents: their list starts as the models would, under the state line. */
+	.menu-pane .model-page-after > .agent-others:not([hidden]) {
+		display: flex;
+		flex-direction: column;
+		padding-top: 16px;
+	}
+	/* Under the agent in use, the list's label keeps the models' rhythm. */
+	.menu-pane .model-page-after > .agent-others > .menu-label:first-child {
+		margin-top: 20px;
 	}
 
-	/* ------------------------------------------------------------ the agents
-	 * The Agent page: a mark in the icon column and nothing else there; the
-	 * agent in use in full ink, its peers in the explaining ink; at the right
-	 * one thing: the tick and chevron, a quiet key, or nothing. */
+	/* The other agents' rows: a mark in the icon column and nothing else
+	 * there; their names in the explaining ink; at the right one thing: the
+	 * tick while the teammate moves there, a quiet key, or nothing. */
 	.agent-mark {
 		display: flex;
 		width: 16px;
@@ -5381,9 +5409,6 @@
 		margin-left: 4px;
 		color: var(--ink-3);
 	}
-	.menu-pane .agent-door-hint {
-		padding-top: 0;
-	}
 	.menu-pane .agent-fold .model-page-name {
 		font-weight: var(--row-name-weight);
 		color: var(--ink-3);
@@ -5397,11 +5422,6 @@
 	}
 	.agent-fold[aria-expanded="true"] .model-page-chevron {
 		rotate: 180deg;
-	}
-	/* The door's hint, then its first group's label 8px further down than a
-	 * label under the page's head. */
-	.menu-pane .agent-door-hint + .menu-label {
-		margin-top: 14px;
 	}
 	/* A terminal login, in a sheet over the window (as a server's files
 	 * are): at most 640 wide, 16 from the window's edges, the terminal sized

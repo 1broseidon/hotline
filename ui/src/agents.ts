@@ -1,19 +1,19 @@
 import type { ConfigChoice } from "./generated/contract";
 
 /*
- * The agent switcher's rules (the menu's Agent page, owner's design pick,
- * 2026-12-08): which agents stand first and in what order, how each row
- * reads, and how the line under the agent in use gives way at the pane's
- * narrowest width. Words and order only; AgentSwitcher.tsx draws them.
+ * The agent switcher's rules (the menu's one Agent page, owner's pick,
+ * 2026-12-09): which agents have a mark in the page's strip and in what
+ * order, and how each stands. Words and order only; AgentSwitcher.tsx
+ * draws them.
  */
 
 /** Hotline Agent's backend id. Any other id is an ACP harness. */
 export const HOTLINE = "hotline";
 
 /**
- * The agents that stand on the Agent page itself, in this order; every
- * other agent the desk knows is behind Other agents. Change this list to
- * change them.
+ * The agents with a mark of their own in the Agent page's strip, in this
+ * order; every other agent the desk knows is under its last mark, Other
+ * agents. Change this list to change them.
  */
 export const FIRST_CLASS: readonly string[] = [HOTLINE, "claude-acp", "codex-acp", "antigravity-acp", "grok-build"];
 
@@ -73,21 +73,21 @@ export type Switching = { backendId: string; waiting: boolean; failed?: SwitchFa
 /** The key at the right of a row that needs something first. */
 export type RowKey = "sign-in" | "set-up" | "connect" | "try-again";
 
-/** How one agent's row stands. */
+/** How one agent stands. */
 type RowState =
-	/** The teammate runs on it: tick and chevron, its line the model in use. */
+	/** The teammate runs on it: its effort and models, the one in use ticked. */
 	| { kind: "in-use" }
-	/** Pressed to switch; its line the model it would run, or, signed in just now with an API key, that it was (`withKey`), since the key is billed. */
+	/** A model picked switches to it; signed in just now with an API key, it says so (`withKey`), since the key is billed. */
 	| { kind: "ready"; withKey?: boolean }
-	/** The teammate is moving to it: tick beating, no chevron yet. */
+	/** The teammate is moving to it: the model picked beats. */
 	| { kind: "starting"; waiting: boolean }
 	/** It wants its own sign-in first. */
 	| { kind: "sign-in" }
 	/** Its first look is under way: nothing to press until it says. */
 	| { kind: "checking" }
-	/** Signed in on its row just now, until the desk's list says what it offers: it stands under Ready, and is pressed to switch once the list lands. `withKey`: by an API key, which bills the key. */
+	/** Signed in here just now, until the desk's list says what it offers: its models are picked once the list lands. `withKey`: by an API key, which bills the key. */
 	| { kind: "signed-in"; withKey: boolean }
-	/** Set up on its row while the page is open ("Installed", never the key's own words): it stays where it stood until the page opens again. */
+	/** Set up here while the page is open ("Installed", never the key's own words): so it says until the page opens again. */
 	| { kind: "installed" }
 	/** It is not installed, or the desk cannot see it. */
 	| { kind: "missing"; reason: string }
@@ -146,34 +146,34 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null, sign
 		}
 		return { kind: "starting", waiting: switching.waiting };
 	}
-	// The tick is on one row: the one being moved to, while a switch is on its way.
+	// One agent is in use: the one being moved to, while a switch is on its way.
 	if (agent.id === inUse && (switching === null || switching.failed !== undefined)) return { kind: "in-use" };
 	if (agent.id === inUse) return { kind: "ready" };
 	const withKey = signedHere.get(agent.id);
-	// Signed in on its row: under Ready at once, and pressed to switch as
-	// soon as the desk's list says so too (owner, 2026-12-09).
+	// Signed in here: ready at once, its models picked as soon as the
+	// desk's list says so too (owner, 2026-12-09).
 	if (withKey !== undefined && agent.unavailable === undefined) return agent.signIn === true || agent.checking === true ? { kind: "signed-in", withKey } : { kind: "ready", withKey };
 	if (setUpHere.has(agent.id)) return { kind: "installed" };
 	if (agent.unavailable !== undefined) return { kind: "missing", reason: missingWords(agent.unavailable) };
 	if (agent.id === HOTLINE && agent.models.length === 0) return { kind: "no-account" };
-	// Not called ready before a look has said so (a signed-out agent would
-	// otherwise stand under Ready until then). It stands where most land,
-	// so one that is signed in does not move when the look settles.
+	// Not called ready before a look has said so: a signed-out agent would
+	// otherwise offer models it cannot run until then.
 	if (agent.checking === true) return { kind: "checking" };
 	if (agent.signIn === true) return { kind: "sign-in" };
 	return { kind: "ready" };
 }
 
 /**
- * A row that stands under Ready: the one in use, one a press moves to, one a
- * switch just went to, or one still being checked, which says so.
+ * A row that stands under Ready among the other agents: the one in use, one
+ * a press moves to, one a switch just went to, or one still being checked,
+ * which says so.
  */
 function isReady(state: RowState): boolean {
 	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking" || state.kind === "signed-in" || state.kind === "installed";
 }
 
 /**
- * The groups as the page first laid them out, kept while it stays open: a
+ * The other agents' groups as the page first laid them out, kept while it stays open: a
  * row whose check or set-up lands changes in place and never jumps under
  * the pointer; the page regroups only when it opens again. A row in `moved`
  * (signed in on its row, which the person asked for and then left the page
@@ -202,9 +202,10 @@ export function anyChecking(agents: Agent[]): boolean {
 }
 
 /**
- * The Agent page: the first-class agents in their fixed order, Ready over
- * Needs setup, and the rest of the desk's agents behind the door. One the
- * desk does not list (never read yet) still stands, as not ready to say more.
+ * The Agent page: the first-class agents in their fixed order, each a mark
+ * in the strip, and the rest of the desk's agents under the last mark. One
+ * the desk does not list (never read yet) still stands, as not ready to say
+ * more.
  */
 export function agentPage(
 	agents: Agent[],
@@ -212,23 +213,21 @@ export function agentPage(
 	switching: Switching | null,
 	signedHere: ReadonlyMap<string, boolean> = new Map(),
 	setUpHere: ReadonlySet<string> = new Set(),
-): { ready: AgentRow[]; setup: AgentRow[]; others: AgentRow[] } {
-	// An alias is the agent it names: one row, the one in use when either is.
+): { first: AgentRow[]; others: AgentRow[] } {
+	// An alias is the agent it names: one mark, the one in use when either is.
 	const own = agents.filter((agent) => canonicalAgent(agent.id) === agent.id);
 	const using = canonicalAgent(inUse);
 	const moving = switching === null ? null : { ...switching, backendId: canonicalAgent(switching.backendId) };
 	const at = new Map(own.map((agent) => [agent.id, agent]));
 	const rows = (list: Agent[]) => list.map((agent) => ({ ...agent, state: rowState(agent, using, moving, signedHere, setUpHere) }));
-	const first = rows(FIRST_CLASS.flatMap((id) => at.get(id) ?? []));
 	return {
-		ready: first.filter((row) => isReady(row.state)),
-		setup: first.filter((row) => !isReady(row.state)),
+		first: rows(FIRST_CLASS.flatMap((id) => at.get(id) ?? [])),
 		others: rows(own.filter((agent) => !FIRST_CLASS.includes(agent.id))),
 	};
 }
 
 /**
- * Behind the door: the ones ready, the ones that want a sign-in, and,
+ * The other agents: the ones ready, the ones that want a sign-in, and,
  * folded, the ones not installed here.
  */
 export function otherGroups(others: AgentRow[]): { ready: AgentRow[]; setup: AgentRow[]; missing: AgentRow[] } {
@@ -237,13 +236,6 @@ export function otherGroups(others: AgentRow[]): { ready: AgentRow[]; setup: Age
 		setup: others.filter((row) => row.state.kind === "sign-in" || row.state.kind === "no-account"),
 		missing: others.filter((row) => row.state.kind === "missing"),
 	};
-}
-
-/** The door's line: how many behind it are ready, or the one in use there. */
-export function doorWords(others: AgentRow[]): string {
-	const inUse = others.find((row) => row.state.kind === "in-use" || row.state.kind === "starting");
-	if (inUse !== undefined) return `In use · ${inUse.name}`;
-	return `Best effort · ${others.filter((row) => isReady(row.state) && row.state.kind !== "checking").length} ready`;
 }
 
 /**
@@ -312,57 +304,10 @@ export function osc8Link(data: string): string | null {
 	return data.includes(";") && /^https:\/\/[^\s]+$/.test(uri) ? uri : null;
 }
 
-/** The model a press on a ready row runs: the one its line names, the first the agent offers. */
+/** The model a press on a ready row runs: Hotline Agent's the room's default, a harness's the first it offers. */
 export function modelFor(agent: Agent, hotlineModel: string | null): ConfigChoice | null {
 	if (agent.id === HOTLINE) return agent.models.find((choice) => choice.id === hotlineModel) ?? agent.models[0] ?? null;
 	return agent.models[0] ?? null;
-}
-
-/**
- * One part of the line under the agent in use. A part with `shed` gives way
- * when the line does not fit, lowest first: Fast (1), then the context size
- * (2). The model and its effort never give way; only the model's own name
- * is ever cut, with an ellipsis.
- */
-export type LinePart = { text: string; shed?: number };
-
-/** A context size a model's name carries at its end: "Opus 5.5 (1M)", "Opus 5.5 (1M context)", "sonnet[1m]". */
-const CONTEXT_TAIL = /\s*[([]\s*(\d+(?:\.\d+)?\s*[kKmM])(?:\s+context)?\s*[)\]]\s*$/;
-
-/** The model's name and the context size it carries, apart. */
-export function splitContext(model: string): { model: string; context: string | null } {
-	const found = CONTEXT_TAIL.exec(model);
-	if (found === null || found.index === 0) return { model, context: null };
-	return { model: model.slice(0, found.index), context: found[1]!.replace(/\s+/g, "").toUpperCase() };
-}
-
-/** The line under the agent in use, in parts: "Opus 5.5 (1M) · Xhigh · Fast". */
-export function lineParts({ model, context, effort, fast }: { model: string; context: string | null; effort: string | null; fast: string | null }): LinePart[] {
-	const named = splitContext(model);
-	const size = context ?? named.context;
-	return [
-		{ text: named.model },
-		...(size !== null ? [{ text: ` (${size})`, shed: 2 }] : []),
-		...(effort !== null ? [{ text: ` · ${effort}` }] : []),
-		...(fast !== null ? [{ text: ` · ${fast}`, shed: 1 }] : []),
-	];
-}
-
-/**
- * The line at each step of giving way: whole, then without the part that
- * goes first, and so on, each a whole line. The last is cut with an
- * ellipsis if it still does not fit.
- */
-export function shedSteps(parts: LinePart[]): string[] {
-	const order = parts.filter((part) => part.shed !== undefined).sort((a, b) => a.shed! - b.shed!);
-	const steps: string[] = [];
-	let shown = parts;
-	steps.push(shown.map((part) => part.text).join(""));
-	for (const part of order) {
-		shown = shown.filter((one) => one !== part);
-		steps.push(shown.map((one) => one.text).join(""));
-	}
-	return steps;
 }
 
 /**

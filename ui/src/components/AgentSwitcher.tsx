@@ -1,30 +1,29 @@
 import type { Terminal } from "@xterm/xterm";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConfigChoice, HarnessSetup } from "../generated/contract";
-import { type Agent, type AgentRow, agentPage, anyChecking, atTheDesk, canonicalAgent, doorWords, FIRST_CLASS, HOTLINE, keepPlaces, type LinePart, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETS_UP_AT_DESK, SETUP_DOCS, shedSteps, signInTerminal, type Switching, wholeLink } from "../agents";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon } from "../icons";
+import { type Agent, type AgentRow, agentPage, anyChecking, atTheDesk, canonicalAgent, FIRST_CLASS, HOTLINE, keepPlaces, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETS_UP_AT_DESK, SETUP_DOCS, signInTerminal, type Switching, wholeLink } from "../agents";
+import { CheckIcon, ChevronDownIcon, CloseIcon } from "../icons";
 import { openLink } from "../native";
 import { refreshRoomRead, useRoomRead } from "../roomReads";
 import { useRoomSettings } from "../room";
 import { HotlineMark } from "../ui/HotlineMark";
+import { onTablistKey } from "../ui/Menu";
 import { harnessMark, Mark } from "../ui/Mark";
-import { Scroll } from "../ui/Scroll";
 import { wire, type RosterEntry } from "../wire";
 import { monoCell, monoFace, openPrivateTerminal } from "./AgentSignIn";
-import { modelWords } from "./ModelPicker";
-import { hotlineModel, useModelChoices } from "./Pickers";
+import { ModelPage, type ModelChoices, type Shown } from "./ModelPicker";
+import { hotlineModel } from "./Pickers";
 
 /**
  * The agents a teammate could run on, as the switcher shows them, and the
  * one switch it is part-way through or that last did not land.
  */
-function useAgents({ entry, models, onSaid, onLanded }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void; onLanded(): void }) {
+function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void }) {
 	const { persona, session } = entry;
 	const backends = useRoomRead("backends.list", "", true);
 	const openedWith = useRef(backends);
 	const { defaultModelId, lastModelId } = useRoomSettings();
-	const { choices } = useModelChoices({ entry, models, onSaid });
 	const agents: Agent[] = (backends ?? []).map((backend) => ({
 		id: backend.id,
 		name: backend.name,
@@ -68,26 +67,8 @@ function useAgents({ entry, models, onSaid, onLanded }: { entry: RosterEntry; mo
 	// Agents set up on their rows while the page is open: likewise.
 	const [setUpHere, setSetUpHere] = useState<ReadonlySet<string>>(new Set());
 	const deskSays = desk !== null && desk.failed !== undefined && signedPast === toldKey ? null : desk;
-	// A switch pressed here that has landed opens the new agent's own page,
-	// where its model is chosen and Back is the menu (owner, 2026-12-09): the
-	// list has nothing more to say. One that did not land stays, with why.
-	const asked = useRef<string | null>(null);
-	const runsOn = canonicalAgent(persona.backendId);
-	const failed = (pressed ?? deskSays)?.failed !== undefined;
-	const settled = pressed === null && told === undefined;
-	const landed = useRef(onLanded);
-	landed.current = onLanded;
-	useEffect(() => {
-		if (asked.current === null) return;
-		if (failed) asked.current = null;
-		else if (settled && asked.current === runsOn) {
-			asked.current = null;
-			landed.current();
-		}
-	}, [runsOn, failed, settled]);
 	const switchTo = (backendId: string, modelId: string | undefined) => {
 		onSaid(null);
-		asked.current = canonicalAgent(backendId);
 		setPressed({ backendId, waiting: busy });
 		void wire.command("session.set_backend", { personaId: persona.id, backendId, ...(modelId !== undefined ? { modelId } : {}) }).then(
 			() => setPressed((was) => (was?.backendId === backendId ? null : was)),
@@ -95,7 +76,6 @@ function useAgents({ entry, models, onSaid, onLanded }: { entry: RosterEntry; mo
 			(error: Error) => setPressed({ backendId, waiting: false, failed: { kind: refusalKind(error.message), said: error.message } }),
 		);
 	};
-	const words = modelWords(choices);
 	return {
 		agents,
 		inUse: persona.backendId,
@@ -122,10 +102,6 @@ function useAgents({ entry, models, onSaid, onLanded }: { entry: RosterEntry; mo
 			setSetUpHere((was) => new Set(was).add(backendId));
 			refreshRoomRead("backends.list");
 		},
-		/** The line under the agent in use. */
-		parts: words.parts,
-		/** The model the Agent row names. */
-		model: words.model,
 		/** The model a press on Hotline Agent's row runs: the room's default. */
 		hotlineModel: hotlineModel(undefined, defaultModelId, lastModelId, models) || null,
 	};
@@ -138,114 +114,213 @@ function refusalKind(said: string): string {
 	return "unknown";
 }
 
+/** The strip's last mark: every agent the desk lists past the first-class ones. */
+const OTHERS = "others";
+
+/** How an agent stands when it cannot be switched to yet: its mark is dimmed in the strip. */
+const NOT_READY: ReadonlySet<string> = new Set(["sign-in", "missing", "no-account", "checking", "failed"]);
+
+/** How an agent stands when the page lists its models: in use, ready, or being moved to. */
+const LISTS_MODELS: ReadonlySet<string> = new Set(["in-use", "ready", "starting"]);
+
+/** Stands for the model of a harness that lists none: a press switches with no model named. */
+const OWN_MODEL = "";
+
+/** The useAgents the page's parts are handed: a switch pressed here also says which model, so its row beats. */
+type Switcher = ReturnType<typeof useAgents>;
+
 /**
- * The Agent page of the conversation's menu (owner's pick, 2026-12-08):
- * the first-class agents in their fixed order, those ready over those that
- * need setting up, then a door to the rest. A ready row is pressed to move
- * the teammate there; the one in use carries the tick and opens its own
- * page; one that needs something has the one quiet key that does it.
+ * The menu's one Agent page (owner's pick, 2026-12-09): a strip of the
+ * first-class agents' marks, and a last one for the rest, over the agent
+ * looked at. It opens on the agent in use. Looking at another changes
+ * nothing: a ready one lists its models, and one picked moves the teammate
+ * there on it in one press; one that needs something says so, with the one
+ * key that does it. A switch that lands leaves the page where it is, the
+ * agent looked at now the one in use.
  */
-export function AgentsPage({
+export function AgentPage({
 	entry,
 	models,
+	choices,
+	extra,
+	notice,
+	onBack,
 	onSaid,
-	onOpenAgent,
-	onOthers,
 	onProviders,
 }: {
 	entry: RosterEntry;
+	/** The room's models: Hotline Agent's. */
 	models: ConfigChoice[];
+	/** The agent in use's model, effort and the rest, and what changes each. */
+	choices: ModelChoices;
+	extra?: ReactNode;
+	notice?: ReactNode;
+	onBack(): void;
 	onSaid(said: string | null): void;
-	/** The agent in use's own page. */
-	onOpenAgent(): void;
-	/** Other agents, a page under this one. */
-	onOthers(): void;
 	/** Settings › Providers, where Hotline Agent's accounts are connected. */
 	onProviders(): void;
 }) {
-	const switcher = useAgents({ entry, models, onSaid, onLanded: onOpenAgent });
-	// The agents' lists and sign-ins fill in later: read again as the page opens.
-	useEffect(() => refreshRoomRead("backends.list"), []);
-	// Rows keep the places the page opened with: a check or a set-up that
-	// lands changes its row in place, and the page regroups when next opened.
-	// One signed in on its row moves under Ready at once.
-	const placed = useRef(new Map<string, "ready" | "setup">());
-	const page = agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere, switcher.setUpHere);
-	const { ready, setup } = switcher.loaded ? keepPlaces({ ready: page.ready, setup: page.setup }, placed.current, (id) => FIRST_CLASS.indexOf(id), switcher.signedHere.keys()) : page;
-	const { others } = page;
-	const row = (agent: AgentRow) => <AgentRowView key={agent.id} row={agent} switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />;
+	const agents = useAgents({ entry, models, onSaid });
+	// The model pressed to switch, so its row beats while the switch is on its way.
+	const [picked, setPicked] = useState<{ backendId: string; modelId: string } | null>(null);
+	const switcher: Switcher = {
+		...agents,
+		switchTo: (backendId, modelId) => {
+			setPicked({ backendId: canonicalAgent(backendId), modelId: modelId ?? OWN_MODEL });
+			agents.switchTo(backendId, modelId);
+		},
+	};
+	const { first, others } = agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere, switcher.setUpHere);
+	const tabOf = (id: string) => (FIRST_CLASS.includes(id) ? id : OTHERS);
+	const runsOn = canonicalAgent(switcher.inUse);
+	const tabs = [...first.map((row) => ({ id: row.id, name: row.name, dim: NOT_READY.has(row.state.kind) })), ...(others.length > 0 ? [{ id: OTHERS, name: "Other agents", dim: false }] : [])];
+	// The mark pressed last; until one is, the agent in use, wherever it moves.
+	const [looked, setLooked] = useState<string | null>(null);
+	const shownTab = looked !== null && tabs.some((tab) => tab.id === looked) ? looked : tabOf(runsOn);
+	// The dot is on the agent the teammate runs on, or is on its way to.
+	const moving = switcher.switching !== null && switcher.switching.failed === undefined ? canonicalAgent(switcher.switching.backendId) : null;
+	const row = first.find((one) => one.id === shownTab);
+	const inUseOther = others.find((one) => one.state.kind === "in-use");
+
+	let shown: Shown = { kind: "in-use" };
+	let name = row?.name ?? switcher.agents.find((agent) => canonicalAgent(agent.id) === shownTab)?.name ?? "Agent";
+	let line: ReactNode = null;
+	if (shownTab === OTHERS) {
+		if (inUseOther !== undefined) name = inUseOther.name;
+		else {
+			shown = { kind: "none" };
+			name = "Other agents";
+			line = <p className="state-line">Less tested · Pick one to switch</p>;
+		}
+	} else if (row !== undefined && (row.state.kind === "ready" || row.state.kind === "starting")) {
+		const { state } = row;
+		shown = {
+			kind: "pick",
+			backendId: row.id,
+			name: row.name,
+			// A harness that lists none still runs: on its own model.
+			models: row.models.length > 0 ? row.models : [{ id: OWN_MODEL, name: "Its own model" }],
+			beating: state.kind === "starting" && picked?.backendId === row.id ? picked.modelId : null,
+			onPick: (modelId) => switcher.switchTo(row.id, modelId === OWN_MODEL ? undefined : modelId),
+		};
+		line =
+			state.kind === "starting" ? (
+				<p className="state-line" data-tone="moving" role="status">
+					{state.waiting ? "After this turn" : "Starting"}
+				</p>
+			) : (
+				<p className="state-line">{state.withKey === true ? "Signed in with API key" : "Ready · Pick a model to switch"}</p>
+			);
+	} else if (row !== undefined && row.state.kind !== "in-use") shown = { kind: "none" };
+
+	// What an agent that needs something says, and its key: one each, kept
+	// while another is looked at, so a sign-in under way goes on meanwhile.
+	const needs = first.filter((one) => !LISTS_MODELS.has(one.state.kind));
+	const head = (
+		<>
+			<AgentStrip tabs={tabs} shown={shownTab} dot={tabOf(moving ?? runsOn)} onLook={setLooked} />
+			<h2 className="agent-name">{name}</h2>
+			{line}
+			{needs.map((one) => (
+				<div key={one.id} className="agent-need" hidden={one.id !== shownTab}>
+					<AgentNeed row={one} switcher={switcher} onProviders={onProviders} />
+				</div>
+			))}
+		</>
+	);
 	return (
-		<Scroll className="menu-scroll">
-			<div className="menu-body agent-switcher">
-				<h3 className="menu-label">Ready</h3>
-				{ready.map(row)}
-				{setup.length > 0 && (
-					<>
-						<h3 className="menu-label">Needs setup</h3>
-						{setup.map(row)}
-					</>
-				)}
-				{others.length > 0 && (
-					<>
-						<hr className="menu-rule" />
-						<button type="button" className="menu-row" data-quiet="" onClick={onOthers}>
-							<span className="menu-row-icon" />
-							<span className="menu-row-words">
-								<span className="menu-row-title">Other agents</span>
-								<span className="menu-row-under">{doorWords(others)}</span>
-							</span>
-							<ChevronRightIcon className="model-page-chevron" />
-						</button>
-					</>
-				)}
-			</div>
-		</Scroll>
+		<ModelPage
+			{...choices}
+			extra={extra}
+			notice={notice}
+			head={head}
+			shown={shown}
+			after={others.length > 0 ? <OtherAgents rows={others} labelled={inUseOther !== undefined} hidden={shownTab !== OTHERS} switcher={switcher} onProviders={onProviders} /> : undefined}
+			onBack={onBack}
+		/>
 	);
 }
 
 /**
- * Behind the door: the agents the desk lists past the first five, said to
- * be less tested; ready, needing a sign-in, and, folded, not installed.
+ * The page's strip: one mark per first-class agent and a last one for the
+ * rest. The one looked at is filled and ringed; the agent in use carries
+ * the dot; one that cannot be switched to yet is dimmed until looked at.
+ * The arrows move along it.
  */
-export function OtherAgentsPage({ entry, models, onSaid, onOpenAgent, onProviders }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void; onOpenAgent(): void; onProviders(): void }) {
-	const switcher = useAgents({ entry, models, onSaid, onLanded: onOpenAgent });
+function AgentStrip({ tabs, shown, dot, onLook }: { tabs: { id: string; name: string; dim: boolean }[]; shown: string; dot: string; onLook(id: string): void }) {
+	return (
+		<div className="agent-strip" role="tablist" aria-label="Agents" onKeyDown={onTablistKey}>
+			{tabs.map((tab) => {
+				const selected = tab.id === shown;
+				return (
+					<button
+						key={tab.id}
+						type="button"
+						role="tab"
+						className="agent-tab"
+						aria-selected={selected}
+						aria-label={tab.id === dot ? `${tab.name}, in use` : tab.name}
+						title={tab.name}
+						tabIndex={selected ? 0 : -1}
+						data-dim={(tab.dim && !selected) || undefined}
+						onClick={() => onLook(tab.id)}
+					>
+						{tab.id === OTHERS ? (
+							<span className="agent-tab-more" aria-hidden="true">
+								···
+							</span>
+						) : tab.id === HOTLINE ? (
+							<HotlineMark width={18} plain />
+						) : (
+							<Mark id={harnessMark(tab.id)} size={18} />
+						)}
+						{tab.id === dot && <span className="agent-tab-dot" aria-hidden="true" />}
+					</button>
+				);
+			})}
+		</div>
+	);
+}
+
+/**
+ * The agents past the first-class ones, said to be less tested: ready ones
+ * a press away, those that want a sign-in under Needs setup, and, folded,
+ * those not installed. Kept, hidden, while another mark is looked at, so a
+ * sign-in on one of its rows goes on meanwhile. Under the agent in use when
+ * it is one of them (`labelled`).
+ */
+function OtherAgents({ rows, labelled, hidden, switcher, onProviders }: { rows: AgentRow[]; labelled: boolean; hidden: boolean; switcher: Switcher; onProviders(): void }) {
 	const [unfolded, setUnfolded] = useState(false);
 	const placed = useRef(new Map<string, "ready" | "setup" | "missing">());
-	const groups = otherGroups(agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere, switcher.setUpHere).others);
+	const groups = otherGroups(rows);
 	const order = switcher.agents.map((agent) => agent.id);
 	const { ready, setup, missing } = switcher.loaded ? keepPlaces(groups, placed.current, (id) => order.indexOf(id), switcher.signedHere.keys()) : groups;
-	const row = (agent: AgentRow) => <AgentRowView key={agent.id} row={agent} plain switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />;
+	const row = (agent: AgentRow) => <AgentRowView key={agent.id} row={agent} switcher={switcher} onProviders={onProviders} />;
 	return (
-		<Scroll className="menu-scroll">
-			<div className="menu-body agent-switcher">
-				<p className="group-hint agent-door-hint">Less tested, may break</p>
-				{ready.length > 0 && (
-					<>
-						<h3 className="menu-label">Ready</h3>
-						{ready.map(row)}
-					</>
-				)}
-				{setup.length > 0 && (
-					<>
-						<h3 className="menu-label">Needs setup</h3>
-						{setup.map(row)}
-					</>
-				)}
-				{missing.length > 0 && (
-					<>
-						<hr className="menu-rule" />
-						<button type="button" className="model-page-row agent-fold" aria-expanded={unfolded} onClick={() => setUnfolded((was) => !was)}>
-							<span className="menu-row-icon" />
-							<span className="model-page-name">Not installed</span>
-							<span className="agent-fold-count">{missing.length}</span>
-							<ChevronDownIcon className="model-page-chevron" />
-						</button>
-						{/* Under "Not installed" each row is its name alone: the fold already says why. */}
-						{unfolded && missing.map((agent) => <AgentRowView key={agent.id} row={agent} plain folded switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />)}
-					</>
-				)}
-			</div>
-		</Scroll>
+		<div className="agent-others" hidden={hidden}>
+			{labelled && <h3 className="menu-label">Other agents</h3>}
+			{/* The one in use is the page itself, over the list. */}
+			{ready.filter((agent) => agent.state.kind !== "in-use").map(row)}
+			{setup.length > 0 && (
+				<>
+					<h3 className="menu-label">Needs setup</h3>
+					{setup.map(row)}
+				</>
+			)}
+			{missing.length > 0 && (
+				<>
+					<hr className="menu-rule" />
+					<button type="button" className="model-page-row agent-fold" aria-expanded={unfolded} onClick={() => setUnfolded((was) => !was)}>
+						<span className="menu-row-icon" />
+						<span className="model-page-name">Not installed</span>
+						<span className="agent-fold-count">{missing.length}</span>
+						<ChevronDownIcon className="model-page-chevron" />
+					</button>
+					{/* Under "Not installed" each row is its name alone: the fold already says why. */}
+					{unfolded && missing.map((agent) => <AgentRowView key={agent.id} row={agent} folded switcher={switcher} onProviders={onProviders} />)}
+				</>
+			)}
+		</div>
 	);
 }
 
@@ -260,37 +335,117 @@ const CHECK_AGAIN_MS = 2_000;
 /** The quiet key's words. Set up opens the docs, outside the window, but for an agent the desk sets up itself. */
 const KEY_WORDS: Record<RowKey, string> = { "sign-in": "Sign in", "set-up": "Set up", connect: "Connect", "try-again": "Try again" };
 
+/** What a key on an agent that needs something does: Set up opens the docs, Connect Providers, the rest switch again. */
+function pressKey(which: RowKey, row: AgentRow, switcher: Switcher, onProviders: () => void) {
+	if (which === "set-up") void openLink(SETUP_DOCS).catch(() => {});
+	else if (which === "connect") onProviders();
+	else switcher.switchTo(row.id, modelFor(row, switcher.hotlineModel)?.id);
+}
+
+/** A key on its own under the page's state line, flush left, or the quiet key at a row's right. */
+function placeKey(stand: boolean, key: ReactNode) {
+	return stand ? <div className="agent-need-key">{key}</div> : key;
+}
+
 /**
- * One agent's row. The left column holds its mark and nothing else; the
- * right holds one thing: the tick and chevron for the agent in use, a quiet
- * key where something is needed first, nothing where a press switches.
+ * Where an agent stands, in words: the line under its name on a row, or
+ * the page's state line under the agent looked at (`stand`). A line that
+ * says what went wrong is in the danger tone, the desk's words its tooltip.
+ */
+function Line({ stand, text, tone, said, status = false }: { stand: boolean; text: string; tone?: "moving" | "danger" | undefined; said?: string | undefined; status?: boolean }) {
+	const role = status ? "status" : undefined;
+	if (stand)
+		return (
+			<p className="state-line" data-tone={tone} title={said} role={role}>
+				{text}
+			</p>
+		);
+	return (
+		<span className="menu-row-under" data-tone={tone} title={said} role={role}>
+			{tone === "danger" && <CloseIcon />}
+			{tone === "danger" ? <span>{text}</span> : text}
+		</span>
+	);
+}
+
+/**
+ * A first-class agent that needs something before the teammate can move
+ * there, looked at: its state line, and the one key that does it, on its
+ * own under the line. Signed in or set up here, it says so with no key.
+ */
+function AgentNeed({ row, switcher, onProviders }: { row: AgentRow; switcher: Switcher; onProviders(): void }) {
+	const { state } = row;
+	const atDesk = SETS_UP_AT_DESK.has(row.id);
+	const key = (which: RowKey) =>
+		placeKey(
+			true,
+			<button type="button" className="set-key agent-key" onClick={() => pressKey(which, row, switcher, onProviders)}>
+				{KEY_WORDS[which]}
+				{which === "set-up" && <span className="set-key-out">↗</span>}
+			</button>,
+		);
+	const signedIn = (withKey: boolean) => switcher.signedIn(row.id, withKey);
+	switch (state.kind) {
+		case "sign-in":
+			return <SignInRow stand backendId={row.id} name={row.name} idle={<Line stand text="Signed out" />} onLanded={signedIn} />;
+		case "checking":
+			return <Line stand text="Checking" />;
+		case "signed-in":
+			return <Line stand text={state.withKey ? "Signed in with API key" : "Signed in"} />;
+		case "installed":
+			return <Line stand text="Installed" />;
+		case "missing":
+			if (atDesk) return <SetUpRow stand backendId={row.id} idle={<Line stand text={state.reason} />} onDone={() => switcher.setUp(row.id)} />;
+			return (
+				<>
+					<Line stand text={state.reason} />
+					{key("set-up")}
+				</>
+			);
+		case "no-account":
+			return (
+				<>
+					<Line stand text="No account connected" />
+					{key("connect")}
+				</>
+			);
+		case "failed": {
+			const said = <Line stand text={state.words} tone="danger" said={state.said} />;
+			if (state.key === "sign-in") return <SignInRow stand backendId={row.id} name={row.name} idle={said} onLanded={signedIn} />;
+			if (state.key === "set-up" && atDesk) return <SetUpRow stand backendId={row.id} idle={said} onDone={() => switcher.setUp(row.id)} />;
+			return (
+				<>
+					{said}
+					{state.key !== null && key(state.key)}
+				</>
+			);
+		}
+		default:
+			return null;
+	}
+}
+
+/**
+ * One of the other agents' rows. The left column holds its mark and
+ * nothing else; the right holds one thing: the tick while the teammate
+ * moves to it, a quiet key where something is needed first, nothing where
+ * a press switches.
  */
 function AgentRowView({
 	row,
-	plain = false,
 	folded = false,
 	switcher,
-	onOpenAgent,
 	onProviders,
 }: {
 	row: AgentRow;
-	/** Behind the door: titles in the regular weight, a ready row one line. */
-	plain?: boolean;
 	/** Under the folded "Not installed": one line, its name and its key; why is its tooltip. */
 	folded?: boolean;
-	switcher: ReturnType<typeof useAgents>;
-	onOpenAgent(): void;
+	switcher: Switcher;
 	onProviders(): void;
 }) {
 	const { state } = row;
-	const model = modelFor(row, switcher.hotlineModel);
-	const press = (key: RowKey) => {
-		if (key === "set-up") void openLink(SETUP_DOCS).catch(() => {});
-		else if (key === "connect") onProviders();
-		else switcher.switchTo(row.id, model?.id);
-	};
 	const key = (which: RowKey) => (
-		<button type="button" className="set-key" onClick={() => press(which)}>
+		<button type="button" className="set-key" onClick={() => pressKey(which, row, switcher, onProviders)}>
 			{KEY_WORDS[which]}
 			{which === "set-up" && <span className="set-key-out">↗</span>}
 		</button>
@@ -309,33 +464,30 @@ function AgentRowView({
 			{under}
 		</span>
 	);
-	const under = (text: string, tone?: "moving") => (
-		<span className="menu-row-under" data-tone={tone}>
-			{text}
-		</span>
-	);
+	const under = (text: string, tone?: "moving") => <Line stand={false} text={text} tone={tone} />;
 	const still = (inner: ReactNode, inUse = false) => (
-		<div className="menu-row agent-row" data-in-use={inUse || undefined} data-plain={plain || undefined}>
+		<div className="menu-row agent-row" data-in-use={inUse || undefined} data-plain="">
 			{inner}
 		</div>
 	);
+	const signedIn = (withKey: boolean) => switcher.signedIn(row.id, withKey);
 	switch (state.kind) {
 		case "in-use":
-			return (
-				<button type="button" className="menu-row agent-row" data-in-use="" data-plain={plain || undefined} aria-current="true" aria-label={`${row.name}, in use`} onClick={onOpenAgent}>
+			return still(
+				<>
 					{mark}
-					{words(<FitLine parts={switcher.parts} />)}
+					{words(null)}
 					<span className="agent-check">
 						<CheckIcon />
 					</span>
-					<ChevronRightIcon className="model-page-chevron" />
-				</button>
+				</>,
+				true,
 			);
 		case "ready":
 			return (
-				<button type="button" className="menu-row agent-row" data-plain={plain || undefined} onClick={() => switcher.switchTo(row.id, model?.id)}>
+				<button type="button" className="menu-row agent-row" data-plain="" onClick={() => switcher.switchTo(row.id, modelFor(row, switcher.hotlineModel)?.id)}>
 					{mark}
-					{state.withKey === true ? words(under("Signed in with API key")) : plain ? words(null) : words(under(model?.name ?? "Its own model"))}
+					{words(state.withKey === true ? under("Signed in with API key") : null)}
 				</button>
 			);
 		case "starting":
@@ -351,7 +503,7 @@ function AgentRowView({
 			);
 		case "checking":
 			return (
-				<div className="menu-row agent-row" data-checking="" data-plain={plain || undefined} aria-disabled="true">
+				<div className="menu-row agent-row" data-checking="" data-plain="" aria-disabled="true">
 					{mark}
 					{words(under("Checking"))}
 				</div>
@@ -377,13 +529,19 @@ function AgentRowView({
 				</>,
 			);
 		case "sign-in":
-			return <SignInRow backendId={row.id} name={row.name} plain={plain} mark={mark} title={title} idle={under("Signed out")} onLanded={(withKey) => switcher.signedIn(row.id, withKey)} />;
+			return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under("Signed out")} onLanded={signedIn} />;
 		case "missing":
-			if (atDesk && !folded) return <SetUpRow backendId={row.id} plain={plain} mark={mark} title={title} idle={under(state.reason)} onDone={() => switcher.setUp(row.id)} />;
+			if (atDesk && !folded) return <SetUpRow backendId={row.id} mark={mark} title={title} idle={under(state.reason)} onDone={() => switcher.setUp(row.id)} />;
 			return still(
 				<>
 					{mark}
-					{folded ? <span className="menu-row-words" title={state.reason}>{title}</span> : words(under(state.reason))}
+					{folded ? (
+						<span className="menu-row-words" title={state.reason}>
+							{title}
+						</span>
+					) : (
+						words(under(state.reason))
+					)}
 					{key("set-up")}
 				</>,
 			);
@@ -395,37 +553,18 @@ function AgentRowView({
 					{key("connect")}
 				</>,
 			);
-		case "failed":
-			if (state.key === "sign-in") {
-				const said = (
-					<span className="menu-row-under" data-tone="danger" title={state.said}>
-						<CloseIcon />
-						<span>{state.words}</span>
-					</span>
-				);
-				return <SignInRow backendId={row.id} name={row.name} plain={plain} mark={mark} title={title} idle={said} onLanded={(withKey) => switcher.signedIn(row.id, withKey)} />;
-			}
-			if (state.key === "set-up" && atDesk) {
-				const said = (
-					<span className="menu-row-under" data-tone="danger" title={state.said}>
-						<CloseIcon />
-						<span>{state.words}</span>
-					</span>
-				);
-				return <SetUpRow backendId={row.id} plain={plain} mark={mark} title={title} idle={said} onDone={() => switcher.setUp(row.id)} />;
-			}
+		case "failed": {
+			const said = <Line stand={false} text={state.words} tone="danger" said={state.said} />;
+			if (state.key === "sign-in") return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={said} onLanded={signedIn} />;
+			if (state.key === "set-up" && atDesk) return <SetUpRow backendId={row.id} mark={mark} title={title} idle={said} onDone={() => switcher.setUp(row.id)} />;
 			return still(
 				<>
 					{mark}
-					{words(
-						<span className="menu-row-under" data-tone="danger" title={state.said}>
-							<CloseIcon />
-							<span>{state.words}</span>
-						</span>,
-					)}
+					{words(said)}
 					{state.key !== null && key(state.key)}
 				</>,
 			);
+		}
 	}
 }
 
@@ -495,37 +634,40 @@ function useSetUp(backendId: string, onDone: () => void) {
 }
 
 /**
- * An agent's row whose Set up the desk does itself: Set up installs
- * Hotline's own copy of its program, the line saying "Setting up" until it
- * settles; set up, the row says so where it stands (Ready once the page
- * opens again). A failure is said in the desk's few words, with Try again
- * where pressing again could help.
+ * An agent whose Set up the desk does itself, on its row or looked at on
+ * the page (`stand`): Set up installs Hotline's own copy of its program,
+ * the line saying "Setting up" until it settles; set up, it says so where it
+ * stands (Ready once the page opens again). A failure is said in the desk's
+ * few words, with Try again where pressing again could help.
  */
-function SetUpRow({ backendId, plain, mark, title, idle, onDone }: { backendId: string; plain: boolean; mark: ReactNode; title: ReactNode; idle: ReactNode; onDone(): void }) {
+function SetUpRow({ stand = false, backendId, mark, title, idle, onDone }: { stand?: boolean; backendId: string; mark?: ReactNode; title?: ReactNode; idle: ReactNode; onDone(): void }) {
 	const { flow, start } = useSetUp(backendId, onDone);
+	const desk = flow.k === "failed" ? atTheDesk(flow.said) : null;
 	const under =
 		flow.k === "installing" ? (
-			<span className="menu-row-under" data-tone="moving" role="status">
-				Setting up
-			</span>
-		) : flow.k === "failed" && atTheDesk(flow.said) !== null ? (
-			<span className="menu-row-under">{atTheDesk(flow.said)}</span>
+			<Line stand={stand} text="Setting up" tone="moving" status />
+		) : desk !== null ? (
+			<Line stand={stand} text={desk} />
 		) : flow.k === "failed" ? (
-			<span className="menu-row-under" data-tone="danger">
-				<CloseIcon />
-				<span>{flow.said}</span>
-			</span>
+			<Line stand={stand} text={flow.said} tone="danger" />
 		) : (
 			idle
 		);
 	const key =
 		flow.k === "installing" || (flow.k === "failed" && SETUP_FINAL.has(flow.said)) ? null : (
-			<button type="button" className="set-key" onClick={start}>
+			<button type="button" className={stand ? "set-key agent-key" : "set-key"} onClick={start}>
 				{flow.k === "failed" ? "Try again" : "Set up"}
 			</button>
 		);
+	if (stand)
+		return (
+			<>
+				{under}
+				{key !== null && placeKey(true, key)}
+			</>
+		);
 	return (
-		<div className="menu-row agent-row" data-plain={plain || undefined}>
+		<div className="menu-row agent-row" data-plain="">
 			{mark}
 			<span className="menu-row-words">
 				{title}
@@ -632,13 +774,30 @@ function useRowSignIn(backendId: string, onLanded: (withKey: boolean) => void, t
 }
 
 /**
- * An agent's row that wants a sign-in: Sign in runs the agent's own login
- * right here, the line saying where it has got, Cancel ending it. A terminal
- * login opens in a sheet over the window; the row stays as it is. Signed in,
- * the row says so where it stands (Ready once the page opens again); the
+ * An agent that wants a sign-in, on its row or looked at on the page
+ * (`stand`): Sign in runs the agent's own login right here, the line saying
+ * where it has got, Cancel ending it. A terminal login opens in a sheet over
+ * the window; the page stays as it is. Signed in, it says so where it
+ * stands, its models a press away once the desk's list says so; the
  * teammate stays on the agent it is on.
  */
-function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { backendId: string; name: string; plain: boolean; mark: ReactNode; title: ReactNode; idle: ReactNode; onLanded(withKey: boolean): void }) {
+function SignInRow({
+	stand = false,
+	backendId,
+	name,
+	mark,
+	title,
+	idle,
+	onLanded,
+}: {
+	stand?: boolean;
+	backendId: string;
+	name: string;
+	mark?: ReactNode;
+	title?: ReactNode;
+	idle: ReactNode;
+	onLanded(withKey: boolean): void;
+}) {
 	const terminal = useRef<{ term: Terminal | null; held: string[] }>({ term: null, held: [] });
 	const toTerminal = (output: string) => {
 		const { term } = terminal.current;
@@ -647,12 +806,7 @@ function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { ba
 	};
 	const signIn = useRowSignIn(backendId, onLanded, toTerminal);
 	const { flow } = signIn;
-	const line = (text: string, tone?: "moving" | "danger", said?: string) => (
-		<span className="menu-row-under" data-tone={tone} title={said} role={tone === "danger" ? undefined : "status"}>
-			{tone === "danger" && <CloseIcon />}
-			{tone === "danger" ? <span>{text}</span> : text}
-		</span>
-	);
+	const line = (text: string, tone?: "moving" | "danger", said?: string) => <Line stand={stand} text={text} tone={tone} said={said} status={tone !== "danger"} />;
 	const desk = flow.k === "failed" ? atTheDesk(flow.said) : null;
 	const under =
 		flow.k === "idle"
@@ -669,18 +823,28 @@ function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { ba
 							? line("Finish in the terminal", "moving")
 							: line("Signing in", "moving");
 	const going = flow.k === "starting" || flow.k === "running";
+	const keyClass = stand ? "set-key agent-key" : "set-key";
 	const key = going ? (
-		<button type="button" className="set-key" onClick={signIn.cancel} aria-label={`Cancel signing in to ${name}`}>
+		<button type="button" className={keyClass} onClick={signIn.cancel} aria-label={`Cancel signing in to ${name}`}>
 			Cancel
 		</button>
 	) : flow.k === "landed" || desk !== null ? null : (
-		<button type="button" className="set-key" onClick={signIn.start}>
+		<button type="button" className={keyClass} onClick={signIn.start}>
 			{flow.k === "failed" ? "Try again" : "Sign in"}
 		</button>
 	);
+	const sheet = flow.k === "running" && flow.method === "terminal" && <SignInSheet name={name} size={flow.size} terminal={terminal} onInput={signIn.input} onClose={signIn.cancel} />;
+	if (stand)
+		return (
+			<>
+				{under}
+				{key !== null && placeKey(true, key)}
+				{sheet}
+			</>
+		);
 	return (
 		<>
-			<div className="menu-row agent-row" data-plain={plain || undefined}>
+			<div className="menu-row agent-row" data-plain="">
 				{mark}
 				<span className="menu-row-words">
 					{title}
@@ -688,7 +852,7 @@ function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { ba
 				</span>
 				{key}
 			</div>
-			{flow.k === "running" && flow.method === "terminal" && <SignInSheet name={name} size={flow.size} terminal={terminal} onInput={signIn.input} onClose={signIn.cancel} />}
+			{sheet}
 		</>
 	);
 }
@@ -780,40 +944,5 @@ function SignInSheet({ name, size, terminal, onInput, onClose }: { name: string;
 			</div>
 		</div>,
 		document.body,
-	);
-}
-
-/**
- * A line that gives way whole parts at a time where it does not fit (agents.ts
- * `shedSteps`): Fast first, then the context size, and only then the model's
- * name is cut with an ellipsis. Measured again when its width changes.
- */
-export function FitLine({ parts }: { parts: LinePart[] }) {
-	const steps = shedSteps(parts);
-	const key = steps.join("\n");
-	const [fit, setFit] = useState({ key, step: 0 });
-	const at = fit.key === key ? fit.step : 0;
-	const line = useRef<HTMLSpanElement>(null);
-	useLayoutEffect(() => {
-		const span = line.current;
-		if (span === null || at >= steps.length - 1) return;
-		if (span.scrollWidth > span.clientWidth) setFit({ key, step: at + 1 });
-	});
-	useEffect(() => {
-		const span = line.current;
-		if (span === null || typeof ResizeObserver === "undefined") return;
-		let width = span.clientWidth;
-		const watch = new ResizeObserver(() => {
-			if (span.clientWidth === width) return;
-			width = span.clientWidth;
-			setFit({ key, step: 0 });
-		});
-		watch.observe(span);
-		return () => watch.disconnect();
-	}, [key]);
-	return (
-		<span ref={line} className="menu-row-under" title={steps[0]}>
-			{steps[at]}
-		</span>
 	);
 }

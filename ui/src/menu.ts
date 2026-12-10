@@ -22,9 +22,8 @@ import type { RosterEntry } from "./wire";
 
 /**
  * A page of the menu, in the menu's place at its width, with a screen's
- * header and Back to the menu (owner's answers 4, 5 and 7): the agents
- * (`agents`; Other agents under it, `others`) and the agent in use under
- * them (`model`), the teammate's Settings, a turn's path and steps, All threads,
+ * header and Back to the menu (owner's answers 4, 5 and 7): the Agent page
+ * (`model`), the teammate's Settings, a turn's path and steps, All threads,
  * the teammate's inbox or one item in it (`from`: the page Back goes to,
  * when it is not the menu), Search in the conversation, and its Files and
  * links. Settings has pages of its own under its first one (`section`);
@@ -32,7 +31,6 @@ import type { RosterEntry } from "./wire";
  * Permissions › Collaboration (`collaboration`).
  */
 export type MenuPage =
-	| { kind: "agents"; others?: true }
 	| { kind: "model" }
 	| { kind: "search"; query?: string }
 	| { kind: "files"; tab?: "files" | "links" }
@@ -50,10 +48,6 @@ export type SettingsSection = "folders" | "computer" | "secrets" | "tools" | "sc
 
 /** Escape or Back on a page: the page it came from, else the menu (null). */
 export const pageBack = (page: MenuPage): MenuPage | null => {
-	// The agent's page is under the menu; the list of agents opens from its
-	// Change agent row and goes back to it, and Other agents is under the list.
-	if (page.kind === "model") return null;
-	if (page.kind === "agents") return page.others === true ? { kind: "agents" } : { kind: "model" };
 	if (page.kind === "settings") return page.section !== undefined ? { kind: "settings" } : null;
 	if (page.kind !== "inbox") return null;
 	return page.from !== undefined ? page.from : page.item !== undefined ? { kind: "inbox" } : null;

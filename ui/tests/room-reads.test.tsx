@@ -196,20 +196,20 @@ test("a reconnect snapshot discards cached reads and a refused read retries on r
 });
 
 test("a Hotline Agent teammate with no account left keeps the switcher, so it can still move to an installed agent", async () => {
-	const { AgentsPage, OtherAgentsPage } = await import("../src/components/AgentSwitcher");
+	const { MenuPageView } = await import("../src/components/MenuPages");
+	const stranded = entry("no-accounts");
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<AgentsPage key="no-accounts" entry={entry("no-accounts")} models={[]} onSaid={noop} onOpenAgent={noop} onOthers={noop} onProviders={noop} />);
+		root.render(
+			<MenuPageView page={{ kind: "model" }} entry={stranded} roster={[stranded]} jobs={[]} models={[]} onPage={noop} onBack={noop} onSaid={noop} onProviders={noop}
+				onOpenThread={noop} onOpenTeammateThread={noop} onFollowUp={noop} onGoToCard={noop} onAskLoop={noop} onDeleted={noop} />,
+		);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	const inUse = container.querySelector<HTMLElement>(".agent-row[data-in-use]")!;
-	expect(inUse.querySelector(".menu-row-title")?.textContent).toBe("Hotline Agent");
-	expect(container.querySelector('button.menu-row[data-quiet] .menu-row-under')?.textContent).toBe("Best effort · 1 ready");
-
-	await act(async () => {
-		root.render(<OtherAgentsPage key="no-accounts-others" entry={entry("no-accounts")} models={[]} onSaid={noop} onOpenAgent={noop} onProviders={noop} />);
-	});
-	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+	const tabs = () => [...container.querySelectorAll<HTMLButtonElement>('.agent-strip [role="tab"]')];
+	expect(tabs().find((one) => one.getAttribute("aria-selected") === "true")?.title).toBe("Hotline Agent");
+	expect(container.querySelector(".agent-name")?.textContent).toBe("Hotline Agent");
+	await act(async () => tabs().find((one) => one.title === "Other agents")!.click());
 	const harness = [...container.querySelectorAll<HTMLButtonElement>("button.agent-row")].find((one) => one.textContent?.includes("Local harness"))!;
 	await act(async () => harness.click());
 	const asked = core().sent.filter((frame) => frame["cmd"] === "session.set_backend");

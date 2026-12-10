@@ -539,10 +539,8 @@ describe("the open view", () => {
 		expect(pageBack({ kind: "search" })).toBeNull();
 	});
 
-	test("Back from the agent in use is the list of agents, from Other agents too, and from the list the menu", () => {
+	test("Back from the one Agent page is the menu", () => {
 		expect(pageBack({ kind: "model" })).toBeNull();
-		expect(pageBack({ kind: "agents", others: true })).toEqual({ kind: "agents" });
-		expect(pageBack({ kind: "agents" })).toEqual({ kind: "model" });
 	});
 
 	test("a page under Settings steps back to Settings' first page, and that one to the menu", () => {

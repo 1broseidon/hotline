@@ -13,7 +13,7 @@ export function ModelOf({ entry, models, onSaid = () => {} }: { entry: RosterEnt
 	return (
 		<>
 			<p className="model-line">{modelWords(choices).line}</p>
-			<ModelPage {...choices} extra={extra} onBack={() => {}} onAgents={() => {}} />
+			<ModelPage {...choices} extra={extra} onBack={() => {}} />
 		</>
 	);
 }

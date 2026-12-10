@@ -22,8 +22,7 @@ import { wire, type RosterEntry } from "../wire";
 import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
 import { type FollowUp, InboxTopicPane } from "./InboxTopic";
-import { AgentsPage, OtherAgentsPage } from "./AgentSwitcher";
-import { ModelPage } from "./ModelPicker";
+import { AgentPage } from "./AgentSwitcher";
 import { asksOnceLine, footingOf, pausedSenders, useSenderName } from "./teammate/Always";
 import { useModelChoices } from "./Pickers";
 import { Contents, DEBOUNCE_MS, eventOf, HitRow } from "./Search";
@@ -38,7 +37,7 @@ import { WorkPage } from "./Work";
 /**
  * A page of the conversation's menu, in the menu's place at its width, with
  * a screen's header and Back (owner's answers 4, 5 and 7, 2026-11-29): the
- * agents and the agent in use, the teammate's Settings, a turn's path and steps, All
+ * Agent page, the teammate's Settings, a turn's path and steps, All
  * threads, the teammate's inbox, Search in its conversation, and the
  * conversation's Files and links. A thread any of them opens takes the
  * conversation's place (`onOpenThread`), a line of the conversation is
@@ -93,18 +92,8 @@ export function MenuPageView({
 		shown.current = page;
 	}
 	switch (page.kind) {
-		case "agents":
-			return (
-				<Frame key={page.others === true ? "others" : "agents"} title={page.others === true ? "Other agents" : "Agents"} label={page.others === true ? "Other agents" : `${persona.name}'s agents`} to={page.others === true ? "Agents" : "the agent"} onBack={onBack}>
-					{page.others === true ? (
-						<OtherAgentsPage entry={entry} models={models} onSaid={onSaid} onOpenAgent={() => onPage({ kind: "model" })} onProviders={onProviders} />
-					) : (
-						<AgentsPage entry={entry} models={models} onSaid={onSaid} onOpenAgent={() => onPage({ kind: "model" })} onOthers={() => onPage({ kind: "agents", others: true })} onProviders={onProviders} />
-					)}
-				</Frame>
-			);
 		case "model":
-			return <ModelPageFor entry={entry} roster={roster} models={models} onBack={onBack} onAgents={() => onPage({ kind: "agents" })} onSaid={onSaid} onProviders={onProviders} />;
+			return <AgentPageFor entry={entry} roster={roster} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
 			// A page under Settings goes back to its first page, which puts the focus back on the row that opened it.
 			if (page.section !== undefined)
@@ -211,13 +200,12 @@ function settingsReturn(before: MenuPage | null): SettingsReturn | undefined {
 	return undefined;
 }
 
-/** The Model page: what the band's pill held, read fresh as it opens. */
-function ModelPageFor({
+/** The Agent page: the agent in use and the others, read fresh as it opens. */
+function AgentPageFor({
 	entry,
 	roster,
 	models,
 	onBack,
-	onAgents,
 	onSaid,
 	onProviders,
 }: {
@@ -225,7 +213,6 @@ function ModelPageFor({
 	roster: RosterEntry[];
 	models: ConfigChoice[];
 	onBack(): void;
-	onAgents(): void;
 	onSaid(said: string | null): void;
 	onProviders(): void;
 }) {
@@ -252,13 +239,16 @@ function ModelPageFor({
 		void wire.command("plan.refresh", { personaId }).catch(() => {});
 	}, [personaId]);
 	return (
-		<ModelPage
-			{...choices}
+		<AgentPage
+			entry={entry}
+			models={models}
+			choices={choices}
 			extra={extra}
 			// Under the state line, where the page lands: at the list's foot it was sixteen models below the fold.
 			notice={asks !== null && <p className="group-hint">{asks}</p>}
 			onBack={onBack}
-			onAgents={onAgents}
+			onSaid={onSaid}
+			onProviders={onProviders}
 		/>
 	);
 }

@@ -380,7 +380,7 @@ describe("step 1, get an agent ready", () => {
 		await settle();
 		expect(sheet()).toBeNull();
 		// The step reads itself afresh: Hotline Agent first under Ready, connected; the title takes the focus, its Add gone.
-		expect(lead()).toBe("3 agents found");
+		expect(lead()).toBe("3 agents ready");
 		expect(groups()).toEqual({ Ready: ["Hotline Agent", "Claude Code", "Codex"], Optional: ["Google Antigravity", "Grok Build"] });
 		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
 		expect(readyWord(rowOf("Hotline Agent"))).toBe("Connected");
@@ -391,8 +391,8 @@ describe("step 1, get an agent ready", () => {
 	// The lead names what was found: one or two by name, more as a count, and a pair too long to say in five words as a count too.
 	test.each([
 		[["claude-acp"], "Claude Code found"],
-		[["claude-acp", "codex-acp", "grok-build"], "3 agents found"],
-		[["antigravity-acp", "grok-build"], "2 agents found"],
+		[["claude-acp", "codex-acp", "grok-build"], "3 agents ready"],
+		[["antigravity-acp", "grok-build"], "2 agents ready"],
 	])("ready %p: the lead says %p", async (ids, words) => {
 		listed = noneReady().map((one) => (ids.includes(one.id) ? backend(one.id, one.name) : one));
 		await toAgents();
@@ -612,7 +612,7 @@ describe("step 1, get an agent ready", () => {
 	test("Hotline Agent connected and two of the person's own ready: all three under Ready, Hotline Agent first, counted in the lead", async () => {
 		await toAgents({ models: [gpt] });
 		expect(heading()).toBe("You're ready to go");
-		expect(lead()).toBe("3 agents found");
+		expect(lead()).toBe("3 agents ready");
 		expect(order()).toEqual(["Ready", "Hotline Agent", "Claude Code", "Codex", "Optional", "Google Antigravity", "Grok Build", "Other agents"]);
 		expect(card()).toBeUndefined();
 		expect(readyWord(rowOf("Hotline Agent"))).toBe("Connected");

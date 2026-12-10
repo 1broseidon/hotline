@@ -426,7 +426,7 @@ function foundLine(found: AgentRow[]): string {
 		const both = `${one.name} and ${two.name} found`;
 		if (both.split(" ").length <= 5) return both;
 	}
-	return `${found.length} agents found`;
+	return `${found.length} agents ready`;
 }
 
 /** The card's line: the model it runs once connected, else the row's own words, else that it is built in. */

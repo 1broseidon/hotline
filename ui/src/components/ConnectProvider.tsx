@@ -323,20 +323,6 @@ function CopyCode({ code, flat = false }: { code: string; flat?: boolean }) {
 	);
 }
 
-/** One provider not yet connected, as the add list offers it: its name and
- * the ways in. Pressing it begins the connection. */
-export function ProviderRow({ provider, disabled, onPick }: { provider: Provider; disabled?: boolean; onPick(): void }) {
-	return (
-		<button type="button" className="group-row group-row-choice w-full text-left" disabled={disabled} onClick={onPick}>
-			<span className="group-row-text">
-				<span className="group-row-title">{provider.name}</span>
-			</span>
-			<span className="text-sm text-ink-3">{jobsOf(provider) ?? provider.credentialKinds.map(connectionMethod).join(" or ")}</span>
-			<ChevronRightIcon className="shrink-0 text-ink-3" />
-		</button>
-	);
-}
-
 const JOB_NAMES: Record<ProviderJob, string> = { chat: "Chat", images: "Images", voice: "Voice" };
 
 /**

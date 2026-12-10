@@ -1,8 +1,8 @@
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
-import { ChevronRightIcon, InfoIcon, KeyIcon, MoreIcon, PlusIcon } from "../icons";
+import { ChevronRightIcon, KeyIcon, MoreIcon, PlusIcon } from "../icons";
 import { openLink } from "../native";
 import { useRoomSettings } from "../room";
 import { refreshRoomRead } from "../roomReads";
@@ -13,6 +13,7 @@ import { wire, type Connection } from "../wire";
 import { ConnectProvider } from "./ConnectProvider";
 import { HelloLook, helloLook } from "./HelloLooks";
 import { KeyPicker, keyServices, ServiceMark, signInServices } from "./ServicePicker";
+import { InfoTip, NOT_INSTALLED, sheetKeys } from "./SheetParts";
 import { hotlineLine, isReady, Nav, ReadyMark, type SignedHere, TeammateForm, useHotlineModel, useWizardAgents, WizardMark, WizardRow } from "./TeammateForm";
 
 /**
@@ -517,9 +518,6 @@ function otherPlaces(rows: AgentRow[], signedHere: SignedHere): Record<OtherPlac
 	return { setup: rows.filter((row) => wantsSignIn(row, signedHere)), grid: rows.filter((row) => !wantsSignIn(row, signedHere)) };
 }
 
-/** What the (i) beside an agent that runs the person's own install says when it is absent. */
-const NOT_INSTALLED = "Not installed. Install it yourself.";
-
 /** An agent's site as the arrow opens it: only an https address, whatever the desk sent. */
 function siteOf(row: AgentRow): { href: string; host: string } | null {
 	if (row.link === undefined) return null;
@@ -530,9 +528,6 @@ function siteOf(row: AgentRow): { href: string; host: string } | null {
 		return null;
 	}
 }
-
-/** What Tab may land on inside the sheet. */
-const STOPS = 'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /**
  * The agents past the first-class ones, in a sheet over step 1 (the
@@ -597,31 +592,6 @@ function OthersSheet({
 		};
 	}, [open]);
 
-	/* Escape closes; Tab goes round inside. Keys from a sheet opened over this
-	 * one (a terminal sign-in) pass through React's tree but are its own. */
-	const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-		const sheet = event.currentTarget;
-		if (!sheet.contains(event.target as Node)) return;
-		if (event.key === "Escape") {
-			event.stopPropagation();
-			onClose();
-			return;
-		}
-		if (event.key !== "Tab") return;
-		const stops = [...sheet.querySelectorAll<HTMLElement>(STOPS)];
-		const first = stops[0];
-		const last = stops.at(-1);
-		if (first === undefined || last === undefined) return;
-		const at = document.activeElement;
-		if (event.shiftKey && (at === first || at === sheet)) {
-			event.preventDefault();
-			last.focus();
-		} else if (!event.shiftKey && at === last) {
-			event.preventDefault();
-			first.focus();
-		}
-	};
-
 	const row = (agent: AgentRow) => (
 		<WizardRow key={agent.id} row={agent} lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
 	);
@@ -650,7 +620,7 @@ function OthersSheet({
 	return createPortal(
 		// biome-ignore lint/a11y/noStaticElementInteractions: a press on the scrim is the pointer's way out; the keyboard's is Escape or Done.
 		<div className="wz-others-scrim" hidden={!open} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-			<div ref={panel} tabIndex={-1} className="wz-others" data-under={under || undefined} role="dialog" aria-modal={open} aria-label="Other agents" onKeyDown={keys}>
+			<div ref={panel} tabIndex={-1} className="wz-others" data-under={under || undefined} role="dialog" aria-modal={open} aria-label="Other agents" onKeyDown={(event) => sheetKeys(event, onClose)}>
 				<div className="wz-others-head">
 					<h2 className="wz-others-title">Other agents</h2>
 					<p className="wz-others-lead">Best effort · downloaded when used</p>
@@ -678,50 +648,6 @@ function OthersSheet({
 			</div>
 		</div>,
 		document.body,
-	);
-}
-
-/**
- * A small (i) beside a name whose one sentence shows in the window's own tip
- * (`.tip`) while the pointer or the keyboard is on it, beneath it, or above
- * when there is no room, and never past the sheet's sides. The sentence is the key's accessible description,
- * so it is read without the tip; a press shows it too, for a hand with no
- * pointer to rest.
- */
-function InfoTip({ name, about }: { name: string; about: string }) {
-	const id = useId();
-	const key = useRef<HTMLButtonElement>(null);
-	const tip = useRef<HTMLSpanElement>(null);
-	const [at, setAt] = useState<{ top: number; left: number; above: boolean } | null>(null);
-	const show = () => {
-		const box = key.current?.getBoundingClientRect();
-		if (box === undefined) return;
-		const above = box.bottom + 40 > window.innerHeight;
-		// Centred on the (i), but kept inside the sheet: an (i) in the right column would push it past the edge.
-		const sheet = key.current?.closest(".wz-others")?.getBoundingClientRect() ?? { left: 0, right: window.innerWidth };
-		const half = (tip.current?.offsetWidth ?? 0) / 2;
-		const centre = box.left + box.width / 2;
-		const left = Math.max(sheet.left + 8 + half, Math.min(centre, sheet.right - 8 - half));
-		setAt({ top: above ? box.top - 6 : box.bottom + 6, left, above });
-	};
-	const hide = () => setAt(null);
-	return (
-		<>
-			<button ref={key} type="button" className="wz-info" aria-label={`About ${name}`} aria-describedby={id} onPointerEnter={show} onPointerLeave={hide} onFocus={show} onBlur={hide} onClick={show}>
-				<InfoIcon />
-			</button>
-			<span
-				ref={tip}
-				id={id}
-				role="tooltip"
-				className="tip wz-info-tip"
-				data-shown={at !== null || undefined}
-				data-above={at?.above || undefined}
-				style={at === null ? undefined : { top: at.top, left: at.left }}
-			>
-				{about}
-			</span>
-		</>
 	);
 }
 

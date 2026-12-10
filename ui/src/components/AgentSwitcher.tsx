@@ -273,15 +273,7 @@ function AgentStrip({ tabs, shown, dot, onLook }: { tabs: { id: string; name: st
 						data-dim={(tab.dim && !selected) || undefined}
 						onClick={() => onLook(tab.id)}
 					>
-						{tab.id === OTHERS ? (
-							<span className="agent-tab-more" aria-hidden="true">
-								···
-							</span>
-						) : tab.id === HOTLINE ? (
-							<HotlineMark width={18} plain />
-						) : (
-							<Mark id={harnessMark(tab.id)} size={18} />
-						)}
+						{tab.id === OTHERS ? <StripMore /> : <StripMark id={tab.id} name={tab.name} />}
 						{tab.id === dot && <span className="agent-tab-dot" aria-hidden="true" />}
 					</button>
 				);
@@ -329,6 +321,30 @@ function OtherAgents({ rows, labelled, hidden, switcher, onProviders }: { rows: 
 				</>
 			)}
 		</div>
+	);
+}
+
+/** The strip's last mark, for the agents past the first-class ones. */
+export function StripMore() {
+	return (
+		<span className="agent-tab-more" aria-hidden="true">
+			···
+		</span>
+	);
+}
+
+/**
+ * An agent's mark in a strip of circles (the Agent page's, the new
+ * teammate's Runs on): Hotline Agent's is the app's, a harness's its
+ * maker's, and one with none of its own wears its initial.
+ */
+export function StripMark({ id, name }: { id: string; name: string }) {
+	if (id === HOTLINE) return <HotlineMark width={18} plain />;
+	if (harnessMark(id) !== null) return <Mark id={harnessMark(id)} size={18} />;
+	return (
+		<span className="agent-tab-initial" aria-hidden="true">
+			{name.charAt(0).toUpperCase()}
+		</span>
 	);
 }
 

@@ -4,18 +4,21 @@
 //! The agent is started as a look starts it ([`super::models::Spawned`]):
 //! its registry launch, the desk's environment plus that launch's own
 //! variables, no teammate's grants, keys or servers, in a process group of
-//! its own. It runs in a fresh, empty temporary folder made for this one
-//! answer and removed after it. `initialize` offers it no capabilities (no
+//! its own. It runs in an empty folder of the desk's own, one per agent
+//! ([`paths::acp_once_dir`]), emptied before and after. `initialize` offers it no capabilities (no
 //! file system, no terminal, no `_meta`), `session/new` names no MCP
 //! servers and sets no model or mode, so the agent answers on its own
 //! default. Every permission it asks for is refused (its one-time "reject"
 //! option, else cancelled); a request the client never offered, such as a
 //! file read, is answered "method not found" by the SDK. One prompt is
 //! sent, the agent's message text in that session is collected, and the
-//! session ends with the process. All of it, the install of an agent the
-//! registry ships as an archive included, is held to one bound: past it
+//! session ends with the process. All of it is held to one bound: past it
 //! the prompt is cancelled, and the process and everything it started are
 //! ended.
+//!
+//! It is never an agent's first start on this desk and never a download:
+//! only an agent the desk would start for a look ([`startable`]) is asked,
+//! as the look's launch.
 //!
 //! Nothing is written to the room, no persona or thread is made, and no
 //! folder of the person's is named to the agent. What the agent does with
@@ -25,6 +28,7 @@
 use super::models::Spawned;
 use super::registry;
 use super::session::RawSessionUpdate;
+use crate::paths;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
@@ -56,6 +60,24 @@ pub(crate) const RAN_OUT: &str = "The agent took too long to answer.";
 /// What an agent that wants its own sign-in first says.
 pub(crate) const SIGN_IN: &str = "Sign in to this agent first.";
 
+/// What an agent the desk would not start yet says: one from the catalogue
+/// no teammate has run on here.
+pub(crate) const NOT_YET: &str = "Start a teammate on it first.";
+
+/// The launch to ask `backend_id` with, under the look's own rule
+/// ([`super::models::look_if_due`]): an agent Hotline knows by name, or one
+/// whose launch (the look's, which never fetches a release) has answered
+/// here before. Anything else, a catalogue agent never run here above all,
+/// is refused before anything is started or downloaded.
+pub(crate) fn startable(root: &Path, backend_id: &str) -> Result<registry::Launch, String> {
+    let launch = registry::for_a_look(root, backend_id, registry::launch(root, backend_id)?);
+    if registry::named(backend_id) || registry::started_before(root, &launch) {
+        Ok(launch)
+    } else {
+        Err(NOT_YET.to_string())
+    }
+}
+
 /// One answer from `backend_id` to `prompt`, within `bound`.
 pub(crate) async fn answer(
     root: &Path,
@@ -67,32 +89,33 @@ pub(crate) async fn answer(
     if !super::models::plain_id(backend_id) {
         return Err(format!("There is no agent \"{backend_id}\" on this desk."));
     }
+    let launch = startable(root, backend_id)?;
     let deadline = Instant::now() + bound;
-    let folder = scratch()?;
-    let run = async {
-        let launch = registry::install_and_launch(root, backend_id).await?;
-        in_folder(folder.path(), &launch, prompt, deadline).await
-    };
+    let folder = paths::acp_once_dir(root, backend_id);
+    emptied(&folder).map_err(|error| format!("Could not make a folder for the agent: {error}"))?;
     // Past the deadline and the grace, the future is dropped: the process,
     // if it started, is ended with its whole group (`Spawned`'s drop).
-    let said = tokio::time::timeout_at(deadline + LEAVE_GRACE, run)
-        .await
-        .unwrap_or_else(|_| Err(RAN_OUT.to_string()));
-    // Removed whatever happened; a folder that will not go is said in the
-    // log, never in place of the answer.
-    if let Err(error) = folder.close() {
-        eprintln!("[acp] a one-answer folder was not removed: {error}");
+    let said = tokio::time::timeout_at(
+        deadline + LEAVE_GRACE,
+        in_folder(&folder, &launch, prompt, deadline),
+    )
+    .await
+    .unwrap_or_else(|_| Err(RAN_OUT.to_string()));
+    // Emptied whatever happened; a folder that will not empty is said in
+    // the log, never in place of the answer.
+    if let Err(error) = emptied(&folder) {
+        eprintln!("[acp] a one-answer folder was not emptied: {error}");
     }
     said
 }
 
-/// A fresh, empty folder of the desk user's own (0700), named so a stray
-/// one is recognisable.
-fn scratch() -> Result<tempfile::TempDir, String> {
-    tempfile::Builder::new()
-        .prefix("hotline-once-")
-        .tempdir()
-        .map_err(|error| format!("Could not make a folder for the agent: {error}"))
+/// `folder` there and empty: whatever an earlier answer left in it removed.
+fn emptied(folder: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    std::fs::create_dir_all(folder)
 }
 
 /// The agent started in `folder`, asked once, and ended.

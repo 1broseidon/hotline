@@ -208,6 +208,14 @@ pub fn acp_look_dir(root: &Path, backend_id: &str) -> PathBuf {
         .join(one_name(backend_id))
 }
 
+/// The empty folders an agent asked for one answer outside any teammate
+/// (`goal.refine`) runs in, one per agent, emptied before and after.
+pub fn acp_once_dir(root: &Path, backend_id: &str) -> PathBuf {
+    root.join("cache")
+        .join("acp-once")
+        .join(one_name(backend_id))
+}
+
 /// Where a teammate's tools leave the whole of an output too long to hand
 /// back, a folder per teammate, its id made one plain name.
 pub fn tool_output_dir(root: &Path, persona_id: &str) -> PathBuf {

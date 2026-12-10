@@ -244,10 +244,11 @@ async fn a_turn_past_its_deadline_is_cancelled() {
 }
 
 /// An agent that never answers is ended with everything it started, and
-/// the folder it ran in is removed, when the bound runs out.
+/// the desk's folder it ran in is left there and empty, when the bound runs
+/// out.
 #[cfg(unix)]
 #[tokio::test]
-async fn an_agent_that_never_answers_is_ended_and_its_folder_removed() {
+async fn an_agent_that_never_answers_is_ended_and_its_folder_emptied() {
     let root = tempfile::tempdir().unwrap();
     let pidfile = root.path().join("grandchild.pid");
     let wherefile = root.path().join("where");
@@ -256,19 +257,20 @@ async fn an_agent_that_never_answers_is_ended_and_its_folder_removed() {
         args: vec![
             "-c".into(),
             format!(
-                "pwd > {}; sleep 600 & echo $! > {}; sleep 600",
+                "pwd > {}; touch left-behind; sleep 600 & echo $! > {}; sleep 600",
                 wherefile.display(),
                 pidfile.display()
             ),
         ],
         env: Vec::new(),
     };
-    let folder = scratch().unwrap();
-    let ran_in = folder.path().to_path_buf();
+    let folder = paths::acp_once_dir(root.path(), "hung-agent");
+    // As `answer` runs it: emptied, asked, emptied.
+    emptied(&folder).unwrap();
     let said = tokio::time::timeout_at(
         Instant::now() + Duration::from_millis(400) + LEAVE_GRACE,
         in_folder(
-            folder.path(),
+            &folder,
             &launch,
             "Rewrite this",
             Instant::now() + Duration::from_millis(400),
@@ -276,21 +278,17 @@ async fn an_agent_that_never_answers_is_ended_and_its_folder_removed() {
     )
     .await
     .unwrap_or_else(|_| Err(RAN_OUT.to_string()));
-    folder.close().unwrap();
+    emptied(&folder).unwrap();
     assert!(said.is_err());
-    // It ran in the folder made for it, which is gone now.
+    // It ran in the desk's folder for it, under the desk's data, which is
+    // there and empty now: what it left is gone.
     let ran = std::fs::read_to_string(&wherefile).unwrap();
     assert_eq!(
-        std::fs::canonicalize(ran.trim()).ok(),
-        None,
-        "{} is still there",
-        ran.trim()
+        std::fs::canonicalize(ran.trim()).unwrap(),
+        std::fs::canonicalize(&folder).unwrap()
     );
-    assert!(
-        ran.trim()
-            .ends_with(ran_in.file_name().unwrap().to_str().unwrap())
-    );
-    assert!(!ran_in.exists());
+    assert!(folder.starts_with(root.path()));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     let pid: i32 = std::fs::read_to_string(&pidfile)
         .unwrap()
         .trim()
@@ -302,6 +300,93 @@ async fn an_agent_that_never_answers_is_ended_and_its_folder_removed() {
         (unsafe { libc::kill(pid, 0) }) != 0
     });
     assert!(gone, "the hung agent's child {pid} is still running");
+}
+
+/// The catalogue's archive for a test agent, and the command it unpacks to.
+const ARCHIVE: &str = "https://example.invalid/once-agent.tar.gz";
+
+/// Puts `id` in `root`'s catalogue as an agent shipped as an archive, the
+/// way the registry lists one; `on_disk` unpacks its command (a script that
+/// would leave a mark if it ever ran).
+fn catalogued(root: &Path, id: &str, on_disk: bool) -> PathBuf {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    };
+    let platform = format!("{os}-{}", std::env::consts::ARCH);
+    let catalogue = serde_json::json!({
+        "format": 2,
+        "fetchedAt": chrono::Utc::now().timestamp_millis(),
+        "agents": [{
+            "id": id,
+            "name": "Once Agent",
+            "distribution": {"binary": {platform: {"archive": ARCHIVE, "cmd": "./once-agent"}}},
+        }],
+    });
+    std::fs::create_dir_all(root.join("cache")).unwrap();
+    std::fs::write(
+        root.join("cache").join("acp-registry.json"),
+        catalogue.to_string(),
+    )
+    .unwrap();
+    let release = hex::encode(&<sha2::Sha256 as sha2::Digest>::digest(ARCHIVE.as_bytes())[..8]);
+    let dir = root.join("acp-agents").join(id).join(release);
+    let ran = root.join("it-ran");
+    if on_disk {
+        std::fs::create_dir_all(&dir).unwrap();
+        let command = dir.join("once-agent");
+        std::fs::write(&command, format!("#!/bin/sh\ntouch {}\n", ran.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    ran
+}
+
+/// A catalogue agent no teammate has run on here is refused, as a look
+/// would pass it by: nothing is started, nothing is fetched, no folder is
+/// made, whether its command is on disk or not.
+#[tokio::test]
+async fn a_catalogue_agent_never_run_here_is_refused_and_nothing_starts() {
+    for on_disk in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let ran = catalogued(root.path(), "once-agent", on_disk);
+        assert!(registry::launch(root.path(), "once-agent").is_ok());
+        let said = answer(
+            root.path(),
+            "once-agent",
+            "Rewrite this",
+            Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(said, Err(NOT_YET.to_string()), "on disk: {on_disk}");
+        assert!(!ran.exists(), "it was started");
+        assert!(!paths::acp_once_dir(root.path(), "once-agent").exists());
+        // Not fetched: no release beyond the one put there, if any.
+        let fetched = std::fs::read_dir(root.path().join("acp-agents").join("once-agent"))
+            .map_or(0, Iterator::count);
+        assert_eq!(fetched, usize::from(on_disk));
+    }
+}
+
+/// Once a launch of it has answered here, the same catalogue agent may be
+/// asked, on that launch; an agent Hotline knows by name may be asked
+/// without that.
+#[tokio::test]
+async fn a_catalogue_agent_run_here_before_or_one_known_by_name_may_be_asked() {
+    let root = tempfile::tempdir().unwrap();
+    catalogued(root.path(), "once-agent", true);
+    let launch = registry::launch(root.path(), "once-agent").unwrap();
+    registry::mark_started(root.path(), &launch, true);
+    assert_eq!(startable(root.path(), "once-agent"), Ok(launch));
+    let named = registry::canonical("claude-acp");
+    assert!(registry::named(named));
+    // Known by name, the look's rule lets it start (when its CLI is here).
+    if let Ok(launch) = registry::launch(root.path(), named) {
+        assert_eq!(startable(root.path(), named), Ok(launch));
+    }
 }
 
 /// Ids that are not an agent of this desk are refused before anything

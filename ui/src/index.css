@@ -3642,35 +3642,6 @@
 		justify-content: center;
 		color: var(--accent-ink);
 	}
-	/* Hotline Agent under Optional once Add is pressed: its pills open under
-	 * the row on the name's edge, with air below before the next row. */
-	.wz-option > .wz-card-ways {
-		padding: 2px 8px 20px 36px;
-	}
-	/* Add and Close share one key as wide as the wider word: the other
-	 * stands unseen in the same cell. */
-	.set-key.wz-fold {
-		display: inline-grid;
-		place-items: center;
-	}
-	.wz-fold > span,
-	.wz-fold::after {
-		grid-area: 1 / 1;
-	}
-	.wz-fold::after {
-		content: attr(data-other);
-		visibility: hidden;
-	}
-	/* On the plain light page, with no card behind them, the pills take the
-	 * row keys' fill and line, so they read as keys beside Set up and Sign in. */
-	:root[data-theme="light"] .wz-option .wz-pill {
-		background: var(--fill-hover);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-	}
-	:root[data-theme="light"] .wz-option .wz-pill:hover:not(:disabled) {
-		background: var(--fill-active);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
-	}
 	/* A ready row's end: Ready in the quiet line's ink, then the tick. */
 	.wz-ready {
 		display: flex;
@@ -6538,6 +6509,29 @@
 		height: 32px;
 		min-width: 96px;
 		padding: 0 16px;
+	}
+	/* Hotline Agent's connect sheet (Welcome.tsx ConnectSheet): the other
+	 * agents' card, narrower, and held from the top rather than centred, so
+	 * its head stays where it is as its pages change height. Each page's one
+	 * way out is on the foot's left, Back's words on the rows' text edge; a
+	 * service's form sits on the head's edge. */
+	.wz-others-scrim[data-top] {
+		place-items: start center;
+		padding: clamp(24px, 12vh, 96px) 0 24px;
+	}
+	.wz-connect-sheet {
+		width: min(500px, calc(100% - 32px));
+		max-height: 100%;
+	}
+	.wz-sheet-exit {
+		margin-right: auto;
+		margin-left: -10px;
+	}
+	.wz-sheet-form {
+		padding: 8px 8px 0;
+	}
+	.wz-sheet-form .wz-others-foot {
+		margin: 0;
 	}
 	.model-sizes .segmented {
 		flex: none;

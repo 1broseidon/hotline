@@ -7,6 +7,7 @@ import { installDom } from "./dom";
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
 const { TeammateForm } = await import("../src/components/TeammateForm");
 const { wire } = await import("../src/wire");
+const { FIRST_GOAL } = await import("../src/goals");
 const { replaceDesks, wireFor } = await import("../src/desks");
 
 // The agents a desk offers, as the registry names them. A harness runs as its
@@ -36,10 +37,12 @@ let restores: (() => void)[];
 let teardown: () => Promise<void>;
 let defaultBackendId = "hotline";
 let asked: { cmd: string; params: Record<string, unknown> }[];
+let listed: BackendChoice[];
 
 beforeEach(async () => {
 	restores = [];
 	asked = [];
+	listed = BACKENDS;
 	const installed = installDom({ ResizeObserver: NoResize });
 	teardown = installed.teardown;
 	// The folder picker, as the shell answers it.
@@ -61,7 +64,7 @@ beforeEach(async () => {
 	restores.push(() => subscription.mockRestore());
 	const command = spyOn(connection, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
 		asked.push({ cmd, params });
-		if (cmd === "backends.list") return BACKENDS;
+		if (cmd === "backends.list") return listed;
 		if (cmd === "computer.runtimes") return [{ state: "ready" }];
 		if (cmd === "avatar.preview") return { svg: SVG };
 		if (cmd === "persona.create") return { id: "p9" };
@@ -117,11 +120,19 @@ const toggle = async (title: string) => {
 	await act(async () => row.querySelector<HTMLInputElement>("input")!.click());
 };
 const runsOn = () => container.querySelector('button[aria-label="Runs on"]')?.textContent ?? "";
+const choose = async (name: string) => {
+	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Runs on"]')!.click());
+	const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent?.includes(name));
+	if (item === undefined) throw new Error(`${name} is not offered`);
+	await act(async () => item.click());
+	await settle();
+};
 const folderTip = () => container.querySelector('label[for="wz-cwd"]')?.getAttribute("title") ?? "";
 
 for (const backend of BACKENDS.filter((one) => one.id !== "hotline" && one.unavailable === undefined)) {
 	test(`a ${backend.name} teammate is not said to be kept to its folder`, async () => {
 		await mount(backend.id);
+		if (!runsOn().includes(backend.name)) await choose(backend.name);
 		expect(runsOn()).toContain(backend.name);
 		expect(text()).toContain("Its own permissions");
 		await press("More");
@@ -132,7 +143,7 @@ for (const backend of BACKENDS.filter((one) => one.id !== "hotline" && one.unava
 }
 
 test("a Hotline Agent teammate keeps its folder words", async () => {
-	await mount("hotline");
+	await mount("hotline", [GPT]);
 	expect(text()).not.toContain("Its own permissions");
 	await press("More");
 	expect(folderTip()).toContain("only touches files here");
@@ -144,7 +155,7 @@ test("from the plus the name is the person's, the face is the desk's, and the re
 	expect(container.querySelector<HTMLInputElement>("input#wz-name")?.value).toBe("");
 	expect(container.querySelector(".wz-face .avatar img")?.getAttribute("src")).toContain("data:image/svg+xml");
 	expect(runsOn()).toBe("Hotline Agent · GPT-5.5");
-	expect(container.querySelector('button[aria-label="Helps with"]')?.textContent).toContain("Not set");
+	expect(container.querySelector('button[aria-label="Helps with"]')?.textContent).toContain("Anything");
 	expect(container.querySelector("#wz-goal")).toBeNull();
 	expect(button("More")?.getAttribute("aria-expanded")).toBe("false");
 	// One lit key, and it waits for a name.
@@ -152,8 +163,25 @@ test("from the plus the name is the person's, the face is the desk's, and the re
 	expect(button("Create")?.disabled).toBe(true);
 });
 
-test("an agent that needs a sign-in can be chosen, and says so beneath with its key", async () => {
+test("a ready agent is chosen over a room default that needs setting up", async () => {
 	await mount("grok-build");
+	expect(runsOn()).toContain("Claude Code");
+	expect(container.querySelector(".wz-rows")).toBeNull();
+});
+
+test("with no agent ready, the room's default stands, its row and key under Runs on", async () => {
+	listed = BACKENDS.filter((one) => one.id === "hotline" || one.signIn === true || one.unavailable !== undefined);
+	await mount("hotline");
+	expect(runsOn()).toContain("Hotline Agent");
+	const rows = [...container.querySelectorAll(".set-pane > *")].map((one) => one.textContent ?? "");
+	const under = rows.findIndex((one) => one.includes("No account connected"));
+	expect(rows[under - 1]).toContain("Runs on");
+	expect(rows[under + 1]).toContain("Helps with");
+});
+
+test("an agent that needs a sign-in can be chosen, and says so under Runs on with its key", async () => {
+	await mount("claude-acp");
+	await choose("Grok Build");
 	expect(runsOn()).toContain("Grok Build");
 	const row = container.querySelector(".wz-rows .agent-row");
 	expect(row?.textContent).toContain("Signed out");
@@ -212,6 +240,6 @@ test("with Picture off it keeps its initial: no face seed, nothing drawn", async
 	expect(container.querySelector(".wz-face .avatar")?.textContent).toBe("B");
 	await press("Create");
 	await settle();
-	expect(asked.filter((one) => one.cmd === "persona.create").map((one) => one.params)).toEqual([{ draft: { name: "Bea", backendId: "claude-acp" } }]);
+	expect(asked.filter((one) => one.cmd === "persona.create").map((one) => one.params)).toEqual([{ draft: { name: "Bea", goal: FIRST_GOAL, backendId: "claude-acp" } }]);
 	expect(asked.some((one) => one.cmd === "avatar.generate")).toBe(false);
 });

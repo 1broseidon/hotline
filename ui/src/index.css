@@ -3118,10 +3118,69 @@
 	.wz-fields .set-row-title {
 		font-size: var(--text-read);
 	}
-	/* From the plus: Create alone at the column's end, and what More opens,
-	 * as rows and fields in the same column. */
+	/* From the plus: Create alone at the column's end, held at the pane's
+	 * foot while the form runs on under it, a hairline above it only then;
+	 * and what More opens, as rows and fields in the same column. */
 	.wz-nav[data-end] {
 		justify-content: flex-end;
+	}
+	.wz-nav.wz-foot {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
+		margin: 0 calc(-1 * var(--set-over, 8px));
+		padding: 12px var(--set-over, 8px);
+		background: var(--canvas);
+		transition: box-shadow var(--dur-press) var(--ease-out);
+	}
+	.wz-nav.wz-foot[data-under] {
+		box-shadow: inset 0 var(--hairline) 0 var(--line);
+	}
+	.wz-foot-end {
+		display: block;
+		height: 0;
+		margin-top: -24px;
+	}
+	/* More: a quiet row of words whose chevron turns, never a filled bar. */
+	:is(button).set-row.wz-fold:not(:disabled):is(:hover, :active) {
+		background: transparent;
+	}
+	.wz-fold .set-slot {
+		color: var(--ink-3);
+		transition: transform var(--dur-press) var(--ease-out);
+	}
+	.wz-fold:hover .set-slot {
+		color: var(--ink);
+	}
+	.wz-fold[aria-expanded="true"] .set-slot {
+		transform: rotate(90deg);
+	}
+	/* The not-ready agent's row, under Runs on: on the rows' text edge, and
+	 * the row after it parted from it as rows are. */
+	.wz-under > .menu-row {
+		margin: 0 calc(-1 * var(--set-over, 8px));
+	}
+	.wz-under + .set-row::before,
+	.wz-more > .wz-block + .set-row::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: var(--set-over);
+		left: var(--set-over);
+		height: var(--hairline);
+		background: var(--set-hair);
+	}
+	.wz-more > .wz-block:first-child {
+		padding-top: 0;
+	}
+	/* Every field of the form reads as Name does: its placeholder at the
+	 * quiet ink, never near the well's own black. */
+	.wz-fields .field::placeholder {
+		color: var(--ink-3);
+		font-family: var(--font-sans);
+	}
+	.wz-more .field {
+		font-size: var(--text-read);
 	}
 	/* A quiet glyph in a door row's icon column (Other agents, Use an API key). */
 	.wz-rows .menu-row[data-quiet] > .menu-row-icon {
@@ -3139,15 +3198,6 @@
 	}
 	.wz-block .label {
 		margin: 0;
-	}
-	.wz-block + .set-row::before {
-		content: "";
-		position: absolute;
-		top: 0;
-		right: var(--set-over);
-		left: var(--set-over);
-		height: var(--hairline);
-		background: var(--set-hair);
 	}
 
 	/* The empty conversation's opener (Starters.tsx): the face and one line of

@@ -1,7 +1,7 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Agent, type AgentRow, agentPage, HOTLINE, modelFor, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, FolderGrant, PersonaDraft, Provider } from "../generated/contract";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../icons";
+import { CheckIcon, ChevronRightIcon } from "../icons";
 import { FIRST_GOAL, GOALS } from "../goals";
 import { openLink } from "../native";
 import { suggestName } from "../names";
@@ -90,7 +90,8 @@ export function TeammateForm({
 	const [seed] = useState(newFaceSeed);
 	const [picked, setPicked] = useState<string | null>(null);
 	const [pickedModel, setPickedModel] = useState<string | null>(null);
-	const [goal, setGoal] = useState(first ? FIRST_GOAL : "");
+	// Helps with Anything until the person picks another, here as in the wizard.
+	const [goal, setGoal] = useState(FIRST_GOAL);
 	const [more, setMore] = useState(false);
 	const [cwd, setCwd] = useState("");
 	const [folders, setFolders] = useState<FolderGrant[]>([]);
@@ -114,8 +115,15 @@ export function TeammateForm({
 	const rows = [...firsts, ...others];
 	// The first teammate runs on an agent that is ready; from the plus, on any this desk can start.
 	const choices = rows.filter((one) => (first ? isReady(one) : startable(one)));
-	// The one picked, else the room's default, else the first ready.
-	const agent = choices.find((one) => one.id === picked) ?? choices.find((one) => one.id === defaultBackendId) ?? choices.find(isReady) ?? choices[0];
+	// The one picked, else the room's default when it is ready, else the first
+	// ready, so a working agent is never passed over for one that needs
+	// setting up; with none ready, the room's default, else the first.
+	const agent =
+		choices.find((one) => one.id === picked) ??
+		choices.find((one) => one.id === defaultBackendId && isReady(one)) ??
+		choices.find(isReady) ??
+		choices.find((one) => one.id === defaultBackendId) ??
+		choices[0];
 	const backendId = agent?.id ?? canRunOn;
 	const onHotline = backendId === HOTLINE || backendId === null;
 	const model = models.find((one) => one.id === pickedModel) ?? roomModel;
@@ -207,6 +215,12 @@ export function TeammateForm({
 							<Value>{agent !== undefined ? runsOn(agent) : "No agent ready"}</Value>
 						)}
 					</Row>
+					{/* An agent that needs a sign-in or an account says so under Runs on, with its key. */}
+					{!first && agent !== undefined && !isReady(agent) && (
+						<div className="wz-rows wz-under">
+							<WizardRow row={agent} lead={false} model={model} providers={[]} signedHere={signedHere} onSignedIn={signedIn} onConnect={() => onProviders?.()} />
+						</div>
+					)}
 					<Row title="Helps with">
 						<Picker
 							updown
@@ -217,51 +231,45 @@ export function TeammateForm({
 							onChange={(label) => setGoal(GOALS.find((one) => one.label === label)?.goal ?? FIRST_GOAL)}
 						/>
 					</Row>
-				</div>
-				{/* An agent that needs a sign-in or an account says so beneath, with its key. */}
-				{!first && agent !== undefined && !isReady(agent) && (
-					<div className="wz-rows">
-						<WizardRow row={agent} lead={false} model={model} providers={[]} signedHere={signedHere} onSignedIn={signedIn} onConnect={() => onProviders?.()} />
-					</div>
-				)}
-				{!first && (
-					<div className="set-pane wz-more">
-						<button type="button" className="set-row set-open" aria-expanded={more} onClick={() => setMore((was) => !was)}>
+					{!first && (
+						<button type="button" className="set-row set-open wz-fold" aria-expanded={more} onClick={() => setMore((was) => !was)}>
 							<RowText title="More" />
-							<span className="set-end">{more ? <ChevronDownIcon className="set-slot" /> : <ChevronRightIcon className="set-slot" />}</span>
+							<span className="set-end">
+								<ChevronRightIcon className="set-slot" />
+							</span>
 						</button>
-						{more && (
-							<>
-								{onHotline && models.length > 0 && (
-									<Row title="Model">
-										<Picker updown value={model?.id ?? ""} choices={models} placeholder="Model" label="Model" onChange={setPickedModel} />
-									</Row>
-								)}
-								<div className="wz-block">
-									<label className="label" htmlFor="wz-goal">
-										Goal
-									</label>
-									<textarea id="wz-goal" className="field" rows={3} placeholder="What it is for" value={goal} onChange={(event) => setGoal(event.target.value)} />
-								</div>
-								<div className="wz-block">
-									<label className="label" htmlFor="wz-cwd" title={folderAbout(onHotline, machine, agent?.name ?? "This agent")}>
-										Folder
-									</label>
-									<PathField id="wz-cwd" value={cwd} placeholder="Its own new folder" onChange={setCwd} />
-								</div>
-								<div className="wz-block">
-									<p className="label">Also reads</p>
-									<div className="grouped">
-										<FolderRows folders={folders} disabled={busy} onChange={setFolders} />
-									</div>
-									{folders.length > 0 && <p className="hint">{foldersNote({ hotline: onHotline, machine, takesFolders: true, computer: computerReady && computer })}</p>}
-								</div>
-								{onHotline && <SwitchRow title="Whole machine" tip={MACHINE_ABOUT} checked={machine} disabled={busy} onChange={setMachine} />}
-								<SwitchRow title="Background work" tip={BACKGROUND_ABOUT} checked={backgroundWork} disabled={busy} onChange={setBackgroundWork} />
-								{computerReady && <SwitchRow title="Computer" tip={COMPUTER_ABOUT} checked={computer} disabled={busy} onChange={setComputer} />}
-								<SwitchRow title="Picture" detail={picture ? "A drawn face" : "Its initial"} checked={picture} disabled={busy} onChange={setPicture} />
-							</>
+					)}
+				</div>
+				{!first && more && (
+					<div className="set-pane wz-more">
+						{onHotline && models.length > 0 && (
+							<Row title="Model">
+								<Picker updown value={model?.id ?? ""} choices={models} placeholder="Model" label="Model" onChange={setPickedModel} />
+							</Row>
 						)}
+						<div className="wz-block">
+							<label className="label" htmlFor="wz-goal">
+								Goal
+							</label>
+							<textarea id="wz-goal" className="field" rows={3} placeholder="What it is for" value={goal} onChange={(event) => setGoal(event.target.value)} />
+						</div>
+						<div className="wz-block">
+							<label className="label" htmlFor="wz-cwd" title={folderAbout(onHotline, machine, agent?.name ?? "This agent")}>
+								Folder
+							</label>
+							<PathField id="wz-cwd" value={cwd} placeholder="Its own new folder" onChange={setCwd} />
+						</div>
+						<div className="wz-block">
+							<p className="label">Also reads</p>
+							<div className="grouped">
+								<FolderRows folders={folders} disabled={busy} onChange={setFolders} />
+							</div>
+							{folders.length > 0 && <p className="hint">{foldersNote({ hotline: onHotline, machine, takesFolders: true, computer: computerReady && computer })}</p>}
+						</div>
+						{onHotline && <SwitchRow title="Whole machine" tip={MACHINE_ABOUT} checked={machine} disabled={busy} onChange={setMachine} />}
+						<SwitchRow title="Background work" tip={BACKGROUND_ABOUT} checked={backgroundWork} disabled={busy} onChange={setBackgroundWork} />
+						{computerReady && <SwitchRow title="Computer" tip={COMPUTER_ABOUT} checked={computer} disabled={busy} onChange={setComputer} />}
+						<SwitchRow title="Picture" detail={picture ? "A drawn face" : "Its initial"} checked={picture} disabled={busy} onChange={setPicture} />
 					</div>
 				)}
 			</div>
@@ -271,11 +279,35 @@ export function TeammateForm({
 					{createKey}
 				</Nav>
 			) : (
-				<div className="wz-nav" data-flush="" data-end="">
-					{createKey}
-				</div>
+				<StickyFoot>{createKey}</StickyFoot>
 			)}
 		</form>
+	);
+}
+
+/**
+ * The plus's Create, at the column's end, held at the foot of the pane
+ * while the form runs on under it (More open, a short window), so it is
+ * never scrolled out of reach. A hairline shows only while something is
+ * under it; a mark after it says whether the form's end is in view.
+ */
+function StickyFoot({ children }: { children: ReactNode }) {
+	const end = useRef<HTMLSpanElement>(null);
+	const [under, setUnder] = useState(false);
+	useEffect(() => {
+		const mark = end.current;
+		if (mark === null || typeof IntersectionObserver === "undefined") return;
+		const watch = new IntersectionObserver(([entry]) => setUnder(entry !== undefined && !entry.isIntersecting));
+		watch.observe(mark);
+		return () => watch.disconnect();
+	}, []);
+	return (
+		<>
+			<div className="wz-nav wz-foot" data-flush="" data-end="" data-under={under || undefined}>
+				{children}
+			</div>
+			<span ref={end} className="wz-foot-end" aria-hidden="true" />
+		</>
 	);
 }
 

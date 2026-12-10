@@ -439,8 +439,8 @@ export function WizardRow({
 					true,
 				);
 			const line = row.id === HOTLINE ? hotlineLine(row, model) : null;
-			// Ready rows end in the word and a tick: done, nothing to press.
-			return still(line !== null ? under(line) : null, <ReadyMark />, true);
+			// Ready rows end in the word and a tick: done, nothing to press. Hotline Agent is connected; the person's own were found here.
+			return still(line !== null ? under(line) : null, <ReadyMark word={row.id === HOTLINE ? "Connected" : "Detected"} />, true);
 		}
 		case "checking":
 			return still(under("Checking"), null);
@@ -461,13 +461,13 @@ export function WizardRow({
  * so a tick never stands alone to be guessed at. Said once to a screen
  * reader, by the tick.
  */
-export function ReadyMark() {
+export function ReadyMark({ word }: { word: "Detected" | "Connected" }) {
 	return (
 		<span className="wz-ready">
 			<span className="wz-ready-word" aria-hidden="true">
-				Ready
+				{word}
 			</span>
-			<span className="agent-check" role="img" aria-label="Ready">
+			<span className="agent-check" role="img" aria-label={word}>
 				<CheckIcon />
 			</span>
 		</span>

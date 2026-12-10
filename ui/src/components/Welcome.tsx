@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
@@ -499,7 +499,7 @@ function HotlineCard({
 					<span className="menu-row-title">{row.name}</span>
 					<span className="menu-row-under">{line}</span>
 				</span>
-				{runs && <ReadyMark />}
+				{runs && <ReadyMark word="Connected" />}
 			</div>
 			{asking && <ConnectWays providers={providers} disabled={disabled} onSignIn={onSignIn} onKey={onKey} />}
 		</section>
@@ -509,8 +509,9 @@ function HotlineCard({
 /**
  * Hotline Agent offered, not pressed on, when something else is ready: an
  * ordinary row under Optional with a quiet Add. Add opens the card's pills
- * in place under the row, its key gone, pushing only what is below; they
- * stay open while the step does.
+ * in place under the row, pushing only what is below, and turns to Close,
+ * which folds them again. One key, as wide for both words, keeping the
+ * focus: nothing moves under the pointer either way.
  */
 function HotlineOption({
 	row,
@@ -529,11 +530,7 @@ function HotlineOption({
 	onOpen(): void;
 }) {
 	const [open, setOpen] = useState(false);
-	const ways = useRef<HTMLDivElement>(null);
-	// The key goes with the press: what had the focus moves to the first pill, which stands where the eye already is.
-	useEffect(() => {
-		if (open) ways.current?.querySelector<HTMLButtonElement>(".wz-pill")?.focus({ preventScroll: true });
-	}, [open]);
+	const waysId = useId();
 	const offered = hasWays(providers);
 	return (
 		<div className="wz-option" data-open={open || undefined}>
@@ -545,17 +542,25 @@ function HotlineOption({
 					<span className="menu-row-title">{row.name}</span>
 					<span className="menu-row-under">{BUILT_IN}</span>
 				</span>
-				{offered && !open && (
-					<button type="button" className="set-key" aria-expanded={false} disabled={disabled} onClick={() => {
-							onOpen();
-							setOpen(true);
+				{offered && (
+					// The other word stands unseen behind this one (`data-other`), so the key is as wide as the wider of the two.
+					<button
+						type="button"
+						className="set-key wz-fold"
+						aria-expanded={open}
+						aria-controls={open ? waysId : undefined}
+						data-other={open ? "Add" : "Close"}
+						disabled={disabled}
+						onClick={() => {
+							if (!open) onOpen();
+							setOpen(!open);
 						}}
 					>
-						Add
+						<span>{open ? "Close" : "Add"}</span>
 					</button>
 				)}
 			</div>
-			{open && <ConnectWays ref={ways} providers={providers} disabled={disabled} onSignIn={onSignIn} onKey={onKey} />}
+			{open && <ConnectWays id={waysId} providers={providers} disabled={disabled} onSignIn={onSignIn} onKey={onKey} />}
 		</div>
 	);
 }
@@ -570,13 +575,13 @@ function hasWays(providers: Provider[]): boolean {
  * goes straight to its service, API key to the list of the rest.
  */
 function ConnectWays({
-	ref,
+	id,
 	providers,
 	disabled,
 	onSignIn,
 	onKey,
 }: {
-	ref?: Ref<HTMLDivElement>;
+	id?: string;
 	providers: Provider[];
 	disabled: boolean;
 	onSignIn(provider: Provider): void;
@@ -585,7 +590,7 @@ function ConnectWays({
 	const signIns = signInServices(providers);
 	const keyed = keyServices(providers).length > 0;
 	return (
-		<div ref={ref} className="wz-card-ways">
+		<div id={id} className="wz-card-ways">
 			<p className="wz-card-label" aria-hidden="true">
 				Connect with
 			</p>

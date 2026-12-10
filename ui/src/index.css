@@ -4877,8 +4877,8 @@
 		color: var(--danger);
 	}
 	/* ---------------------------------------------------------- profile
-	 * The teammate heads the menu's column (layout D): its face (48) and its
-	 * name, its goal and how far it reaches, each a step quieter (the goal at
+	 * The teammate heads the menu's column (layout D): its name, its goal
+	 * and how far it reaches, each a step quieter (the goal at
 	 * 72% of the ink, the reach at 45%), all on the content edge, 9 under
 	 * the last line as a row keeps under its words, before the THREADS
 	 * label's 20. */
@@ -4889,9 +4889,6 @@
 		align-items: flex-start;
 		padding: 0 8px 9px;
 	}
-	.menu-profile > .avatar {
-		margin-bottom: 12px;
-	}
 	.menu-pane :is(.menu-profile-name, .menu-profile-goal, .menu-profile-reach) {
 		max-width: 100%;
 		margin: 0;
@@ -4901,6 +4898,16 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* On the close key's line, on the content edge the goal keeps under it:
+	 * the row's own 8 and the name's 8, whatever a dock's band pads. */
+	.menu-pane .band .band-row:has(> .menu-profile-name) {
+		padding-left: 8px;
+	}
+	.menu-pane .band .menu-profile-name {
+		min-width: 0;
+		flex: 1;
+		margin-left: 8px;
+	}
 	.menu-pane .menu-profile-name {
 		font-size: var(--text-lg);
 		line-height: var(--text-lg--line-height);
@@ -4909,13 +4916,29 @@
 	}
 	.menu-pane .menu-profile-goal {
 		display: -webkit-box;
-		margin-top: 2px;
 		font-size: var(--text-md);
 		line-height: var(--text-md--line-height);
 		color: color-mix(in oklab, var(--ink) 72%, transparent);
 		overflow-wrap: anywhere;
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 2;
+	}
+	/* A goal past two lines is a key: one press shows it whole, another folds it. */
+	.menu-pane button.menu-profile-goal {
+		padding: 0;
+		border: 0;
+		background: none;
+		font-family: inherit;
+		text-align: left;
+		cursor: pointer;
+		border-radius: 4px;
+	}
+	.menu-pane button.menu-profile-goal:hover {
+		color: var(--ink);
+	}
+	.menu-pane button.menu-profile-goal[data-open] {
+		display: block;
+		-webkit-line-clamp: unset;
 	}
 	.menu-pane .menu-profile-reach {
 		margin-top: 4px;

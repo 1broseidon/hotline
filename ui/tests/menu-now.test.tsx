@@ -209,14 +209,41 @@ describe("the pane", () => {
 		};
 	}
 
-	test("heads its column with the teammate: face, name, goal and reach, the band left empty", async () => {
+	test("heads its column with the teammate: name, goal and reach, no face of its own, the name on the close key's line", async () => {
 		const { pane } = await draw(row());
 		const profile = pane.querySelector("nav .menu-profile")!;
-		expect(profile.querySelector(".avatar")).not.toBeNull();
-		expect(profile.querySelector("h2")?.textContent).toBe("Goldie");
+		// The rail and the band's pill already show the face (owner, 2026-12-09).
+		expect(profile.querySelector(".avatar, img")).toBeNull();
+		// A goal that fits its two lines is plain words.
+		expect(profile.querySelector(".menu-profile-goal")?.tagName).toBe("P");
 		expect(profile.querySelector(".menu-profile-goal")?.textContent).toBe("Garden research and slide decks");
 		expect(profile.querySelector(".menu-profile-reach")?.textContent).toBe("Main workspace · 1 more");
-		expect(pane.querySelector(".band")?.textContent).toBe("");
+		// The name heads the pane in its band, as a page's title does, and nothing else is there.
+		expect(pane.querySelector(".band .band-row > h2.menu-profile-name")?.textContent).toBe("Goldie");
+		expect(pane.querySelector(".band")?.textContent).toBe("Goldie");
+		expect(pane.querySelector(".band .avatar, .band img, .band button")).toBeNull();
+	});
+
+	test("a goal past its two lines is one key: a press shows it whole, another folds it", async () => {
+		// The window lays nothing out: say the words are taller than their box, as a clamped goal is.
+		const tall = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, "scrollHeight");
+		Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 60 });
+		try {
+			const goal = "Help me with whatever I bring you in text, on a call or as a file, and say plainly when something cannot be done";
+			const { pane } = await draw(row({ goal }));
+			const key = () => pane.querySelector<HTMLButtonElement>("nav .menu-profile button.menu-profile-goal")!;
+			expect(key().textContent).toBe(goal);
+			expect(key().getAttribute("aria-expanded")).toBe("false");
+			expect(key().hasAttribute("data-open")).toBe(false);
+			await act(async () => key().click());
+			expect(key().getAttribute("aria-expanded")).toBe("true");
+			expect(key().hasAttribute("data-open")).toBe(true);
+			await act(async () => key().click());
+			expect(key().getAttribute("aria-expanded")).toBe("false");
+		} finally {
+			if (tall !== undefined) Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", tall);
+			else Reflect.deleteProperty(window.HTMLElement.prototype, "scrollHeight");
+		}
 	});
 
 	test("leaves out a goal it does not have, and NEXT and RECENT while they have nothing", async () => {

@@ -51,8 +51,8 @@ with the known limits of this release.
 
 ### Changed
 
-- The conversation's menu opens on the teammate: its picture, name, goal and
-  reach, then Threads, the next scheduled run (Next) and the last three files
+- The conversation's menu opens on the teammate: its name, its goal (press a
+  long one to read it whole) and its reach, then Threads, the next scheduled run (Next) and the last three files
   it sent (Recent), each shown only when it has something. Search, Files and
   links, and Settings are pinned above Agent at the foot; on a short window
   only the top scrolls.

@@ -10,7 +10,6 @@ import type { SharedFile } from "../sharedFiles";
 import { sizeText } from "../sizes";
 import { dmOf, useThread } from "../tape";
 import { useJobs } from "../threadRows";
-import { Avatar } from "../ui/Avatar";
 import { Band } from "../ui/Band";
 import { Scroll } from "../ui/Scroll";
 import { wire, type RosterEntry } from "../wire";
@@ -311,19 +310,19 @@ function MenuRoot({
 	);
 	return (
 		<>
-			{/* No head in the band: the band's pill names the teammate (owner, 2026-11-30); the band is room to drag, under the menu's key. */}
+			{/* The teammate's name heads the pane on the close key's line, as a page's title does; no face, which the rail and the band's pill show (owner, 2026-12-09). */}
 			<Band>
-				<span />
+				<h2 className="menu-profile-name">{persona.name}</h2>
 			</Band>
 			{/* What is live scrolls (layout D, owner's pick 2026-12-09): the teammate, its threads, its next run and its last files. */}
 			<Scroll className={overflow ? "menu-scroll menu-scroll-over" : "menu-scroll"} scrollerRef={scroller}>
 				<nav className="menu-body" aria-label={`${persona.name}'s menu`}>
-					<header className="menu-profile">
-						<Avatar id={persona.id} name={persona.name} size={48} hash={persona.avatar?.hash} />
-						<h2 className="menu-profile-name">{persona.name}</h2>
-						{goal !== "" && <p className="menu-profile-goal">{goal}</p>}
-						{reach !== undefined && <p className="menu-profile-reach">{reach}</p>}
-					</header>
+					{(goal !== "" || reach !== undefined) && (
+						<div className="menu-profile">
+							{goal !== "" && <GoalLine key={persona.id} goal={goal} />}
+							{reach !== undefined && <p className="menu-profile-reach">{reach}</p>}
+						</div>
+					)}
 					<h3 className="menu-label">Threads</h3>
 					<ul className="menu-tree">
 						<li>
@@ -424,6 +423,40 @@ function MenuRoot({
  * change size: a short window, the plan's dials opening. Before the pane is
  * laid out (no height yet) it holds what it had.
  */
+/**
+ * The teammate's goal under its name: two lines, and when it runs past
+ * them, one press shows the rest and another folds it again (owner,
+ * 2026-12-09). A goal that fits is plain words, with nothing to press.
+ */
+function GoalLine({ goal }: { goal: string }) {
+	const words = useRef<HTMLElement>(null);
+	const [open, setOpen] = useState(false);
+	const [cut, setCut] = useState(false);
+	// Measured folded: open, the words are whole and say nothing about the clamp.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the goal's length changes the measure, and the words are another element once cut.
+	useLayoutEffect(() => {
+		const el = words.current;
+		if (el === null || open) return;
+		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
+	}, [goal, open, cut]);
+	if (!cut && !open)
+		return (
+			<p ref={words as Ref<HTMLParagraphElement>} className="menu-profile-goal">
+				{goal}
+			</p>
+		);
+	return (
+		<button ref={words as Ref<HTMLButtonElement>} type="button" className="menu-profile-goal" data-open={open || undefined} aria-expanded={open} title={open ? "Show less" : "Show all"} onClick={() => setOpen(!open)}>
+			{goal}
+		</button>
+	);
+}
+
 function usePaneFit() {
 	const scroller = useRef<HTMLDivElement>(null);
 	const pinned = useRef<HTMLDivElement>(null);

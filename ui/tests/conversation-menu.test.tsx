@@ -296,9 +296,9 @@ describe("the key and the pane", () => {
 		await settle();
 		const pane = container.querySelector<HTMLElement>("#conversation-menu")!;
 		expect(pane.getAttribute("aria-label")).toBe("Goldie's menu");
-		// No head of its own: the band's pill names the teammate, and the menu's band is room to drag under its key.
-		expect(pane.querySelector(".band")?.textContent).toBe("");
-		expect(pane.querySelector(".band .avatar, .band h2")).toBeNull();
+		// The band carries the teammate's name and no face: the rail and the band's pill show that (owner, 2026-12-09).
+		expect(pane.querySelector(".band")?.textContent).toBe("Goldie");
+		expect(pane.querySelector(".band .avatar")).toBeNull();
 		expect(pane.querySelector("nav")?.getAttribute("aria-label")).toBe("Goldie's menu");
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);

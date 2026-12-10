@@ -15,6 +15,13 @@ with the known limits of this release.
 
 ### Added
 
+- `avatar.preview {seed}` answers the face setup would draw for a teammate
+  made with that seed, as the desk's own SVG, writing nothing; a
+  `persona.create` draft's `faceSeed` is kept on the teammate so
+  `avatar.generate` draws exactly that face, in the bubble the seed gives
+  (docs/wire.md). Seeds are 1 to 64 letters, digits, `-` and `_`; the phone
+  seat cannot preview, as it cannot `persona.create`, and `persona.update`
+  never changes a face seed.
 - Google Antigravity teammates show their plan limits like Claude Code's and
   Codex's: Gemini's 5-hour window and week as the main meters, and the other
   models' as meters of their own, each named by its pool ("Gemini 5h" beside
@@ -70,6 +77,12 @@ with the known limits of this release.
   are gone. A new conversation opens on its own empty state: the teammate's
   face, "Say hello to …" and three things to say as pills that fill the
   message box (Starters.tsx), with no line written in the teammate's voice.
+- New teammate from the plus is the wizard's second step too
+  (ui/src/components/TeammateForm.tsx): the face it will wear, a name with the
+  dice, "Runs on" and "Helps with" as quiet rows, and Create. An agent that
+  needs a sign-in or an account shows its row with the key beneath; the
+  model, the goal in its own words, the folders, whole machine, background
+  work, the computer and the picture are behind More.
 - The conversation's menu opens on the teammate: its name, its goal (press a
   long one to read it whole) and its reach, then Threads, the next scheduled run (Next) and the last three files
   it sent (Recent), each shown only when it has something. Search, Files and

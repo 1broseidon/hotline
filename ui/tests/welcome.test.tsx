@@ -365,7 +365,7 @@ describe("step 1, the other agents", () => {
 			target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, ...more }) as unknown as Event);
 		});
 
-	test("Other agents opens a sheet over the step: their names to read, the uninstalled after them, one key", async () => {
+	test("Other agents opens a sheet over the step: their names to read, your own installs after them, one key", async () => {
 		listed = withOthers().filter((one) => one.id !== "droid");
 		await toAgents();
 		// The step stays behind it, as it was.
@@ -378,20 +378,23 @@ describe("step 1, the other agents", () => {
 		expect(heading()).toBe("Get an agent ready");
 		const words = sheet()!.textContent ?? "";
 		expect(words).toContain("Other agents");
-		expect(words).toContain("Best effort · starts on first use");
-		// Names in a grid, alphabetical as the desk lists them, the uninstalled dimmer after them under one label.
+		expect(words).toContain("Best effort · downloaded on first use");
+		// Names in a grid, alphabetical as the desk lists them, the ones to install yourself dimmer after them under one label.
 		expect(grids()).toEqual([
 			["AAmp", "KKimi CLI", "OOpenCode"],
 			["JJunie", "PPlandex"],
 		]);
 		expect(sheet()!.querySelector(".wz-others-grid[data-dim]")?.textContent).toBe("JJuniePPlandex");
-		expect([...sheet()!.querySelectorAll(".menu-label")].map((one) => one.textContent)).toEqual(["Not installed"]);
+		expect([...sheet()!.querySelectorAll(".menu-label")].map((one) => one.textContent)).toEqual(["Install these yourself"]);
+		// The registry's are downloaded on first use; the dim ones run the person's own install.
+		expect([...sheet()!.querySelectorAll(".wz-others-grid[data-dim] .wz-other")].map((cell) => cell.getAttribute("title"))).toEqual(["Runs your own install", "Runs your own install"]);
+		expect(sheet()!.querySelector(".wz-others-grid:not([data-dim]) .wz-other")?.getAttribute("title")).toBe("Amp");
 		// Nothing in the grid is a key, and no row with one stands above it.
 		expect(sheet()!.querySelectorAll(".wz-others-grid :is(button, a, [tabindex])")).toHaveLength(0);
 		expect(sheet()!.querySelectorAll(".agent-row")).toHaveLength(0);
 		expect(words).not.toContain("Starts on first use");
 		// The docs, one quiet link; Done the one lit key.
-		expect([...sheet()!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Set up↗", "Done"]);
+		expect([...sheet()!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Setup docs↗", "Done"]);
 		expect(sheet()!.querySelector(".btn-primary")?.textContent).toBe("Done");
 		const opened: string[] = [];
 		const link = spyOn(native, "openLink").mockImplementation(async (url: string) => {
@@ -447,7 +450,7 @@ describe("step 1, the other agents", () => {
 		expect(primary()?.disabled).toBe(true);
 		await act(async () => door().click());
 		const labels = () => [...sheet()!.querySelectorAll(".menu-label")].map((one) => one.textContent);
-		expect(labels()).toEqual(["Needs setup", "Available", "Not installed"]);
+		expect(labels()).toEqual(["Needs setup", "Available", "Install these yourself"]);
 		const droid = () => sheet()!.querySelector<HTMLElement>(".agent-row")!;
 		expect(droid().querySelector(".menu-row-title")?.textContent).toBe("Factory Droid");
 		expect(droid().querySelector(".menu-row-under")?.textContent).toBe("Signed out");
@@ -476,7 +479,7 @@ describe("step 1, the other agents", () => {
 		expect(droid().querySelector(".menu-row-under")?.textContent).toBe("Signed in");
 		expect(droid().querySelector('[aria-label="Signed in"]')).not.toBeNull();
 		expect(droid().querySelector(".set-key")).toBeNull();
-		expect(labels()[0]).toBe("Ready");
+		expect(labels().slice(0, 2)).toEqual(["Ready", "Available"]);
 		expect(primary()?.disabled).toBe(false);
 	});
 });

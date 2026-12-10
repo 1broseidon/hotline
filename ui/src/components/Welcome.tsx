@@ -379,8 +379,9 @@ const STOPS = 'button:not(:disabled), [href], input:not(:disabled), [tabindex]:n
  * The agents past the first-class ones, in a sheet over step 1 (the
  * sign-in sheet's scrim, card and motion): less tested, so said to be best
  * effort. They are names to read, not keys to press: a grid of marks and
- * names, the ones not installed here after them, dimmer, with the setup
- * docs one quiet link away. Only an agent that wants a sign-in, or was
+ * names. Most are the registry's, which the desk downloads on first use;
+ * the ones that run the person's own install, absent here, come after
+ * them, dimmer, with the setup docs one quiet link away. Only an agent that wants a sign-in, or was
  * signed in here, is a row with its key, above the grid; their places are
  * kept while the sheet is open. One key, Done; Escape and a press on the
  * scrim close it too. It stays mounted while closed, hidden, so a sign-in
@@ -417,8 +418,8 @@ function OthersSheet({
 		if (open) panel.current?.focus({ preventScroll: true });
 	}, [open]);
 
-	/* While names run on under the foot, a hairline over it says so, as the
-	 * plus's held Create does (TeammateForm StickyFoot). */
+	/* While names run on under the foot, a hairline over it and a short fade
+	 * say so, as the plus's held Create does (TeammateForm StickyFoot). */
 	const scroller = useRef<HTMLDivElement>(null);
 	const [under, setUnder] = useState(false);
 	useEffect(() => {
@@ -466,7 +467,7 @@ function OthersSheet({
 	const names = (list: AgentRow[], dim = false) => (
 		<ul className="wz-others-grid" data-dim={dim || undefined}>
 			{list.map((agent) => (
-				<li key={agent.id} className="wz-other" title={agent.name}>
+				<li key={agent.id} className="wz-other" title={dim ? "Runs your own install" : agent.name}>
 					<WizardMark row={agent} />
 					<span className="wz-other-name">{agent.name}</span>
 				</li>
@@ -476,10 +477,10 @@ function OthersSheet({
 	return createPortal(
 		// biome-ignore lint/a11y/noStaticElementInteractions: a press on the scrim is the pointer's way out; the keyboard's is Escape or Done.
 		<div className="wz-others-scrim" hidden={!open} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-			<div ref={panel} tabIndex={-1} className="wz-others" role="dialog" aria-modal={open} aria-label="Other agents" onKeyDown={keys}>
+			<div ref={panel} tabIndex={-1} className="wz-others" data-under={under || undefined} role="dialog" aria-modal={open} aria-label="Other agents" onKeyDown={keys}>
 				<div className="wz-others-head">
 					<h2 className="wz-others-title">Other agents</h2>
-					<p className="wz-others-lead">Best effort · starts on first use</p>
+					<p className="wz-others-lead">Best effort · downloaded on first use</p>
 				</div>
 				<Scroll className="wz-others-scroll" scrollerRef={scroller}>
 					<div className="wz-rows wz-others-body">
@@ -493,16 +494,16 @@ function OthersSheet({
 						{grid.length > 0 && names(grid)}
 						{missing.length > 0 && (
 							<>
-								<h3 className="menu-label">Not installed</h3>
+								<h3 className="menu-label">Install these yourself</h3>
 								{names(missing, true)}
 							</>
 						)}
 					</div>
 				</Scroll>
-				<div className="wz-others-foot" data-under={under || undefined}>
+				<div className="wz-others-foot">
 					{missing.length > 0 && (
 						<button type="button" className="control btn-quiet wz-others-docs" onClick={() => void openLink(SETUP_DOCS).catch(() => {})}>
-							Set up<span className="set-key-out">↗</span>
+							Setup docs<span className="set-key-out">↗</span>
 						</button>
 					)}
 					<button type="button" className="control btn btn-primary wz-cta" onClick={onClose}>

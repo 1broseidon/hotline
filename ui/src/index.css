@@ -6129,7 +6129,7 @@
 		display: none;
 	}
 	.wz-others {
-		width: min(640px, calc(100% - 32px));
+		width: min(720px, calc(100% - 32px));
 		min-width: 0;
 		max-width: none;
 		gap: 0;
@@ -6176,8 +6176,16 @@
 	.wz-others-scroll > .scroller::before {
 		background: linear-gradient(to bottom, var(--pop), transparent);
 	}
+	/* While names run on below, a short fade, solid for its last 6, so no
+	 * cut line of them meets the foot's hairline; none once at the end. */
 	.wz-others-scroll > .scroller::after {
-		background: linear-gradient(to top, var(--pop), transparent);
+		display: none;
+	}
+	.wz-others[data-under] .wz-others-scroll > .scroller::after {
+		display: block;
+		height: 14px;
+		margin-top: -14px;
+		background: linear-gradient(to top, var(--pop) 6px, transparent);
 	}
 	.wz-others-body {
 		padding: 8px 0 12px;
@@ -6219,7 +6227,7 @@
 		line-height: var(--row-title-line);
 		color: var(--ink);
 	}
-	/* Not installed here: the same names a step quieter, still easily read. */
+	/* The person's own install, absent here: the same names a step quieter, still easily read. */
 	/* An agent with no mark of its own wears its initial (TeammateForm.tsx WizardMark), so the names keep one edge. */
 	.wz-other > .agent-mark {
 		flex: none;
@@ -6239,6 +6247,13 @@
 		opacity: 0.55;
 		filter: grayscale(1);
 	}
+	/* In the dark, ink-3 on the card sank too far to scan: a step up, still under the names above. */
+	:root:not([data-theme="light"]) .wz-others-grid[data-dim] .wz-other-name {
+		color: color-mix(in oklab, var(--ink-3) 45%, var(--ink-2));
+	}
+	:root:not([data-theme="light"]) .wz-others-grid[data-dim] .agent-mark {
+		opacity: 0.7;
+	}
 	.wz-others-foot {
 		display: flex;
 		align-items: center;
@@ -6247,7 +6262,7 @@
 		margin: 0 8px;
 		padding-top: 12px;
 	}
-	.wz-others-foot[data-under] {
+	.wz-others[data-under] .wz-others-foot {
 		box-shadow: inset 0 var(--hairline) 0 var(--line);
 	}
 	/* The docs link on the names' text edge, Done at the right. */

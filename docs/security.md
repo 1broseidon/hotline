@@ -3498,8 +3498,8 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   teammate's working folder, where a `.npmrc` or a `node_modules` copy
   matching the name and version can supply the package instead of the
   registry; the daily model check runs in Hotline's own empty folder and is
-  not affected. The fix is the managed install planned next, which installs
-  into a folder Hotline owns and starts the installed program directly, not
+  not affected. This risk stands: no fix is scheduled. One would install
+  into a folder Hotline owns and start the installed program directly, not
   `npx --prefix`. The download is capped at 2 GiB and what it unpacks to at
   8 GiB: a tar entry's size is counted before it is written and a sparse
   entry is refused; a zip's declared sizes are counted first, then each

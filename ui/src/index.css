@@ -3053,20 +3053,21 @@
 		--mark-foot: oklch(70% 0.135 166);
 		--mark-glow: oklch(78.7% 0.128 163 / 0.28);
 	}
+	/* Ink: one clean pill, crisp white on dark and near-black on light,
+	 * on a neutral shadow, the mint disc inside carrying the arrow. */
 	.wz-key[data-tone="ink"] {
-		--key-bg: linear-gradient(180deg, oklch(99% 0.004 165), oklch(90.5% 0.012 172));
-		--key-bg-hover: linear-gradient(180deg, oklch(100% 0 0), oklch(94% 0.012 172));
-		--key-ink: oklch(18% 0.02 205);
+		--key-bg: oklch(97% 0.002 250);
+		--key-bg-hover: oklch(100% 0 0);
+		--key-ink: oklch(17% 0.01 250);
 		--key-chip: var(--accent);
 		--key-chip-ink: var(--on-accent);
+		--key-ring: oklch(97% 0.002 250 / 0.45);
 		--key-shadow:
-			inset 0 -1px 0 oklch(0% 0 0 / 0.12),
-			0 1px 2px oklch(0% 0 0 / 0.45),
-			0 14px 34px -12px oklch(78.7% 0.128 163 / 0.42);
+			0 1px 2px oklch(0% 0 0 / 0.4),
+			0 10px 24px -10px oklch(0% 0 0 / 0.7);
 		--key-shadow-hover:
-			inset 0 -1px 0 oklch(0% 0 0 / 0.12),
-			0 1px 2px oklch(0% 0 0 / 0.45),
-			0 18px 40px -12px oklch(78.7% 0.128 163 / 0.55);
+			0 1px 2px oklch(0% 0 0 / 0.4),
+			0 14px 30px -10px oklch(0% 0 0 / 0.8);
 	}
 	.wz-key[data-tone="mint"] {
 		--key-bg: linear-gradient(180deg, oklch(88% 0.12 163), oklch(74% 0.14 164));
@@ -3093,21 +3094,18 @@
 		--mark-glow: oklch(55% 0.14 163 / 0.3);
 	}
 	:root[data-theme="light"] .wz-key[data-tone="ink"] {
-		--key-bg: linear-gradient(180deg, oklch(31% 0.022 200), oklch(18.5% 0.018 212));
-		--key-bg-hover: linear-gradient(180deg, oklch(36% 0.024 200), oklch(23% 0.02 212));
-		--key-ink: oklch(99% 0.002 165);
+		--key-bg: oklch(19% 0.01 250);
+		--key-bg-hover: oklch(26% 0.012 250);
+		--key-ink: oklch(99% 0 0);
 		--key-chip: oklch(80% 0.14 163);
 		--key-chip-ink: oklch(22% 0.05 165);
+		--key-ring: oklch(19% 0.01 250 / 0.3);
 		--key-shadow:
-			inset 0 1px 0 oklch(100% 0 0 / 0.16),
-			0 0 0 1px oklch(16% 0.02 212),
-			0 2px 4px oklch(20% 0.02 210 / 0.2),
-			0 14px 30px -12px oklch(22% 0.05 190 / 0.6);
+			0 1px 2px oklch(20% 0.01 250 / 0.25),
+			0 10px 22px -10px oklch(20% 0.01 250 / 0.45);
 		--key-shadow-hover:
-			inset 0 1px 0 oklch(100% 0 0 / 0.16),
-			0 0 0 1px oklch(16% 0.02 212),
-			0 2px 4px oklch(20% 0.02 210 / 0.2),
-			0 18px 36px -12px oklch(22% 0.05 190 / 0.7);
+			0 1px 2px oklch(20% 0.01 250 / 0.25),
+			0 14px 28px -10px oklch(20% 0.01 250 / 0.55);
 	}
 	:root[data-theme="light"] .wz-key[data-tone="mint"] {
 		--key-bg: linear-gradient(180deg, oklch(77% 0.15 163), oklch(64% 0.145 165));
@@ -3192,6 +3190,16 @@
 			transform var(--dur-open) var(--ease-out),
 			box-shadow var(--dur-open) var(--ease-out);
 	}
+	.wz-key[data-tone="ink"] {
+		height: 48px;
+		min-width: 0;
+		gap: 12px;
+		padding: 0 7px 0 22px;
+	}
+	.wz-key[data-tone="ink"] .wz-key-arrow {
+		width: 34px;
+		height: 34px;
+	}
 	.wz-key-arrow {
 		display: inline-grid;
 		width: 30px;
@@ -3215,7 +3223,10 @@
 		transform: translateY(1px) scale(0.985);
 		transition-duration: var(--dur-press);
 	}
-	:root:not([data-input="pointer"]) .wz-key:focus-visible {
+	/* Only once the keyboard is in use (main.tsx sets data-input on a key):
+	 * Start is focused when it comes up, and a ring then would greet
+	 * everyone, keyboard or not. */
+	:root[data-input="keys"] .wz-key:focus-visible {
 		outline: 3px solid var(--key-ring);
 		outline-offset: 3px;
 	}
@@ -3265,8 +3276,9 @@
 	}
 	:root[data-theme="light"] .wz-ground[data-look="a"] {
 		--ground:
-			radial-gradient(38% 34% at 50% 36%, oklch(86% 0.12 163 / 0.85), transparent 72%),
-			radial-gradient(70% 50% at 50% 115%, oklch(87% 0.06 240 / 0.85), transparent 70%),
+			radial-gradient(34% 30% at 50% 38%, oklch(88% 0.1 163 / 0.55), transparent 72%),
+			radial-gradient(85% 62% at 50% 22%, oklch(90% 0.085 165 / 0.75), transparent 78%),
+			radial-gradient(70% 50% at 50% 115%, oklch(88% 0.055 240 / 0.8), transparent 70%),
 			linear-gradient(180deg, oklch(94.5% 0.03 170), oklch(97% 0.012 195) 55%, oklch(94% 0.016 238));
 		--dot: oklch(32% 0.04 200 / 0.14);
 	}
@@ -3275,17 +3287,15 @@
 		position: absolute;
 		inset: 0;
 		background: radial-gradient(circle, var(--dot) 0.9px, transparent 1.4px) 50% 50% / 22px 22px;
-		mask-image: radial-gradient(48% 46% at 50% 38%, #000, transparent 78%);
+		mask-image: radial-gradient(60% 52% at 50% 34%, #000, transparent 80%);
 	}
 	.wz-look[data-look="a"] {
-		--gap: oklch(17% 0.012 200);
-		--drop: oklch(0% 0 0 / 0.6);
-		--orbit: oklch(100% 0 0 / 0.12);
+		--edge: 50%;
+		--drop: oklch(0% 0 0 / 0.55);
 	}
 	:root[data-theme="light"] .wz-look[data-look="a"] {
-		--gap: oklch(100% 0 0);
-		--drop: oklch(25% 0.04 200 / 0.4);
-		--orbit: oklch(35% 0.05 180 / 0.2);
+		--edge: 70%;
+		--drop: oklch(25% 0.04 200 / 0.32);
 	}
 	.wz-gathering {
 		--k: 1;
@@ -3293,7 +3303,7 @@
 		width: calc(440px * var(--k));
 		max-width: 100%;
 		height: calc(222px * var(--k));
-		margin-bottom: 34px;
+		margin-bottom: 48px;
 	}
 	@container (min-width: 720px) {
 		.wz-gathering {
@@ -3307,16 +3317,6 @@
 		left: 50%;
 		translate: -50% -50%;
 		filter: drop-shadow(0 12px 28px var(--mark-glow));
-	}
-	.wz-orbit {
-		position: absolute;
-		top: calc(30px * var(--k));
-		left: calc(50% - 186px * var(--k));
-		width: calc(372px * var(--k));
-		height: calc(240px * var(--k));
-		border-radius: 50%;
-		box-shadow: inset 0 0 0 1px var(--orbit);
-		mask-image: linear-gradient(180deg, #000 40%, transparent 66%);
 	}
 	.wz-member {
 		position: absolute;
@@ -3353,10 +3353,9 @@
 		height: 100%;
 		overflow: hidden;
 		border-radius: 50%;
-		background: color-mix(in oklab, var(--bubble-mark) 30%, var(--gap));
+		background: color-mix(in oklab, var(--bubble-mark) 30%, var(--canvas));
 		box-shadow:
-			0 0 0 2.5px var(--gap),
-			0 0 0 4px var(--bubble-mark),
+			0 0 0 1.5px color-mix(in oklab, var(--bubble-mark) var(--edge), transparent),
 			0 12px 24px -10px var(--drop);
 	}
 	.wz-member-face > img {
@@ -3525,8 +3524,25 @@
 		height: 64px;
 		background:
 			linear-gradient(90deg, transparent, var(--surface) 30%, var(--surface) 70%, transparent) top / 100% 1px no-repeat,
-			linear-gradient(180deg, color-mix(in oklab, var(--water) 80%, transparent), var(--water));
-		backdrop-filter: blur(6px);
+			linear-gradient(180deg, color-mix(in oklab, var(--water) 92%, transparent), var(--water));
+	}
+	/* The quieter way in leaves the water for the top of the sky, as plain words. */
+	.welcome:has(> .wz-ground[data-look="c"]) .wz-aside {
+		top: 20px;
+		bottom: auto;
+		z-index: 1;
+	}
+	.welcome:has(> .wz-ground[data-look="c"]) .wz-aside .set-key {
+		height: auto;
+		padding: 0;
+		background: none;
+		box-shadow: none;
+		color: var(--accent-ink);
+		font-size: var(--text-sm);
+	}
+	.welcome:has(> .wz-ground[data-look="c"]) .wz-aside .set-key:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	/* Rings on the water where the mark meets it, wider than its body. */
 	.wz-ripple {

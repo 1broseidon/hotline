@@ -105,16 +105,18 @@ function LiveMark({ width, blink = false, gaze = 0, className }: { width: number
 /**
  * Six teammates' faces, as the desk would draw them for these seeds, on the
  * back half of a ring around the mark seen from a little above: the two at
- * the ends nearest and largest, the two at the top farthest, smallest and
- * a little hazed. Left to right the hues walk the bubbles.
+ * the ends nearest and a little larger, the two at the top farthest. The
+ * seeds are ones whose face the desk draws in its soft styles (face.rs
+ * `setup_ask` picks the style from the seed's hash: these land on moods and
+ * sprouts, never the pixel screen), and their bubbles are six different hues.
  */
 const CAST: readonly { seed: string; angle: number }[] = [
 	{ seed: "hello-6", angle: 196 },
-	{ seed: "hello-12", angle: 150 },
-	{ seed: "hello-14", angle: 110 },
-	{ seed: "hello-25", angle: 70 },
-	{ seed: "hello-24", angle: 30 },
-	{ seed: "hello-7", angle: -16 },
+	{ seed: "hello-14", angle: 150 },
+	{ seed: "hello-89", angle: 110 },
+	{ seed: "hello-58", angle: 70 },
+	{ seed: "hello-25", angle: 30 },
+	{ seed: "hello-24", angle: -16 },
 ];
 /** The ring's half-axes, in px, around the mark's centre. */
 const RING = { x: 186, y: 120 };
@@ -123,13 +125,12 @@ function Gathering() {
 	const faces = useDrawnFaces(CAST.map((one) => one.seed));
 	return (
 		<div className="wz-gathering">
-			<span className="wz-orbit" />
 			{CAST.map(({ seed, angle }, index) => {
 				const rad = (angle * Math.PI) / 180;
 				const depth = Math.max(0, Math.sin(rad));
 				const x = Math.cos(rad) * RING.x;
 				const y = -Math.sin(rad) * RING.y;
-				const size = Math.round(66 - 28 * depth);
+				const size = Math.round(60 - 14 * depth);
 				const face = faces.get(seed);
 				return (
 					<span

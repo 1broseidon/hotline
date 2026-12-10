@@ -668,16 +668,17 @@ fn setup_ask(seed: &str, bubble: &Bubble) -> Ask {
     }
 }
 
-/// The longest face seed a draft or `avatar.preview` takes.
-const SEED_MAX: usize = 64;
+/// The longest face seed a draft or `avatar.preview` takes; `MAX_SEED` is
+/// the longer limit `make_face` takes from a teammate.
+const DRAFT_SEED_MAX: usize = 64;
 
 /// A face seed as a client names one: 1 to 64 letters, digits, `-` and `_`,
 /// so it is bounded and says nothing but itself.
 pub(crate) fn checked_seed(seed: &str) -> Result<&str, String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if seed.is_empty() || seed.len() > SEED_MAX || !seed.chars().all(plain) {
+    if seed.is_empty() || seed.len() > DRAFT_SEED_MAX || !seed.chars().all(plain) {
         return Err(format!(
-            "A face seed is 1 to {SEED_MAX} letters, digits, `-` and `_`."
+            "A face seed is 1 to {DRAFT_SEED_MAX} letters, digits, `-` and `_`."
         ));
     }
     Ok(seed)

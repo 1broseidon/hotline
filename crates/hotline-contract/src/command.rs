@@ -397,6 +397,16 @@ pub enum Command {
     /// ask; the phone may not.
     #[serde(rename = "avatar.preview")]
     AvatarPreview { seed: String },
+    /// A new teammate's goal, as the person drafted it, rewritten by the
+    /// agent they chose for it, as a [`GoalRefined`]. The instruction is the
+    /// desk's own; `text` is passed to the agent as data, at most 2,000
+    /// characters. Hotline Agent answers on the room's default model; any
+    /// other agent in a throwaway session of its own in an empty temporary
+    /// folder, with no servers, no capabilities, and every permission it
+    /// asks for refused. Nothing is written to the room. Any seat that may
+    /// `persona.create` may ask; the phone may not.
+    #[serde(rename = "goal.refine")]
+    GoalRefine { backend_id: String, text: String },
     /// Where to notify this phone: the token its push service issued, and
     /// which platform it is for. Sent by the phone after it connects.
     #[serde(rename = "mobile.push_register")]

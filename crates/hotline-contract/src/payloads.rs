@@ -661,6 +661,15 @@ pub struct AvatarPreview {
     pub svg: String,
 }
 
+/// What `goal.refine` answers: the goal rewritten, plain text of at most
+/// 600 characters, with no quotes or markdown around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct GoalRefined {
+    pub text: String,
+}
+
 /// Selected laptop cookies, transported inside the sealed owner channel.
 /// `source_id` is a stable laptop ID, separating it from server browser imports.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

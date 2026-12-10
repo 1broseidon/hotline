@@ -69,6 +69,7 @@ mod person_name;
 mod plan;
 pub(crate) mod post;
 mod preamble;
+mod refine;
 pub(crate) mod returns;
 pub(crate) use asides::ASIDE_CHARS;
 pub(crate) use asking::INBOUND_SOURCE_CARD;
@@ -363,6 +364,18 @@ pub trait Agents: Send + Sync {
     async fn look(&self, _backend_id: &str) -> bool {
         false
     }
+
+    /// One answer from an ACP agent to one prompt, within `bound`, in a
+    /// throwaway session of its own that no teammate has
+    /// (`driver/acp/once.rs`).
+    async fn answer_once(
+        &self,
+        _backend_id: &str,
+        _prompt: &str,
+        _bound: std::time::Duration,
+    ) -> Result<String, String> {
+        Err("This room cannot ask an agent for one answer.".into())
+    }
 }
 
 /// How a login's plan is read.
@@ -416,6 +429,15 @@ impl Agents for DeskAgents {
             return false;
         }
         acp::models::look_if_due(&self.root, backend_id).await
+    }
+
+    async fn answer_once(
+        &self,
+        backend_id: &str,
+        prompt: &str,
+        bound: std::time::Duration,
+    ) -> Result<String, String> {
+        acp::once::answer(&self.root, backend_id, prompt, bound).await
     }
 
     fn agent(

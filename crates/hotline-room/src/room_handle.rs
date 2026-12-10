@@ -87,6 +87,12 @@ pub trait RoomHandle: Send + Sync + 'static {
         Err("This room cannot make images.".into())
     }
 
+    /// A new teammate's goal as the person drafted it, rewritten by the
+    /// agent they chose (`goal.refine`).
+    async fn refine_goal(&self, _backend_id: &str, _text: &str) -> Result<String, String> {
+        Err("This room cannot refine a goal.".into())
+    }
+
     /// This desk's teammates as the linked desk `desk_id` is shown them: the
     /// rows `list_teammates` gives a local colleague, and nothing more; none
     /// while either side of that link's switch is off.

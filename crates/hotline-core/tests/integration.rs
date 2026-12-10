@@ -16,6 +16,8 @@ mod call_threads_harness;
 mod desk_harness;
 #[path = "folders.rs"]
 mod folders;
+#[path = "goal_refine.rs"]
+mod goal_refine;
 #[path = "list_sources.rs"]
 mod list_sources;
 #[path = "local_speech.rs"]

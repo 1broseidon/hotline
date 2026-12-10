@@ -81,9 +81,14 @@ const core = () => FakeCore.all[0]!;
 /** What the desk answers `avatar.preview` with here: an SVG, as it draws one. */
 const PREVIEW = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#0a273a"/></svg>';
 
-const provider = (id: string, name: string, kinds: Provider["credentialKinds"]): Provider => ({ id, name, credentialKinds: kinds, modelDiscovery: true });
-/** Two services with a sign-in, one with a key only. */
-const allProviders = (): Provider[] => [provider("anthropic", "Anthropic", ["api_key"]), provider("openai", "ChatGPT", ["oauth"]), provider("xai", "xAI", ["oauth", "api_key"])];
+const provider = (id: string, name: string, kinds: Provider["credentialKinds"], does: Provider["does"] = ["chat"]): Provider => ({ id, name, credentialKinds: kinds, modelDiscovery: true, does });
+/** Two services with a sign-in, two with a key only, as the desk lists them (models.rs WIRING): one only chats, one also draws and speaks. */
+const allProviders = (): Provider[] => [
+	provider("anthropic", "Anthropic", ["api_key"]),
+	provider("google", "Google", ["api_key"], ["chat", "images", "voice"]),
+	provider("openai-codex", "ChatGPT", ["oauth"], ["chat", "images", "voice"]),
+	provider("xai", "xAI", ["oauth", "api_key"], ["chat", "images", "voice"]),
+];
 /** What `providers.list` answers. */
 let providers: Provider[] = [];
 const backend = (id: string, name: string, more: Partial<BackendChoice> = {}): BackendChoice => ({ id, name, description: "", ...more });
@@ -237,7 +242,7 @@ describe("step 1, get an agent ready", () => {
 		expect(card()?.getAttribute("aria-label")).toBe("Hotline Agent");
 		expect(card()?.hasAttribute("data-asking")).toBe(true);
 		expect(cardLine()).toBe("Built in · nothing to install");
-		expect(card()?.textContent).toContain("Sign in with");
+		expect(card()?.textContent).toContain("Connect with");
 		expect(titles()).not.toContain("Hotline Agent");
 		expect(labels()).toEqual(["Your own agents"]);
 		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
@@ -259,7 +264,7 @@ describe("step 1, get an agent ready", () => {
 		expect(lead()).toBe("One is enough to start");
 		expect(labels()).toEqual(["Your own agents"]);
 		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
-		expect(pills()).toEqual(["Sign in with ChatGPT", "Sign in with xAI", "Use an API key"]);
+		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
 		expect(primary()?.disabled).toBe(true);
 		expect(text()).not.toContain("Other agents");
 	});
@@ -329,50 +334,48 @@ describe("step 1, get an agent ready", () => {
 
 	test("the card's pills come from the desk's services: the sign-ins in their order, then API key when some service takes only a key", async () => {
 		await toAgents();
-		expect(pills()).toEqual(["Sign in with ChatGPT", "Sign in with xAI", "Use an API key"]);
+		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
 		expect([...card()!.querySelectorAll(".wz-pill")].map((one) => one.textContent)).toEqual(["ChatGPT", "xAI", "API key"]);
 		// The card is not a key: only its pills are.
 		expect(card()!.matches("button, [tabindex]")).toBe(false);
 	});
 
 	test("with only sign-in services the card has no API key pill", async () => {
-		providers = allProviders().filter((one) => one.name !== "Anthropic");
+		providers = allProviders().filter((one) => one.credentialKinds.includes("oauth"));
 		await toAgents();
-		expect(pills()).toEqual(["Sign in with ChatGPT", "Sign in with xAI"]);
+		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI"]);
 	});
 
-	test("a pill opens that service's sign-in at once, inside the step; Back and Cancel return to the card; connected, the card comes back ready", async () => {
+	test("a pill opens that service's sign-in at once, inside the step, with one way out; Back cancels it and returns to the card; connected, the card comes back ready", async () => {
 		listed = noneReady();
 		await toAgents();
-		await act(async () => pill("Sign in with ChatGPT").click());
+		await act(async () => pill("Connect with ChatGPT").click());
 		await settle();
 		await settle();
 		expect(heading()).toBe("Connect Hotline Agent");
 		expect(lead()).toBe("ChatGPT");
 		// Straight to the sign-in: no list of services to pick from first.
 		expect(titles()).toEqual([]);
-		expect(core().asked("credential.login")).toEqual([{ providerId: "openai" }]);
+		expect(core().asked("credential.login")).toEqual([{ providerId: "openai-codex" }]);
 		expect(text()).toContain("Open ChatGPT sign-in");
-		// Back returns to the step as it was.
+		// The head names the service: no label over the sign-in repeats it.
+		expect(seen(container.querySelectorAll(".set-rule")).map((one) => one.textContent)).toEqual([]);
+		// One way out, on the foot row, for the sign-in under way as for the step.
+		expect(buttons().map((one) => one.textContent).filter((words) => words === "Back" || words === "Cancel")).toEqual(["Back"]);
+		expect(seen(container.querySelectorAll(".wz-nav"))).toHaveLength(1);
+		// Back cancels the sign-in and returns to the step as it was.
 		await press("Back");
 		await settle();
 		expect(heading()).toBe("Get an agent ready");
 		expect(pills()).toHaveLength(3);
-		// Cancel on the sign-in returns there too, not to a list.
-		await act(async () => pill("Sign in with ChatGPT").click());
-		await settle();
-		await settle();
-		await press("Cancel");
-		await settle();
-		expect(heading()).toBe("Get an agent ready");
-		expect(core().asked("credential.login_cancel").length).toBeGreaterThan(0);
+		expect(core().asked("credential.login_cancel")).toEqual([{ loginId: "login-1" }]);
 
-		await act(async () => pill("Sign in with ChatGPT").click());
+		await act(async () => pill("Connect with ChatGPT").click());
 		await settle();
 		await settle();
-		expect(core().asked("credential.login")).toHaveLength(3);
+		expect(core().asked("credential.login")).toHaveLength(2);
 		// The desk says it is done; the room's models follow.
-		loginStatus = { state: "done", credential: { id: "c1", providerId: "openai", label: "ChatGPT", kind: "oauth" } };
+		loginStatus = { state: "done", credential: { id: "c1", providerId: "openai-codex", label: "ChatGPT", kind: "oauth" } };
 		welcome = fresh({ providers: ["ChatGPT"], canRun: true });
 		await wait(2_100);
 		await settle();
@@ -385,28 +388,58 @@ describe("step 1, get an agent ready", () => {
 		expect(card()!.querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
 		expect(card()!.hasAttribute("data-asking")).toBe(false);
 		expect(pills()).toEqual([]);
-		expect(card()!.textContent).not.toContain("Sign in with");
+		expect(card()!.textContent).not.toContain("Connect with");
 		expect(labels()).toEqual(["Your own agents"]);
 		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(primary()?.disabled).toBe(false);
 	});
 
-	test("API key opens the services that take a key, with no sign-ins among them; one picked asks for its key", async () => {
+	test("API key opens the services that take a key, with no sign-ins among them; one picked asks for its key, Back one level at a time", async () => {
 		listed = noneReady();
 		await toAgents();
 		await act(async () => pill("Use an API key").click());
 		await settle();
 		expect(heading()).toBe("Connect Hotline Agent");
 		expect(lead()).toBe("Pick a provider");
-		expect(titles()).toEqual(["Anthropic"]);
+		expect(titles()).toEqual(["Anthropic", "Google"]);
 		expect(text()).not.toContain("Use an API key");
+		// Every service chats: a row says only what it does past that.
+		expect(lineOf("Anthropic")).toBeUndefined();
+		expect(lineOf("Google")).toBe("Chat · Images · Voice");
 		expect(core().asked("credential.login")).toEqual([]);
 		await act(async () => rowOf("Anthropic").click());
 		await settle();
 		expect(lead()).toBe("Anthropic");
-		expect(container.querySelector("input")).not.toBeNull();
+		expect(container.querySelector("input#key-secret")).not.toBeNull();
+		// The key and the way out on one row: Back beside Save key, no Cancel.
+		const foot = seen(container.querySelectorAll(".wz-nav"));
+		expect(foot).toHaveLength(1);
+		expect([...foot[0]!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Back", "Save key"]);
+		expect(foot[0]!.textContent).toContain("Kept in the keychain");
+		expect(buttons().some((one) => one.textContent === "Cancel")).toBe(false);
+		await press("Back");
+		expect(lead()).toBe("Pick a provider");
 		await press("Back");
 		expect(heading()).toBe("Get an agent ready");
+	});
+
+	test("the card holds while the step is on screen: connected meanwhile, it turns ready only when the step opens again", async () => {
+		listed = noneReady();
+		await toAgents();
+		expect(card()!.hasAttribute("data-asking")).toBe(true);
+		// The room's models arrive with the step open: the card does not change under the pointer.
+		await show({ models: [gpt] });
+		expect(heading()).toBe("Get an agent ready");
+		expect(card()!.hasAttribute("data-asking")).toBe(true);
+		expect(pills()).toHaveLength(3);
+		// Continue says what is true at once.
+		expect(primary()?.disabled).toBe(false);
+		await press("Back");
+		await press("Start");
+		await settle();
+		expect(card()!.hasAttribute("data-asking")).toBe(false);
+		expect(cardLine()).toBe("GPT-5.5 · ChatGPT");
+		expect(pills()).toEqual([]);
 	});
 
 	test("ready ones first among the person's own, in the page's order otherwise", async () => {

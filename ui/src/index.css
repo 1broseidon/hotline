@@ -3707,6 +3707,35 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
+	/* In the dark the pill stands a step above the card, its edge a crisp
+	 * whole pixel, and lifts again under the pointer, so it reads as a key
+	 * on sight rather than a tag. Light keeps white pills on the wash. */
+	:root:not([data-theme="light"]) .wz-pill {
+		background: var(--pressed);
+		box-shadow:
+			inset 0 0 0 1px var(--line-strong),
+			var(--top-light);
+	}
+	:root:not([data-theme="light"]) .wz-pill:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--pressed) 88%, var(--ink));
+		box-shadow:
+			inset 0 0 0 1px color-mix(in oklab, var(--line-strong) 60%, var(--ink-3)),
+			var(--top-light);
+	}
+	/* The key services: every row a row's full height, a name alone on its middle. */
+	.wz-rows.wz-keys > .menu-row {
+		min-height: 48px;
+	}
+	/* A form's quiet note on the wizard's foot row, beside its key. */
+	.wz-nav-note {
+		min-width: 0;
+		flex: 1;
+		margin-right: 16px;
+		text-align: right;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
 	/* The one way forward when nothing is ready: Hotline Agent's Connect in the accent. */
 	.set-key[data-lead] {
 		background: var(--accent);

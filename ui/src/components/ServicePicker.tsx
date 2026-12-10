@@ -41,9 +41,10 @@ export function KeyPicker({
 	onPick(provider: Provider): void;
 }) {
 	return (
-		<div className="wz-rows">
+		<div className="wz-rows wz-keys">
 			{keyServices(providers).map((provider) => {
 				const done = connected.includes(provider.name);
+				const line = done ? "Connected" : keyLine(provider);
 				return (
 					<button key={provider.id} type="button" className="menu-row agent-row" data-ready="" disabled={disabled || done} onClick={() => onPick(provider)}>
 						<span className="menu-row-icon">
@@ -51,7 +52,7 @@ export function KeyPicker({
 						</span>
 						<span className="menu-row-words">
 							<span className="menu-row-title">{provider.name}</span>
-							<span className="menu-row-under">{done ? "Connected" : (jobsOf(provider) ?? provider.credentialKinds.map(connectionMethod).join(" or "))}</span>
+							{line !== null && <span className="menu-row-under">{line}</span>}
 						</span>
 						{done ? (
 							<span className="agent-check">
@@ -67,11 +68,30 @@ export function KeyPicker({
 	);
 }
 
-/** A service's mark, in a 16 box, as the Agent page draws an agent's. */
+/**
+ * What a key service's row says under its name: what it does past chat
+ * ("Chat · Images · Voice"), since every one chats; nothing when chat is
+ * all. A desk too old to say what it does gets how it connects.
+ */
+function keyLine(provider: Provider): string | null {
+	const jobs = jobsOf(provider);
+	if (jobs === undefined) return provider.credentialKinds.map(connectionMethod).join(" or ");
+	return provider.does?.some((job) => job !== "chat") === true ? jobs : null;
+}
+
+/** A service's mark, in a 16 box, as the Agent page draws an agent's: its initial when it has none. */
 export function ServiceMark({ name }: { name: string }) {
+	const mark = providerMark(name);
+	// One with no mark of its own wears its initial, as an agent with none does, so the list keeps one edge.
+	if (mark === null)
+		return (
+			<span className="agent-mark wz-initial" aria-hidden="true">
+				{name.charAt(0).toUpperCase()}
+			</span>
+		);
 	return (
 		<span className="agent-mark">
-			<Mark id={providerMark(name)} size={16} />
+			<Mark id={mark} size={16} />
 		</span>
 	);
 }

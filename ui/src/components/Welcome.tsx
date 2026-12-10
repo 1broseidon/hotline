@@ -238,6 +238,14 @@ function AgentsStep({
 	const door = useRef<HTMLButtonElement>(null);
 	const hotline = first.find((row) => row.id === HOTLINE);
 	const hotlineReady = hotline !== undefined && isReady(hotline);
+	/* Hotline Agent's card as it stood when the step came on screen, held
+	 * while it stays there, as the rows' places are: it never turns from
+	 * pills to ready under the pointer. It is read afresh each time the step
+	 * opens, and on the way back from its connect view. */
+	const held = useRef<AgentRow | null>(null);
+	if (view !== "agents" || !listed) held.current = null;
+	else if (held.current === null && hotline !== undefined) held.current = hotline;
+	const card = held.current ?? hotline;
 
 	/* Connected, the view returns by itself once Hotline Agent has its
 	 * models, so its card comes back ready rather than still asking; a list
@@ -267,6 +275,14 @@ function AgentsStep({
 		setConnecting(null);
 		onView("connect");
 	};
+	/* Back, the connect view's one way out: from a service, to where it was
+	 * picked (the key list, or the card's pills); from the key list, to the
+	 * step. A sign-in under way is cancelled as its form goes. */
+	const back = () => {
+		setReturning(false);
+		setConnecting(null);
+		if (connecting === null || !byKey) onView("agents");
+	};
 
 	const placed = useRef(new Map<string, "ready" | "setup">());
 	const rank = (id: string) => FIRST_CLASS.indexOf(id);
@@ -288,7 +304,7 @@ function AgentsStep({
 				<div className="wz-rows" aria-busy={!listed}>
 					{listed && (
 						<>
-							{hotline !== undefined && <HotlineCard row={hotline} model={model} providers={providers} disabled={returning} onSignIn={signInWith} onKey={withKey} />}
+							{card !== undefined && <HotlineCard row={card} model={model} providers={providers} disabled={returning} onSignIn={signInWith} onKey={withKey} />}
 							{own.length > 0 && <h3 className="menu-label">Your own agents</h3>}
 							{own.map(row)}
 							{others.length > 0 && (
@@ -348,22 +364,26 @@ function AgentsStep({
 									onRead();
 								}}
 								onCancel={() => {
-									// A sign-in that completed just before Cancel is already recorded.
+									// A sign-in the desk ended with nothing made: back where it was picked. One that completed just before is already recorded.
 									setConnecting(null);
 									onRead();
-									// Back where it was picked: the key list, or the card's pills.
 									if (!byKey) onView("agents");
 								}}
+								// One way out on one row for every state of the form: the wizard's Back, its key beside it, on the form's own edges.
+								foot={(key, note) => (
+									<Nav flush onBack={back}>
+										{note !== undefined && <span className="wz-nav-note">{note}</span>}
+										{key !== null && (
+											<button type="submit" className="control btn btn-primary wz-cta" disabled={key.disabled}>
+												{key.label}
+											</button>
+										)}
+									</Nav>
+								)}
 							/>
 						</div>
 					)}
-					<Nav
-						onBack={() => {
-							setConnecting(null);
-							setReturning(false);
-							onView("agents");
-						}}
-					/>
+					{connecting === null && <Nav onBack={back} />}
 				</div>
 			)}
 		</>
@@ -443,12 +463,12 @@ function HotlineCard({
 			{asking && (signIns.length > 0 || keyed) && (
 				<div className="wz-card-ways">
 					<p className="wz-card-label" aria-hidden="true">
-						Sign in with
+						Connect with
 					</p>
-					{/* Each pill says the whole of it to a screen reader ("Sign in with xAI"), so the label is for the eye. */}
+					{/* Each pill says the whole of it to a screen reader ("Connect with xAI"), so the label is for the eye. */}
 					<div className="wz-pills">
 						{signIns.map((provider) => (
-							<button key={provider.id} type="button" className="wz-pill" disabled={disabled} aria-label={`Sign in with ${provider.name}`} onClick={() => onSignIn(provider)}>
+							<button key={provider.id} type="button" className="wz-pill" disabled={disabled} aria-label={`Connect with ${provider.name}`} onClick={() => onSignIn(provider)}>
 								<ServiceMark name={provider.name} />
 								{provider.name}
 							</button>

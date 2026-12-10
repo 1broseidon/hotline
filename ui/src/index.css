@@ -3641,6 +3641,11 @@
 	.wz-card[data-after] {
 		margin: 16px -8px 8px;
 	}
+	/* The card's own edge is the line before Other agents: a rule right under it would double it. */
+	.wz-card[data-after] + .menu-rule {
+		visibility: hidden;
+		margin-block: 0;
+	}
 	/* The mark a size up from a row's, centred on the rows' 16 icon axis; in the accent only while it leads. */
 	.wz-card-mark {
 		display: flex;

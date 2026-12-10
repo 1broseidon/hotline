@@ -4142,7 +4142,7 @@
 		margin: 0 auto;
 		padding: 16px 24px 40px;
 	}
-	/* A column pane's title (Settings, a new teammate, a server) stands on
+	/* A column pane's title (Settings, a server) stands on
 	 * the column's left edge, where its cards start, at every width, rather
 	 * than at the pane's far left. The column is 560px centred in the pane
 	 * and set 24px in; the band's row is set 8px in and the title 4px more,
@@ -4154,6 +4154,11 @@
 	}
 	.band-row > .btn-icon + .pane-title {
 		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) - 14px));
+	}
+	/* A pane whose form is its own narrower column (a new teammate) keeps
+	 * its title at the band's head, as every width shows it at 520. */
+	.band-row > .pane-title[data-flush] {
+		margin-left: 0;
 	}
 	/* The right-hand pane: side threads and Settings. Its slot is as wide as
 	 * you dragged it, and its edge sits in the gutter beside it, as the

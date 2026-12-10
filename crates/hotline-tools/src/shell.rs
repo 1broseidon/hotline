@@ -420,9 +420,11 @@ impl RunCommand {
     }
 }
 
-/// Whether Hotline Agent can honour `shell` for this reach. Checked when the
-/// tool set is built, so the ledger is true from the first turn and a call
-/// is never offered that we cannot confine.
+/// Whether Hotline Agent can honour `shell` for this reach. The enforcement
+/// probe runs until it first passes in a process and is then reused (failures
+/// are never cached), so the ledger is true from the first turn and a call is
+/// never offered that we cannot confine. Every workspace command still runs
+/// under the sandbox and fails closed.
 pub fn shell_available(reach: Reach) -> Result<(), String> {
     match reach {
         Reach::Machine => Ok(()),

@@ -480,7 +480,7 @@ function OthersSheet({
 			<div ref={panel} tabIndex={-1} className="wz-others" data-under={under || undefined} role="dialog" aria-modal={open} aria-label="Other agents" onKeyDown={keys}>
 				<div className="wz-others-head">
 					<h2 className="wz-others-title">Other agents</h2>
-					<p className="wz-others-lead">Best effort · downloaded on first use</p>
+					<p className="wz-others-lead">Best effort · downloaded when used</p>
 				</div>
 				<Scroll className="wz-others-scroll" scrollerRef={scroller}>
 					<div className="wz-rows wz-others-body">

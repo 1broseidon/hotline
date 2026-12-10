@@ -176,7 +176,13 @@ const MUSE: &str = "muse-acp";
 /// and is Grok Build's now ([`grok_build`]). `muse-code` is the catalogue's
 /// own entry for Meta's Muse Code, a download of its release; Hotline runs
 /// Muse Code as the person's own `muse`, with their login, under `muse-acp`.
-pub const ALIASES: &[(&str, &str)] = &[(CURSOR, GROK_BUILD), ("muse-code", MUSE)];
+/// `opencode-v2` is the catalogue's second, legacy id for opencode, a download
+/// of its release; Hotline runs opencode as the person's own CLI.
+pub const ALIASES: &[(&str, &str)] = &[
+    (CURSOR, GROK_BUILD),
+    ("muse-code", MUSE),
+    ("opencode-v2", "opencode"),
+];
 
 /// The id a stored or sent backend id stands for: an alias is the agent it
 /// names, any other id itself.
@@ -2154,6 +2160,8 @@ mod tests {
             assert!(!is_alias(id));
         }
         assert!(is_alias("cursor") && is_alias("muse-code"));
+        assert!(is_alias("opencode-v2"));
+        assert_eq!(canonical("opencode-v2"), "opencode");
         for (alias, agent) in ALIASES {
             assert!(NATIVE.iter().any(|native| native.id == *agent), "{alias}");
             assert!(!is_alias(agent));

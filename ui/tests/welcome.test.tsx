@@ -378,7 +378,7 @@ describe("step 1, the other agents", () => {
 		expect(heading()).toBe("Get an agent ready");
 		const words = sheet()!.textContent ?? "";
 		expect(words).toContain("Other agents");
-		expect(words).toContain("Best effort · downloaded on first use");
+		expect(words).toContain("Best effort · downloaded when used");
 		// Names in a grid, alphabetical as the desk lists them, the ones to install yourself dimmer after them under one label.
 		expect(grids()).toEqual([
 			["AAmp", "KKimi CLI", "OOpenCode"],

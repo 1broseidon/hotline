@@ -27,7 +27,7 @@ export const SETUP_DOCS = "https://hotline.dev/docs/setup/teammates/";
  * desk runs as the person's `muse` under `muse-acp`. Read as that agent,
  * never a row of their own.
  */
-const ALIASES: Readonly<Record<string, string>> = { cursor: "grok-build", "muse-code": "muse-acp" };
+const ALIASES: Readonly<Record<string, string>> = { cursor: "grok-build", "muse-code": "muse-acp", "opencode-v2": "opencode" };
 
 /** The agent an id stands for: an alias is the agent it names. */
 export function canonicalAgent(id: string): string {

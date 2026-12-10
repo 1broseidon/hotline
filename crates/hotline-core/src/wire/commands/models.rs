@@ -389,12 +389,7 @@ pub(super) async fn set_backend(
         room.agent_switch_refused(persona_id, backend_id, kind, &said);
         Err(said)
     };
-    match room
-        .backends()
-        .await
-        .into_iter()
-        .find(|backend| backend.id == backend_id)
-    {
+    match room.backend(backend_id).await {
         None => {
             return refused(
                 "no_agent",

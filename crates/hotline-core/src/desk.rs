@@ -1159,16 +1159,7 @@ impl RoomHandle for Desk {
     /// Hotline Agent first, then whatever the ACP catalogue and the PATH say,
     /// each with the models it last reported here.
     async fn backends(&self) -> Vec<BackendChoice> {
-        let mut choices = vec![BackendChoice {
-            id: HOTLINE_BACKEND_ID.to_string(),
-            name: "Hotline Agent".to_string(),
-            description: "Hotline's own agent. Runs any model from the providers you connect."
-                .to_string(),
-            unavailable: None,
-            models: None,
-            sign_in: None,
-            checking: None,
-        }];
+        let mut choices = vec![hotline_backend_choice()];
         let root = self.log.root();
         self.look_at_agents();
         let listing = acp::models::Listing::read(root);
@@ -1184,6 +1175,29 @@ impl RoomHandle for Desk {
             });
         }
         choices
+    }
+
+    async fn backend(&self, backend_id: &str) -> Option<BackendChoice> {
+        if backend_id == HOTLINE_BACKEND_ID {
+            return Some(hotline_backend_choice());
+        }
+        let root = self.log.root();
+        acp::registry::refresh_in_background(root);
+        let backend = acp::registry::known(root, backend_id)?;
+        // `backends()` lists canonical ids only (aliases like "cursor" are not rows).
+        if backend.id != backend_id {
+            return None;
+        }
+        let listing = acp::models::Listing::read(root);
+        Some(BackendChoice {
+            models: listing.models(&backend.id),
+            sign_in: listing.needs_sign_in(&backend.id).then_some(true),
+            checking: listing.first_look_under_way(&backend).then_some(true),
+            id: backend.id,
+            name: backend.name,
+            description: backend.description,
+            unavailable: backend.unavailable,
+        })
     }
 
     fn credentials(&self) -> Vec<Credential> {
@@ -2081,6 +2095,19 @@ impl Desk {
     }
 }
 
+fn hotline_backend_choice() -> BackendChoice {
+    BackendChoice {
+        id: HOTLINE_BACKEND_ID.to_string(),
+        name: "Hotline Agent".to_string(),
+        description: "Hotline's own agent. Runs any model from the providers you connect."
+            .to_string(),
+        unavailable: None,
+        models: None,
+        sign_in: None,
+        checking: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Desk;
@@ -2537,6 +2564,49 @@ mod tests {
         assert_eq!(
             scans, 1,
             "Desk::backends() rescanned the registry {scans} times"
+        );
+    }
+
+    /// Validating a single backend resolves only that entry without scanning
+    /// the whole catalogue, and preserves alias rejection.
+    #[tokio::test]
+    async fn backend_lookup_skips_full_registry_scan() {
+        use crate::wire::RoomHandle;
+
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        let room = Room::with_agents(
+            log.clone(),
+            Arc::new(TestKeys),
+            Arc::new(RetainingAgents::default()),
+        );
+        let vault = Arc::new(Vault::open(root.path(), log.clone()).unwrap());
+        let desk = Desk {
+            voice: crate::voice::Calls::new(
+                log.clone(),
+                crate::voice::room::RoomSide::new(Arc::downgrade(&room), vault.clone()),
+                None,
+            ),
+            log,
+            room,
+            mcp_oauth: Arc::new(crate::mcp::McpOAuth::new(vault.clone())),
+            vault,
+            logins: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        let _ = crate::driver::acp::registry::take_cached_backends_calls();
+        let hotline = desk
+            .backend(crate::driver::HOTLINE_BACKEND_ID)
+            .await
+            .unwrap();
+        assert_eq!(hotline.id, crate::driver::HOTLINE_BACKEND_ID);
+        assert!(desk.backend("claude-acp").await.is_some());
+        assert!(desk.backend("cursor").await.is_none());
+        assert!(desk.backend("no-such-agent").await.is_none());
+        assert_eq!(
+            crate::driver::acp::registry::take_cached_backends_calls(),
+            0,
+            "Desk::backend() must not scan all backends"
         );
     }
 }

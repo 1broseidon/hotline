@@ -267,10 +267,8 @@ impl Room {
             },
         );
         self.tell_switch(persona_id);
-        let name = crate::driver::acp::registry::cached_backends(self.log.root())
-            .into_iter()
-            .find(|backend| backend.id == target)
-            .map_or(target, |backend| backend.name);
+        let name =
+            crate::driver::acp::registry::name_of(self.log.root(), &target).unwrap_or(target);
         self.write(
             persona_id,
             &TranscriptEvent::Notice {

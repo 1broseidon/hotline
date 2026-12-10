@@ -287,95 +287,151 @@ pub(crate) fn take_cached_backends_calls() -> usize {
     CACHED_BACKENDS_CALLS.with(|calls| calls.replace(0))
 }
 
+fn native_backend(native: &Native, machine: &mut Option<Machine>) -> Backend {
+    let (command, found, args) = if native.id == GROK_BUILD {
+        let install = grok_build::here();
+        (
+            install.command(),
+            install.path().map(Path::to_path_buf),
+            install.args(),
+        )
+    } else {
+        (native.command, which(native.command), native.args)
+    };
+    let unavailable = found
+        .is_none()
+        .then(|| machine.get_or_insert_with(Machine::here).missing(command));
+    Backend {
+        id: native.id.to_string(),
+        name: native.name.to_string(),
+        description: native.description.to_string(),
+        launch: Some(Launch {
+            command: found.as_deref().map_or_else(
+                || command.to_string(),
+                |found| found.to_string_lossy().into_owned(),
+            ),
+            args: args.iter().map(|arg| (*arg).to_string()).collect(),
+            env: Vec::new(),
+        }),
+        archive: None,
+        unavailable,
+    }
+}
+
+fn agy_backend() -> Option<Backend> {
+    let agy = agy()?;
+    Some(Backend {
+        id: ANTIGRAVITY.to_string(),
+        name: ANTIGRAVITY_NAME.to_string(),
+        description: "Google's Antigravity CLI (agy), with its own Google sign-in.".to_string(),
+        launch: Some(Launch {
+            command: agy.to_string_lossy().into_owned(),
+            args: vec!["acp".to_string()],
+            env: Vec::new(),
+        }),
+        archive: None,
+        unavailable: None,
+    })
+}
+
+fn adapted_backend(
+    root: &Path,
+    catalogue: &Catalogue,
+    adapted: &Adapted,
+    machine: &mut Option<Machine>,
+) -> Backend {
+    // Hotline's pin is a floor: the oldest version of this package Hotline
+    // will run. The catalogue may move a hand-taught adapter to the same
+    // package at that version or newer, started with no arguments, and
+    // nothing else. An entry naming another package would run it against
+    // the person's Claude or Codex login; an older version could
+    // bring back a fixed bug; arguments could switch the adapter's own
+    // safeguards off. Any of those keeps Hotline's own pin instead.
+    let published = catalogue
+        .agents
+        .iter()
+        .find(|agent| agent.id == adapted.id)
+        .filter(|agent| {
+            agent
+                .distribution
+                .as_ref()
+                .and_then(|distribution| distribution.npx.as_ref())
+                .is_some_and(|runner| {
+                    runner.args.is_empty() && at_or_above(&runner.package, adapted.package)
+                })
+        })
+        .and_then(|agent| match start_for(root, agent)? {
+            Start::Run(launch) => Some(launch),
+            Start::Fetch(..) => None,
+        });
+    let launch = published.unwrap_or_else(|| npx(adapted.package, &[]));
+    let unavailable = missing_command_from(
+        adapted.client,
+        &launch.command,
+        &which,
+        &winget_program,
+        &mut |cmd| machine.get_or_insert_with(Machine::here).missing(cmd),
+    );
+    Backend {
+        id: adapted.id.to_string(),
+        name: adapted.name.to_string(),
+        description: adapted.description.to_string(),
+        unavailable,
+        launch: Some(launch),
+        archive: None,
+    }
+}
+
+fn catalogue_backend(root: &Path, agent: &Published, machine: &mut Option<Machine>) -> Backend {
+    let (launch, archive, unavailable) = match start_for(root, agent) {
+        None => (
+            None,
+            None,
+            Some("is not published for this computer".to_string()),
+        ),
+        Some(Start::Run(launch)) => {
+            let missing = which(&launch.command).is_none().then(|| {
+                machine
+                    .get_or_insert_with(Machine::here)
+                    .missing(&launch.command)
+            });
+            (Some(launch), None, missing)
+        }
+        // Downloadable is available: the first start fetches it.
+        Some(Start::Fetch(launch, archive)) => (Some(launch), Some(archive), None),
+    };
+    Backend {
+        id: agent.id.clone(),
+        name: agent.name.clone().unwrap_or_else(|| agent.id.clone()),
+        description: agent.description.clone().unwrap_or_default(),
+        launch,
+        archive,
+        unavailable,
+    }
+}
+
 /// The same listing without touching the network, which is what starting a
 /// session reads.
 pub fn cached_backends(root: &Path) -> Vec<Backend> {
     #[cfg(test)]
     CACHED_BACKENDS_CALLS.with(|calls| calls.set(calls.get() + 1));
     let catalogue = read_catalogue(root).unwrap_or_default();
-    let machine = Machine::here();
+    let mut machine: Option<Machine> = None;
     let mut backends: Vec<Backend> = Vec::new();
 
     for native in NATIVE {
-        let (command, found, args) = if native.id == GROK_BUILD {
-            let install = grok_build::here();
-            (
-                install.command(),
-                install.path().map(Path::to_path_buf),
-                install.args(),
-            )
-        } else {
-            (native.command, which(native.command), native.args)
-        };
-        backends.push(Backend {
-            id: native.id.to_string(),
-            name: native.name.to_string(),
-            description: native.description.to_string(),
-            launch: Some(Launch {
-                command: found.as_deref().map_or_else(
-                    || command.to_string(),
-                    |found| found.to_string_lossy().into_owned(),
-                ),
-                args: args.iter().map(|arg| (*arg).to_string()).collect(),
-                env: Vec::new(),
-            }),
-            archive: None,
-            unavailable: found.is_none().then(|| machine.missing(command)),
-        });
+        backends.push(native_backend(native, &mut machine));
     }
 
     // Google Antigravity runs on the person's own `agy` when it is new
     // enough, under the registry's id so a teammate already on it stays on
     // it; otherwise on the registry's release, as before.
-    if let Some(agy) = agy() {
-        backends.push(Backend {
-            id: ANTIGRAVITY.to_string(),
-            name: ANTIGRAVITY_NAME.to_string(),
-            description: "Google's Antigravity CLI (agy), with its own Google sign-in.".to_string(),
-            launch: Some(Launch {
-                command: agy.to_string_lossy().into_owned(),
-                args: vec!["acp".to_string()],
-                env: Vec::new(),
-            }),
-            archive: None,
-            unavailable: None,
-        });
+    if let Some(backend) = agy_backend() {
+        backends.push(backend);
     }
 
     for adapted in ADAPTED {
-        // Hotline's pin is a floor: the oldest version of this package Hotline
-        // will run. The catalogue may move a hand-taught adapter to the same
-        // package at that version or newer, started with no arguments, and
-        // nothing else. An entry naming another package would run it against
-        // the person's Claude or Codex login; an older version could
-        // bring back a fixed bug; arguments could switch the adapter's own
-        // safeguards off. Any of those keeps Hotline's own pin instead.
-        let published = catalogue
-            .agents
-            .iter()
-            .find(|agent| agent.id == adapted.id)
-            .filter(|agent| {
-                agent
-                    .distribution
-                    .as_ref()
-                    .and_then(|distribution| distribution.npx.as_ref())
-                    .is_some_and(|runner| {
-                        runner.args.is_empty() && at_or_above(&runner.package, adapted.package)
-                    })
-            })
-            .and_then(|agent| match start_for(root, agent)? {
-                Start::Run(launch) => Some(launch),
-                Start::Fetch(..) => None,
-            });
-        let launch = published.unwrap_or_else(|| npx(adapted.package, &[]));
-        backends.push(Backend {
-            id: adapted.id.to_string(),
-            name: adapted.name.to_string(),
-            description: adapted.description.to_string(),
-            unavailable: adapter_missing(&machine, adapted.client, &launch.command),
-            launch: Some(launch),
-            archive: None,
-        });
+        backends.push(adapted_backend(root, &catalogue, adapted, &mut machine));
     }
 
     let mut listed: Vec<Backend> = catalogue
@@ -385,31 +441,7 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
         // An alias's own catalogue entry (Cursor's CLI, as a download) would
         // put a second, signed-out Grok Build in front of the person.
         .filter(|agent| !grok_build::is_alias(&agent.id))
-        .map(|agent| {
-            let (launch, archive, unavailable) = match start_for(root, agent) {
-                None => (
-                    None,
-                    None,
-                    Some("is not published for this computer".to_string()),
-                ),
-                Some(Start::Run(launch)) => {
-                    let missing = which(&launch.command)
-                        .is_none()
-                        .then(|| machine.missing(&launch.command));
-                    (Some(launch), None, missing)
-                }
-                // Downloadable is available: the first start fetches it.
-                Some(Start::Fetch(launch, archive)) => (Some(launch), Some(archive), None),
-            };
-            Backend {
-                id: agent.id.clone(),
-                name: agent.name.clone().unwrap_or_else(|| agent.id.clone()),
-                description: agent.description.clone().unwrap_or_default(),
-                launch,
-                archive,
-                unavailable,
-            }
-        })
+        .map(|agent| catalogue_backend(root, agent, &mut machine))
         .collect();
     listed.sort_by(|a, b| a.name.cmp(&b.name));
     backends.append(&mut listed);
@@ -419,9 +451,25 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
 /// The backend with this id, or `None` when nothing on this machine knows it.
 pub fn known(root: &Path, backend_id: &str) -> Option<Backend> {
     let backend_id = grok_build::canonical(backend_id);
-    cached_backends(root)
-        .into_iter()
-        .find(|backend| backend.id == backend_id)
+    let mut machine: Option<Machine> = None;
+    if let Some(native) = NATIVE.iter().find(|native| native.id == backend_id) {
+        return Some(native_backend(native, &mut machine));
+    }
+    if backend_id == ANTIGRAVITY
+        && let Some(backend) = agy_backend()
+    {
+        return Some(backend);
+    }
+    if let Some(adapted) = ADAPTED.iter().find(|adapted| adapted.id == backend_id) {
+        let catalogue = read_catalogue(root).unwrap_or_default();
+        return Some(adapted_backend(root, &catalogue, adapted, &mut machine));
+    }
+    let catalogue = read_catalogue(root)?;
+    let agent = catalogue
+        .agents
+        .iter()
+        .find(|agent| agent.id == backend_id)?;
+    Some(catalogue_backend(root, agent, &mut machine))
 }
 
 /// The name a person knows this backend by, without asking the machine
@@ -733,13 +781,29 @@ pub async fn install(root: &Path, backend_id: &str) -> Result<(), String> {
     let Some(backend) = known(root, backend_id) else {
         return Ok(());
     };
-    let (Some(archive), Some(launch)) = (backend.archive, backend.launch) else {
+    install_backend(&backend).await
+}
+
+/// Resolves `backend_id` once, downloads its archive if needed, and returns its
+/// launch command.
+pub(crate) async fn install_and_launch(root: &Path, backend_id: &str) -> Result<Launch, String> {
+    let Some(backend) = known(root, backend_id) else {
+        return Err(format!(
+            "Backend \"{backend_id}\" is not an agent this machine knows. Install its CLI, or pick a different agent."
+        ));
+    };
+    install_backend(&backend).await?;
+    launch_of(&backend)
+}
+
+async fn install_backend(backend: &Backend) -> Result<(), String> {
+    let (Some(archive), Some(launch)) = (&backend.archive, &backend.launch) else {
         return Ok(());
     };
     if Path::new(&launch.command).is_file() {
         return Ok(());
     }
-    super::install::fetch(&archive, Path::new(&launch.command))
+    super::install::fetch(archive, Path::new(&launch.command))
         .await
         .map_err(|error| format!("Could not install {}: {error}", backend.name))
 }
@@ -921,12 +985,14 @@ fn folder_for(url: &str) -> String {
 /// A client winget installed counts though its link is not on PATH: the
 /// adapter starts its own copy of the CLI, not the one installed, so a
 /// missing link keeps nothing from running.
+#[cfg(test)]
 fn adapter_missing(machine: &Machine, client: &str, launcher: &str) -> Option<String> {
     missing_from(machine, client, launcher, &which, &winget_program)
 }
 
 /// [`adapter_missing`], with where a command is looked for on PATH and in
 /// winget's packages handed in.
+#[cfg(test)]
 fn missing_from(
     machine: &Machine,
     client: &str,
@@ -934,12 +1000,22 @@ fn missing_from(
     on_path: &dyn Fn(&str) -> Option<PathBuf>,
     in_winget: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Option<String> {
+    missing_command_from(client, launcher, on_path, in_winget, &mut |cmd| {
+        machine.missing(cmd)
+    })
+}
+
+fn missing_command_from(
+    client: &str,
+    launcher: &str,
+    on_path: &dyn Fn(&str) -> Option<PathBuf>,
+    in_winget: &dyn Fn(&str) -> Option<PathBuf>,
+    explain: &mut dyn FnMut(&str) -> String,
+) -> Option<String> {
     if on_path(client).is_none() && in_winget(client).is_none() {
-        return Some(machine.missing(client));
+        return Some(explain(client));
     }
-    on_path(launcher)
-        .is_none()
-        .then(|| machine.missing(launcher))
+    on_path(launcher).is_none().then(|| explain(launcher))
 }
 
 fn npx(package: &str, extra: &[String]) -> Launch {
@@ -2731,5 +2807,63 @@ broken:x:not-a-number:1:::/bin/sh
         assert_eq!(agy_version(&slow), None);
         assert!(started.elapsed() < Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(root);
+    }
+    /// Looking up a single backend resolves only that entry instead of scanning
+    /// every backend in the catalogue, and matches the full listing entry for entry.
+    #[test]
+    fn known_resolves_one_backend_without_scanning_all_backends() {
+        let root = tempfile::tempdir().unwrap();
+        let path = paths::acp_registry_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let target = serde_json::json!({
+            "archive": "https://example.com/agent.tar.gz",
+            "cmd": "./agent"
+        });
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": CATALOGUE_FORMAT,
+                "fetchedAt": now_ms(),
+                "agents": [{
+                    "id": "catalogue-agent-0",
+                    "name": "Catalogue Agent 0",
+                    "distribution": {
+                        "binary": {
+                            "darwin-aarch64": target,
+                            "darwin-x86_64": target,
+                            "linux-x86_64": target,
+                            "linux-aarch64": target,
+                            "windows-x86_64": target
+                        }
+                    }
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let all = cached_backends(root.path());
+        let _ = take_cached_backends_calls();
+        for id in [
+            "grok-build",
+            "cursor",
+            "gemini",
+            "claude-acp",
+            "codex-acp",
+            "antigravity",
+            "catalogue-agent-0",
+            "no-such-agent",
+        ] {
+            let expected = all
+                .iter()
+                .find(|backend| backend.id == grok_build::canonical(id))
+                .cloned();
+            assert_eq!(known(root.path(), id), expected, "mismatch for {id}");
+        }
+        assert_eq!(
+            take_cached_backends_calls(),
+            0,
+            "known() must not scan all backends"
+        );
     }
 }

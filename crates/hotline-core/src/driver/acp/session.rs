@@ -76,8 +76,8 @@ impl ChildAgent {
         self.kill_child();
         lock(&self.live.connection).take();
         registry::mark_started(&self.root, launch, false);
-        let name = registry::known(&self.root, &self.backend_id)
-            .map_or_else(|| self.backend_id.clone(), |backend| backend.name);
+        let name = registry::name_of(&self.root, &self.backend_id)
+            .unwrap_or_else(|| self.backend_id.clone());
         let sentence = format!(
             "{name} didn't start within {} ({}). Check that the command runs in a terminal.{}",
             spoken(bound),
@@ -185,8 +185,7 @@ impl ChildAgent {
             // the name it is listed under, and anything else by the title it
             // reports before its name: an adapter's name is its npm package,
             // `@agentclientprotocol/claude-agent-acp`.
-            session.info.agent_name = registry::known(&self.root, &self.backend_id)
-                .map(|backend| backend.name)
+            session.info.agent_name = registry::name_of(&self.root, &self.backend_id)
                 .or_else(|| {
                     initialized.agent_info.as_ref().map(|info| {
                         info.title

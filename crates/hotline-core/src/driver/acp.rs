@@ -829,8 +829,7 @@ impl Driver for ChildAgent {
         // This start runs on the catalogue it has; a day-old one is fetched
         // again behind it, for the next.
         registry::refresh_in_background(&self.root);
-        registry::install(&self.root, &self.backend_id).await?;
-        let mut launch = registry::launch(&self.root, &self.backend_id)?;
+        let mut launch = registry::install_and_launch(&self.root, &self.backend_id).await?;
         let mut mode = persona.mode_id.as_deref();
         *lock(&self.live.barred_mode) = None;
         if self.backend_id == grok_build::GROK_BUILD {

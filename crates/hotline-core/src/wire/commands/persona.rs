@@ -171,12 +171,7 @@ pub(super) async fn mobile_persona_create(
     }
     let backend_id =
         canonical(&given(backend_id).unwrap_or_else(|| default_backend_id(log))).to_string();
-    match room
-        .backends()
-        .await
-        .into_iter()
-        .find(|backend| backend.id == backend_id)
-    {
+    match room.backend(&backend_id).await {
         None => return Err(format!("There is no harness {backend_id} on this desk.")),
         Some(backend) if backend.unavailable.is_some() => {
             return Err(format!(

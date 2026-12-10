@@ -608,6 +608,14 @@ pub trait RoomHandle: Send + Sync + 'static {
 
     /// Every harness a teammate could run on here, the built-in one first.
     async fn backends(&self) -> Vec<hotline_contract::BackendChoice>;
+    /// One backend by id, avoiding a full catalogue scan when validating a
+    /// single choice.
+    async fn backend(&self, backend_id: &str) -> Option<hotline_contract::BackendChoice> {
+        self.backends()
+            .await
+            .into_iter()
+            .find(|backend| backend.id == backend_id)
+    }
 
     /// Where each harness this desk runs stands on updates, as last checked.
     /// A room that runs no harnesses has none.

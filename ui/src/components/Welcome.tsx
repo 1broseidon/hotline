@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups } from "../agents";
 import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
-import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../icons";
+import { ChevronDownIcon, ChevronRightIcon, MoreIcon, PlusIcon } from "../icons";
 import { useRoomSettings } from "../room";
 import { refreshRoomRead } from "../roomReads";
 import { HotlineMark } from "../ui/HotlineMark";
@@ -266,7 +266,9 @@ function AgentsStep({
 								<>
 									<hr className="menu-rule" />
 									<button type="button" className="menu-row" data-quiet="" onClick={() => onView("others")}>
-										<span className="menu-row-icon" />
+										<span className="menu-row-icon">
+											<MoreIcon />
+										</span>
 										<span className="menu-row-words">
 											<span className="menu-row-title">Other agents</span>
 											<span className="menu-row-under">{othersReady > 0 ? `Best effort · ${othersReady} ready` : "Best effort"}</span>

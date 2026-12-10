@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Provider } from "../generated/contract";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../icons";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, KeyIcon } from "../icons";
 import { Mark, providerMark } from "../ui/Mark";
 import { connectionMethod, jobsOf } from "./ConnectProvider";
 
@@ -70,7 +70,9 @@ export function ServicePicker({
 				<>
 					<hr className="menu-rule" />
 					<button type="button" className="menu-row" data-quiet="" aria-expanded={more} onClick={() => setMore((was) => !was)}>
-						<span className="menu-row-icon" />
+						<span className="menu-row-icon">
+							<KeyIcon />
+						</span>
 						<span className="menu-row-words">
 							<span className="menu-row-title">Use an API key</span>
 						</span>

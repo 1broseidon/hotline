@@ -182,6 +182,14 @@ export const LockIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/** A key: an API key, as against a sign-in. */
+export const KeyIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<circle cx="5.5" cy="10.5" r="2.75" />
+		<path d="M7.5 8.5 13 3M11 5l1.5 1.5M9.5 6.5 11 8" />
+	</Icon>
+);
+
 export const FileIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<path d="M9 2.5H4.75A1.25 1.25 0 0 0 3.5 3.75v8.5a1.25 1.25 0 0 0 1.25 1.25h6.5a1.25 1.25 0 0 0 1.25-1.25V6z" />

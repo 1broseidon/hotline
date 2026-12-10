@@ -3123,6 +3123,10 @@
 	.wz-nav[data-end] {
 		justify-content: flex-end;
 	}
+	/* A quiet glyph in a door row's icon column (Other agents, Use an API key). */
+	.wz-rows .menu-row[data-quiet] > .menu-row-icon {
+		color: var(--ink-3);
+	}
 	.wz-more {
 		display: flex;
 		flex-direction: column;

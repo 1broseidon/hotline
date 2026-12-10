@@ -172,6 +172,13 @@ with the known limits of this release.
 
 ### Fixed
 
+- Switching a teammate's agent, and opening the list of agents, no longer
+  wait two to three seconds once the agent catalogue is on disk: the
+  catalogue was scanned once for every agent in it. A switch to Hotline
+  Agent now lands in a few milliseconds, and one to Claude Code or Codex in
+  about the time the agent itself takes to start. Hotline Agent checks the
+  shell's sandbox once per run, not twice per start; every command still
+  runs under it.
 - The plan name Antigravity gives as each session opens no longer makes the
   kept reading of its limits look fresh, so it is read again when due.
 - A desk that can't be reached is no longer dialled a few times a second.

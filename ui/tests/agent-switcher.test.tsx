@@ -285,6 +285,44 @@ test("pressed, the tick moves to the new agent at once and beats while it starts
 	expect(under("Codex")).toBe("After this turn");
 });
 
+test("a switch pressed here that lands opens the new agent's own page; one that is refused stays on the list", async () => {
+	await showList();
+	await act(async () => rowOf("Codex").click());
+	await settle();
+	// The desk has answered, and the teammate is not there yet: the list stands.
+	expect(pressed).toEqual([]);
+	// The roster says it runs on Codex now.
+	await act(async () => {
+		const { AgentsPage } = await import("../src/components/AgentSwitcher");
+		root.render(
+			<div className="menu-pane">
+				<AgentsPage entry={entry("codex-acp")} models={roomModels} onSaid={() => {}} onOpenAgent={() => pressed.push("agent")} onOthers={() => pressed.push("others")} onProviders={() => pressed.push("providers")} />
+			</div>,
+		);
+	});
+	await settle();
+	expect(pressed).toEqual(["agent"]);
+	// Once only: nothing more on a later render.
+	await settle();
+	expect(pressed).toEqual(["agent"]);
+
+	// A teammate that came to be on another agent without a press here opens nothing.
+	await act(async () => root.unmount());
+	root = (await import("react-dom/client")).createRoot(container);
+	await showList();
+	await showList(entry("codex-acp"));
+	expect(pressed).toEqual([]);
+
+	// Refused: the row says why and the page stays.
+	await act(async () => root.unmount());
+	root = (await import("react-dom/client")).createRoot(container);
+	backendAnswer = { kind: "refuse", error: "Codex is not ready: Not installed" };
+	await showList();
+	await act(async () => rowOf("Codex").click());
+	await settle();
+	expect(pressed).toEqual([]);
+});
+
 test("a refused switch says why on the row it was pressed on, with the key that helps, and the tick never leaves the agent in use", async () => {
 	backendAnswer = { kind: "refuse", error: "Codex is not ready: Not installed" };
 	await showList();

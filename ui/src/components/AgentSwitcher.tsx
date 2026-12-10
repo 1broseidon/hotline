@@ -19,7 +19,7 @@ import { hotlineModel, useModelChoices } from "./Pickers";
  * The agents a teammate could run on, as the switcher shows them, and the
  * one switch it is part-way through or that last did not land.
  */
-function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void }) {
+function useAgents({ entry, models, onSaid, onLanded }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void; onLanded(): void }) {
 	const { persona, session } = entry;
 	const backends = useRoomRead("backends.list", "", true);
 	const openedWith = useRef(backends);
@@ -68,8 +68,26 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 	// Agents set up on their rows while the page is open: likewise.
 	const [setUpHere, setSetUpHere] = useState<ReadonlySet<string>>(new Set());
 	const deskSays = desk !== null && desk.failed !== undefined && signedPast === toldKey ? null : desk;
+	// A switch pressed here that has landed opens the new agent's own page,
+	// where its model is chosen and Back is the menu (owner, 2026-12-09): the
+	// list has nothing more to say. One that did not land stays, with why.
+	const asked = useRef<string | null>(null);
+	const runsOn = canonicalAgent(persona.backendId);
+	const failed = (pressed ?? deskSays)?.failed !== undefined;
+	const settled = pressed === null && told === undefined;
+	const landed = useRef(onLanded);
+	landed.current = onLanded;
+	useEffect(() => {
+		if (asked.current === null) return;
+		if (failed) asked.current = null;
+		else if (settled && asked.current === runsOn) {
+			asked.current = null;
+			landed.current();
+		}
+	}, [runsOn, failed, settled]);
 	const switchTo = (backendId: string, modelId: string | undefined) => {
 		onSaid(null);
+		asked.current = canonicalAgent(backendId);
 		setPressed({ backendId, waiting: busy });
 		void wire.command("session.set_backend", { personaId: persona.id, backendId, ...(modelId !== undefined ? { modelId } : {}) }).then(
 			() => setPressed((was) => (was?.backendId === backendId ? null : was)),
@@ -145,7 +163,7 @@ export function AgentsPage({
 	/** Settings › Providers, where Hotline Agent's accounts are connected. */
 	onProviders(): void;
 }) {
-	const switcher = useAgents({ entry, models, onSaid });
+	const switcher = useAgents({ entry, models, onSaid, onLanded: onOpenAgent });
 	// The agents' lists and sign-ins fill in later: read again as the page opens.
 	useEffect(() => refreshRoomRead("backends.list"), []);
 	// Rows keep the places the page opened with: a check or a sign-in that
@@ -189,7 +207,7 @@ export function AgentsPage({
  * be less tested; ready, needing a sign-in, and, folded, not installed.
  */
 export function OtherAgentsPage({ entry, models, onSaid, onOpenAgent, onProviders }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void; onOpenAgent(): void; onProviders(): void }) {
-	const switcher = useAgents({ entry, models, onSaid });
+	const switcher = useAgents({ entry, models, onSaid, onLanded: onOpenAgent });
 	const [unfolded, setUnfolded] = useState(false);
 	const placed = useRef(new Map<string, "ready" | "setup" | "missing">());
 	const groups = otherGroups(agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere, switcher.setUpHere).others);

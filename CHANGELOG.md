@@ -39,7 +39,8 @@ with the known limits of this release.
   effort it was on, the row says why ("Didn't start", "Needs sign-in") and
   the chat gets one quiet line. The menu's Agent row opens the agent in use, and
   Back there is the menu. Change agent is pinned under its models, the one way
-  to the list of agents; Back on the list is the agent's page.
+  to the list of agents; Back on the list is the agent's page,
+  and a switch that lands opens the new agent's page by itself.
 - Sign in on an agent's row runs that agent's own login, in your browser or
   in a terminal sheet over the window, with no teammate moved; the sheet
   offers "Open" and the address's host once it shows a whole sign-in link,

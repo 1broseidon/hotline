@@ -6199,7 +6199,7 @@
 	.wz-others-grid {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		column-gap: 20px;
+		column-gap: 24px;
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -6237,6 +6237,10 @@
 	/* An agent with no mark of its own wears its initial (TeammateForm.tsx WizardMark), so the names keep one edge. */
 	.wz-other > .agent-mark {
 		flex: none;
+	}
+	/* A brand's own colours would outshout its quieter name; an initial is quiet already. */
+	.wz-other[data-missing] > .agent-mark:not(.wz-initial) {
+		opacity: 0.65;
 	}
 	.wz-initial {
 		border-radius: 50%;
@@ -6281,24 +6285,37 @@
 	.wz-info-tip[data-above] {
 		translate: -50% -100%;
 	}
+	/* Dark: the sheet and the pill are near one plane, so the pill takes a
+	 * whole pixel of edge and a deeper fall. */
+	:root:not([data-theme="light"]) .wz-info-tip {
+		box-shadow:
+			0 0 0 1px var(--line-strong),
+			0 2px 4px oklch(0% 0 0 / 0.35),
+			0 16px 36px -8px oklch(0% 0 0 / 0.7);
+	}
 	/* The site's arrow: faint at rest, a step up while the pointer is on its
-	 * cell, full only on itself. The cell never fills. */
+	 * cell, full on its own small round, which alone takes a fill. The cell
+	 * never fills: it is not a key. */
 	.wz-other-site {
 		display: flex;
-		width: 24px;
-		height: 24px;
+		width: 20px;
+		height: 20px;
 		flex: none;
 		align-items: center;
 		justify-content: center;
 		margin-left: auto;
-		border-radius: var(--radius-control);
 		font-size: var(--text-sm);
 		line-height: 1;
 		color: color-mix(in oklab, var(--ink-4) 70%, transparent);
 		cursor: pointer;
+		border-radius: 6px;
 		transition:
 			color var(--dur-press) var(--ease-out),
 			background-color var(--dur-press) var(--ease-out);
+	}
+	/* Light ink is near black, so its rest is set from it: about a quarter. */
+	:root[data-theme="light"] .wz-other-site {
+		color: color-mix(in oklab, var(--ink) 28%, transparent);
 	}
 	.wz-other:hover .wz-other-site {
 		color: var(--ink-3);
@@ -6307,6 +6324,11 @@
 	.wz-other .wz-other-site:focus-visible {
 		background: var(--fill-hover);
 		color: var(--ink);
+	}
+	/* Reached by the keyboard, the arrow and the (i) ring, as rows do (.menu-row). */
+	:root:not([data-input="pointer"]) .wz-others :is(.wz-other-site, .wz-info):focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.wz-info,

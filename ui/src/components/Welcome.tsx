@@ -537,19 +537,25 @@ function OthersSheet({
 /**
  * A small (i) beside a name whose one sentence shows in the window's own tip
  * (`.tip`) while the pointer or the keyboard is on it, beneath it, or above
- * when there is no room. The sentence is the key's accessible description,
+ * when there is no room, and never past the sheet's sides. The sentence is the key's accessible description,
  * so it is read without the tip; a press shows it too, for a hand with no
  * pointer to rest.
  */
 function InfoTip({ name, about }: { name: string; about: string }) {
 	const id = useId();
 	const key = useRef<HTMLButtonElement>(null);
+	const tip = useRef<HTMLSpanElement>(null);
 	const [at, setAt] = useState<{ top: number; left: number; above: boolean } | null>(null);
 	const show = () => {
 		const box = key.current?.getBoundingClientRect();
 		if (box === undefined) return;
 		const above = box.bottom + 40 > window.innerHeight;
-		setAt({ top: above ? box.top - 6 : box.bottom + 6, left: box.left + box.width / 2, above });
+		// Centred on the (i), but kept inside the sheet: an (i) in the right column would push it past the edge.
+		const sheet = key.current?.closest(".wz-others")?.getBoundingClientRect() ?? { left: 0, right: window.innerWidth };
+		const half = (tip.current?.offsetWidth ?? 0) / 2;
+		const centre = box.left + box.width / 2;
+		const left = Math.max(sheet.left + 8 + half, Math.min(centre, sheet.right - 8 - half));
+		setAt({ top: above ? box.top - 6 : box.bottom + 6, left, above });
 	};
 	const hide = () => setAt(null);
 	return (
@@ -558,6 +564,7 @@ function InfoTip({ name, about }: { name: string; about: string }) {
 				<InfoIcon />
 			</button>
 			<span
+				ref={tip}
 				id={id}
 				role="tooltip"
 				className="tip wz-info-tip"

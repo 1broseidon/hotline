@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
@@ -193,14 +193,16 @@ function Head({ step, title, lead, shown = true }: { step: string; title: string
 }
 
 /**
- * Step 1: Hotline Agent first, as a card of its own, then the person's own
- * agents as the Agent page's rows under one label, the rest behind one row.
- * Hotline Agent is built in, so it never stands among agents that are not
- * installed: with no account its card offers the sign-ins as pills, each
- * going straight to its service, and API key the rest; connected, it says
- * which model it runs, ticked. A row signs in or sets up where it stands,
- * ready rows first, and no row moves while the step is open, so no key
- * shifts under the pointer; the list regroups when the step next opens.
+ * Step 1, in one of two looks, picked by what is ready when it comes on
+ * screen. Nothing ready: Hotline Agent leads, as a card in the accent whose
+ * pills each go straight to a service's sign-in (API key the rest), then the
+ * person's own agents under one label. Something ready: the step says so in
+ * its title and names what it found; the ready agents stand done under
+ * Ready, and everything there is to press waits under Optional, Hotline
+ * Agent as a row whose Add opens the same pills in place. A row signs in or
+ * sets up where it stands, and no row moves while the step is open, so no
+ * key shifts under the pointer; the look and the places are read afresh
+ * when the step next opens.
  * Hotline Agent's sign-ins push a view of their own inside the step; the
  * list stays behind it, so a sign-in under way on a row goes on meanwhile.
  * Other agents opens a sheet over the step (`OthersSheet`). Continue is lit
@@ -236,22 +238,25 @@ function AgentsStep({
 	const [returning, setReturning] = useState(false);
 	const [othersOpen, setOthersOpen] = useState(false);
 	const door = useRef<HTMLButtonElement>(null);
+	/* The step stands centred in the window; Hotline Agent's pills opening
+	 * would lift all of it by half their height. Opening, the step keeps the
+	 * top it had, so only what is below the row moves, until it closes. */
+	const stage = useRef<HTMLDivElement>(null);
+	const [pinned, setPinned] = useState<number | null>(null);
 	const hotline = first.find((row) => row.id === HOTLINE);
 	const hotlineReady = hotline !== undefined && isReady(hotline);
-	/* What the step leads with, and Hotline Agent's card, as they stood when
+	/* The step's look, what it found and Hotline Agent as they stood when
 	 * the step came on screen, held while it stays there, as the rows'
-	 * places are: nothing turns or moves under the pointer. With nothing
-	 * ready the card leads, in the accent; with something ready the person's
-	 * own agents lead and the card follows, calm, an option rather than a
-	 * task (Hotline Agent itself ready stays first, as the one in use). Read
-	 * afresh each time the step opens, and on the way back from the connect
-	 * view. */
-	const held = useRef<{ card: AgentRow; lead: boolean } | null>(null);
+	 * places are: nothing turns or moves under the pointer. Read afresh
+	 * each time the step opens, and on the way back from the connect view. */
+	const held = useRef<{ card: AgentRow; found: AgentRow[] } | null>(null);
 	if (view !== "agents" || !listed) held.current = null;
-	else if (held.current === null && hotline !== undefined) held.current = { card: hotline, lead: !first.some(isReady) };
+	else if (held.current === null && hotline !== undefined) held.current = { card: hotline, found: first.filter(isReady) };
 	const card = held.current?.card ?? hotline;
-	const lead = held.current?.lead ?? !first.some(isReady);
-	const cardFirst = lead || (card !== undefined && hotlineRuns(card));
+	const found = held.current?.found ?? first.filter(isReady);
+	// Nothing was ready: Hotline Agent leads, in the accent.
+	const lead = found.length === 0;
+	const cardReady = card !== undefined && hotlineRuns(card);
 
 	/* Connected, the view returns by itself once Hotline Agent has its
 	 * models, so its card comes back ready rather than still asking; a list
@@ -299,41 +304,59 @@ function AgentsStep({
 	// A best-effort agent counts once it is signed in on its row: until then the desk only knows it could fetch it.
 	const anyReady = first.some(isReady) || others.some((one) => signedHere.has(one.id) && isReady(one));
 
-	const hotlineCard = card !== undefined && (
-		<HotlineCard row={card} lead={lead} after={!cardFirst} model={model} providers={providers} disabled={returning} onSignIn={signInWith} onKey={withKey} />
-	);
 	const row = (agent: AgentRow) => (
 		<WizardRow key={agent.id} row={agent} lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
 	);
+	const ways = { providers, disabled: returning, onSignIn: signInWith, onKey: withKey };
+	const othersDoor = others.length > 0 && (
+		<button ref={door} type="button" className="menu-row" data-quiet="" aria-haspopup="dialog" onClick={() => setOthersOpen(true)}>
+			<span className="menu-row-icon">
+				<MoreIcon />
+			</span>
+			<span className="menu-row-words">
+				<span className="menu-row-title">Other agents</span>
+				<span className="menu-row-under">Best effort</span>
+			</span>
+			<ChevronRightIcon className="wz-chevron" />
+		</button>
+	);
+	// Something ready: what is done, Hotline Agent first as the one built in (in its state now, in the place it had), then everything there is to press.
+	const done = [...(hotline !== undefined && cardReady ? [hotline] : []), ...ready];
+	const optional = card !== undefined && !cardReady;
 	return (
 		<>
-			<div className="wz-stage" hidden={view !== "agents"}>
-				<Head step="1 of 2" title="Get an agent ready" lead={lead ? "One is enough to start" : "You can continue now"} shown={view === "agents"} />
+			<div ref={stage} className="wz-stage" hidden={view !== "agents"} style={pinned === null ? undefined : { marginTop: pinned }}>
+				<Head
+					step="1 of 2"
+					title={lead ? "Get an agent ready" : "You're ready to go"}
+					lead={lead ? "One is enough to start" : foundLine(found)}
+					shown={view === "agents"}
+				/>
 				{/* Drawn once the desk has said which agents it has, so the list never fills in under the pointer. */}
 				<div className="wz-rows" aria-busy={!listed}>
-					{listed && (
-						<>
-							{cardFirst && hotlineCard}
-							{own.length > 0 && <h3 className="menu-label">Your own agents</h3>}
-							{own.map(row)}
-							{!cardFirst && hotlineCard}
-							{others.length > 0 && (
-								<>
-									<hr className="menu-rule" />
-									<button ref={door} type="button" className="menu-row" data-quiet="" aria-haspopup="dialog" onClick={() => setOthersOpen(true)}>
-										<span className="menu-row-icon">
-											<MoreIcon />
-										</span>
-										<span className="menu-row-words">
-											<span className="menu-row-title">Other agents</span>
-											<span className="menu-row-under">Best effort</span>
-										</span>
-										<ChevronRightIcon className="wz-chevron" />
-									</button>
-								</>
-							)}
-						</>
-					)}
+					{listed &&
+						(lead ? (
+							<>
+								{card !== undefined && <HotlineCard row={card} model={model} {...ways} />}
+								{own.length > 0 && <h3 className="menu-label">Your own agents</h3>}
+								{own.map(row)}
+								{othersDoor !== false && (
+									<>
+										<hr className="menu-rule" />
+										{othersDoor}
+									</>
+								)}
+							</>
+						) : (
+							<>
+								{done.length > 0 && <h3 className="menu-label">Ready</h3>}
+								{done.map(row)}
+								{(optional || setup.length > 0 || othersDoor !== false) && <h3 className="menu-label">Optional</h3>}
+								{optional && <HotlineOption row={card} {...ways} onOpen={() => setPinned(stage.current?.offsetTop ?? null)} />}
+								{setup.map(row)}
+								{othersDoor}
+							</>
+						))}
 				</div>
 				{refusal}
 				<Nav onBack={() => onView("hello")}>
@@ -406,8 +429,23 @@ function hotlineRuns(row: AgentRow): boolean {
 	return kind === "ready" || kind === "signed-in" || kind === "in-use" || kind === "starting";
 }
 
-/** What Hotline Agent's card says under its name while it is not connected. */
+/** What Hotline Agent says under its name while it is not connected. */
 const BUILT_IN = "Built in · uses your subscription";
+
+/**
+ * What the step found ready as it came on screen, said as its lead: one by
+ * name, two by name while that stays short, else how many. Hotline Agent
+ * alone is connected rather than found.
+ */
+function foundLine(found: AgentRow[]): string {
+	const [one, two] = found;
+	if (one !== undefined && two === undefined) return one.id === HOTLINE ? `${one.name} is connected` : `${one.name} found`;
+	if (one !== undefined && two !== undefined && found.length === 2) {
+		const both = `${one.name} and ${two.name} found`;
+		if (both.split(" ").length <= 5) return both;
+	}
+	return `${found.length} agents found`;
+}
 
 /** The card's line: the model it runs once connected, else the row's own words, else that it is built in. */
 function cardLine(row: AgentRow, model: ConfigChoice | null): string {
@@ -426,18 +464,14 @@ function cardLine(row: AgentRow, model: ConfigChoice | null): string {
 }
 
 /**
- * Hotline Agent, the window's own agent, as a quiet card in step 1 in
- * every state. With no account it offers the sign-ins as pills, each going
- * straight to its service, then API key for the rest; leading the step
- * (`lead`: nothing was ready) it wears a faint wash of the accent, else it
- * stays neutral under the person's own agents (`after`). Connected, it says
- * the model a teammate on it runs, Ready and ticked as a ready row is. The
- * card is not a key; only its pills are.
+ * Hotline Agent, the window's own agent, as a card leading step 1 while
+ * nothing is ready. With no account it wears a faint wash of the accent
+ * and offers the sign-ins as pills (`ConnectWays`); in any other state it
+ * says what the row would, ticked once it runs. The card is not a key; only
+ * its pills are.
  */
 function HotlineCard({
 	row,
-	lead,
-	after,
 	model,
 	providers,
 	disabled,
@@ -445,10 +479,6 @@ function HotlineCard({
 	onKey,
 }: {
 	row: AgentRow;
-	/** It leads the step: nothing was ready when it came on screen. */
-	lead: boolean;
-	/** It stands under the person's own agents. */
-	after: boolean;
 	model: ConfigChoice | null;
 	providers: Provider[];
 	disabled: boolean;
@@ -457,12 +487,10 @@ function HotlineCard({
 }) {
 	const { state } = row;
 	const runs = hotlineRuns(row);
-	const asking = state.kind === "no-account";
-	const signIns = signInServices(providers);
-	const keyed = keyServices(providers).length > 0;
+	const asking = state.kind === "no-account" && hasWays(providers);
 	const line = cardLine(row, model);
 	return (
-		<section className="wz-card" data-asking={asking || undefined} data-lead={lead || undefined} data-after={after || undefined} data-checking={state.kind === "checking" || undefined} aria-label={row.name}>
+		<section className="wz-card" data-asking={asking || undefined} data-checking={state.kind === "checking" || undefined} aria-label={row.name}>
 			<div className="wz-card-head">
 				<span className="wz-card-mark">
 					<HotlineMark width={22} plain />
@@ -473,31 +501,112 @@ function HotlineCard({
 				</span>
 				{runs && <ReadyMark />}
 			</div>
-			{asking && (signIns.length > 0 || keyed) && (
-				<div className="wz-card-ways">
-					<p className="wz-card-label" aria-hidden="true">
-						Connect with
-					</p>
-					{/* Each pill says the whole of it to a screen reader ("Connect with xAI"), so the label is for the eye. */}
-					<div className="wz-pills">
-						{signIns.map((provider) => (
-							<button key={provider.id} type="button" className="wz-pill" disabled={disabled} aria-label={`Connect with ${provider.name}`} onClick={() => onSignIn(provider)}>
-								<ServiceMark name={provider.name} />
-								{provider.name}
-							</button>
-						))}
-						{keyed && (
-							<button type="button" className="wz-pill" data-quiet="" disabled={disabled} aria-label="Use an API key" onClick={onKey}>
-								<span className="agent-mark">
-									<KeyIcon />
-								</span>
-								API key
-							</button>
-						)}
-					</div>
-				</div>
-			)}
+			{asking && <ConnectWays providers={providers} disabled={disabled} onSignIn={onSignIn} onKey={onKey} />}
 		</section>
+	);
+}
+
+/**
+ * Hotline Agent offered, not pressed on, when something else is ready: an
+ * ordinary row under Optional with a quiet Add. Add opens the card's pills
+ * in place under the row, its key gone, pushing only what is below; they
+ * stay open while the step does.
+ */
+function HotlineOption({
+	row,
+	providers,
+	disabled,
+	onSignIn,
+	onKey,
+	onOpen,
+}: {
+	row: AgentRow;
+	providers: Provider[];
+	disabled: boolean;
+	onSignIn(provider: Provider): void;
+	onKey(): void;
+	/** Add was pressed: called in the same moment, before the pills are drawn. */
+	onOpen(): void;
+}) {
+	const [open, setOpen] = useState(false);
+	const ways = useRef<HTMLDivElement>(null);
+	// The key goes with the press: what had the focus moves to the first pill, which stands where the eye already is.
+	useEffect(() => {
+		if (open) ways.current?.querySelector<HTMLButtonElement>(".wz-pill")?.focus({ preventScroll: true });
+	}, [open]);
+	const offered = hasWays(providers);
+	return (
+		<div className="wz-option" data-open={open || undefined}>
+			<div className="menu-row agent-row" data-plain="">
+				<span className="menu-row-icon">
+					<WizardMark row={row} />
+				</span>
+				<span className="menu-row-words">
+					<span className="menu-row-title">{row.name}</span>
+					<span className="menu-row-under">{BUILT_IN}</span>
+				</span>
+				{offered && !open && (
+					<button type="button" className="set-key" aria-expanded={false} disabled={disabled} onClick={() => {
+							onOpen();
+							setOpen(true);
+						}}
+					>
+						Add
+					</button>
+				)}
+			</div>
+			{open && <ConnectWays ref={ways} providers={providers} disabled={disabled} onSignIn={onSignIn} onKey={onKey} />}
+		</div>
+	);
+}
+
+/** The desk offers Hotline Agent some way in: a service to sign in with, or one taking a key. */
+function hasWays(providers: Provider[]): boolean {
+	return signInServices(providers).length > 0 || keyServices(providers).length > 0;
+}
+
+/**
+ * The ways to connect Hotline Agent, as pills under its name: each sign-in
+ * goes straight to its service, API key to the list of the rest.
+ */
+function ConnectWays({
+	ref,
+	providers,
+	disabled,
+	onSignIn,
+	onKey,
+}: {
+	ref?: Ref<HTMLDivElement>;
+	providers: Provider[];
+	disabled: boolean;
+	onSignIn(provider: Provider): void;
+	onKey(): void;
+}) {
+	const signIns = signInServices(providers);
+	const keyed = keyServices(providers).length > 0;
+	return (
+		<div ref={ref} className="wz-card-ways">
+			<p className="wz-card-label" aria-hidden="true">
+				Connect with
+			</p>
+			{/* Each pill says the whole of it to a screen reader ("Connect with xAI"), so the label is for the eye. */}
+			<div className="wz-pills">
+				{signIns.map((provider) => (
+					<button key={provider.id} type="button" className="wz-pill" disabled={disabled} aria-label={`Connect with ${provider.name}`} onClick={() => onSignIn(provider)}>
+						<ServiceMark name={provider.name} />
+						{provider.name}
+					</button>
+				))}
+				{keyed && (
+					<button type="button" className="wz-pill" data-quiet="" disabled={disabled} aria-label="Use an API key" onClick={onKey}>
+						<span className="agent-mark">
+							<KeyIcon />
+						</span>
+						API key
+					</button>
+				)}
+			</div>
+		</div>
 	);
 }
 

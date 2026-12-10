@@ -189,6 +189,13 @@ const pill = (label: string) => {
 	return found;
 };
 const lead = () => seen(container.querySelectorAll(".wz-lead"))[0]?.textContent;
+/** What step 1 shows, top to bottom: the card, labels, rows by name, the rule. */
+const order = () =>
+	seen(container.querySelectorAll(".wz-rows > *")).map((one) =>
+		one.classList.contains("wz-card") ? "card" : one.classList.contains("menu-label") ? one.textContent : one.tagName === "HR" ? "rule" : one.querySelector(".menu-row-title")?.textContent,
+	);
+/** The word a ready row ends with, beside its tick. */
+const readyWord = (row: Element | undefined) => row?.querySelector(".wz-ready-word")?.textContent ?? null;
 /** Each group's rows, in order, as the step shows them. */
 const groups = () => {
 	const out: Record<string, string[]> = {};
@@ -234,14 +241,24 @@ describe("the greeting", () => {
 });
 
 describe("step 1, get an agent ready", () => {
-	test("two ready: Hotline Agent's card first, then the person's own agents under one label, ready first, the rest behind one row, Continue lit", async () => {
+	test("two ready: the person's own agents lead, ready first and saying so; Hotline Agent's card follows, calm, an option; Continue lit", async () => {
 		await toAgents();
 		expect(text()).toContain("1 of 2");
-		expect(lead()).toBe("One is enough to start");
-		// Hotline Agent is a card of its own, never a row among agents that are not installed.
+		expect(lead()).toBe("You can continue now");
+		// Hotline Agent is a card of its own, never a row among agents that are not installed; here it follows the list, before the rule.
+		expect(order()).toEqual(["Your own agents", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "card", "rule", "Other agents"]);
 		expect(card()?.getAttribute("aria-label")).toBe("Hotline Agent");
 		expect(card()?.hasAttribute("data-asking")).toBe(true);
-		expect(cardLine()).toBe("Built in · nothing to install");
+		// Calm: no wash, the pills still there to press.
+		expect(card()?.hasAttribute("data-lead")).toBe(false);
+		expect(pills()).toHaveLength(3);
+		expect(cardLine()).toBe("Built in · uses your subscription");
+		// A ready row says Ready beside its tick; the tick alone says it to a screen reader.
+		expect(readyWord(rowOf("Claude Code"))).toBe("Ready");
+		expect(readyWord(rowOf("Codex"))).toBe("Ready");
+		expect(rowOf("Codex").querySelector(".wz-ready-word")?.getAttribute("aria-hidden")).toBe("true");
+		expect(rowOf("Codex").querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
+		expect(readyWord(rowOf("Grok Build"))).toBeNull();
 		expect(card()?.textContent).toContain("Connect with");
 		expect(titles()).not.toContain("Hotline Agent");
 		expect(labels()).toEqual(["Your own agents"]);
@@ -258,10 +275,13 @@ describe("step 1, get an agent ready", () => {
 		expect(primary()?.disabled).toBe(false);
 	});
 
-	test("none ready: not an error; the card offers its sign-ins and Continue waits, grey", async () => {
+	test("none ready: not an error; the card leads in the accent with its sign-ins, and Continue waits, grey", async () => {
 		listed = noneReady();
 		await toAgents();
 		expect(lead()).toBe("One is enough to start");
+		expect(order()).toEqual(["card", "Your own agents", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
+		expect(card()?.hasAttribute("data-lead")).toBe(true);
+		expect(cardLine()).toBe("Built in · uses your subscription");
 		expect(labels()).toEqual(["Your own agents"]);
 		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
@@ -294,6 +314,10 @@ describe("step 1, get an agent ready", () => {
 		expect(lineOf("Codex")).toBe("Signed in");
 		expect(keyOf("Codex")).toBeNull();
 		expect(rowOf("Codex").querySelector('[aria-label="Signed in"]')).not.toBeNull();
+		// Its line already says so: no second word by the tick.
+		expect(readyWord(rowOf("Codex"))).toBeNull();
+		// The step keeps the look it opened with: the card still leads.
+		expect(order()[0]).toBe("card");
 		expect(primary()?.disabled).toBe(false);
 		expect(text()).toContain("One is enough to start");
 		expect(core().asked("backend.auth.cancel")).toEqual([]);
@@ -383,10 +407,14 @@ describe("step 1, get an agent ready", () => {
 		await show({ models: [gpt] });
 		await settle();
 		expect(heading()).toBe("Get an agent ready");
-		// Calm now: the model it runs, ticked as a ready row is, no wash and no pills.
+		// Calm now and first, the one in use: the model it runs, Ready and ticked as a ready row is, no wash and no pills.
+		expect(lead()).toBe("You can continue now");
+		expect(order()[0]).toBe("card");
 		expect(cardLine()).toBe("GPT-5.5 · ChatGPT");
+		expect(readyWord(card())).toBe("Ready");
 		expect(card()!.querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
 		expect(card()!.hasAttribute("data-asking")).toBe(false);
+		expect(card()!.hasAttribute("data-lead")).toBe(false);
 		expect(pills()).toEqual([]);
 		expect(card()!.textContent).not.toContain("Connect with");
 		expect(labels()).toEqual(["Your own agents"]);
@@ -427,10 +455,12 @@ describe("step 1, get an agent ready", () => {
 		listed = noneReady();
 		await toAgents();
 		expect(card()!.hasAttribute("data-asking")).toBe(true);
-		// The room's models arrive with the step open: the card does not change under the pointer.
+		// The room's models arrive with the step open: neither the card nor the step's look changes under the pointer.
 		await show({ models: [gpt] });
 		expect(heading()).toBe("Get an agent ready");
 		expect(card()!.hasAttribute("data-asking")).toBe(true);
+		expect(card()!.hasAttribute("data-lead")).toBe(true);
+		expect(lead()).toBe("One is enough to start");
 		expect(pills()).toHaveLength(3);
 		// Continue says what is true at once.
 		expect(primary()?.disabled).toBe(false);
@@ -438,8 +468,28 @@ describe("step 1, get an agent ready", () => {
 		await press("Start");
 		await settle();
 		expect(card()!.hasAttribute("data-asking")).toBe(false);
+		expect(lead()).toBe("You can continue now");
 		expect(cardLine()).toBe("GPT-5.5 · ChatGPT");
 		expect(pills()).toEqual([]);
+	});
+
+	test("Hotline Agent connected and two of the person's own ready: its card first, Ready, then the list, ready ones saying so", async () => {
+		await toAgents({ models: [gpt] });
+		expect(lead()).toBe("You can continue now");
+		expect(order()).toEqual(["card", "Your own agents", "Claude Code", "Codex", "Google Antigravity", "Grok Build", "rule", "Other agents"]);
+		expect(readyWord(card())).toBe("Ready");
+		expect(card()!.hasAttribute("data-lead")).toBe(false);
+		expect(readyWord(rowOf("Claude Code"))).toBe("Ready");
+	});
+
+	test("a service with more than one way in lists them under the head alone: no label over them", async () => {
+		await toAgents();
+		await act(async () => pill("Connect with xAI").click());
+		await settle();
+		expect(lead()).toBe("xAI");
+		expect(seen(container.querySelectorAll(".set-rule"))).toHaveLength(0);
+		expect(text()).toContain("SuperGrok or X Premium+");
+		expect(text()).toContain("Paste a key");
 	});
 
 	test("ready ones first among the person's own, in the page's order otherwise", async () => {

@@ -120,7 +120,7 @@ const toggle = async (title: string) => {
 	await act(async () => row.querySelector<HTMLInputElement>("input")!.click());
 };
 // Runs on is a row of circles with the choice in words beneath; another agent is picked in the "…" sheet.
-const runsOn = () => container.querySelector(".wz-runs-line")?.textContent ?? "";
+const runsOn = () => container.querySelector(".wz-runs-name")?.textContent ?? "";
 const circles = () => [...container.querySelectorAll<HTMLButtonElement>('.wz-circle[role="radio"]')].map((one) => one.getAttribute("aria-label"));
 const choose = async (name: string) => {
 	const circle = container.querySelector<HTMLButtonElement>(`.wz-circle[role="radio"][aria-label="${name}"]`);

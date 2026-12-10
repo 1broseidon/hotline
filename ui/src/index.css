@@ -9432,9 +9432,39 @@
 		min-width: 0;
 		flex-direction: column;
 	}
-	.wz-runs > .label,
 	.wz-helps > .label {
 		margin-bottom: 8px;
+	}
+	/* Runs on's label with the choice in words at its right, muted, on one
+	 * line; from the plus, "· Its own permissions" goes when the row is too
+	 * narrow for it (its tooltip keeps it). */
+	.wz-runs-head {
+		container-type: inline-size;
+		display: flex;
+		min-width: 0;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 8px;
+	}
+	.wz-runs-head > .label {
+		flex: none;
+		margin: 0;
+	}
+	.wz-runs-name {
+		min-width: 0;
+		margin: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	@container (max-width: 380px) {
+		.wz-runs-own {
+			display: none;
+		}
 	}
 	/* The circles start on the name field's left edge, the side pane's size
 	 * and gap; a row too narrow draws each a little smaller, all alike, as the
@@ -9449,8 +9479,23 @@
 		gap: 6px;
 	}
 	.wz-circle {
-		--tab: min(40px, (100cqi - (var(--tabs, 8) - 1) * 6px) / var(--tabs, 8));
+		--tab: min(40px, (100cqi - (var(--tabs, 8) - 1) * 6px - 9px) / var(--tabs, 8));
 		color: var(--ink-2);
+	}
+	/* "…" is more, not a fourth agent: a hairline and a little more room before it. */
+	.wz-circle-more {
+		margin-left: 9px;
+	}
+	.wz-circle-more::before {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: -8px;
+		width: 1px;
+		height: 18px;
+		translate: 0 -50%;
+		background: var(--line-strong);
+		pointer-events: none;
 	}
 	/* The one chosen: filled, as the strip's looked-at mark is, and ringed a
 	 * step firmer, so the choice reads at a glance. */
@@ -9477,16 +9522,6 @@
 		line-height: 1;
 		font-weight: 600;
 		color: var(--ink-2);
-	}
-	.wz-runs-line {
-		min-width: 0;
-		margin: 8px 0 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-3);
 	}
 
 	/* Helps with: quiet chips, the chosen one filled and ringed as a circle is. */
@@ -9534,9 +9569,9 @@
 	 * place, its words where the preset's were and its keys on its foot,
 	 * which the presets keep room for, so a switch never moves what is under. */
 	.wz-goal {
-		--goal-pad-y: 7px;
+		--goal-pad-y: 6px;
 		--goal-pad-x: 8px;
-		--goal-foot: 32px;
+		--goal-foot: 22px;
 		display: grid;
 		margin-top: 10px;
 	}
@@ -9546,7 +9581,7 @@
 	}
 	.wz-goal-words {
 		margin: 0;
-		padding: var(--goal-pad-y) var(--goal-pad-x) calc(var(--goal-pad-y) + var(--goal-foot));
+		padding: var(--goal-pad-y) var(--goal-pad-x) var(--goal-foot);
 		font-size: var(--text-md);
 		line-height: 20px;
 		color: var(--ink-3);
@@ -9570,7 +9605,7 @@
 	.wz-goal-box .wz-goal-field {
 		min-height: 0;
 		flex: 1;
-		padding: var(--goal-pad-y) var(--goal-pad-x);
+		padding: var(--goal-pad-y) var(--goal-pad-x) 0;
 		background: transparent;
 		box-shadow: none;
 		font-size: var(--text-md);
@@ -9585,7 +9620,7 @@
 		flex: none;
 		align-items: center;
 		gap: 2px;
-		padding: 0 4px 4px var(--goal-pad-x);
+		padding: 0 3px 2px var(--goal-pad-x);
 	}
 	.wz-goal-said {
 		min-width: 0;
@@ -9599,7 +9634,7 @@
 	}
 	.wz-goal-key {
 		display: inline-flex;
-		height: 24px;
+		height: 20px;
 		flex: none;
 		align-items: center;
 		justify-content: center;

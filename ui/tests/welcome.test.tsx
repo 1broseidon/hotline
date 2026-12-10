@@ -834,7 +834,7 @@ describe("step 2, the first teammate", () => {
 		await settle();
 		expect([...container.querySelectorAll('.wz-circle[role="radio"]')].map((one) => one.getAttribute("aria-label"))).toEqual(["Hotline Agent"]);
 		expect(container.querySelector('.wz-circle[aria-checked="true"]')?.getAttribute("aria-label")).toBe("Hotline Agent");
-		expect(container.querySelector(".wz-runs-line")?.textContent).toBe("Hotline Agent · GPT-5.5");
+		expect(container.querySelector(".wz-runs-name")?.textContent).toBe("Hotline Agent · GPT-5.5");
 		await press("Create");
 		await settle();
 		const draft = (core().asked("persona.create")[0] as { draft: Record<string, unknown> }).draft;

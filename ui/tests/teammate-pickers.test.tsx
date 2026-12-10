@@ -128,7 +128,11 @@ test("the wizard's circles are the ready first-class agents, in order, then the 
 	expect(more?.getAttribute("aria-haspopup")).toBe("dialog");
 	// One tab stop, on the one chosen.
 	expect(circles().map((one) => one.tabIndex)).toEqual([0, -1, -1]);
-	expect(container.querySelector(".wz-runs-line")?.textContent).toBe("Hotline Agent · GPT-5.5");
+	// The choice in words is on the label's line, said once as it changes.
+	const said = container.querySelector(".wz-runs-head .wz-runs-name");
+	expect(said?.textContent).toBe("Hotline Agent · GPT-5.5");
+	expect(said?.getAttribute("aria-live")).toBe("polite");
+	expect(more?.classList.contains("wz-circle-more")).toBe(true);
 });
 
 test("from the plus an agent that needs a sign-in has a dimmed circle too", async () => {
@@ -142,7 +146,7 @@ test("choosing a circle, by a press or the arrows, sets the draft's agent", asyn
 	await mount(true);
 	await click(circle("Codex"));
 	expect(chosen()).toBe("Codex");
-	expect(container.querySelector(".wz-runs-line")?.textContent).toBe("Codex");
+	expect(container.querySelector(".wz-runs-name")?.textContent).toBe("Codex");
 	await act(async () => circle("Codex").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
 	await settle();
 	expect(chosen()).toBe("Claude Code");
@@ -154,7 +158,7 @@ test("the other agents' sheet picks one, which gets a circle of its own", async 
 	await mount(true);
 	const more = container.querySelector<HTMLButtonElement>('.wz-circle[aria-label="Other agents"]')!;
 	await click(more);
-	expect(sheet()?.textContent).toContain("Best effort · downloaded when used");
+	expect(sheet()?.querySelector(".wz-others-lead")?.textContent).toBe("Pick one · downloaded when used");
 	// One not installed is no key; one that is, is.
 	const cells = [...sheet()!.querySelectorAll<HTMLButtonElement>("button.wz-pick")];
 	expect(cells.map((one) => one.querySelector(".wz-other-name")?.textContent)).toEqual(["Goose"]);

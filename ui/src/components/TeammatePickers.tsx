@@ -34,8 +34,8 @@ function onRadioKey(event: KeyboardEvent<HTMLElement>): void {
 /**
  * Runs on: a circle per agent, the one chosen filled and ringed, one that
  * needs something first dimmed (from the plus only), and a last circle that
- * opens the other agents. One tab stop; the arrows move the choice. Under
- * the row, the choice in words.
+ * opens the other agents, set apart by a hairline. One tab stop; the arrows
+ * move the choice. The choice in words stands at the label's right.
  */
 export function RunsOnPicker({
 	circles,
@@ -62,9 +62,15 @@ export function RunsOnPicker({
 	const stop = circles.some(({ row }) => row.id === chosen) ? chosen : circles[0]?.row.id;
 	return (
 		<div className="wz-runs">
-			<p className="label" id={label}>
-				Runs on
-			</p>
+			{/* The label, and the choice in words on its line, said once as it changes. */}
+			<div className="wz-runs-head">
+				<p className="label" id={label}>
+					Runs on
+				</p>
+				<p className="wz-runs-name" title={lineTip} aria-live="polite">
+					{line}
+				</p>
+			</div>
 			<div className="wz-circles" style={{ "--tabs": circles.length + (others ? 1 : 0) } as CSSProperties}>
 				{circles.length > 0 && (
 					<div className="wz-circle-group" role="radiogroup" aria-labelledby={label} onKeyDown={onRadioKey}>
@@ -91,14 +97,11 @@ export function RunsOnPicker({
 					</div>
 				)}
 				{others && (
-					<button ref={othersRef} type="button" className="agent-tab wz-circle" aria-label="Other agents" aria-haspopup="dialog" title="Other agents" onClick={onOthers}>
+					<button ref={othersRef} type="button" className="agent-tab wz-circle wz-circle-more" aria-label="Other agents" aria-haspopup="dialog" title="Other agents" onClick={onOthers}>
 						<StripMore />
 					</button>
 				)}
 			</div>
-			<p className="wz-runs-line" title={lineTip}>
-				{line}
-			</p>
 		</div>
 	);
 }
@@ -152,7 +155,7 @@ export function OtherAgentsPicker({
 		};
 	}, []);
 	return (
-		<Sheet label="Other agents" lead="Best effort · downloaded when used" className="wz-picks" under={under} panelRef={panel} onClose={onClose}>
+		<Sheet label="Other agents" lead="Pick one · downloaded when used" className="wz-picks" under={under} panelRef={panel} onClose={onClose}>
 				<Scroll className="wz-others-scroll" scrollerRef={scroller}>
 					<div className="wz-others-body">
 						<ul className="wz-others-grid">

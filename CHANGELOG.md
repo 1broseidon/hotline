@@ -71,19 +71,27 @@ with the known limits of this release.
 ### Changed
 
 - The first run is three quiet steps (ui/src/components/Welcome.tsx): a
-  greeting; "Get an agent ready", the Agent page's own rows under Ready and
-  Needs setup, signing in, setting up (the docs) or connecting Hotline Agent
-  on the row, with the other agents behind one row; then "Meet your first
-  teammate", a suggested name with the dice, on the first ready agent, made
-  with Create. The "Why Hotline" page, the engine cards and the progress line
-  are gone. A new conversation opens on its own empty state: the teammate's
-  face, "Say hello to …" and three things to say as pills that fill the
-  message box (Starters.tsx), with no line written in the teammate's voice.
+  greeting with six drawn faces round the mark (Hello.tsx); then the agents.
+  With one ready the step says "You're ready to go" and names what it found:
+  the ready rows under Ready ("Detected", or "Connected" for Hotline Agent),
+  and under Optional Hotline Agent with Add, the agents that need a sign-in
+  or setting up, and Other agents (one sheet listing the best-effort agents
+  with a link to each one's site). With none ready the step is "Get an agent
+  ready" and Hotline Agent's card leads with a key per account. Hotline Agent
+  connects in one sheet over the step: accounts, API key providers and the
+  sign-in itself. Then "Meet your first teammate", made with Create. The
+  "Why Hotline" page, the engine cards and the progress line are gone. A new
+  conversation opens on its own empty state: the teammate's face, "Say hello
+  to …" and three things to say as pills that fill the message box
+  (Starters.tsx), with no line written in the teammate's voice.
 - New teammate from the plus is the wizard's second step too
   (ui/src/components/TeammateForm.tsx): the face it will wear, a name with the
-  dice, "Runs on" and "Helps with" as quiet rows, and Create. An agent that
+  dice (which rolls the face too), "Runs on" as a row of the ready agents'
+  marks with "…" opening the other agents to pick from, "Helps with" as
+  chips with the goal's words under them and Custom to write your own, and
+  Create. An agent that
   needs a sign-in or an account shows its row with the key beneath; the
-  model, the goal in its own words, the folders, whole machine, background
+  model, the folders, whole machine, background
   work, the computer and the picture are behind More.
 - The conversation's menu opens on the teammate: its name, its goal (press a
   long one to read it whole) and its reach, then Threads, the next scheduled run (Next) and the last three files

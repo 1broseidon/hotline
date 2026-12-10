@@ -618,26 +618,12 @@ pub trait RoomHandle: Send + Sync + 'static {
     async fn harness_updates_check(&self) -> hotline_contract::HarnessUpdates {
         hotline_contract::HarnessUpdates::default()
     }
-    /// Updates one harness, every part of it that is behind. `at_desk` is
-    /// whether the desk's own seat asked: setting Hotline's own copy of a
-    /// CLI up again is refused anywhere else.
+    /// Updates one harness, every part of it that is behind.
     async fn harness_update(
         &self,
         _backend_id: &str,
-        _at_desk: bool,
     ) -> Result<hotline_contract::HarnessUpdate, String> {
         Err("This desk runs no agent harnesses to update.".into())
-    }
-    /// Starts installing Hotline's own copy of a harness's CLI.
-    fn harness_setup(&self, _backend_id: &str) -> Result<hotline_contract::HarnessSetup, String> {
-        Err("Not offered here".into())
-    }
-    /// Where Hotline's own copy of a harness's CLI stands.
-    fn harness_setup_status(
-        &self,
-        _backend_id: &str,
-    ) -> Result<hotline_contract::HarnessSetup, String> {
-        Err("Not offered here".into())
     }
 
     /// The skills catalog: built-ins, then the gateway folder and the

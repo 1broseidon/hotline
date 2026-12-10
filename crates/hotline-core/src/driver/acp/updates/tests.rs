@@ -443,10 +443,7 @@ async fn the_switch_to_grok_build_2_runs_on_update_and_says_so() {
         checked.harnesses[0].switch_to.as_deref(),
         Some("Grok Build 2.0")
     );
-    let done = updates
-        .update(root.path(), "grok-build", true)
-        .await
-        .unwrap();
+    let done = updates.update(root.path(), "grok-build").await.unwrap();
     assert!(
         world
             .ran()
@@ -593,10 +590,7 @@ async fn a_winget_install_is_checked_against_winget_and_updated_by_it() {
     assert_eq!(checked.harnesses[0].version.as_deref(), Some("2.1.318"));
     assert_eq!(checked.harnesses[0].latest.as_deref(), Some("2.1.333"));
 
-    let done = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
     let ran = world.ran();
     assert!(ran.contains(&WINGET_UPGRADE.to_string()), "{ran:?}");
     assert!(
@@ -638,10 +632,7 @@ async fn an_adapter_fetched_for_the_next_start_is_updated_not_unmoved() {
     updates.seed(vec![harness_for_tests("claude-acp", None, Some(spec))]);
     let checked = updates.check_seeded(root.path(), 1).await;
     assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
-    let done = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
     assert!(
         world
             .ran()
@@ -663,10 +654,7 @@ async fn an_update_that_exits_cleanly_and_changes_nothing_is_not_called_updated(
     let updates = Updates::new(world.clone());
     updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
     updates.check_seeded(root.path(), 1).await;
-    let failed = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
     assert_eq!(failed.state, HarnessUpdateState::Failed);
     assert_eq!(
         failed.detail.as_deref(),
@@ -821,10 +809,7 @@ async fn an_update_runs_the_install_checks_again_and_says_when_it_takes_effect()
     assert_eq!(checked.harnesses[0].version.as_deref(), Some("2.1.3"));
     assert_eq!(checked.harnesses[0].latest.as_deref(), Some("2.1.5"));
 
-    let done = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
     assert!(
         world
             .ran()
@@ -850,10 +835,7 @@ async fn an_update_that_fails_says_why_and_can_be_tried_again() {
     let updates = Updates::new(world.clone());
     updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
     updates.check_seeded(root.path(), 1).await;
-    let failed = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
     assert_eq!(failed.state, HarnessUpdateState::Failed);
     assert_eq!(
         failed.detail.as_deref(),
@@ -879,7 +861,7 @@ async fn an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_d
     let running = tokio::spawn({
         let updates = updates.clone();
         let root = root.path().to_path_buf();
-        async move { updates.update(&root, "claude-acp", true).await }
+        async move { updates.update(&root, "claude-acp").await }
     });
     crate::test_support::until("the update is under way", || {
         updates.view().harnesses[0].state == HarnessUpdateState::Updating
@@ -887,10 +869,7 @@ async fn an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_d
     .await;
     assert!(!updates.view().harnesses[0].can_update);
     assert_eq!(
-        updates
-            .update(root.path(), "claude-acp", true)
-            .await
-            .unwrap_err(),
+        updates.update(root.path(), "claude-acp").await.unwrap_err(),
         "claude-acp is already being updated."
     );
     gate.add_permits(1);
@@ -900,24 +879,15 @@ async fn an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_d
     );
 
     assert_eq!(
-        updates
-            .update(root.path(), "claude-acp", true)
-            .await
-            .unwrap_err(),
+        updates.update(root.path(), "claude-acp").await.unwrap_err(),
         "claude-acp has nothing to update."
     );
     assert_eq!(
-        updates
-            .update(root.path(), "missing", true)
-            .await
-            .unwrap_err(),
+        updates.update(root.path(), "missing").await.unwrap_err(),
         "missing has nothing to update."
     );
     assert_eq!(
-        updates
-            .update(root.path(), "nobody", true)
-            .await
-            .unwrap_err(),
+        updates.update(root.path(), "nobody").await.unwrap_err(),
         "That harness is not one this desk runs. Check again."
     );
 }
@@ -987,10 +957,7 @@ async fn a_codex_from_its_own_installer_is_updated_by_codex_update() {
     let checked = updates.check_seeded(root.path(), 1).await;
     assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
     assert!(checked.harnesses[0].can_update);
-    let done = updates
-        .update(root.path(), "codex-acp", true)
-        .await
-        .unwrap();
+    let done = updates.update(root.path(), "codex-acp").await.unwrap();
     assert!(
         world.ran().contains(&format!("{CODEX_LINK} update")),
         "{:?}",
@@ -1082,10 +1049,7 @@ async fn a_codex_update_that_exits_cleanly_and_changes_nothing_is_not_called_upd
     let updates = Updates::new(world.clone());
     updates.seed(vec![codex_harness()]);
     updates.check_seeded(root.path(), 1).await;
-    let failed = updates
-        .update(root.path(), "codex-acp", true)
-        .await
-        .unwrap();
+    let failed = updates.update(root.path(), "codex-acp").await.unwrap();
     assert!(world.ran().contains(&format!("{CODEX_LINK} update")));
     assert_eq!(failed.state, HarnessUpdateState::Failed);
     assert_eq!(
@@ -1107,10 +1071,7 @@ async fn a_codex_too_old_to_update_itself_fails_and_says_why() {
     let updates = Updates::new(world.clone());
     updates.seed(vec![codex_harness()]);
     updates.check_seeded(root.path(), 1).await;
-    let failed = updates
-        .update(root.path(), "codex-acp", true)
-        .await
-        .unwrap();
+    let failed = updates.update(root.path(), "codex-acp").await.unwrap();
     assert_eq!(failed.state, HarnessUpdateState::Failed);
     assert_eq!(
         failed.detail.as_deref(),
@@ -1146,10 +1107,7 @@ async fn a_cli_behind_with_no_way_to_update_it_here_offers_no_update() {
     assert_eq!(checked.harnesses[0].latest.as_deref(), Some("0.10.0"));
     assert!(!checked.harnesses[0].can_update);
     assert_eq!(
-        updates
-            .update(root.path(), "gemini", true)
-            .await
-            .unwrap_err(),
+        updates.update(root.path(), "gemini").await.unwrap_err(),
         "gemini has nothing to update."
     );
 }
@@ -1191,10 +1149,7 @@ async fn on_windows_a_cli_in_use_for_a_moment_is_tried_again_and_updated() {
     let updates = Updates::new(world.clone());
     updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
     updates.check_seeded(root.path(), 1).await;
-    let done = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
     let upgrades = world
         .ran()
         .iter()
@@ -1219,10 +1174,7 @@ async fn on_windows_a_cli_in_use_three_times_says_what_to_do() {
     let updates = Updates::new(world.clone());
     updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
     updates.check_seeded(root.path(), 1).await;
-    let failed = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
     let upgrades = world
         .ran()
         .iter()
@@ -1249,10 +1201,7 @@ async fn on_windows_a_failure_that_is_not_a_file_in_use_is_not_tried_again() {
     let updates = Updates::new(world.clone());
     updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
     updates.check_seeded(root.path(), 1).await;
-    let failed = updates
-        .update(root.path(), "claude-acp", true)
-        .await
-        .unwrap();
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
     assert_eq!(
         world
             .ran()
@@ -1337,98 +1286,21 @@ fn winget_s_packages_folder_answers_the_program_of_the_id_it_names() {
     );
 }
 
-/// Antigravity on an `agy` it runs by path shows that `agy`'s version. The
-/// person's own updates itself, so no newer one is looked for and there is
-/// nothing to press; Hotline's own copy shows the newer one the vendor's
-/// manifest named at the last daily check, still with nothing to press:
-/// the owner sets it up again at the desk (`harness.setup`).
+/// Antigravity on the person's own `agy` shows that `agy`'s version. It
+/// updates itself, so no newer one is looked for and there is nothing to
+/// press.
 #[tokio::test]
 async fn antigravity_on_agy_shows_that_agys_version() {
     let root = tempfile::tempdir().unwrap();
     let own = PathBuf::from("/home/ada/.local/bin/agy");
-    let copy = crate::paths::managed_agents_dir(root.path())
-        .join("agy")
-        .join("1.5.27")
-        .join("agy");
-    let world = Scripted::new()
-        .says("/home/ada/.local/bin/agy --version", Ok("1.5.26\n"))
-        .says(&format!("{} --version", copy.display()), Ok("1.5.27\n"));
-    let harness = |path: &Path, managed: bool| Harness {
-        program: Some(Program {
-            path: path.to_path_buf(),
-            managed,
-        }),
+    let world = Scripted::new().says("/home/ada/.local/bin/agy --version", Ok("1.5.26\n"));
+    let harness = Harness {
+        program: Some(Program { path: own }),
         ..harness_for_tests(super::super::antigravity::ANTIGRAVITY, None, None)
     };
 
-    let folded = fold(&parts_of(&world, root.path(), &harness(&own, false)).await);
+    let folded = fold(&parts_of(&world, root.path(), &harness).await);
     assert_eq!(folded.version.as_deref(), Some("1.5.26"));
     assert_eq!(folded.latest, None);
     assert!(!folded.can_update);
-
-    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    std::fs::write(
-        copy.parent().unwrap().parent().unwrap().join("latest.json"),
-        "\"1.5.28\"",
-    )
-    .unwrap();
-    let folded = fold(&parts_of(&world, root.path(), &harness(&copy, true)).await);
-    assert_eq!(folded.version.as_deref(), Some("1.5.27"));
-    assert_eq!(folded.latest.as_deref(), Some("1.5.28"));
-    assert_eq!(folded.state, HarnessUpdateState::Available);
-    assert!(folded.can_update, "Hotline updates what it installed");
-}
-
-/// Update on Hotline's own copy that is behind sets it up again at the
-/// newer version, by `harness.setup`'s path, and only from the desk's own
-/// seat: from anywhere else it is refused before anything is fetched.
-#[cfg(not(windows))]
-#[tokio::test]
-async fn update_sets_hotlines_own_copy_up_again_from_the_desk_alone() {
-    use super::super::managed::{self, AGY};
-    let root = tempfile::tempdir().unwrap();
-    let copies = managed::vendor_dir(root.path(), &AGY);
-    let old = copies.join("1.5.27").join("agy");
-    let new = copies.join("1.5.28").join("agy");
-    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-    std::fs::write(&old, b"old").unwrap();
-    std::fs::write(copies.join("latest.json"), "\"1.5.28\"").unwrap();
-    let world = Scripted::new()
-        .says(&format!("{} --version", old.display()), Ok("1.5.27\n"))
-        .says(&format!("{} --version", new.display()), Ok("1.5.28\n"));
-    let here = managed::platform(&AGY).unwrap();
-    let reach = Arc::new(managed::tests::publishing(
-        here, "1.5.28", b"new", b"new", "1.5.28",
-    ));
-    let updates = Updates::new(Arc::new(world));
-    updates.setups().use_reach(reach.clone());
-    updates.seed(vec![Harness {
-        program: Some(Program {
-            path: old.clone(),
-            managed: true,
-        }),
-        ..harness_for_tests(AGY.backend_id, None, None)
-    }]);
-    let view = updates.check_seeded(root.path(), 1).await;
-    assert!(view.harnesses[0].can_update, "{view:?}");
-
-    assert_eq!(
-        updates
-            .update(root.path(), AGY.backend_id, false)
-            .await
-            .unwrap_err(),
-        SET_UP_AT_THE_DESK
-    );
-    assert!(
-        reach.asked().is_empty(),
-        "nothing fetched away from the desk"
-    );
-
-    let done = updates
-        .update(root.path(), AGY.backend_id, true)
-        .await
-        .unwrap();
-    assert_eq!(done.state, HarnessUpdateState::Updated, "{done:?}");
-    assert_eq!(done.version.as_deref(), Some("1.5.28"));
-    assert_eq!(std::fs::read(&new).unwrap(), b"new");
 }

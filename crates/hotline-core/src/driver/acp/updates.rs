@@ -279,18 +279,13 @@ pub(crate) struct Harness {
     /// A release fetched from the registry.
     pub release: Option<Release>,
     /// The program it runs directly, by path, when it is not a CLI Hotline
-    /// knows by name: Antigravity's `agy`, the person's own or Hotline's
-    /// copy.
+    /// knows by name: the person's own Antigravity `agy`.
     pub program: Option<Program>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Program {
     pub path: PathBuf,
-    /// Whether it is Hotline's own copy ([`super::managed`]), which Hotline
-    /// updates when the owner sets it up again; the person's own updates
-    /// itself.
-    pub managed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,7 +328,6 @@ pub(crate) fn harnesses(root: &Path, used: &[String]) -> Vec<Harness> {
                 .and_then(|launch| super::plan::agy_usage::sessions_agy(launch))
                 .map(|path| Program {
                     path: path.to_path_buf(),
-                    managed: super::managed::is_managed(root, path),
                 });
             Harness {
                 cli: registry::cli_of(&backend.id).map(str::to_string),
@@ -433,20 +427,9 @@ impl Part {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
-    Run {
-        program: PathBuf,
-        args: Vec<String>,
-    },
+    Run { program: PathBuf, args: Vec<String> },
     FetchRelease,
-    /// Hotline's own copy of the CLI set up again at the newer version
-    /// (`harness.setup`'s path, [`super::managed::Setups::run`]). The
-    /// owner's at the desk only.
-    SetUp,
 }
-
-/// What an Update that would set Hotline's own copy up again says to any
-/// seat but the desk's.
-pub(crate) const SET_UP_AT_THE_DESK: &str = "Update at the desk";
 
 /// How a CLI was installed, read off where it really lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -823,34 +806,16 @@ pub(crate) fn release_part(world: &dyn World, release: &Release) -> Part {
     }
 }
 
-/// The part of a harness run on a program by path: its version, and for
-/// Hotline's own copy the newer one the vendor's manifest named at the last
-/// daily check. The person's own updates itself, so it has no step; Hotline's
-/// is set up again at the newer version, by the owner at the desk.
-pub(crate) async fn program_part(
-    world: &dyn World,
-    root: &Path,
-    harness: &Harness,
-    program: &Program,
-) -> Part {
-    let vendor = program
-        .managed
-        .then(|| super::managed::vendor_of(&harness.id))
-        .flatten();
-    // Hotline's copy is read as its newest, which is what the next session
-    // starts on, whichever copy this listing named.
-    let path = vendor
-        .and_then(|vendor| super::managed::newest(root, vendor))
-        .map_or_else(|| program.path.clone(), |(_, path)| path);
-    let installed = world.version_of(&path).await;
-    let latest = vendor.and_then(|vendor| super::managed::latest_seen(root, vendor));
-    let behind = matches!((&latest, &installed), (Some(latest), Some(installed)) if newer(latest, installed));
+/// The part of a harness run on a program by path: its version. The
+/// person's own program updates itself, so no newer one is looked for and
+/// it has no step.
+pub(crate) async fn program_part(world: &dyn World, program: &Program) -> Part {
     Part {
         kind: Kind::Cli,
-        installed,
-        latest,
-        behind,
-        step: (vendor.is_some() && behind).then_some(Step::SetUp),
+        installed: world.version_of(&program.path).await,
+        latest: None,
+        behind: false,
+        step: None,
         switch_to: None,
     }
 }
@@ -862,7 +827,7 @@ pub(crate) async fn parts_of(world: &dyn World, root: &Path, harness: &Harness) 
         parts.push(cli_part(world, cli).await);
     }
     if let Some(program) = &harness.program {
-        parts.push(program_part(world, root, harness, program).await);
+        parts.push(program_part(world, program).await);
     }
     if let Some(package) = &harness.package {
         parts.push(package_part(world, root, package));
@@ -969,8 +934,6 @@ struct State {
 pub(crate) struct Updates {
     world: Mutex<Arc<dyn World>>,
     state: Mutex<State>,
-    /// Hotline's own copies of CLIs, which an Update sets up again.
-    setups: Arc<super::managed::Setups>,
 }
 
 impl Default for Updates {
@@ -988,13 +951,7 @@ impl Updates {
         Self {
             world: Mutex::new(world),
             state: Mutex::default(),
-            setups: Arc::default(),
         }
-    }
-
-    /// Hotline's own copies of CLIs: `harness.setup`'s, and an Update's.
-    pub(crate) fn setups(&self) -> &Arc<super::managed::Setups> {
-        &self.setups
     }
 
     /// Checks and updates on a scripted machine from now on.
@@ -1092,7 +1049,6 @@ impl Updates {
         &self,
         root: &Path,
         backend_id: &str,
-        at_desk: bool,
     ) -> Result<HarnessUpdate, String> {
         let before: Vec<Part>;
         let (harness, steps) = {
@@ -1125,11 +1081,6 @@ impl Updates {
                 .filter(|part| part.behind || !part.known())
                 .filter_map(|part| part.step.clone().map(|step| (part.kind, step)))
                 .collect();
-            // Setting a copy up fetches a program from the network: the
-            // owner's at the desk itself, as `harness.setup` is.
-            if !at_desk && steps.iter().any(|(_, step)| *step == Step::SetUp) {
-                return Err(SET_UP_AT_THE_DESK.into());
-            }
             *entry = Entry::Updating(parts);
             (harness.clone(), steps)
         };
@@ -1161,7 +1112,6 @@ impl Updates {
                     world.run(program, args, UPDATE_TIMEOUT).await.map(|_| ())
                 }
                 Step::FetchRelease => world.fetch_release(root, &harness.id).await,
-                Step::SetUp => self.setups.run(root, &harness.id).await.map(|_| ()),
             };
             if let Err(error) = ran {
                 failure = Some(error);

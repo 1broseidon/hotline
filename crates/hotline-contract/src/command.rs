@@ -624,17 +624,6 @@ pub enum Command {
     /// with where it stands after. The person's action, from Updates.
     #[serde(rename = "harness.update")]
     HarnessUpdate { backend_id: String },
-    /// Installs Hotline's own copy of a harness's CLI, or a newer one over
-    /// it, for a person whose own is missing or too old: fetched from the
-    /// vendor's own address, checked, and used by sessions started after.
-    /// Answers at once with `installing`; `harness.setup_status` follows it.
-    /// The owner's action at the desk only, never a phone's or a
-    /// companion's, and never run without being asked.
-    #[serde(rename = "harness.setup")]
-    HarnessSetup { backend_id: String },
-    /// Where that copy stands. Desk only, as `harness.setup` is.
-    #[serde(rename = "harness.setup_status")]
-    HarnessSetupStatus { backend_id: String },
     /// The skills catalog: the built-ins, the gateway folder's entries valid
     /// or not, and — given a teammate — the skills in its own workspace.
     #[serde(rename = "skills.list")]

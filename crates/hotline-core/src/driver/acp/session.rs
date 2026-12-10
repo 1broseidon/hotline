@@ -13,7 +13,6 @@ impl ChildAgent {
         launch: &registry::Launch,
     ) -> Result<DriverInfo, String> {
         let readable = self.teammate.desk_readable();
-        let program = std::path::Path::new(&launch.command);
         *lock(&self.live.start_notices) = super::antigravity::environment_notice(
             &self.backend_id,
             launch,
@@ -22,11 +21,6 @@ impl ChildAgent {
         )
         .into_iter()
         .collect();
-        *lock(&self.live.start_infos) =
-            managed::behind_notice(&self.root, &self.backend_id, program)
-                .into_iter()
-                .collect();
-        *lock(&self.held) = managed::hold(&self.root, program);
         let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)

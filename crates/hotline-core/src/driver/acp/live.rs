@@ -64,8 +64,7 @@ pub(super) struct Live {
     /// What the start found worth a warning on the tape, each said once
     /// ([`super::antigravity::environment_notice`]).
     pub(super) start_notices: Mutex<Vec<String>>,
-    /// What the start says quietly on the tape, once each: a copy of
-    /// Hotline's that is behind ([`super::managed::behind`]).
+    /// What the start says quietly on the tape, once each.
     pub(super) start_infos: Mutex<Vec<String>>,
     /// The mode the teammate's record names that the start did not launch
     /// in, because the agent's own settings bar it.

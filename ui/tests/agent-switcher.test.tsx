@@ -671,7 +671,6 @@ test("Antigravity not installed is set up as every agent is: its reason, then Se
 	open.mockRestore();
 	expect(opened).toEqual([agents.SETUP_DOCS]);
 	expect(line()).toBe("Not installed");
-	expect(core().asked("harness.setup")).toEqual([]);
 	expect(core().asked("session.set_backend")).toEqual([]);
 });
 

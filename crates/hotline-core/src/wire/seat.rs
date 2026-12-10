@@ -50,17 +50,11 @@ impl Seat {
             // names a file on the desk's own disk and a restore restarts the
             // desk: both are the desk's, or `hotline backup` on its computer.
             //
-            // Installing a program from the network is the owner's at the
-            // desk itself, never from a phone (`docs/security.md`, Hotline's
-            // own copy of an agent's CLI). Signing an agent in from the
-            // switcher runs that agent's own login on the desk's screen, its
-            // browser or its terminal: it is the desk's too, and an owner's
-            // phone is told to sign in there.
+            // Signing an agent in from the switcher runs that agent's own
+            // login on the desk's screen, its browser or its terminal: it is
+            // the desk's too, and an owner's phone is told to sign in there.
             Seat::Owner => {
-                !federation_command(command)
-                    && !backup_command(command)
-                    && !setup_command(command)
-                    && !agent_sign_in(command)
+                !federation_command(command) && !backup_command(command) && !agent_sign_in(command)
             }
             Seat::Link => matches!(command, Command::Ping {}) || federation_command(command),
             // A phone answers for the person: a permission card, a
@@ -208,9 +202,6 @@ impl Seat {
     pub(super) fn refusal(self, command: &Command) -> &'static str {
         if backup_command(command) {
             return BACKUP_AT_THE_DESK;
-        }
-        if setup_command(command) {
-            return SETUP_AT_THE_DESK;
         }
         if agent_sign_in(command) {
             return SIGN_IN_AT_THE_DESK;
@@ -392,18 +383,6 @@ fn backup_command(command: &Command) -> bool {
             | Command::BackupInspect { .. }
             | Command::BackupStatus {}
             | Command::BackupRelease {}
-    )
-}
-
-/// What a seat away from the desk is told when it asks to set a harness up.
-pub(super) const SETUP_AT_THE_DESK: &str = "Set up at the desk";
-
-/// Installing Hotline's own copy of a harness's CLI, and reading how it
-/// stands: the desk's alone.
-fn setup_command(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::HarnessSetup { .. } | Command::HarnessSetupStatus { .. }
     )
 }
 

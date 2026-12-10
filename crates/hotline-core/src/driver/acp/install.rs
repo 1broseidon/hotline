@@ -273,7 +273,7 @@ fn unzip_within(file: std::fs::File, into: &Path, cap: u64, most: usize) -> Resu
 /// arrives, and its size added to what came before it against `cap`, before
 /// it is written. A sparse entry, whose size on disk its header does not
 /// give plainly, is refused.
-pub(super) fn untar(reader: impl std::io::Read, into: &Path, cap: u64) -> Result<(), String> {
+fn untar(reader: impl std::io::Read, into: &Path, cap: u64) -> Result<(), String> {
     untar_within(reader, into, cap, MAX_ENTRIES)
 }
 
@@ -370,7 +370,7 @@ fn admit(
 /// A zip carries no Unix mode unless its maker put one in, so the command is
 /// marked runnable whatever the archive said.
 #[cfg(unix)]
-pub(super) fn executable(path: &Path) -> Result<(), String> {
+fn executable(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let mut permissions = std::fs::metadata(path)
         .map_err(|error| error.to_string())?
@@ -380,7 +380,7 @@ pub(super) fn executable(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-pub(super) fn executable(_path: &Path) -> Result<(), String> {
+fn executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 

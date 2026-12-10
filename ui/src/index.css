@@ -3597,13 +3597,12 @@
 		flex: none;
 		color: var(--ink-3);
 	}
-	/* Hotline Agent's card in step 1 (Welcome.tsx HotlineCard): a quiet
-	 * raised surface that stands 8 past the rows' fill edges, so its mark
-	 * sits on the rows' icon axis, its name on their text edge and its tick
-	 * over theirs. Leading the step while it asks for an account it wears a
-	 * faint wash of the accent from its top corner; under the person's own
-	 * agents it stays neutral, an option, so Continue is the one lit thing.
-	 * Its pills are the only things to press. */
+	/* Hotline Agent's card in step 1 while nothing is ready (Welcome.tsx
+	 * HotlineCard): a raised surface that stands 8 past the rows' fill
+	 * edges, so its mark sits on the rows' icon axis, its name on their text
+	 * edge and its tick over theirs. Asking for an account it wears a faint
+	 * wash of the accent from its top corner; its pills are the only things
+	 * to press. */
 	.wz-card {
 		display: flex;
 		flex-direction: column;
@@ -3618,15 +3617,13 @@
 	}
 	.wz-card[data-asking] {
 		padding-bottom: 16px;
-	}
-	.wz-card[data-asking][data-lead] {
 		border-color: color-mix(in oklab, var(--accent) 24%, var(--line));
 		background:
 			radial-gradient(140% 160% at 0% 0%, var(--accent-soft), transparent 85%),
 			var(--raised);
 	}
 	/* On white the light palette's softer mint reads at once: it fades sooner. */
-	:root[data-theme="light"] .wz-card[data-asking][data-lead] {
+	:root[data-theme="light"] .wz-card[data-asking] {
 		background:
 			radial-gradient(120% 140% at 0% 0%, var(--accent-soft), transparent 70%),
 			var(--raised);
@@ -3637,24 +3634,12 @@
 		align-items: center;
 		gap: 8px;
 	}
-	/* Under the last row, a row's gap of air above and below, before the rule. */
-	.wz-card[data-after] {
-		margin: 16px -8px 8px;
-	}
-	/* The card's own edge is the line before Other agents: a rule right under it would double it. */
-	.wz-card[data-after] + .menu-rule {
-		visibility: hidden;
-		margin-block: 0;
-	}
-	/* The mark a size up from a row's, centred on the rows' 16 icon axis; in the accent only while it leads. */
+	/* The mark a size up from a row's, centred on the rows' 16 icon axis, in the accent. */
 	.wz-card-mark {
 		display: flex;
 		width: 24px;
 		flex: none;
 		justify-content: center;
-		color: var(--ink-2);
-	}
-	.wz-card[data-lead] .wz-card-mark {
 		color: var(--accent-ink);
 	}
 	/* A ready row's end: Ready in the quiet line's ink, then the tick. */
@@ -6524,6 +6509,29 @@
 		height: 32px;
 		min-width: 96px;
 		padding: 0 16px;
+	}
+	/* Hotline Agent's connect sheet (Welcome.tsx ConnectSheet): the other
+	 * agents' card, narrower, and held from the top rather than centred, so
+	 * its head stays where it is as its pages change height. Each page's one
+	 * way out is on the foot's left, Back's words on the rows' text edge; a
+	 * service's form sits on the head's edge. */
+	.wz-others-scrim[data-top] {
+		place-items: start center;
+		padding: clamp(24px, 12vh, 96px) 0 24px;
+	}
+	.wz-connect-sheet {
+		width: min(500px, calc(100% - 32px));
+		max-height: 100%;
+	}
+	.wz-sheet-exit {
+		margin-right: auto;
+		margin-left: -10px;
+	}
+	.wz-sheet-form {
+		padding: 8px 8px 0;
+	}
+	.wz-sheet-form .wz-others-foot {
+		margin: 0;
 	}
 	.model-sizes .segmented {
 		flex: none;

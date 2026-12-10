@@ -1,10 +1,13 @@
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { InfoIcon } from "../icons";
 
 /*
- * What the Other agents sheets share: the setup wizard's list of names
- * (Welcome.tsx OthersSheet) and the new teammate's picker of one
- * (TeammatePickers.tsx OtherAgentsPicker). Both are drawn on `.wz-others`.
+ * What the sheets over the setup wizard and the new teammate form share:
+ * Hotline Agent's connect sheet and the Other agents list (Welcome.tsx
+ * ConnectSheet, OthersSheet), and the new teammate's picker of one other
+ * agent (TeammatePickers.tsx OtherAgentsPicker). All are drawn on
+ * `.wz-others`, in one frame (`Sheet`).
  */
 
 /** What the (i) beside an agent that runs the person's own install says when it is absent. */
@@ -18,7 +21,7 @@ const STOPS = 'button:not(:disabled), [href], input:not(:disabled), [tabindex]:n
  * opened over this one (a terminal sign-in) pass through React's tree but
  * are its own.
  */
-export function sheetKeys(event: KeyboardEvent<HTMLElement>, onClose: () => void): void {
+function sheetKeys(event: KeyboardEvent<HTMLElement>, onClose: () => void): void {
 	const sheet = event.currentTarget;
 	if (!sheet.contains(event.target as Node)) return;
 	if (event.key === "Escape") {
@@ -39,6 +42,59 @@ export function sheetKeys(event: KeyboardEvent<HTMLElement>, onClose: () => void
 		event.preventDefault();
 		first.focus();
 	}
+}
+
+/**
+ * A sheet over the window: the scrim, the card with its title and one lead
+ * line, and the sheet's keys. A press on the scrim, Escape, or whatever key
+ * the sheet's foot gives closes it. `open` false keeps it mounted but
+ * hidden (the Other agents list, so a sign-in on its row goes on); `top`
+ * sets it over another sheet's place; `under` says there is more below the
+ * card's scroll.
+ */
+export function Sheet({
+	label,
+	lead,
+	className,
+	open = true,
+	top = false,
+	under = false,
+	panelRef,
+	onClose,
+	children,
+}: {
+	label: string;
+	lead: ReactNode;
+	className?: string;
+	open?: boolean;
+	top?: boolean;
+	under?: boolean;
+	panelRef: Ref<HTMLDivElement>;
+	onClose(): void;
+	children: ReactNode;
+}) {
+	return createPortal(
+		// biome-ignore lint/a11y/noStaticElementInteractions: a press on the scrim is the pointer's way out; the keyboard's is Escape or the foot's key.
+		<div className="wz-others-scrim" hidden={!open} data-top={top ? "" : undefined} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+			<div
+				ref={panelRef}
+				tabIndex={-1}
+				className={className === undefined ? "wz-others" : `wz-others ${className}`}
+				data-under={under || undefined}
+				role="dialog"
+				aria-modal={open}
+				aria-label={label}
+				onKeyDown={(event) => sheetKeys(event, onClose)}
+			>
+				<div className="wz-others-head">
+					<h2 className="wz-others-title">{label}</h2>
+					<p className="wz-others-lead">{lead}</p>
+				</div>
+				{children}
+			</div>
+		</div>,
+		document.body,
+	);
 }
 
 /**

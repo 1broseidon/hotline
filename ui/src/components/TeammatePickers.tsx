@@ -1,5 +1,4 @@
 import { type CSSProperties, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { type AgentRow, SETUP_DOCS } from "../agents";
 import { GOALS } from "../goals";
 import { CheckIcon, SparkleIcon } from "../icons";
@@ -7,7 +6,7 @@ import { openLink } from "../native";
 import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
 import { StripMark, StripMore } from "./AgentSwitcher";
-import { InfoTip, NOT_INSTALLED, sheetKeys } from "./SheetParts";
+import { InfoTip, NOT_INSTALLED, Sheet } from "./SheetParts";
 import { WizardMark } from "./TeammateForm";
 
 /*
@@ -152,23 +151,8 @@ export function OtherAgentsPicker({
 			watch?.disconnect();
 		};
 	}, []);
-	return createPortal(
-		// biome-ignore lint/a11y/noStaticElementInteractions: a press on the scrim is the pointer's way out; the keyboard's is Escape or Cancel.
-		<div className="wz-others-scrim" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-			<div
-				ref={panel}
-				tabIndex={-1}
-				className="wz-others wz-picks"
-				data-under={under || undefined}
-				role="dialog"
-				aria-modal
-				aria-label="Other agents"
-				onKeyDown={(event) => sheetKeys(event, onClose)}
-			>
-				<div className="wz-others-head">
-					<h2 className="wz-others-title">Other agents</h2>
-					<p className="wz-others-lead">Best effort · downloaded when used</p>
-				</div>
+	return (
+		<Sheet label="Other agents" lead="Best effort · downloaded when used" className="wz-picks" under={under} panelRef={panel} onClose={onClose}>
 				<Scroll className="wz-others-scroll" scrollerRef={scroller}>
 					<div className="wz-others-body">
 						<ul className="wz-others-grid">
@@ -208,9 +192,7 @@ export function OtherAgentsPicker({
 						Cancel
 					</button>
 				</div>
-			</div>
-		</div>,
-		document.body,
+		</Sheet>
 	);
 }
 

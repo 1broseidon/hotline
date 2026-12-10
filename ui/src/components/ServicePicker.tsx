@@ -5,14 +5,25 @@ import { connectionMethod, jobsOf } from "./ConnectProvider";
 
 /**
  * The plans most people already pay for and sign in to, by the name the
- * desk lists them under, in the order Hotline Agent's card offers them.
- * Every other service is connected with a key, from one list.
+ * desk lists them under, in the order Hotline Agent's card and sheet offer
+ * them, with the line each one's row says. Every other service is
+ * connected with a key, from one list.
  */
-const SIGN_INS: readonly string[] = ["ChatGPT", "xAI", "GitHub Copilot", "OpenRouter"];
+const SIGN_INS: readonly { name: string; line: string }[] = [
+	{ name: "ChatGPT", line: "Your ChatGPT plan" },
+	{ name: "xAI", line: "SuperGrok or X Premium+" },
+	{ name: "GitHub Copilot", line: "Your Copilot plan" },
+	{ name: "OpenRouter", line: "Your OpenRouter account" },
+];
 
-/** The services Hotline Agent signs in to, in that order: the card's pills. */
+/** The services Hotline Agent signs in to, in that order: the card's pills, the sheet's rows. */
 export function signInServices(providers: Provider[]): Provider[] {
-	return SIGN_INS.flatMap((name) => providers.find((provider) => provider.name === name) ?? []);
+	return SIGN_INS.flatMap((one) => providers.find((provider) => provider.name === one.name) ?? []);
+}
+
+/** What a sign-in's row says under its name: the plan or account it uses. */
+export function signInLine(provider: Provider): string {
+	return SIGN_INS.find((one) => one.name === provider.name)?.line ?? "";
 }
 
 /** Every other service the desk lists: the ones behind the card's "API key". */

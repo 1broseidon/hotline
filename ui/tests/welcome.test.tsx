@@ -82,7 +82,10 @@ const core = () => FakeCore.all[0]!;
 const PREVIEW = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#0a273a"/></svg>';
 
 const provider = (id: string, name: string, kinds: Provider["credentialKinds"]): Provider => ({ id, name, credentialKinds: kinds, modelDiscovery: true });
-const providers: Provider[] = [provider("anthropic", "Anthropic", ["api_key"]), provider("openai", "ChatGPT", ["oauth"]), provider("xai", "xAI", ["oauth", "api_key"])];
+/** Two services with a sign-in, one with a key only. */
+const allProviders = (): Provider[] => [provider("anthropic", "Anthropic", ["api_key"]), provider("openai", "ChatGPT", ["oauth"]), provider("xai", "xAI", ["oauth", "api_key"])];
+/** What `providers.list` answers. */
+let providers: Provider[] = [];
 const backend = (id: string, name: string, more: Partial<BackendChoice> = {}): BackendChoice => ({ id, name, description: "", ...more });
 /** Two ready (Claude Code, Codex), Antigravity not installed, Grok Build signed out, one other agent ready. */
 const twoReady = (): BackendChoice[] => [
@@ -114,6 +117,7 @@ let serverAsked: number;
 beforeEach(async () => {
 	FakeCore.all = [];
 	listed = twoReady();
+	providers = allProviders();
 	welcome = fresh();
 	signInPolls = [{ state: "running", output: "" }];
 	loginStatus = { state: "pending" };
@@ -169,6 +173,17 @@ const titles = () => rows().map((one) => one.querySelector(".menu-row-title")?.t
 const rowOf = (title: string) => rows().find((one) => one.querySelector(".menu-row-title")?.textContent === title)!;
 const lineOf = (title: string) => rowOf(title).querySelector(".menu-row-under")?.textContent;
 const keyOf = (title: string) => rowOf(title).querySelector<HTMLButtonElement>(".set-key");
+/** Hotline Agent's card at the head of step 1. */
+const card = () => seen(container.querySelectorAll<HTMLElement>(".wz-card"))[0];
+const cardLine = () => card()?.querySelector(".menu-row-under")?.textContent;
+/** The card's pills, by what each says to a screen reader. */
+const pills = () => [...(card()?.querySelectorAll<HTMLButtonElement>(".wz-pill") ?? [])].map((one) => one.getAttribute("aria-label"));
+const pill = (label: string) => {
+	const found = card()?.querySelector<HTMLButtonElement>(`.wz-pill[aria-label="${label}"]`);
+	if (found == null) throw new Error(`No ${label} pill in: ${text()}`);
+	return found;
+};
+const lead = () => seen(container.querySelectorAll(".wz-lead"))[0]?.textContent;
 /** Each group's rows, in order, as the step shows them. */
 const groups = () => {
 	const out: Record<string, string[]> = {};
@@ -214,15 +229,18 @@ describe("the greeting", () => {
 });
 
 describe("step 1, get an agent ready", () => {
-	test("two ready: the agents as named rows under Ready and Needs setup, the rest behind one row, Continue lit", async () => {
+	test("two ready: Hotline Agent's card first, then the person's own agents under one label, ready first, the rest behind one row, Continue lit", async () => {
 		await toAgents();
 		expect(text()).toContain("1 of 2");
-		expect(text()).toContain("One is enough to start");
-		expect(labels()).toEqual(["Ready", "Needs setup"]);
-		expect(groups()).toEqual({ Ready: ["Claude Code", "Codex"], "Needs setup": ["Hotline Agent", "Google Antigravity", "Grok Build"] });
-		expect(lineOf("Hotline Agent")).toBe("ChatGPT, xAI");
-		expect(keyOf("Hotline Agent")?.textContent).toBe("Connect");
-		expect(keyOf("Hotline Agent")?.hasAttribute("data-lead")).toBe(false);
+		expect(lead()).toBe("One is enough to start");
+		// Hotline Agent is a card of its own, never a row among agents that are not installed.
+		expect(card()?.getAttribute("aria-label")).toBe("Hotline Agent");
+		expect(card()?.hasAttribute("data-asking")).toBe(true);
+		expect(cardLine()).toBe("Built in · nothing to install");
+		expect(card()?.textContent).toContain("Sign in with");
+		expect(titles()).not.toContain("Hotline Agent");
+		expect(labels()).toEqual(["Your own agents"]);
+		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(lineOf("Google Antigravity")).toBe("Not installed");
 		expect(keyOf("Google Antigravity")?.textContent).toBe("Set up↗");
 		expect(lineOf("Grok Build")).toBe("Signed out");
@@ -235,12 +253,13 @@ describe("step 1, get an agent ready", () => {
 		expect(primary()?.disabled).toBe(false);
 	});
 
-	test("none ready: not an error; Hotline Agent's Connect wears the accent and Continue waits, grey", async () => {
+	test("none ready: not an error; the card offers its sign-ins and Continue waits, grey", async () => {
 		listed = noneReady();
 		await toAgents();
-		expect(text()).toContain("Hotline Agent is quickest");
-		expect(labels()).toEqual(["Needs setup"]);
-		expect(keyOf("Hotline Agent")?.hasAttribute("data-lead")).toBe(true);
+		expect(lead()).toBe("One is enough to start");
+		expect(labels()).toEqual(["Your own agents"]);
+		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
+		expect(pills()).toEqual(["Sign in with ChatGPT", "Sign in with xAI", "Use an API key"]);
 		expect(primary()?.disabled).toBe(true);
 		expect(text()).not.toContain("Other agents");
 	});
@@ -266,7 +285,7 @@ describe("step 1, get an agent ready", () => {
 		await settle();
 		await settle();
 		expect(titles()).toEqual(before);
-		expect(groups()["Needs setup"]).toContain("Codex");
+		expect(groups()["Your own agents"]).toContain("Codex");
 		expect(lineOf("Codex")).toBe("Signed in");
 		expect(keyOf("Codex")).toBeNull();
 		expect(rowOf("Codex").querySelector('[aria-label="Signed in"]')).not.toBeNull();
@@ -308,28 +327,50 @@ describe("step 1, get an agent ready", () => {
 		expect(lineOf("Google Antigravity")).toBe("Not installed");
 	});
 
-	test("Hotline Agent's Connect pushes its accounts inside the step; connected, the view returns by itself with Hotline Agent under Ready", async () => {
+	test("the card's pills come from the desk's services: the sign-ins in their order, then API key when some service takes only a key", async () => {
+		await toAgents();
+		expect(pills()).toEqual(["Sign in with ChatGPT", "Sign in with xAI", "Use an API key"]);
+		expect([...card()!.querySelectorAll(".wz-pill")].map((one) => one.textContent)).toEqual(["ChatGPT", "xAI", "API key"]);
+		// The card is not a key: only its pills are.
+		expect(card()!.matches("button, [tabindex]")).toBe(false);
+	});
+
+	test("with only sign-in services the card has no API key pill", async () => {
+		providers = allProviders().filter((one) => one.name !== "Anthropic");
+		await toAgents();
+		expect(pills()).toEqual(["Sign in with ChatGPT", "Sign in with xAI"]);
+	});
+
+	test("a pill opens that service's sign-in at once, inside the step; Back and Cancel return to the card; connected, the card comes back ready", async () => {
 		listed = noneReady();
 		await toAgents();
-		await act(async () => keyOf("Hotline Agent")!.click());
+		await act(async () => pill("Sign in with ChatGPT").click());
+		await settle();
 		await settle();
 		expect(heading()).toBe("Connect Hotline Agent");
-		expect(text()).toContain("Pick an account you have");
-		expect(titles()).toEqual(["ChatGPT", "xAI"]);
-		expect(lineOf("ChatGPT")).toBe("Your ChatGPT plan");
-		expect(text()).toContain("Use an API key");
-		// Back returns to the step as it was.
-		await press("Back");
-		expect(heading()).toBe("Get an agent ready");
-		await act(async () => keyOf("Hotline Agent")!.click());
-		await settle();
-
-		await act(async () => button("Sign in").click());
-		await settle();
-		await settle();
+		expect(lead()).toBe("ChatGPT");
+		// Straight to the sign-in: no list of services to pick from first.
+		expect(titles()).toEqual([]);
 		expect(core().asked("credential.login")).toEqual([{ providerId: "openai" }]);
 		expect(text()).toContain("Open ChatGPT sign-in");
+		// Back returns to the step as it was.
+		await press("Back");
+		await settle();
+		expect(heading()).toBe("Get an agent ready");
+		expect(pills()).toHaveLength(3);
+		// Cancel on the sign-in returns there too, not to a list.
+		await act(async () => pill("Sign in with ChatGPT").click());
+		await settle();
+		await settle();
+		await press("Cancel");
+		await settle();
+		expect(heading()).toBe("Get an agent ready");
+		expect(core().asked("credential.login_cancel").length).toBeGreaterThan(0);
 
+		await act(async () => pill("Sign in with ChatGPT").click());
+		await settle();
+		await settle();
+		expect(core().asked("credential.login")).toHaveLength(3);
 		// The desk says it is done; the room's models follow.
 		loginStatus = { state: "done", credential: { id: "c1", providerId: "openai", label: "ChatGPT", kind: "oauth" } };
 		welcome = fresh({ providers: ["ChatGPT"], canRun: true });
@@ -339,9 +380,39 @@ describe("step 1, get an agent ready", () => {
 		await show({ models: [gpt] });
 		await settle();
 		expect(heading()).toBe("Get an agent ready");
-		expect(groups()).toEqual({ Ready: ["Hotline Agent"], "Needs setup": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
-		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
+		// Calm now: the model it runs, ticked as a ready row is, no wash and no pills.
+		expect(cardLine()).toBe("GPT-5.5 · ChatGPT");
+		expect(card()!.querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
+		expect(card()!.hasAttribute("data-asking")).toBe(false);
+		expect(pills()).toEqual([]);
+		expect(card()!.textContent).not.toContain("Sign in with");
+		expect(labels()).toEqual(["Your own agents"]);
+		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(primary()?.disabled).toBe(false);
+	});
+
+	test("API key opens the services that take a key, with no sign-ins among them; one picked asks for its key", async () => {
+		listed = noneReady();
+		await toAgents();
+		await act(async () => pill("Use an API key").click());
+		await settle();
+		expect(heading()).toBe("Connect Hotline Agent");
+		expect(lead()).toBe("Pick a provider");
+		expect(titles()).toEqual(["Anthropic"]);
+		expect(text()).not.toContain("Use an API key");
+		expect(core().asked("credential.login")).toEqual([]);
+		await act(async () => rowOf("Anthropic").click());
+		await settle();
+		expect(lead()).toBe("Anthropic");
+		expect(container.querySelector("input")).not.toBeNull();
+		await press("Back");
+		expect(heading()).toBe("Get an agent ready");
+	});
+
+	test("ready ones first among the person's own, in the page's order otherwise", async () => {
+		listed = noneReady().map((one) => (one.id === "grok-build" ? backend("grok-build", "Grok Build") : one));
+		await toAgents();
+		expect(groups()).toEqual({ "Your own agents": ["Grok Build", "Claude Code", "Codex", "Google Antigravity"] });
 	});
 });
 

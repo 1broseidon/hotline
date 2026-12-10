@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import type { ChoiceAccount, ConfigChoice, CredentialKind, PlanUsage } from "../generated/contract";
 import { HOTLINE, type LinePart, lineParts } from "../agents";
 import { planAccount } from "../plan";
-import { ArrowLeftIcon, ChevronRightIcon, CheckIcon, FastIcon, PlusIcon } from "../icons";
+import { ArrowLeftIcon, ChevronRightIcon, CheckIcon, FastIcon, PlusIcon, SparkleIcon } from "../icons";
 import { Band } from "../ui/Band";
 import { harnessMark, Mark, modelMark, providerMark } from "../ui/Mark";
 import { Scroll } from "../ui/Scroll";
@@ -467,17 +467,6 @@ export function ModelPage({
 								</button>
 							)}
 							{extra}
-							{/* Usage lives on the menu's main view; the page's foot changes the agent. */}
-							<div className="model-change-flow">
-								<hr className="menu-rule" />
-								{/* No icon column: its words stand on the content edge, with the hairline, the state line and the labels. */}
-								<button type="button" className="menu-row model-change" data-quiet="" onClick={onAgents}>
-									<span className="menu-row-words">
-										<span className="menu-row-title">Change agent</span>
-									</span>
-									<ChevronRightIcon className="model-page-chevron" />
-								</button>
-							</div>
 						</>
 					)}
 					{openGroup !== undefined && (
@@ -487,6 +476,21 @@ export function ModelPage({
 					)}
 				</div>
 			</Scroll>
+			{/* Change agent stands under the models, pinned: the one way to the list of agents, with the Agent row's own mark (owner, 2026-12-09). Usage lives on the menu's main view. */}
+			{level.kind === "main" && (
+				<div className="menu-foot model-change-foot">
+					<hr className="menu-rule" />
+					<button type="button" className="menu-row model-change" onClick={onAgents}>
+						<span className="menu-row-icon">
+							<SparkleIcon />
+						</span>
+						<span className="menu-row-words">
+							<span className="menu-row-title">Change agent</span>
+						</span>
+						<ChevronRightIcon className="model-page-chevron" />
+					</button>
+				</div>
+			)}
 		</section>
 	);
 }

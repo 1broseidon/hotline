@@ -5240,9 +5240,19 @@
 	.menu-pane .effort-slider + .model-fast {
 		margin-top: 12px;
 	}
-	/* Change agent after the models, past a hairline and a section's gap. */
-	.menu-pane .model-change-flow > .menu-rule {
-		margin: 20px 8px 8px;
+	/* Change agent pinned under the models: a hairline between the content
+	 * edges, then one filled key the pane's width, in full ink. */
+	.menu-pane .model-change-foot > .menu-rule {
+		margin: 0 8px 8px;
+	}
+	.menu-pane .model-change {
+		background: var(--fill-hover);
+	}
+	.menu-pane .model-change:hover {
+		background: var(--fill-selected);
+	}
+	.menu-pane .model-change .model-page-chevron {
+		color: var(--ink-2);
 	}
 
 	/* ------------------------------------------------------------ the agents

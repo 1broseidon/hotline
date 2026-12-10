@@ -146,20 +146,26 @@ test("the plan names the account on the state line but its usage is not on the p
 	expect(shown().querySelector(".plan-foot, .plan-meter, [aria-label='Plan usage']")).toBeNull();
 });
 
-test("Change agent at the page's foot, after a hairline under the models, is the one way to the list of agents", async () => {
+test("Change agent is pinned under the models, past a hairline, in full ink with the Agent row's mark: the one way to the list of agents", async () => {
 	const calls = await page({ choices: [], backendId: "claude-acp", modelId: "opus", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }] });
-	const flow = shown().querySelector(".menu-scroll .model-change-flow")!;
-	expect(flow.querySelector("hr.menu-rule")).not.toBeNull();
-	const row = flow.querySelector<HTMLButtonElement>("button.menu-row.model-change")!;
+	// Pinned: under the scroller, never in it (owner, 2026-12-09).
+	expect(shown().querySelector(".menu-scroll .model-change")).toBeNull();
+	const foot = shown().querySelector(":scope > .menu-foot.model-change-foot")!;
+	expect(shown().querySelector(".menu-scroll")!.compareDocumentPosition(foot) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(foot.querySelector("hr.menu-rule")).not.toBeNull();
+	const row = foot.querySelector<HTMLButtonElement>("button.menu-row.model-change")!;
 	expect(row.textContent).toBe("Change agent");
+	// Prominent: a mark in the icon column, a chevron, and not in the quiet ink.
+	expect(row.querySelector(".menu-row-icon svg")).not.toBeNull();
 	expect(row.querySelector(".model-page-chevron")).not.toBeNull();
-	// Flush on the content edge with the hairline, the state line and the labels: no icon column to indent it.
-	expect(row.querySelector(".menu-row-icon")).toBeNull();
-	expect(row.firstElementChild?.className).toBe("menu-row-words");
-	// After the models, never above them.
-	expect(models().at(-1)!.compareDocumentPosition(flow) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(row.hasAttribute("data-quiet")).toBe(false);
 	await act(async () => row.click());
 	expect(calls).toEqual(["agents"]);
+	// Under More models the page is that list alone.
+	const many = Array.from({ length: 40 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
+	await page({ choices: many, modelId: "anthropic#work/m0" });
+	await act(async () => shown().querySelector<HTMLButtonElement>(".model-more")!.click());
+	expect(shown().querySelector(".model-change")).toBeNull();
 });
 
 test("choosing another model changes it and keeps the page; the model in use, chosen again, does nothing", async () => {

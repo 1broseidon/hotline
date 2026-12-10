@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 import type { Credential, CredentialKind, Provider, ProviderJob } from "../generated/contract";
 import { CheckIcon, ChevronRightIcon, CopyIcon } from "../icons";
 import { openLink, writeClipboard } from "../native";
@@ -10,6 +10,16 @@ import { Group } from "./settings/Group";
 import { FormFoot, FormRow, Glyph, OpenRow, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
 const SIGN_IN_FAILED = "Sign-in failed";
+
+/** A form's one key, for a foot that draws its own: its words, and whether it waits. Pressed, it submits the form. */
+type FootKey = { label: string; disabled: boolean };
+
+/**
+ * A foot drawn by whoever holds the form (the setup wizard), in place of
+ * every Cancel: its own way out, and the form's one key when it has one,
+ * with the form's quiet note. Inside the form, so the key submits it.
+ */
+export type ConnectFoot = (key: FootKey | null, note?: string) => ReactNode;
 
 /**
  * Connecting one provider, in place: the method when it offers more than
@@ -26,10 +36,13 @@ export function ConnectProvider({
 	replacing,
 	label,
 	flat = false,
+	foot,
 	onConnected,
 	onCancel,
 }: {
 	provider: Provider;
+	/** Flat only: the holder's own foot, one way out for every state, so no Cancel is drawn; and the sign-in's group needs no title. */
+	foot?: ConnectFoot | undefined;
 	/** Drawn on a settings page: its groups and rows (settings/Rows.tsx), not the welcome's cards. */
 	flat?: boolean;
 	/** The connection being replaced, for a custom edit or a sign-in again. */
@@ -179,11 +192,14 @@ export function ConnectProvider({
 	};
 
 	if (provider.id === "openai-compatible") {
-		return <CustomProviderForm key={replacing?.id ?? "new"} flat={flat} credential={replacing} onSaved={(made) => void finish(made)} onCancel={onCancel} />;
+		return <CustomProviderForm key={replacing?.id ?? "new"} flat={flat} foot={flat ? foot : undefined} credential={replacing} onSaved={(made) => void finish(made)} onCancel={onCancel} />;
 	}
 
 	if (flat) {
 		const waiting = flow.k === "preparing" || flow.k === "waiting" || (flow.k === "finishing" && form.k === "choosing");
+		const said = refusal !== null && <Refusal {...refusal} />;
+		// A form with a key of its own draws the holder's foot itself, under its fields and what was said.
+		const formed = form.k === "entering" && (form.kind === "local" || form.kind === "api_key");
 		return (
 			<>
 				{form.k === "choosing" && (flow.k === "choosing" || flow.k === "refused") && (
@@ -199,10 +215,11 @@ export function ConnectProvider({
 						))}
 					</Group>
 				)}
-				{form.k === "entering" && form.kind === "local" && <LocalProviderForm flat busy={busy} onSave={(url) => void connectLocal(url)} onCancel={onCancel} />}
-				{form.k === "entering" && form.kind === "api_key" && <KeyForm flat provider={provider} busy={busy} onSave={(secret) => void saveKey(secret)} onCancel={onCancel} />}
+				{form.k === "entering" && form.kind === "local" && <LocalProviderForm flat foot={foot} said={said} busy={busy} onSave={(url) => void connectLocal(url)} onCancel={onCancel} />}
+				{form.k === "entering" && form.kind === "api_key" && <KeyForm flat foot={foot} said={said} provider={provider} busy={busy} onSave={(secret) => void saveKey(secret)} onCancel={onCancel} />}
 				{waiting && (
-					<Group title="Sign in">
+					// Under a head that already names the service, the group says nothing more.
+					<Group title={foot === undefined ? "Sign in" : undefined} label="Sign in">
 						{login === null ? (
 							<Row glyph={<Glyph state="warn" />} title={flow.k === "finishing" ? "Finishing sign-in…" : "Preparing sign-in…"} />
 						) : (
@@ -218,11 +235,22 @@ export function ConnectProvider({
 						)}
 					</Group>
 				)}
-				{refusal !== null && <Refusal {...refusal} />}
-				{waiting && (
-					<FormFoot>
-						<TextKey onClick={() => void cancelLogin()}>Cancel</TextKey>
-					</FormFoot>
+				{foot === undefined ? (
+					<>
+						{said}
+						{waiting && (
+							<FormFoot>
+								<TextKey onClick={() => void cancelLogin()}>Cancel</TextKey>
+							</FormFoot>
+						)}
+					</>
+				) : (
+					!formed && (
+						<>
+							{said}
+							{foot(null)}
+						</>
+					)
 				)}
 			</>
 		);
@@ -339,7 +367,22 @@ export function connectionMethod(kind: CredentialKind): string {
 	return kind === "oauth" ? "Sign in" : kind === "local" ? "Local server" : "API key";
 }
 
-function LocalProviderForm({ busy, flat = false, onSave, onCancel }: { busy: boolean; flat?: boolean; onSave(url: string): void; onCancel(): void }) {
+function LocalProviderForm({
+	busy,
+	flat = false,
+	foot,
+	said,
+	onSave,
+	onCancel,
+}: {
+	busy: boolean;
+	flat?: boolean;
+	foot?: ConnectFoot | undefined;
+	/** What the desk said of the last try, over the foot. */
+	said?: ReactNode;
+	onSave(url: string): void;
+	onCancel(): void;
+}) {
 	const [url, setUrl] = useState("http://localhost:11434");
 	if (flat)
 		return (
@@ -354,14 +397,21 @@ function LocalProviderForm({ busy, flat = false, onSave, onCancel }: { busy: boo
 						<input id="ollama-url" type="url" className="field font-mono text-sm" value={url} onChange={(event) => setUrl(event.target.value)} disabled={busy} spellCheck={false} autoComplete="off" />
 					</FormRow>
 				</Group>
-				<FormFoot note="Start Ollama first">
-					<TextKey disabled={busy} onClick={onCancel}>
-						Cancel
-					</TextKey>
-					<PrimaryButton type="submit" disabled={busy || !url.trim()}>
-						{busy ? "Connecting…" : "Connect"}
-					</PrimaryButton>
-				</FormFoot>
+				{foot !== undefined ? (
+					<>
+						{said}
+						{foot({ label: busy ? "Connecting…" : "Connect", disabled: busy || !url.trim() }, "Start Ollama first")}
+					</>
+				) : (
+					<FormFoot note="Start Ollama first">
+						<TextKey disabled={busy} onClick={onCancel}>
+							Cancel
+						</TextKey>
+						<PrimaryButton type="submit" disabled={busy || !url.trim()}>
+							{busy ? "Connecting…" : "Connect"}
+						</PrimaryButton>
+					</FormFoot>
+				)}
 			</form>
 		);
 	return (
@@ -407,11 +457,16 @@ function KeyForm({
 	provider,
 	busy,
 	flat = false,
+	foot,
+	said,
 	onSave,
 	onCancel,
 }: {
 	provider: Provider;
 	flat?: boolean;
+	foot?: ConnectFoot | undefined;
+	/** What the desk said of the last try, over the foot. */
+	said?: ReactNode;
 	busy: boolean;
 	onSave(secret: string): void;
 	onCancel(): void;
@@ -442,14 +497,21 @@ function KeyForm({
 						/>
 					</FormRow>
 				</Group>
-				<FormFoot note="Kept in the keychain">
-					<TextKey disabled={busy} onClick={onCancel}>
-						Cancel
-					</TextKey>
-					<PrimaryButton type="submit" disabled={busy || secret.trim() === ""}>
-						{busy ? "Saving…" : "Save key"}
-					</PrimaryButton>
-				</FormFoot>
+				{foot !== undefined ? (
+					<>
+						{said}
+						{foot({ label: busy ? "Saving…" : "Save key", disabled: busy || secret.trim() === "" }, "Kept in the keychain")}
+					</>
+				) : (
+					<FormFoot note="Kept in the keychain">
+						<TextKey disabled={busy} onClick={onCancel}>
+							Cancel
+						</TextKey>
+						<PrimaryButton type="submit" disabled={busy || secret.trim() === ""}>
+							{busy ? "Saving…" : "Save key"}
+						</PrimaryButton>
+					</FormFoot>
+				)}
 			</form>
 		);
 	return (

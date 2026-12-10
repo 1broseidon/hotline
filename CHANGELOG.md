@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
-## [0.52.0] - 2026-12-09
+## [0.52.0] - 2026-12-10
 
 The notes for the person using Hotline are in `docs/releases/0.52.0.md`,
 with the known limits of this release.

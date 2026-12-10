@@ -237,6 +237,9 @@ struct StopReading {
     named: Vec<String>,
     /// The parts that stop name the main conversation's turn.
     names_main: bool,
+    /// The all is of the helpers alone ("stop all the helpers"): the main
+    /// conversation's turn is not in it.
+    helpers_only: bool,
 }
 
 impl StopReading {
@@ -247,7 +250,11 @@ impl StopReading {
             let main = names_main(words, running);
             if part == Part::Stop {
                 reading.stops = true;
-                reading.all |= ALL.is_match(words);
+                if ALL.is_match(words) {
+                    let helpers_alone = names_helpers(words) && !main;
+                    reading.helpers_only = helpers_alone && (reading.helpers_only || !reading.all);
+                    reading.all = true;
+                }
                 reading.names_main |= main;
                 for helper in named_helpers(words, running) {
                     if !reading.named.contains(&helper.id) {
@@ -306,6 +313,14 @@ impl StopReading {
             _ => return None,
         }
         if self.all && !self.keeps {
+            // All the helpers is everything only when nothing else runs:
+            // beside the main turn it is the one helper, or the front asks.
+            if self.helpers_only && running.main.is_some() {
+                return match running.helpers.as_slice() {
+                    [only] => Some(StopWhat::Helper(only.id.clone())),
+                    _ => None,
+                };
+            }
             return Some(StopWhat::All);
         }
         if self.names_main {
@@ -349,10 +364,14 @@ fn person_allows(what: StopWhat, heard: &str, running: &RunningWork) -> Option<S
         return None;
     }
     match what {
-        StopWhat::All if person.keeps || person.names_any() => person.target(running),
+        StopWhat::All if person.keeps || person.names_any() || person.helpers_only => {
+            person.target(running)
+        }
         StopWhat::All => Some(StopWhat::All),
         StopWhat::Main => {
-            let allowed = !person.keeps_main && (person.names_main || !person.names_any());
+            let allowed = !person.keeps_main
+                && !person.helpers_only
+                && (person.names_main || !person.names_any());
             allowed.then_some(StopWhat::Main)
         }
         StopWhat::Helper(id) => {
@@ -1623,6 +1642,35 @@ mod tests {
         assert_eq!(
             route_of("Stop the Docker research and the database research."),
             Route::Check
+        );
+        // All the helpers, with the main turn running, is never the main turn:
+        // the front asks which, or takes the one helper there is.
+        let beside_main = RunningWork {
+            main: Some(item("main", "Redo the deck")),
+            ..running.clone()
+        };
+        for what in [StopWhat::All, StopWhat::Main] {
+            assert_eq!(
+                person_allows(what, "stop all the helpers", &beside_main),
+                None
+            );
+        }
+        let one_beside_main = RunningWork {
+            helpers: vec![item("e5f6a7b8", "Docker research")],
+            ..beside_main.clone()
+        };
+        assert_eq!(
+            person_allows(StopWhat::All, "stop all the helpers", &one_beside_main),
+            Some(StopWhat::Helper("e5f6a7b8".into()))
+        );
+        // With no main turn running, all the helpers is everything.
+        assert_eq!(
+            person_allows(StopWhat::All, "stop all the helpers", &running),
+            Some(StopWhat::All)
+        );
+        assert_eq!(
+            person_allows(StopWhat::All, "stop everything", &beside_main),
+            Some(StopWhat::All)
         );
         // The model's pick is held to the same reading of the person's words.
         assert_eq!(

@@ -26,7 +26,7 @@ pub fn install(root: &Path) {
     let platform = format!("{os}-{}", std::env::consts::ARCH);
     let command = format!("hotline-acp-fixture{}", std::env::consts::EXE_SUFFIX);
     let catalogue = json!({
-        "format": 2,
+        "format": 3,
         "fetchedAt": chrono::Utc::now().timestamp_millis(),
         "agents": [{
             "id": BACKEND,

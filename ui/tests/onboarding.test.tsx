@@ -129,19 +129,19 @@ async function settle() {
 }
 const text = () => container.textContent ?? "";
 
-test("the welcome's Add teammate ends on the new teammate's conversation, ready for hello", async () => {
+test("the welcome's Create ends on the new teammate's conversation, ready for hello", async () => {
 	await act(async () => {
 		root!.render(<App />);
 	});
 	await settle();
 	expect(text()).toContain("Meet your first teammate");
 
-	const name = container.querySelector<HTMLInputElement>('input[placeholder="Name your teammate"]')!;
+	const name = container.querySelector<HTMLInputElement>("input#wz-name")!;
 	await act(async () => {
 		Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(name, "Ada");
 		name.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
-	const add = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Add teammate")!;
+	const add = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Create")!;
 	await act(async () => {
 		add.click();
 	});

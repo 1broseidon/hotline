@@ -2849,8 +2849,11 @@
 		padding: 0;
 	}
 
-	/* The welcome: the whole window, one centred column, a page at a time. */
+	/* The welcome: the whole window, one centred column, a page at a time.
+	 * EmptyRoom keeps the first look (welcome-hero and the rest); the setup
+	 * wizard is the wz- parts under it. */
 	.welcome {
+		position: relative;
 		display: flex;
 		min-height: 0;
 		flex: 1;
@@ -2893,14 +2896,6 @@
 		filter: drop-shadow(0 10px 32px var(--accent-soft));
 		margin-bottom: 8px;
 	}
-	.welcome-title {
-		margin: 0;
-		font-size: 40px;
-		line-height: 1.1;
-		font-weight: 700;
-		letter-spacing: -0.025em;
-		color: var(--ink);
-	}
 	.welcome-heading {
 		margin: 0;
 		font-size: 28px;
@@ -2917,13 +2912,6 @@
 		line-height: 1.5;
 		color: var(--ink-2);
 	}
-	.welcome-note {
-		margin: 0;
-		text-align: center;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-3);
-	}
 	.welcome-actions {
 		display: flex;
 		flex-direction: column;
@@ -2937,213 +2925,181 @@
 		font-size: 15px;
 		font-weight: 600;
 	}
-	.welcome-nav {
+
+	/* The setup wizard (Welcome.tsx): three quiet steps, each one job and one
+	 * lit key, in a 440 column that narrows to the window less 48 and fits
+	 * 860 tall without scrolling. The type stops at 20, 600; the agents are
+	 * the Agent page's rows (.wz-rows shares the menu pane's row rules). */
+	.wz-stage {
+		display: flex;
+		width: min(440px, calc(100% - 48px));
+		flex-direction: column;
+		gap: 24px;
+		margin: auto;
+		padding: 40px 0;
+		animation: welcome-in 360ms var(--ease-out);
+	}
+	.wz-stage[hidden] {
+		display: none;
+	}
+	.wz-head {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		text-align: center;
+	}
+	.wz-step {
+		margin-bottom: 6px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		letter-spacing: 0.08em;
+		color: var(--ink-3);
+	}
+	.wz-title,
+	.wz-heading {
+		margin: 0;
+		font-size: var(--text-xl);
+		line-height: var(--text-xl--line-height);
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--ink);
+	}
+	.wz-heading:focus {
+		outline: none;
+	}
+	.wz-lead {
+		margin: 0;
+		font-size: var(--text-read);
+		line-height: var(--text-read--line-height);
+		color: var(--ink-2);
+	}
+	.wz-mark {
+		color: var(--accent);
+		filter: drop-shadow(0 10px 32px var(--accent-soft));
+	}
+	.wz-hello {
+		align-items: center;
+		gap: 0;
+		text-align: center;
+	}
+	.wz-hello .wz-mark {
+		margin-bottom: 28px;
+	}
+	.wz-hello .wz-lead {
+		margin-top: 6px;
+	}
+	.wz-hello .wz-cta {
+		margin-top: 32px;
+	}
+	.wz-cta {
+		height: 38px;
+		min-width: 132px;
+		padding: 0 20px;
+		border-radius: 999px;
+		font-weight: 600;
+	}
+	/* Disabled, the primary greys: never a dim accent. */
+	.wz-cta:disabled {
+		background: transparent;
+		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		color: var(--ink-3);
+		opacity: 1;
+	}
+	.wz-nav {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding-top: 4px;
+		padding-right: 8px;
 	}
-	.welcome-next {
-		height: 38px;
-		min-width: 132px;
-		border-radius: 999px;
-		font-weight: 600;
+	/* Back's words on the rows' text edge. */
+	.wz-nav > .btn-quiet:first-child {
+		margin-left: -2px;
 	}
-	.welcome-progress {
+	.wz-nav[data-flush] {
+		padding-right: 0;
+	}
+	.wz-nav[data-flush] > .btn-quiet:first-child {
+		margin-left: -10px;
+	}
+	/* A server of the person's own: the quieter way in, at the window's foot. */
+	.wz-aside {
+		position: absolute;
+		right: 0;
+		bottom: 20px;
+		left: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		margin: 0;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	.wz-rows {
+		display: flex;
+		flex-direction: column;
+	}
+	/* A label's words on the rows' text edge (the menu pane's own rule sets none, later). */
+	.welcome .wz-rows > .menu-label {
+		padding: 0 8px;
+	}
+	.welcome .wz-rows > .menu-label:first-child {
+		margin-top: 0;
+	}
+	.wz-rows .agent-row[data-plain] .menu-row-title {
+		font-weight: var(--row-title-weight);
+	}
+	.wz-rows .agent-row[data-ready] .menu-row-title {
+		color: var(--ink);
+	}
+	.wz-rows .menu-rule {
+		margin: 8px;
+	}
+	.wz-chevron {
+		flex: none;
+		color: var(--ink-3);
+	}
+	/* The one way forward when nothing is ready: Hotline Agent's Connect in the accent. */
+	.set-key[data-lead] {
+		background: var(--accent);
+		box-shadow: none;
+		color: var(--on-accent);
+	}
+	.set-key[data-lead]:hover:not(:disabled) {
+		background: var(--accent-hover);
+		box-shadow: none;
+		color: var(--on-accent);
+	}
+	/* Hotline Agent's account forms (ConnectProvider, flat): Settings' rows in the column. */
+	.wz-connect {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+	}
+	/* The first teammate: its face large and alone, the name, then two quiet rows. */
+	.wz-face {
 		display: flex;
 		justify-content: center;
-		gap: 6px;
-		margin: 0;
-		padding: 0;
-		list-style: none;
 	}
-	.welcome-progress li {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-		padding: 4px 10px 4px 5px;
-		border-radius: 999px;
-		color: var(--ink-3);
-		font-size: var(--text-sm);
+	.wz-face .avatar {
+		box-shadow: 0 0 0 var(--hairline) var(--line), 0 16px 40px -16px var(--accent-soft);
 	}
-	.welcome-progress li[data-state="now"] {
-		background: var(--fill-selected);
-		color: var(--ink);
-	}
-	.welcome-progress li[data-state="done"] {
-		color: var(--ink-2);
-	}
-	.welcome-progress-dot {
-		display: inline-grid;
-		width: 20px;
-		height: 20px;
-		place-items: center;
-		border-radius: 50%;
-		background: var(--fill-active);
-		font-size: var(--text-xs);
-		font-weight: 600;
-	}
-	.welcome-progress li[data-state="now"] .welcome-progress-dot {
-		background: var(--ink);
-		color: var(--well);
-	}
-	.welcome-progress li[data-state="done"] .welcome-progress-dot {
-		background: var(--accent);
-		color: var(--well);
-	}
-	.welcome-pillars {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 12px;
-	}
-	@container (max-width: 560px) {
-		.welcome-pillars {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-	.welcome-pillar {
+	.wz-fields {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		padding: 18px;
-		border-radius: 14px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		gap: 16px;
 	}
-	.welcome-pillar-icon {
-		display: inline-grid;
-		width: 38px;
-		height: 38px;
-		place-items: center;
-		margin-bottom: 4px;
-		border-radius: 11px;
-		background: var(--accent-soft);
-		color: var(--accent);
+	.wz-name .field {
+		height: 32px;
+		padding-right: 36px;
+		font-size: var(--text-lg);
 	}
-	.welcome-pillar-title {
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink);
+	.wz-fields .set-row-title {
+		font-size: var(--text-read);
 	}
-	.welcome-pillar-text {
-		font-size: var(--text-sm);
-		line-height: 1.5;
-		color: var(--ink-2);
-	}
-	.welcome-card {
-		display: flex;
-		align-items: flex-start;
-		gap: 12px;
-		padding: 16px 18px;
-		border-radius: var(--radius-group);
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		cursor: default;
-		transition: box-shadow var(--dur-press) var(--ease-out), background-color var(--dur-press) var(--ease-out);
-	}
-	.welcome-card .radio {
-		margin-top: 2px;
-	}
-	.welcome-card:hover:not([data-off]) {
-		background: color-mix(in oklch, var(--raised), var(--ink) 3%);
-	}
-	.welcome-card[data-checked] {
-		background: color-mix(in oklch, var(--raised), var(--accent) 7%);
-		box-shadow: inset 0 0 0 1.5px var(--accent);
-	}
-	.welcome-card[data-off] {
-		opacity: 0.55;
-	}
-	.welcome-card-title {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink);
-	}
-	.welcome-card-text {
-		font-size: var(--text-sm);
-		line-height: 1.5;
-		color: var(--ink-2);
-	}
-	.welcome-badge {
-		padding: 2px 8px;
-		border-radius: 999px;
-		background: var(--accent-soft);
-		color: var(--accent-ink);
-		font-size: var(--text-xs);
-		font-weight: 600;
-	}
-	.welcome-services {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 10px;
-	}
-	@container (max-width: 520px) {
-		.welcome-services {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
-	.welcome-service {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 4px;
-		padding: 14px 16px;
-		border-radius: 12px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		text-align: left;
-		transition: box-shadow var(--dur-press) var(--ease-out), background-color var(--dur-press) var(--ease-out);
-	}
-	.welcome-service:hover:not(:disabled) {
-		background: color-mix(in oklch, var(--raised), var(--accent) 6%);
-		box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--accent) 60%, transparent);
-	}
-	.welcome-service[data-done] {
-		background: color-mix(in oklch, var(--raised), var(--accent) 7%);
-	}
-	.welcome-service-title {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink);
-	}
-	.welcome-service-text {
-		font-size: var(--text-xs);
-		color: var(--ink-3);
-	}
-	.welcome-connected {
-		display: flex;
-		align-items: center;
-		gap: 14px;
-		padding: 16px 18px;
-		border-radius: var(--radius-group);
-		background: color-mix(in oklch, var(--raised), var(--accent) 7%);
-		box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--accent) 55%, transparent);
-	}
-	.welcome-connected-tick {
-		display: inline-grid;
-		width: 34px;
-		height: 34px;
-		flex-shrink: 0;
-		place-items: center;
-		border-radius: 50%;
-		background: var(--accent);
-		color: var(--well);
-	}
-	.welcome-panel {
-		padding: 20px;
-		border-radius: var(--radius-group);
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-	}
-	.welcome-list {
-		border-radius: var(--radius-group);
-	}
+
 	/* New teammate: who it is in one card, then each choice folded to its default. */
 	.nt-card {
 		display: flex;
@@ -4517,7 +4473,8 @@
 	 * title is 500 where it opens something or names one, 400 for a plain
 	 * setting; its second line is the small size. 600 is the page title's
 	 * and the Settings name's alone. */
-	.menu-pane {
+	.menu-pane,
+	.wz-rows {
 		--row-title-size: var(--text-md);
 		--row-title-line: 18px;
 		--row-title-weight: 500;
@@ -4591,7 +4548,7 @@
 	 * are only its own two (after the threads, before the verbs). One with
 	 * the page's status mark in the icon column has its words on the text
 	 * edge, as a row with an icon does. */
-	.menu-pane :is(.menu-label, h3.label, h4.label, .team-results-head, .spine-rule) {
+	:is(.menu-pane, .wz-rows) :is(.menu-label, h3.label, h4.label, .team-results-head, .spine-rule) {
 		display: flex;
 		min-width: 0;
 		align-items: center;
@@ -4642,7 +4599,7 @@
 	 * the right content edge. A row's fill reaches the fill edges; rows in a
 	 * group touch. A title is the reading size: 500 for a row that opens
 	 * something or names one, 400 for a plain setting. */
-	.menu-pane :is(.menu-row, .group-row, .model-page-row) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row, .group-row, .model-page-row) {
 		position: relative;
 		display: flex;
 		width: 100%;
@@ -4658,16 +4615,16 @@
 		color: var(--ink);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.menu-pane :is(.menu-row:has(.menu-row-under), .group-row:has(.group-row-title):has(.group-row-detail)) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row:has(.menu-row-under), .group-row:has(.group-row-title):has(.group-row-detail)) {
 		min-height: 48px;
 	}
 	.menu-pane .group-row + .group-row {
 		border-top: 0;
 	}
-	.menu-pane :is(button.menu-row, button.model-page-row, .group-row-choice):hover:not(:disabled, [aria-disabled="true"]) {
+	:is(.menu-pane, .wz-rows) :is(button.menu-row, button.model-page-row, .group-row-choice):hover:not(:disabled, [aria-disabled="true"]) {
 		background: var(--fill-hover);
 	}
-	.menu-pane :is(button.menu-row, button.model-page-row):active:not(:disabled) {
+	:is(.menu-pane, .wz-rows) :is(button.menu-row, button.model-page-row):active:not(:disabled) {
 		background: var(--fill-active);
 	}
 	/* The thread on screen is filled; a picked model is its tick alone. */
@@ -4681,7 +4638,7 @@
 	 * corners, so it never reads as the page on screen, which is filled too.
 	 * Only once the keys are in use (main.tsx): a row the window focuses
 	 * after a click shows nothing. */
-	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row, .model-page-row, .group-row-choice, .list-row, .list-fold, .hit, .menu-verbs > .control):focus-visible {
+	:root:not([data-input="pointer"]) :is(.menu-pane, .wz-rows) :is(.menu-row, .model-page-row, .group-row-choice, .list-row, .list-fold, .hit, .menu-verbs > .control):focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: -2px;
 	}
@@ -4713,12 +4670,12 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.menu-pane :is(.menu-row-title, .group-row-title, .model-page-name, .menu-verbs > .control) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row-title, .group-row-title, .model-page-name, .menu-verbs > .control) {
 		font-size: var(--row-title-size);
 		line-height: var(--row-title-line);
 		font-weight: var(--row-name-weight);
 	}
-	.menu-pane :is(.menu-row-title, .menu-verbs > .control) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row-title, .menu-verbs > .control) {
 		font-weight: var(--row-title-weight);
 	}
 	.menu-pane .menu-row[data-kid] .menu-row-title {
@@ -4727,7 +4684,7 @@
 	.model-page-name {
 		flex: 1;
 	}
-	.menu-pane .menu-row-under {
+	:is(.menu-pane, .wz-rows) .menu-row-under {
 		font-size: var(--row-under-size);
 		line-height: var(--row-under-line);
 		color: var(--ink-3);
@@ -5358,13 +5315,13 @@
 		justify-content: center;
 		color: var(--ink-2);
 	}
-	.menu-pane .agent-row .menu-row-title {
+	:is(.menu-pane, .wz-rows) .agent-row .menu-row-title {
 		color: var(--ink-2);
 	}
-	.menu-pane .agent-row[data-in-use] .menu-row-title {
+	:is(.menu-pane, .wz-rows) .agent-row[data-in-use] .menu-row-title {
 		color: var(--ink);
 	}
-	.menu-pane .agent-row[data-plain] .menu-row-title {
+	:is(.menu-pane, .wz-rows) .agent-row[data-plain] .menu-row-title {
 		font-weight: var(--row-name-weight);
 	}
 	.agent-check {
@@ -5375,7 +5332,7 @@
 	/* A row still being checked cannot be pressed, so it does not read like
 	 * its pressable peers: its name a step under theirs (about 55% in the
 	 * dark, between the annotating and furniture inks). */
-	.menu-pane .agent-row[data-checking] .menu-row-title {
+	:is(.menu-pane, .wz-rows) .agent-row[data-checking] .menu-row-title {
 		color: color-mix(in oklab, var(--ink-3) 55%, var(--ink-4));
 	}
 	/* Signed in on its row while the page is open: a quiet tick, not the
@@ -5386,10 +5343,10 @@
 		color: var(--ink-3);
 	}
 	/* A switch on its way (Starting, After this turn), between the two quiet inks. */
-	.menu-pane .menu-row-under[data-tone="moving"] {
+	:is(.menu-pane, .wz-rows) .menu-row-under[data-tone="moving"] {
 		color: color-mix(in oklab, var(--ink-2) 50%, var(--ink-3));
 	}
-	.menu-pane .menu-row-under[data-tone="danger"] {
+	:is(.menu-pane, .wz-rows) .menu-row-under[data-tone="danger"] {
 		display: flex;
 		align-items: center;
 		gap: 4px;

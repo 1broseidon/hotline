@@ -1,144 +1,402 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
+import type { BackendChoice, ConfigChoice, Provider, Welcome as WelcomeState } from "../src/generated/contract";
 import { installDom } from "./dom";
 
-// Loading the window's modules reads the platform from `window`, before any test has a DOM.
-Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Welcome } = await import("../src/components/Welcome");
-const { replaceDesks } = await import("../src/desks");
+// The setup wizard (owner's pick, deck B, 2026-12-09): a greeting, then
+// "Get an agent ready" on the Agent page's own rows and sign-ins, then
+// "Meet your first teammate". Each screen one job and one lit key; what is
+// done comes from what the desk says, never a stored flag.
 
-// No socket or shell: the desk has no endpoint, so its wire never opens and Welcome reads nothing.
-class NoResize {
-	observe() {}
-	unobserve() {}
-	disconnect() {}
+Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
+const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
+const agents = await import("../src/agents");
+const native = await import("../src/native");
+const { NAMES } = await import("../src/names");
+const { FIRST_GOAL } = await import("../src/goals");
+
+/** The desk's agents, as `backends.list` answers. */
+let listed: BackendChoice[] = [];
+/** What `welcome` answers. */
+let welcome: WelcomeState;
+/** What `backend.auth.poll` answers, in turn; the last again once they run out. */
+let signInPolls: { state: "running" | "succeeded" | "failed"; output: string; method?: "agent" | "terminal" | "api-key" }[] = [];
+/** What `credential.login_status` answers. */
+let loginStatus: Record<string, unknown> = { state: "pending" };
+
+class FakeCore {
+	static readonly OPEN = 1;
+	static all: FakeCore[] = [];
+	readyState = 1;
+	sent: Record<string, unknown>[] = [];
+	onopen: (() => void) | null = null;
+	onmessage: ((message: { data: string }) => void) | null = null;
+	onclose: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	constructor(readonly url: string) {
+		FakeCore.all.push(this);
+		queueMicrotask(() => this.onopen?.());
+	}
+	reply(frame: Record<string, unknown>) {
+		this.onmessage?.({ data: JSON.stringify(frame) });
+	}
+	send(data: string) {
+		const frame = JSON.parse(data) as Record<string, unknown>;
+		this.sent.push(frame);
+		queueMicrotask(() => {
+			if ("sub" in frame) this.reply({ sub: frame["id"], snapshot: [] });
+			if (!("cmd" in frame)) return;
+			if (frame["cmd"] === "backend.auth.poll") {
+				const status = signInPolls.length > 1 ? signInPolls.shift() : signInPolls[0];
+				this.reply({ id: frame["id"], ok: true, result: status });
+				return;
+			}
+			const draft = (frame["params"] as { draft?: { name: string } } | undefined)?.draft;
+			const answers: Record<string, unknown> = {
+				"client.hello": { capabilities: ["threads2"] },
+				welcome,
+				"backends.list": listed,
+				"providers.list": providers,
+				"backend.auth.start": { id: "attempt-1" },
+				"credential.login": { loginId: "login-1", userCode: "", verificationUri: "https://auth.openai.com/x" },
+				"credential.login_status": loginStatus,
+				"persona.create": draft === undefined ? null : { id: "p1", name: draft.name },
+			};
+			this.reply({ id: frame["id"], ok: true, result: answers[String(frame["cmd"])] ?? null });
+		});
+	}
+	asked(cmd: string) {
+		return this.sent.filter((frame) => frame["cmd"] === cmd).map((frame) => frame["params"]);
+	}
+	commands() {
+		return this.sent.flatMap((frame) => ("cmd" in frame ? [String(frame["cmd"])] : []));
+	}
+	close() {
+		this.readyState = 3;
+		this.onclose?.();
+	}
 }
+const core = () => FakeCore.all[0]!;
+
+const provider = (id: string, name: string, kinds: Provider["credentialKinds"]): Provider => ({ id, name, credentialKinds: kinds, modelDiscovery: true });
+const providers: Provider[] = [provider("anthropic", "Anthropic", ["api_key"]), provider("openai", "ChatGPT", ["oauth"]), provider("xai", "xAI", ["oauth", "api_key"])];
+const backend = (id: string, name: string, more: Partial<BackendChoice> = {}): BackendChoice => ({ id, name, description: "", ...more });
+/** Two ready (Claude Code, Codex), Antigravity not installed, Grok Build signed out, one other agent ready. */
+const twoReady = (): BackendChoice[] => [
+	backend("hotline", "Hotline Agent"),
+	backend("claude-acp", "Claude Code", { models: [{ id: "opus", name: "Opus 5.5" }] }),
+	backend("codex-acp", "Codex"),
+	backend("antigravity-acp", "Google Antigravity", { unavailable: "Not installed" }),
+	backend("grok-build", "Grok Build", { signIn: true }),
+	backend("kimi", "Kimi CLI"),
+];
+/** Nothing ready: Claude Code signed out, the rest not installed. */
+const noneReady = (): BackendChoice[] => [
+	backend("hotline", "Hotline Agent"),
+	backend("claude-acp", "Claude Code", { signIn: true }),
+	backend("codex-acp", "Codex", { unavailable: "Not installed" }),
+	backend("antigravity-acp", "Google Antigravity", { unavailable: "Not installed" }),
+	backend("grok-build", "Grok Build", { unavailable: "Not installed" }),
+];
+const gpt: ConfigChoice = { id: "openai/gpt-5.5", name: "GPT-5.5", group: "ChatGPT" };
+const fresh = (more: Partial<WelcomeState> = {}): WelcomeState => ({ providers: [], harnesses: [], defaultBackendId: "hotline", canRun: false, teammates: 0, setUp: false, ...more });
 
 let act: typeof import("react").act;
-let root: Root | null;
+let root: Root;
 let container: HTMLDivElement;
 let teardown: () => Promise<void>;
-let connected: number;
 let created: string[];
+let serverAsked: number;
 
 beforeEach(async () => {
-	({ teardown } = installDom({ ResizeObserver: NoResize }));
-	replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "", token: "" }]);
-	connected = 0;
+	FakeCore.all = [];
+	listed = twoReady();
+	welcome = fresh();
+	signInPolls = [{ state: "running", output: "" }];
+	loginStatus = { state: "pending" };
 	created = [];
-	// React reads the DOM when it loads, so it loads once the DOM is here (as search.test.tsx does).
+	serverAsked = 0;
+	({ teardown } = installDom({ WebSocket: FakeCore, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } }));
+	replaceDesks([{ id: "local", name: "Local", kind: "local" as const, origin: "ws://local", token: "local-key" }]);
+	setActiveDesk("local");
 	act = (await import("react")).act;
-	const { createRoot } = await import("react-dom/client");
 	container = document.createElement("div");
 	document.body.append(container);
-	root = createRoot(container);
+	root = (await import("react-dom/client")).createRoot(container);
+	await act(async () => {
+		wireFor("local").connect();
+	});
 });
+
 afterEach(async () => {
 	await act(async () => {
-		root?.unmount();
-		root = null;
+		root.unmount();
+		replaceDesks([]);
 	});
-	replaceDesks([]);
 	await teardown();
 });
 
-async function mount(onConnectServer: (() => void) | null) {
+async function show({ models = [] as ConfigChoice[], server = true, strict = false } = {}) {
+	const { Welcome } = await import("../src/components/Welcome");
+	const { StrictMode } = await import("react");
+	const page = <Welcome models={models} onCreated={(id) => created.push(id)} onConnectServer={server ? () => (serverAsked += 1) : null} />;
 	await act(async () => {
-		root!.render(<Welcome models={[]} onCreated={(id) => created.push(id)} onConnectServer={onConnectServer} />);
+		root.render(strict ? <StrictMode>{page}</StrictMode> : page);
 	});
+	await settle();
+	await settle();
 }
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 const text = () => container.textContent ?? "";
-function button(label: string) {
-	const found = [...container.querySelectorAll("button")].find((node) => node.textContent?.includes(label));
-	if (!found) throw new Error(`Missing button ${label}: ${text()}`);
+/** What is in sight: not inside anything hidden. */
+const seen = <E extends Element>(list: Iterable<E>) => [...list].filter((one) => one.closest("[hidden]") === null);
+const heading = () => seen(container.querySelectorAll(".wz-heading"))[0]?.textContent;
+const buttons = () => seen(container.querySelectorAll<HTMLButtonElement>("button"));
+const button = (words: string) => {
+	const found = buttons().find((one) => one.textContent === words);
+	if (found === undefined) throw new Error(`No ${words} key in: ${text()}`);
 	return found;
-}
-async function click(label: string) {
-	await act(async () => {
-		button(label).click();
-	});
-}
-const connect = () => {
-	connected += 1;
 };
-
-function primary() {
-	return container.querySelector<HTMLButtonElement>(".btn-primary");
+const press = (words: string) => act(async () => button(words).click());
+const primary = () => seen(container.querySelectorAll<HTMLButtonElement>(".btn-primary"))[0];
+const labels = () => seen(container.querySelectorAll(".menu-label")).map((one) => one.textContent);
+const rows = () => seen(container.querySelectorAll<HTMLElement>(".agent-row"));
+const titles = () => rows().map((one) => one.querySelector(".menu-row-title")?.textContent);
+const rowOf = (title: string) => rows().find((one) => one.querySelector(".menu-row-title")?.textContent === title)!;
+const lineOf = (title: string) => rowOf(title).querySelector(".menu-row-under")?.textContent;
+const keyOf = (title: string) => rowOf(title).querySelector<HTMLButtonElement>(".set-key");
+/** Each group's rows, in order, as the step shows them. */
+const groups = () => {
+	const out: Record<string, string[]> = {};
+	let at = "";
+	for (const node of seen(container.querySelectorAll(".wz-rows > *"))) {
+		if (node.classList.contains("menu-label")) at = node.textContent ?? "";
+		else if (node.classList.contains("agent-row")) out[at] = [...(out[at] ?? []), node.querySelector(".menu-row-title")?.textContent ?? ""];
+	}
+	return out;
+};
+async function toAgents(options: Parameters<typeof show>[0] = {}) {
+	await show(options);
+	await press("Start");
+	await settle();
+	await settle();
 }
-async function pick(title: string) {
-	const row = [...container.querySelectorAll("label")].find((node) => node.textContent?.startsWith(title));
-	if (!row) throw new Error(`Missing choice ${title}: ${text()}`);
-	await act(async () => {
-		row.querySelector("input")!.click();
-	});
-}
 
-describe("the greeting on this computer's own desk", () => {
-	test("says what Hotline is, with one way forward and a server as the quieter way in", async () => {
-		await mount(connect);
+describe("the greeting", () => {
+	test("one line and one key, a server as the quieter way in; Start goes to step 1 and Back returns", async () => {
+		await show();
 		expect(text()).toContain("Welcome to Hotline");
-		expect(primary()?.textContent).toBe("Get started");
-		expect(button("Connect to a server instead").className).not.toContain("btn-primary");
-		// Nothing is asked yet.
-		expect(text()).not.toContain("Setup steps");
-		expect(container.querySelector("ol")).toBeNull();
-	});
-
-	test("Connect to a server instead opens the Add a server pane and leaves the greeting up", async () => {
-		await mount(connect);
-		await click("Connect to a server instead");
-		expect(connected).toBe(1);
+		expect(text()).toContain("Your own assistant team");
+		expect(primary()?.textContent).toBe("Start");
+		expect(document.activeElement?.textContent).toBe("Start");
+		expect(text()).toContain("Team on a server?");
+		expect(button("Connect").className).not.toContain("btn-primary");
+		await press("Connect");
+		expect(serverAsked).toBe(1);
+		expect(text()).toContain("Welcome to Hotline");
+		await press("Start");
+		expect(heading()).toBe("Get an agent ready");
+		expect(document.activeElement?.textContent).toBe("Get an agent ready");
+		await press("Back");
 		expect(text()).toContain("Welcome to Hotline");
 	});
 
-	test("Get started goes to why Hotline, and Back returns to the greeting", async () => {
-		await mount(connect);
-		await click("Get started");
-		expect(text()).toContain("Why Hotline");
-		for (const step of ["Why Hotline", "How they think", "Connect", "Your teammate"]) expect(text()).toContain(step);
-		expect(connected).toBe(0);
-		await click("Back");
+	test("a server's own desk has nothing to choose between: no server to connect to", async () => {
+		await show({ server: false });
 		expect(text()).toContain("Welcome to Hotline");
+		expect(text()).not.toContain("Team on a server?");
+		expect(buttons().map((one) => one.textContent)).toEqual(["Start"]);
 	});
 });
 
-describe("the wizard", () => {
-	test("states the four pillars before anything is asked", async () => {
-		await mount(null);
-		await click("Get started");
-		for (const pillar of ["Runs on your computer", "Bring your own AI", "A computer of their own", "With you anywhere"]) expect(text()).toContain(pillar);
+describe("step 1, get an agent ready", () => {
+	test("two ready: the agents as named rows under Ready and Needs setup, the rest behind one row, Continue lit", async () => {
+		await toAgents();
+		expect(text()).toContain("1 of 2");
+		expect(text()).toContain("One is enough to start");
+		expect(labels()).toEqual(["Ready", "Needs setup"]);
+		expect(groups()).toEqual({ Ready: ["Claude Code", "Codex"], "Needs setup": ["Hotline Agent", "Google Antigravity", "Grok Build"] });
+		expect(lineOf("Hotline Agent")).toBe("ChatGPT, xAI");
+		expect(keyOf("Hotline Agent")?.textContent).toBe("Connect");
+		expect(keyOf("Hotline Agent")?.hasAttribute("data-lead")).toBe(false);
+		expect(lineOf("Google Antigravity")).toBe("Not installed");
+		expect(keyOf("Google Antigravity")?.textContent).toBe("Set up↗");
+		expect(lineOf("Grok Build")).toBe("Signed out");
+		expect(keyOf("Grok Build")?.textContent).toBe("Sign in");
+		expect(keyOf("Claude Code")).toBeNull();
+		expect(text()).toContain("Best effort · 1 ready");
+		expect(primary()?.textContent).toBe("Continue");
 		expect(primary()?.disabled).toBe(false);
 	});
 
-	test("names the two ways to think and waits for one before going on", async () => {
-		await mount(null);
-		await click("Get started");
-		await click("Continue");
-		expect(text()).toContain("How your teammates think");
-		expect(text()).toContain("Hotline Agent");
-		expect(text()).toContain("Recommended");
-		expect(text()).toContain("An AI coding tool you already have");
+	test("none ready: not an error; Hotline Agent's Connect wears the accent and Continue waits, grey", async () => {
+		listed = noneReady();
+		await toAgents();
+		expect(text()).toContain("Hotline Agent is quickest");
+		expect(labels()).toEqual(["Needs setup"]);
+		expect(keyOf("Hotline Agent")?.hasAttribute("data-lead")).toBe(true);
 		expect(primary()?.disabled).toBe(true);
-		await pick("Hotline Agent");
-		expect(primary()?.disabled).toBe(false);
-		await click("Back");
-		expect(text()).toContain("Why Hotline");
+		expect(text()).not.toContain("Other agents");
 	});
 
-	test("cannot pick a tool this machine does not have", async () => {
-		await mount(null);
-		await click("Get started");
-		await click("Continue");
-		const already = [...container.querySelectorAll("label")].find((node) => node.textContent?.startsWith("An AI coding tool you already have"));
-		expect(already?.querySelector("input")?.disabled).toBe(true);
-		expect(text()).toContain("None is on this computer");
+	test("a sign-in lands on its row in place, under StrictMode as the dev window mounts: tick, Signed in, key gone, nothing moves", async () => {
+		listed = noneReady().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { signIn: true }) : one));
+		signInPolls = [{ state: "running", output: "", method: "agent" }];
+		await toAgents({ strict: true });
+		const before = titles();
+		expect(primary()?.disabled).toBe(true);
+		await act(async () => keyOf("Codex")!.click());
+		await settle();
+		await settle();
+		expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp", cols: expect.any(Number), rows: 24 }]);
+		expect(core().asked("backend.auth.cancel")).toEqual([]);
+		expect(lineOf("Codex")).toBe("Finish in your browser");
+		expect(keyOf("Codex")?.textContent).toBe("Cancel");
+
+		// Signed in: the desk's list says so too, and the row stays where it stood.
+		signInPolls = [{ state: "succeeded", output: "" }];
+		listed = listed.map((one) => (one.id === "codex-acp" ? { ...one, signIn: false } : one));
+		await wait(260);
+		await settle();
+		await settle();
+		expect(titles()).toEqual(before);
+		expect(groups()["Needs setup"]).toContain("Codex");
+		expect(lineOf("Codex")).toBe("Signed in");
+		expect(keyOf("Codex")).toBeNull();
+		expect(rowOf("Codex").querySelector('[aria-label="Signed in"]')).not.toBeNull();
+		expect(primary()?.disabled).toBe(false);
+		expect(text()).toContain("One is enough to start");
+		expect(core().asked("backend.auth.cancel")).toEqual([]);
+	});
+
+	test("a terminal login opens in the sheet over the window, and Escape closes it, cancelling", async () => {
+		signInPolls = [{ state: "running", output: "Paste code here if prompted > ", method: "terminal" }];
+		await toAgents();
+		await act(async () => keyOf("Grok Build")!.click());
+		await settle();
+		await settle();
+		const sheet = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
+		expect(sheet.getAttribute("aria-label")).toBe("Sign in to Grok Build");
+		expect(lineOf("Grok Build")).toBe("Finish in the terminal");
+		await act(async () => {
+			sheet.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event);
+		});
+		expect(core().asked("backend.auth.cancel")).toEqual([{ backendId: "grok-build", id: "attempt-1" }]);
+		expect(document.querySelector('[role="dialog"]')).toBeNull();
+		expect(lineOf("Grok Build")).toBe("Signed out");
+	});
+
+	test("Set up opens the docs, outside the window, and asks the desk to install nothing", async () => {
+		await toAgents();
+		const opened: string[] = [];
+		const open = spyOn(native, "openLink").mockImplementation(async (url: string) => {
+			opened.push(url);
+		});
+		await act(async () => keyOf("Google Antigravity")!.click());
+		await settle();
+		open.mockRestore();
+		expect(opened).toEqual([agents.SETUP_DOCS]);
+		expect(core().commands().filter((cmd) => /setup|install|update/.test(cmd))).toEqual([]);
+		expect(lineOf("Google Antigravity")).toBe("Not installed");
+	});
+
+	test("Hotline Agent's Connect pushes its accounts inside the step; connected, the view returns by itself with Hotline Agent under Ready", async () => {
+		listed = noneReady();
+		await toAgents();
+		await act(async () => keyOf("Hotline Agent")!.click());
+		await settle();
+		expect(heading()).toBe("Connect Hotline Agent");
+		expect(text()).toContain("Pick an account you have");
+		expect(titles()).toEqual(["ChatGPT", "xAI"]);
+		expect(lineOf("ChatGPT")).toBe("Your ChatGPT plan");
+		expect(text()).toContain("Use an API key");
+		// Back returns to the step as it was.
+		await press("Back");
+		expect(heading()).toBe("Get an agent ready");
+		await act(async () => keyOf("Hotline Agent")!.click());
+		await settle();
+
+		await act(async () => button("Sign in").click());
+		await settle();
+		await settle();
+		expect(core().asked("credential.login")).toEqual([{ providerId: "openai" }]);
+		expect(text()).toContain("Open ChatGPT sign-in");
+
+		// The desk says it is done; the room's models follow.
+		loginStatus = { state: "done", credential: { id: "c1", providerId: "openai", label: "ChatGPT", kind: "oauth" } };
+		welcome = fresh({ providers: ["ChatGPT"], canRun: true });
+		await wait(2_100);
+		await settle();
+		expect(heading()).toBe("Connect Hotline Agent");
+		await show({ models: [gpt] });
+		await settle();
+		expect(heading()).toBe("Get an agent ready");
+		expect(groups()).toEqual({ Ready: ["Hotline Agent"], "Needs setup": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
+		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
+		expect(primary()?.disabled).toBe(false);
 	});
 });
 
-describe("the greeting on a server's own desk", () => {
-	test("has nothing to choose between: no server to connect to", async () => {
-		await mount(null);
+describe("step 2, the first teammate", () => {
+	test("Create makes it with the suggested name, on the first ready agent, with the first goal", async () => {
+		await toAgents();
+		await press("Continue");
+		await settle();
+		expect(heading()).toBe("Meet your first teammate");
+		expect(text()).toContain("2 of 2");
+		expect(document.activeElement?.textContent).toBe("Meet your first teammate");
+		const name = container.querySelector<HTMLInputElement>("input#wz-name")!.value;
+		expect(NAMES).toContain(name);
+		// Two ready: a choice, on the first of them.
+		expect(container.querySelector('button[aria-label="Runs on"]')?.textContent).toContain("Claude Code");
+		expect(container.querySelector('button[aria-label="Helps with"]')?.textContent).toContain("Anything");
+		// No face to pick: the one it gets.
+		expect(container.querySelectorAll(".wz-face .avatar")).toHaveLength(1);
+		await press("Create");
+		await settle();
+		await settle();
+		expect(core().asked("settings.update")).toEqual([{ patch: { defaultBackendId: "claude-acp" } }]);
+		expect(core().asked("persona.create")).toEqual([{ draft: { name, goal: FIRST_GOAL, backendId: "claude-acp" } }]);
+		expect(created).toEqual(["p1"]);
+		expect(core().asked("session.start")).toEqual([{ personaId: "p1" }]);
+		expect(core().asked("avatar.generate")).toEqual([{ personaId: "p1" }]);
+	});
+
+	test("on Hotline Agent it runs at the room's model, said as a quiet row with nothing to pick", async () => {
+		listed = noneReady();
+		await toAgents({ models: [gpt] });
+		await press("Continue");
+		await settle();
+		expect(container.querySelector('button[aria-label="Runs on"]')).toBeNull();
+		expect(text()).toContain("Hotline Agent · GPT-5.5");
+		await press("Create");
+		await settle();
+		const draft = (core().asked("persona.create")[0] as { draft: Record<string, unknown> }).draft;
+		expect(draft["backendId"]).toBe("hotline");
+		expect(draft["modelId"]).toBe("openai/gpt-5.5");
+		expect(core().asked("settings.update")).toEqual([]);
+	});
+
+	test("the dice rolls another name", async () => {
+		await toAgents();
+		await press("Continue");
+		const field = () => container.querySelector<HTMLInputElement>("input#wz-name")!.value;
+		const first = field();
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Suggest a name"]')!.click());
+		expect(field()).not.toBe(first);
+		expect(NAMES).toContain(field());
+	});
+
+	test("a returning room that can already run opens on the teammate; Back is step 1 with Continue lit", async () => {
+		welcome = fresh({ canRun: true, defaultBackendId: "codex-acp" });
+		await show();
+		expect(heading()).toBe("Meet your first teammate");
+		await press("Back");
+		await settle();
+		expect(heading()).toBe("Get an agent ready");
+		expect(primary()?.disabled).toBe(false);
+		await press("Back");
 		expect(text()).toContain("Welcome to Hotline");
-		expect(text()).not.toContain("Connect to a server");
 	});
 });

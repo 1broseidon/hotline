@@ -1,81 +1,55 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
-import { CheckIcon, PlusIcon } from "../icons";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type AgentRow, agentPage, FIRST_CLASS, HOTLINE, keepPlaces, modelFor, otherGroups, SETUP_DOCS, type Agent } from "../agents";
+import type { ConfigChoice, PersonaDraft, Provider, Welcome as WelcomeState } from "../generated/contract";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../icons";
+import { FIRST_GOAL, GOALS } from "../goals";
+import { openLink } from "../native";
+import { suggestName } from "../names";
 import { useRoomSettings } from "../room";
+import { refreshRoomRead } from "../roomReads";
+import { Avatar } from "../ui/Avatar";
 import { HotlineMark } from "../ui/HotlineMark";
+import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire, type Connection } from "../wire";
+import { AgentMark, NeedKey, SignInRow, useDeskAgents } from "./AgentSwitcher";
 import { ConnectProvider } from "./ConnectProvider";
-import { ServicePicker } from "./ServicePicker";
-import { NewTeammateForm } from "./NewTeammate";
+import { createTeammate, DiceGlyph } from "./NewTeammate";
+import { hotlineModel } from "./Pickers";
+import { Row, Value } from "./settings/Rows";
+import { ServicePicker, signInServices } from "./ServicePicker";
 
 /**
- * The goal the first teammate is offered. A person who has never written a
- * goal for an agent should not have to start from a blank line; one who has
- * will replace it.
+ * Where the wizard is: the greeting, step 1 (the agents, with Hotline
+ * Agent's accounts and the other agents as views pushed inside it), and
+ * step 2, the first teammate.
  */
-const FIRST_GOAL =
-	"Help me with whatever I bring you. Ask when something is unclear, and say what you did when you are done.";
+type View = "hello" | "agents" | "connect" | "others" | "teammate";
 
-const HOTLINE_AGENT = "hotline";
+/** Agents signed in on their rows while the wizard is open, and whether by an API key. */
+type SignedHere = ReadonlyMap<string, boolean>;
 
-/** The pages, in order. `providers` and `harness` are the two forks of one step. */
-type Page = "hello" | "why" | "engine" | "providers" | "harness" | "teammate";
-
-/** The steps the progress line names, and which pages belong to each. The greeting is not a step. */
-const STEPS: { title: string; pages: Page[] }[] = [
-	{ title: "Why Hotline", pages: ["why"] },
-	{ title: "How they think", pages: ["engine"] },
-	{ title: "Connect", pages: ["providers", "harness"] },
-	{ title: "Your teammate", pages: ["teammate"] },
-];
+/** How long a connected Hotline Agent waits for its models before step 1 comes back anyway. */
+const RETURN_ANYWAY_MS = 4_000;
 
 /**
- * What Hotline is, in four lines anyone can read: where it runs, whose AI
- * it uses, the computer a teammate can have, and reaching it from anywhere.
- * Each is a promise the product keeps today.
- */
-const PILLARS: { title: string; text: string; icon: ReactNode }[] = [
-	{
-		title: "Runs on your computer",
-		text: "Your teammates, their files and your chats stay here, not in someone else's cloud. Run it on this computer or on a server of your own.",
-		icon: <HomeGlyph />,
-	},
-	{
-		title: "Bring your own AI",
-		text: "Use ChatGPT, Claude, Grok, Gemini, or a model running on your own machine. Sign in with a plan you already pay for, and switch any time.",
-		icon: <SparkGlyph />,
-	},
-	{
-		title: "A computer of their own",
-		text: "Give a teammate its own private computer with a browser, so it can do real work without touching yours.",
-		icon: <ScreenGlyph />,
-	},
-	{
-		title: "With you anywhere",
-		text: "Check in from your phone wherever you are. Your team keeps working on your computer while you're away.",
-		icon: <PhoneGlyph />,
-	},
-];
-
-/**
- * The room before anyone is in it, as a short full-window wizard that
- * teaches while it sets up: a greeting, what makes Hotline Hotline, the two
- * ways a teammate can think, connecting what that needs, then the first
- * teammate. A person who finishes it has met every word the rest of the
- * window uses.
+ * The room before anyone is in it, as three quiet steps (owner's pick,
+ * deck B, 2026-12-09): a greeting; getting one agent ready, on the Agent
+ * page's own rows and sign-ins; then the first teammate. Each screen has one
+ * job and one lit key.
  *
- * What is done is still derived from what the room knows — `welcome`'s
- * credentials, harnesses and roster — never from a stored flag: this screen
- * exists exactly as long as no teammate has ever been made in the room.
- * `setUp` reads that off the room's own stream, where a deleted teammate
- * leaves its tombstone, so a room whose last teammate is deleted opens on
- * `EmptyRoom` below instead of walking setup again. Only which page is in
- * front is the window's own, so Back always
- * works; a room that can already run opens on the first teammate, the
- * earlier pages a Back away. The connect page renders the same forms as
- * Settings › Providers and the last page is the same form as the plus, so
- * nothing is learned twice.
+ * What is done is derived from what the room knows — `welcome`, the desk's
+ * agents (`backends.list`), the room's models and the roster — never from a
+ * stored flag: this screen exists exactly as long as no teammate has ever
+ * been made in the room. `setUp` reads that off the room's own stream, where
+ * a deleted teammate leaves its tombstone, so a room whose last teammate is
+ * deleted opens on `EmptyRoom` below instead of walking setup again. Only
+ * which step is in front is the window's own, so Back always works; a room
+ * that can already run opens on the first teammate, the earlier steps a Back
+ * away. The agents' rows sign in with the same machinery as the Agent page,
+ * Hotline Agent connects with the same forms as Settings › Providers, and
+ * the teammate is made the way the plus makes one, so nothing is learned
+ * twice.
  *
  * On this computer's own desk the greeting also offers a server the person
  * runs (BRO-151), as the quieter of two ways in. `onConnectServer` opens
@@ -91,14 +65,10 @@ export function Welcome({
 	onCreated(personaId: string): void;
 	onConnectServer: (() => void) | null;
 }) {
-	const [page, setPage] = useState<Page>("hello");
-	const [kind, setKind] = useState<"hotline" | "harness" | null>(null);
+	const [view, setView] = useState<View>("hello");
 	const [state, setState] = useState<WelcomeState | null>(null);
 	const [providers, setProviders] = useState<Provider[]>([]);
-	const [connecting, setConnecting] = useState<Provider | null>(null);
-	// With one service connected the choices fold away; this opens them for another.
-	const [adding, setAdding] = useState(false);
-	const [busy, setBusy] = useState(false);
+	const [signedHere, setSignedHere] = useState<SignedHere>(new Map());
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [connection, setConnection] = useState<Connection>("connecting");
 	const { defaultBackendId } = useRoomSettings();
@@ -129,256 +99,522 @@ export function Welcome({
 	}, [connection, read, defaultBackendId]);
 
 	/* The first read decides where a returning person lands: a room that can
-	 * already run has nothing left before the first teammate. Once only. */
+	 * already run has nothing left before the first teammate. Once only, and
+	 * only from the greeting, so nothing moves under a press already made. */
 	const placed = useRef(false);
 	useEffect(() => {
 		if (state === null || placed.current) return;
 		placed.current = true;
-		if (state.canRun) {
-			setKind(state.defaultBackendId === HOTLINE_AGENT ? "hotline" : "harness");
-			setPage("teammate");
-		}
+		if (state.canRun) setView((was) => (was === "hello" ? "teammate" : was));
 	}, [state]);
 
-	const setDefault = async (id: string) => {
-		if (busy) return;
+	const signedIn = useCallback((backendId: string, withKey: boolean) => {
+		setSignedHere((was) => new Map(was).set(backendId, withKey));
+		refreshRoomRead("backends.list");
+	}, []);
+
+	const said = refusal !== null && <Refusal message={refusal} />;
+
+	return (
+		<div className="welcome">
+			{view === "hello" && (
+				<>
+					<Hello onStart={() => setView("agents")} />
+					{onConnectServer !== null && (
+						<p className="wz-aside">
+							Team on a server?
+							<button type="button" className="set-key" onClick={onConnectServer}>
+								Connect
+							</button>
+						</p>
+					)}
+				</>
+			)}
+			{(view === "agents" || view === "connect" || view === "others") && (
+				<AgentsStep
+					view={view}
+					models={models}
+					providers={providers}
+					connected={state?.providers ?? []}
+					signedHere={signedHere}
+					refusal={said}
+					onView={setView}
+					onSignedIn={signedIn}
+					onRead={read}
+				/>
+			)}
+			{view === "teammate" && (
+				<TeammateStep models={models} canRunOn={state?.canRun === true ? state.defaultBackendId : null} signedHere={signedHere} refusal={said} onBack={() => setView("agents")} onCreated={onCreated} />
+			)}
+		</div>
+	);
+}
+
+function Hello({ onStart }: { onStart(): void }) {
+	const start = useRef<HTMLButtonElement>(null);
+	useEffect(() => start.current?.focus({ preventScroll: true }), []);
+	return (
+		<div className="wz-stage wz-hello">
+			<span className="wz-mark">
+				<HotlineMark width={96} plain />
+			</span>
+			<h1 className="wz-title">Welcome to Hotline</h1>
+			<p className="wz-lead">Your own assistant team</p>
+			<button ref={start} type="button" className="control btn btn-primary wz-cta" onClick={onStart}>
+				Start
+			</button>
+		</div>
+	);
+}
+
+/** A step's head: where it is in the two, its one-line title (focused when the view comes up), and a lead. */
+function Head({ step, title, lead, shown = true }: { step: string; title: string; lead?: string | undefined; shown?: boolean }) {
+	const heading = useRef<HTMLHeadingElement>(null);
+	useEffect(() => {
+		if (shown) heading.current?.focus({ preventScroll: true });
+	}, [shown]);
+	return (
+		<div className="wz-head">
+			<span className="wz-step">{step}</span>
+			<h2 ref={heading} tabIndex={-1} className="wz-heading">
+				{title}
+			</h2>
+			{lead !== undefined && <p className="wz-lead">{lead}</p>}
+		</div>
+	);
+}
+
+function Nav({ onBack, flush = false, children }: { onBack(): void; flush?: boolean; children?: ReactNode }) {
+	return (
+		<div className="wz-nav" data-flush={flush || undefined}>
+			<button type="button" className="control btn-quiet" onClick={onBack}>
+				Back
+			</button>
+			{children}
+		</div>
+	);
+}
+
+/** The desk's agents, Hotline Agent standing before the list is read, as on the Agent page. */
+function useWizardAgents(models: ConfigChoice[], signedHere: SignedHere) {
+	const { agents, listed, loaded } = useDeskAgents(models);
+	const all: Agent[] = agents.some((agent) => agent.id === HOTLINE) ? agents : [{ id: HOTLINE, name: "Hotline Agent", models }, ...agents];
+	// No teammate yet, so none is in use and nothing is switching.
+	const { first, others } = agentPage(all, "", null, signedHere);
+	return { first, others, listed, loaded };
+}
+
+/** Whether a teammate could be made on it now: ready, or signed in on its row just now. */
+function isReady(row: AgentRow): boolean {
+	return row.state.kind === "ready" || row.state.kind === "signed-in";
+}
+
+/** The model a teammate on Hotline Agent runs: the room's default, else the first. */
+function useHotlineModel(models: ConfigChoice[]): ConfigChoice | null {
+	const { defaultModelId, lastModelId } = useRoomSettings();
+	const id = hotlineModel(undefined, defaultModelId, lastModelId, models);
+	return models.find((one) => one.id === id) ?? null;
+}
+
+/**
+ * Step 1: the agents, as the Agent page's rows, the first-class ones under
+ * Ready and Needs setup and the rest behind one row. A row signs in, sets
+ * up or connects where it stands, and no row moves while the step is open,
+ * so no key shifts under the pointer; the list regroups when the step next
+ * opens. Hotline Agent's Connect and Other agents push a view of their own
+ * inside the step; the list stays behind it, so a sign-in under way on a row
+ * goes on meanwhile. Continue is lit once one agent is ready.
+ */
+function AgentsStep({
+	view,
+	models,
+	providers,
+	connected,
+	signedHere,
+	refusal,
+	onView,
+	onSignedIn,
+	onRead,
+}: {
+	view: "agents" | "connect" | "others";
+	models: ConfigChoice[];
+	providers: Provider[];
+	/** The services connected, by name (`welcome`). */
+	connected: readonly string[];
+	signedHere: SignedHere;
+	refusal: ReactNode;
+	onView(view: View): void;
+	onSignedIn(backendId: string, withKey: boolean): void;
+	onRead(): void;
+}) {
+	const { first, others, listed, loaded } = useWizardAgents(models, signedHere);
+	const model = useHotlineModel(models);
+	// Hotline Agent connected in its view: it goes where it now belongs when the list comes back.
+	const [connectedHere, setConnectedHere] = useState(false);
+	const [connecting, setConnecting] = useState<Provider | null>(null);
+	const [returning, setReturning] = useState(false);
+	const hotline = first.find((row) => row.id === HOTLINE);
+	const hotlineReady = hotline !== undefined && isReady(hotline);
+
+	/* Connected, the view returns by itself once Hotline Agent has its
+	 * models, so it lands under Ready rather than passing through Needs
+	 * setup; a list slow to come back returns it anyway. */
+	useEffect(() => {
+		if (!returning) return;
+		const back = () => {
+			setReturning(false);
+			setConnecting(null);
+			onView("agents");
+		};
+		if (hotlineReady) {
+			back();
+			return;
+		}
+		const anyway = setTimeout(back, RETURN_ANYWAY_MS);
+		return () => clearTimeout(anyway);
+	}, [returning, hotlineReady, onView]);
+
+	const placed = useRef(new Map<string, "ready" | "setup">());
+	const rank = (id: string) => FIRST_CLASS.indexOf(id);
+	const grouped = otherGroups(first);
+	const groups = { ready: grouped.ready, setup: [...grouped.setup, ...grouped.missing].sort((a, b) => rank(a.id) - rank(b.id)) };
+	const { ready, setup } = loaded ? keepPlaces(groups, placed.current, rank, connectedHere ? [HOTLINE] : []) : groups;
+	const anyReady = [...first, ...others].some(isReady);
+	const othersReady = others.filter(isReady).length;
+
+	const row = (agent: AgentRow) => (
+		<WizardRow key={agent.id} row={agent} lead={!anyReady} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => onView("connect")} />
+	);
+	return (
+		<>
+			<div className="wz-stage" hidden={view !== "agents"}>
+				<Head step="1 of 2" title="Get an agent ready" lead={anyReady ? "One is enough to start" : "Hotline Agent is quickest"} shown={view === "agents"} />
+				{/* Drawn once the desk has said which agents it has, so the list never fills in under the pointer. */}
+				<div className="wz-rows" aria-busy={!listed}>
+					{listed && (
+						<>
+							{ready.length > 0 && <h3 className="menu-label">Ready</h3>}
+							{ready.map(row)}
+							{setup.length > 0 && <h3 className="menu-label">Needs setup</h3>}
+							{setup.map(row)}
+							{others.length > 0 && (
+								<>
+									<hr className="menu-rule" />
+									<button type="button" className="menu-row" data-quiet="" onClick={() => onView("others")}>
+										<span className="menu-row-icon" />
+										<span className="menu-row-words">
+											<span className="menu-row-title">Other agents</span>
+											<span className="menu-row-under">{othersReady > 0 ? `Best effort · ${othersReady} ready` : "Best effort"}</span>
+										</span>
+										<ChevronRightIcon className="wz-chevron" />
+									</button>
+								</>
+							)}
+						</>
+					)}
+				</div>
+				{refusal}
+				<Nav onBack={() => onView("hello")}>
+					<button type="button" className="control btn btn-primary wz-cta" disabled={!anyReady} onClick={() => onView("teammate")}>
+						Continue
+					</button>
+				</Nav>
+			</div>
+			{view === "others" && <OthersView rows={others} loaded={loaded} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onBack={() => onView("agents")} />}
+			{view === "connect" && (
+				<div className="wz-stage">
+					<Head step="1 of 2" title="Connect Hotline Agent" lead={connecting === null ? "Pick an account you have" : connecting.name} />
+					{connecting === null ? (
+						<ServicePicker providers={providers} connected={connected} disabled={returning} onPick={setConnecting} />
+					) : (
+						<div className="set-pane wz-connect">
+							<ConnectProvider
+								key={connecting.id}
+								flat
+								provider={connecting}
+								onConnected={() => {
+									setConnectedHere(true);
+									setReturning(true);
+									onRead();
+								}}
+								onCancel={() => {
+									// A sign-in that completed just before Cancel is already recorded.
+									setConnecting(null);
+									onRead();
+								}}
+							/>
+						</div>
+					)}
+					<Nav
+						onBack={() => {
+							setConnecting(null);
+							setReturning(false);
+							onView("agents");
+						}}
+					/>
+				</div>
+			)}
+		</>
+	);
+}
+
+/**
+ * The agents past the first-class ones, on a view of their own inside step
+ * 1: less tested, so said to be best effort. Ready ones, those that want a
+ * sign-in, and, folded, those not installed; their places kept while the
+ * view is open, as on the Agent page.
+ */
+function OthersView({
+	rows,
+	loaded,
+	model,
+	providers,
+	signedHere,
+	onSignedIn,
+	onBack,
+}: {
+	rows: AgentRow[];
+	loaded: boolean;
+	model: ConfigChoice | null;
+	providers: Provider[];
+	signedHere: SignedHere;
+	onSignedIn(backendId: string, withKey: boolean): void;
+	onBack(): void;
+}) {
+	const [unfolded, setUnfolded] = useState(false);
+	const placed = useRef(new Map<string, "ready" | "setup" | "missing">());
+	const order = rows.map((one) => one.id);
+	const { ready, setup, missing } = loaded ? keepPlaces(otherGroups(rows), placed.current, (id) => order.indexOf(id)) : otherGroups(rows);
+	const row = (agent: AgentRow, folded = false) => (
+		<WizardRow key={agent.id} row={agent} folded={folded} lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
+	);
+	return (
+		<div className="wz-stage">
+			<Head step="1 of 2" title="Other agents" lead="Best effort, less tested" />
+			<div className="wz-rows">
+				{ready.length > 0 && <h3 className="menu-label">Ready</h3>}
+				{ready.map((agent) => row(agent))}
+				{setup.length > 0 && <h3 className="menu-label">Needs setup</h3>}
+				{setup.map((agent) => row(agent))}
+				{missing.length > 0 && (
+					<>
+						<hr className="menu-rule" />
+						<button type="button" className="menu-row" data-quiet="" aria-expanded={unfolded} onClick={() => setUnfolded((was) => !was)}>
+							<span className="menu-row-icon" />
+							<span className="menu-row-words">
+								<span className="menu-row-title">Not installed</span>
+							</span>
+							<span className="agent-fold-count">{missing.length}</span>
+							{unfolded ? <ChevronDownIcon className="wz-chevron" /> : <ChevronRightIcon className="wz-chevron" />}
+						</button>
+						{unfolded && missing.map((agent) => row(agent, true))}
+					</>
+				)}
+			</div>
+			<Nav onBack={onBack} />
+		</div>
+	);
+}
+
+/**
+ * One agent's row, in the Agent page's grammar: its mark alone on the left,
+ * its name over one quiet line, and at the right one thing: a key, the tick
+ * of a sign-in made here, or nothing. A sign-in is the Agent page's own
+ * (`SignInRow`); Set up opens the docs, since Hotline installs no agent;
+ * Hotline Agent's Connect opens its accounts.
+ */
+function WizardRow({
+	row,
+	folded = false,
+	lead,
+	model,
+	providers,
+	signedHere,
+	onSignedIn,
+	onConnect,
+}: {
+	row: AgentRow;
+	/** Under the folded "Not installed": its name and its key; why is its tooltip. */
+	folded?: boolean;
+	/** Nothing is ready: Hotline Agent's Connect is the way forward, in the accent. */
+	lead: boolean;
+	model: ConfigChoice | null;
+	providers: Provider[];
+	signedHere: SignedHere;
+	onSignedIn(backendId: string, withKey: boolean): void;
+	onConnect(): void;
+}) {
+	const { state } = row;
+	const mark = (
+		<span className="menu-row-icon">
+			<AgentMark id={row.id} />
+		</span>
+	);
+	const title = <span className="menu-row-title">{row.name}</span>;
+	const under = (text: string, tone?: "moving") => (
+		<span className="menu-row-under" data-tone={tone}>
+			{text}
+		</span>
+	);
+	const still = (line: ReactNode, end: ReactNode, ready = false) => (
+		<div className="menu-row agent-row" data-plain="" data-ready={ready || undefined} data-checking={state.kind === "checking" || undefined}>
+			{mark}
+			<span className="menu-row-words" title={folded && state.kind === "missing" ? state.reason : undefined}>
+				{title}
+				{!folded && line}
+			</span>
+			{end}
+		</div>
+	);
+	const here = signedHere.get(row.id);
+	const landed = (withKey: boolean) => onSignedIn(row.id, withKey);
+	switch (state.kind) {
+		case "ready":
+		case "signed-in":
+		case "in-use":
+		case "starting": {
+			// Signed in on its row: it says so in place, ticked, its key gone.
+			if (here !== undefined)
+				return still(
+					under(here ? "Signed in with API key" : "Signed in", "moving"),
+					<span className="agent-check" role="img" aria-label="Signed in">
+						<CheckIcon />
+					</span>,
+					true,
+				);
+			const line = row.id === HOTLINE ? hotlineLine(row, model) : null;
+			return still(line !== null ? under(line) : null, null, true);
+		}
+		case "checking":
+			return still(under("Checking"), null);
+		case "sign-in":
+			return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under("Signed out")} onLanded={landed} />;
+		case "missing":
+			return still(under(state.reason), <NeedKey which="set-up" onPress={() => void openLink(SETUP_DOCS).catch(() => {})} />);
+		case "no-account":
+			return still(under(connectLine(providers)), <NeedKey which="connect" lead={lead} onPress={onConnect} />);
+		case "failed":
+			if (state.key === "sign-in") return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under(state.words)} onLanded={landed} />;
+			return still(under(state.words), null);
+	}
+}
+
+/** Hotline Agent ready: the model a teammate on it runs, and who serves it ("GPT-5.5 · ChatGPT"). */
+function hotlineLine(row: AgentRow, model: ConfigChoice | null): string | null {
+	const runs = model ?? modelFor(row, null);
+	if (runs === null) return null;
+	return runs.group !== undefined ? `${runs.name} · ${runs.group}` : runs.name;
+}
+
+/** Hotline Agent with no account: what Connect connects, from the desk's own list. */
+function connectLine(providers: Provider[]): string {
+	const names = signInServices(providers).map((one) => one.name);
+	if (names.length === 0) return "No account connected";
+	return names.length > 2 ? `${names.slice(0, 2).join(", ")}, and more` : names.join(", ");
+}
+
+/**
+ * Step 2: the first teammate. Its face large, a name already suggested
+ * with the dice to roll another, and what it runs on and helps with as two
+ * quiet rows: the first ready agent at its own model (Hotline Agent at the
+ * room's default) and the goal any helper starts on. Create makes it the
+ * way the plus does; the room's default agent follows the one picked, as
+ * the wizard always did, so later teammates land on it too.
+ */
+function TeammateStep({
+	models,
+	canRunOn,
+	signedHere,
+	refusal: said,
+	onBack,
+	onCreated,
+}: {
+	models: ConfigChoice[];
+	/** The agent `welcome` says the room can already run on, before the desk's list is read. */
+	canRunOn: string | null;
+	signedHere: SignedHere;
+	refusal: ReactNode;
+	onBack(): void;
+	onCreated(personaId: string): void;
+}) {
+	const { defaultBackendId } = useRoomSettings();
+	const { first, others } = useWizardAgents(models, signedHere);
+	const model = useHotlineModel(models);
+	const ready = [...first, ...others].filter(isReady);
+	const [name, setName] = useState(() => suggestName(""));
+	const [picked, setPicked] = useState<string | null>(null);
+	const [goal, setGoal] = useState(FIRST_GOAL);
+	const [busy, setBusy] = useState(false);
+	const [refusal, setRefusal] = useState<string | null>(null);
+	const agent = ready.find((one) => one.id === picked) ?? ready.find((one) => one.id === defaultBackendId) ?? ready[0];
+	const backendId = agent?.id ?? canRunOn;
+	const runsOn = (one: AgentRow) => (one.id === HOTLINE && model !== null ? `${one.name} · ${model.name}` : one.name);
+
+	const create = async () => {
+		const trimmed = name.trim();
+		if (trimmed === "" || backendId === null || busy) return;
 		setBusy(true);
 		setRefusal(null);
+		// The room's default follows, so the next teammate lands here too. The
+		// draft names the agent either way, so a refusal here stops nothing.
+		if (backendId !== defaultBackendId) await wire.command("settings.update", { patch: { defaultBackendId: backendId } }).catch(() => {});
+		const draft: PersonaDraft = { name: trimmed, goal, backendId };
+		if (backendId === HOTLINE && model !== null) draft.modelId = model.id;
 		try {
-			await wire.command("settings.update", { patch: { defaultBackendId: id } });
-			read();
+			await createTeammate(draft, true, onCreated);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
-		} finally {
 			setBusy(false);
 		}
 	};
 
-	const connected = state?.providers ?? [];
-	const harnesses = state?.harnesses ?? [];
-	const harnessChosen = harnesses.find((one) => one.id === state?.defaultBackendId);
-
-	/** Going forward from the engine page also makes the choice the room's default, so the first teammate lands on it. */
-	const next = async () => {
-		if (page === "hello") setPage("why");
-		else if (page === "why") setPage("engine");
-		else if (page === "engine") {
-			if (kind === "hotline") {
-				if (state?.defaultBackendId !== HOTLINE_AGENT) await setDefault(HOTLINE_AGENT);
-				setPage("providers");
-			} else if (kind === "harness") setPage("harness");
-		} else if (page === "providers" || page === "harness") setPage("teammate");
-	};
-	const back = () => {
-		setConnecting(null);
-		if (page === "why") setPage("hello");
-		else if (page === "engine") setPage("why");
-		else if (page === "providers" || page === "harness") setPage("engine");
-		else if (page === "teammate") setPage(kind === "harness" ? "harness" : kind === "hotline" ? "providers" : "engine");
-	};
-	const canNext =
-		page === "why" ||
-		(page === "engine" && kind !== null && !busy) ||
-		(page === "providers" && connected.length > 0 && connecting === null) ||
-		(page === "harness" && harnessChosen !== undefined);
-
-	if (page === "hello") {
-		return (
-			<Stage page={page}>
-				<div className="welcome-hero">
-					<span className="welcome-mark">
-						<HotlineMark width={112} plain />
-					</span>
-					<h1 className="welcome-title">Welcome to Hotline</h1>
-					<p className="welcome-lead">
-						A team of AI helpers that work together for you. You chat with them like colleagues, and they get things done.
-					</p>
-				</div>
-				<div className="welcome-actions">
-					<button type="button" className="control btn btn-primary welcome-cta" onClick={() => void next()}>
-						Get started
-					</button>
-					{onConnectServer !== null && (
-						<button type="button" className="control btn-quiet" onClick={onConnectServer}>
-							Connect to a server instead
-						</button>
-					)}
-				</div>
-			</Stage>
-		);
-	}
-
 	return (
-		<Stage page={connecting === null ? page : `${page}-${connecting.id}`}>
-			<Progress page={page} />
-
-			{page === "why" && (
-				<>
-					<Lead title="Why Hotline" text="Other AI helpers live in someone else's cloud. Yours live with you." />
-					<div className="welcome-pillars">
-						{PILLARS.map((pillar) => (
-							<div key={pillar.title} className="welcome-pillar">
-								<span className="welcome-pillar-icon">{pillar.icon}</span>
-								<span className="welcome-pillar-title">{pillar.title}</span>
-								<span className="welcome-pillar-text">{pillar.text}</span>
-							</div>
-						))}
-					</div>
-				</>
-			)}
-
-			{page === "engine" && (
-				<>
-					<Lead title="How your teammates think" text="Teammates need an AI to think with. Pick whichever is easiest for you." />
-					<div role="radiogroup" aria-label="How new teammates think" className="flex flex-col gap-2.5">
-						<Card
-							checked={kind === "hotline"}
-							title="Hotline Agent"
-							badge="Recommended"
-							text="Hotline's built-in helper. Connect an AI service you already use, like ChatGPT, Claude or Grok, and it does the rest."
-							onPick={() => setKind("hotline")}
-						/>
-						<Card
-							checked={kind === "harness"}
-							disabled={harnesses.length === 0}
-							title="An AI coding tool you already have"
-							text={
-								harnesses.length === 0
-									? "For people who use tools like Codex, Claude Code or Grok Build. None is on this computer."
-									: `Use ${knownTools(harnesses.map((one) => one.name))}, signed in with your own account.`
-							}
-							onPick={() => setKind("harness")}
-						/>
-					</div>
-					<p className="welcome-note">Not sure? Pick Hotline Agent. You can change this for any teammate later.</p>
-				</>
-			)}
-
-			{page === "providers" &&
-				(connecting !== null ? (
-					<ConnectProvider
-						key={connecting.id}
-						provider={connecting}
-						onConnected={() => {
-							setConnecting(null);
-							setAdding(false);
-							read();
-						}}
-						onCancel={() => {
-							// A sign-in that completed just before Cancel is already recorded.
-							setConnecting(null);
-							read();
-						}}
-					/>
-				) : (
-					<>
-						<Lead
-							title="Connect an AI service"
-							text="This is where your teammates' thinking comes from. Sign in with an account you already have, or paste a key. It's kept in your computer's keychain."
-						/>
-						{connected.length > 0 && (
-							<div className="welcome-connected">
-								<span className="welcome-connected-tick">
-									<CheckIcon />
-								</span>
-								<span className="flex min-w-0 flex-1 flex-col gap-1.5">
-									<span className="welcome-card-title">You're connected</span>
-									<span className="flex flex-wrap gap-1">
-										{connected.map((one) => (
-											<span key={one} className="provider-chip">
-												{one}
-											</span>
-										))}
-									</span>
-								</span>
-								<button type="button" className="control btn-quiet shrink-0" aria-expanded={adding} onClick={() => setAdding((was) => !was)}>
-									{adding ? (
-										"Hide"
-									) : (
-										<span className="flex items-center gap-1.5">
-											<PlusIcon /> Add another
-										</span>
-									)}
-								</button>
-							</div>
-						)}
-						{(connected.length === 0 || adding) && (
-							<>
-								<ServicePicker providers={providers} connected={connected} disabled={busy} onPick={setConnecting} />
-							</>
-						)}
-						<p className="welcome-note">
-							{connected.length === 0 ? "One is enough to start. You can add more later in Settings." : "That's all you need. You can add more any time in Settings."}
-						</p>
-					</>
-				))}
-
-			{page === "harness" && (
-				<>
-					<Lead title="Pick your tool" text="Your teammates will use it with your own account. The first time, it may ask you to sign in." />
-					<div role="radiogroup" aria-label="The tool new teammates use" className="flex flex-col gap-2.5">
-						{harnesses.map((one) => (
-							<Card
-								key={one.id}
-								checked={state?.defaultBackendId === one.id}
-								disabled={busy}
-								title={one.name}
-								text={one.description}
-								onPick={() => void setDefault(one.id)}
-							/>
-						))}
-					</div>
-				</>
-			)}
-
-			{page === "teammate" && (
-				<>
-					<Lead title="Meet your first teammate" text="Your first teammate leads the team. Give it a name and say what it should help with, then say hello." />
-					<div className="welcome-panel">
-						<NewTeammateForm models={models} goal={FIRST_GOAL} submitLabel="Add teammate" onCreated={onCreated} simple />
-					</div>
-					<p className="welcome-note">You can give it more abilities later, like its own computer or work it does while you're away.</p>
-				</>
-			)}
-
-			{refusal !== null && <Refusal message={refusal} />}
-
-			{connecting === null && page === "providers" && connected.length > 0 && !adding ? (
-				// Connected and nothing more to do here: going on is the one thing to press.
-				<div className="welcome-actions">
-					<button type="button" className="control btn btn-primary welcome-cta" onClick={() => void next()}>
-						Continue
-					</button>
-					<button type="button" className="control btn-quiet" onClick={back}>
-						Back
-					</button>
-				</div>
-			) : connecting === null && (
-				<div className="welcome-nav">
-					<button type="button" className="control btn-quiet" onClick={back}>
-						Back
-					</button>
-					{page !== "teammate" && (
-						<button type="button" className="control btn btn-primary welcome-next" disabled={!canNext} onClick={() => void next()}>
-							Continue
+		<form
+			className="wz-stage"
+			onSubmit={(event) => {
+				event.preventDefault();
+				void create();
+			}}
+		>
+			<Head step="2 of 2" title="Meet your first teammate" />
+			<div className="wz-face">
+				{/* The desk draws its face from its id once it is made; until then, its initial. */}
+				<Avatar id="first-teammate" name={name.trim() || "?"} size={120} />
+			</div>
+			<div className="wz-fields">
+				<div>
+					<label className="label" htmlFor="wz-name">
+						Name
+					</label>
+					<div className="wz-name relative">
+						<input id="wz-name" className="field" value={name} autoComplete="off" spellCheck={false} onChange={(event) => setName(event.target.value)} />
+						<button type="button" className="nt-dice" title="Suggest a name" aria-label="Suggest a name" onClick={() => setName((was) => suggestName(was))}>
+							<DiceGlyph />
 						</button>
-					)}
+					</div>
 				</div>
-			)}
-		</Stage>
+				<div className="set-pane">
+					<Row title="Runs on">
+						{/* A choice only where there is one: with one agent ready, it is said. */}
+						{ready.length > 1 && agent !== undefined ? (
+							<Picker updown value={agent.id} choices={ready.map((one) => ({ id: one.id, name: runsOn(one) }))} placeholder="Agent" label="Runs on" onChange={setPicked} />
+						) : (
+							<Value>{agent !== undefined ? runsOn(agent) : "No agent ready"}</Value>
+						)}
+					</Row>
+					<Row title="Helps with">
+						<Picker updown value={GOALS.find((one) => one.goal === goal)?.label ?? ""} choices={GOALS.map((one) => ({ id: one.label, name: one.label }))} placeholder="Anything" label="Helps with" onChange={(label) => setGoal(GOALS.find((one) => one.label === label)?.goal ?? FIRST_GOAL)} />
+					</Row>
+				</div>
+			</div>
+			{refusal !== null ? <Refusal message={refusal} /> : said}
+			<Nav flush onBack={onBack}>
+				<button type="submit" className="control btn btn-primary wz-cta" disabled={busy || name.trim() === "" || backendId === null}>
+					Create
+				</button>
+			</Nav>
+		</form>
 	);
-}
-
-/** The tools people know by name, in this order, when this machine has them; the rest are counted, not listed. */
-const KNOWN_TOOLS = ["Claude Code", "Codex", "Grok Build", "Gemini CLI", "GitHub Copilot"];
-
-function knownTools(names: string[]): string {
-	const known = KNOWN_TOOLS.filter((one) => names.includes(one)).slice(0, 3);
-	const shown = known.length > 0 ? known : names.slice(0, 3);
-	const rest = names.length - shown.length;
-	if (rest > 0) return `${shown.join(", ")} or ${rest} more`;
-	if (shown.length <= 1) return shown[0] ?? "";
-	return `${shown.slice(0, -1).join(", ")} or ${shown[shown.length - 1]}`;
 }
 
 /**
@@ -388,132 +624,21 @@ function knownTools(names: string[]): string {
  */
 export function EmptyRoom({ onNew }: { onNew(): void }) {
 	return (
-		<Stage page="empty">
-			<div className="welcome-hero">
-				<span className="welcome-mark">
-					<HotlineMark width={72} plain />
-				</span>
-				<h2 className="welcome-heading">No teammates yet</h2>
-				<p className="welcome-lead">Add one to start a conversation.</p>
-			</div>
-			<div className="welcome-actions">
-				<button type="button" className="control btn btn-primary welcome-cta" onClick={onNew}>
-					<PlusIcon /> New teammate
-				</button>
-			</div>
-		</Stage>
-	);
-}
-
-/** The whole window, the content centred on it; a new page fades in rather than cutting. */
-function Stage({ page, children }: { page: string; children: ReactNode }) {
-	return (
 		<div className="welcome">
-			<div key={page} className="welcome-stage">
-				{children}
+			<div className="welcome-stage">
+				<div className="welcome-hero">
+					<span className="welcome-mark">
+						<HotlineMark width={72} plain />
+					</span>
+					<h2 className="welcome-heading">No teammates yet</h2>
+					<p className="welcome-lead">Add one to start a conversation.</p>
+				</div>
+				<div className="welcome-actions">
+					<button type="button" className="control btn btn-primary welcome-cta" onClick={onNew}>
+						<PlusIcon /> New teammate
+					</button>
+				</div>
 			</div>
 		</div>
-	);
-}
-
-function Lead({ title, text }: { title: string; text: string }) {
-	return (
-		<div className="flex flex-col items-center gap-2 text-center">
-			<h2 className="welcome-heading">{title}</h2>
-			<p className="welcome-lead">{text}</p>
-		</div>
-	);
-}
-
-/** Where the person is: every step by name, the ones behind checked. */
-function Progress({ page }: { page: Page }) {
-	const at = STEPS.findIndex((step) => step.pages.includes(page));
-	return (
-		<ol className="welcome-progress" aria-label="Setup steps">
-			{STEPS.map((step, index) => (
-				<li key={step.title} data-state={index < at ? "done" : index === at ? "now" : "later"} aria-current={index === at ? "step" : undefined}>
-					<span aria-hidden="true" className="welcome-progress-dot">
-						{index < at ? <CheckIcon /> : index + 1}
-					</span>
-					<span className="welcome-progress-label">{step.title}</span>
-				</li>
-			))}
-		</ol>
-	);
-}
-
-/** One choice as a card: the whole card is the control, and the chosen one wears the accent. */
-function Card({
-	checked,
-	disabled,
-	title,
-	badge,
-	text,
-	onPick,
-}: {
-	checked: boolean;
-	disabled?: boolean;
-	title: string;
-	badge?: string;
-	text: string;
-	onPick(): void;
-}) {
-	return (
-		<label className="welcome-card" data-checked={checked ? "" : undefined} data-off={disabled ? "true" : undefined}>
-			<input type="radio" className="radio" checked={checked} disabled={disabled} onChange={onPick} />
-			<span className="flex min-w-0 flex-col gap-1">
-				<span className="welcome-card-title">
-					{title}
-					{badge !== undefined && <span className="welcome-badge">{badge}</span>}
-				</span>
-				<span className="welcome-card-text">{text}</span>
-			</span>
-		</label>
-	);
-}
-
-const glyph = {
-	width: 20,
-	height: 20,
-	viewBox: "0 0 20 20",
-	fill: "none",
-	stroke: "currentColor",
-	strokeWidth: 1.6,
-	strokeLinecap: "round" as const,
-	strokeLinejoin: "round" as const,
-};
-
-function HomeGlyph() {
-	return (
-		<svg {...glyph} aria-hidden="true">
-			<path d="M3.5 9 10 3.5 16.5 9v7a1 1 0 0 1-1 1h-3.5v-5h-4v5H4.5a1 1 0 0 1-1-1V9Z" />
-		</svg>
-	);
-}
-
-function SparkGlyph() {
-	return (
-		<svg {...glyph} aria-hidden="true">
-			<path d="M10 2.5c.6 3.6 1.9 4.9 5.5 5.5-3.6.6-4.9 1.9-5.5 5.5-.6-3.6-1.9-4.9-5.5-5.5 3.6-.6 4.9-1.9 5.5-5.5Z" />
-			<path d="M15.5 13.5c.2 1.3.7 1.8 2 2-1.3.2-1.8.7-2 2-.2-1.3-.7-1.8-2-2 1.3-.2 1.8-.7 2-2Z" />
-		</svg>
-	);
-}
-
-function ScreenGlyph() {
-	return (
-		<svg {...glyph} aria-hidden="true">
-			<rect x="2.75" y="3.5" width="14.5" height="10" rx="1.5" />
-			<path d="M7.5 16.75h5M10 13.5v3.25" />
-		</svg>
-	);
-}
-
-function PhoneGlyph() {
-	return (
-		<svg {...glyph} aria-hidden="true">
-			<rect x="5.75" y="2.25" width="8.5" height="15.5" rx="2" />
-			<path d="M9 14.75h2" />
-		</svg>
 	);
 }

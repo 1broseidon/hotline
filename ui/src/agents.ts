@@ -32,13 +32,6 @@ export function canonicalAgent(id: string): string {
 	return ALIASES[id] ?? id;
 }
 
-/**
- * The agents whose Set up the desk does itself (`harness.setup`, the desk's
- * own seat): Hotline installs its own copy of the agent's program. Set up
- * on any other opens the docs.
- */
-export const SETS_UP_AT_DESK: ReadonlySet<string> = new Set(["antigravity-acp"]);
-
 /** An agent the desk can run a teammate on, as `backends.list` says it. */
 export type Agent = {
 	id: string;
@@ -87,8 +80,6 @@ type RowState =
 	| { kind: "checking" }
 	/** Signed in here just now, until the desk's list says what it offers: its models are picked once the list lands. `withKey`: by an API key, which bills the key. */
 	| { kind: "signed-in"; withKey: boolean }
-	/** Set up here while the page is open ("Installed", never the key's own words): so it says until the page opens again. */
-	| { kind: "installed" }
 	/** It is not installed, or the desk cannot see it. */
 	| { kind: "missing"; reason: string }
 	/** Hotline Agent with no account connected. */
@@ -138,7 +129,7 @@ export function failureWords(failure: SwitchFailure): { words: string; key: RowK
  * Each agent's row: the one in use, one being moved to, one whose switch
  * did not land, one that needs setting up first, or one a press switches to.
  */
-function rowState(agent: Agent, inUse: string, switching: Switching | null, signedHere: ReadonlyMap<string, boolean>, setUpHere: ReadonlySet<string>): RowState {
+function rowState(agent: Agent, inUse: string, switching: Switching | null, signedHere: ReadonlyMap<string, boolean>): RowState {
 	if (switching !== null && switching.backendId === agent.id) {
 		if (switching.failed !== undefined) {
 			const { words, key } = failureWords(switching.failed);
@@ -153,7 +144,6 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null, sign
 	// Signed in here: ready at once, its models picked as soon as the
 	// desk's list says so too (owner, 2026-12-09).
 	if (withKey !== undefined && agent.unavailable === undefined) return agent.signIn === true || agent.checking === true ? { kind: "signed-in", withKey } : { kind: "ready", withKey };
-	if (setUpHere.has(agent.id)) return { kind: "installed" };
 	if (agent.unavailable !== undefined) return { kind: "missing", reason: missingWords(agent.unavailable) };
 	if (agent.id === HOTLINE && agent.models.length === 0) return { kind: "no-account" };
 	// Not called ready before a look has said so: a signed-out agent would
@@ -169,12 +159,12 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null, sign
  * which says so.
  */
 function isReady(state: RowState): boolean {
-	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking" || state.kind === "signed-in" || state.kind === "installed";
+	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking" || state.kind === "signed-in";
 }
 
 /**
- * The other agents' groups as the page first laid them out, kept while it stays open: a
- * row whose check or set-up lands changes in place and never jumps under
+ * The other agents' groups as the page first laid them out, kept while it
+ * stays open: a row whose check lands changes in place and never jumps under
  * the pointer; the page regroups only when it opens again. A row in `moved`
  * (signed in on its row, which the person asked for and then left the page
  * to finish) goes where it now belongs. `placed` is the
@@ -212,14 +202,13 @@ export function agentPage(
 	inUse: string,
 	switching: Switching | null,
 	signedHere: ReadonlyMap<string, boolean> = new Map(),
-	setUpHere: ReadonlySet<string> = new Set(),
 ): { first: AgentRow[]; others: AgentRow[] } {
 	// An alias is the agent it names: one mark, the one in use when either is.
 	const own = agents.filter((agent) => canonicalAgent(agent.id) === agent.id);
 	const using = canonicalAgent(inUse);
 	const moving = switching === null ? null : { ...switching, backendId: canonicalAgent(switching.backendId) };
 	const at = new Map(own.map((agent) => [agent.id, agent]));
-	const rows = (list: Agent[]) => list.map((agent) => ({ ...agent, state: rowState(agent, using, moving, signedHere, setUpHere) }));
+	const rows = (list: Agent[]) => list.map((agent) => ({ ...agent, state: rowState(agent, using, moving, signedHere) }));
 	return {
 		first: rows(FIRST_CLASS.flatMap((id) => at.get(id) ?? [])),
 		others: rows(own.filter((agent) => !FIRST_CLASS.includes(agent.id))),
@@ -276,13 +265,13 @@ export function wholeLink(rows: { text: string; wrapped: boolean }[], cols: numb
 }
 
 /**
- * What a seat other than the desk's own is told of a set-up or a sign-in
- * from a row (wire/seat.rs): where it is done, not something that went
- * wrong. Said calmly, as "Not installed" is, with no key.
+ * What a seat other than the desk's own is told of a sign-in (wire/seat.rs):
+ * where it is done, not something that went wrong. Said calmly, as "Not
+ * installed" is, with no key.
  */
 export function atTheDesk(said: string): string | null {
 	const words = said.trim().replace(/\.$/, "");
-	return words === "Set up at the desk" || words === "Sign in at the desk" ? words : null;
+	return words === "Sign in at the desk" ? words : null;
 }
 
 /**

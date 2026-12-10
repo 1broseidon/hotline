@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import type { BackendChoice, ConfigChoice } from "../src/generated/contract";
 import type { RosterEntry } from "../src/wire";
@@ -13,6 +13,7 @@ import { installDom } from "./dom";
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
 const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
 const agents = await import("../src/agents");
+const native = await import("../src/native");
 
 /** The desk's agents, as `backends.list` answers. */
 let listed: BackendChoice[] = [];
@@ -20,9 +21,6 @@ let listed: BackendChoice[] = [];
 let backendAnswer: { kind: "ok" } | { kind: "hold" } | { kind: "refuse"; error: string } = { kind: "ok" };
 /** What `backend.auth.poll` answers, in turn; the last again once they run out. */
 let signInPolls: { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key" }[] = [];
-/** How `harness.setup` answers (a refusal by its words), and what `harness.setup_status` answers in turn; the last again once they run out. */
-let setUpAnswer: { state: string; error?: string } | { refuse: string } = { state: "installing" };
-let setUpPolls: { state: string; error?: string }[] = [{ state: "missing" }];
 /** A refusal of `backend.auth.start`, by its words, or none. */
 let signInRefusal: string | null = null;
 
@@ -59,16 +57,6 @@ class FakeCore {
 				this.reply({ id: frame["id"], ok: false, error: signInRefusal });
 				return;
 			}
-			if (frame["cmd"] === "harness.setup") {
-				if ("refuse" in setUpAnswer) this.reply({ id: frame["id"], ok: false, error: setUpAnswer.refuse });
-				else this.reply({ id: frame["id"], ok: true, result: { backendId: "antigravity-acp", ...setUpAnswer } });
-				return;
-			}
-			if (frame["cmd"] === "harness.setup_status") {
-				const status = setUpPolls.length > 1 ? setUpPolls.shift() : setUpPolls[0];
-				this.reply({ id: frame["id"], ok: true, result: { backendId: "antigravity-acp", ...status } });
-				return;
-			}
 			if (frame["cmd"] === "backend.auth.poll") {
 				const status = signInPolls.length > 1 ? signInPolls.shift() : signInPolls[0];
 				this.reply({ id: frame["id"], ok: true, result: status });
@@ -102,8 +90,6 @@ beforeEach(async () => {
 	FakeCore.all = [];
 	backendAnswer = { kind: "ok" };
 	signInPolls = [{ state: "running", output: "" }];
-	setUpAnswer = { state: "installing" };
-	setUpPolls = [{ state: "missing" }];
 	signInRefusal = null;
 	listed = desk();
 	({ teardown } = installDom({ WebSocket: FakeCore, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } }));
@@ -667,59 +653,26 @@ test("Grok Build is one mark: a teammate stored on its old id, cursor, is on it,
 	expect(agents.canonicalAgent("cursor")).toBe("grok-build");
 });
 
-/** The desk's list with Antigravity not installed, Hotline's own copy not set up yet. */
+/** The desk's list with Antigravity not installed. */
 const agyMissing = () => desk().map((one) => (one.id === "antigravity-acp" ? backend("antigravity-acp", "Google Antigravity", { unavailable: "Not installed", models: one.models ?? [] }) : one));
 
-test("Set up on Antigravity sets its program up at the desk: Setting up, then Installed, its models a press away once the page opens again", async () => {
+test("Antigravity not installed is set up as every agent is: its reason, then Set up out to the docs, nothing asked of the desk", async () => {
 	listed = agyMissing();
 	await showPage();
-	setUpPolls = [{ state: "installing" }, { state: "installing" }, { state: "installed" }];
 	await look("Google Antigravity");
 	expect(line()).toBe("Not installed");
-	// Done at the desk, not in the browser: no arrow out.
-	expect(key()?.textContent).toBe("Set up");
-	await act(async () => key()!.click());
-	await settle();
-	expect(core().asked("harness.setup")).toEqual([{ backendId: "antigravity-acp" }]);
-	expect(line()).toBe("Setting up");
-	expect(key()).toBeUndefined();
-	listed = desk();
-	signedIn("antigravity-acp");
-	await wait(1700);
-	await settle();
-	// Its line says what it is now, not the key's own words again.
-	expect(line()).toBe("Installed");
-	expect(core().asked("session.set_backend")).toEqual([]);
-	await reopen();
-	await look("Google Antigravity");
-	expect(line()).toBe("Ready · Pick a model to switch");
-});
-
-test("a set-up the desk refuses says why in its words; one that fails offers Try again; other agents' Set up still opens the docs", async () => {
-	listed = agyMissing();
-	setUpAnswer = { refuse: "Set up at the desk" };
-	await showPage();
-	await look("Google Antigravity");
-	await act(async () => key()!.click());
-	await settle();
-	// Where it is done, said calmly as "Not installed" is: no danger tone, no key.
-	expect(line()).toBe("Set up at the desk");
-	expect(stateLine()?.hasAttribute("data-tone")).toBe(false);
-	expect(key()).toBeUndefined();
-
-	await act(async () => root.render(<div />));
-	setUpAnswer = { state: "failed", error: "Download failed" };
-	await showPage();
-	await look("Google Antigravity");
-	await act(async () => key()!.click());
-	await settle();
-	expect(line()).toBe("Download failed");
-	expect(stateLine()?.getAttribute("data-tone")).toBe("danger");
-	expect(key()?.textContent).toBe("Try again");
-	// Grok Build, not installed, is set up from its docs as before.
-	await look("Grok Build");
 	expect(key()?.textContent).toBe("Set up↗");
-	expect(core().asked("harness.setup")).toHaveLength(2);
+	const opened: string[] = [];
+	const open = spyOn(native, "openLink").mockImplementation(async (url: string) => {
+		opened.push(url);
+	});
+	await act(async () => key()!.click());
+	await settle();
+	open.mockRestore();
+	expect(opened).toEqual([agents.SETUP_DOCS]);
+	expect(line()).toBe("Not installed");
+	expect(core().asked("harness.setup")).toEqual([]);
+	expect(core().asked("session.set_backend")).toEqual([]);
 });
 
 test("a sign-in the desk says is done at the desk is said calmly as the state line, with no key", async () => {
@@ -731,7 +684,7 @@ test("a sign-in the desk says is done at the desk is said calmly as the state li
 	expect(line()).toBe("Sign in at the desk");
 	expect(stateLine()?.hasAttribute("data-tone")).toBe(false);
 	expect(key()).toBeUndefined();
-	expect(agents.atTheDesk("Set up at the desk")).toBe("Set up at the desk");
+	expect(agents.atTheDesk("Set up at the desk")).toBeNull();
 	expect(agents.atTheDesk("Download failed")).toBeNull();
 });
 

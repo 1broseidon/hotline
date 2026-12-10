@@ -1,8 +1,8 @@
 import type { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ConfigChoice, HarnessSetup } from "../generated/contract";
-import { type Agent, type AgentRow, agentPage, anyChecking, atTheDesk, canonicalAgent, FIRST_CLASS, HOTLINE, keepPlaces, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETS_UP_AT_DESK, SETUP_DOCS, signInTerminal, type Switching, wholeLink } from "../agents";
+import type { ConfigChoice } from "../generated/contract";
+import { type Agent, type AgentRow, agentPage, anyChecking, atTheDesk, canonicalAgent, FIRST_CLASS, HOTLINE, keepPlaces, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETUP_DOCS, signInTerminal, type Switching, wholeLink } from "../agents";
 import { CheckIcon, ChevronDownIcon, CloseIcon } from "../icons";
 import { openLink } from "../native";
 import { refreshRoomRead, useRoomRead } from "../roomReads";
@@ -64,8 +64,6 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 	// Agents signed in on their rows while the page is open, and whether by
 	// an API key: each moves under Ready, a press away.
 	const [signedHere, setSignedHere] = useState<ReadonlyMap<string, boolean>>(new Map());
-	// Agents set up on their rows while the page is open: likewise.
-	const [setUpHere, setSetUpHere] = useState<ReadonlySet<string>>(new Set());
 	const deskSays = desk !== null && desk.failed !== undefined && signedPast === toldKey ? null : desk;
 	const switchTo = (backendId: string, modelId: string | undefined) => {
 		onSaid(null);
@@ -92,14 +90,6 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 			setPressed((was) => (was?.backendId === backendId && was.failed !== undefined ? null : was));
 			if (told?.backendId === backendId) setSignedPast(toldKey);
 			setSignedHere((was) => new Map(was).set(backendId, withKey));
-			refreshRoomRead("backends.list");
-		},
-		setUpHere,
-		/** An agent set up on its row: the row says so where it stands, the teammate stays. */
-		setUp: (backendId: string) => {
-			setPressed((was) => (was?.backendId === backendId && was.failed !== undefined ? null : was));
-			if (told?.backendId === backendId) setSignedPast(toldKey);
-			setSetUpHere((was) => new Set(was).add(backendId));
 			refreshRoomRead("backends.list");
 		},
 		/** The model a press on Hotline Agent's row runs: the room's default. */
@@ -173,7 +163,7 @@ export function AgentPage({
 			agents.switchTo(backendId, modelId);
 		},
 	};
-	const { first, others } = agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere, switcher.setUpHere);
+	const { first, others } = agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere);
 	const tabOf = (id: string) => (FIRST_CLASS.includes(id) ? id : OTHERS);
 	const runsOn = canonicalAgent(switcher.inUse);
 	const tabs = [...first.map((row) => ({ id: row.id, name: row.name, dim: NOT_READY.has(row.state.kind) })), ...(others.length > 0 ? [{ id: OTHERS, name: "Other agents", dim: false }] : [])];
@@ -336,7 +326,7 @@ function AgentMark({ id }: { id: string }) {
 /** How often the list is read again while an agent's first look is under way. */
 const CHECK_AGAIN_MS = 2_000;
 
-/** The quiet key's words. Set up opens the docs, outside the window, but for an agent the desk sets up itself. */
+/** The quiet key's words. Set up opens the docs, outside the window: Hotline installs no agent itself. */
 const KEY_WORDS: Record<RowKey, string> = { "sign-in": "Sign in", "set-up": "Set up", connect: "Connect", "try-again": "Try again" };
 
 /** What a key on an agent that needs something does: Set up opens the docs, Connect Providers, the rest switch again. */
@@ -375,11 +365,10 @@ function Line({ stand, text, tone, said, status = false }: { stand: boolean; tex
 /**
  * A first-class agent that needs something before the teammate can move
  * there, looked at: its state line, and the one key that does it, on its
- * own under the line. Signed in or set up here, it says so with no key.
+ * own under the line. Signed in here, it says so with no key.
  */
 function AgentNeed({ row, switcher, onProviders }: { row: AgentRow; switcher: Switcher; onProviders(): void }) {
 	const { state } = row;
-	const atDesk = SETS_UP_AT_DESK.has(row.id);
 	const key = (which: RowKey) =>
 		placeKey(
 			true,
@@ -396,10 +385,7 @@ function AgentNeed({ row, switcher, onProviders }: { row: AgentRow; switcher: Sw
 			return <Line stand text="Checking" />;
 		case "signed-in":
 			return <Line stand text={state.withKey ? "Signed in with API key" : "Signed in"} />;
-		case "installed":
-			return <Line stand text="Installed" />;
 		case "missing":
-			if (atDesk) return <SetUpRow stand backendId={row.id} idle={<Line stand text={state.reason} />} onDone={() => switcher.setUp(row.id)} />;
 			return (
 				<>
 					<Line stand text={state.reason} />
@@ -416,7 +402,6 @@ function AgentNeed({ row, switcher, onProviders }: { row: AgentRow; switcher: Sw
 		case "failed": {
 			const said = <Line stand text={state.words} tone="danger" said={state.said} />;
 			if (state.key === "sign-in") return <SignInRow stand backendId={row.id} name={row.name} idle={said} onLanded={signedIn} />;
-			if (state.key === "set-up" && atDesk) return <SetUpRow stand backendId={row.id} idle={said} onDone={() => switcher.setUp(row.id)} />;
 			return (
 				<>
 					{said}
@@ -454,8 +439,6 @@ function AgentRowView({
 			{which === "set-up" && <span className="set-key-out">↗</span>}
 		</button>
 	);
-	// Set up that the desk does itself: on the row, as a sign-in is.
-	const atDesk = SETS_UP_AT_DESK.has(row.id);
 	const mark = (
 		<span className="menu-row-icon">
 			<AgentMark id={row.id} />
@@ -512,16 +495,6 @@ function AgentRowView({
 					{words(under("Checking"))}
 				</div>
 			);
-		case "installed":
-			return still(
-				<>
-					{mark}
-					{words(under("Installed"))}
-					<span className="agent-signed" role="img" aria-label="Installed">
-						<CheckIcon />
-					</span>
-				</>,
-			);
 		case "signed-in":
 			return still(
 				<>
@@ -535,7 +508,6 @@ function AgentRowView({
 		case "sign-in":
 			return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under("Signed out")} onLanded={signedIn} />;
 		case "missing":
-			if (atDesk && !folded) return <SetUpRow backendId={row.id} mark={mark} title={title} idle={under(state.reason)} onDone={() => switcher.setUp(row.id)} />;
 			return still(
 				<>
 					{mark}
@@ -560,7 +532,6 @@ function AgentRowView({
 		case "failed": {
 			const said = <Line stand={false} text={state.words} tone="danger" said={state.said} />;
 			if (state.key === "sign-in") return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={said} onLanded={signedIn} />;
-			if (state.key === "set-up" && atDesk) return <SetUpRow backendId={row.id} mark={mark} title={title} idle={said} onDone={() => switcher.setUp(row.id)} />;
 			return still(
 				<>
 					{mark}
@@ -570,116 +541,6 @@ function AgentRowView({
 			);
 		}
 	}
-}
-
-/** How often a set-up under way is asked where it stands. */
-const SETUP_FOLLOW_MS = 500;
-
-/** A set-up the desk refuses for good here: pressing again would say the same. */
-const SETUP_FINAL = new Set(["Set up at the desk", "Not offered here", "Your own copy works"]);
-
-/** Where a set-up on an agent's row has got. */
-type SetUpFlow = { k: "idle" } | { k: "installing" } | { k: "failed"; said: string };
-
-/**
- * Sets an agent's program up from its row (`harness.setup`, then
- * `harness.setup_status` until it settles; the desk's own seat only, any
- * other is told "Set up at the desk"). A set-up already under way when the
- * row appears is followed, not started again. The flow changes only when
- * where it stands changes, so the row does not flicker as it is followed.
- */
-function useSetUp(backendId: string, onDone: () => void) {
-	const [flow, setFlow] = useState<SetUpFlow>({ k: "idle" });
-	const live = useRef<{ gone: boolean; timer?: ReturnType<typeof setTimeout> }>({ gone: false });
-	const told = useRef(onDone);
-	told.current = onDone;
-	const failed = (said: string) => {
-		if (!live.current.gone) setFlow((was) => (was.k === "failed" && was.said === said ? was : { k: "failed", said }));
-	};
-	const settle = (setup: HarnessSetup) => {
-		if (live.current.gone) return;
-		if (setup.state === "installing") {
-			setFlow((was) => (was.k === "installing" ? was : { k: "installing" }));
-			clearTimeout(live.current.timer);
-			live.current.timer = setTimeout(follow, SETUP_FOLLOW_MS);
-		} else if (setup.state === "installed" || setup.state === "own") {
-			setFlow({ k: "idle" });
-			told.current();
-		} else {
-			failed(setup.error ?? "Set up didn't finish");
-		}
-	};
-	const follow = () => {
-		if (live.current.gone) return;
-		wire.command("harness.setup_status", { backendId }).then(settle, (error: Error) => failed(error.message));
-	};
-	const settleRef = useRef(settle);
-	settleRef.current = settle;
-	useEffect(() => {
-		const state = live.current;
-		state.gone = false;
-		// One already under way (started before the page opened) is followed.
-		wire.command("harness.setup_status", { backendId }).then(
-			(setup) => {
-				if (setup.state === "installing") settleRef.current(setup);
-			},
-			() => {},
-		);
-		return () => {
-			state.gone = true;
-			clearTimeout(state.timer);
-		};
-	}, [backendId]);
-	const start = () => {
-		setFlow({ k: "installing" });
-		wire.command("harness.setup", { backendId }).then(settle, (error: Error) => failed(error.message));
-	};
-	return { flow, start };
-}
-
-/**
- * An agent whose Set up the desk does itself, on its row or looked at on
- * the page (`stand`): Set up installs Hotline's own copy of its program,
- * the line saying "Setting up" until it settles; set up, it says so where it
- * stands (Ready once the page opens again). A failure is said in the desk's
- * few words, with Try again where pressing again could help.
- */
-function SetUpRow({ stand = false, backendId, mark, title, idle, onDone }: { stand?: boolean; backendId: string; mark?: ReactNode; title?: ReactNode; idle: ReactNode; onDone(): void }) {
-	const { flow, start } = useSetUp(backendId, onDone);
-	const desk = flow.k === "failed" ? atTheDesk(flow.said) : null;
-	const under =
-		flow.k === "installing" ? (
-			<Line stand={stand} text="Setting up" tone="moving" status />
-		) : desk !== null ? (
-			<Line stand={stand} text={desk} />
-		) : flow.k === "failed" ? (
-			<Line stand={stand} text={flow.said} tone="danger" />
-		) : (
-			idle
-		);
-	const key =
-		flow.k === "installing" || (flow.k === "failed" && SETUP_FINAL.has(flow.said)) ? null : (
-			<button type="button" className={stand ? "set-key agent-key" : "set-key"} onClick={start}>
-				{flow.k === "failed" ? "Try again" : "Set up"}
-			</button>
-		);
-	if (stand)
-		return (
-			<>
-				{under}
-				{key !== null && placeKey(true, key)}
-			</>
-		);
-	return (
-		<div className="menu-row agent-row" data-plain="">
-			{mark}
-			<span className="menu-row-words">
-				{title}
-				{under}
-			</span>
-			{key}
-		</div>
-	);
 }
 
 /** The sheet's terminal, and the login's PTY: as measured when Sign in was pressed. */

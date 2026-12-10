@@ -923,6 +923,13 @@ fn site_link(raw: &str) -> Option<String> {
         return None;
     }
     let parsed = url::Url::parse(raw).ok()?;
+    // A named site, never an address or a bare name: `https://127.0.0.1/`,
+    // `https://2130706433/` and `https://router/` would open the person's
+    // own machine or network.
+    if !matches!(parsed.host(), Some(url::Host::Domain(name)) if name.contains('.') && !name.ends_with('.'))
+    {
+        return None;
+    }
     let link = String::from(parsed);
     (link.len() <= MAX_LINK_BYTES).then_some(link)
 }
@@ -3127,6 +3134,13 @@ broken:x:not-a-number:1:::/bin/sh
             "https://user:secret@example.com/",
             "https://user@example.com/",
             "https://",
+            "https://127.0.0.1/",
+            "https://[::1]/",
+            "https://localhost/",
+            "https://192.168.1.1:8443/admin",
+            "https://2130706433/",
+            "https://0x7f.1/",
+            "https://router/",
             "//example.com/",
             "/relative/path",
             "not a url",

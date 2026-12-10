@@ -24,7 +24,7 @@ import { useTeammateSave } from "./teammate/save";
 import { computerSummary, foldersSummary, schedulesSummary, secretsSummary, toolsSummary } from "./teammate/summaries";
 
 // The pane's rows live in ./teammate by concern; what other components take from here is re-exported.
-export { BACKGROUND_ABOUT, COMPUTER_ABOUT, MACHINE_ABOUT, SwitchRow } from "./teammate/rows";
+export { BACKGROUND_ABOUT, COMPUTER_ABOUT, MACHINE_ABOUT } from "./teammate/rows";
 
 /** Where Back or the inbox returned to Settings' first page from: its row takes the focus again. */
 export type SettingsReturn = SettingsSection | "inbox";

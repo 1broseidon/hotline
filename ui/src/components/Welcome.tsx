@@ -1,23 +1,15 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { type AgentRow, agentPage, FIRST_CLASS, HOTLINE, keepPlaces, modelFor, otherGroups, SETUP_DOCS, type Agent } from "../agents";
-import type { ConfigChoice, PersonaDraft, Provider, Welcome as WelcomeState } from "../generated/contract";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../icons";
-import { FIRST_GOAL, GOALS } from "../goals";
-import { openLink } from "../native";
-import { suggestName } from "../names";
+import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups } from "../agents";
+import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../icons";
 import { useRoomSettings } from "../room";
 import { refreshRoomRead } from "../roomReads";
 import { HotlineMark } from "../ui/HotlineMark";
-import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire, type Connection } from "../wire";
-import { AgentMark, NeedKey, SignInRow, useDeskAgents } from "./AgentSwitcher";
 import { ConnectProvider } from "./ConnectProvider";
-import { FacePreview, newFaceSeed } from "./FacePreview";
-import { createTeammate, DiceGlyph } from "./NewTeammate";
-import { hotlineModel } from "./Pickers";
-import { Row, Value } from "./settings/Rows";
-import { ServicePicker, signInServices } from "./ServicePicker";
+import { ServicePicker } from "./ServicePicker";
+import { isReady, Nav, type SignedHere, TeammateForm, useHotlineModel, useWizardAgents, WizardRow } from "./TeammateForm";
 
 /**
  * Where the wizard is: the greeting, step 1 (the agents, with Hotline
@@ -25,9 +17,6 @@ import { ServicePicker, signInServices } from "./ServicePicker";
  * step 2, the first teammate.
  */
 type View = "hello" | "agents" | "connect" | "others" | "teammate";
-
-/** Agents signed in on their rows while the wizard is open, and whether by an API key. */
-type SignedHere = ReadonlyMap<string, boolean>;
 
 /** How long a connected Hotline Agent waits for its models before step 1 comes back anyway. */
 const RETURN_ANYWAY_MS = 4_000;
@@ -144,7 +133,15 @@ export function Welcome({
 				/>
 			)}
 			{view === "teammate" && (
-				<TeammateStep models={models} canRunOn={state?.canRun === true ? state.defaultBackendId : null} signedHere={signedHere} refusal={said} onBack={() => setView("agents")} onCreated={onCreated} />
+				<TeammateStep
+					models={models}
+					canRunOn={state?.canRun === true ? state.defaultBackendId : null}
+					signedHere={signedHere}
+					refusal={said}
+					onBack={() => setView("agents")}
+					onSignedIn={signedIn}
+					onCreated={onCreated}
+				/>
 			)}
 		</div>
 	);
@@ -182,38 +179,6 @@ function Head({ step, title, lead, shown = true }: { step: string; title: string
 			{lead !== undefined && <p className="wz-lead">{lead}</p>}
 		</div>
 	);
-}
-
-function Nav({ onBack, flush = false, children }: { onBack(): void; flush?: boolean; children?: ReactNode }) {
-	return (
-		<div className="wz-nav" data-flush={flush || undefined}>
-			<button type="button" className="control btn-quiet" onClick={onBack}>
-				Back
-			</button>
-			{children}
-		</div>
-	);
-}
-
-/** The desk's agents, Hotline Agent standing before the list is read, as on the Agent page. */
-function useWizardAgents(models: ConfigChoice[], signedHere: SignedHere) {
-	const { agents, listed, loaded } = useDeskAgents(models);
-	const all: Agent[] = agents.some((agent) => agent.id === HOTLINE) ? agents : [{ id: HOTLINE, name: "Hotline Agent", models }, ...agents];
-	// No teammate yet, so none is in use and nothing is switching.
-	const { first, others } = agentPage(all, "", null, signedHere);
-	return { first, others, listed, loaded };
-}
-
-/** Whether a teammate could be made on it now: ready, or signed in on its row just now. */
-function isReady(row: AgentRow): boolean {
-	return row.state.kind === "ready" || row.state.kind === "signed-in";
-}
-
-/** The model a teammate on Hotline Agent runs: the room's default, else the first. */
-function useHotlineModel(models: ConfigChoice[]): ConfigChoice | null {
-	const { defaultModelId, lastModelId } = useRoomSettings();
-	const id = hotlineModel(undefined, defaultModelId, lastModelId, models);
-	return models.find((one) => one.id === id) ?? null;
 }
 
 /**
@@ -423,198 +388,42 @@ function OthersView({
  * (`SignInRow`); Set up opens the docs, since Hotline installs no agent;
  * Hotline Agent's Connect opens its accounts.
  */
-function WizardRow({
-	row,
-	folded = false,
-	lead,
-	model,
-	providers,
-	signedHere,
-	onSignedIn,
-	onConnect,
-}: {
-	row: AgentRow;
-	/** Under the folded "Not installed": its name and its key; why is its tooltip. */
-	folded?: boolean;
-	/** Nothing is ready: Hotline Agent's Connect is the way forward, in the accent. */
-	lead: boolean;
-	model: ConfigChoice | null;
-	providers: Provider[];
-	signedHere: SignedHere;
-	onSignedIn(backendId: string, withKey: boolean): void;
-	onConnect(): void;
-}) {
-	const { state } = row;
-	const mark = (
-		<span className="menu-row-icon">
-			<AgentMark id={row.id} />
-		</span>
-	);
-	const title = <span className="menu-row-title">{row.name}</span>;
-	const under = (text: string, tone?: "moving") => (
-		<span className="menu-row-under" data-tone={tone}>
-			{text}
-		</span>
-	);
-	const still = (line: ReactNode, end: ReactNode, ready = false) => (
-		<div className="menu-row agent-row" data-plain="" data-ready={ready || undefined} data-checking={state.kind === "checking" || undefined}>
-			{mark}
-			<span className="menu-row-words" title={folded && state.kind === "missing" ? state.reason : undefined}>
-				{title}
-				{!folded && line}
-			</span>
-			{end}
-		</div>
-	);
-	const here = signedHere.get(row.id);
-	const landed = (withKey: boolean) => onSignedIn(row.id, withKey);
-	switch (state.kind) {
-		case "ready":
-		case "signed-in":
-		case "in-use":
-		case "starting": {
-			// Signed in on its row: it says so in place, ticked, its key gone.
-			if (here !== undefined)
-				return still(
-					under(here ? "Signed in with API key" : "Signed in", "moving"),
-					<span className="agent-check" role="img" aria-label="Signed in">
-						<CheckIcon />
-					</span>,
-					true,
-				);
-			const line = row.id === HOTLINE ? hotlineLine(row, model) : null;
-			return still(line !== null ? under(line) : null, null, true);
-		}
-		case "checking":
-			return still(under("Checking"), null);
-		case "sign-in":
-			return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under("Signed out")} onLanded={landed} />;
-		case "missing":
-			return still(under(state.reason), <NeedKey which="set-up" onPress={() => void openLink(SETUP_DOCS).catch(() => {})} />);
-		case "no-account":
-			return still(under(connectLine(providers)), <NeedKey which="connect" lead={lead} onPress={onConnect} />);
-		case "failed":
-			if (state.key === "sign-in") return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under(state.words)} onLanded={landed} />;
-			return still(under(state.words), null);
-	}
-}
-
-/** Hotline Agent ready: the model a teammate on it runs, and who serves it ("GPT-5.5 · ChatGPT"). */
-function hotlineLine(row: AgentRow, model: ConfigChoice | null): string | null {
-	const runs = model ?? modelFor(row, null);
-	if (runs === null) return null;
-	return runs.group !== undefined ? `${runs.name} · ${runs.group}` : runs.name;
-}
-
-/** Hotline Agent with no account: what Connect connects, from the desk's own list. */
-function connectLine(providers: Provider[]): string {
-	const names = signInServices(providers).map((one) => one.name);
-	if (names.length === 0) return "No account connected";
-	return names.length > 2 ? `${names.slice(0, 2).join(", ")}, and more` : names.join(", ");
-}
-
 /**
- * Step 2: the first teammate. Its face large, a name already suggested
- * with the dice to roll another, and what it runs on and helps with as two
- * quiet rows: the first ready agent at its own model (Hotline Agent at the
- * room's default) and the goal any helper starts on. Create makes it the
- * way the plus does; the room's default agent follows the one picked, as
- * the wizard always did, so later teammates land on it too.
+ * Step 2: the first teammate, as the plus makes any teammate
+ * (`TeammateForm`), in its first-teammate form: a name already suggested,
+ * the goal any helper starts on, only ready agents, and Back beside Create.
+ * The room's default agent follows the one picked, so later teammates land
+ * on it too.
  */
 function TeammateStep({
 	models,
 	canRunOn,
 	signedHere,
-	refusal: said,
+	refusal,
 	onBack,
+	onSignedIn,
 	onCreated,
 }: {
 	models: ConfigChoice[];
-	/** The agent `welcome` says the room can already run on, before the desk's list is read. */
 	canRunOn: string | null;
 	signedHere: SignedHere;
 	refusal: ReactNode;
 	onBack(): void;
+	onSignedIn(backendId: string, withKey: boolean): void;
 	onCreated(personaId: string): void;
 }) {
-	const { defaultBackendId } = useRoomSettings();
-	const { first, others } = useWizardAgents(models, signedHere);
-	const model = useHotlineModel(models);
-	const ready = [...first, ...others].filter(isReady);
-	const [name, setName] = useState(() => suggestName(""));
-	const [seed] = useState(newFaceSeed);
-	const [picked, setPicked] = useState<string | null>(null);
-	const [goal, setGoal] = useState(FIRST_GOAL);
-	const [busy, setBusy] = useState(false);
-	const [refusal, setRefusal] = useState<string | null>(null);
-	const agent = ready.find((one) => one.id === picked) ?? ready.find((one) => one.id === defaultBackendId) ?? ready[0];
-	const backendId = agent?.id ?? canRunOn;
-	const runsOn = (one: AgentRow) => (one.id === HOTLINE && model !== null ? `${one.name} · ${model.name}` : one.name);
-
-	const create = async () => {
-		const trimmed = name.trim();
-		if (trimmed === "" || backendId === null || busy) return;
-		setBusy(true);
-		setRefusal(null);
-		// The room's default follows, so the next teammate lands here too. The
-		// draft names the agent either way, so a refusal here stops nothing.
-		if (backendId !== defaultBackendId) await wire.command("settings.update", { patch: { defaultBackendId: backendId } }).catch(() => {});
-		const draft: PersonaDraft = { name: trimmed, goal, backendId, faceSeed: seed };
-		if (backendId === HOTLINE && model !== null) draft.modelId = model.id;
-		try {
-			await createTeammate(draft, true, onCreated);
-		} catch (error) {
-			setRefusal(error instanceof Error ? error.message : String(error));
-			setBusy(false);
-		}
-	};
-
 	return (
-		<form
-			className="wz-stage"
-			onSubmit={(event) => {
-				event.preventDefault();
-				void create();
-			}}
-		>
-			<Head step="2 of 2" title="Meet your first teammate" />
-			<div className="wz-face">
-				{/* The face it will wear, drawn by the desk from the seed the draft sends; the dice rolls only the name. */}
-				<FacePreview seed={seed} name={name.trim() || "?"} size={120} />
-			</div>
-			<div className="wz-fields">
-				<div>
-					<label className="label" htmlFor="wz-name">
-						Name
-					</label>
-					<div className="wz-name relative">
-						<input id="wz-name" className="field" value={name} autoComplete="off" spellCheck={false} onChange={(event) => setName(event.target.value)} />
-						<button type="button" className="nt-dice" title="Suggest a name" aria-label="Suggest a name" onClick={() => setName((was) => suggestName(was))}>
-							<DiceGlyph />
-						</button>
-					</div>
-				</div>
-				<div className="set-pane">
-					<Row title="Runs on">
-						{/* A choice only where there is one: with one agent ready, it is said. */}
-						{ready.length > 1 && agent !== undefined ? (
-							<Picker updown value={agent.id} choices={ready.map((one) => ({ id: one.id, name: runsOn(one) }))} placeholder="Agent" label="Runs on" onChange={setPicked} />
-						) : (
-							<Value>{agent !== undefined ? runsOn(agent) : "No agent ready"}</Value>
-						)}
-					</Row>
-					<Row title="Helps with">
-						<Picker updown value={GOALS.find((one) => one.goal === goal)?.label ?? ""} choices={GOALS.map((one) => ({ id: one.label, name: one.label }))} placeholder="Anything" label="Helps with" onChange={(label) => setGoal(GOALS.find((one) => one.label === label)?.goal ?? FIRST_GOAL)} />
-					</Row>
-				</div>
-			</div>
-			{refusal !== null ? <Refusal message={refusal} /> : said}
-			<Nav flush onBack={onBack}>
-				<button type="submit" className="control btn btn-primary wz-cta" disabled={busy || name.trim() === "" || backendId === null}>
-					Create
-				</button>
-			</Nav>
-		</form>
+		<TeammateForm
+			first
+			models={models}
+			head={<Head step="2 of 2" title="Meet your first teammate" />}
+			canRunOn={canRunOn}
+			signedHere={signedHere}
+			onSignedIn={onSignedIn}
+			said={refusal}
+			onBack={onBack}
+			onCreated={onCreated}
+		/>
 	);
 }
 

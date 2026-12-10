@@ -259,7 +259,7 @@ test("reached: a barred circle and full, the arc whole and amber, and the line u
 	const back = resetText(stuck.resetsAt!).replace(/^resets /, "");
 	expect(said()).toEqual([{ name: null, figures: ["reached 5hfull", "Week52%"], told: `5h back ${back}`, rings: ["Week 52", "5h 100 reached"] }]);
 	expect(container.querySelector('.plan-pool-figure[data-state="reached"] [data-mark="reached"]')).not.toBeNull();
-	expect(row!.getAttribute("aria-label")).toBe(`5h limit reached, Week 52%, 5h back ${back}`);
+	expect(row!.getAttribute("aria-label")).toBe(`5h limit reached, Week 52%, 5h back ${back.toLowerCase()}`);
 });
 
 test("a window whose reset has passed since it was read keeps its ring with no figure and is not amber", async () => {

@@ -8,6 +8,7 @@ import { suggestName } from "../names";
 import { useRoomSettings } from "../room";
 import { refreshRoomRead } from "../roomReads";
 import { Avatar } from "../ui/Avatar";
+import { harnessMark } from "../ui/Mark";
 import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire } from "../wire";
@@ -383,8 +384,6 @@ export function useHotlineModel(models: ConfigChoice[]): ConfigChoice | null {
  */
 export function WizardRow({
 	row,
-	folded = false,
-	fetched = false,
 	lead,
 	model,
 	providers,
@@ -393,10 +392,6 @@ export function WizardRow({
 	onConnect,
 }: {
 	row: AgentRow;
-	/** A best-effort agent: the desk can start it (often by fetching it) and knows no more, so it is never ticked. */
-	fetched?: boolean;
-	/** Under the folded "Not installed": its name and its key; why is its tooltip. */
-	folded?: boolean;
 	/** Nothing is ready: Hotline Agent's Connect is the way forward, in the accent. */
 	lead: boolean;
 	model: ConfigChoice | null;
@@ -408,7 +403,7 @@ export function WizardRow({
 	const { state } = row;
 	const mark = (
 		<span className="menu-row-icon">
-			<AgentMark id={row.id} />
+			<WizardMark row={row} />
 		</span>
 	);
 	const title = <span className="menu-row-title">{row.name}</span>;
@@ -420,9 +415,9 @@ export function WizardRow({
 	const still = (line: ReactNode, end: ReactNode, ready = false) => (
 		<div className="menu-row agent-row" data-plain="" data-ready={ready || undefined} data-checking={state.kind === "checking" || undefined}>
 			{mark}
-			<span className="menu-row-words" title={folded && state.kind === "missing" ? state.reason : undefined}>
+			<span className="menu-row-words">
 				{title}
-				{!folded && line}
+				{line}
 			</span>
 			{end}
 		</div>
@@ -444,8 +439,6 @@ export function WizardRow({
 					true,
 				);
 			const line = row.id === HOTLINE ? hotlineLine(row, model) : null;
-			// Best effort: the desk can start it, and knows no more than that.
-			if (fetched) return still(under("Starts on first use"), null);
 			// Ready rows end in a tick: done, nothing to press.
 			return still(
 				line !== null ? under(line) : null,
@@ -467,6 +460,16 @@ export function WizardRow({
 			if (state.key === "sign-in") return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under(state.words)} onLanded={landed} />;
 			return still(under(state.words), null);
 	}
+}
+
+/** An agent's mark, or for one with none of its own, its initial, so a list of names keeps one edge. */
+export function WizardMark({ row }: { row: Agent }) {
+	if (row.id === HOTLINE || harnessMark(row.id) !== null) return <AgentMark id={row.id} />;
+	return (
+		<span className="agent-mark wz-initial" aria-hidden="true">
+			{row.name.charAt(0).toUpperCase()}
+		</span>
+	);
 }
 
 /** Hotline Agent ready: the model a teammate on it runs, and who serves it ("GPT-5.5 · ChatGPT"). */

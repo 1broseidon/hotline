@@ -1,23 +1,26 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups } from "../agents";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
-import { ChevronDownIcon, ChevronRightIcon, MoreIcon, PlusIcon } from "../icons";
+import { ChevronRightIcon, MoreIcon, PlusIcon } from "../icons";
+import { openLink } from "../native";
 import { useRoomSettings } from "../room";
 import { refreshRoomRead } from "../roomReads";
 import { HotlineMark } from "../ui/HotlineMark";
 import { Refusal } from "../ui/Refusal";
+import { Scroll } from "../ui/Scroll";
 import { wire, type Connection } from "../wire";
 import { ConnectProvider } from "./ConnectProvider";
 import { HelloLook, helloLook } from "./HelloLooks";
 import { ServicePicker } from "./ServicePicker";
-import { isReady, Nav, type SignedHere, TeammateForm, useHotlineModel, useWizardAgents, WizardRow } from "./TeammateForm";
+import { isReady, Nav, type SignedHere, TeammateForm, useHotlineModel, useWizardAgents, WizardMark, WizardRow } from "./TeammateForm";
 
 /**
  * Where the wizard is: the greeting, step 1 (the agents, with Hotline
- * Agent's accounts and the other agents as views pushed inside it), and
- * step 2, the first teammate.
+ * Agent's accounts as a view pushed inside it), and step 2, the first
+ * teammate. The other agents are a sheet over step 1, not a view.
  */
-type View = "hello" | "agents" | "connect" | "others" | "teammate";
+type View = "hello" | "agents" | "connect" | "teammate";
 
 /** How long a connected Hotline Agent waits for its models before step 1 comes back anyway. */
 const RETURN_ANYWAY_MS = 4_000;
@@ -120,7 +123,7 @@ export function Welcome({
 					)}
 				</>
 			)}
-			{(view === "agents" || view === "connect" || view === "others") && (
+			{(view === "agents" || view === "connect") && (
 				<AgentsStep
 					view={view}
 					models={models}
@@ -194,9 +197,10 @@ function Head({ step, title, lead, shown = true }: { step: string; title: string
  * Ready and Needs setup and the rest behind one row. A row signs in, sets
  * up or connects where it stands, and no row moves while the step is open,
  * so no key shifts under the pointer; the list regroups when the step next
- * opens. Hotline Agent's Connect and Other agents push a view of their own
- * inside the step; the list stays behind it, so a sign-in under way on a row
- * goes on meanwhile. Continue is lit once one agent is ready.
+ * opens. Hotline Agent's Connect pushes a view of its own inside the step;
+ * the list stays behind it, so a sign-in under way on a row goes on
+ * meanwhile. Other agents opens a sheet over the step (`OthersSheet`).
+ * Continue is lit once one agent is ready.
  */
 function AgentsStep({
 	view,
@@ -209,7 +213,7 @@ function AgentsStep({
 	onSignedIn,
 	onRead,
 }: {
-	view: "agents" | "connect" | "others";
+	view: "agents" | "connect";
 	models: ConfigChoice[];
 	providers: Provider[];
 	/** The services connected, by name (`welcome`). */
@@ -226,6 +230,8 @@ function AgentsStep({
 	const [connectedHere, setConnectedHere] = useState(false);
 	const [connecting, setConnecting] = useState<Provider | null>(null);
 	const [returning, setReturning] = useState(false);
+	const [othersOpen, setOthersOpen] = useState(false);
+	const door = useRef<HTMLButtonElement>(null);
 	const hotline = first.find((row) => row.id === HOTLINE);
 	const hotlineReady = hotline !== undefined && isReady(hotline);
 
@@ -273,7 +279,7 @@ function AgentsStep({
 							{others.length > 0 && (
 								<>
 									<hr className="menu-rule" />
-									<button type="button" className="menu-row" data-quiet="" onClick={() => onView("others")}>
+									<button ref={door} type="button" className="menu-row" data-quiet="" aria-haspopup="dialog" onClick={() => setOthersOpen(true)}>
 										<span className="menu-row-icon">
 											<MoreIcon />
 										</span>
@@ -295,7 +301,22 @@ function AgentsStep({
 					</button>
 				</Nav>
 			</div>
-			{view === "others" && <OthersView rows={others} loaded={loaded} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onBack={() => onView("agents")} />}
+			{/* Mounted while the step is, open or not, so a sign-in started on one of its rows goes on after it closes. */}
+			{listed && others.length > 0 && (
+				<OthersSheet
+					open={othersOpen}
+					rows={others}
+					loaded={loaded}
+					model={model}
+					providers={providers}
+					signedHere={signedHere}
+					onSignedIn={onSignedIn}
+					onClose={() => {
+						setOthersOpen(false);
+						door.current?.focus({ preventScroll: true });
+					}}
+				/>
+			)}
 			{view === "connect" && (
 				<div className="wz-stage">
 					<Head step="1 of 2" title="Connect Hotline Agent" lead={connecting === null ? "Pick an account you have" : connecting.name} />
@@ -333,61 +354,164 @@ function AgentsStep({
 	);
 }
 
+/** Where an other agent stands in the sheet: a row with its key, a name in the grid, or a dim name. */
+type OtherPlace = "setup" | "grid" | "missing";
+
 /**
- * The agents past the first-class ones, on a view of their own inside step
- * 1: less tested, so said to be best effort. Ready ones, those that want a
- * sign-in, and, folded, those not installed; their places kept while the
- * view is open, as on the Agent page.
+ * Whether an other agent has something to do here: it wants a sign-in, or
+ * was signed in on its row, which it goes on saying with its tick.
  */
-function OthersView({
+function wantsSignIn(row: AgentRow, signedHere: SignedHere): boolean {
+	const { state } = row;
+	return signedHere.has(row.id) || state.kind === "sign-in" || (state.kind === "failed" && state.key === "sign-in");
+}
+
+function otherPlaces(rows: AgentRow[], signedHere: SignedHere): Record<OtherPlace, AgentRow[]> {
+	const setup = rows.filter((row) => wantsSignIn(row, signedHere));
+	const rest = rows.filter((row) => !wantsSignIn(row, signedHere));
+	return { setup, grid: rest.filter((row) => row.state.kind !== "missing"), missing: rest.filter((row) => row.state.kind === "missing") };
+}
+
+/** What Tab may land on inside the sheet. */
+const STOPS = 'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * The agents past the first-class ones, in a sheet over step 1 (the
+ * sign-in sheet's scrim, card and motion): less tested, so said to be best
+ * effort. They are names to read, not keys to press: a grid of marks and
+ * names, the ones not installed here after them, dimmer, with the setup
+ * docs one quiet link away. Only an agent that wants a sign-in, or was
+ * signed in here, is a row with its key, above the grid; their places are
+ * kept while the sheet is open. One key, Done; Escape and a press on the
+ * scrim close it too. It stays mounted while closed, hidden, so a sign-in
+ * under way on its row goes on.
+ */
+function OthersSheet({
+	open,
 	rows,
 	loaded,
 	model,
 	providers,
 	signedHere,
 	onSignedIn,
-	onBack,
+	onClose,
 }: {
+	open: boolean;
 	rows: AgentRow[];
 	loaded: boolean;
 	model: ConfigChoice | null;
 	providers: Provider[];
 	signedHere: SignedHere;
 	onSignedIn(backendId: string, withKey: boolean): void;
-	onBack(): void;
+	onClose(): void;
 }) {
-	const [unfolded, setUnfolded] = useState(false);
-	const placed = useRef(new Map<string, "ready" | "setup" | "missing">());
+	const panel = useRef<HTMLDivElement>(null);
+	const placed = useRef(new Map<string, OtherPlace>());
+	// Places are remembered only while open: each opening lays them out afresh.
+	if (!open) placed.current.clear();
 	const order = rows.map((one) => one.id);
-	const { ready, setup, missing } = loaded ? keepPlaces(otherGroups(rows), placed.current, (id) => order.indexOf(id)) : otherGroups(rows);
-	const row = (agent: AgentRow, folded = false) => (
-		<WizardRow key={agent.id} row={agent} folded={folded} fetched lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
+	const grouped = otherPlaces(rows, signedHere);
+	const { setup, grid, missing } = open && loaded ? keepPlaces(grouped, placed.current, (id) => order.indexOf(id)) : grouped;
+
+	useEffect(() => {
+		if (open) panel.current?.focus({ preventScroll: true });
+	}, [open]);
+
+	/* While names run on under the foot, a hairline over it says so, as the
+	 * plus's held Create does (TeammateForm StickyFoot). */
+	const scroller = useRef<HTMLDivElement>(null);
+	const [under, setUnder] = useState(false);
+	useEffect(() => {
+		const list = scroller.current;
+		if (!open || list === null) return;
+		const look = () => setUnder(list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+		look();
+		list.addEventListener("scroll", look, { passive: true });
+		const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(look);
+		watch?.observe(list);
+		return () => {
+			list.removeEventListener("scroll", look);
+			watch?.disconnect();
+		};
+	}, [open]);
+
+	/* Escape closes; Tab goes round inside. Keys from a sheet opened over this
+	 * one (a terminal sign-in) pass through React's tree but are its own. */
+	const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+		const sheet = event.currentTarget;
+		if (!sheet.contains(event.target as Node)) return;
+		if (event.key === "Escape") {
+			event.stopPropagation();
+			onClose();
+			return;
+		}
+		if (event.key !== "Tab") return;
+		const stops = [...sheet.querySelectorAll<HTMLElement>(STOPS)];
+		const first = stops[0];
+		const last = stops.at(-1);
+		if (first === undefined || last === undefined) return;
+		const at = document.activeElement;
+		if (event.shiftKey && (at === first || at === sheet)) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && at === last) {
+			event.preventDefault();
+			first.focus();
+		}
+	};
+
+	const row = (agent: AgentRow) => (
+		<WizardRow key={agent.id} row={agent} lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
 	);
-	return (
-		<div className="wz-stage">
-			<Head step="1 of 2" title="Other agents" lead="Best effort, less tested" />
-			<div className="wz-rows">
-				{ready.length > 0 && <h3 className="menu-label">Available</h3>}
-				{ready.map((agent) => row(agent))}
-				{setup.length > 0 && <h3 className="menu-label">Needs setup</h3>}
-				{setup.map((agent) => row(agent))}
-				{missing.length > 0 && (
-					<>
-						<hr className="menu-rule" />
-						<button type="button" className="menu-row" data-quiet="" aria-expanded={unfolded} onClick={() => setUnfolded((was) => !was)}>
-							<span className="menu-row-icon" />
-							<span className="menu-row-words">
-								<span className="menu-row-title">Not installed</span>
-							</span>
-							<span className="agent-fold-count">{missing.length}</span>
-							{unfolded ? <ChevronDownIcon className="wz-chevron" /> : <ChevronRightIcon className="wz-chevron" />}
+	const names = (list: AgentRow[], dim = false) => (
+		<ul className="wz-others-grid" data-dim={dim || undefined}>
+			{list.map((agent) => (
+				<li key={agent.id} className="wz-other" title={agent.name}>
+					<WizardMark row={agent} />
+					<span className="wz-other-name">{agent.name}</span>
+				</li>
+			))}
+		</ul>
+	);
+	return createPortal(
+		// biome-ignore lint/a11y/noStaticElementInteractions: a press on the scrim is the pointer's way out; the keyboard's is Escape or Done.
+		<div className="wz-others-scrim" hidden={!open} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+			<div ref={panel} tabIndex={-1} className="wz-others" role="dialog" aria-modal={open} aria-label="Other agents" onKeyDown={keys}>
+				<div className="wz-others-head">
+					<h2 className="wz-others-title">Other agents</h2>
+					<p className="wz-others-lead">Best effort · starts on first use</p>
+				</div>
+				<Scroll className="wz-others-scroll" scrollerRef={scroller}>
+					<div className="wz-rows wz-others-body">
+						{setup.length > 0 && (
+							<>
+								<h3 className="menu-label">{setup.every((agent) => signedHere.has(agent.id)) ? "Ready" : "Needs setup"}</h3>
+								{setup.map(row)}
+								{grid.length > 0 && <h3 className="menu-label">Available</h3>}
+							</>
+						)}
+						{grid.length > 0 && names(grid)}
+						{missing.length > 0 && (
+							<>
+								<h3 className="menu-label">Not installed</h3>
+								{names(missing, true)}
+							</>
+						)}
+					</div>
+				</Scroll>
+				<div className="wz-others-foot" data-under={under || undefined}>
+					{missing.length > 0 && (
+						<button type="button" className="control btn-quiet wz-others-docs" onClick={() => void openLink(SETUP_DOCS).catch(() => {})}>
+							Set up<span className="set-key-out">↗</span>
 						</button>
-						{unfolded && missing.map((agent) => row(agent, true))}
-					</>
-				)}
+					)}
+					<button type="button" className="control btn btn-primary wz-cta" onClick={onClose}>
+						Done
+					</button>
+				</div>
 			</div>
-			<Nav onBack={onBack} />
-		</div>
+		</div>,
+		document.body,
 	);
 }
 

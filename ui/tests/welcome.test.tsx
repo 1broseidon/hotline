@@ -288,7 +288,9 @@ describe("step 1, get an agent ready", () => {
 			sheet.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event);
 		});
 		expect(core().asked("backend.auth.cancel")).toEqual([{ backendId: "grok-build", id: "attempt-1" }]);
-		expect(document.querySelector('[role="dialog"]')).toBeNull();
+		// Gone; the other agents' sheet, closed, stays hidden in the page.
+		expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+		expect(document.querySelector('[aria-label="Sign in to Grok Build"]')).toBeNull();
 		expect(lineOf("Grok Build")).toBe("Signed out");
 	});
 
@@ -339,6 +341,142 @@ describe("step 1, get an agent ready", () => {
 		expect(heading()).toBe("Get an agent ready");
 		expect(groups()).toEqual({ Ready: ["Hotline Agent"], "Needs setup": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
+		expect(primary()?.disabled).toBe(false);
+	});
+});
+
+describe("step 1, the other agents", () => {
+	/** The first-class agents, then other agents as a desk lists them: two to start, one signed out, two not installed. */
+	const withOthers = (): BackendChoice[] => [
+		...twoReady().filter((one) => one.id !== "kimi"),
+		backend("amp", "Amp"),
+		backend("droid", "Factory Droid", { signIn: true }),
+		backend("junie", "Junie", { unavailable: "Not installed" }),
+		backend("kimi", "Kimi CLI"),
+		backend("opencode", "OpenCode"),
+		backend("plandex", "Plandex", { unavailable: "Not installed" }),
+	];
+	const door = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+	const sheet = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Other agents"]');
+	const open = () => sheet() !== null && sheet()!.closest("[hidden]") === null;
+	const grids = () => [...sheet()!.querySelectorAll(".wz-others-grid")].map((grid) => [...grid.querySelectorAll(".wz-other")].map((cell) => cell.textContent));
+	const keyDown = (target: Element, key: string, more: Record<string, unknown> = {}) =>
+		act(async () => {
+			target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, ...more }) as unknown as Event);
+		});
+
+	test("Other agents opens a sheet over the step: their names to read, the uninstalled after them, one key", async () => {
+		listed = withOthers().filter((one) => one.id !== "droid");
+		await toAgents();
+		// The step stays behind it, as it was.
+		expect(open()).toBe(false);
+		expect(door().textContent).toBe("Other agentsBest effort");
+		await act(async () => door().click());
+		expect(open()).toBe(true);
+		expect(sheet()!.getAttribute("aria-modal")).toBe("true");
+		expect(document.activeElement).toBe(sheet());
+		expect(heading()).toBe("Get an agent ready");
+		const words = sheet()!.textContent ?? "";
+		expect(words).toContain("Other agents");
+		expect(words).toContain("Best effort · starts on first use");
+		// Names in a grid, alphabetical as the desk lists them, the uninstalled dimmer after them under one label.
+		expect(grids()).toEqual([
+			["AAmp", "KKimi CLI", "OOpenCode"],
+			["JJunie", "PPlandex"],
+		]);
+		expect(sheet()!.querySelector(".wz-others-grid[data-dim]")?.textContent).toBe("JJuniePPlandex");
+		expect([...sheet()!.querySelectorAll(".menu-label")].map((one) => one.textContent)).toEqual(["Not installed"]);
+		// Nothing in the grid is a key, and no row with one stands above it.
+		expect(sheet()!.querySelectorAll(".wz-others-grid :is(button, a, [tabindex])")).toHaveLength(0);
+		expect(sheet()!.querySelectorAll(".agent-row")).toHaveLength(0);
+		expect(words).not.toContain("Starts on first use");
+		// The docs, one quiet link; Done the one lit key.
+		expect([...sheet()!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Set up↗", "Done"]);
+		expect(sheet()!.querySelector(".btn-primary")?.textContent).toBe("Done");
+		const opened: string[] = [];
+		const link = spyOn(native, "openLink").mockImplementation(async (url: string) => {
+			opened.push(url);
+		});
+		await act(async () => [...sheet()!.querySelectorAll("button")][0]!.click());
+		link.mockRestore();
+		expect(opened).toEqual([agents.SETUP_DOCS]);
+
+		// Done closes it, and the focus goes back to the row that opened it.
+		await act(async () => sheet()!.querySelector<HTMLButtonElement>(".btn-primary")!.click());
+		expect(open()).toBe(false);
+		expect(sheet()!.getAttribute("aria-modal")).toBe("false");
+		expect(document.activeElement).toBe(door());
+		expect(primary()?.textContent).toBe("Continue");
+	});
+
+	test("Escape and a press on the scrim close it, focus back on its row; Tab goes round inside", async () => {
+		listed = withOthers();
+		await toAgents();
+		await act(async () => door().click());
+		const keys = [...sheet()!.querySelectorAll<HTMLButtonElement>("button")];
+		const last = keys.at(-1)!;
+		expect(last.textContent).toBe("Done");
+		last.focus();
+		await keyDown(last, "Tab");
+		expect(document.activeElement).toBe(keys[0]!);
+		await keyDown(keys[0]!, "Tab", { shiftKey: true });
+		expect(document.activeElement).toBe(last);
+		await keyDown(last, "Escape");
+		expect(open()).toBe(false);
+		expect(document.activeElement).toBe(door());
+
+		await act(async () => door().click());
+		expect(open()).toBe(true);
+		// A press inside the card does not close it; one on the scrim does.
+		await act(async () => {
+			sheet()!.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }) as unknown as Event);
+		});
+		expect(open()).toBe(true);
+		const scrim = sheet()!.parentElement!;
+		await act(async () => {
+			scrim.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }) as unknown as Event);
+		});
+		expect(open()).toBe(false);
+		expect(document.activeElement).toBe(door());
+	});
+
+	test("one that wants a sign-in is a row with its key above the grid; its sign-in goes on after the sheet closes, and counts once landed", async () => {
+		listed = withOthers().map((one) => (one.id === "claude-acp" || one.id === "codex-acp" ? { ...one, signIn: true } : one));
+		signInPolls = [{ state: "running", output: "", method: "agent" }];
+		await toAgents();
+		expect(primary()?.disabled).toBe(true);
+		await act(async () => door().click());
+		const labels = () => [...sheet()!.querySelectorAll(".menu-label")].map((one) => one.textContent);
+		expect(labels()).toEqual(["Needs setup", "Available", "Not installed"]);
+		const droid = () => sheet()!.querySelector<HTMLElement>(".agent-row")!;
+		expect(droid().querySelector(".menu-row-title")?.textContent).toBe("Factory Droid");
+		expect(droid().querySelector(".menu-row-under")?.textContent).toBe("Signed out");
+		expect(grids()[0]).not.toContain("FFactory Droid");
+		await act(async () => droid().querySelector<HTMLButtonElement>(".set-key")!.click());
+		await settle();
+		await settle();
+		expect(core().asked("backend.auth.start")).toEqual([{ backendId: "droid", cols: expect.any(Number), rows: 24 }]);
+		expect(droid().querySelector(".menu-row-under")?.textContent).toBe("Finish in your browser");
+
+		// Closed while it runs: nothing is cancelled, and it is still running when opened again.
+		await act(async () => sheet()!.querySelector<HTMLButtonElement>(".btn-primary")!.click());
+		expect(open()).toBe(false);
+		await wait(260);
+		await settle();
+		expect(core().asked("backend.auth.cancel")).toEqual([]);
+		await act(async () => door().click());
+		expect(droid().querySelector(".menu-row-under")?.textContent).toBe("Finish in your browser");
+
+		// Landed: it stays where it stood, ticked, and lights Continue.
+		signInPolls = [{ state: "succeeded", output: "" }];
+		listed = listed.map((one) => (one.id === "droid" ? { ...one, signIn: false } : one));
+		await wait(260);
+		await settle();
+		await settle();
+		expect(droid().querySelector(".menu-row-under")?.textContent).toBe("Signed in");
+		expect(droid().querySelector('[aria-label="Signed in"]')).not.toBeNull();
+		expect(droid().querySelector(".set-key")).toBeNull();
+		expect(labels()[0]).toBe("Ready");
 		expect(primary()?.disabled).toBe(false);
 	});
 });

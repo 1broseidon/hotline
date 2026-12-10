@@ -429,31 +429,53 @@ function MenuRoot({
  * 2026-12-09). A goal that fits is plain words, with nothing to press.
  */
 function GoalLine({ goal }: { goal: string }) {
-	const words = useRef<HTMLElement>(null);
+	const words = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const [cut, setCut] = useState(false);
-	// Measured folded: open, the words are whole and say nothing about the clamp.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the goal's length changes the measure, and the words are another element once cut.
+	// Measured folded, and on the one element whether or not it is a key: a
+	// button does not clamp its lines in WebKit, so words that became a
+	// button measured whole, became words again, and the pane never settled.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the goal's length changes the measure.
 	useLayoutEffect(() => {
 		const el = words.current;
 		if (el === null || open) return;
-		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		const measure = () => {
+			const now = el.scrollHeight > el.clientHeight + 1;
+			setCut((was) => (was === now ? was : now));
+		};
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
 		const watch = new ResizeObserver(measure);
 		watch.observe(el);
 		return () => watch.disconnect();
-	}, [goal, open, cut]);
+	}, [goal, open]);
 	if (!cut && !open)
 		return (
-			<p ref={words as Ref<HTMLParagraphElement>} className="menu-profile-goal">
+			<div ref={words} className="menu-profile-goal">
 				{goal}
-			</p>
+			</div>
 		);
+	const flip = () => setOpen(!open);
 	return (
-		<button ref={words as Ref<HTMLButtonElement>} type="button" className="menu-profile-goal" data-open={open || undefined} aria-expanded={open} title={open ? "Show less" : "Show all"} onClick={() => setOpen(!open)}>
+		// biome-ignore lint/a11y/useSemanticElements: a button does not clamp its lines in WebKit; these words do, and are the key.
+		<div
+			ref={words}
+			role="button"
+			tabIndex={0}
+			className="menu-profile-goal"
+			data-key=""
+			data-open={open || undefined}
+			aria-expanded={open}
+			title={open ? "Show less" : "Show all"}
+			onClick={flip}
+			onKeyDown={(event) => {
+				if (event.key !== "Enter" && event.key !== " ") return;
+				event.preventDefault();
+				flip();
+			}}
+		>
 			{goal}
-		</button>
+		</div>
 	);
 }
 

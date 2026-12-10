@@ -215,7 +215,7 @@ describe("the pane", () => {
 		// The rail and the band's pill already show the face (owner, 2026-12-09).
 		expect(profile.querySelector(".avatar, img")).toBeNull();
 		// A goal that fits its two lines is plain words.
-		expect(profile.querySelector(".menu-profile-goal")?.tagName).toBe("P");
+		expect(profile.querySelector(".menu-profile-goal")?.hasAttribute("role")).toBe(false);
 		expect(profile.querySelector(".menu-profile-goal")?.textContent).toBe("Garden research and slide decks");
 		expect(profile.querySelector(".menu-profile-reach")?.textContent).toBe("Main workspace · 1 more");
 		// The name heads the pane in its band, as a page's title does, and nothing else is there.
@@ -231,7 +231,10 @@ describe("the pane", () => {
 		try {
 			const goal = "Help me with whatever I bring you in text, on a call or as a file, and say plainly when something cannot be done";
 			const { pane } = await draw(row({ goal }));
-			const key = () => pane.querySelector<HTMLButtonElement>("nav .menu-profile button.menu-profile-goal")!;
+			const key = () => pane.querySelector<HTMLElement>("nav .menu-profile div.menu-profile-goal[role='button']")!;
+			// The same words, never a button: WebKit does not clamp a button's lines, and the measure would never settle.
+			expect(pane.querySelector("nav .menu-profile button")).toBeNull();
+			expect(key().tabIndex).toBe(0);
 			expect(key().textContent).toBe(goal);
 			expect(key().getAttribute("aria-expanded")).toBe("false");
 			expect(key().hasAttribute("data-open")).toBe(false);

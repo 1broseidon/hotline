@@ -4924,19 +4924,14 @@
 		-webkit-line-clamp: 2;
 	}
 	/* A goal past two lines is a key: one press shows it whole, another folds it. */
-	.menu-pane button.menu-profile-goal {
-		padding: 0;
-		border: 0;
-		background: none;
-		font-family: inherit;
-		text-align: left;
+	.menu-pane .menu-profile-goal[data-key] {
 		cursor: pointer;
 		border-radius: 4px;
 	}
-	.menu-pane button.menu-profile-goal:hover {
+	.menu-pane .menu-profile-goal[data-key]:hover {
 		color: var(--ink);
 	}
-	.menu-pane button.menu-profile-goal[data-open] {
+	.menu-pane .menu-profile-goal[data-open] {
 		display: block;
 		-webkit-line-clamp: unset;
 	}

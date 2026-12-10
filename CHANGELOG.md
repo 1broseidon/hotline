@@ -28,31 +28,36 @@ with the known limits of this release.
   in any of Gemini's 30 voices. It is charged at $0.12 a minute against the
   Voice budget. Calls on a free-tier key are used by Google to improve its
   products, and Settings says so under the model (docs/voice.md).
-- The conversation's menu has an Agent page for moving a teammate to
-  another agent. Hotline Agent, Claude Code, Codex, Google Antigravity and
-  Grok Build stand on it in that order, the ready ones first, then the ones
-  that need something, each with the one key that does it; every other
-  agent the registry lists is under Other agents, marked less tested. Press
-  a ready agent to move the teammate there: a teammate mid-turn finishes the
-  turn first, and a line sent meanwhile waits for the switch. If the new
-  agent does not start, the teammate goes back to the agent, model and
-  effort it was on, the row says why ("Didn't start", "Needs sign-in") and
-  the chat gets one quiet line. The menu's Agent row opens the agent in use, and
-  Back there is the menu. Change agent floats at that page's foot, a circle that opens
-  to its words under the pointer, the one way to the list of agents; Back on the list is the agent's page,
-  and a switch that lands opens the new agent's page by itself.
+- The conversation's menu has one Agent page for the agent a teammate runs
+  on and for moving it to another. The menu's Agent row opens it, and Back
+  is always the menu. Along its top is a strip of marks: Hotline Agent,
+  Claude Code, Codex, Google Antigravity and Grok Build in that order, then
+  "···" for every other agent the registry lists, marked less tested. The
+  agent in use has a dot, and one that is not ready is dimmed. The page
+  opens on the agent in use with its effort, Fast and models. Pressing
+  another mark only looks: a ready agent lists its models, and picking one
+  moves the teammate there on that model in one press, its tick beating
+  until it starts. A teammate mid-turn finishes the turn first, and a line
+  sent meanwhile waits for the switch. When the switch lands the page stays
+  where it is, now showing the agent in use. An agent that needs something
+  says so under its name with the one key that does it. If the new agent
+  does not start, the teammate goes back to the agent, model and effort it
+  was on, the page says why ("Didn't start", "Needs sign-in") and the chat
+  gets one quiet line.
+- The permission mode and Whole machine are on the Agent page now, under
+  Permissions for the agent in use, and no longer in the teammate's
+  Settings.
 - The status pill over the message box is the moving mark alone where it
   said "Getting started", "Thinking" or "Working on it": words there are
   the teammate's own. The pill has a little more room inside.
-- Sign in on an agent's row runs that agent's own login, in your browser or
+- Sign in on the Agent page runs that agent's own login, in your browser or
   in a terminal sheet over the window, with no teammate moved; the sheet
   offers "Open" and the address's host once it shows a whole sign-in link,
-  and a row signed in with an API key says so. Set up on Google Antigravity
-  installs Hotline's own `agy` at the desk, on its row; other agents' Set up
-  opens the docs. Both are the desk's own: a phone is told to do it there.
-  A row signed in moves under Ready at once, a press away. One whose first
-  check or set-up lands while the page is open changes in place, and the
-  list regroups the next time it opens.
+  and an agent signed in with an API key says so. Sign in is the desk's
+  own: a phone is told to do it there. Set up opens the docs for every
+  agent, Google Antigravity included: Hotline installs no agent itself.
+  Signed in, an agent's models are a press away at once. A sign-in goes on
+  while another mark is looked at.
 
 ### Changed
 

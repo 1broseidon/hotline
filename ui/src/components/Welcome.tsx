@@ -412,7 +412,7 @@ function hotlineRuns(row: AgentRow): boolean {
 }
 
 /** What Hotline Agent says under its name while it is not connected. */
-const BUILT_IN = "Built in · uses your subscription";
+const BUILT_IN = "API key or compatible subscription";
 
 /**
  * What the step found ready as it came on screen, said as its lead: one by
@@ -621,7 +621,7 @@ function ConnectSheet({
 			{words}
 		</button>
 	);
-	const lead = page.page === "accounts" ? "Pick an account you have" : page.page === "keys" ? "Pick a provider" : page.provider.name;
+	const lead = page.page === "accounts" ? "Direct calls on your account" : page.page === "keys" ? "Pick a provider" : page.provider.name;
 	return createPortal(
 		// biome-ignore lint/a11y/noStaticElementInteractions: a press on the scrim is the pointer's way out; the keyboard's is Escape or the foot's key.
 		<div className="wz-others-scrim" data-top="" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>

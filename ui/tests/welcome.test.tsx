@@ -275,7 +275,7 @@ describe("step 1, get an agent ready", () => {
 		expect(groups()).toEqual({ Ready: ["Claude Code", "Codex"], Optional: ["Hotline Agent", "Google Antigravity", "Grok Build"] });
 		// No card while something is ready: Hotline Agent is an ordinary row, its accounts behind Add, in a sheet.
 		expect(card()).toBeUndefined();
-		expect(lineOf("Hotline Agent")).toBe("Built in · uses your subscription");
+		expect(lineOf("Hotline Agent")).toBe("API key or compatible subscription");
 		expect(keyOf("Hotline Agent")?.textContent).toBe("Add");
 		expect(keyOf("Hotline Agent")?.getAttribute("aria-haspopup")).toBe("dialog");
 		expect(text()).not.toContain("Connect with");
@@ -307,7 +307,7 @@ describe("step 1, get an agent ready", () => {
 		expect(sheet()!.getAttribute("aria-modal")).toBe("true");
 		expect(document.activeElement).toBe(sheet());
 		expect(sheet()!.querySelector(".wz-others-title")?.textContent).toBe("Connect Hotline Agent");
-		expect(sheetLead()).toBe("Pick an account you have");
+		expect(sheetLead()).toBe("Direct calls on your account");
 		expect(sheetTitles()).toEqual(["ChatGPT", "xAI", "Use an API key"]);
 		expect(sheetRow("ChatGPT").querySelector(".menu-row-under")?.textContent).toBe("Your ChatGPT plan");
 		expect(sheetRow("xAI").querySelector(".menu-row-under")?.textContent).toBe("SuperGrok or X Premium+");
@@ -353,7 +353,7 @@ describe("step 1, get an agent ready", () => {
 		expect(sheet()!.querySelectorAll(".set-rule")).toHaveLength(0);
 		await tap(inSheet("Back"));
 		await settle();
-		expect(sheetLead()).toBe("Pick an account you have");
+		expect(sheetLead()).toBe("Direct calls on your account");
 		expect(core().asked("credential.login_cancel")).toEqual([{ loginId: "login-1" }]);
 		// Closing with a sign-in under way cancels it too.
 		await tap(inSheet("Sign in"));
@@ -411,7 +411,7 @@ describe("step 1, get an agent ready", () => {
 		expect(card()?.hasAttribute("data-asking")).toBe(true);
 		expect(card()?.textContent).toContain("Connect with");
 		expect(titles()).not.toContain("Hotline Agent");
-		expect(cardLine()).toBe("Built in · uses your subscription");
+		expect(cardLine()).toBe("API key or compatible subscription");
 		expect(labels()).toEqual(["Your own agents"]);
 		expect(groups()).toEqual({ "Your own agents": ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
@@ -518,7 +518,7 @@ describe("step 1, get an agent ready", () => {
 		expect(heading()).toBe("Get an agent ready");
 		await tap(inSheet("Back"));
 		await settle();
-		expect(sheetLead()).toBe("Pick an account you have");
+		expect(sheetLead()).toBe("Direct calls on your account");
 		expect(core().asked("credential.login_cancel")).toEqual([{ loginId: "login-1" }]);
 		await tap(inSheet("Cancel"));
 		await settle();
@@ -570,7 +570,7 @@ describe("step 1, get an agent ready", () => {
 		await tap(inSheet("Back"));
 		expect(sheetLead()).toBe("Pick a provider");
 		await tap(inSheet("Back"));
-		expect(sheetLead()).toBe("Pick an account you have");
+		expect(sheetLead()).toBe("Direct calls on your account");
 		await tap(inSheet("Use an API key"));
 		await tap(sheetRow("Anthropic"));
 		await settle();

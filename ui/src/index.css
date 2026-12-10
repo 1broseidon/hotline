@@ -3000,11 +3000,12 @@
 		border-radius: 999px;
 		font-weight: 600;
 	}
-	/* Disabled, the primary greys: never a dim accent. */
+	/* Disabled, the primary greys: never a dim accent, its words muted to
+	 * read as waiting in either theme. */
 	.wz-cta:disabled {
 		background: transparent;
 		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		color: var(--ink-3);
+		color: color-mix(in oklab, var(--ink) 40%, transparent);
 		opacity: 1;
 	}
 	.wz-nav {

@@ -80,6 +80,8 @@ class FakeCore {
 const core = () => FakeCore.all[0]!;
 /** What the desk answers `avatar.preview` with here: an SVG, as it draws one. */
 const PREVIEW = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#0a273a"/></svg>';
+/** The seeds the new teammate form asked faces for, apart from the greeting's own (HelloLooks `hello-*`). */
+const formSeeds = () => (core().asked("avatar.preview") as { seed: string }[]).map((one) => one.seed).filter((seed) => !seed.startsWith("hello-"));
 
 const provider = (id: string, name: string, kinds: Provider["credentialKinds"], does: Provider["does"] = ["chat"]): Provider => ({ id, name, credentialKinds: kinds, modelDiscovery: true, does });
 /** Two services with a sign-in, two with a key only, as the desk lists them (models.rs WIRING): one only chats, one also draws and speaks. */
@@ -671,7 +673,7 @@ describe("step 2, the first teammate", () => {
 		expect(container.querySelector('.wz-circle[aria-checked="true"]')?.getAttribute("aria-label")).toBe("Claude Code");
 		expect(container.querySelector('.wz-chip[aria-checked="true"]')?.textContent).toBe("Anything");
 		// No face to pick: the one it gets, drawn by the desk for the seed the draft will send.
-		const [preview] = core().asked("avatar.preview") as { seed: string }[];
+		const [preview] = formSeeds().map((seed) => ({ seed }));
 		expect(preview?.seed).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
 		const face = container.querySelector<HTMLImageElement>(".wz-face .avatar img");
 		expect(decodeURIComponent(face?.getAttribute("src") ?? "")).toBe(`data:image/svg+xml;charset=utf-8,${PREVIEW}`);
@@ -701,17 +703,34 @@ describe("step 2, the first teammate", () => {
 		expect(core().asked("settings.update")).toEqual([]);
 	});
 
-	test("the dice rolls another name", async () => {
+	test("the dice rolls another name and another face; typing keeps the face", async () => {
 		await toAgents();
 		await press("Continue");
-		const field = () => container.querySelector<HTMLInputElement>("input#wz-name")!.value;
-		const first = field();
-		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Suggest a name"]')!.click());
 		await settle();
-		expect(field()).not.toBe(first);
-		expect(NAMES).toContain(field());
-		// The face stays: one preview, one seed, whatever the name.
-		expect(core().asked("avatar.preview")).toHaveLength(1);
+		const field = () => container.querySelector<HTMLInputElement>("input#wz-name")!;
+		const first = field().value;
+		expect(formSeeds()).toHaveLength(1);
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Roll name and face"]')!.click());
+		await settle();
+		expect(field().value).not.toBe(first);
+		expect(NAMES).toContain(field().value);
+		const seeds = formSeeds();
+		expect(seeds).toHaveLength(2);
+		expect(seeds[1]).not.toBe(seeds[0]);
+		// The face held while the new one was drawn: never blank, never the initial.
+		expect(container.querySelector(".wz-face .avatar img")).not.toBeNull();
+		// Typing a name draws no new face.
+		const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field()), "value")?.set;
+		await act(async () => {
+			setter?.call(field(), "Juno");
+			field().dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await settle();
+		expect(formSeeds()).toHaveLength(2);
+		await press("Create");
+		await settle();
+		await settle();
+		expect((core().asked("persona.create")[0] as { draft: { name: string; faceSeed: string } }).draft).toMatchObject({ name: "Juno", faceSeed: seeds[1] });
 	});
 
 	test("while the desk draws the face its place is held empty, and a desk that cannot draws the initial", async () => {

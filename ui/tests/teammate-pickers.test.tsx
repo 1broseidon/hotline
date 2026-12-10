@@ -36,11 +36,13 @@ let restores: (() => void)[];
 let teardown: () => Promise<void>;
 let asked: { cmd: string; params: Record<string, unknown> }[];
 let refined: () => Promise<{ text: string }>;
+let drawn: (seed: string) => Promise<{ svg: string }>;
 
 beforeEach(async () => {
 	restores = [];
 	asked = [];
 	refined = async () => ({ text: "Help me plan trips and keep them in one list." });
+	drawn = async () => ({ svg: SVG });
 	const installed = installDom({ ResizeObserver: NoResize });
 	teardown = installed.teardown;
 	replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "", token: "" }]);
@@ -59,7 +61,7 @@ beforeEach(async () => {
 		asked.push({ cmd, params });
 		if (cmd === "backends.list") return BACKENDS;
 		if (cmd === "computer.runtimes") return [];
-		if (cmd === "avatar.preview") return { svg: SVG };
+		if (cmd === "avatar.preview") return drawn(params["seed"] as string);
 		if (cmd === "goal.refine") return refined();
 		if (cmd === "persona.create") return { id: "p9" };
 		if (cmd === "settings.update" || cmd === "session.start" || cmd === "avatar.generate") return null;
@@ -256,4 +258,30 @@ test("a refine that fails says so on one line and leaves the words", async () =>
 	expect(key("Undo")).toBeUndefined();
 	await type(box()!, "plan my trips!");
 	expect(container.querySelector(".wz-goal-said")?.textContent).toBe("");
+});
+
+test("the dice rolls a new name and face, holding the old face until the new one is drawn", async () => {
+	await mount(false);
+	const seeds = () => asked.filter((one) => one.cmd === "avatar.preview").map((one) => one.params["seed"] as string);
+	const face = () => container.querySelector(".wz-face .avatar img")?.getAttribute("src");
+	const name = container.querySelector<HTMLInputElement>("input#wz-name")!;
+	expect(seeds()).toHaveLength(1);
+	const before = face();
+	expect(before).toContain("data:image/svg+xml");
+	let answer: () => void = () => {};
+	drawn = () => new Promise((resolve) => (answer = () => resolve({ svg: SVG.replace("#002b2d", "#3a2b00") })));
+	await click(container.querySelector<HTMLButtonElement>('button[aria-label="Roll name and face"]')!);
+	expect(name.value).not.toBe("");
+	expect(seeds()).toHaveLength(2);
+	expect(seeds()[1]).not.toBe(seeds()[0]);
+	// While the desk draws, the old face stays: no blank, no initial.
+	expect(face()).toBe(before);
+	await act(async () => answer());
+	await settle();
+	expect(face()).not.toBe(before);
+	// Typing changes the name only.
+	await type(name, "Ada");
+	await settle();
+	expect(seeds()).toHaveLength(2);
+	expect((await create())["faceSeed"]).toBe(seeds()[1]);
 });

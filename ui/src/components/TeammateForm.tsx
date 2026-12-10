@@ -33,7 +33,8 @@ const HARNESS_ABOUT =
  * Making a teammate, the one form for both ways in: the setup wizard's
  * second step (`first`) and the plus. Its face large, as the desk will
  * draw it (`avatar.preview`, the seed sent with the draft), a name with the
- * dice, then what it runs on as a row of circles (the first-class agents,
+ * dice (a roll draws a new name and a new face; typing changes only the
+ * name), then what it runs on as a row of circles (the first-class agents,
  * and "…" for the others in a sheet) and what it helps with as chips over
  * the goal's words (Custom to write and refine its own), and one lit key.
  * The first teammate comes with a name already suggested, the goal any
@@ -90,7 +91,7 @@ export function TeammateForm({
 	const { first: firsts, others } = useWizardAgents(models, signedHere);
 	const roomModel = useHotlineModel(models);
 	const [name, setName] = useState(() => (first ? suggestName("") : ""));
-	const [seed] = useState(newFaceSeed);
+	const [seed, setSeed] = useState(newFaceSeed);
 	const [picked, setPicked] = useState<string | null>(null);
 	const [pickedModel, setPickedModel] = useState<string | null>(null);
 	// Helps with Anything until the person picks another, here as in the wizard.
@@ -190,7 +191,7 @@ export function TeammateForm({
 		>
 			{head}
 			<div className="wz-face">
-				{/* The face it will wear, drawn by the desk from the seed the draft sends; the dice rolls only the name. */}
+				{/* The face it will wear, drawn by the desk from the seed the draft sends; the dice rolls it with the name. */}
 				{picture ? <FacePreview seed={seed} name={name.trim() || "?"} size={120} /> : <Avatar id={seed} name={name.trim() || "?"} size={120} />}
 			</div>
 			<div className="wz-fields">
@@ -210,7 +211,16 @@ export function TeammateForm({
 							placeholder={first ? undefined : "Name your teammate"}
 							onChange={(event) => setName(event.target.value)}
 						/>
-						<button type="button" className="nt-dice" title="Suggest a name" aria-label="Suggest a name" onClick={() => setName((was) => suggestName(was))}>
+						<button
+								type="button"
+								className="nt-dice"
+								title="Roll name and face"
+								aria-label="Roll name and face"
+								onClick={() => {
+									setName((was) => suggestName(was));
+									setSeed(newFaceSeed());
+								}}
+							>
 							<DiceGlyph />
 						</button>
 					</div>

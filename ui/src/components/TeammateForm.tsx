@@ -1,8 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { type Agent, type AgentRow, agentPage, HOTLINE, modelFor, SETUP_DOCS } from "../agents";
+import { type Agent, type AgentRow, agentPage, FIRST_CLASS, HOTLINE, modelFor, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, FolderGrant, PersonaDraft, Provider } from "../generated/contract";
 import { CheckIcon, ChevronRightIcon } from "../icons";
-import { FIRST_GOAL, GOALS } from "../goals";
 import { openLink } from "../native";
 import { suggestName } from "../names";
 import { useRoomSettings } from "../room";
@@ -16,9 +15,10 @@ import { AgentMark, NeedKey, SignInRow, useDeskAgents } from "./AgentSwitcher";
 import { FacePreview, newFaceSeed } from "./FacePreview";
 import { PathField } from "./PathField";
 import { hotlineModel } from "./Pickers";
-import { Row, RowText, SwitchRow, Value } from "./settings/Rows";
+import { Row, RowText, SwitchRow } from "./settings/Rows";
 import { signInServices } from "./ServicePicker";
 import { BACKGROUND_ABOUT, COMPUTER_ABOUT, FolderRows, foldersNote, MACHINE_ABOUT } from "./Teammate";
+import { goalOf, type Helps, HelpsWith, OtherAgentsPicker, RunsOnPicker } from "./TeammatePickers";
 
 /** Agents signed in on their rows while the form is open, and whether by an API key. */
 export type SignedHere = ReadonlyMap<string, boolean>;
@@ -33,14 +33,16 @@ const HARNESS_ABOUT =
  * Making a teammate, the one form for both ways in: the setup wizard's
  * second step (`first`) and the plus. Its face large, as the desk will
  * draw it (`avatar.preview`, the seed sent with the draft), a name with the
- * dice, then what it runs on and helps with as two quiet rows, and one lit
- * key. The first teammate comes with a name already suggested, the goal any
+ * dice, then what it runs on as a row of circles (the first-class agents,
+ * and "…" for the others in a sheet) and what it helps with as chips over
+ * the goal's words (Custom to write and refine its own), and one lit key.
+ * The first teammate comes with a name already suggested, the goal any
  * helper starts on, and only agents that are ready; from the plus the name
  * is the person's to give, any agent this desk can start may be chosen (one
  * that needs a sign-in or an account says so beneath, with its key, as on
- * the Agent page), and all the rest the form has ever asked — the model, the
- * goal in its own words, the folder and the folders it may read, whole
- * machine, background work, a computer and the picture — waits behind More.
+ * the Agent page), and all the rest the form has ever asked — the model,
+ * the folder and the folders it may read, whole machine, background work, a
+ * computer and the picture — waits behind More.
  *
  * A teammate is an identity (`goal`), a workspace (`cwd`), an agent
  * (`backendId`) and — on Hotline Agent only — a model under a name. An ACP
@@ -92,7 +94,12 @@ export function TeammateForm({
 	const [picked, setPicked] = useState<string | null>(null);
 	const [pickedModel, setPickedModel] = useState<string | null>(null);
 	// Helps with Anything until the person picks another, here as in the wizard.
-	const [goal, setGoal] = useState(FIRST_GOAL);
+	const [helps, setHelps] = useState<Helps>({ chip: "Anything", custom: "" });
+	const goal = goalOf(helps);
+	// The other agent picked in the sheet, a circle of its own while the form is open.
+	const [extra, setExtra] = useState<string | null>(null);
+	const [othersOpen, setOthersOpen] = useState(false);
+	const othersKey = useRef<HTMLButtonElement>(null);
 	const [more, setMore] = useState(false);
 	const [cwd, setCwd] = useState("");
 	const [folders, setFolders] = useState<FolderGrant[]>([]);
@@ -129,7 +136,15 @@ export function TeammateForm({
 	const onHotline = backendId === HOTLINE || backendId === null;
 	const model = models.find((one) => one.id === pickedModel) ?? roomModel;
 	const runsOn = (one: AgentRow) => (one.id === HOTLINE && model !== null ? `${one.name} · ${model.name}` : one.name);
-	const named = GOALS.find((one) => one.goal === goal);
+	// A circle per first-class agent that could be chosen, and one for another agent once it is the choice.
+	const pickable = (one: AgentRow) => choices.some((choice) => choice.id === one.id);
+	const outside = extra ?? (agent !== undefined && !FIRST_CLASS.includes(agent.id) ? agent.id : null);
+	const circles = [...firsts.filter(pickable), ...others.filter((one) => one.id === outside && pickable(one))].map((row) => ({ row, dim: !isReady(row) }));
+	const choose = (id: string) => {
+		setPicked(id);
+		if (!FIRST_CLASS.includes(id)) setExtra(id);
+	};
+	const refineOff = agent !== undefined && !isReady(agent) ? "Agent not ready" : null;
 
 	const create = async () => {
 		const trimmed = name.trim();
@@ -200,47 +215,42 @@ export function TeammateForm({
 						</button>
 					</div>
 				</div>
-				<div className="set-pane">
-					<Row title="Runs on" detail={!first && !onHotline ? "Its own permissions" : undefined} tip={HARNESS_ABOUT}>
-						{/* A choice only where there is one: with one agent, it is said. */}
-						{choices.length > 1 && agent !== undefined ? (
-							<Picker
-								updown
-								value={agent.id}
-								choices={choices.map((one) => ({ id: one.id, name: runsOn(one), ...(first ? {} : { group: isReady(one) ? "Ready" : "Needs setup" }) }))}
-								placeholder="Agent"
-								label="Runs on"
-								onChange={setPicked}
-							/>
+				<RunsOnPicker
+					circles={circles}
+					chosen={agent?.id}
+					line={
+						agent === undefined ? (
+							"No agent ready"
 						) : (
-							<Value>{agent !== undefined ? runsOn(agent) : "No agent ready"}</Value>
-						)}
-					</Row>
-					{/* An agent that needs a sign-in or an account says so under Runs on, with its key. */}
-					{!first && agent !== undefined && !isReady(agent) && (
-						<div className="wz-rows wz-under">
-							<WizardRow row={agent} lead={false} model={model} providers={[]} signedHere={signedHere} onSignedIn={signedIn} onConnect={() => onProviders?.()} />
-						</div>
-					)}
-					<Row title="Helps with">
-						<Picker
-							updown
-							value={named?.label ?? ""}
-							choices={GOALS.map((one) => ({ id: one.label, name: one.label }))}
-							placeholder={goal.trim() === "" ? "Not set" : "Its own words"}
-							label="Helps with"
-							onChange={(label) => setGoal(GOALS.find((one) => one.label === label)?.goal ?? FIRST_GOAL)}
-						/>
-					</Row>
-					{!first && (
+							<>
+								{runsOn(agent)}
+								{!first && !onHotline && <span className="wz-runs-own"> · Its own permissions</span>}
+							</>
+						)
+					}
+					lineTip={!first && !onHotline ? HARNESS_ABOUT : undefined}
+					others={others.length > 0}
+					othersRef={othersKey}
+					onChoose={choose}
+					onOthers={() => setOthersOpen(true)}
+				/>
+				{/* An agent that needs a sign-in or an account says so under Runs on, with its key. */}
+				{!first && agent !== undefined && !isReady(agent) && (
+					<div className="wz-rows wz-under">
+						<WizardRow row={agent} lead={false} model={model} providers={[]} signedHere={signedHere} onSignedIn={signedIn} onConnect={() => onProviders?.()} />
+					</div>
+				)}
+				<HelpsWith helps={helps} backendId={backendId} refineOff={refineOff} disabled={busy} onChange={setHelps} />
+				{!first && (
+					<div className="set-pane">
 						<button type="button" className="set-row set-open wz-fold" aria-expanded={more} onClick={() => setMore((was) => !was)}>
 							<RowText title="More" />
 							<span className="set-end">
 								<ChevronRightIcon className="set-slot" />
 							</span>
 						</button>
-					)}
-				</div>
+					</div>
+				)}
 				{!first && more && (
 					<div className="set-pane wz-more">
 						{onHotline && models.length > 0 && (
@@ -248,12 +258,6 @@ export function TeammateForm({
 								<Picker updown value={model?.id ?? ""} choices={models} placeholder="Model" label="Model" onChange={setPickedModel} />
 							</Row>
 						)}
-						<div className="wz-block">
-							<label className="label" htmlFor="wz-goal">
-								Goal
-							</label>
-							<textarea id="wz-goal" className="field" rows={3} placeholder="What it is for" value={goal} onChange={(event) => setGoal(event.target.value)} />
-						</div>
 						<div className="wz-block">
 							<label className="label" htmlFor="wz-cwd" title={folderAbout(onHotline, machine, agent?.name ?? "This agent")}>
 								Folder
@@ -274,6 +278,22 @@ export function TeammateForm({
 					</div>
 				)}
 			</div>
+			{othersOpen && (
+				<OtherAgentsPicker
+					rows={others}
+					chosen={agent?.id}
+					first={first}
+					onPick={(id) => {
+						choose(id);
+						setOthersOpen(false);
+						othersKey.current?.focus({ preventScroll: true });
+					}}
+					onClose={() => {
+						setOthersOpen(false);
+						othersKey.current?.focus({ preventScroll: true });
+					}}
+				/>
+			)}
 			{refusal !== null ? <Refusal message={refusal} /> : said}
 			{onBack !== undefined ? (
 				<Nav flush onBack={onBack}>

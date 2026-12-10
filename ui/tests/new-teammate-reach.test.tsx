@@ -119,12 +119,13 @@ const toggle = async (title: string) => {
 	if (row === undefined) throw new Error(`No ${title}`);
 	await act(async () => row.querySelector<HTMLInputElement>("input")!.click());
 };
-const runsOn = () => container.querySelector('button[aria-label="Runs on"]')?.textContent ?? "";
+// Runs on is a row of circles with the choice in words beneath; another agent is picked in the "…" sheet.
+const runsOn = () => container.querySelector(".wz-runs-line")?.textContent ?? "";
+const circles = () => [...container.querySelectorAll<HTMLButtonElement>('.wz-circle[role="radio"]')].map((one) => one.getAttribute("aria-label"));
 const choose = async (name: string) => {
-	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Runs on"]')!.click());
-	const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent?.includes(name));
-	if (item === undefined) throw new Error(`${name} is not offered`);
-	await act(async () => item.click());
+	const circle = container.querySelector<HTMLButtonElement>(`.wz-circle[role="radio"][aria-label="${name}"]`);
+	if (circle === null) throw new Error(`${name} is not offered`);
+	await act(async () => circle.click());
 	await settle();
 };
 const folderTip = () => container.querySelector('label[for="wz-cwd"]')?.getAttribute("title") ?? "";
@@ -155,8 +156,9 @@ test("from the plus the name is the person's, the face is the desk's, and the re
 	expect(container.querySelector<HTMLInputElement>("input#wz-name")?.value).toBe("");
 	expect(container.querySelector(".wz-face .avatar img")?.getAttribute("src")).toContain("data:image/svg+xml");
 	expect(runsOn()).toBe("Hotline Agent · GPT-5.5");
-	expect(container.querySelector('button[aria-label="Helps with"]')?.textContent).toContain("Anything");
-	expect(container.querySelector("#wz-goal")).toBeNull();
+	expect(container.querySelector('.wz-chip[aria-checked="true"]')?.textContent).toBe("Anything");
+	expect(container.querySelector(".wz-goal-words[data-shown]")?.textContent).toBe(FIRST_GOAL);
+	expect(container.querySelector("textarea")).toBeNull();
 	expect(button("More")?.getAttribute("aria-expanded")).toBe("false");
 	// One lit key, and it waits for a name.
 	expect(container.querySelectorAll(".btn-primary")).toHaveLength(1);
@@ -173,7 +175,7 @@ test("with no agent ready, the room's default stands, its row and key under Runs
 	listed = BACKENDS.filter((one) => one.id === "hotline" || one.signIn === true || one.unavailable !== undefined);
 	await mount("hotline");
 	expect(runsOn()).toContain("Hotline Agent");
-	const rows = [...container.querySelectorAll(".set-pane > *")].map((one) => one.textContent ?? "");
+	const rows = [...container.querySelectorAll(".wz-fields > *")].map((one) => one.textContent ?? "");
 	const under = rows.findIndex((one) => one.includes("No account connected"));
 	expect(rows[under - 1]).toContain("Runs on");
 	expect(rows[under + 1]).toContain("Helps with");
@@ -186,18 +188,16 @@ test("an agent that needs a sign-in can be chosen, and says so under Runs on wit
 	const row = container.querySelector(".wz-rows .agent-row");
 	expect(row?.textContent).toContain("Signed out");
 	expect(row?.querySelector(".set-key")?.textContent).toBe("Sign in");
-	// An agent not installed is not offered.
-	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Runs on"]')!.click());
-	const offered = [...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent);
-	expect(offered.some((one) => one?.includes("Google Antigravity"))).toBe(false);
-	expect(offered.some((one) => one?.includes("Grok Build"))).toBe(true);
+	// It wears a dimmed circle until chosen; an agent not installed has none.
+	expect(circles()).toEqual(["Hotline Agent", "Claude Code", "Codex", "Grok Build"]);
 });
 
 test("every field the form ever asked still reaches persona.create, in the same draft shape", async () => {
 	await mount("hotline", [GPT]);
 	await type("input#wz-name", "Ada");
+	await press("Custom");
+	await type("textarea.wz-goal-field", "Keep the books.");
 	await press("More");
-	await type("textarea#wz-goal", "Keep the books.");
 	await type("input#wz-cwd", "/Users/ada/books");
 	await press("Add a folder");
 	await settle();

@@ -668,8 +668,8 @@ describe("step 2, the first teammate", () => {
 		const name = container.querySelector<HTMLInputElement>("input#wz-name")!.value;
 		expect(NAMES).toContain(name);
 		// Two ready: a choice, on the first of them.
-		expect(container.querySelector('button[aria-label="Runs on"]')?.textContent).toContain("Claude Code");
-		expect(container.querySelector('button[aria-label="Helps with"]')?.textContent).toContain("Anything");
+		expect(container.querySelector('.wz-circle[aria-checked="true"]')?.getAttribute("aria-label")).toBe("Claude Code");
+		expect(container.querySelector('.wz-chip[aria-checked="true"]')?.textContent).toBe("Anything");
 		// No face to pick: the one it gets, drawn by the desk for the seed the draft will send.
 		const [preview] = core().asked("avatar.preview") as { seed: string }[];
 		expect(preview?.seed).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
@@ -685,13 +685,14 @@ describe("step 2, the first teammate", () => {
 		expect(core().asked("avatar.generate")).toEqual([{ personaId: "p1" }]);
 	});
 
-	test("on Hotline Agent it runs at the room's model, said as a quiet row with nothing to pick", async () => {
+	test("on Hotline Agent it runs at the room's model, its one circle chosen and the model said beneath", async () => {
 		listed = noneReady();
 		await toAgents({ models: [gpt] });
 		await press("Continue");
 		await settle();
-		expect(container.querySelector('button[aria-label="Runs on"]')).toBeNull();
-		expect(text()).toContain("Hotline Agent · GPT-5.5");
+		expect([...container.querySelectorAll('.wz-circle[role="radio"]')].map((one) => one.getAttribute("aria-label"))).toEqual(["Hotline Agent"]);
+		expect(container.querySelector('.wz-circle[aria-checked="true"]')?.getAttribute("aria-label")).toBe("Hotline Agent");
+		expect(container.querySelector(".wz-runs-line")?.textContent).toBe("Hotline Agent · GPT-5.5");
 		await press("Create");
 		await settle();
 		const draft = (core().asked("persona.create")[0] as { draft: Record<string, unknown> }).draft;

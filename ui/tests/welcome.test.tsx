@@ -194,9 +194,31 @@ const order = () =>
 	seen(container.querySelectorAll(".wz-rows > *")).map((one) =>
 		one.classList.contains("wz-card") ? "card" : one.classList.contains("menu-label") ? one.textContent : one.tagName === "HR" ? "rule" : one.querySelector(".menu-row-title")?.textContent,
 	);
-/** Hotline Agent offered under Optional, and the pills it opens there. */
-const option = () => seen(container.querySelectorAll<HTMLElement>(".wz-option"))[0];
-const optionPills = () => [...(option()?.querySelectorAll<HTMLButtonElement>(".wz-pill") ?? [])].map((one) => one.getAttribute("aria-label"));
+/** Hotline Agent's connect sheet over step 1, outside the step's own tree, and what is in it. */
+const sheet = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Connect Hotline Agent"]');
+const sheetLead = () => sheet()?.querySelector(".wz-others-lead")?.textContent;
+const sheetText = () => sheet()?.textContent ?? "";
+const sheetTitles = () => [...(sheet()?.querySelectorAll(".menu-row .menu-row-title") ?? [])].map((one) => one.textContent);
+const sheetRow = (title: string) => [...sheet()!.querySelectorAll<HTMLElement>(".menu-row")].find((one) => one.querySelector(".menu-row-title")?.textContent === title)!;
+const sheetFoot = () => [...(sheet()?.querySelectorAll<HTMLButtonElement>(".wz-others-foot button") ?? [])].map((one) => one.textContent);
+const inSheet = (words: string) => {
+	const found = [...(sheet()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((one) => one.textContent === words);
+	if (found === undefined) throw new Error(`No ${words} key in the sheet: ${sheetText()}`);
+	return found;
+};
+const tap = (key: HTMLElement) => act(async () => key.click());
+const pressEscape = () =>
+	act(async () => {
+		document.activeElement!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event);
+	});
+/** Add on Hotline Agent's row, pressed with the focus on it, as the keyboard would. */
+async function add() {
+	const key = keyOf("Hotline Agent")!;
+	key.focus();
+	await tap(key);
+	await settle();
+	return key;
+}
 /** The word a ready row ends with, beside its tick. */
 const readyWord = (row: Element | undefined) => row?.querySelector(".wz-ready-word")?.textContent ?? null;
 /** Each group's rows, in order, as the step shows them. */
@@ -251,14 +273,14 @@ describe("step 1, get an agent ready", () => {
 		expect(lead()).toBe("Claude Code and Codex found");
 		expect(order()).toEqual(["Ready", "Claude Code", "Codex", "Optional", "Hotline Agent", "Google Antigravity", "Grok Build", "Other agents"]);
 		expect(groups()).toEqual({ Ready: ["Claude Code", "Codex"], Optional: ["Hotline Agent", "Google Antigravity", "Grok Build"] });
-		// No card while something is ready: Hotline Agent is an ordinary row, its pills folded behind Add.
+		// No card while something is ready: Hotline Agent is an ordinary row, its accounts behind Add, in a sheet.
 		expect(card()).toBeUndefined();
 		expect(lineOf("Hotline Agent")).toBe("Built in · uses your subscription");
 		expect(keyOf("Hotline Agent")?.textContent).toBe("Add");
-		expect(keyOf("Hotline Agent")?.getAttribute("aria-expanded")).toBe("false");
-		expect(optionPills()).toEqual([]);
+		expect(keyOf("Hotline Agent")?.getAttribute("aria-haspopup")).toBe("dialog");
 		expect(text()).not.toContain("Connect with");
-		// A ready row says Ready beside its tick, nothing to press; the tick alone says it to a screen reader.
+		expect(sheet()).toBeNull();
+		// A ready row says what it is beside its tick, nothing to press; the tick alone says it to a screen reader.
 		// The person's own were detected on this machine; the group says they are ready.
 		expect(readyWord(rowOf("Claude Code"))).toBe("Detected");
 		expect(readyWord(rowOf("Codex"))).toBe("Detected");
@@ -277,47 +299,93 @@ describe("step 1, get an agent ready", () => {
 		expect(primary()?.disabled).toBe(false);
 	});
 
-	test("Add opens Hotline Agent's pills in place under its row and turns to Close, which folds them; one key keeping the focus, nothing above moving", async () => {
+	test("Add opens Hotline Agent's sheet on its accounts: sign-ins as rows with Sign in, then API key; one way out; the step behind holds", async () => {
 		await toAgents();
-		const above = rows().slice(0, 2);
 		const before = order();
-		const key = keyOf("Hotline Agent")!;
-		key.focus();
-		await act(async () => key.click());
-		await settle();
+		const key = await add();
+		expect(sheet()).not.toBeNull();
+		expect(sheet()!.getAttribute("aria-modal")).toBe("true");
+		expect(document.activeElement).toBe(sheet());
+		expect(sheet()!.querySelector(".wz-others-title")?.textContent).toBe("Connect Hotline Agent");
+		expect(sheetLead()).toBe("Pick an account you have");
+		expect(sheetTitles()).toEqual(["ChatGPT", "xAI", "Use an API key"]);
+		expect(sheetRow("ChatGPT").querySelector(".menu-row-under")?.textContent).toBe("Your ChatGPT plan");
+		expect(sheetRow("xAI").querySelector(".menu-row-under")?.textContent).toBe("SuperGrok or X Premium+");
+		expect(sheetRow("ChatGPT").querySelector("button")?.getAttribute("aria-label")).toBe("Sign in to ChatGPT");
+		expect(sheetRow("ChatGPT").querySelector("button")?.textContent).toBe("Sign in");
+		expect(sheetFoot()).toEqual(["Cancel"]);
+		// Nothing is asked of the desk until a service is picked.
+		expect(core().commands().filter((cmd) => cmd.startsWith("credential."))).toEqual([]);
+		// The step behind is as it was.
 		expect(order()).toEqual(before);
-		expect(rows().slice(0, 2)).toEqual(above);
-		// The same key, now Close, still holding the focus, saying what it opened.
-		expect(keyOf("Hotline Agent")).toBe(key);
-		expect(key.textContent).toBe("Close");
-		expect(key.getAttribute("aria-expanded")).toBe("true");
-		expect(document.getElementById(key.getAttribute("aria-controls")!)).toBe(option()!.querySelector(".wz-card-ways"));
-		expect(document.activeElement).toBe(key);
-		expect(optionPills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
-		expect(option()!.textContent).toContain("Connect with");
-		// Close folds them back; the key is Add again, the focus where it was.
-		await act(async () => key.click());
-		expect(optionPills()).toEqual([]);
-		expect(key.textContent).toBe("Add");
-		expect(key.getAttribute("aria-expanded")).toBe("false");
-		expect(document.activeElement).toBe(key);
-		expect(order()).toEqual(before);
-		await act(async () => key.click());
-		// A pill goes straight to its sign-in, and Back comes back to the pills, still open.
-		await act(async () => option()!.querySelector<HTMLButtonElement>('.wz-pill[aria-label="Connect with ChatGPT"]')!.click());
-		await settle();
-		expect(heading()).toBe("Connect Hotline Agent");
-		expect(core().asked("credential.login")).toEqual([{ providerId: "openai-codex" }]);
-		await press("Back");
-		await settle();
 		expect(heading()).toBe("You're ready to go");
-		expect(optionPills()).toHaveLength(3);
-		// Left and opened again, the step reads afresh: folded.
-		await press("Back");
-		await press("Start");
+		// Cancel, Escape and a press on the scrim each close it, the focus back on Add.
+		await tap(inSheet("Cancel"));
 		await settle();
-		expect(keyOf("Hotline Agent")?.textContent).toBe("Add");
-		expect(optionPills()).toEqual([]);
+		expect(sheet()).toBeNull();
+		expect(document.activeElement).toBe(key);
+		await add();
+		await pressEscape();
+		await settle();
+		expect(sheet()).toBeNull();
+		expect(document.activeElement).toBe(key);
+		await add();
+		await act(async () => {
+			sheet()!.parentElement!.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }) as unknown as Event);
+		});
+		await settle();
+		expect(sheet()).toBeNull();
+		expect(document.activeElement).toBe(key);
+		expect(order()).toEqual(before);
+	});
+
+	test("a sign-in in the sheet: its own page, Back to the accounts cancelling it, Escape too; connected, the sheet closes by itself and Hotline Agent stands under Ready", async () => {
+		await toAgents();
+		await add();
+		await tap(inSheet("Sign in"));
+		await settle();
+		await settle();
+		expect(sheetLead()).toBe("ChatGPT");
+		expect(core().asked("credential.login")).toEqual([{ providerId: "openai-codex" }]);
+		expect(sheetText()).toContain("Open ChatGPT sign-in");
+		// One way out, on the foot, for the sign-in under way; the head names the service, so no label repeats it.
+		expect(sheetFoot()).toEqual(["Back"]);
+		expect(sheet()!.querySelectorAll(".set-rule")).toHaveLength(0);
+		await tap(inSheet("Back"));
+		await settle();
+		expect(sheetLead()).toBe("Pick an account you have");
+		expect(core().asked("credential.login_cancel")).toEqual([{ loginId: "login-1" }]);
+		// Closing with a sign-in under way cancels it too.
+		await tap(inSheet("Sign in"));
+		await settle();
+		await settle();
+		await pressEscape();
+		await settle();
+		expect(sheet()).toBeNull();
+		expect(core().asked("credential.login_cancel")).toHaveLength(2);
+
+		await add();
+		await tap(inSheet("Sign in"));
+		await settle();
+		await settle();
+		// The desk says it is done; the room's models follow. Until they do the sheet stays, saying nothing of its own.
+		loginStatus = { state: "done", credential: { id: "c1", providerId: "openai-codex", label: "ChatGPT", kind: "oauth" } };
+		welcome = fresh({ providers: ["ChatGPT"], canRun: true });
+		await wait(2_100);
+		await settle();
+		expect(sheet()).not.toBeNull();
+		expect(heading()).toBe("You're ready to go");
+		expect(lead()).toBe("Claude Code and Codex found");
+		await show({ models: [gpt] });
+		await settle();
+		expect(sheet()).toBeNull();
+		// The step reads itself afresh: Hotline Agent first under Ready, connected; the title takes the focus, its Add gone.
+		expect(lead()).toBe("3 agents found");
+		expect(groups()).toEqual({ Ready: ["Hotline Agent", "Claude Code", "Codex"], Optional: ["Google Antigravity", "Grok Build"] });
+		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
+		expect(readyWord(rowOf("Hotline Agent"))).toBe("Connected");
+		expect(keyOf("Hotline Agent")).toBeNull();
+		expect(document.activeElement?.textContent).toBe("You're ready to go");
 	});
 
 	// The lead names what was found: one or two by name, more as a count, and a pair too long to say in five words as a count too.
@@ -434,42 +502,39 @@ describe("step 1, get an agent ready", () => {
 		expect(pills()).toEqual(["Connect with ChatGPT", "Connect with xAI"]);
 	});
 
-	test("a pill opens that service's sign-in at once, inside the step, with one way out; Back cancels it and returns to the card; connected, the step comes back ready", async () => {
+	test("a pill on the card opens the sheet on that service: Back goes to the accounts, Cancel back to the pill; connected, the step turns ready", async () => {
 		listed = noneReady();
 		await toAgents();
-		await act(async () => pill("Connect with ChatGPT").click());
+		const chatgpt = pill("Connect with ChatGPT");
+		expect(chatgpt.getAttribute("aria-haspopup")).toBe("dialog");
+		chatgpt.focus();
+		await tap(chatgpt);
 		await settle();
 		await settle();
-		expect(heading()).toBe("Connect Hotline Agent");
-		expect(lead()).toBe("ChatGPT");
-		// Straight to the sign-in: no list of services to pick from first.
-		expect(titles()).toEqual([]);
+		expect(sheetLead()).toBe("ChatGPT");
 		expect(core().asked("credential.login")).toEqual([{ providerId: "openai-codex" }]);
-		expect(text()).toContain("Open ChatGPT sign-in");
-		// The head names the service: no label over the sign-in repeats it.
-		expect(seen(container.querySelectorAll(".set-rule")).map((one) => one.textContent)).toEqual([]);
-		// One way out, on the foot row, for the sign-in under way as for the step.
-		expect(buttons().map((one) => one.textContent).filter((words) => words === "Back" || words === "Cancel")).toEqual(["Back"]);
-		expect(seen(container.querySelectorAll(".wz-nav"))).toHaveLength(1);
-		// Back cancels the sign-in and returns to the step as it was.
-		await press("Back");
-		await settle();
+		expect(sheetFoot()).toEqual(["Back"]);
+		// The step behind is as it was.
 		expect(heading()).toBe("Get an agent ready");
-		expect(pills()).toHaveLength(3);
+		await tap(inSheet("Back"));
+		await settle();
+		expect(sheetLead()).toBe("Pick an account you have");
 		expect(core().asked("credential.login_cancel")).toEqual([{ loginId: "login-1" }]);
+		await tap(inSheet("Cancel"));
+		await settle();
+		expect(sheet()).toBeNull();
+		expect(document.activeElement).toBe(chatgpt);
+		expect(pills()).toHaveLength(3);
 
-		await act(async () => pill("Connect with ChatGPT").click());
+		await tap(pill("Connect with ChatGPT"));
 		await settle();
 		await settle();
-		expect(core().asked("credential.login")).toHaveLength(2);
-		// The desk says it is done; the room's models follow.
 		loginStatus = { state: "done", credential: { id: "c1", providerId: "openai-codex", label: "ChatGPT", kind: "oauth" } };
 		welcome = fresh({ providers: ["ChatGPT"], canRun: true });
 		await wait(2_100);
-		await settle();
-		expect(heading()).toBe("Connect Hotline Agent");
 		await show({ models: [gpt] });
 		await settle();
+		expect(sheet()).toBeNull();
 		// Ready now: a row like any ready one, first under Ready, the model it runs on its line; no card, no pills.
 		expect(heading()).toBe("You're ready to go");
 		expect(lead()).toBe("Hotline Agent is connected");
@@ -480,34 +545,45 @@ describe("step 1, get an agent ready", () => {
 		expect(rowOf("Hotline Agent").querySelector('.agent-check[aria-label="Connected"]')).not.toBeNull();
 		expect(text()).not.toContain("Connect with");
 		expect(primary()?.disabled).toBe(false);
+		expect(document.activeElement?.textContent).toBe("You're ready to go");
 	});
 
-	test("API key opens the services that take a key, with no sign-ins among them; one picked asks for its key, Back one level at a time", async () => {
+	test("API key opens the sheet on the services that take a key; one picked asks for its key, Back one page at a time; closing keeps nothing typed", async () => {
 		listed = noneReady();
 		await toAgents();
-		await act(async () => pill("Use an API key").click());
+		await tap(pill("Use an API key"));
 		await settle();
-		expect(heading()).toBe("Connect Hotline Agent");
-		expect(lead()).toBe("Pick a provider");
-		expect(titles()).toEqual(["Anthropic", "Google"]);
-		expect(text()).not.toContain("Use an API key");
+		expect(sheetLead()).toBe("Pick a provider");
+		expect(sheetTitles()).toEqual(["Anthropic", "Google"]);
 		// Every service chats: a row says only what it does past that.
-		expect(lineOf("Anthropic")).toBeUndefined();
-		expect(lineOf("Google")).toBe("Chat · Images · Voice");
-		expect(core().asked("credential.login")).toEqual([]);
-		await act(async () => rowOf("Anthropic").click());
+		expect(sheetRow("Anthropic").querySelector(".menu-row-under")).toBeNull();
+		expect(sheetRow("Google").querySelector(".menu-row-under")?.textContent).toBe("Chat · Images · Voice");
+		expect(sheetFoot()).toEqual(["Back"]);
+		await tap(sheetRow("Anthropic"));
 		await settle();
-		expect(lead()).toBe("Anthropic");
-		expect(container.querySelector("input#key-secret")).not.toBeNull();
-		// The key and the way out on one row: Back beside Save key, no Cancel.
-		const foot = seen(container.querySelectorAll(".wz-nav"));
-		expect(foot).toHaveLength(1);
-		expect([...foot[0]!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Back", "Save key"]);
-		expect(foot[0]!.textContent).toContain("Kept in the keychain");
-		expect(buttons().some((one) => one.textContent === "Cancel")).toBe(false);
-		await press("Back");
-		expect(lead()).toBe("Pick a provider");
-		await press("Back");
+		expect(sheetLead()).toBe("Anthropic");
+		const secret = sheet()!.querySelector<HTMLInputElement>("input#key-secret")!;
+		expect(secret).not.toBeNull();
+		// The key and the way out on one row: Back beside Save key, the note between.
+		expect(sheetFoot()).toEqual(["Back", "Save key"]);
+		expect(sheet()!.querySelector(".wz-others-foot")?.textContent).toContain("Kept in the keychain");
+		await tap(inSheet("Back"));
+		expect(sheetLead()).toBe("Pick a provider");
+		await tap(inSheet("Back"));
+		expect(sheetLead()).toBe("Pick an account you have");
+		await tap(inSheet("Use an API key"));
+		await tap(sheetRow("Anthropic"));
+		await settle();
+		// A key half typed, then Escape: the sheet closes and nothing is saved.
+		await act(async () => {
+			const input = sheet()!.querySelector<HTMLInputElement>("input#key-secret")!;
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "sk-ant-half");
+			input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+		});
+		await pressEscape();
+		await settle();
+		expect(sheet()).toBeNull();
+		expect(core().commands().filter((cmd) => cmd.startsWith("credential."))).toEqual([]);
 		expect(heading()).toBe("Get an agent ready");
 	});
 
@@ -549,10 +625,10 @@ describe("step 1, get an agent ready", () => {
 		await toAgents();
 		await act(async () => pill("Connect with xAI").click());
 		await settle();
-		expect(lead()).toBe("xAI");
-		expect(seen(container.querySelectorAll(".set-rule"))).toHaveLength(0);
-		expect(text()).toContain("SuperGrok or X Premium+");
-		expect(text()).toContain("Paste a key");
+		expect(sheetLead()).toBe("xAI");
+		expect(sheet()!.querySelectorAll(".set-rule")).toHaveLength(0);
+		expect(sheetText()).toContain("SuperGrok or X Premium+");
+		expect(sheetText()).toContain("Paste a key");
 	});
 
 	test("ready ones first among the person's own, in the page's order otherwise", async () => {
@@ -575,7 +651,8 @@ describe("step 1, the other agents", () => {
 		backend("plain", "Plain Agent", { link: "http://plain.example/" }),
 		backend("trick", "Trick Agent", { link: "javascript:alert(1)" }),
 	];
-	const door = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+	// The row that opens the sheet; Hotline Agent's Add opens one of its own.
+	const door = () => container.querySelector<HTMLButtonElement>('button.menu-row[aria-haspopup="dialog"]')!;
 	const sheet = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Other agents"]');
 	const open = () => sheet() !== null && sheet()!.closest("[hidden]") === null;
 	const grids = () => [...sheet()!.querySelectorAll(".wz-others-grid")].map((grid) => [...grid.querySelectorAll(".wz-other-name")].map((name) => name.textContent));

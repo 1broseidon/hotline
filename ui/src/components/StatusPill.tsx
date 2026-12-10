@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WorkMark } from "../activity";
+import { type WorkMark, stockWords } from "../activity";
 import { ChevronDownIcon } from "../icons";
 import { Glyph } from "../ui/Glyph";
 
@@ -10,7 +10,8 @@ import { Glyph } from "../ui/Glyph";
  * in the name pill's shape, standing on the bubbles' edge. The conversation
  * keeps it in a row of its own above the message box (StatusRow); a thread
  * floats it over its foot. It fades in and out, and the mark is the only thing in it that
- * moves. A press does what `onToggle` says: opens the turn's path, or folds
+ * moves, but for the three dots that pulse left to right where the teammate
+ * has given no words of its own. A press does what `onToggle` says: opens the turn's path, or folds
  * the card that waits on the person. Stop is the message box's; a thread
  * with no box of its own (a run beside the conversation) has it here.
  */
@@ -35,7 +36,15 @@ export function StatusPill({
 		<div className="status-pill" data-sleeping={sleeping || undefined} data-blocked={blocked || undefined} data-resting={activity.phase === "rest" || undefined}>
 			<button type="button" className="status-pill-key" aria-expanded={open} aria-label={activity.word === "" ? says : undefined} title={says} onClick={onToggle}>
 				<Glyph phase={activity.phase} />
-				{activity.word !== "" && <span className="status-pill-word">{activity.word}</span>}
+				{stockWords(activity.word) ? (
+					<span className="status-pill-dots" role="img" aria-label={activity.word}>
+						<i />
+						<i />
+						<i />
+					</span>
+				) : (
+					activity.word !== "" && <span className="status-pill-word">{activity.word}</span>
+				)}
 				{blocked && <ChevronDownIcon className="status-pill-chevron" />}
 			</button>
 			{onStop !== undefined && !sleeping && (

@@ -95,6 +95,19 @@ export type Activity = {
 };
 
 /**
+ * The desk's own three accounts of a turn (`activity_line` in
+ * crates/hotline-core/src/wire/roster.rs), which say nothing the mark does
+ * not: where the teammate gave no words of its own, the pill draws three
+ * pulsing dots in their place (owner, 2026-12-09) and keeps them as its name.
+ */
+const STOCK: ReadonlySet<string> = new Set(["Getting started", "Thinking", "Working on it"]);
+
+/** Whether these words are the desk's stock ones, not the teammate's own. */
+export function stockWords(word: string): boolean {
+	return STOCK.has(word);
+}
+
+/**
  * The status pill above the message box while a teammate works, and for a
  * moment after: the mark, and whether it is going back to sleep.
  */

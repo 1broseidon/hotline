@@ -5195,6 +5195,13 @@
 	.menu-foot:empty {
 		display: none;
 	}
+	/* With the plan's row last, the foot stands 18 under it: the row is 36
+	 * tall, so its middle is 36 from the window's foot, on the message box's
+	 * middle line, where the Agent row's is when it stands alone (48 tall
+	 * over the foot's 12) (owner, 2026-12-09). */
+	.menu-foot:has(> .plan-foot) {
+		padding-bottom: 18px;
+	}
 	/* The Agent row first, its plan straight under it. */
 	.menu-foot > .menu-row + .plan-foot {
 		margin-top: 0;
@@ -5240,32 +5247,71 @@
 	.menu-pane .effort-slider + .model-fast {
 		margin-top: 12px;
 	}
-	/* Change agent pinned under the models: one floating key in the message
-	 * box's surface and corners, its 40 of height and its 16 from the
-	 * window's foot, so the two stand on one line across the window. No
-	 * hairline over it: the key's own edge is the boundary. Its mark and
-	 * words keep the rows' columns (16 and 44). */
-	.menu-pane .model-change-foot {
-		padding: 8px var(--over) 16px;
+	/* Change agent floats at the foot of the agent's page, on the right: a
+	 * circle in the message box's surface, its 40 of height and its 16 from
+	 * the window's foot, with the Agent row's mark. Under the pointer, or
+	 * reached by the keys, it opens leftward to its words; the mark stays
+	 * where it was. It lies over the models, whose list ends clear of it. */
+	.menu-pane .model-page {
+		position: relative;
+	}
+	.menu-pane .model-page .menu-scroll .model-page-body {
+		padding-bottom: 72px;
 	}
 	.menu-pane .model-change {
-		min-height: 40px;
+		position: absolute;
+		right: 16px;
+		bottom: 16px;
+		z-index: 1;
+		display: flex;
+		height: 40px;
+		min-width: 40px;
+		align-items: center;
+		justify-content: flex-end;
+		padding: 0 12px;
 		border-radius: 20px;
+		color: var(--ink);
 		background: var(--pop);
 		box-shadow:
 			var(--top-light),
 			0 0 0 var(--hairline) var(--line),
 			var(--shadow-glass);
+		cursor: pointer;
 	}
-	.menu-pane .model-change:hover {
-		background: var(--pop);
+	.menu-pane .model-change > svg {
+		flex: none;
+		color: var(--ink-2);
+	}
+	.menu-pane .model-change-words {
+		max-width: 0;
+		overflow: hidden;
+		font-size: var(--text-md);
+		font-weight: 500;
+		white-space: nowrap;
+		opacity: 0;
+		transition:
+			max-width 150ms var(--ease-out),
+			padding 150ms var(--ease-out),
+			opacity 150ms var(--ease-out);
+	}
+	.menu-pane .model-change:is(:hover, :focus-visible) {
 		box-shadow:
 			var(--top-light),
 			0 0 0 var(--hairline) var(--line-strong),
 			var(--shadow-glass);
 	}
-	.menu-pane .model-change .model-page-chevron {
-		color: var(--ink-2);
+	.menu-pane .model-change:is(:hover, :focus-visible) > svg {
+		color: var(--ink);
+	}
+	.menu-pane .model-change:is(:hover, :focus-visible) .model-change-words {
+		max-width: 120px;
+		padding: 0 8px 0 4px;
+		opacity: 1;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.menu-pane .model-change-words {
+			transition: none;
+		}
 	}
 
 	/* ------------------------------------------------------------ the agents

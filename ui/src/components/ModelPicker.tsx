@@ -476,19 +476,12 @@ export function ModelPage({
 					)}
 				</div>
 			</Scroll>
-			{/* Change agent floats under the models, pinned, in the message box's own shape, height and foot margin, with no hairline over it (owner, 2026-12-09): the one way to the list of agents, with the Agent row's mark. Usage lives on the menu's main view. */}
+			{/* Change agent floats at the page's foot on the right, over the models: a circle with the Agent row's mark that opens leftward to its words under the pointer or the keys (owner, 2026-12-09). The one way to the list of agents; usage lives on the menu's main view. */}
 			{level.kind === "main" && (
-				<div className="menu-foot model-change-foot">
-					<button type="button" className="menu-row model-change" onClick={onAgents}>
-						<span className="menu-row-icon">
-							<SparkleIcon />
-						</span>
-						<span className="menu-row-words">
-							<span className="menu-row-title">Change agent</span>
-						</span>
-						<ChevronRightIcon className="model-page-chevron" />
-					</button>
-				</div>
+				<button type="button" className="model-change" aria-label="Change agent" onClick={onAgents}>
+					<span className="model-change-words">Change agent</span>
+					<SparkleIcon />
+				</button>
 			)}
 		</section>
 	);

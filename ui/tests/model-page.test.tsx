@@ -146,21 +146,20 @@ test("the plan names the account on the state line but its usage is not on the p
 	expect(shown().querySelector(".plan-foot, .plan-meter, [aria-label='Plan usage']")).toBeNull();
 });
 
-test("Change agent is pinned under the models, a floating key in full ink with the Agent row's mark: the one way to the list of agents", async () => {
+test("Change agent floats at the page's foot: a circle with the Agent row's mark and its words inside for the pointer to open, the one way to the list of agents", async () => {
 	const calls = await page({ choices: [], backendId: "claude-acp", modelId: "opus", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }] });
-	// Pinned: under the scroller, never in it (owner, 2026-12-09).
+	// Over the page, never in the scroller, and no hairline with it (owner, 2026-12-09).
 	expect(shown().querySelector(".menu-scroll .model-change")).toBeNull();
-	const foot = shown().querySelector(":scope > .menu-foot.model-change-foot")!;
-	expect(shown().querySelector(".menu-scroll")!.compareDocumentPosition(foot) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-	// Floating: no hairline over it (owner, 2026-12-09).
-	expect(foot.querySelector("hr")).toBeNull();
-	const row = foot.querySelector<HTMLButtonElement>("button.menu-row.model-change")!;
-	expect(row.textContent).toBe("Change agent");
-	// Prominent: a mark in the icon column, a chevron, and not in the quiet ink.
-	expect(row.querySelector(".menu-row-icon svg")).not.toBeNull();
-	expect(row.querySelector(".model-page-chevron")).not.toBeNull();
-	expect(row.hasAttribute("data-quiet")).toBe(false);
-	await act(async () => row.click());
+	expect(shown().querySelector("hr")).toBeNull();
+	const key = shown().querySelector<HTMLButtonElement>(":scope > button.model-change")!;
+	// Its name is its words, folded until the pointer or the keys reach it; the mark follows them, at the right.
+	expect(key.textContent).toBe("Change agent");
+	// No tooltip: its own words open under the pointer.
+	expect(key.getAttribute("aria-label")).toBe("Change agent");
+	expect(key.hasAttribute("title")).toBe(false);
+	expect(key.firstElementChild?.className).toBe("model-change-words");
+	expect(key.lastElementChild?.tagName.toLowerCase()).toBe("svg");
+	await act(async () => key.click());
 	expect(calls).toEqual(["agents"]);
 	// Under More models the page is that list alone.
 	const many = Array.from({ length: 40 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));

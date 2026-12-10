@@ -103,7 +103,9 @@ pub(crate) fn publish_ledger(
         persona.backend_id.clone(),
     );
     let reach = persona.reach.unwrap_or_default();
-    match tools::shell_available(reach) {
+    let shell = tools::shell_available(reach);
+    let shell_ok = shell.is_ok();
+    match shell {
         Ok(()) => {
             ledger.all(
                 crate::contract::ToolState::Verified,
@@ -129,7 +131,7 @@ pub(crate) fn publish_ledger(
             ledger.absent(ToolSourceKind::Builtin, "hotline", "shell", reason);
         }
     }
-    if tools::shell_available(reach).is_ok() || subagents {
+    if shell_ok || subagents {
         ledger.all(
             crate::contract::ToolState::Verified,
             ToolSourceKind::Builtin,

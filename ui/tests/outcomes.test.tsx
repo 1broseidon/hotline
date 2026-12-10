@@ -281,8 +281,8 @@ describe("drawn", () => {
 		await act(async () =>
 			root.render(<StatusPill {...marks.at(-1)!} open={false} onToggle={() => {}} />),
 		);
-		// The desk's stock words are drawn as the three dots, and still name it.
-		expect(container.querySelector("button.status-pill-key .status-pill-dots")?.getAttribute("aria-label")).toBe("Working on it");
+		// The desk's stock words are the mark's name, not drawn.
+		expect(container.querySelector("button.status-pill-key")?.getAttribute("aria-label")).toBe("Working on it");
 	});
 
 	test("no line stands under a turn that only waits on its helpers; it comes when the turn ends", async () => {

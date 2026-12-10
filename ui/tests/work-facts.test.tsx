@@ -176,15 +176,17 @@ describe("the status pill while a teammate works (epic-42, owner 2026-12-09)", (
 		expect(button.title).toBe("Show the path");
 	});
 
-	test("the desk's stock words are three dots, named for a screen reader; the teammate's own words are never dots", async () => {
+	test("the desk's stock words are not drawn: the mark alone, named by them for a screen reader; the teammate's own words are words", async () => {
 		for (const word of ["Getting started", "Thinking", "Working on it"]) {
 			const button = await row({ activity: { phase: "thinking", word } });
-			expect(button.querySelectorAll(".status-pill-dots > i")).toHaveLength(3);
-			expect(button.querySelector(".status-pill-dots")?.getAttribute("aria-label")).toBe(word);
+			expect(button.querySelector(".glyph")).not.toBeNull();
 			expect(button.textContent).toBe("");
+			expect(button.getAttribute("aria-label")).toBe(word);
+			expect(button.hasAttribute("data-bare")).toBe(true);
 		}
 		const own = await row({ activity: { phase: "thinking", word: "Thinking it through" } });
-		expect(own.querySelector(".status-pill-dots")).toBeNull();
+		expect(own.textContent).toBe("Thinking it through");
+		expect(own.hasAttribute("data-bare")).toBe(false);
 		const helpers = await row({ activity: { phase: "rest", word: "2 helpers working" } });
 		expect(helpers.textContent).toBe("2 helpers working");
 	});

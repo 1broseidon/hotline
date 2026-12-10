@@ -1471,7 +1471,7 @@
 			margin 150ms var(--ease-out);
 	}
 	.status-row[data-open] {
-		height: 30px;
+		height: 34px;
 		margin: -8px 0 10px;
 	}
 	.status-pill {
@@ -1479,9 +1479,9 @@
 		width: fit-content;
 		min-width: 0;
 		max-width: 78%;
-		height: 30px;
+		height: 34px;
 		align-items: center;
-		border-radius: 15px;
+		border-radius: 17px;
 		background: var(--raised);
 		box-shadow:
 			var(--top-light),
@@ -1509,7 +1509,7 @@
 		height: 100%;
 		align-items: center;
 		gap: 8px;
-		padding: 0 13px 0 9px;
+		padding: 0 16px 0 12px;
 		border-radius: inherit;
 		font-size: var(--text-md);
 		line-height: 18px;
@@ -1539,36 +1539,9 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* No words of the teammate's own: three dots, a pulse passing left to right. */
-	.status-pill-dots {
-		display: flex;
-		align-items: center;
-		gap: 5px;
-		padding: 0 2px;
-	}
-	.status-pill-dots > i {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--ink-2);
-		opacity: 0.3;
-		animation: status-dot 1600ms ease-in-out infinite;
-	}
-	.status-pill-dots > i:nth-child(2) {
-		animation-delay: 200ms;
-	}
-	.status-pill-dots > i:nth-child(3) {
-		animation-delay: 400ms;
-	}
-	@keyframes status-dot {
-		0%,
-		60%,
-		100% {
-			opacity: 0.3;
-		}
-		30% {
-			opacity: 1;
-		}
+	/* The mark alone, no words of the teammate's own: even room either side. */
+	.status-pill-key[data-bare] {
+		padding: 0 12px;
 	}
 	/* Waiting on helpers, the turn read as done: the mark rests, the words step back. */
 	.status-pill[data-resting] .status-pill-word {
@@ -7181,7 +7154,6 @@
 	.trail-step[data-status="in_progress"] .trail-said,
 	.status-pill,
 	.status-pill[data-sleeping],
-	.status-pill-dots > i,
 	.menu,
 	.rail-tip,
 	.search-panel,

@@ -41,9 +41,9 @@ with the known limits of this release.
   Back there is the menu. Change agent floats at that page's foot, a circle that opens
   to its words under the pointer, the one way to the list of agents; Back on the list is the agent's page,
   and a switch that lands opens the new agent's page by itself.
-- The status pill over the message box shows three pulsing dots where it
+- The status pill over the message box is the moving mark alone where it
   said "Getting started", "Thinking" or "Working on it": words there are
-  the teammate's own.
+  the teammate's own. The pill has a little more room inside.
 - Sign in on an agent's row runs that agent's own login, in your browser or
   in a terminal sheet over the window, with no teammate moved; the sheet
   offers "Open" and the address's host once it shows a whole sign-in link,

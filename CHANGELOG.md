@@ -61,6 +61,15 @@ with the known limits of this release.
 
 ### Changed
 
+- The first run is three quiet steps (ui/src/components/Welcome.tsx): a
+  greeting; "Get an agent ready", the Agent page's own rows under Ready and
+  Needs setup, signing in, setting up (the docs) or connecting Hotline Agent
+  on the row, with the other agents behind one row; then "Meet your first
+  teammate", a suggested name with the dice, on the first ready agent, made
+  with Create. The "Why Hotline" page, the engine cards and the progress line
+  are gone. A new conversation opens on its own empty state: the teammate's
+  face, "Say hello to …" and three things to say as pills that fill the
+  message box (Starters.tsx), with no line written in the teammate's voice.
 - The conversation's menu opens on the teammate: its name, its goal (press a
   long one to read it whole) and its reach, then Threads, the next scheduled run (Next) and the last three files
   it sent (Recent), each shown only when it has something. Search, Files and

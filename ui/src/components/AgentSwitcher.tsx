@@ -19,28 +19,40 @@ import { hotlineModel } from "./Pickers";
  * The agents a teammate could run on, as the switcher shows them, and the
  * one switch it is part-way through or that last did not land.
  */
-function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void }) {
-	const { persona, session } = entry;
+/**
+ * The desk's agents as `backends.list` says them, Hotline Agent on the
+ * room's `models` and a harness on what it last offered here, or on
+ * `own(id)` when that says more. While an agent's first look is under way
+ * the list is read again until it lands, and the row's "Checking" gives way
+ * to what the look found. `listed`: the desk's list has been read at all;
+ * `loaded`: read since the caller first drew (not the copy kept from the
+ * last time), so rows may keep their places from then.
+ */
+export function useDeskAgents(models: ConfigChoice[], own?: (backendId: string) => ConfigChoice[] | undefined): { agents: Agent[]; listed: boolean; loaded: boolean } {
 	const backends = useRoomRead("backends.list", "", true);
 	const openedWith = useRef(backends);
-	const { defaultModelId, lastModelId } = useRoomSettings();
 	const agents: Agent[] = (backends ?? []).map((backend) => ({
 		id: backend.id,
 		name: backend.name,
 		unavailable: backend.unavailable ?? undefined,
 		signIn: backend.signIn ?? undefined,
 		checking: backend.checking ?? undefined,
-		// Hotline Agent runs the room's models; a harness, what it last offered here.
-		models: backend.id === HOTLINE ? models : backend.id === persona.backendId && session.models.length > 0 ? session.models : (backend.models ?? []),
+		models: backend.id === HOTLINE ? models : (own?.(backend.id) ?? backend.models ?? []),
 	}));
-	// An agent's first look is under way: the list is read again until it
-	// lands, and the row's "Checking" gives way to what the look found.
 	const checking = anyChecking(agents);
 	useEffect(() => {
 		if (!checking) return;
 		const again = setInterval(() => refreshRoomRead("backends.list"), CHECK_AGAIN_MS);
 		return () => clearInterval(again);
 	}, [checking]);
+	return { agents, listed: backends !== undefined, loaded: backends !== undefined && backends !== openedWith.current };
+}
+
+function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void }) {
+	const { persona, session } = entry;
+	const { defaultModelId, lastModelId } = useRoomSettings();
+	// The teammate's own agent offers what its session last did.
+	const { agents, loaded } = useDeskAgents(models, (id) => (id === persona.backendId && session.models.length > 0 ? session.models : undefined));
 	// Before the agents are read, Hotline Agent and the teammate's own still stand.
 	if (!agents.some((agent) => agent.id === HOTLINE)) agents.unshift({ id: HOTLINE, name: "Hotline Agent", models });
 	if (!agents.some((agent) => agent.id === canonicalAgent(persona.backendId))) agents.push({ id: persona.backendId, name: persona.backendId, models: session.models });
@@ -83,7 +95,7 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 		 * Whether the desk's list has been read since the page opened (not the
 		 * copy kept from the last time): rows keep their places from then.
 		 */
-		loaded: backends !== undefined && backends !== openedWith.current,
+		loaded,
 		signedHere,
 		/** An agent signed in on its row: the row moves under Ready, a press away; the teammate stays. */
 		signedIn: (backendId: string, withKey: boolean) => {
@@ -319,7 +331,7 @@ function OtherAgents({ rows, labelled, hidden, switcher, onProviders }: { rows: 
 }
 
 /** An agent's own mark: Hotline Agent's is the app's, a harness's its maker's, else the blank. */
-function AgentMark({ id }: { id: string }) {
+export function AgentMark({ id }: { id: string }) {
 	return <span className="agent-mark">{id === HOTLINE ? <HotlineMark width={16} plain /> : <Mark id={harnessMark(id)} size={16} />}</span>;
 }
 
@@ -334,6 +346,21 @@ function pressKey(which: RowKey, row: AgentRow, switcher: Switcher, onProviders:
 	if (which === "set-up") void openLink(SETUP_DOCS).catch(() => {});
 	else if (which === "connect") onProviders();
 	else switcher.switchTo(row.id, modelFor(row, switcher.hotlineModel)?.id);
+}
+
+/**
+ * The quiet key of an agent that needs something, in its one word; Set up
+ * wears ↗, since it opens the docs outside the window. `stand`: the page's
+ * own key under the state line. `lead`: the one way forward, in the accent
+ * (the setup wizard's Connect when no agent is ready).
+ */
+export function NeedKey({ which, stand = false, lead = false, onPress }: { which: RowKey; stand?: boolean; lead?: boolean; onPress(): void }) {
+	return (
+		<button type="button" className={stand ? "set-key agent-key" : "set-key"} data-lead={lead || undefined} onClick={onPress}>
+			{KEY_WORDS[which]}
+			{which === "set-up" && <span className="set-key-out">↗</span>}
+		</button>
+	);
 }
 
 /** A key on its own under the page's state line, flush left, or the quiet key at a row's right. */
@@ -369,14 +396,7 @@ function Line({ stand, text, tone, said, status = false }: { stand: boolean; tex
  */
 function AgentNeed({ row, switcher, onProviders }: { row: AgentRow; switcher: Switcher; onProviders(): void }) {
 	const { state } = row;
-	const key = (which: RowKey) =>
-		placeKey(
-			true,
-			<button type="button" className="set-key agent-key" onClick={() => pressKey(which, row, switcher, onProviders)}>
-				{KEY_WORDS[which]}
-				{which === "set-up" && <span className="set-key-out">↗</span>}
-			</button>,
-		);
+	const key = (which: RowKey) => placeKey(true, <NeedKey stand which={which} onPress={() => pressKey(which, row, switcher, onProviders)} />);
 	const signedIn = (withKey: boolean) => switcher.signedIn(row.id, withKey);
 	switch (state.kind) {
 		case "sign-in":
@@ -433,12 +453,7 @@ function AgentRowView({
 	onProviders(): void;
 }) {
 	const { state } = row;
-	const key = (which: RowKey) => (
-		<button type="button" className="set-key" onClick={() => pressKey(which, row, switcher, onProviders)}>
-			{KEY_WORDS[which]}
-			{which === "set-up" && <span className="set-key-out">↗</span>}
-		</button>
-	);
+	const key = (which: RowKey) => <NeedKey which={which} onPress={() => pressKey(which, row, switcher, onProviders)} />;
 	const mark = (
 		<span className="menu-row-icon">
 			<AgentMark id={row.id} />
@@ -646,7 +661,7 @@ function useRowSignIn(backendId: string, onLanded: (withKey: boolean) => void, t
  * stands, its models a press away once the desk's list says so; the
  * teammate stays on the agent it is on.
  */
-function SignInRow({
+export function SignInRow({
 	stand = false,
 	backendId,
 	name,

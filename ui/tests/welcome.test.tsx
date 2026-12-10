@@ -259,10 +259,11 @@ describe("step 1, get an agent ready", () => {
 		expect(optionPills()).toEqual([]);
 		expect(text()).not.toContain("Connect with");
 		// A ready row says Ready beside its tick, nothing to press; the tick alone says it to a screen reader.
-		expect(readyWord(rowOf("Claude Code"))).toBe("Ready");
-		expect(readyWord(rowOf("Codex"))).toBe("Ready");
+		// The person's own were detected on this machine; the group says they are ready.
+		expect(readyWord(rowOf("Claude Code"))).toBe("Detected");
+		expect(readyWord(rowOf("Codex"))).toBe("Detected");
 		expect(rowOf("Codex").querySelector(".wz-ready-word")?.getAttribute("aria-hidden")).toBe("true");
-		expect(rowOf("Codex").querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
+		expect(rowOf("Codex").querySelector('.agent-check[aria-label="Detected"]')).not.toBeNull();
 		expect(rowOf("Codex").querySelector("button")).toBeNull();
 		expect(readyWord(rowOf("Grok Build"))).toBeNull();
 		expect(lineOf("Google Antigravity")).toBe("Not installed");
@@ -276,18 +277,32 @@ describe("step 1, get an agent ready", () => {
 		expect(primary()?.disabled).toBe(false);
 	});
 
-	test("Add opens Hotline Agent's pills in place under its row: nothing above moves, the key goes, the first pill takes the focus", async () => {
+	test("Add opens Hotline Agent's pills in place under its row and turns to Close, which folds them; one key keeping the focus, nothing above moving", async () => {
 		await toAgents();
 		const above = rows().slice(0, 2);
 		const before = order();
-		await act(async () => keyOf("Hotline Agent")!.click());
+		const key = keyOf("Hotline Agent")!;
+		key.focus();
+		await act(async () => key.click());
 		await settle();
 		expect(order()).toEqual(before);
 		expect(rows().slice(0, 2)).toEqual(above);
-		expect(keyOf("Hotline Agent")).toBeNull();
+		// The same key, now Close, still holding the focus, saying what it opened.
+		expect(keyOf("Hotline Agent")).toBe(key);
+		expect(key.textContent).toBe("Close");
+		expect(key.getAttribute("aria-expanded")).toBe("true");
+		expect(document.getElementById(key.getAttribute("aria-controls")!)).toBe(option()!.querySelector(".wz-card-ways"));
+		expect(document.activeElement).toBe(key);
 		expect(optionPills()).toEqual(["Connect with ChatGPT", "Connect with xAI", "Use an API key"]);
 		expect(option()!.textContent).toContain("Connect with");
-		expect(document.activeElement?.getAttribute("aria-label")).toBe("Connect with ChatGPT");
+		// Close folds them back; the key is Add again, the focus where it was.
+		await act(async () => key.click());
+		expect(optionPills()).toEqual([]);
+		expect(key.textContent).toBe("Add");
+		expect(key.getAttribute("aria-expanded")).toBe("false");
+		expect(document.activeElement).toBe(key);
+		expect(order()).toEqual(before);
+		await act(async () => key.click());
 		// A pill goes straight to its sign-in, and Back comes back to the pills, still open.
 		await act(async () => option()!.querySelector<HTMLButtonElement>('.wz-pill[aria-label="Connect with ChatGPT"]')!.click());
 		await settle();
@@ -461,8 +476,8 @@ describe("step 1, get an agent ready", () => {
 		expect(card()).toBeUndefined();
 		expect(groups()).toEqual({ Ready: ["Hotline Agent"], Optional: ["Claude Code", "Codex", "Google Antigravity", "Grok Build"] });
 		expect(lineOf("Hotline Agent")).toBe("GPT-5.5 · ChatGPT");
-		expect(readyWord(rowOf("Hotline Agent"))).toBe("Ready");
-		expect(rowOf("Hotline Agent").querySelector('.agent-check[aria-label="Ready"]')).not.toBeNull();
+		expect(readyWord(rowOf("Hotline Agent"))).toBe("Connected");
+		expect(rowOf("Hotline Agent").querySelector('.agent-check[aria-label="Connected"]')).not.toBeNull();
 		expect(text()).not.toContain("Connect with");
 		expect(primary()?.disabled).toBe(false);
 	});
@@ -524,9 +539,9 @@ describe("step 1, get an agent ready", () => {
 		expect(lead()).toBe("3 agents found");
 		expect(order()).toEqual(["Ready", "Hotline Agent", "Claude Code", "Codex", "Optional", "Google Antigravity", "Grok Build", "Other agents"]);
 		expect(card()).toBeUndefined();
-		expect(readyWord(rowOf("Hotline Agent"))).toBe("Ready");
+		expect(readyWord(rowOf("Hotline Agent"))).toBe("Connected");
 		expect(keyOf("Hotline Agent")).toBeNull();
-		expect(readyWord(rowOf("Claude Code"))).toBe("Ready");
+		expect(readyWord(rowOf("Claude Code"))).toBe("Detected");
 	});
 
 	test("a service with more than one way in lists them under the head alone: no label over them", async () => {

@@ -135,15 +135,8 @@ with the known limits of this release.
   certificate or safety variables set says which, once, as it starts.
 - Programs are found only in absolute PATH entries, never through an empty
   or relative one.
-- Antigravity can run on a copy of `agy` Hotline installs itself, for a
-  person whose own is missing or older than 1.5.26: only when the owner
-  asks at the desk (`harness.setup`), from Google's own update addresses,
-  hash-checked, on macOS signature-checked before it first runs, kept in
-  Hotline's data folder with its self-update off. Your own `agy` always
-  comes first. Settings → Updates shows the `agy` version Antigravity runs,
-  and offers Update at the desk when Hotline's copy is behind; a teammate
-  started on an older copy says once, in a quiet line, that a newer one is
-  available.
+- With a teammate on Antigravity, Settings → Updates shows the version of
+  your own `agy` it runs on, with nothing to press: `agy` updates itself.
 - Registry archives: a zip entry that unpacks to more than it declares is
   refused, and an archive of more than 100,000 entries is refused.
 - A live call is a layer on the teammate's main conversation. A live voice reads
@@ -220,8 +213,6 @@ with the known limits of this release.
   teammate's message are unchanged.
 - A Settings control whose change the desk refuses goes back to what the
   desk holds and says so, instead of looking changed.
-- Setting up Hotline's own `agy` no longer stays "Already setting up" when
-  the request that started it was dropped mid-download.
 
 ### Security
 

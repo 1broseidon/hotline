@@ -476,10 +476,9 @@ export function ModelPage({
 					)}
 				</div>
 			</Scroll>
-			{/* Change agent stands under the models, pinned: the one way to the list of agents, with the Agent row's own mark (owner, 2026-12-09). Usage lives on the menu's main view. */}
+			{/* Change agent floats under the models, pinned, in the message box's own shape, height and foot margin, with no hairline over it (owner, 2026-12-09): the one way to the list of agents, with the Agent row's mark. Usage lives on the menu's main view. */}
 			{level.kind === "main" && (
 				<div className="menu-foot model-change-foot">
-					<hr className="menu-rule" />
 					<button type="button" className="menu-row model-change" onClick={onAgents}>
 						<span className="menu-row-icon">
 							<SparkleIcon />

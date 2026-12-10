@@ -5240,16 +5240,29 @@
 	.menu-pane .effort-slider + .model-fast {
 		margin-top: 12px;
 	}
-	/* Change agent pinned under the models: a hairline between the content
-	 * edges, then one filled key the pane's width, in full ink. */
-	.menu-pane .model-change-foot > .menu-rule {
-		margin: 0 8px 8px;
+	/* Change agent pinned under the models: one floating key in the message
+	 * box's surface and corners, its 40 of height and its 16 from the
+	 * window's foot, so the two stand on one line across the window. No
+	 * hairline over it: the key's own edge is the boundary. Its mark and
+	 * words keep the rows' columns (16 and 44). */
+	.menu-pane .model-change-foot {
+		padding: 8px var(--over) 16px;
 	}
 	.menu-pane .model-change {
-		background: var(--fill-hover);
+		min-height: 40px;
+		border-radius: 20px;
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			0 0 0 var(--hairline) var(--line),
+			var(--shadow-glass);
 	}
 	.menu-pane .model-change:hover {
-		background: var(--fill-selected);
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			0 0 0 var(--hairline) var(--line-strong),
+			var(--shadow-glass);
 	}
 	.menu-pane .model-change .model-page-chevron {
 		color: var(--ink-2);

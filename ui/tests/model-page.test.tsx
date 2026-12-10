@@ -146,13 +146,14 @@ test("the plan names the account on the state line but its usage is not on the p
 	expect(shown().querySelector(".plan-foot, .plan-meter, [aria-label='Plan usage']")).toBeNull();
 });
 
-test("Change agent is pinned under the models, past a hairline, in full ink with the Agent row's mark: the one way to the list of agents", async () => {
+test("Change agent is pinned under the models, a floating key in full ink with the Agent row's mark: the one way to the list of agents", async () => {
 	const calls = await page({ choices: [], backendId: "claude-acp", modelId: "opus", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }] });
 	// Pinned: under the scroller, never in it (owner, 2026-12-09).
 	expect(shown().querySelector(".menu-scroll .model-change")).toBeNull();
 	const foot = shown().querySelector(":scope > .menu-foot.model-change-foot")!;
 	expect(shown().querySelector(".menu-scroll")!.compareDocumentPosition(foot) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-	expect(foot.querySelector("hr.menu-rule")).not.toBeNull();
+	// Floating: no hairline over it (owner, 2026-12-09).
+	expect(foot.querySelector("hr")).toBeNull();
 	const row = foot.querySelector<HTMLButtonElement>("button.menu-row.model-change")!;
 	expect(row.textContent).toBe("Change agent");
 	// Prominent: a mark in the icon column, a chevron, and not in the quiet ink.

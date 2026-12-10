@@ -225,7 +225,8 @@ export type Shown = { kind: "in-use" } | ({ kind: "pick" } & Looked) | { kind: "
  * on it, and Back is the menu. Its head (the strip of agents and the name of
  * the one looked at) stands over the rest. The agent in use has a quiet
  * line saying so and on what account; then the effort as a slider, fast
- * mode, speed and context where the model offers them, and its models, one
+ * mode, speed and context where the model offers them, its permissions,
+ * and its models, one
  * press each, Hotline Agent's under each account with a way to add one.
  * Choosing keeps the page: a model switch shows the new model's levels at
  * once, dimmed with its check beating until the desk answers with the
@@ -253,6 +254,7 @@ export function ModelPage({
 	plan,
 	extra,
 	notice,
+	permissions,
 	head,
 	shown = { kind: "in-use" },
 	after,
@@ -262,6 +264,8 @@ export function ModelPage({
 	extra?: ReactNode;
 	/** One quiet line about the agent just chosen, under the state line. */
 	notice?: ReactNode;
+	/** What the teammate may do on the agent in use, under the effort. */
+	permissions?: ReactNode;
 	/** At the page's top: the strip of agents and the name of the one looked at. */
 	head?: ReactNode;
 	shown?: Shown;
@@ -470,6 +474,7 @@ export function ModelPage({
 						{contextShown !== null && (
 							<Sizes label="Context" value={contextShown.value} choices={contextShown.choices} onChoose={(value) => send(value, contextShown.value, setSized, onContext)} />
 						)}
+						{permissions}
 					</>
 				)}
 				{models && oneList && <h3 className="menu-label">Model</h3>}

@@ -266,7 +266,7 @@ test("looking at another agent changes nothing: a ready one lists its models, no
 	expect(modelNames()).toEqual(["GPT-5.5", "GPT-5.5 Mini"]);
 	expect(models().map((one) => one.getAttribute("aria-checked"))).toEqual(["false", "false"]);
 	expect(slider()).toBeNull();
-	expect(container.querySelector(".model-fast")).toBeNull();
+	expect(container.querySelector(".model-fast, .agent-permissions")).toBeNull();
 	// The teammate stays where it is, and the dot with it.
 	expect(dotOn()).toEqual(["Claude Code"]);
 	await look("Hotline Agent");
@@ -733,6 +733,34 @@ test("a sign-in the desk says is done at the desk is said calmly as the state li
 	expect(key()).toBeUndefined();
 	expect(agents.atTheDesk("Set up at the desk")).toBe("Set up at the desk");
 	expect(agents.atTheDesk("Download failed")).toBeNull();
+});
+
+test("the in-use view has Permissions under the effort: the agent's own mode in a picker's menu, sent once; an agent looked at, or one with no modes, has none", async () => {
+	const moded = entry();
+	moded.session = { ...moded.session, modes: [{ id: "default", name: "Ask first" }, { id: "plan", name: "Plan" }, { id: "bypassPermissions", name: "Always approve" }], currentModeId: "default", modeLabel: "Claude mode" };
+	await showPage(moded);
+	expect(labels()).toEqual(["Effort", "Permissions", "Model"]);
+	const picker = container.querySelector<HTMLButtonElement>('.agent-permissions button[aria-label="Claude mode"]')!;
+	expect(container.querySelector(".agent-permissions .group-row-title")?.textContent).toBe("Claude mode");
+	expect(container.querySelector(".agent-permissions .group-row-detail")?.textContent).toBe("Managed by Claude Code");
+	expect(picker.title).toBe("Ask first");
+	// Never a row of one-press keys: the modes are in the picker's menu.
+	expect(container.querySelectorAll(".agent-permissions button")).toHaveLength(1);
+	await act(async () => picker.click());
+	const plan = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent?.includes("Plan"))!;
+	await act(async () => plan.click());
+	expect(core().asked("session.set_mode")).toEqual([{ personaId: "mack", modeId: "plan" }]);
+	// A teammate arrives on another agent in its default mode: none is offered before.
+	await look("Codex");
+	expect(container.querySelector(".agent-permissions")).toBeNull();
+	// The word "Runtime" is gone; with no label of its own the row is Mode.
+	const plain = entry();
+	plain.session = { ...plain.session, modes: [{ id: "default", name: "Ask first" }] };
+	await reopen(plain);
+	expect(container.querySelector(".agent-permissions .group-row-title")?.textContent).toBe("Mode");
+	await reopen(entry());
+	expect(container.querySelector(".agent-permissions")).toBeNull();
+	expect(labels()).toEqual(["Effort", "Model"]);
 });
 
 test("the sheet's terminal is as many columns as fit, up to 80 and down to 40, so nothing scrolls sideways", () => {

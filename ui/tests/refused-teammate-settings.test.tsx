@@ -15,6 +15,7 @@ Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEv
 const { Teammate } = await import("../src/components/Teammate");
 const { SettingsPage: TeammatePage } = await import("../src/components/teammate/Pages");
 const { ModelOf } = await import("./model-page");
+const { MenuPageView } = await import("../src/components/MenuPages");
 const { BudgetPage } = await import("../src/components/Budgets");
 const { CallSettings, ListenForPage } = await import("../src/components/UseFor");
 const { SkillsSection } = await import("../src/components/Skills");
@@ -127,7 +128,7 @@ function field<T extends Element = HTMLInputElement>(selector: string): T {
 
 describe("a teammate's first page", () => {
 	const mount = (who: Persona = persona, always?: AlwaysGrant[]) =>
-		render(<Teammate persona={who} session={session} jobs={[]} roster={[entry(who, always)]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />);
+		render(<Teammate persona={who} jobs={[]} roster={[entry(who, always)]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />);
 
 	test("a refused name goes back to the teammate's own, and the refusal is said", async () => {
 		refusing.add("persona.update");
@@ -162,18 +163,6 @@ describe("a teammate's first page", () => {
 		expect(sent("persona.update").map((call) => call.params["patch"])).toEqual([{ name: "Ophelia" }, { goal: "Keeps the books" }]);
 	});
 
-	test("Whole machine refused stays off, says the refusal, and never says who will ask once there", async () => {
-		refusing.add("persona.update");
-		await mount(persona, [{ from: "bob", footings: ["hotline"], inForce: false }]);
-		const permissions = [...container.querySelectorAll("section")].find((node) => node.querySelector("h3")?.textContent === "Permissions")!;
-		const machine = [...permissions.querySelectorAll(".group-row, label")].find((node) => node.textContent?.includes("Whole machine"))!.querySelector("input")!;
-		await act(async () => machine.click());
-		await settle();
-		expect(sent("persona.update").at(-1)?.params).toEqual({ id: "ada", patch: { reach: "machine" } });
-		expect(machine.checked).toBe(false);
-		expect(text()).not.toContain("will ask once");
-		expect(field(".settings-refusal").textContent).toBe(AWAY);
-	});
 });
 
 describe("a teammate's Computer page", () => {
@@ -284,6 +273,48 @@ describe("the Model page", () => {
 		await settle();
 		expect(sent("session.set_config").at(-1)?.params).toEqual({ personaId: "ada", configId: "context", value: "1m" });
 		expect(checked("Context")).toBe("300K");
+		expect(said()).toBe(AWAY);
+	});
+});
+
+describe("the Agent page's permissions", () => {
+	/** The page with what it hands up said under it, as the conversation says it under its band. */
+	function Said({ row }: { row: RosterEntry }) {
+		const [said, setSaid] = useState<string | null>(null);
+		return (
+			<>
+				<MenuPageView page={{ kind: "model" }} entry={row} roster={[row]} jobs={[]} models={[]} onPage={() => {}} onBack={() => {}} onSaid={setSaid} onProviders={() => {}}
+					onOpenThread={() => {}} onOpenTeammateThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} onAskLoop={() => {}} onDeleted={() => {}} />
+				{said !== null && <p className="said">{said}</p>}
+			</>
+		);
+	}
+	const said = () => container.querySelector(".said")?.textContent ?? null;
+
+	test("Whole machine refused stays off, says the refusal, and never says who will ask once there", async () => {
+		refusing.add("persona.update");
+		await render(<Said row={entry(persona, [{ from: "bob", footings: ["hotline"], inForce: false }])} />);
+		const permissions = field(".agent-permissions");
+		const machine = [...permissions.querySelectorAll(".group-row, label")].find((node) => node.textContent?.includes("Whole machine"))!.querySelector("input")!;
+		await act(async () => machine.click());
+		await settle();
+		expect(sent("persona.update").at(-1)?.params).toEqual({ id: "ada", patch: { reach: "machine" } });
+		expect(machine.checked).toBe(false);
+		expect(text()).not.toContain("will ask once");
+		expect(said()).toBe(AWAY);
+	});
+
+	test("a refused mode stays as it was, and the refusal is said", async () => {
+		refusing.add("session.set_mode");
+		const onClaude: Persona = { ...persona, backendId: "claude-acp" };
+		await render(<Said row={entry(onClaude, undefined, { ...session, modes: [{ id: "default", name: "Ask first" }, { id: "plan", name: "Plan" }], currentModeId: "default" })} />);
+		const picker = field<HTMLButtonElement>('.agent-permissions button[aria-label="Mode"]');
+		await act(async () => picker.click());
+		const plan = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent?.includes("Plan"))!;
+		await act(async () => plan.click());
+		await settle();
+		expect(sent("session.set_mode")).toEqual([{ cmd: "session.set_mode", params: { personaId: "ada", modeId: "plan" } }]);
+		expect(field<HTMLButtonElement>('.agent-permissions button[aria-label="Mode"]').title).toBe("Ask first");
 		expect(said()).toBe(AWAY);
 	});
 });

@@ -450,7 +450,8 @@ describe("the key and the pane", () => {
 		expect(container.querySelector('textarea[aria-label="Goal"]')).not.toBeNull();
 		expect(container.querySelector(".profile-card, .grouped .profile")).toBeNull();
 		const permissions = [...container.querySelectorAll("section")].find((one) => one.querySelector("h3")?.textContent === "Permissions")!;
-		expect(permissions.textContent).toContain("Managed by");
+		// The agent's own mode is on the Agent page now, not here.
+		expect(permissions.textContent).not.toContain("Managed by");
 		expect(permissions.textContent).toContain("Background work");
 		expect(permissions.textContent).toContain("Collaboration · None");
 		// The rows with a list behind them open pages, in the menu's order, each with its chevron.

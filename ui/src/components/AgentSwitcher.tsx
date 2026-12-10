@@ -144,6 +144,7 @@ export function AgentPage({
 	choices,
 	extra,
 	notice,
+	permissions,
 	onBack,
 	onSaid,
 	onProviders,
@@ -155,6 +156,8 @@ export function AgentPage({
 	choices: ModelChoices;
 	extra?: ReactNode;
 	notice?: ReactNode;
+	/** What the teammate may do on the agent in use. */
+	permissions?: ReactNode;
 	onBack(): void;
 	onSaid(said: string | null): void;
 	/** Settings › Providers, where Hotline Agent's accounts are connected. */
@@ -233,6 +236,7 @@ export function AgentPage({
 			{...choices}
 			extra={extra}
 			notice={notice}
+			permissions={permissions}
 			head={head}
 			shown={shown}
 			after={others.length > 0 ? <OtherAgents rows={others} labelled={inUseOther !== undefined} hidden={shownTab !== OTHERS} switcher={switcher} onProviders={onProviders} /> : undefined}

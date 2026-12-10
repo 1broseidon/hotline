@@ -104,7 +104,7 @@ function Pane({ row }: { row: RosterEntry }) {
 	useLayoutEffect(() => { layouts.push(container.textContent ?? ""); });
 	return <>
 		<ModelOf key={`picker-${row.persona.id}`} entry={row} models={[{ id: "model", name: "Model" }, { id: "other", name: "Other" }]} onSaid={noop} />
-		<Teammate key={row.persona.id} persona={row.persona} session={row.session} jobs={[]} roster={[row]}
+		<Teammate key={row.persona.id} persona={row.persona} jobs={[]} roster={[row]}
 			onSection={() => {}} onOpenInbox={() => {}} onDeleted={noop} />
 		{/* Its computer is on a page of Settings of its own, read as that page opens. */}
 		<SettingsPage key={`computer-${row.persona.id}`} section="computer" persona={row.persona} session={row.session} jobs={[]} roster={[row]} />

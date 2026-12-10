@@ -22,6 +22,7 @@ import { wire, type RosterEntry } from "../wire";
 import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
 import { type FollowUp, InboxTopicPane } from "./InboxTopic";
+import { AgentPermissions } from "./AgentPermissions";
 import { AgentPage } from "./AgentSwitcher";
 import { asksOnceLine, footingOf, pausedSenders, useSenderName } from "./teammate/Always";
 import { useModelChoices } from "./Pickers";
@@ -117,7 +118,6 @@ export function MenuPageView({
 					<Teammate
 						key={`settings-${persona.id}`}
 						persona={persona}
-						session={session}
 						jobs={jobs}
 						roster={roster}
 						returnTo={settingsReturn(cameFrom.current)}
@@ -246,6 +246,7 @@ function AgentPageFor({
 			extra={extra}
 			// Under the state line, where the page lands: at the list's foot it was sixteen models below the fold.
 			notice={asks !== null && <p className="group-hint">{asks}</p>}
+			permissions={<AgentPermissions entry={entry} roster={roster} harness={entry.session.agentName || (backends?.find((one) => one.id === entry.persona.backendId)?.name ?? "the ACP harness")} onSaid={onSaid} />}
 			onBack={onBack}
 			onSaid={onSaid}
 			onProviders={onProviders}

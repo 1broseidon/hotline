@@ -144,7 +144,7 @@ afterEach(async () => {
 async function mount(who: Persona, always: AlwaysGrant[]) {
 	const roster = [entry(who, always), entry(bob), entry(cy)];
 	await act(async () => {
-		root.render(<Teammate persona={who} session={session} jobs={[]} roster={roster} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />);
+		root.render(<Teammate persona={who} jobs={[]} roster={roster} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />);
 	});
 }
 
@@ -242,16 +242,20 @@ test("each page under Settings says the line under its own change: a computer tu
 	expect(button(hint, "Collaboration").length).toBe(1);
 });
 
-test("Whole machine turned on names who will ask once there, and nothing when every Always covers it", async () => {
-	await mount(persona, [{ from: "bob", footings: ["hotline"], inForce: true }]);
-	const permissions = section("Permissions")!;
-	const machine = [...permissions.querySelectorAll("label, .group-row")].find((node) => node.textContent?.includes("Whole machine"))!.querySelector("input")!;
+test("Whole machine turned on, on the Agent page, names who will ask once there, and nothing when every Always covers it", async () => {
+	await mountPage(persona, [{ from: "bob", footings: ["hotline"], inForce: true }], { kind: "model" });
+	const permissions = () => container.querySelector(".agent-permissions")!;
+	expect(permissions().querySelector(".menu-label")?.textContent).toBe("Permissions");
+	const machine = [...permissions().querySelectorAll("label, .group-row")].find((node) => node.textContent?.includes("Whole machine"))!.querySelector("input")!;
 	await act(async () => machine.click());
-	expect(calls.at(-1)).toEqual({ cmd: "persona.update", params: { id: "ada", patch: { reach: "machine" } } });
-	await mount({ ...persona, reach: "machine" }, [{ from: "bob", footings: ["hotline"], inForce: false }]);
-	expect(section("Permissions")!.textContent).toContain("With Whole machine on, Bob will ask once before handing Ada work.");
-	await mount({ ...persona, reach: "machine" }, [{ from: "bob", footings: ["hotline", "hotline+machine"], inForce: true }]);
-	expect(section("Permissions")!.textContent).not.toContain("will ask once");
+	expect(calls.filter((call) => call.cmd === "persona.update").at(-1)).toEqual({ cmd: "persona.update", params: { id: "ada", patch: { reach: "machine" } } });
+	await mountPage({ ...persona, reach: "machine" }, [{ from: "bob", footings: ["hotline"], inForce: false }], { kind: "model" });
+	expect(permissions().textContent).toContain("With Whole machine on, Bob will ask once before handing Ada work.");
+	await mountPage({ ...persona, reach: "machine" }, [{ from: "bob", footings: ["hotline", "hotline+machine"], inForce: true }], { kind: "model" });
+	expect(permissions().textContent).not.toContain("will ask once");
+	// Settings no longer has it: one place for it.
+	await mount(persona, [{ from: "bob", footings: ["hotline"], inForce: true }]);
+	expect(section("Permissions")!.textContent).not.toContain("Whole machine");
 });
 
 test("moved to another agent on the Model page, it names who will ask once there, and nothing until it moves", async () => {

@@ -359,7 +359,56 @@ impl Drop for Looking {
 /// asks this starts): installed, with no record of any look or session on
 /// this desk, and one the desk looks at before a teammate runs on it. Until
 /// that look lands, whether it wants a sign-in is not known.
+/// One disk read of the desk's seen models and started launches, shared across
+/// every backend in a single listing so `backends.list` does not re-scan the
+/// registry or re-read those files per agent.
+pub(crate) struct Listing {
+    seen: BTreeMap<String, Seen>,
+    started: Vec<String>,
+}
+
+impl Listing {
+    pub(crate) fn read(root: &Path) -> Self {
+        Self {
+            seen: read(root),
+            started: registry::started_lines(root),
+        }
+    }
+
+    pub(crate) fn models(&self, backend_id: &str) -> Option<Vec<ConfigChoice>> {
+        let models = self.seen.get(backend_id)?.offered().models;
+        (!models.is_empty()).then_some(models)
+    }
+
+    pub(crate) fn needs_sign_in(&self, backend_id: &str) -> bool {
+        self.seen.get(backend_id).is_some_and(|seen| seen.sign_in)
+    }
+
+    pub(crate) fn first_look_under_way(&self, backend: &registry::Backend) -> bool {
+        if backend.unavailable.is_some()
+            || !plain_id(&backend.id)
+            || self.seen.contains_key(&backend.id)
+        {
+            return false;
+        }
+        if !registry::named(&backend.id) && self.started.is_empty() {
+            return false;
+        }
+        let Ok(launch) = registry::launch_of(backend) else {
+            return false;
+        };
+        if registry::named(&backend.id) {
+            return true;
+        }
+        let launch = registry::for_a_look_of(backend.archive.as_ref(), &self.started, launch);
+        self.started.contains(&launch.line())
+    }
+}
+
 pub fn first_look_under_way(root: &Path, backend_id: &str) -> bool {
+    if !plain_id(backend_id) || read(root).contains_key(backend_id) {
+        return false;
+    }
     first_look_of(root, backend_id, registry::launch(root, backend_id).ok())
 }
 

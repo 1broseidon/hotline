@@ -1171,15 +1171,12 @@ impl RoomHandle for Desk {
         }];
         let root = self.log.root();
         self.look_at_agents();
-        let mut models = acp::models::cached(root);
-        let sign_in = acp::models::needing_sign_in(root);
+        let listing = acp::models::Listing::read(root);
         for backend in acp::registry::backends(root).await {
             choices.push(BackendChoice {
-                models: models.remove(&backend.id),
-                sign_in: sign_in.contains(&backend.id).then_some(true),
-                checking: (backend.unavailable.is_none()
-                    && acp::models::first_look_under_way(root, &backend.id))
-                .then_some(true),
+                models: listing.models(&backend.id),
+                sign_in: listing.needs_sign_in(&backend.id).then_some(true),
+                checking: listing.first_look_under_way(&backend).then_some(true),
                 id: backend.id,
                 name: backend.name,
                 description: backend.description,
@@ -2469,5 +2466,77 @@ mod tests {
         assert!(super::listings_due(root.path()));
         std::fs::write(&path, (now + 60_000).to_string()).unwrap();
         assert!(super::listings_due(root.path()));
+    }
+
+    /// Listing backends scans the registry once, regardless of how many
+    /// agents are in the cached catalogue.
+    #[tokio::test]
+    async fn backends_scans_registry_once_with_many_catalogue_agents() {
+        use crate::wire::RoomHandle;
+
+        let root = tempfile::tempdir().unwrap();
+        let catalogue_path = crate::paths::acp_registry_path(root.path());
+        std::fs::create_dir_all(catalogue_path.parent().unwrap()).unwrap();
+        let target = json!({
+            "archive": "https://example.com/agent.tar.gz",
+            "cmd": "./agent"
+        });
+        let agents: Vec<Value> = (0..30)
+            .map(|i| {
+                json!({
+                    "id": format!("catalogue-agent-{i}"),
+                    "name": format!("Catalogue Agent {i}"),
+                    "distribution": {
+                        "binary": {
+                            "darwin-aarch64": target,
+                            "darwin-x86_64": target,
+                            "linux-x86_64": target,
+                            "linux-aarch64": target,
+                            "windows-x86_64": target
+                        }
+                    }
+                })
+            })
+            .collect();
+        std::fs::write(
+            &catalogue_path,
+            serde_json::to_vec(&json!({
+                "format": 2,
+                "fetchedAt": chrono::Utc::now().timestamp_millis(),
+                "agents": agents
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let log = Log::open(root.path());
+        let room = Room::with_agents(
+            log.clone(),
+            Arc::new(TestKeys),
+            Arc::new(RetainingAgents::default()),
+        );
+        let vault = Arc::new(Vault::open(root.path(), log.clone()).unwrap());
+        let desk = Desk {
+            voice: crate::voice::Calls::new(
+                log.clone(),
+                crate::voice::room::RoomSide::new(Arc::downgrade(&room), vault.clone()),
+                None,
+            ),
+            log,
+            room,
+            mcp_oauth: Arc::new(crate::mcp::McpOAuth::new(vault.clone())),
+            vault,
+            logins: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        let _ = crate::driver::acp::registry::take_cached_backends_calls();
+        let choices = desk.backends().await;
+        let scans = crate::driver::acp::registry::take_cached_backends_calls();
+
+        assert!(choices.iter().any(|b| b.id == "catalogue-agent-0"));
+        assert_eq!(
+            scans, 1,
+            "Desk::backends() rescanned the registry {scans} times"
+        );
     }
 }

@@ -277,9 +277,21 @@ fn refresh_in_background_from(root: &Path, url: &str) -> Option<tokio::task::Joi
     ))
 }
 
+#[cfg(test)]
+thread_local! {
+    static CACHED_BACKENDS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_cached_backends_calls() -> usize {
+    CACHED_BACKENDS_CALLS.with(|calls| calls.replace(0))
+}
+
 /// The same listing without touching the network, which is what starting a
 /// session reads.
 pub fn cached_backends(root: &Path) -> Vec<Backend> {
+    #[cfg(test)]
+    CACHED_BACKENDS_CALLS.with(|calls| calls.set(calls.get() + 1));
     let catalogue = read_catalogue(root).unwrap_or_default();
     let machine = Machine::here();
     let mut backends: Vec<Backend> = Vec::new();
@@ -636,12 +648,18 @@ pub fn launch(root: &Path, backend_id: &str) -> Result<Launch, String> {
             "Backend \"{backend_id}\" is not an agent this machine knows. Install its CLI, or pick a different agent."
         ));
     };
-    match (backend.unavailable, backend.launch) {
-        (Some(reason), _) => Err(cannot_start(&backend.name, &reason)),
+    launch_of(&backend)
+}
+
+/// [`launch`] for a backend the caller has already resolved.
+pub(crate) fn launch_of(backend: &Backend) -> Result<Launch, String> {
+    match (&backend.unavailable, &backend.launch) {
+        (Some(reason), _) => Err(cannot_start(&backend.name, reason)),
         (None, None) => Err(format!("{} has no launch command.", backend.name)),
         // Already absolute, inside Hotline's own folder; `install` puts it there.
-        (None, Some(launch)) if backend.archive.is_some() => Ok(launch),
-        (None, Some(mut launch)) => {
+        (None, Some(launch)) if backend.archive.is_some() => Ok(launch.clone()),
+        (None, Some(launch)) => {
+            let mut launch = launch.clone();
             // Capture the executable once; terminal auth must not resolve a new
             // PATH after initialize (its advertised environment can change PATH).
             let binary = which(&launch.command).ok_or("The harness executable is unavailable.")?;
@@ -663,6 +681,19 @@ pub fn for_a_look(root: &Path, backend_id: &str, launch: Launch) -> Launch {
     let Some(archive) = known(root, backend_id).and_then(|backend| backend.archive) else {
         return launch;
     };
+    let started = read_started(root);
+    for_a_look_of(Some(&archive), &started, launch)
+}
+
+/// [`for_a_look`] with the archive and started-launch list already read.
+pub(crate) fn for_a_look_of(
+    archive: Option<&Archive>,
+    started: &[String],
+    launch: Launch,
+) -> Launch {
+    let Some(archive) = archive else {
+        return launch;
+    };
     if Path::new(&launch.command).is_file() {
         return launch;
     }
@@ -682,7 +713,7 @@ pub fn for_a_look(root: &Path, backend_id: &str, launch: Launch) -> Launch {
                 command: command.to_string_lossy().into_owned(),
                 ..launch.clone()
             };
-            let answered = command.is_file() && started_before(root, &earlier);
+            let answered = command.is_file() && started.contains(&earlier.line());
             answered.then_some((release.metadata().ok()?.modified().ok()?, earlier))
         })
         .collect();

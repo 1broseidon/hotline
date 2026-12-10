@@ -1122,7 +1122,12 @@ fn fresh(catalogue: &Catalogue, now: i64) -> bool {
 
 fn read_catalogue(root: &Path) -> Option<Catalogue> {
     let bytes = std::fs::read(paths::acp_registry_path(root)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let mut catalogue: Catalogue = serde_json::from_slice(&bytes).ok()?;
+    let mut seen = std::collections::HashSet::with_capacity(catalogue.agents.len());
+    catalogue
+        .agents
+        .retain(|agent| seen.insert(agent.id.clone()));
+    Some(catalogue)
 }
 
 /// Fetches the catalogue when the cached copy is a day old, and says nothing
@@ -2810,6 +2815,63 @@ broken:x:not-a-number:1:::/bin/sh
     }
     /// Looking up a single backend resolves only that entry instead of scanning
     /// every backend in the catalogue, and matches the full listing entry for entry.
+    #[test]
+    fn catalogue_with_repeated_id_keeps_first_in_both_listing_and_known() {
+        let root = tempfile::tempdir().unwrap();
+        let path = paths::acp_registry_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let first_target = serde_json::json!({
+            "archive": "https://example.com/first.tar.gz",
+            "cmd": "./first"
+        });
+        let second_target = serde_json::json!({
+            "archive": "https://example.com/second.tar.gz",
+            "cmd": "./second"
+        });
+        let platforms = |target: &serde_json::Value| {
+            serde_json::json!({
+                "darwin-aarch64": target,
+                "darwin-x86_64": target,
+                "linux-x86_64": target,
+                "linux-aarch64": target,
+                "windows-x86_64": target
+            })
+        };
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": CATALOGUE_FORMAT,
+                "fetchedAt": now_ms(),
+                "agents": [
+                    {
+                        "id": "dup-agent",
+                        "name": "Zebra First",
+                        "distribution": { "binary": platforms(&first_target) }
+                    },
+                    {
+                        "id": "dup-agent",
+                        "name": "Alpha Second",
+                        "distribution": { "binary": platforms(&second_target) }
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let listed: Vec<Backend> = cached_backends(root.path())
+            .into_iter()
+            .filter(|backend| backend.id == "dup-agent")
+            .collect();
+        assert_eq!(
+            listed.len(),
+            1,
+            "repeated catalogue ids must collapse to one row"
+        );
+        assert_eq!(listed[0].name, "Zebra First");
+        assert_eq!(known(root.path(), "dup-agent").as_ref(), Some(&listed[0]));
+    }
+
     #[test]
     fn known_resolves_one_backend_without_scanning_all_backends() {
         let root = tempfile::tempdir().unwrap();

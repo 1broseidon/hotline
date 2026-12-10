@@ -47,8 +47,9 @@ with the known limits of this release.
   and a row signed in with an API key says so. Set up on Google Antigravity
   installs Hotline's own `agy` at the desk, on its row; other agents' Set up
   opens the docs. Both are the desk's own: a phone is told to do it there.
-  A row whose first check, sign-in or set-up lands while the page is open
-  changes in place, and the list regroups the next time it opens.
+  A row signed in moves under Ready at once, a press away. One whose first
+  check or set-up lands while the page is open changes in place, and the
+  list regroups the next time it opens.
 
 ### Changed
 

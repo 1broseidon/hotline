@@ -63,7 +63,7 @@ function useAgents({ entry, models, onSaid, onLanded }: { entry: RosterEntry; mo
 	// say once the agent is signed in on its row: until the desk says more.
 	const [signedPast, setSignedPast] = useState<string | null>(null);
 	// Agents signed in on their rows while the page is open, and whether by
-	// an API key: each row says so where it stands until the page opens again.
+	// an API key: each moves under Ready, a press away.
 	const [signedHere, setSignedHere] = useState<ReadonlyMap<string, boolean>>(new Map());
 	// Agents set up on their rows while the page is open: likewise.
 	const [setUpHere, setSetUpHere] = useState<ReadonlySet<string>>(new Set());
@@ -107,7 +107,7 @@ function useAgents({ entry, models, onSaid, onLanded }: { entry: RosterEntry; mo
 		 */
 		loaded: backends !== undefined && backends !== openedWith.current,
 		signedHere,
-		/** An agent signed in on its row: the row says so where it stands, the teammate stays. */
+		/** An agent signed in on its row: the row moves under Ready, a press away; the teammate stays. */
 		signedIn: (backendId: string, withKey: boolean) => {
 			setPressed((was) => (was?.backendId === backendId && was.failed !== undefined ? null : was));
 			if (told?.backendId === backendId) setSignedPast(toldKey);
@@ -166,11 +166,12 @@ export function AgentsPage({
 	const switcher = useAgents({ entry, models, onSaid, onLanded: onOpenAgent });
 	// The agents' lists and sign-ins fill in later: read again as the page opens.
 	useEffect(() => refreshRoomRead("backends.list"), []);
-	// Rows keep the places the page opened with: a check or a sign-in that
+	// Rows keep the places the page opened with: a check or a set-up that
 	// lands changes its row in place, and the page regroups when next opened.
+	// One signed in on its row moves under Ready at once.
 	const placed = useRef(new Map<string, "ready" | "setup">());
 	const page = agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere, switcher.setUpHere);
-	const { ready, setup } = switcher.loaded ? keepPlaces({ ready: page.ready, setup: page.setup }, placed.current, (id) => FIRST_CLASS.indexOf(id)) : page;
+	const { ready, setup } = switcher.loaded ? keepPlaces({ ready: page.ready, setup: page.setup }, placed.current, (id) => FIRST_CLASS.indexOf(id), switcher.signedHere.keys()) : page;
 	const { others } = page;
 	const row = (agent: AgentRow) => <AgentRowView key={agent.id} row={agent} switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />;
 	return (
@@ -212,7 +213,7 @@ export function OtherAgentsPage({ entry, models, onSaid, onOpenAgent, onProvider
 	const placed = useRef(new Map<string, "ready" | "setup" | "missing">());
 	const groups = otherGroups(agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere, switcher.setUpHere).others);
 	const order = switcher.agents.map((agent) => agent.id);
-	const { ready, setup, missing } = switcher.loaded ? keepPlaces(groups, placed.current, (id) => order.indexOf(id)) : groups;
+	const { ready, setup, missing } = switcher.loaded ? keepPlaces(groups, placed.current, (id) => order.indexOf(id), switcher.signedHere.keys()) : groups;
 	const row = (agent: AgentRow) => <AgentRowView key={agent.id} row={agent} plain switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />;
 	return (
 		<Scroll className="menu-scroll">
@@ -334,7 +335,7 @@ function AgentRowView({
 			return (
 				<button type="button" className="menu-row agent-row" data-plain={plain || undefined} onClick={() => switcher.switchTo(row.id, model?.id)}>
 					{mark}
-					{plain ? words(null) : words(under(model?.name ?? "Its own model"))}
+					{state.withKey === true ? words(under("Signed in with API key")) : plain ? words(null) : words(under(model?.name ?? "Its own model"))}
 				</button>
 			);
 		case "starting":

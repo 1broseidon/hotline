@@ -77,15 +77,15 @@ export type RowKey = "sign-in" | "set-up" | "connect" | "try-again";
 type RowState =
 	/** The teammate runs on it: tick and chevron, its line the model in use. */
 	| { kind: "in-use" }
-	/** Pressed to switch; its line the model it would run. */
-	| { kind: "ready" }
+	/** Pressed to switch; its line the model it would run, or, signed in just now with an API key, that it was (`withKey`), since the key is billed. */
+	| { kind: "ready"; withKey?: boolean }
 	/** The teammate is moving to it: tick beating, no chevron yet. */
 	| { kind: "starting"; waiting: boolean }
 	/** It wants its own sign-in first. */
 	| { kind: "sign-in" }
 	/** Its first look is under way: nothing to press until it says. */
 	| { kind: "checking" }
-	/** Signed in on its row while the page is open: it stays where it stood until the page opens again. `withKey`: by an API key, which bills the key. */
+	/** Signed in on its row just now, until the desk's list says what it offers: it stands under Ready, and is pressed to switch once the list lands. `withKey`: by an API key, which bills the key. */
 	| { kind: "signed-in"; withKey: boolean }
 	/** Set up on its row while the page is open ("Installed", never the key's own words): it stays where it stood until the page opens again. */
 	| { kind: "installed" }
@@ -150,7 +150,9 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null, sign
 	if (agent.id === inUse && (switching === null || switching.failed !== undefined)) return { kind: "in-use" };
 	if (agent.id === inUse) return { kind: "ready" };
 	const withKey = signedHere.get(agent.id);
-	if (withKey !== undefined) return { kind: "signed-in", withKey };
+	// Signed in on its row: under Ready at once, and pressed to switch as
+	// soon as the desk's list says so too (owner, 2026-12-09).
+	if (withKey !== undefined && agent.unavailable === undefined) return agent.signIn === true || agent.checking === true ? { kind: "signed-in", withKey } : { kind: "ready", withKey };
 	if (setUpHere.has(agent.id)) return { kind: "installed" };
 	if (agent.unavailable !== undefined) return { kind: "missing", reason: missingWords(agent.unavailable) };
 	if (agent.id === HOTLINE && agent.models.length === 0) return { kind: "no-account" };
@@ -172,12 +174,15 @@ function isReady(state: RowState): boolean {
 
 /**
  * The groups as the page first laid them out, kept while it stays open: a
- * row whose check or sign-in lands changes in place and never jumps under
- * the pointer; the page regroups only when it opens again. `placed` is the
+ * row whose check or set-up lands changes in place and never jumps under
+ * the pointer; the page regroups only when it opens again. A row in `moved`
+ * (signed in on its row, which the person asked for and then left the page
+ * to finish) goes where it now belongs. `placed` is the
  * open page's memory (filled here as rows first appear); `rank` keeps each
  * group in the page's own order.
  */
-export function keepPlaces<G extends string, R extends { id: string }>(groups: Record<G, R[]>, placed: Map<string, G>, rank: (id: string) => number): Record<G, R[]> {
+export function keepPlaces<G extends string, R extends { id: string }>(groups: Record<G, R[]>, placed: Map<string, G>, rank: (id: string) => number, moved: Iterable<string> = []): Record<G, R[]> {
+	for (const id of moved) placed.delete(id);
 	const names = Object.keys(groups) as G[];
 	const kept = Object.fromEntries(names.map((name) => [name, [] as R[]])) as Record<G, R[]>;
 	for (const name of names) {

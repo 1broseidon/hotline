@@ -373,7 +373,7 @@ const wait = (ms: number) => act(async () => { await new Promise((resolve) => se
 /** The desk's list once an agent is signed in. */
 const signedIn = (id: string) => { listed = listed.map((one) => (one.id === id ? { ...one, signIn: false } : one)); };
 
-test("Sign in signs the agent in on its own row: the line says where it got, the teammate stays, and the row changes in place, under Ready once the page opens again", async () => {
+test("Sign in signs the agent in on its own row: the line says where it got, the teammate stays, and the row moves under Ready at once, a press away", async () => {
 	signInPolls = [{ state: "running", output: "", method: "agent" }, { state: "succeeded", output: "" }];
 	await showList();
 	await act(async () => keyOf("Google Antigravity")!.click());
@@ -382,22 +382,24 @@ test("Sign in signs the agent in on its own row: the line says where it got, the
 	expect(under("Google Antigravity")).toBe("Finish in your browser");
 	expect(keyOf("Google Antigravity")?.textContent).toBe("Cancel");
 	signedIn("antigravity-acp");
-	const before = titles();
 	await wait(260);
 	await settle();
-	// Where it stood, under the pointer: a quiet tick, Signed in, no key.
-	expect(titles()).toEqual(before);
-	expect(sectionOf("Google Antigravity")).toBe("Needs setup");
-	expect(under("Google Antigravity")).toBe("Signed in");
-	expect(rowOf("Google Antigravity").querySelector(".agent-signed svg")).not.toBeNull();
-	expect(keyOf("Google Antigravity")).toBeNull();
-	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
-	// The page opened again: Ready, with its model, a press away.
-	await reopen();
+	// Under Ready at once, in the page's own order, with its model, a press
+	// away (owner, 2026-12-09): no key, and the teammate stays where it is.
 	expect(sectionOf("Google Antigravity")).toBe("Ready");
+	expect(titles().indexOf("Google Antigravity")).toBe(agents.FIRST_CLASS.filter((id) => id !== "grok-build").indexOf("antigravity-acp"));
 	expect(rowOf("Google Antigravity").tagName).toBe("BUTTON");
 	expect(under("Google Antigravity")).toBe("Gemini 3.5 Pro");
+	expect(keyOf("Google Antigravity")).toBeNull();
+	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
 	expect(core().asked("session.set_backend")).toEqual([]);
+	// Pressed, the teammate moves there.
+	await act(async () => rowOf("Google Antigravity").click());
+	await settle();
+	expect(core().asked("session.set_backend")).toHaveLength(1);
+	// The page opened again: still under Ready.
+	await reopen();
+	expect(sectionOf("Google Antigravity")).toBe("Ready");
 	// Nothing of it reaches the conversation: no prompt, no card.
 	expect(core().asked("session.prompt")).toEqual([]);
 });
@@ -492,7 +494,8 @@ test("a switch that did not land for want of a sign-in is signed in on its row, 
 	await settle();
 	await settle();
 	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp", cols: expect.any(Number), rows: 24 }]);
-	expect(under("Codex")).toBe("Signed in");
+	expect(rowOf("Codex").tagName).toBe("BUTTON");
+	expect(keyOf("Codex")).toBeNull();
 	expect(sectionOf("Codex")).toBe("Ready");
 	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
 	expect(core().asked("session.set_backend")).toEqual([]);
@@ -566,6 +569,7 @@ test("signed in with an API key, the row says so, since the key is billed", asyn
 	await wait(260);
 	await settle();
 	expect(under("Google Antigravity")).toBe("Signed in with API key");
+	expect(sectionOf("Google Antigravity")).toBe("Ready");
 	expect(agents.failureWords({ kind: "agent_auth" }).words.split(" ").length).toBeLessThanOrEqual(5);
 });
 

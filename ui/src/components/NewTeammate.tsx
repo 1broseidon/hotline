@@ -10,6 +10,7 @@ import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
 import { BackendPicker } from "./BackendPicker";
 import { PathField } from "./PathField";
+import { GOALS } from "../goals";
 import { suggestName } from "../names";
 import { BACKGROUND_ABOUT, COMPUTER_ABOUT, FolderRows, MACHINE_ABOUT, SwitchRow, foldersNote } from "./Teammate";
 
@@ -153,18 +154,7 @@ export function NewTeammateForm({
 		if (computerReady && computer) draft.computer = { enabled: true };
 		if (folders.length > 0) draft.folders = folders;
 		try {
-			const persona = await wire.command("persona.create", { draft });
-			// Opened as soon as it exists, not once it has started: a start
-			// takes seconds, and the roster already shows the teammate, so
-			// waiting left the window on no one. A start that fails says so in
-			// the conversation, as an error notice and a session to retry.
-			onCreated(persona.id);
-			void wire.command("session.start", { personaId: persona.id }).catch((error: Error) => console.warn("session.start", error.message));
-			// A face the desk draws at once from the teammate's id, the same
-			// face every time; a refusal leaves the initial in place.
-			if (picture) {
-				void wire.command("avatar.generate", { personaId: persona.id }).catch((error: Error) => console.warn("avatar.generate", error.message));
-			}
+			await createTeammate(draft, picture, onCreated);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 			setBusy(false);
@@ -370,7 +360,27 @@ export function NewTeammateForm({
 	);
 }
 
-function DiceGlyph() {
+/**
+ * Makes a teammate from `draft`, as every way of making one does (this
+ * form, the setup wizard): created, opened at once and started, and its
+ * face drawn when `picture`. Throws the desk's refusal of the create.
+ */
+export async function createTeammate(draft: PersonaDraft, picture: boolean, onCreated: (personaId: string) => void): Promise<void> {
+	const persona = await wire.command("persona.create", { draft });
+	// Opened as soon as it exists, not once it has started: a start
+	// takes seconds, and the roster already shows the teammate, so
+	// waiting left the window on no one. A start that fails says so in
+	// the conversation, as an error notice and a session to retry.
+	onCreated(persona.id);
+	void wire.command("session.start", { personaId: persona.id }).catch((error: Error) => console.warn("session.start", error.message));
+	// A face the desk draws at once from the teammate's id, the same
+	// face every time; a refusal leaves the initial in place.
+	if (picture) {
+		void wire.command("avatar.generate", { personaId: persona.id }).catch((error: Error) => console.warn("avatar.generate", error.message));
+	}
+}
+
+export function DiceGlyph() {
 	return (
 		<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" aria-hidden="true">
 			<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.5" />
@@ -382,23 +392,3 @@ function DiceGlyph() {
 		</svg>
 	);
 }
-
-/** Goals to start from, for a person who has not written one for an agent before. Each is a whole job, in plain words. */
-const GOALS: { label: string; goal: string }[] = [
-	{
-		label: "Anything",
-		goal: "Help me with whatever I bring you. Ask when something is unclear, and say what you did when you are done.",
-	},
-	{
-		label: "Code",
-		goal: "Build and fix code in this folder. Run the tests before saying something works, and explain what you changed.",
-	},
-	{
-		label: "Research",
-		goal: "Research what I ask about. Find good sources, compare them, and give me a short answer with links.",
-	},
-	{
-		label: "Writing",
-		goal: "Help me write and edit. Keep my voice, make it clear and short, and suggest what to cut.",
-	},
-];

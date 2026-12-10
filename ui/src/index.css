@@ -3086,6 +3086,24 @@
 	.wz-face .avatar {
 		box-shadow: 0 0 0 var(--hairline) var(--line), 0 16px 40px -16px var(--accent-soft);
 	}
+	/* A face the desk is drawing for a teammate not yet made (FacePreview):
+	 * its place is an empty circle until the drawing comes, which fades in. */
+	.face-preview {
+		background: none;
+	}
+	.face-preview .avatar-picture {
+		animation: face-arrive 160ms ease-out;
+	}
+	@keyframes face-arrive {
+		from {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.face-preview .avatar-picture {
+			animation: none;
+		}
+	}
 	.wz-fields {
 		display: flex;
 		flex-direction: column;

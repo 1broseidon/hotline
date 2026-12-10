@@ -61,6 +61,7 @@ class FakeCore {
 				"credential.login": { loginId: "login-1", userCode: "", verificationUri: "https://auth.openai.com/x" },
 				"credential.login_status": loginStatus,
 				"persona.create": draft === undefined ? null : { id: "p1", name: draft.name },
+				"avatar.preview": { svg: PREVIEW },
 			};
 			this.reply({ id: frame["id"], ok: true, result: answers[String(frame["cmd"])] ?? null });
 		});
@@ -77,6 +78,8 @@ class FakeCore {
 	}
 }
 const core = () => FakeCore.all[0]!;
+/** What the desk answers `avatar.preview` with here: an SVG, as it draws one. */
+const PREVIEW = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#0a273a"/></svg>';
 
 const provider = (id: string, name: string, kinds: Provider["credentialKinds"]): Provider => ({ id, name, credentialKinds: kinds, modelDiscovery: true });
 const providers: Provider[] = [provider("anthropic", "Anthropic", ["api_key"]), provider("openai", "ChatGPT", ["oauth"]), provider("xai", "xAI", ["oauth", "api_key"])];
@@ -351,13 +354,16 @@ describe("step 2, the first teammate", () => {
 		// Two ready: a choice, on the first of them.
 		expect(container.querySelector('button[aria-label="Runs on"]')?.textContent).toContain("Claude Code");
 		expect(container.querySelector('button[aria-label="Helps with"]')?.textContent).toContain("Anything");
-		// No face to pick: the one it gets.
-		expect(container.querySelectorAll(".wz-face .avatar")).toHaveLength(1);
+		// No face to pick: the one it gets, drawn by the desk for the seed the draft will send.
+		const [preview] = core().asked("avatar.preview") as { seed: string }[];
+		expect(preview?.seed).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+		const face = container.querySelector<HTMLImageElement>(".wz-face .avatar img");
+		expect(decodeURIComponent(face?.getAttribute("src") ?? "")).toBe(`data:image/svg+xml;charset=utf-8,${PREVIEW}`);
 		await press("Create");
 		await settle();
 		await settle();
 		expect(core().asked("settings.update")).toEqual([{ patch: { defaultBackendId: "claude-acp" } }]);
-		expect(core().asked("persona.create")).toEqual([{ draft: { name, goal: FIRST_GOAL, backendId: "claude-acp" } }]);
+		expect(core().asked("persona.create")).toEqual([{ draft: { name, goal: FIRST_GOAL, backendId: "claude-acp", faceSeed: preview?.seed } }]);
 		expect(created).toEqual(["p1"]);
 		expect(core().asked("session.start")).toEqual([{ personaId: "p1" }]);
 		expect(core().asked("avatar.generate")).toEqual([{ personaId: "p1" }]);
@@ -384,8 +390,34 @@ describe("step 2, the first teammate", () => {
 		const field = () => container.querySelector<HTMLInputElement>("input#wz-name")!.value;
 		const first = field();
 		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Suggest a name"]')!.click());
+		await settle();
 		expect(field()).not.toBe(first);
 		expect(NAMES).toContain(field());
+		// The face stays: one preview, one seed, whatever the name.
+		expect(core().asked("avatar.preview")).toHaveLength(1);
+	});
+
+	test("while the desk draws the face its place is held empty, and a desk that cannot draws the initial", async () => {
+		await toAgents();
+		const answer = core().send.bind(core());
+		let held: (() => void) | undefined;
+		core().send = (data: string) => {
+			const frame = JSON.parse(data) as { id: number; cmd?: string };
+			if (frame.cmd !== "avatar.preview") return answer(data);
+			core().sent.push(frame);
+			held = () => core().reply({ id: frame.id, ok: false, error: "Unknown command" });
+		};
+		await press("Continue");
+		await settle();
+		const place = container.querySelector<HTMLElement>(".wz-face .avatar")!;
+		expect(place.textContent).toBe("");
+		expect(place.querySelector("img")).toBeNull();
+		expect(place.style.width).toBe("120px");
+		await act(async () => held?.());
+		await settle();
+		const initial = container.querySelector<HTMLElement>(".wz-face .avatar")!;
+		expect(initial.textContent).toBe(container.querySelector<HTMLInputElement>("input#wz-name")!.value.charAt(0).toUpperCase());
+		expect(initial.style.width).toBe("120px");
 	});
 
 	test("a returning room that can already run opens on the teammate; Back is step 1 with Continue lit", async () => {

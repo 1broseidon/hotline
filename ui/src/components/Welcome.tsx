@@ -7,13 +7,13 @@ import { openLink } from "../native";
 import { suggestName } from "../names";
 import { useRoomSettings } from "../room";
 import { refreshRoomRead } from "../roomReads";
-import { Avatar } from "../ui/Avatar";
 import { HotlineMark } from "../ui/HotlineMark";
 import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire, type Connection } from "../wire";
 import { AgentMark, NeedKey, SignInRow, useDeskAgents } from "./AgentSwitcher";
 import { ConnectProvider } from "./ConnectProvider";
+import { FacePreview, newFaceSeed } from "./FacePreview";
 import { createTeammate, DiceGlyph } from "./NewTeammate";
 import { hotlineModel } from "./Pickers";
 import { Row, Value } from "./settings/Rows";
@@ -542,6 +542,7 @@ function TeammateStep({
 	const model = useHotlineModel(models);
 	const ready = [...first, ...others].filter(isReady);
 	const [name, setName] = useState(() => suggestName(""));
+	const [seed] = useState(newFaceSeed);
 	const [picked, setPicked] = useState<string | null>(null);
 	const [goal, setGoal] = useState(FIRST_GOAL);
 	const [busy, setBusy] = useState(false);
@@ -558,7 +559,7 @@ function TeammateStep({
 		// The room's default follows, so the next teammate lands here too. The
 		// draft names the agent either way, so a refusal here stops nothing.
 		if (backendId !== defaultBackendId) await wire.command("settings.update", { patch: { defaultBackendId: backendId } }).catch(() => {});
-		const draft: PersonaDraft = { name: trimmed, goal, backendId };
+		const draft: PersonaDraft = { name: trimmed, goal, backendId, faceSeed: seed };
 		if (backendId === HOTLINE && model !== null) draft.modelId = model.id;
 		try {
 			await createTeammate(draft, true, onCreated);
@@ -578,8 +579,8 @@ function TeammateStep({
 		>
 			<Head step="2 of 2" title="Meet your first teammate" />
 			<div className="wz-face">
-				{/* The desk draws its face from its id once it is made; until then, its initial. */}
-				<Avatar id="first-teammate" name={name.trim() || "?"} size={120} />
+				{/* The face it will wear, drawn by the desk from the seed the draft sends; the dice rolls only the name. */}
+				<FacePreview seed={seed} name={name.trim() || "?"} size={120} />
 			</div>
 			<div className="wz-fields">
 				<div>

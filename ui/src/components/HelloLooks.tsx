@@ -15,7 +15,8 @@ export type Look = "a" | "b" | "c";
 /** The look the address asks for, or null for the greeting as it is. */
 export function helloLook(): Look | null {
 	const asked = new URLSearchParams(globalThis.location?.search ?? "").get("hello");
-	return asked === "a" || asked === "b" || asked === "c" ? asked : null;
+	if (asked === "now") return null;
+	return asked === "b" || asked === "c" ? asked : "a";
 }
 
 /**

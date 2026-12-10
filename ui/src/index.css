@@ -9169,7 +9169,8 @@
 		gap: 6px;
 	}
 	.wz-circle {
-		--tab: min(40px, (100cqi - (var(--tabs, 8) - 1) * 6px - 9px) / var(--tabs, 8));
+		/* Whole pixels, so the ring and the mark centred in it land on the same grid. */
+		--tab: round(down, min(40px, (100cqi - (var(--tabs, 8) - 1) * 6px - 9px) / var(--tabs, 8)), 1px);
 		color: var(--ink-2);
 	}
 	/* "…" is more, not a fourth agent: a hairline and a little more room before it. */
@@ -9187,14 +9188,21 @@
 		background: var(--line-strong);
 		pointer-events: none;
 	}
-	/* The one chosen: filled, as the strip's looked-at mark is, and ringed a
-	 * step firmer, so the choice reads at a glance. */
+	/* The one chosen: filled, as the strip's looked-at mark is, and one ring
+	 * a step firmer, drawn once on its own edge, so the choice reads at a
+	 * glance. Focus does not add a second: after a key press the focused one
+	 * takes the accent ring in its place (below). */
 	.wz-circle[aria-checked="true"] {
 		background: var(--pop);
 		color: var(--ink);
-		box-shadow:
-			var(--top-light),
-			inset 0 0 0 1.5px var(--ink-2);
+		box-shadow: inset 0 0 0 1.5px var(--ink-2);
+	}
+	/* Not the strip's outline (.agent-tab), which would sit over the ring as a second. */
+	:root:not([data-input="pointer"]) .agent-tab.wz-circle:focus-visible {
+		outline: none;
+	}
+	:root[data-input="keys"] .wz-circle:focus-visible {
+		box-shadow: inset 0 0 0 2px var(--accent);
 	}
 	.wz-circle[data-dim] > * {
 		opacity: 0.5;
@@ -9243,16 +9251,14 @@
 	.wz-chip[aria-checked="true"] {
 		background: var(--pop);
 		color: var(--ink);
-		box-shadow:
-			var(--top-light),
-			inset 0 0 0 1.5px var(--ink-2);
+		box-shadow: inset 0 0 0 1.5px var(--ink-2);
 	}
 	.wz-chip:disabled {
 		opacity: 0.5;
 	}
-	:root:not([data-input="pointer"]) .wz-chip:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+	/* As a circle: one ring, the accent's in place of the chip's own after a key press. */
+	:root[data-input="keys"] .wz-chip:focus-visible {
+		box-shadow: inset 0 0 0 2px var(--accent);
 	}
 	/* The goal's words, every preset in one place so the place holds the
 	 * longest at any width; the chosen one shows. Custom's box fills the same

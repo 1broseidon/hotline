@@ -473,7 +473,7 @@ export function WizardMark({ row }: { row: Agent }) {
 }
 
 /** Hotline Agent ready: the model a teammate on it runs, and who serves it ("GPT-5.5 · ChatGPT"). */
-function hotlineLine(row: AgentRow, model: ConfigChoice | null): string | null {
+export function hotlineLine(row: AgentRow, model: ConfigChoice | null): string | null {
 	const runs = model ?? modelFor(row, null);
 	if (runs === null) return null;
 	return runs.group !== undefined ? `${runs.name} · ${runs.group}` : runs.name;

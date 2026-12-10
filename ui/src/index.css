@@ -3597,6 +3597,116 @@
 		flex: none;
 		color: var(--ink-3);
 	}
+	/* Hotline Agent's card at the head of step 1 (Welcome.tsx HotlineCard):
+	 * a quiet raised surface that stands 8 past the rows' fill edges, so its
+	 * mark sits on the rows' icon axis, its name on their text edge and its
+	 * tick over theirs. Asking for an account it wears a faint wash of the
+	 * accent from its top corner; its pills are the only things to press. */
+	.wz-card {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		margin: 0 -8px;
+		/* The hairline is half a pixel on a dense screen: the padding takes it back, so the edges hold. */
+		padding: 12px calc(16px - var(--hairline)) 12px calc(12px - var(--hairline));
+		border: var(--hairline) solid var(--line);
+		border-radius: var(--radius-group);
+		background: var(--raised);
+		box-shadow: var(--top-light);
+	}
+	.wz-card[data-asking] {
+		padding-bottom: 16px;
+		border-color: color-mix(in oklab, var(--accent) 24%, var(--line));
+		background:
+			radial-gradient(140% 160% at 0% 0%, var(--accent-soft), transparent 85%),
+			var(--raised);
+	}
+	/* On white the light palette's softer mint reads at once: it fades sooner. */
+	:root[data-theme="light"] .wz-card[data-asking] {
+		background:
+			radial-gradient(120% 140% at 0% 0%, var(--accent-soft), transparent 70%),
+			var(--raised);
+	}
+	.wz-card-head {
+		display: flex;
+		min-height: 36px;
+		align-items: center;
+		gap: 8px;
+	}
+	/* The mark a size up from a row's, centred on the rows' 16 icon axis. */
+	.wz-card-mark {
+		display: flex;
+		width: 24px;
+		flex: none;
+		justify-content: center;
+		color: var(--accent-ink);
+	}
+	.wz-card .menu-row-title {
+		color: var(--ink);
+	}
+	.wz-card[data-checking] .menu-row-title {
+		color: color-mix(in oklab, var(--ink-3) 55%, var(--ink-4));
+	}
+	/* The sign-ins, on the name's edge: a quiet label, then pills that wrap. */
+	.wz-card-ways {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding-left: 32px;
+	}
+	.wz-card-label {
+		margin: 0;
+		font-size: var(--text-sm);
+		line-height: 16px;
+		color: var(--ink-3);
+	}
+	.wz-pills {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.wz-pill {
+		display: inline-flex;
+		height: var(--key);
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		padding: 0 12px 0 8px;
+		border-radius: 999px;
+		background: var(--pop);
+		box-shadow:
+			inset 0 0 0 var(--hairline) var(--line),
+			var(--top-light);
+		font-size: var(--text-md);
+		line-height: 1;
+		font-weight: 500;
+		white-space: nowrap;
+		color: var(--ink);
+		transition:
+			background-color var(--dur-press) var(--ease-out),
+			box-shadow var(--dur-press) var(--ease-out),
+			scale var(--dur-press) var(--ease-out);
+	}
+	.wz-pill[data-quiet] .agent-mark {
+		color: var(--ink-3);
+	}
+	.wz-pill:hover:not(:disabled) {
+		background: var(--pressed);
+		box-shadow:
+			inset 0 0 0 var(--hairline) var(--line-strong),
+			var(--top-light);
+	}
+	.wz-pill:active:not(:disabled) {
+		scale: 0.97;
+	}
+	.wz-pill:disabled {
+		opacity: 0.4;
+		cursor: not-allowed;
+	}
+	:root:not([data-input="pointer"]) .wz-pill:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
 	/* The one way forward when nothing is ready: Hotline Agent's Connect in the accent. */
 	.set-key[data-lead] {
 		background: var(--accent);

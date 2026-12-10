@@ -439,14 +439,8 @@ export function WizardRow({
 					true,
 				);
 			const line = row.id === HOTLINE ? hotlineLine(row, model) : null;
-			// Ready rows end in a tick: done, nothing to press.
-			return still(
-				line !== null ? under(line) : null,
-				<span className="agent-check" role="img" aria-label="Ready">
-					<CheckIcon />
-				</span>,
-				true,
-			);
+			// Ready rows end in the word and a tick: done, nothing to press.
+			return still(line !== null ? under(line) : null, <ReadyMark />, true);
 		}
 		case "checking":
 			return still(under("Checking"), null);
@@ -460,6 +454,24 @@ export function WizardRow({
 			if (state.key === "sign-in") return <SignInRow backendId={row.id} name={row.name} mark={mark} title={title} idle={under(state.words)} onLanded={landed} />;
 			return still(under(state.words), null);
 	}
+}
+
+/**
+ * The end of a ready row: the word in the quiet line's ink, then the tick,
+ * so a tick never stands alone to be guessed at. Said once to a screen
+ * reader, by the tick.
+ */
+export function ReadyMark() {
+	return (
+		<span className="wz-ready">
+			<span className="wz-ready-word" aria-hidden="true">
+				Ready
+			</span>
+			<span className="agent-check" role="img" aria-label="Ready">
+				<CheckIcon />
+			</span>
+		</span>
+	);
 }
 
 /** An agent's mark, or for one with none of its own, its initial, so a list of names keeps one edge. */

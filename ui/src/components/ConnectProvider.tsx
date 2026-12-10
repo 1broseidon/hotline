@@ -203,7 +203,8 @@ export function ConnectProvider({
 		return (
 			<>
 				{form.k === "choosing" && (flow.k === "choosing" || flow.k === "refused") && (
-					<Group title="Connect with">
+					// Under a head that already names the service, the holder's form needs no label over its ways in either.
+					<Group title={foot === undefined ? "Connect with" : undefined} label="Connect with">
 						{provider.credentialKinds.map((kind) => (
 							<OpenRow
 								key={kind}

@@ -96,9 +96,8 @@ setting up, each with the one key that does it (**Sign in**, **Set up**, or
 agent's own login right on its row, in your browser or in a small terminal
 over the window (with **Open** and the address's host when it shows a
 sign-in link), and leaves the teammate where it is; signed in, the agent
-moves to Ready the next time the list opens. **Set up** on Google
-Antigravity installs Hotline's own copy of `agy` right on its row; on the
-other agents it opens these docs. Signing in and setting up happen at the
+moves to Ready the next time the list opens. **Set up** opens these docs,
+for every agent: Hotline installs no agent itself. Signing in happens at the
 desk, not from the phone. Press a
 ready agent to move the teammate there; a teammate in the middle of a turn
 finishes it first. Every other agent the registry lists is under **Other agents**: they

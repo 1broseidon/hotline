@@ -4,8 +4,8 @@ import { wire } from "../wire";
 
 /**
  * A seed for a new teammate's face: plain, as the desk takes one (1 to 64
- * letters, digits, `-` and `_`), and made once per form, so the face stays
- * while the name is rolled.
+ * letters, digits, `-` and `_`), made as the form opens and again with
+ * each roll of its dice, never as the name is typed.
  */
 export function newFaceSeed(): string {
 	return crypto.randomUUID();
@@ -13,10 +13,11 @@ export function newFaceSeed(): string {
 
 /**
  * The face a teammate made with `seed` as its draft's `faceSeed` will wear,
- * drawn by the desk (`avatar.preview`), at `size`. Until it arrives its
- * place is held empty, so nothing moves and no initial flashes; if the desk
- * cannot draw one, the initial stands in, as it does for any teammate
- * without a face.
+ * drawn by the desk (`avatar.preview`), at `size`. Until the first arrives
+ * its place is held empty, so nothing moves and no initial flashes; a new
+ * seed keeps the face before it until its own is drawn, so a roll swaps one
+ * face for the next without a blank between. If the desk cannot draw one,
+ * the initial stands in, as it does for any teammate without a face.
  */
 export function FacePreview({ seed, name, size }: { seed: string; name: string; size: number }) {
 	const face = useFacePreview(seed);
@@ -28,7 +29,7 @@ export function FacePreview({ seed, name, size }: { seed: string; name: string; 
 	);
 }
 
-/** The previewed face as an image URL; undefined while it is drawn, null if it cannot be. */
+/** The previewed face as an image URL: while a seed is drawn, the last one drawn (undefined before any); null if it cannot be. */
 function useFacePreview(seed: string): string | null | undefined {
 	const [drawn, setDrawn] = useState<{ seed: string; url: string | null } | undefined>(undefined);
 	useEffect(() => {
@@ -45,5 +46,7 @@ function useFacePreview(seed: string): string | null | undefined {
 			gone = true;
 		};
 	}, [seed]);
-	return drawn?.seed === seed ? drawn.url : undefined;
+	if (drawn === undefined) return undefined;
+	// A failed draw for an older seed does not blank the place while this one is drawn.
+	return drawn.seed === seed || drawn.url !== null ? drawn.url : undefined;
 }

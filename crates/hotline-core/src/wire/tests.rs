@@ -248,6 +248,10 @@ impl ProviderKeys for NoKeys {
 
 #[async_trait]
 impl RoomHandle for CoreHandle {
+    async fn refine_goal(&self, backend_id: &str, text: &str) -> Result<String, String> {
+        self.room.refine_goal(backend_id, text).await
+    }
+
     fn harness_updates(&self) -> crate::contract::HarnessUpdates {
         self.room.harness_updates()
     }

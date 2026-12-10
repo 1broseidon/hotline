@@ -25,6 +25,7 @@ import type {
 	EffortChoices,
 	FileChunk,
 	GlobalSearchHit,
+	GoalRefined,
 	HarnessUpdate,
 	HarnessUpdates,
 	CapabilityOptions,
@@ -260,6 +261,8 @@ type Results = {
 	"avatar.generate": null;
 	/** The face a teammate made with this seed is given, drawn by the desk. */
 	"avatar.preview": AvatarPreview;
+	/** A new teammate's goal as the person drafted it, rewritten by the agent picked for it. */
+	"goal.refine": GoalRefined;
 	"files.browse": {
 		path: string;
 		parent: string | null;

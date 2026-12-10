@@ -466,6 +466,10 @@ impl RoomHandle for Desk {
         self.room.generate_avatar(persona_id).await.map(|_| ())
     }
 
+    async fn refine_goal(&self, backend_id: &str, text: &str) -> Result<String, String> {
+        self.room.refine_goal(backend_id, text).await
+    }
+
     async fn capability_options(&self) -> Result<crate::contract::CapabilityOptions, String> {
         Ok(crate::capabilities::options(
             &self.vault,

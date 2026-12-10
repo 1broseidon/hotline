@@ -249,18 +249,18 @@ impl StopReading {
                 reading.stops = true;
                 reading.all |= ALL.is_match(words);
                 reading.names_main |= main;
-                for helper in &running.helpers {
-                    if names(words, helper) && !reading.named.contains(&helper.id) {
+                for helper in named_helpers(words, running) {
+                    if !reading.named.contains(&helper.id) {
                         reading.named.push(helper.id.clone());
                     }
                 }
                 continue;
             }
-            let helpers: Vec<&WorkItem> = running
-                .helpers
-                .iter()
-                .filter(|helper| names(words, helper) || names_helpers(words))
-                .collect();
+            let helpers: Vec<&WorkItem> = if names_helpers(words) {
+                running.helpers.iter().collect()
+            } else {
+                named_helpers(words, running)
+            };
             let bare = !main && helpers.is_empty();
             if bare && part == Part::Keep && !reading.stops {
                 continue;
@@ -299,8 +299,11 @@ impl StopReading {
         if clashes {
             return None;
         }
-        if let Some(id) = self.named.first() {
-            return Some(StopWhat::Helper(id.clone()));
+        match self.named.as_slice() {
+            [] => {}
+            [only] => return Some(StopWhat::Helper(only.clone())),
+            // More than one helper named and one stop to give: ask which.
+            _ => return None,
         }
         if self.all && !self.keeps {
             return Some(StopWhat::All);
@@ -442,6 +445,50 @@ fn parts(text: &str) -> Vec<(Part, &str)> {
 static ALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"(?i)\b(?:all|everything|every\s+\w+)\b").expect("fixed words")
 });
+
+/// The running helpers `words` ([`plain`]) name. One named whole, by its id
+/// or its title, is meant over any that only share a word with what was
+/// said; failing that, a helper is named by a word of its title that no
+/// other running helper's title has, so "the Docker research" beside a
+/// "Database research" names the one and not both.
+fn named_helpers<'a>(words: &str, running: &'a RunningWork) -> Vec<&'a WorkItem> {
+    let whole: Vec<&WorkItem> = running
+        .helpers
+        .iter()
+        .filter(|helper| names_whole(words, helper))
+        .collect();
+    if !whole.is_empty() {
+        return whole;
+    }
+    let titles: Vec<String> = running
+        .helpers
+        .iter()
+        .map(|helper| plain(&helper.title))
+        .collect();
+    running
+        .helpers
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| {
+            title_words(titles[*at].trim()).any(|word| {
+                let shared = titles.iter().enumerate().any(|(other, title)| {
+                    other != *at && title_words(title.trim()).any(|theirs| theirs == word)
+                });
+                !shared && word_list(words).any(|said| said == word)
+            })
+        })
+        .map(|(_, helper)| helper)
+        .collect()
+}
+
+/// Whether `words` ([`plain`]) name `item` whole: its id or its title.
+fn names_whole(words: &str, item: &WorkItem) -> bool {
+    let id = item.id.to_lowercase();
+    let title = plain(&item.title);
+    let title = title.trim();
+    (id.chars().count() >= 4 && words.contains(&id))
+        || (title.chars().count() >= 3 && words.contains(title))
+}
 
 /// Whether `words` ([`plain`]) name `item`: its id, its title, or a word of
 /// its title that tells it apart ("the tide one", "keep the deck going").
@@ -1540,6 +1587,60 @@ mod tests {
         assert_eq!(name, TELL_TEAMMATE);
         let (name, _) = prose_route(stop, Some("Stop."), None, &known);
         assert_eq!(name, TELL_TEAMMATE);
+    }
+
+    /// Two helpers whose titles share a word: the stop means the one whose
+    /// own word was said, not the first listed, and a stop that names both
+    /// leaves which to the front to ask.
+    #[test]
+    fn a_stop_tells_apart_helpers_whose_titles_share_a_word() {
+        let known = names(Speaks::AsTeammate);
+        let running = RunningWork {
+            main: None,
+            helpers: vec![
+                item("a1b2c3d4", "Database research"),
+                item("e5f6a7b8", "Docker research"),
+            ],
+        };
+        let route_of = |text: &str| {
+            let (name, arguments) = prose_route(text, Some(text), Some(&running), &known);
+            route(&name, &arguments).unwrap()
+        };
+        assert_eq!(
+            route_of("Stop the Docker research."),
+            Route::Stop(StopWhat::Helper("e5f6a7b8".into()))
+        );
+        assert_eq!(
+            route_of("Stop the database one."),
+            Route::Stop(StopWhat::Helper("a1b2c3d4".into()))
+        );
+        assert_eq!(
+            route_of("Stop the Docker research but keep the database research going."),
+            Route::Stop(StopWhat::Helper("e5f6a7b8".into()))
+        );
+        // The shared word alone names neither, and both named is not one stop.
+        assert_eq!(route_of("Stop the research."), Route::Check);
+        assert_eq!(
+            route_of("Stop the Docker research and the database research."),
+            Route::Check
+        );
+        // The model's pick is held to the same reading of the person's words.
+        assert_eq!(
+            person_allows(
+                StopWhat::Helper("a1b2c3d4".into()),
+                "stop the docker research",
+                &running
+            ),
+            None
+        );
+        assert_eq!(
+            person_allows(
+                StopWhat::Helper("e5f6a7b8".into()),
+                "stop the docker research",
+                &running
+            ),
+            Some(StopWhat::Helper("e5f6a7b8".into()))
+        );
     }
 
     /// A stop is as wide as what it asks to stop, not as wide as any "all"

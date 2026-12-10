@@ -402,6 +402,26 @@ test("Sign in signs the agent in on its own row: the line says where it got, the
 	expect(core().asked("session.prompt")).toEqual([]);
 });
 
+test("a sign-in runs the same when React mounts the page twice, as the dev window does", async () => {
+	signInPolls = [{ state: "running", output: "", method: "agent" }];
+	const { StrictMode } = await import("react");
+	const { AgentsPage } = await import("../src/components/AgentSwitcher");
+	await act(async () => {
+		root.render(
+			<StrictMode>
+				<AgentsPage entry={entry()} models={roomModels} onSaid={() => {}} onOpenAgent={() => {}} onOthers={() => {}} onProviders={() => {}} />
+			</StrictMode>,
+		);
+	});
+	await settle();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	// Started, polled, and never cancelled: the line says where it got.
+	expect(core().asked("backend.auth.start")).toHaveLength(1);
+	expect(core().asked("backend.auth.cancel")).toEqual([]);
+	expect(under("Google Antigravity")).toBe("Finish in your browser");
+});
+
 test("Cancel ends a sign-in under way, leaving the page ends it too, and one that fails says so with Try again", async () => {
 	await showList();
 	await act(async () => keyOf("Google Antigravity")!.click());

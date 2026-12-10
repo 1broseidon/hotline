@@ -564,6 +564,9 @@ function useRowSignIn(backendId: string, onLanded: (withKey: boolean) => void, t
 	};
 	useEffect(() => {
 		const state = live.current;
+		// Here again: React mounts twice in development, and the first
+		// leaving must not end every sign-in pressed after it.
+		state.gone = false;
 		return () => {
 			state.gone = true;
 			clearTimeout(state.timer);

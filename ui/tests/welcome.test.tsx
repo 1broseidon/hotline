@@ -228,7 +228,9 @@ describe("step 1, get an agent ready", () => {
 		expect(lineOf("Grok Build")).toBe("Signed out");
 		expect(keyOf("Grok Build")?.textContent).toBe("Sign in");
 		expect(keyOf("Claude Code")).toBeNull();
-		expect(text()).toContain("Best effort · 1 ready");
+		expect(text()).toContain("Best effort");
+		// The rest are only startable, never counted as ready.
+		expect(text()).not.toContain("1 ready");
 		expect(primary()?.textContent).toBe("Continue");
 		expect(primary()?.disabled).toBe(false);
 	});

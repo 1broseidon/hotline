@@ -252,8 +252,8 @@ function AgentsStep({
 	const grouped = otherGroups(first);
 	const groups = { ready: grouped.ready, setup: [...grouped.setup, ...grouped.missing].sort((a, b) => rank(a.id) - rank(b.id)) };
 	const { ready, setup } = loaded ? keepPlaces(groups, placed.current, rank, connectedHere ? [HOTLINE] : []) : groups;
-	const anyReady = [...first, ...others].some(isReady);
-	const othersReady = others.filter(isReady).length;
+	// A best-effort agent counts once it is signed in on its row: until then the desk only knows it could fetch it.
+	const anyReady = first.some(isReady) || others.some((one) => signedHere.has(one.id) && isReady(one));
 
 	const row = (agent: AgentRow) => (
 		<WizardRow key={agent.id} row={agent} lead={!anyReady} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => onView("connect")} />
@@ -279,7 +279,7 @@ function AgentsStep({
 										</span>
 										<span className="menu-row-words">
 											<span className="menu-row-title">Other agents</span>
-											<span className="menu-row-under">{othersReady > 0 ? `Best effort · ${othersReady} ready` : "Best effort"}</span>
+											<span className="menu-row-under">Best effort</span>
 										</span>
 										<ChevronRightIcon className="wz-chevron" />
 									</button>
@@ -361,13 +361,13 @@ function OthersView({
 	const order = rows.map((one) => one.id);
 	const { ready, setup, missing } = loaded ? keepPlaces(otherGroups(rows), placed.current, (id) => order.indexOf(id)) : otherGroups(rows);
 	const row = (agent: AgentRow, folded = false) => (
-		<WizardRow key={agent.id} row={agent} folded={folded} lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
+		<WizardRow key={agent.id} row={agent} folded={folded} fetched lead={false} model={model} providers={providers} signedHere={signedHere} onSignedIn={onSignedIn} onConnect={() => {}} />
 	);
 	return (
 		<div className="wz-stage">
 			<Head step="1 of 2" title="Other agents" lead="Best effort, less tested" />
 			<div className="wz-rows">
-				{ready.length > 0 && <h3 className="menu-label">Ready</h3>}
+				{ready.length > 0 && <h3 className="menu-label">Available</h3>}
 				{ready.map((agent) => row(agent))}
 				{setup.length > 0 && <h3 className="menu-label">Needs setup</h3>}
 				{setup.map((agent) => row(agent))}

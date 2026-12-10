@@ -384,6 +384,7 @@ export function useHotlineModel(models: ConfigChoice[]): ConfigChoice | null {
 export function WizardRow({
 	row,
 	folded = false,
+	fetched = false,
 	lead,
 	model,
 	providers,
@@ -392,6 +393,8 @@ export function WizardRow({
 	onConnect,
 }: {
 	row: AgentRow;
+	/** A best-effort agent: the desk can start it (often by fetching it) and knows no more, so it is never ticked. */
+	fetched?: boolean;
 	/** Under the folded "Not installed": its name and its key; why is its tooltip. */
 	folded?: boolean;
 	/** Nothing is ready: Hotline Agent's Connect is the way forward, in the accent. */
@@ -441,7 +444,16 @@ export function WizardRow({
 					true,
 				);
 			const line = row.id === HOTLINE ? hotlineLine(row, model) : null;
-			return still(line !== null ? under(line) : null, null, true);
+			// Best effort: the desk can start it, and knows no more than that.
+			if (fetched) return still(under("Starts on first use"), null);
+			// Ready rows end in a tick: done, nothing to press.
+			return still(
+				line !== null ? under(line) : null,
+				<span className="agent-check" role="img" aria-label="Ready">
+					<CheckIcon />
+				</span>,
+				true,
+			);
 		}
 		case "checking":
 			return still(under("Checking"), null);

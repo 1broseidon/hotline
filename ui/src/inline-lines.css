@@ -294,8 +294,8 @@
 		background: var(--accent);
 	}
 	.plan-segment-now {
+		border: var(--hairline) solid var(--accent);
 		background: var(--accent-soft);
-		box-shadow: inset 0 0 0 var(--hairline) var(--accent);
 	}
 	.plan-steps {
 		display: flex;
@@ -330,8 +330,10 @@
 		background: var(--accent-soft);
 		color: var(--accent-ink);
 	}
+	/* A ring is a border: 1.5 at 2x, a whole pixel at 1x. As an inset shadow the half pixel
+	 * drew on one side only, the ring a pixel thicker at its top left. */
 	.plan-mark-now {
-		box-shadow: inset 0 0 0 1.5px var(--accent);
+		border: 1.5px solid var(--accent);
 	}
 	.plan-mark-now::after {
 		content: "";
@@ -341,7 +343,7 @@
 		background: var(--accent);
 	}
 	.plan-mark-todo {
-		box-shadow: inset 0 0 0 1.5px var(--ink-4);
+		border: 1.5px solid var(--ink-4);
 	}
 
 	/* ------------------------------------------------------ outcome line
@@ -588,20 +590,17 @@
 		align-items: center;
 		gap: 4px;
 		height: 24px;
-		padding: 0 8px;
+		padding: 0 calc(8px - var(--hairline));
+		border: var(--hairline) solid var(--line-strong);
 		border-radius: 999px;
 		background: var(--pop);
-		box-shadow:
-			0 0 0 2px var(--canvas),
-			inset 0 0 0 var(--hairline) var(--line-strong);
+		box-shadow: 0 0 0 2px var(--canvas);
 		font-size: var(--text-md);
 		line-height: 1;
 		color: var(--ink);
 	}
 	.reaction[data-mine] {
-		box-shadow:
-			0 0 0 2px var(--canvas),
-			inset 0 0 0 var(--hairline) var(--accent);
+		border-color: var(--accent);
 	}
 	.reaction small {
 		font-family: var(--font-mono);
@@ -659,10 +658,10 @@
 		min-width: min(22rem, 86%);
 		max-width: 86%;
 		margin: 8px 0;
-		padding: 12px 14px;
+		padding: calc(12px - var(--hairline)) calc(14px - var(--hairline));
+		border: var(--hairline) solid color-mix(in oklab, var(--danger), transparent 70%);
 		border-radius: var(--radius-bubble);
 		background: color-mix(in oklab, var(--raised), var(--danger) 6%);
-		box-shadow: inset 0 0 0 var(--hairline) color-mix(in oklab, var(--danger), transparent 70%);
 	}
 	.error-card-head {
 		display: flex;
@@ -726,10 +725,10 @@
 	.ask-command {
 		display: flex;
 		gap: 8px;
-		padding: 9px 12px;
+		padding: calc(9px - var(--hairline)) calc(12px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-card);
 		background: var(--fill-code);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		font-family: var(--font-mono);
 		font-size: var(--text-md);
 		line-height: 19px;
@@ -919,10 +918,10 @@
 		max-width: 80%;
 		align-items: center;
 		gap: 8px;
-		padding: 4px 12px;
+		padding: calc(4px - var(--hairline)) calc(12px - var(--hairline));
+		border: var(--hairline) solid color-mix(in oklab, var(--line), transparent 50%);
 		border-radius: 999px;
 		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) color-mix(in oklab, var(--line), transparent 50%);
 		font-size: var(--text-sm);
 	}
 	.chapter-title {

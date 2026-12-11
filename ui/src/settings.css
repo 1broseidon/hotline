@@ -186,7 +186,7 @@
 	/* One key for the whole group, at the rule's end, on the column's edge. */
 	.set-rule .set-key {
 		height: 24px;
-		padding: 0 8px;
+		padding: 0 calc(8px - var(--hairline));
 		font-family: var(--font-sans);
 		font-size: var(--text-sm);
 		letter-spacing: 0;
@@ -491,10 +491,12 @@
 		height: 26px;
 		flex-shrink: 0;
 		align-items: center;
-		padding: 0 10px;
+		/* Every ring here is a border, never an inset shadow, and the padding gives its width back
+		 * (owner, 2026-12-11): a 1x screen drew a shadow ring apart from its fill. */
+		padding: 0 calc(10px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--fill-hover);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		font-size: var(--text-md);
 		line-height: 1;
 		font-weight: 500;
@@ -502,13 +504,13 @@
 		color: var(--ink-2);
 		transition:
 			background-color var(--dur-press) var(--ease-out),
-			box-shadow var(--dur-press) var(--ease-out),
+			border-color var(--dur-press) var(--ease-out),
 			color var(--dur-press) var(--ease-out);
 	}
 	.set-key:hover:not(:disabled),
 	.set-key[aria-expanded="true"] {
 		background: var(--fill-active);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		border-color: var(--line-strong);
 		color: var(--ink);
 	}
 	.set-key:active:not(:disabled) {
@@ -525,14 +527,16 @@
 	/* The page's one primary, at the column's right edge. Disabled it greys: never a dim accent. */
 	.set-pane .btn-primary:disabled {
 		background: transparent;
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		border-color: var(--line);
 		color: var(--ink-4);
 		opacity: 1;
 		cursor: not-allowed;
 	}
+	/* Its ring is there from the start, clear on the accent, so the key keeps its size disabled. */
 	.set-pane .btn-primary {
 		font-weight: 600;
-		padding: 0 12px;
+		padding: 0 calc(12px - var(--hairline));
+		border: var(--hairline) solid transparent;
 	}
 	.set-danger {
 		padding: 0 12px;
@@ -549,18 +553,19 @@
 		height: 26px;
 		flex-shrink: 0;
 		place-items: center;
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--fill-hover);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		color: var(--ink-2);
 		transition:
 			background-color var(--dur-press) var(--ease-out),
+			border-color var(--dur-press) var(--ease-out),
 			color var(--dur-press) var(--ease-out);
 	}
 	.set-more:hover,
 	.set-more[aria-expanded="true"] {
 		background: var(--fill-active);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		border-color: var(--line-strong);
 		color: var(--ink);
 	}
 
@@ -607,9 +612,9 @@
 		height: 26px;
 		max-width: 260px;
 		gap: 4px;
-		padding: 0 4px 0 10px;
+		padding: 0 calc(4px - var(--hairline)) 0 calc(10px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		background: var(--fill-hover);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		font-weight: 400;
 		color: var(--ink-2);
 	}
@@ -620,7 +625,7 @@
 	.set-pane .picker-updown:hover:not(:disabled),
 	.set-pane .picker-updown[aria-expanded="true"] {
 		background: var(--fill-active);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		border-color: var(--line-strong);
 		color: var(--ink);
 	}
 	.set-pane .segmented {
@@ -659,10 +664,9 @@
 		box-sizing: border-box;
 		height: 26px;
 		background: var(--well);
-		padding: 0 6px;
-		border: 0;
+		padding: 0 calc(6px - var(--hairline));
+		border: var(--hairline) solid var(--line-strong);
 		border-radius: var(--radius-control);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
 		font-family: var(--font-mono);
 		font-size: var(--text-md);
 		font-variant-numeric: tabular-nums;
@@ -670,6 +674,7 @@
 		color: var(--ink);
 		appearance: textfield;
 		transition:
+			border-color var(--dur-press) var(--ease-out),
 			box-shadow var(--dur-press) var(--ease-out),
 			background-color var(--dur-press) var(--ease-out);
 	}
@@ -681,13 +686,17 @@
 	.set-number-box::placeholder {
 		color: var(--ink-4);
 	}
+	/* Under the pointer and in focus the line is a whole pixel: the border, and on a 2x screen
+	 * the other half pixel inside it (none at 1x, where the hairline is already the pixel). */
 	.set-number-box:hover {
-		box-shadow: inset 0 0 0 1px var(--ink-4);
+		border-color: var(--ink-4);
+		box-shadow: inset 0 0 0 calc(1px - var(--hairline)) var(--ink-4);
 	}
 	.set-number-box:focus {
 		outline: none;
 		background: var(--well);
-		box-shadow: inset 0 0 0 1px var(--ink-3);
+		border-color: var(--ink-3);
+		box-shadow: inset 0 0 0 calc(1px - var(--hairline)) var(--ink-3);
 	}
 
 	/* ----------------------------------------------------------- keycap */
@@ -695,10 +704,10 @@
 		display: inline-flex;
 		height: 22px;
 		align-items: center;
-		padding: 0 6px;
+		padding: 0 calc(6px - var(--hairline));
+		border: var(--hairline) solid var(--line-strong);
 		border-radius: var(--radius-chip);
 		background: var(--well);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
 		font-family: var(--font-mono);
 		font-size: var(--text-sm);
 		line-height: 1;
@@ -720,7 +729,7 @@
 	}
 	.set-pane .hotkey-key:hover .set-keycap,
 	.set-pane .hotkey-key[aria-pressed="true"] .set-keycap {
-		box-shadow: inset 0 0 0 var(--hairline) var(--ink-3);
+		border-color: var(--ink-3);
 	}
 
 	/* ------------------------------------------------- forms on sub-pages
@@ -1296,7 +1305,8 @@
 		background: var(--fill-hover);
 	}
 	:root:not([data-input="pointer"]) .set-pane .switch:focus-visible {
-		box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--ink-3);
+		/* 2 clear, then 1.5 at 2x and a whole pixel at 1x: a half-pixel ring drew lopsided at 1x. */
+		box-shadow: 0 0 0 2px var(--canvas), 0 0 0 calc(4px - var(--hairline)) var(--ink-3);
 	}
 }
 

@@ -1255,9 +1255,22 @@ pub(crate) async fn federation(
             teammates,
             features,
             comms,
-        } => room
-            .federation_roster(desk_id, teammates, features, comms)
-            .map(|()| Value::Null),
+            reach,
+        } => {
+            // Where the other desk is dialled back is said only under the
+            // word that says this desk reads it.
+            let reach = reach.filter(|_| {
+                features
+                    .iter()
+                    .any(|said| said == crate::linked::DIALS_BACK)
+            });
+            room.federation_roster(desk_id, teammates, features, comms)
+                .and_then(|()| match reach {
+                    Some(reach) => room.federation_reach(desk_id, reach),
+                    None => Ok(()),
+                })
+                .map(|()| Value::Null)
+        }
         // The ask carries nothing: a frame that says more is not it.
         Command::FederationAskComms {}
             if frame

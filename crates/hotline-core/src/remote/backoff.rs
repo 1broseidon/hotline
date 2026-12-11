@@ -73,6 +73,9 @@ pub(super) enum Dialled {
     Stood(Duration),
     /// It failed.
     Failed,
+    /// There was nothing to dial, and something changed that may give it
+    /// somewhere: it looks again at once, the schedule started over.
+    Waited,
 }
 
 /// Dials `desk_id` with `dial` for as long as it says to go on, waiting out
@@ -100,6 +103,10 @@ pub(super) async fn keep_dialing<F>(
                 reach = Reach::watch();
             }
             Dialled::Failed => {}
+            Dialled::Waited => {
+                backoff = Backoff::default();
+                continue;
+            }
         }
         tokio::select! {
             () = cancel.cancelled() => return,

@@ -534,6 +534,13 @@ fn decode_key(key: &str) -> Result<[u8; 32], String> {
         .and_then(|k| k.try_into().ok())
         .ok_or("Invalid desk identity key.".into())
 }
+/// Whether a linked desk's address for itself is one a dial may be sent to:
+/// the shape every desk address is held to ([`endpoint`]), at most 512
+/// characters. A hint, never identity: the dial is sealed to the pinned key.
+pub(crate) fn link_endpoint(raw: &str) -> bool {
+    raw.len() <= 512 && endpoint(raw, "v2/link").is_ok()
+}
+
 fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
     let mut url = url::Url::parse(base).map_err(|_| "Invalid desk URL.")?;
     if url.scheme() != "https"

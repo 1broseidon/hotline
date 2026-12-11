@@ -18,7 +18,7 @@
 
 use super::{Room, lock, now_ms};
 use crate::contract::Persona;
-use crate::contract::{LinkSide, LinkedDelivery, LinkedTeammate, Profile};
+use crate::contract::{LinkReach, LinkSide, LinkedDelivery, LinkedTeammate, Profile};
 use crate::linked::{self, CallError, Known, Record};
 
 mod comms;
@@ -264,6 +264,49 @@ impl Room {
         }
         let moved = self.links.set_roster(desk_id, teammates, features, comms);
         self.roster_heard(desk_id, opened || moved, moved);
+        Ok(())
+    }
+
+    /// The desk that made the link with `desk_id` said over the link where
+    /// it can be dialled back (task-607, `dialback`): kept on the link's
+    /// record as its endpoints, each one only as far as it is a desk address
+    /// a dial may go to (HTTPS, no credentials, query or fragment), so this
+    /// desk dials it too, and the dialler waiting on the link looks again.
+    /// Only on the desk that was linked with: the desk that made the link
+    /// dials where it is paired. Nowhere at all keeps nothing, and this desk
+    /// only waits to be dialled. Dialled at once; written down when it
+    /// moved, at most every thirty seconds. Endpoints are hints: the dial is sealed to the key the
+    /// record already holds, never one a frame names.
+    pub(crate) fn federation_reach(&self, desk_id: &str, reach: LinkReach) -> Result<(), String> {
+        let record =
+            linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        let address = |address: Option<String>| {
+            address.filter(|address| crate::remote::client::link_endpoint(address))
+        };
+        let reach = Some(LinkReach {
+            url: address(reach.url),
+            public: address(reach.public),
+            relay: address(reach.relay),
+        })
+        .filter(LinkReach::any);
+        if record.dials {
+            return Ok(());
+        }
+        // Dialled from now on; written down for the next start as often as
+        // the record may be.
+        let moved = self.links.set_endpoints(desk_id, reach.clone());
+        if record.endpoints != reach && self.links.reach_to_write(desk_id) {
+            linked::update(&self.log, desk_id, |record| {
+                if record.dials || record.endpoints == reach {
+                    return false;
+                }
+                record.endpoints.clone_from(&reach);
+                true
+            })?;
+        }
+        if moved {
+            self.links.touch(desk_id);
+        }
         Ok(())
     }
 

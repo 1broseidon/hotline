@@ -6,7 +6,8 @@ import { allDesks, LOCAL_DESK, wireFor } from "./desks";
  * The desks this computer's desk is linked with (ADR 0003), so their
  * teammates can see and message each other. Links are this computer's
  * desk's: it makes them, over the owner seat this window already holds on
- * the other desk, and it dials them. A link's channel opens and closes with
+ * the other desk, and it dials them; the other desk dials back where this
+ * one can be reached. A link's channel opens and closes with
  * no event the window hears, so what is shown is asked for again every few
  * seconds while anything is showing it, and not at all otherwise.
  */
@@ -347,7 +348,8 @@ export function linkedTeammateName(id: string, links: readonly DeskLink[]): stri
 export function linkWords(link: DeskLink): string {
 	if (link.state === "connected") return "Teammates linked";
 	if (link.error) return `Linked, can't reach it: ${link.error}`;
-	// The desk that made the link dials it again; the other only waits to be dialled, so "reconnecting"
-	// would say it was trying. Asleep is the word a sending teammate is told for the same state.
+	// A desk that dials (it made the link, or the desk that did said where to dial it back) says
+	// "reconnecting"; one that only waits to be dialled would say it was trying, so it is asleep,
+	// the word a sending teammate is told for the same state.
 	return link.dials ? "Linked, reconnecting…" : "Linked, asleep";
 }

@@ -12,14 +12,23 @@
 //! The channel is durable by being dialed again: a dial that fails waits
 //! with jittered backoff and tries again, for as long as the link exists,
 //! every five minutes once the other desk has been away five (`backoff.rs`).
+//! Since 0.53 (task-607) either side dials: the desk that made the link at
+//! the address it is paired with the other at, and the other desk back at
+//! the addresses the first said it can be dialled at (`dialback`, kept on
+//! its record), so a dialler asleep or slow to come back does not strand the
+//! link. Neither dials while a channel is open, whoever dialled it, and two
+//! opened at once settle on one (`linked::Links::opened_while`). A desk that
+//! cannot be dialled — its Remote off, or reached only on a network the
+//! other desk is not on — says nowhere, and the other only waits for it.
 //! Messages meanwhile wait in each desk's exchange queue. An authenticated
-//! refusal from the other desk means it ended the link, and this side ends
-//! it too.
+//! refusal from the desk that was linked with means it ended the link, and
+//! the desk that made it ends it too; the other way it only stops dialling
+//! back, as a desk too old to know its key would refuse it too.
 use super::backoff::Dialled;
 use super::client::{Client, OpenError};
 use super::server::Seat;
 use super::*;
-use crate::contract::LinkedTeammate;
+use crate::contract::{LinkReach, LinkedTeammate};
 use crate::linked::{self, Call, CallError, DeskLink, Record};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
@@ -72,8 +81,8 @@ impl Remote {
                     this_desk_id: self.status_desktop_id(),
                     asking: record.asking,
                     asked: record.asked_at.is_some(),
+                    dials: record.dials || self.endpoints_of(&record).is_some(),
                     desk_id: record.desk_id,
-                    dials: record.dials,
                     state,
                     error,
                     teammates,
@@ -107,6 +116,11 @@ impl Remote {
             .into_iter()
             .find(|desk| desk.desk_id == desk_id)
             .ok_or("Connect to that desk first, then link with it.")?;
+        // One record per key: a desk paired here under a key another link
+        // holds is that link's desk.
+        if linked::key_elsewhere(log, desk_id, &desk.desk_key) {
+            return Err(linked::UNLINK_FIRST.into());
+        }
         let (_, public) = self.noise_keys()?;
         let mut owner = Client::new(self.store.clone())
             .open(&desk, None)
@@ -158,7 +172,9 @@ impl Remote {
                 desk_id: desk_id.to_string(),
                 name,
                 dials: true,
-                key: None,
+                // The key this computer paired with that desk under, which
+                // every dial to it pins: what that desk dials back with.
+                key: Some(desk.desk_key.clone()),
                 teammates: Vec::new(),
                 paused: false,
                 called: None,
@@ -167,6 +183,7 @@ impl Remote {
                 declined_at: None,
                 asking: false,
                 ask_open: false,
+                endpoints: None,
             },
         )?;
         // A link made again after an unlink starts from nothing.
@@ -193,8 +210,24 @@ impl Remote {
         {
             return Err("That is not a desk identity key.".into());
         }
-        if linked::record(log, desk_id).is_some_and(|record| record.dials) {
-            return Err("This desk already links with that one from here.".into());
+        // One record per desk id and per key (task-613): a key another link
+        // here holds proves that link's desk, not this one.
+        if linked::key_elsewhere(log, desk_id, key) {
+            return Err(linked::UNLINK_FIRST.into());
+        }
+        // A link this desk made with that desk already: the ask is folded
+        // into it, never stored twice (task-613). Both desks made the link
+        // at once, or that desk lost it unheard and makes it again: this
+        // desk keeps its record, takes that desk's key for its door if it
+        // had none, and both dial (`linked::Links::opened_while`).
+        if let Some(record) = linked::record(log, desk_id).filter(|record| record.dials) {
+            if record.key.as_deref().is_some_and(|kept| kept != key) {
+                return Err(linked::UNLINK_FIRST.into());
+            }
+            linked::update(log, desk_id, |record| {
+                record.key.replace(key.to_string()).is_none()
+            })?;
+            return Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}));
         }
         // A link accepted again — the other desk ended it while this one
         // could not hear, and linked again — ends the old one first, with
@@ -221,6 +254,7 @@ impl Remote {
                 declined_at: None,
                 asking: false,
                 ask_open: false,
+                endpoints: None,
             },
         )?;
         Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}))
@@ -239,7 +273,7 @@ impl Remote {
                 links.call(desk_id, "federation.unlink", json!({})),
             )
             .await;
-        } else if record.dials {
+        } else if record.dials || self.endpoints_of(&record).is_some() {
             // The other desk only hears from this one by being dialed, so
             // one last dial says goodbye. If it is away it will refuse this
             // desk's key when it next answers, and is told then: no, it
@@ -270,7 +304,13 @@ impl Remote {
     }
 
     async fn say_goodbye(&self, desk_id: &str) -> Result<(), OpenError> {
-        let mut channel = self.open_link(desk_id).await?;
+        let record = linked::record(&self.agents()?.log, desk_id)
+            .ok_or("This desk is not linked with that one.")?;
+        let desk = self
+            .dial_target(&record)
+            .map_err(OpenError::Unreachable)?
+            .ok_or("That desk cannot be dialled from here.")?;
+        let mut channel = self.open_link(&desk).await?;
         let goodbye = json!({"id": 1, "cmd": "federation.unlink", "params": {}});
         channel
             .send(Message::text(goodbye.to_string()))
@@ -289,30 +329,120 @@ impl Remote {
         Ok(())
     }
 
-    /// Dials every link this desk made. Called once the desk is up.
+    /// Keeps every link up from this side. Called once the desk is up.
     pub(super) fn restore_links(self: &Arc<Self>) {
         let Ok(agents) = self.agents() else {
             return;
         };
         for record in linked::records(&agents.log) {
-            if record.dials {
-                self.dial(record.desk_id);
-            }
+            self.dial(record.desk_id);
         }
     }
 
-    async fn open_link(&self, desk_id: &str) -> Result<client::Connection, OpenError> {
-        let desk = relay::paired(&self.root)
-            .into_iter()
-            .find(|desk| desk.desk_id == desk_id)
-            .ok_or("This computer no longer pairs with that desk. Connect to it again.")?;
+    /// Where this desk dials the other desk of `record`: where it is paired
+    /// with it, on the desk that made the link; otherwise the record's own
+    /// endpoints, under the key the record holds. None while there are none:
+    /// this desk only waits to be dialled. The desk that made the link and
+    /// no longer pairs with that desk, nor holds endpoints, is told so.
+    fn dial_target(&self, record: &Record) -> Result<Option<client::PairedDesk>, String> {
+        if record.dials
+            && let Some(desk) = relay::paired(&self.root)
+                .into_iter()
+                .find(|desk| desk.desk_id == record.desk_id)
+        {
+            return Ok(Some(desk));
+        }
+        let endpoints = self.endpoints_of(record);
+        let held = endpoints.as_ref().zip(record.key.as_ref());
+        let Some((reach, key)) = held else {
+            return if record.dials {
+                Err("This computer no longer pairs with that desk. Connect to it again.".into())
+            } else {
+                Ok(None)
+            };
+        };
+        let Some(url) = reach
+            .url
+            .clone()
+            .or_else(|| reach.public.clone())
+            .or_else(|| reach.relay.clone())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(client::PairedDesk {
+            desk_id: record.desk_id.clone(),
+            name: record.name.clone(),
+            public: reach.public.clone().filter(|public| *public != url),
+            relay: reach.relay.clone().filter(|relay| *relay != url),
+            url,
+            desk_key: key.clone(),
+            relay_declined: false,
+        }))
+    }
+
+    /// Where the other desk of `record` can be dialled: what it last said
+    /// over the link in this run, else what its record kept.
+    fn endpoints_of(&self, record: &Record) -> Option<LinkReach> {
+        self.link_registry()
+            .ok()
+            .and_then(|links| links.endpoints(&record.desk_id))
+            .unwrap_or_else(|| record.endpoints.clone())
+    }
+
+    async fn open_link(&self, desk: &client::PairedDesk) -> Result<client::Connection, OpenError> {
         let (private, _) = self.noise_keys()?;
         Client::new(self.store.clone())
-            .link(&desk, &private, &self.status_desktop_id())
+            .link(desk, &private, &self.status_desktop_id())
             .await
     }
 
-    /// Keeps dialing a link this desk made, for as long as it exists.
+    /// The desk that made a link takes the key its dial to the other desk
+    /// just opened under — the one it paired with that desk under — as the
+    /// key that may open its own `/v2/link` for the link, so that desk can
+    /// dial it back (task-607). A link made before 0.53 learns it here.
+    fn trust_back(&self, desk_id: &str, key: &str) {
+        let Ok(agents) = self.agents() else {
+            return;
+        };
+        if linked::key_elsewhere(&agents.log, desk_id, key) {
+            return;
+        }
+        let _ = linked::update(&agents.log, desk_id, |record| {
+            if !record.dials || record.key.as_deref() == Some(key) {
+                return false;
+            }
+            record.key = Some(key.to_string());
+            true
+        });
+    }
+
+    /// Where the desk with `desk_id` can dial this one back, as this desk
+    /// says it in its roster there: a pairing code's addresses, as far as
+    /// that desk can use them. Nowhere while Remote is off here. This
+    /// desk's own listener only on a network the two share (`near`, an
+    /// address of this desk's in the same private range as the address it
+    /// is paired with that desk at); its public address and relay are made
+    /// to be reached from anywhere.
+    fn link_reach(&self, near: Option<&str>) -> LinkReach {
+        let s = lock(&self.state);
+        if s.endpoints.is_empty() {
+            return LinkReach::default();
+        }
+        let url = near.and_then(|there| near_endpoint(&s.endpoints, there));
+        LinkReach {
+            public: self
+                .public_endpoint_of(&s)
+                .filter(|public| Some(public) != url.as_ref()),
+            relay: s.relay.url.clone(),
+            url,
+        }
+    }
+
+    /// Keeps a link up from this side for as long as it exists (task-607):
+    /// the desk that made it dials where it is paired with the other; the
+    /// other dials it back where it said it can be, and while it has said
+    /// nowhere only waits to be dialled. Neither dials while a channel is
+    /// open, whoever dialled it.
     fn dial(self: &Arc<Self>, desk_id: String) {
         let Ok(links) = self.link_registry() else {
             return;
@@ -332,22 +462,65 @@ impl Remote {
                 // Each dial borrows what the task owns.
                 let (remote, desk_id, cancel, links) = (&remote, &desk_id, &cancel, &links);
                 async move {
-                if !linked::record(log, desk_id).is_some_and(|record| record.dials) {
+                // Taken before anything is looked at, so a change after it counts.
+                let changes = links.changes(desk_id);
+                let mut changed = std::pin::pin!(changes.notified());
+                changed.as_mut().enable();
+                let Some(record) = linked::record(log, desk_id) else {
                     return Dialled::Stop;
+                };
+                // Open already, whoever dialled it: nothing to dial until it closes.
+                if links.is_open(desk_id) {
+                    let since = tokio::time::Instant::now();
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Dialled::Stop,
+                        () = links.until_closed(desk_id) => {}
+                    }
+                    return Dialled::Stood(since.elapsed());
                 }
+                let desk = match remote.dial_target(&record) {
+                    Ok(Some(desk)) => desk,
+                    // Nowhere to dial: this side waits, to be dialled or told where.
+                    Ok(None) => {
+                        tokio::select! {
+                            biased;
+                            () = cancel.cancelled() => return Dialled::Stop,
+                            () = changed => {}
+                        }
+                        return Dialled::Waited;
+                    }
+                    Err(error) => {
+                        links.closed(desk_id, None, Some(error));
+                        return Dialled::Failed;
+                    }
+                };
                 let opened = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return Dialled::Stop,
-                    opened = remote.open_link(desk_id) => opened,
+                    opened = remote.open_link(&desk) => opened,
                 };
                 match opened {
                     // Unlinked while this dial was opening: the channel is
                     // dropped unused, and nothing of the link is made again.
                     Ok(_) if cancel.is_cancelled() => Dialled::Stop,
                     Ok(channel) => {
+                        if record.dials {
+                            remote.trust_back(desk_id, &desk.desk_key);
+                        }
                         let opened = tokio::time::Instant::now();
-                        session(remote.clone(), channel, desk_id.clone(), cancel.clone()).await;
+                        session(remote.clone(), channel, desk_id.clone(), cancel.clone(), true).await;
                         Dialled::Stood(opened.elapsed())
+                    }
+                    // Dialling back, refused: that desk does not take this
+                    // one's key (it ended the link unheard, or is too old to
+                    // know it). This side stops dialling back and waits, as
+                    // before 0.53, until that desk says where again.
+                    Err(OpenError::Revoked) if !record.dials => {
+                        links.set_endpoints(desk_id, None);
+                        let _ = linked::update(log, desk_id, |record| record.endpoints.take().is_some());
+                        links.closed(desk_id, None, None);
+                        Dialled::Failed
                     }
                     // Only the pinned desk can say this, and it says it when
                     // its link record is gone: it ended the link.
@@ -391,10 +564,65 @@ impl Remote {
         }
         let public = URL_SAFE_NO_PAD.encode(public);
         let Agents { log, parts, .. } = self.agents().ok()?;
+        // Either desk of a link may dial it (task-607): the key its record
+        // names opens it, whoever made the link.
         linked::record(log, desk_id)
-            .filter(|record| !record.dials && record.key.as_deref() == Some(public.as_str()))?;
+            .filter(|record| record.key.as_deref() == Some(public.as_str()))?;
         Some(parts.links.as_ref()?.token(desk_id).child_token())
     }
+}
+
+/// The private range an address is in, if it is in one: loopback, 10/8,
+/// 172.16/12, 192.168/16, 100.64/10 (carrier grade, a tailnet's), or an IPv6
+/// unique local one. None for an address on the internet.
+fn private_range(ip: std::net::IpAddr) -> Option<u8> {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(ip) if ip.is_loopback() => Some(0),
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            match (a, b) {
+                (10, _) => Some(1),
+                (172, 16..=31) => Some(2),
+                (192, 168) => Some(3),
+                (100, 64..=127) => Some(4),
+                _ => None,
+            }
+        }
+        IpAddr::V6(ip) if ip.is_loopback() => Some(0),
+        IpAddr::V6(ip) if ip.is_unique_local() => Some(5),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// This desk's own address among `endpoints` that a desk this one is paired
+/// with at `there` can reach too: one in the same private range as
+/// `there`'s address, or, for a `.local` name, this desk's first address in
+/// any private range but loopback. None for a desk reached over the
+/// internet or by any other name: this desk's own listener is not reached
+/// from there, and saying it would only have that desk dial it for nothing.
+pub(super) fn near_endpoint(endpoints: &[String], there: &str) -> Option<String> {
+    let range_of = |url: &str| match url::Url::parse(url).ok()?.host()? {
+        url::Host::Ipv4(ip) => private_range(ip.into()),
+        url::Host::Ipv6(ip) => private_range(ip.into()),
+        url::Host::Domain(_) => None,
+    };
+    let wanted = match url::Url::parse(there).ok()?.host()? {
+        url::Host::Domain(name) if name.eq_ignore_ascii_case("localhost") => Some(0),
+        url::Host::Domain(name) if name.to_ascii_lowercase().ends_with(".local") => None,
+        url::Host::Domain(_) => return None,
+        url::Host::Ipv4(ip) => Some(private_range(ip.into())?),
+        url::Host::Ipv6(ip) => Some(private_range(ip.into())?),
+    };
+    endpoints
+        .iter()
+        .find(|endpoint| {
+            range_of(endpoint).is_some_and(|range| match wanted {
+                Some(wanted) => range == wanted,
+                None => range != 0,
+            })
+        })
+        .cloned()
 }
 
 /// What a desk's refusal to link says to the person. A desk from before
@@ -496,6 +724,10 @@ where
     let Some((channel, desk_id, link, _seated)) = established else {
         return;
     };
+    // That desk is heard from: this side keeps the link up too from now on,
+    // dialling back once it says where (one dialler per link, however often
+    // this is asked).
+    remote.dial(desk_id.clone());
     // Remote going off, or the relay that carried this, ends it too.
     let ended = link.clone();
     let relayed = match &seat {
@@ -510,22 +742,27 @@ where
         }
         ended.cancel();
     });
-    session(remote, channel, desk_id, link).await;
+    session(remote, channel, desk_id, link, false).await;
     watch.abort();
     drop(seat);
 }
 
-/// One open channel between two linked desks, from either end, until it
-/// closes or the link ends.
+/// One open channel between two linked desks, from either end (`ours`:
+/// this desk dialled it), until it closes, the link ends, or the pair
+/// settles on another channel.
 async fn session<S>(
     remote: Arc<Remote>,
     channel: super::channel::Channel<S>,
     desk_id: String,
-    cancel: CancellationToken,
+    ended: CancellationToken,
+    ours: bool,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let Ok(Agents { room, parts, .. }) = remote.agents() else {
+    let Ok(Agents {
+        room, parts, log, ..
+    }) = remote.agents()
+    else {
         return;
     };
     let Some(links) = parts.links.clone() else {
@@ -535,13 +772,32 @@ async fn session<S>(
     let mut channel = channel.limited(FRAME_MAX);
     let mut throttled = false;
     let (calls, mut waiting) = mpsc::channel::<Call>(32);
-    // A link ended while this channel was opening is not registered again.
-    let Some(generation) = links.opened_while(&desk_id, &cancel, calls) else {
+    let cancel = ended.child_token();
+    let opening = linked::Opening::new(&remote.status_desktop_id(), &desk_id, ours, cancel.clone());
+    // A link ended while this channel was opening is not registered again,
+    // nor is one the pair does not keep while another stands.
+    let Some(generation) = links.opened_while(&desk_id, &ended, calls, opening) else {
+        let _ = tokio::time::timeout(STEP_WITHIN, channel.close()).await;
         return;
     };
+    // The desk that made the link says where it can be dialled back, to a
+    // desk that said it dials back: the address it is paired with that desk
+    // at says which network they share.
+    let near = linked::record(log, &desk_id)
+        .filter(|record| record.dials)
+        .map(|_| {
+            relay::paired(&remote.root)
+                .into_iter()
+                .find(|desk| desk.desk_id == desk_id)
+                .map(|desk| desk.url)
+        });
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;
-    let mut published: Option<(Vec<LinkedTeammate>, Option<crate::contract::LinkSide>)> = None;
+    let mut published: Option<(
+        Vec<LinkedTeammate>,
+        Option<crate::contract::LinkSide>,
+        Option<LinkReach>,
+    )> = None;
     let mut roster = tokio::time::interval(ROSTER_EVERY);
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
@@ -550,12 +806,18 @@ async fn session<S>(
     // sender, and the other desk takes only senders it has been shown. It is
     // the channel's hello too: its `features` say what this desk takes, and
     // `comms` this desk's side of the link's switch. While either side is
-    // off it names nobody.
+    // off it names nobody. `reach` goes once the other desk's hello has
+    // said `dialback`, never to a desk that has not.
     let nudge = links.nudger(&desk_id);
     let mut publish = |next: &mut i64| {
+        let reach = near
+            .as_ref()
+            .filter(|_| links.takes(&desk_id, linked::DIALS_BACK) == Some(true))
+            .map(|near| remote.link_reach(near.as_deref()));
         let now = (
             room.federation_roster_entries(&desk_id),
             room.link_side(&desk_id),
+            reach,
         );
         if published.as_ref() == Some(&now) {
             return None;
@@ -564,6 +826,9 @@ async fn session<S>(
         let mut params = json!({"teammates": now.0, "features": linked::FEATURES});
         if let Some(side) = now.1 {
             params["comms"] = json!(side);
+        }
+        if let Some(reach) = &now.2 {
+            params["reach"] = json!(reach);
         }
         let frame = json!({"id": *next, "cmd": "federation.roster", "params": params});
         published = Some(now);

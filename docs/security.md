@@ -2674,6 +2674,17 @@ it lets a colleague use another's tools.
   seat the person already holds there. Both are owner or local desk commands.
   The grant is the other desk's own Noise key, kept on the dialled desk's
   record; it is not a device grant and an owner pairing does not open it.
+  Since 0.53 (task-607) the desk that made the link keeps the other's key
+  too, the one it paired with it under and its own dials pin, so the other
+  desk can dial it back: each desk's `/v2/link` admits only the key its
+  record names, under the same `Seat::Link`, which may do no more than
+  before. The desk that was linked with also keeps up to three addresses
+  the other said over the link itself (`reach`: its own listener only on a
+  private network the two share, its public address, its relay), each an
+  HTTPS address without credentials, query or fragment, written at most
+  every 30 s. They are hints, never identity: a dial is the sealed handshake
+  to the record's key. One record per desk id and per key: a key another
+  link holds is refused ("Unlink that desk first.").
   A linked teammate reaches a teammate here only by an inbox item (0.51),
   and only as a participant with nothing granted: its first item to each
   receiver raises the person's first-contact card **on this desk**, whatever
@@ -2778,7 +2789,8 @@ it lets a colleague use another's tools.
   fetch holds up only that link's own task, 30 seconds a piece, and the
   item expires at its three days. Ending the link stops all of it. Ending a link from the
   dialing desk while the other cannot be reached leaves the other holding a
-  link that never dials again, shown offline, until it is ended there too.
+  link that never dials again, shown offline, until it is ended there too:
+  a desk dialling back that is refused only stops dialling back.
 
 ## Allow cross-desk communications (0.51)
 

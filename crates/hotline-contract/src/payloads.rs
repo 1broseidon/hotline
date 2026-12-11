@@ -543,6 +543,38 @@ pub enum LinkSide {
     Declined,
 }
 
+/// Where the desk that made a link can be dialled by the other one (0.53,
+/// the `dialback` feature): the addresses a pairing code of its would carry,
+/// as far as the other desk can use them. It is said only to a desk whose
+/// roster said `dialback`, and only by the desk that made the link. Every
+/// address absent says that it cannot be dialled at all: its Remote is off,
+/// or it is reached only on a network the other desk is not on; the other
+/// desk then only waits to be dialled, as before 0.53.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkReach {
+    /// Its own listener, said only when the two desks share a network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub url: Option<String>,
+    /// The person's public address for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub public: Option<String>,
+    /// Its address on the relay it stands in on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relay: Option<String>,
+}
+
+impl LinkReach {
+    /// Whether it names anywhere to dial.
+    pub fn any(&self) -> bool {
+        self.url.is_some() || self.public.is_some() || self.relay.is_some()
+    }
+}
+
 /// The answer to `federation.ask_comms`: the asked desk's side now, or none
 /// when it cannot take the ask now (held after a restore, restarting), and
 /// the asking desk asks again later.
@@ -569,7 +601,9 @@ pub struct DeskLink {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub own_name: Option<String>,
-    /// Whether this desk made the link and dials the other.
+    /// Whether this desk dials the other: it made the link, or the desk that
+    /// made it said where it can be dialled. False, this desk only waits to
+    /// be dialled.
     pub dials: bool,
     pub state: DeskLinkState,
     /// Why the channel is not open, when this desk knows.

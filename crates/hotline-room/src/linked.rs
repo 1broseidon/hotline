@@ -5,8 +5,12 @@
 //! operator's action and removed by either side. The desk that made the link
 //! dials the other one's sealed `/v2/link` with its own desk key, which the
 //! other side's record names; the channel then carries traffic both ways
-//! (`remote/link.rs`). Nothing crosses it but the `federation.*` commands:
-//! each side's roster metadata and messages for the exchange queue.
+//! (`remote/link.rs`). Since 0.53 the other desk dials it back too, where
+//! the desk that made the link said it can be dialled (`dialback`), so
+//! whichever of the two can reach the other keeps the link up; two channels
+//! open at once between the pair settle on one ([`Links::opened_while`]).
+//! Nothing crosses it but the `federation.*` commands: each side's roster
+//! metadata and messages for the exchange queue.
 //!
 //! A teammate on a linked desk is known here by a node-qualified id,
 //! `deskId/personaId`. It is never a persona in this room's roster: what
@@ -14,7 +18,7 @@
 //! and gone when the link is, plus the last names it had, kept on the record
 //! so a message can be addressed and queued while the other desk is away.
 
-use hotline_contract::{Capabilities, LinkSide, LinkedTeammate, Profile, WorkingOn};
+use hotline_contract::{Capabilities, LinkReach, LinkSide, LinkedTeammate, Profile, WorkingOn};
 pub use hotline_contract::{DeskLink, DeskLinkState};
 use hotline_store::log::{Log, StreamId};
 // The grammar of a node-qualified id is pure strings, so it lives in `paths`
@@ -37,9 +41,14 @@ const TEAMMATES_MAX: usize = 200;
 /// answers, said in the roster that opens every channel: `asides`, the
 /// `aside` delivery; `inbox`, the `item` and `receipt` deliveries; and
 /// `comms`, its side of "Allow cross-desk communications" in every roster and
-/// the `federation.ask_comms` ask. A desk older than a word says nothing of
-/// it, and is sent none of it.
-pub const FEATURES: &[&str] = &["asides", INBOX, COMMS];
+/// the `federation.ask_comms` ask; `dialback`, that it dials the desk that
+/// made the link back where that desk says it can be (`reach` in a roster).
+/// A desk older than a word says nothing of it, and is sent none of it.
+pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK];
+
+/// The feature a desk keeps a link up from its own side under, dialling the
+/// desk that made it back (0.53).
+pub const DIALS_BACK: &str = "dialback";
 
 /// The feature a desk speaks "Allow cross-desk communications" under (0.51).
 pub const COMMS: &str = "comms";
@@ -63,12 +72,25 @@ pub struct Record {
     pub desk_id: String,
     /// What the other desk calls itself.
     pub name: String,
-    /// Whether this desk made the link, and so is the one that dials.
+    /// Whether this desk made the link. It dials the other desk at the
+    /// address it is paired with it at.
     pub dials: bool,
-    /// The other desk's Noise public key, on the desk that is dialled: the
-    /// only key that may open `/v2/link` for this link.
+    /// The other desk's Noise public key: the only key that may open
+    /// `/v2/link` here for this link, and the key a dial to that desk pins.
+    /// On the desk that was linked with, it came with the ask; on the desk
+    /// that made the link (0.53) it is the key it paired with that desk
+    /// under, so that desk can dial it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Where this desk dials the other one: up to three addresses (its own
+    /// listener, its public address, its relay). Hints, never identity: a
+    /// dial is the sealed handshake to [`Self::key`]. On the desk that was
+    /// linked with they are what the desk that made the link last said over
+    /// the link itself (`dialback`), and they change only by what it says
+    /// there. Absent, a desk that did not make the link only waits to be
+    /// dialled. Nothing else about the other desk's network is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoints: Option<LinkReach>,
     /// The other desk's teammates as they were last heard of, by id and
     /// name, so a message to one can be addressed and wait while the other
     /// desk is away. Nothing else about them is kept.
@@ -215,6 +237,18 @@ fn read(events: &[Value]) -> Vec<Record> {
         record.whole = whole;
     }
     records
+}
+
+/// What a link whose desk id or key another link here already holds is
+/// refused with: one record per desk id and per key (task-613).
+pub const UNLINK_FIRST: &str = "Unlink that desk first.";
+
+/// Whether a link here other than the one with `desk_id` holds `key`: a key
+/// proves one desk, so it is never another link's too.
+pub fn key_elsewhere(log: &Log, desk_id: &str, key: &str) -> bool {
+    records(log)
+        .iter()
+        .any(|record| record.desk_id != desk_id && record.key.as_deref() == Some(key))
 }
 
 pub fn record(log: &Log, desk_id: &str) -> Option<Record> {
@@ -491,6 +525,15 @@ struct Peer {
     budget: Budget,
     /// Whether a dial loop is running for it.
     dialing: bool,
+    /// Wakes whoever waits on this link's live half: a channel opened or
+    /// closed, or where the other desk is dialled back moved.
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    /// When where the other desk is dialled back was last written down.
+    reach_saved: Option<std::time::Instant>,
+    /// Where the other desk last said, over the link, it can be dialled back
+    /// (nowhere at all is `Some(None)`), once it has in this run: ahead of
+    /// the record, which is written at most every [`NAMES_EVERY`].
+    endpoints: Option<Option<LinkReach>>,
 }
 
 /// How often a linked desk's teammates' names may be written down. The
@@ -538,6 +581,33 @@ impl Budget {
 struct Live {
     generation: u64,
     calls: mpsc::Sender<Call>,
+    /// Whether this desk dialled it.
+    ours: bool,
+    /// Ends this channel alone, when the pair settles on another.
+    stop: CancellationToken,
+}
+
+/// A channel between two linked desks, as it opens on one of them.
+pub struct Opening {
+    /// This desk dialled it.
+    pub ours: bool,
+    /// It is the one the pair keeps when both desks dialled at once: the one
+    /// the desk with the lower id dialled. Both desks work it out alike.
+    pub first: bool,
+    /// Ends this channel alone.
+    pub stop: CancellationToken,
+}
+
+impl Opening {
+    /// A channel between this desk (`here`) and `there`, dialled by this
+    /// desk when `ours`, under `stop`.
+    pub fn new(here: &str, there: &str, ours: bool, stop: CancellationToken) -> Self {
+        Self {
+            ours,
+            first: ours == (here < there),
+            stop,
+        }
+    }
 }
 
 /// One count for every channel opened, however it was registered.
@@ -581,8 +651,14 @@ impl Links {
         {
             let mut peers = self.peers();
             let peer = peers.entry(desk_id.to_string()).or_default();
-            peer.live = Some(Live { generation, calls });
+            peer.live = Some(Live {
+                generation,
+                calls,
+                ours: false,
+                stop: CancellationToken::new(),
+            });
             peer.error = None;
+            peer.changed.notify_waiters();
         }
         generation
     }
@@ -591,21 +667,119 @@ impl Links {
     /// link ended first: forgotten (its peer gone) or `ended` cancelled. A
     /// channel that finished opening just after an unlink must not make its
     /// peer again, live, after `forget` took it away.
+    ///
+    /// One channel stands per link, whoever dialled it (task-607). Two open
+    /// at once, each desk having dialled the other, settle on the same one on
+    /// both desks: the one the desk with the lower id dialled
+    /// ([`Opening::first`]). The other is refused while that one stands, or
+    /// stopped when that one comes after it, so neither desk flips between
+    /// them. A channel dialled from the same side as the one open replaces
+    /// it: that side gave the old one up.
     pub fn opened_while(
         &self,
         desk_id: &str,
         ended: &CancellationToken,
         calls: mpsc::Sender<Call>,
+        opening: Opening,
     ) -> Option<u64> {
         let mut peers = self.peers();
         let peer = peers.get_mut(desk_id)?;
-        if ended.is_cancelled() || peer.cancel.is_cancelled() {
+        if ended.is_cancelled() || peer.cancel.is_cancelled() || opening.stop.is_cancelled() {
             return None;
         }
+        if let Some(live) = &peer.live
+            && live.ours != opening.ours
+            && !opening.first
+            && !live.stop.is_cancelled()
+        {
+            return None;
+        }
+        if let Some(old) = peer.live.take() {
+            old.stop.cancel();
+            // What the old channel's hello said is not this one's.
+            peer.roster = None;
+            peer.features.clear();
+        }
         let generation = next_generation();
-        peer.live = Some(Live { generation, calls });
+        peer.live = Some(Live {
+            generation,
+            calls,
+            ours: opening.ours,
+            stop: opening.stop,
+        });
         peer.error = None;
+        peer.changed.notify_waiters();
         Some(generation)
+    }
+
+    /// Whether the channel open now with `desk_id` is one this desk dialled;
+    /// none while none is open.
+    pub fn dialled_here(&self, desk_id: &str) -> Option<bool> {
+        Some(self.peers().get(desk_id)?.live.as_ref()?.ours)
+    }
+
+    /// What wakes whoever waits on this link: a channel opened or closed, or
+    /// where the other desk is dialled back moved.
+    pub fn changes(&self, desk_id: &str) -> std::sync::Arc<tokio::sync::Notify> {
+        self.peers()
+            .entry(desk_id.to_string())
+            .or_default()
+            .changed
+            .clone()
+    }
+
+    /// Where the other desk is dialled back moved: whoever waits on the link
+    /// looks again.
+    pub fn touch(&self, desk_id: &str) {
+        if let Some(peer) = self.peers().get(desk_id) {
+            peer.changed.notify_waiters();
+        }
+    }
+
+    /// Where the other desk said, over the link, it can be dialled back.
+    /// Answers whether that moved.
+    pub fn set_endpoints(&self, desk_id: &str, endpoints: Option<LinkReach>) -> bool {
+        let mut peers = self.peers();
+        let peer = peers.entry(desk_id.to_string()).or_default();
+        let said = Some(endpoints);
+        let moved = peer.endpoints != said;
+        peer.endpoints = said;
+        moved
+    }
+
+    /// Where the other desk last said it can be dialled back, in this run;
+    /// none when it has said nothing since this desk started.
+    pub fn endpoints(&self, desk_id: &str) -> Option<Option<LinkReach>> {
+        self.peers().get(desk_id)?.endpoints.clone()
+    }
+
+    /// Ends once no channel is open with `desk_id`.
+    pub async fn until_closed(&self, desk_id: &str) {
+        let changed = self.changes(desk_id);
+        loop {
+            let mut notified = std::pin::pin!(changed.notified());
+            notified.as_mut().enable();
+            if !self.is_open(desk_id) {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Whether where a linked desk said it is dialled back is to be written
+    /// down now: the first time, and then at most every [`NAMES_EVERY`], so
+    /// another desk cannot make this one write its room stream as fast as it
+    /// can send. What it says meanwhile waits for its next roster.
+    pub fn reach_to_write(&self, desk_id: &str) -> bool {
+        let mut peers = self.peers();
+        let peer = peers.entry(desk_id.to_string()).or_default();
+        let due = peer
+            .reach_saved
+            .is_none_or(|saved| saved.elapsed() >= NAMES_EVERY);
+        if due {
+            peer.reach_saved = Some(std::time::Instant::now());
+        }
+        due
     }
 
     /// A channel closed, or a dial failed, with why when there is a reason
@@ -623,6 +797,7 @@ impl Links {
             peer.live = None;
             peer.roster = None;
             peer.features.clear();
+            peer.changed.notify_waiters();
         }
         peer.error = error;
     }
@@ -868,6 +1043,7 @@ mod tests {
                 declined_at: None,
                 asking: false,
                 ask_open: false,
+                endpoints: None,
             },
         )
         .unwrap();
@@ -916,6 +1092,7 @@ mod tests {
                 declined_at: None,
                 asking: false,
                 ask_open: false,
+                endpoints: None,
             },
         )
         .unwrap();
@@ -1003,6 +1180,7 @@ mod tests {
                 declined_at: None,
                 asking: false,
                 ask_open: false,
+                endpoints: None,
             },
         )
         .unwrap();
@@ -1157,9 +1335,12 @@ mod tests {
         let links = Links::default();
         let dialer = links.dialer("grizzly").unwrap();
         let (calls, _waiting) = mpsc::channel::<Call>(1);
+        let ours = |token: &CancellationToken| {
+            Opening::new("laptop", "grizzly", true, token.child_token())
+        };
         // Opened while linked, it is live.
         let generation = links
-            .opened_while("grizzly", &dialer, calls.clone())
+            .opened_while("grizzly", &dialer, calls.clone(), ours(&dialer))
             .unwrap();
         assert!(links.is_open("grizzly"));
         links.closed("grizzly", Some(generation), None);
@@ -1167,13 +1348,120 @@ mod tests {
         // Unlinked while the next dial was opening: it finishes, and is refused.
         links.forget("grizzly");
         assert!(dialer.is_cancelled());
-        assert_eq!(links.opened_while("grizzly", &dialer, calls.clone()), None);
+        assert_eq!(
+            links.opened_while("grizzly", &dialer, calls.clone(), ours(&dialer)),
+            None
+        );
         assert!(!links.is_open("grizzly"));
         assert_eq!(links.state("grizzly"), (DeskLinkState::Offline, None));
         // Linked again, a new dialer opens under its own token, never the old one.
         let again = links.dialer("grizzly").unwrap();
-        assert_eq!(links.opened_while("grizzly", &dialer, calls.clone()), None);
-        assert!(links.opened_while("grizzly", &again, calls).is_some());
+        assert_eq!(
+            links.opened_while("grizzly", &dialer, calls.clone(), ours(&dialer)),
+            None
+        );
+        assert!(
+            links
+                .opened_while("grizzly", &again, calls, ours(&again))
+                .is_some()
+        );
         assert!(links.is_open("grizzly"));
+    }
+
+    /// task-607: each desk of a pair dialled the other at once. Whichever
+    /// order the two channels open in on either desk, both desks keep the
+    /// same one, the one the lower desk id dialled: the other is stopped or
+    /// refused. Dialled again while that one stands, the other is refused
+    /// again, and its closing never takes the kept one down, so neither
+    /// desk flips between them.
+    #[test]
+    fn two_channels_between_one_pair_settle_on_the_one_the_lower_desk_dialled() {
+        let (low, high) = ("desk-a", "desk-b");
+        for (here, there) in [(low, high), (high, low)] {
+            for ours_first in [true, false] {
+                let links = Links::default();
+                let link = links.dialer(there).unwrap();
+                let (calls, _waiting) = mpsc::channel::<Call>(1);
+                let open = |ours: bool| {
+                    let stop = link.child_token();
+                    let generation = links.opened_while(
+                        there,
+                        &link,
+                        calls.clone(),
+                        Opening::new(here, there, ours, stop.clone()),
+                    );
+                    (generation, stop)
+                };
+                let (first, first_stop) = open(ours_first);
+                assert!(first.is_some());
+                let (second, second_stop) = open(!ours_first);
+                // The one the lower desk dialled: this desk's own when it is the lower.
+                let kept_ours = here == low;
+                assert_eq!(
+                    links.dialled_here(there),
+                    Some(kept_ours),
+                    "{here} {ours_first}"
+                );
+                let (kept, dropped, dropped_stop) = if ours_first == kept_ours {
+                    (first, second, second_stop)
+                } else {
+                    (second, first, first_stop)
+                };
+                assert!(kept.is_some());
+                assert!(
+                    dropped.is_none() || dropped_stop.is_cancelled(),
+                    "the other channel is refused or stopped"
+                );
+                // The other side dials again while the kept one stands: refused.
+                let (again, _) = open(!kept_ours);
+                assert_eq!(again, None);
+                assert_eq!(links.dialled_here(there), Some(kept_ours));
+                // The dropped channel closing late changes nothing.
+                links.closed(there, dropped, Some("closed".into()));
+                assert!(links.is_open(there));
+                assert_eq!(links.state(there), (DeskLinkState::Connected, None));
+                // The kept one closing is the link down, and either side may open the next.
+                links.closed(there, kept, None);
+                assert!(!links.is_open(there));
+                assert!(open(!kept_ours).0.is_some());
+                assert_eq!(links.dialled_here(there), Some(!kept_ours));
+            }
+        }
+    }
+
+    /// A channel dialled from the same side as the one open replaces it and
+    /// stops it: that side gave it up. What its hello said goes with it.
+    #[test]
+    fn a_channel_dialled_again_from_the_same_side_replaces_the_one_it_gave_up() {
+        let links = Links::default();
+        let link = links.dialer("grizzly").unwrap();
+        let (calls, _waiting) = mpsc::channel::<Call>(1);
+        let old = link.child_token();
+        links
+            .opened_while(
+                "grizzly",
+                &link,
+                calls.clone(),
+                Opening::new("laptop", "grizzly", false, old.clone()),
+            )
+            .unwrap();
+        links.set_roster("grizzly", Vec::new(), vec![INBOX.into()], None);
+        assert_eq!(links.takes("grizzly", INBOX), Some(true));
+        let new = link.child_token();
+        links
+            .opened_while(
+                "grizzly",
+                &link,
+                calls,
+                Opening::new("laptop", "grizzly", false, new.clone()),
+            )
+            .unwrap();
+        assert!(old.is_cancelled());
+        assert!(!new.is_cancelled());
+        assert_eq!(
+            links.takes("grizzly", INBOX),
+            None,
+            "the new channel's hello is still to come"
+        );
     }
 }

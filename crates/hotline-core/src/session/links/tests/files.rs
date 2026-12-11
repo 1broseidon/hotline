@@ -1569,6 +1569,7 @@ async fn a_fetch_in_flight_at_an_unlink_lands_nothing_even_after_a_relink() {
             declined_at: None,
             asking: false,
             ask_open: false,
+            endpoints: None,
         },
     )
     .unwrap();

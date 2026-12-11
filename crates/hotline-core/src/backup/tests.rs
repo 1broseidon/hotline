@@ -2757,10 +2757,21 @@ fn room_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
 
 /// One start of the desk with `faults` set: what `apply` answered, or
 /// `None` when the start was killed.
-fn start(root: &Path, faults: &[(usize, Fault)]) -> Option<Result<Option<RestoreDone>, String>> {
+///
+/// Every start of a room runs under the one lock its test took (`held`),
+/// not a lock let go and taken again per start. A killed desk lets go by
+/// exiting; a test cannot. Here letting go is closing `desk.lock`, which
+/// frees the room only once no copy of that descriptor is open anywhere,
+/// and a child another test is starting in that moment holds a copy until
+/// its exec has closed it. Taken again straight away, the room reads as
+/// another desk's. `apply` needs the room held, and it is.
+fn start(
+    root: &Path,
+    held: &RoomLock,
+    faults: &[(usize, Fault)],
+) -> Option<Result<Option<RestoreDone>, String>> {
     fault::set(faults);
-    let lock = RoomLock::take(root).unwrap();
-    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(root, &lock)));
+    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(root, held)));
     fault::set(&[]);
     match answer {
         Ok(answer) => Some(answer),
@@ -2822,7 +2833,8 @@ fn a_swap_that_fails_at_any_step_keeps_every_part_of_the_room() {
     for at in 0..total {
         let (dir, log, before) = rollback_room(staged);
         let root = dir.path();
-        match start(root, &[(at, Fault::Fail)]).expect("not killed") {
+        let held = RoomLock::take(root).unwrap();
+        match start(root, &held, &[(at, Fault::Fail)]).expect("not killed") {
             Ok(None) => {
                 assert_put_back(root, &log, &before, &format!("failed at step {at}"));
                 let problem = status(root).restore_problem.unwrap();
@@ -2832,13 +2844,13 @@ fn a_swap_that_fails_at_any_step_keeps_every_part_of_the_room() {
             // fail and leave the restore made; the next start notes it again.
             Ok(Some(_)) if at == total - 1 => {
                 assert_restored_but_work(root, &log);
-                assert!(matches!(start(root, &[]), Some(Ok(Some(_)))));
+                assert!(matches!(start(root, &held, &[]), Some(Ok(Some(_)))));
                 assert_restored(root, &log, "cleared at the next start");
             }
             other => panic!("failed at step {at}: {other:?}"),
         }
         assert!(
-            matches!(start(root, &[]), Some(Ok(None))),
+            matches!(start(root, &held, &[]), Some(Ok(None))),
             "a second start after step {at} finds nothing to do"
         );
         assert!(!root.join(restore::WORK).exists(), "step {at}");
@@ -2854,11 +2866,12 @@ fn a_restore_killed_at_any_step_finishes_at_the_next_start() {
     for at in 0..total {
         let (dir, log, _before) = rollback_room(staged);
         let root = dir.path();
+        let held = RoomLock::take(root).unwrap();
         assert!(
-            start(root, &[(at, Fault::Kill)]).is_none(),
+            start(root, &held, &[(at, Fault::Kill)]).is_none(),
             "killed at {at}"
         );
-        let answer = start(root, &[]).expect("not killed");
+        let answer = start(root, &held, &[]).expect("not killed");
         assert!(
             matches!(answer, Ok(Some(_))),
             "after a kill at {at}: {answer:?}"
@@ -2893,12 +2906,13 @@ fn put_back_cut_short(staged: &Path, failed: usize) {
         for second in [Fault::Kill, Fault::Fail] {
             let (dir, log, before) = rollback_room(staged);
             let root = dir.path();
+            let held = RoomLock::take(root).unwrap();
             let name = format!("failed at {failed}, then {second:?} at {at}");
-            match start(root, &[(failed, Fault::Fail), (at, second)]) {
+            match start(root, &held, &[(failed, Fault::Fail), (at, second)]) {
                 None | Some(Ok(None) | Err(_)) => {}
                 Some(other) => panic!("{name}: {other:?}"),
             }
-            let answer = start(root, &[]).expect("not killed");
+            let answer = start(root, &held, &[]).expect("not killed");
             match answer {
                 Ok(None) => assert_put_back(root, &log, &before, &name),
                 // Stopped before it had noted that it was putting the room
@@ -2906,7 +2920,7 @@ fn put_back_cut_short(staged: &Path, failed: usize) {
                 Ok(Some(_)) if at == failed + 1 => assert_restored(root, &log, &name),
                 other => panic!("{name}: {other:?}"),
             }
-            assert!(matches!(start(root, &[]), Some(Ok(None))), "{name}");
+            assert!(matches!(start(root, &held, &[]), Some(Ok(None))), "{name}");
         }
     }
 }

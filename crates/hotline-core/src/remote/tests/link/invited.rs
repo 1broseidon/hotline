@@ -1,0 +1,571 @@
+//! Two desks linked by one's invitation (task-606 A.4-A.6): the claim makes
+//! a link record on each desk and nothing else, trusting the key the
+//! handshake proved; nothing opens until the inviting desk's person says
+//! yes to the code both desks show; then either desk keeps it up.
+use super::*;
+use crate::contract::{LinkInvited, LinkReach, PairKind};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+/// Grizzly makes a link invitation and the laptop claims it, as Add a desk
+/// does. Nothing is confirmed yet.
+async fn invited(laptop: &Linked, grizzly: &Linked) -> (SealedPairing, LinkInvited) {
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let claimed = laptop.remote.link_with(&invitation.link).await.unwrap();
+    (invitation, claimed)
+}
+
+/// [`invited`], confirmed at grizzly, and up on both desks.
+async fn linked(laptop: &Linked, grizzly: &Linked) {
+    let (invitation, _) = invited(laptop, grizzly).await;
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    until("linked both ways", || {
+        knows(laptop, "Lou") && knows(grizzly, "Clementine")
+    })
+    .await;
+}
+
+fn record(desk: &Linked, of: &Linked) -> Option<crate::linked::Record> {
+    crate::linked::record(&desk.log, &of.remote.status_desktop_id())
+}
+
+fn key(desk: &Linked) -> String {
+    URL_SAFE_NO_PAD.encode(desk.remote.noise_keys().unwrap().1)
+}
+
+/// A link claim of `invitation` under `private`, as desk `desk_id`.
+async fn claim(
+    invitation: &SealedPairing,
+    private: &[u8; 32],
+    desk_id: &str,
+    endpoints: Value,
+) -> Result<Value, String> {
+    let body = json!({
+        "secret": invitation.payload.secret,
+        "name": "Somebody",
+        "purpose": "link",
+        "deskId": desk_id,
+        "endpoints": endpoints,
+    });
+    let (reply, _) = client::claim_as(&invitation.payload, private, &body).await?;
+    Ok(serde_json::from_slice(&reply).unwrap())
+}
+
+fn somewhere() -> Value {
+    json!({"url": "https://192.0.2.7:8788"})
+}
+
+#[tokio::test]
+async fn link_claim_stores_the_proven_key_not_a_named_one() {
+    let grizzly = desk("lou", "Lou").await;
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let (private, public) = sealed::keypair().unwrap();
+    let (_, named) = sealed::keypair().unwrap();
+    // A key named in the claim is no field a claim has.
+    let mut body = json!({
+        "secret": invitation.payload.secret, "name": "Somebody", "purpose": "link",
+        "deskId": "somebody", "endpoints": somewhere(),
+    });
+    body["key"] = json!(URL_SAFE_NO_PAD.encode(named));
+    assert!(
+        client::claim_as(&invitation.payload, &private, &body)
+            .await
+            .is_err()
+    );
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 0);
+    let reply = claim(&invitation, &private, "somebody", somewhere())
+        .await
+        .unwrap();
+    assert_eq!(reply["deskId"], grizzly.remote.status_desktop_id());
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    let kept = crate::linked::record(&grizzly.log, "somebody").unwrap();
+    assert_eq!(kept.key, Some(URL_SAFE_NO_PAD.encode(public)));
+    assert_eq!(kept.unconfirmed, None);
+    assert!(!kept.dials, "the inviting desk did not make the link");
+}
+
+#[tokio::test]
+async fn link_by_invitation_gives_no_owner_seat_either_way() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    // Neither desk's key opens the other's device door, nor is either a device there.
+    for (from, to) in [(&laptop, &grizzly), (&grizzly, &laptop)] {
+        let (private, _) = from.remote.noise_keys().unwrap();
+        let there = client::PairedDesk {
+            desk_id: to.remote.status_desktop_id(),
+            name: "There".into(),
+            url: to.remote.status().endpoint.unwrap(),
+            desk_key: key(to),
+            public: None,
+            relay: None,
+            relay_declined: false,
+        };
+        assert_eq!(
+            client::door_as(&there, &private).await.unwrap(),
+            sealed::DEVICE_REJECTED
+        );
+        assert!(to.remote.devices().is_empty());
+    }
+    // Nor is either listed among the desks this computer opens.
+    assert!(crate::remote::relay::paired(laptop.root.path()).is_empty());
+    assert!(crate::remote::relay::paired(grizzly.root.path()).is_empty());
+}
+
+#[tokio::test]
+async fn known_desk_id_with_another_key_is_refused() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let (other, _) = sealed::keypair().unwrap();
+    let reply = claim(
+        &invitation,
+        &other,
+        &laptop.remote.status_desktop_id(),
+        somewhere(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply, json!({"refused": "linked"}));
+    assert_eq!(record(&grizzly, &laptop).unwrap().key, Some(key(&laptop)));
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 1);
+}
+
+#[tokio::test]
+async fn known_key_under_another_desk_id_is_refused() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let (private, _) = laptop.remote.noise_keys().unwrap();
+    let reply = claim(&invitation, &private, "another-desk", somewhere())
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({"refused": "linked"}));
+    assert!(crate::linked::record(&grizzly.log, "another-desk").is_none());
+    // The laptop's own check says the same of a desk it knows by another key.
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    crate::linked::update(&laptop.log, &grizzly.remote.status_desktop_id(), |record| {
+        record.key = Some(URL_SAFE_NO_PAD.encode([3u8; 32]));
+        true
+    })
+    .unwrap();
+    assert_eq!(
+        laptop
+            .remote
+            .link_with(&invitation.link)
+            .await
+            .err()
+            .as_deref(),
+        Some("Unlink that desk first.")
+    );
+}
+
+#[tokio::test]
+async fn same_desk_claiming_again_refreshes_one_record() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let before = record(&grizzly, &laptop).unwrap();
+    // Claimed again, a refresh changes nothing there until the yes, and the
+    // link keeps working meanwhile.
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let (private, _) = laptop.remote.noise_keys().unwrap();
+    let moved = json!({"url": "https://192.0.2.9:8788"});
+    let reply = claim(
+        &invitation,
+        &private,
+        &laptop.remote.status_desktop_id(),
+        moved.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(reply["deskId"].is_string(), "{reply}");
+    assert_eq!(
+        record(&grizzly, &laptop).unwrap().endpoints,
+        before.endpoints
+    );
+    assert_eq!(state(&grizzly), Some(DeskLinkState::Connected));
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    let after = record(&grizzly, &laptop).unwrap();
+    assert_eq!(
+        after.endpoints,
+        Some(serde_json::from_value::<LinkReach>(moved).unwrap())
+    );
+    assert_eq!(after.key, before.key);
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 1);
+    // From the laptop, through the real command, the same: one record each.
+    let (invitation, _) = invited(&laptop, &grizzly).await;
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 1);
+    assert_eq!(crate::linked::records(&laptop.log).len(), 1);
+}
+
+#[tokio::test]
+async fn self_link_by_invitation_is_refused() {
+    let grizzly = desk("lou", "Lou").await;
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    assert_eq!(
+        grizzly
+            .remote
+            .link_with(&invitation.link)
+            .await
+            .err()
+            .as_deref(),
+        Some("That invitation is this desk's.")
+    );
+    // Its own key under another id, or another key under its own id: no answer.
+    let (own, _) = grizzly.remote.noise_keys().unwrap();
+    assert!(
+        claim(&invitation, &own, "another-desk", somewhere())
+            .await
+            .is_err()
+    );
+    let (other, _) = sealed::keypair().unwrap();
+    assert!(
+        claim(
+            &invitation,
+            &other,
+            &grizzly.remote.status_desktop_id(),
+            somewhere()
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 0);
+    // The window stays open for the desk it was for.
+    assert!(grizzly.remote.pairing_open());
+}
+
+#[tokio::test]
+async fn endpoints_must_be_https_and_at_most_three() {
+    let grizzly = desk("lou", "Lou").await;
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let (private, _) = sealed::keypair().unwrap();
+    let long = format!("https://{}.example", "a".repeat(520));
+    for endpoints in [
+        json!({"url": "http://192.0.2.7:8788"}),
+        json!({"url": "https://user:pass@192.0.2.7:8788"}),
+        json!({"public": "https://desk.example/?token=t"}),
+        json!({"relay": "wss://relay.example/relay/desk"}),
+        json!({"url": long}),
+        // A fourth address has nowhere to go.
+        json!({"url": "https://192.0.2.7:8788", "public": "https://desk.example", "relay": "https://relay.example/relay/desk", "other": "https://192.0.2.8:8788"}),
+    ] {
+        assert!(
+            claim(&invitation, &private, "somebody", endpoints.clone())
+                .await
+                .is_err(),
+            "{endpoints}"
+        );
+    }
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 0);
+    let three = json!({"url": "https://192.0.2.7:8788", "public": "https://desk.example", "relay": "https://relay.example/relay/desk"});
+    assert!(
+        claim(&invitation, &private, "somebody", three)
+            .await
+            .unwrap()["deskId"]
+            .is_string()
+    );
+}
+
+#[tokio::test]
+async fn either_side_dials_and_only_the_recorded_key_is_let_in() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let (laptop_id, grizzly_id) = (
+        laptop.remote.status_desktop_id(),
+        grizzly.remote.status_desktop_id(),
+    );
+    let nowhere = LinkReach {
+        url: Some("https://127.0.0.1:9".into()),
+        public: None,
+        relay: None,
+    };
+    let reach = |desk: &Linked, of: &str, to: Option<LinkReach>| {
+        crate::linked::update(&desk.log, of, |record| {
+            record.endpoints = to.clone();
+            true
+        })
+        .unwrap();
+    };
+    // Both desks drop the link's channel and dial afresh, as after a sleep.
+    let afresh = || async {
+        crate::linked::Links::forget(&laptop.room.links(), &grizzly_id);
+        crate::linked::Links::forget(&grizzly.room.links(), &laptop_id);
+        until("closed", || {
+            !laptop.room.links().is_open(&grizzly_id) && !grizzly.room.links().is_open(&laptop_id)
+        })
+        .await;
+        laptop.remote.dial_link(grizzly_id.clone());
+        grizzly.remote.dial_link(laptop_id.clone());
+        until("linked again", || {
+            knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+        })
+        .await;
+    };
+    // The laptop cannot reach grizzly any more: grizzly dials it back.
+    let laptop_reach = record(&laptop, &grizzly).unwrap().endpoints;
+    reach(&laptop, &grizzly_id, Some(nowhere.clone()));
+    afresh().await;
+    // Grizzly cannot reach the laptop: the laptop dials it.
+    reach(&laptop, &grizzly_id, laptop_reach);
+    reach(&grizzly, &laptop_id, Some(nowhere));
+    afresh().await;
+    // On either desk, only the other's recorded key opens the link.
+    let (stranger, _) = sealed::keypair().unwrap();
+    for (to, from_id) in [(&laptop, &grizzly_id), (&grizzly, &laptop_id)] {
+        let there = client::PairedDesk {
+            desk_id: to.remote.status_desktop_id(),
+            name: "There".into(),
+            url: to.remote.status().endpoint.unwrap(),
+            desk_key: key(to),
+            public: None,
+            relay: None,
+            relay_declined: false,
+        };
+        assert!(matches!(
+            client::Client::new(to.store.clone())
+                .link(&there, &stranger, from_id)
+                .await,
+            Err(client::OpenError::Revoked)
+        ));
+    }
+    assert_eq!(state(&laptop), Some(DeskLinkState::Connected));
+}
+
+#[tokio::test]
+async fn unconfirmed_link_dials_nothing_and_lists_no_teammates() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let (invitation, claimed) = invited(&laptop, &grizzly).await;
+    // Grizzly keeps the laptop's key and nowhere to dial it.
+    let waiting = record(&grizzly, &laptop).unwrap();
+    assert!(waiting.unconfirmed.is_some());
+    assert_eq!(waiting.endpoints, None);
+    assert_eq!(waiting.key, Some(key(&laptop)));
+    // The laptop's dial is told to wait, and opens nothing on either desk.
+    let reached = record(&laptop, &grizzly).unwrap();
+    assert!(reached.unconfirmed.is_some());
+    let (private, _) = laptop.remote.noise_keys().unwrap();
+    let there = client::PairedDesk {
+        desk_id: grizzly.remote.status_desktop_id(),
+        name: claimed.name.clone(),
+        url: grizzly.remote.status().endpoint.unwrap(),
+        desk_key: key(&grizzly),
+        public: None,
+        relay: None,
+        relay_declined: false,
+    };
+    assert!(matches!(
+        client::Client::new(laptop.store.clone())
+            .link(&there, &private, &laptop.remote.status_desktop_id())
+            .await,
+        Err(client::OpenError::Unconfirmed)
+    ));
+    for desk in [&laptop, &grizzly] {
+        assert!(desk.remote.desk_links().unwrap().is_empty());
+        assert!(!desk.room.links().is_open(&claimed.desk_id));
+        assert!(
+            !desk
+                .room
+                .links()
+                .is_open(&laptop.remote.status_desktop_id())
+        );
+    }
+    // Yes: both list it, with the other's teammates.
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    until("linked both ways", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+    assert_eq!(record(&laptop, &grizzly).unwrap().unconfirmed, None);
+}
+
+#[tokio::test]
+async fn both_desks_show_the_same_code_for_a_link() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let (invitation, claimed) = invited(&laptop, &grizzly).await;
+    let shown = grizzly
+        .remote
+        .pairing_claim(&invitation.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.code, claimed.code);
+    assert_eq!(shown.kind, PairKind::Desk);
+    assert_eq!(claimed.desk_id, grizzly.remote.status_desktop_id());
+}
+
+#[tokio::test]
+async fn no_to_a_link_deletes_it_on_both_desks() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let (invitation, _) = invited(&laptop, &grizzly).await;
+    grizzly.remote.confirm(&invitation.id, false).unwrap();
+    assert!(record(&grizzly, &laptop).is_none());
+    // The laptop's waits out its last chance to be let in, then goes too.
+    assert!(record(&laptop, &grizzly).is_some());
+    laptop.remote.sweep_unconfirmed(now() + 6 * 60_000 + 1);
+    assert!(record(&laptop, &grizzly).is_none());
+}
+
+#[tokio::test]
+async fn an_unanswered_link_is_deleted_after_five_minutes() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let (invitation, _) = invited(&laptop, &grizzly).await;
+    grizzly
+        .remote
+        .sweep_unconfirmed(now() + 5 * 60_000 - 10_000);
+    assert!(record(&grizzly, &laptop).is_some());
+    grizzly.remote.sweep_unconfirmed(now() + 5 * 60_000 + 1);
+    assert!(record(&grizzly, &laptop).is_none());
+    assert!(grizzly.remote.confirm(&invitation.id, true).is_err());
+}
+
+/// Stands `desk` in on the relay `relay` serves, as "Pair a relay" does.
+async fn stand_in(desk: &Linked, relay: &Arc<Remote>) {
+    let invitation = relay.pairing_v2(DeviceRole::Owner).unwrap();
+    let server = client::Client::new(desk.store.clone())
+        .pair(&invitation.payload, "Home")
+        .await
+        .unwrap();
+    fs::write(
+        desk.root.path().join("desks.json"),
+        serde_json::to_vec(&vec![server.clone()]).unwrap(),
+    )
+    .unwrap();
+    desk.remote.relay_through(Some(server.desk_id)).unwrap();
+    until("standing in on the relay", || {
+        desk.remote
+            .status()
+            .relay
+            .is_some_and(|relay| relay.url.is_some())
+    })
+    .await;
+}
+
+/// Extends `a_desk_reachable_only_through_its_relay_is_linked_through_it`
+/// to a link by invitation: two desks whose own addresses neither can
+/// reach link through the relay both stand in on, the claim and every dial
+/// cross it, and it keeps nothing of what crosses.
+#[tokio::test]
+async fn two_desktops_link_through_a_shared_relay() {
+    let (relay_root, relay, _) = super::super::relay::served().await;
+    let home = desk("lou", "Lou").await;
+    let laptop = desk("clementine", "Clementine").await;
+    stand_in(&home, &relay).await;
+    stand_in(&laptop, &relay).await;
+    let before = walkdir(relay_root.path())
+        .into_iter()
+        .map(|path| {
+            let bytes = fs::read(&path).unwrap_or_default();
+            (path, bytes)
+        })
+        .collect::<Vec<_>>();
+
+    // Home's own address does not answer from here: the claim goes through the relay.
+    let invitation = home
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let mut payload = invitation.payload.clone();
+    assert!(payload.relay.is_some());
+    payload.url = "https://127.0.0.1:9".into();
+    let claimed = laptop
+        .remote
+        .link_with(&payload.link().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        home.remote
+            .pairing_claim(&invitation.id)
+            .unwrap()
+            .unwrap()
+            .code,
+        claimed.code
+    );
+    home.remote.confirm(&invitation.id, true).unwrap();
+
+    // Neither reaches the other but through the relay, whichever dials.
+    let (home_id, laptop_id) = (
+        home.remote.status_desktop_id(),
+        laptop.remote.status_desktop_id(),
+    );
+    let relay_only = |desk: &Linked, of: &str| {
+        crate::linked::update(&desk.log, of, |record| {
+            let relay = record
+                .endpoints
+                .as_ref()
+                .and_then(|reach| reach.relay.clone());
+            assert!(relay.is_some(), "{of} said its relay");
+            record.endpoints = Some(LinkReach {
+                url: Some("https://127.0.0.1:9".into()),
+                public: None,
+                relay,
+            });
+            true
+        })
+        .unwrap();
+    };
+    until("home wrote where the laptop is", || {
+        record(&home, &laptop).is_some_and(|record| record.endpoints.is_some())
+    })
+    .await;
+    relay_only(&home, &laptop_id);
+    relay_only(&laptop, &home_id);
+    for (desk, of) in [(&home, &laptop_id), (&laptop, &home_id)] {
+        crate::linked::Links::forget(&desk.room.links(), of);
+    }
+    until("both channels closed", || {
+        !home.room.links().is_open(&laptop_id) && !laptop.room.links().is_open(&home_id)
+    })
+    .await;
+    home.remote.dial_link(laptop_id.clone());
+    laptop.remote.dial_link(home_id.clone());
+    until("linked through the relay", || {
+        knows(&laptop, "Lou") && knows(&home, "Clementine")
+    })
+    .await;
+    let said = sent_across(&laptop.room, "clementine", "Lou", "Through the relay").await;
+    assert!(said.ends_with("waiting on the person's card"), "{said}");
+    assert!(held_from_there(&home, "lou", "Through the relay"));
+    for (path, bytes) in walkdir(relay_root.path()).into_iter().map(|path| {
+        let bytes = fs::read(&path).unwrap_or_default();
+        (path, bytes)
+    }) {
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("Through the relay"),
+            "{path:?}"
+        );
+        if let Some((_, was)) = before.iter().find(|(old, _)| *old == path) {
+            assert_eq!(*was, bytes, "the relay changed {path:?}");
+        }
+    }
+}

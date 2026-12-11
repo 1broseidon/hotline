@@ -1465,6 +1465,7 @@ mod deltas;
 mod door;
 mod files;
 mod inbound;
+mod kinds;
 mod linked;
 mod lock_order;
 mod mobile_computer;

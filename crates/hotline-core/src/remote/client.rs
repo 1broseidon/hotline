@@ -635,6 +635,36 @@ pub(super) fn claim_body(payload: &PairingPayload, device_name: &str) -> String 
     claim.to_string()
 }
 
+/// A claim of `payload` with any `claim` body, under the static key
+/// `private`, as a client of any version might send it: the desk's answer,
+/// as it was sealed, and the code it shows.
+#[cfg(test)]
+pub(super) async fn claim_as(
+    payload: &PairingPayload,
+    private: &[u8; 32],
+    claim: &Value,
+) -> Result<(Vec<u8>, String), String> {
+    let identity = Identity {
+        private: *private,
+        desk: decode_key(&payload.desk_key)?,
+    };
+    let (_, reply, hash) =
+        handshake_first(addresses(payload), "v2/pair", &identity, &claim.to_string()).await?;
+    Ok((reply, sealed::pair_code(&hash)))
+}
+
+/// What `desk`'s device door (`/v2`) answers `private` with: empty when it
+/// seats it.
+#[cfg(test)]
+pub(super) async fn door_as(desk: &PairedDesk, private: &[u8; 32]) -> Result<Vec<u8>, String> {
+    let identity = Identity {
+        private: *private,
+        desk: decode_key(&desk.desk_key)?,
+    };
+    let (_, reply, _) = handshake(&desk.url, "v2", &identity, "").await?;
+    Ok(reply)
+}
+
 /// Whether `address` could be a desk's: HTTPS, a host, and no credentials,
 /// query or fragment.
 pub(super) fn plausible_endpoint(address: &str) -> bool {

@@ -1123,6 +1123,28 @@ mod tests {
         .unwrap();
     }
 
+    /// task-606: a linked desk speaks only for its own teammates. An entry
+    /// naming a teammate on a third desk (`deskId/personaId`) is dropped, so
+    /// a desk linked by invitation cannot pass another desk's teammates off
+    /// as its own, nor one here as one of them.
+    #[test]
+    fn roster_entry_naming_another_desk_is_dropped() {
+        let sent: Vec<LinkedTeammate> = serde_json::from_value(json!([
+            {"personaId":"lou","name":"Lou","state":"idle","workingOn":{"title":""}},
+            {"personaId":"powerhouse/ada","name":"Ada","state":"idle","workingOn":{"title":""}},
+            {"personaId":"grizzly%2Fada","name":"Ada","state":"idle","workingOn":{"title":""}},
+            {"personaId":"/ada","name":"Ada","state":"idle","workingOn":{"title":""}},
+        ]))
+        .unwrap();
+        let kept = plausible(sent);
+        assert_eq!(
+            kept.iter()
+                .map(|teammate| teammate.persona_id.as_str())
+                .collect::<Vec<_>>(),
+            ["lou"]
+        );
+    }
+
     /// Shield's review of task-577, finding 3: two servers whose host
     /// names share a first label are each shown by their whole name, so no
     /// two links read as one; a link whose short name is its own keeps it.

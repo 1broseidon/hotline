@@ -10,6 +10,8 @@ use crate::session::Room;
 use crate::session::tests::{DeskKeys, Fake, Scripted, enrol, persona};
 use crate::test_support::until;
 
+mod invited;
+
 struct Linked {
     root: tempfile::TempDir,
     log: Log,

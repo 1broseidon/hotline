@@ -70,7 +70,7 @@ beforeEach(async () => {
 	(dom as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
 		invoke: async (cmd: string, args: Record<string, unknown>) => {
 			shell.push({ cmd, params: args });
-			if (cmd === "desk_pair_link") { relays = [...relays, muskox]; return muskox.deskId; }
+			if (cmd === "desk_pair_link") { relays = [...relays, muskox]; return { deskId: muskox.deskId }; }
 			if (cmd === "relay_forget") { relays = relays.filter((one) => one.deskId !== args["deskId"]); return null; }
 			// The shell says so by sending the list again.
 			if (cmd === "desk_decline_relay") { replaceDesks([local, remoteDesk(String(args["deskId"]), { relayDeclined: true })]); return null; }

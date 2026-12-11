@@ -131,6 +131,13 @@ pub struct Record {
     /// asked cannot move this side by what it says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask_open: bool,
+    /// A link made by invitation (0.53) and not yet confirmed: when it was
+    /// claimed. On the desk that made the invitation it waits for the
+    /// person's yes to the code; on the desk that claimed it, for its first
+    /// dial to be let in. Until then it opens no door, dials nothing there
+    /// and lists no teammates, and it is deleted if nobody answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unconfirmed: Option<i64>,
 }
 
 /// How long a desk whose person said no to a linked desk's ask answers that
@@ -1058,6 +1065,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                unconfirmed: None,
                 ask_open: false,
                 endpoints: None,
             },
@@ -1107,11 +1115,34 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                unconfirmed: None,
                 ask_open: false,
                 endpoints: None,
             },
         )
         .unwrap();
+    }
+
+    /// task-606: a linked desk speaks only for its own teammates. An entry
+    /// naming a teammate on a third desk (`deskId/personaId`) is dropped, so
+    /// a desk linked by invitation cannot pass another desk's teammates off
+    /// as its own, nor one here as one of them.
+    #[test]
+    fn roster_entry_naming_another_desk_is_dropped() {
+        let sent: Vec<LinkedTeammate> = serde_json::from_value(json!([
+            {"personaId":"lou","name":"Lou","state":"idle","workingOn":{"title":""}},
+            {"personaId":"powerhouse/ada","name":"Ada","state":"idle","workingOn":{"title":""}},
+            {"personaId":"grizzly%2Fada","name":"Ada","state":"idle","workingOn":{"title":""}},
+            {"personaId":"/ada","name":"Ada","state":"idle","workingOn":{"title":""}},
+        ]))
+        .unwrap();
+        let kept = plausible(sent);
+        assert_eq!(
+            kept.iter()
+                .map(|teammate| teammate.persona_id.as_str())
+                .collect::<Vec<_>>(),
+            ["lou"]
+        );
     }
 
     /// Shield's review of task-577, finding 3: two servers whose host
@@ -1195,6 +1226,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                unconfirmed: None,
                 ask_open: false,
                 endpoints: None,
             },

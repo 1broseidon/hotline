@@ -218,16 +218,26 @@ pub enum Command {
         #[serde(default)]
         url: Option<String>,
     },
-    /// Start a sealed invitation, or poll/cancel its id.
+    /// Start a sealed invitation, or poll/cancel its id. `kind` is what it
+    /// is for, saved with the invitation here: a desktop or desk one is made
+    /// only from a desk-only seat. Polled once claimed, a desktop or desk
+    /// invitation answers a `PairingClaim`, a phone one the device.
     #[serde(rename = "remote.pairing")]
     RemotePairing {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<DeviceRole>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<PairKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         #[serde(default)]
         cancel: bool,
     },
+    /// The person's answer to who claimed a desktop or desk invitation `id`,
+    /// once both computers show the same code: yes lets the pairing or the
+    /// link in, no deletes it. Desk-only.
+    #[serde(rename = "remote.confirm")]
+    RemoteConfirm { id: String, yes: bool },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]
@@ -237,6 +247,12 @@ pub enum Command {
     /// computer's owner seat there, and this one dials it from then on.
     #[serde(rename = "desks.link")]
     DesksLink { desk_id: String },
+    /// Links this desk with the desk that made `link`, a desk invitation
+    /// (`remote.pairing` with kind `desk`), with no owner seat on either:
+    /// each keeps a link record and nothing else. Answers a `LinkInvited`;
+    /// the link opens once that desk confirms the code.
+    #[serde(rename = "desks.link_with")]
+    DesksLinkWith { link: String },
     /// The other half of `desks.link`, asked of the desk being linked with
     /// over the linking computer's owner seat: trust `key`, that desk's own
     /// identity, for `/v2/link`. Answers this desk's id and name.

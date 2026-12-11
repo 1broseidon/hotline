@@ -193,13 +193,56 @@ describe("Remote settings over the wire", () => {
 		expect(pairingCalls()).toHaveLength(0);
 		expect(container.querySelectorAll('[aria-label="Mobile pairing"] button')).toHaveLength(1);
 		await click("Link a phone");
-		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { cancel: false } }]);
+		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "phone", cancel: false } }]);
 		expect(container.querySelector("img")?.getAttribute("src")).toContain(encodeURIComponent("<svg>invitation-test</svg>"));
 		expect(text()).not.toContain("six digits");
 		expect(text()).not.toContain("Show sealed QR");
 		await click("Copy link");
 		expect(clipboard).toEqual([sealed().link]);
 		expect(text()).toContain("Copied");
+	});
+
+	test("a desktop invitation shows no QR, then the claim's code, and sends the answer once", async () => {
+		const claim = { name: "Studio", kind: "desktop", code: "482913" };
+		let claimed = false;
+		respond = ({ cmd, params }) => {
+			if (cmd === "remote.pairing") return params["id"] ? (claimed ? claim : null) : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desktop" };
+			if (cmd === "remote.confirm") return null;
+			return enabled;
+		};
+		await mount();
+		await click("Pair a desktop");
+		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "desktop", role: "owner", cancel: false } }]);
+		expect(container.querySelector("img")).toBeNull();
+		expect(text()).toContain("Paste on the other computer");
+		await click("Copy link");
+		expect(clipboard).toEqual(["hotline://pair?p=desktop"]);
+		claimed = true;
+		await tick();
+		expect(text()).toContain("Studio wants to pair");
+		expect(text()).toContain("Same code there? 482 913");
+		await click("Confirm");
+		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true } }]);
+		expect(text()).toContain("Desktop paired");
+		expect(text()).not.toContain("482 913");
+	});
+
+	test("a link invitation's claim can be denied", async () => {
+		const claim = { name: "Grizzly", kind: "desk", code: "000417" };
+		respond = ({ cmd, params }) => {
+			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
+			if (cmd === "remote.confirm") return null;
+			return enabled;
+		};
+		await mount();
+		await click("Link a desk");
+		expect(pairingCalls()[0]).toEqual({ cmd: "remote.pairing", params: { kind: "desk", cancel: false } });
+		await tick();
+		expect(text()).toContain("Grizzly wants to link");
+		expect(text()).toContain("000 417");
+		await click("Deny");
+		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: false } }]);
+		expect(text()).toContain("Nothing was added");
 	});
 
 	test("an old phone needs re-pairing and its stored access can still be revoked", async () => {
@@ -215,7 +258,7 @@ describe("Remote settings over the wire", () => {
 	test("sealed QR polls null, then links exactly once without offering a manual code", async () => {
 		await mount();
 		await click("Link a phone");
-		expect(pairingCalls()[0]).toEqual({ cmd: "remote.pairing", params: { cancel: false } });
+		expect(pairingCalls()[0]).toEqual({ cmd: "remote.pairing", params: { kind: "phone", cancel: false } });
 		expect(container.querySelector("img") !== null).toBe(true);
 		expect(text()).not.toContain("Copy address");
 		expect(container.querySelector("dl")).toBeNull();

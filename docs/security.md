@@ -2809,6 +2809,31 @@ it lets a colleague use another's tools.
   dialing desk while the other cannot be reached leaves the other holding a
   link that never dials again, shown offline, until it is ended there too:
   a desk dialling back that is refused only stops dialling back.
+- **Links made by invitation (0.53, task-606):** a desk with no owner seat
+  names its own desk id in its claim, so one desk id is one key across this
+  desk's links and the desks and relay servers this computer is paired
+  with: a claim (`v2.rs` `claim_link`) or an invitation's answer
+  (`link.rs` `link_with`) naming an id `desks.json` or `relays.json` holds
+  under another key is refused (`linked` / "Unlink that desk first."), and
+  a link is dialled at a pairing only when the pairing's key is the one the
+  link record holds (`pairing_of`). Every address of an invitation link
+  passes `client::dial_back_at` before it is dialled or kept: the claim's
+  `endpoints` keep only what it leaves, and the invitation's own addresses
+  are claimed at and dialled only as far as `client::invitation_at` leaves
+  them, the same rules but for the invitation's own address, held to the
+  machine rule alone (a served desk's is a host name, maybe with a path).
+  The claiming desk says `reach` like any desk that made a link; the
+  inviting desk dials back on the slow rule and, refused, forgets the
+  addresses and keeps the link. Tests: `remote/tests/link/invited.rs`.
+- **Known residual (downgrade):** a link claimed by invitation and not yet
+  confirmed waits as a record marked `unconfirmed`, which only 0.53 reads.
+  The record stays on disk until a 0.53 sweep deletes it (within six
+  minutes of the claim while 0.53 runs). If 0.53 stops within those six
+  minutes and the desk next starts as 0.52, whenever that is, 0.52 reads
+  the record as a link and may admit the claiming desk's dial. It needs a
+  stolen invitation first, claimed before the person's own, and it yields a
+  link (`Seat::Link`: a roster and inbox items behind the first-contact
+  card), never an owner seat.
 
 ## Allow cross-desk communications (0.51)
 

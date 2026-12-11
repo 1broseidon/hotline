@@ -42,6 +42,7 @@ usage:
   hotline update [--check] [--version X.Y.Z]
   hotline status [--data <dir>]
   hotline pair [--companion | --relay] [--json | --link] [--data <dir>]
+  hotline pair --desktop --json | --link [--data <dir>]
   hotline devices [--data <dir>]
   hotline revoke <device-id> [--data <dir>]
   hotline links [--data <dir>]
@@ -197,19 +198,35 @@ fn main() -> ExitCode {
         "pair" => {
             let companion = take_flag(&mut args, "--companion");
             let relay = take_flag(&mut args, "--relay");
+            let desktop = take_flag(&mut args, "--desktop");
             let json = take_flag(&mut args, "--json");
             let link = take_flag(&mut args, "--link");
-            if !args.is_empty() || (json && link) || (companion && relay) {
-                return usage("pair takes --companion or --relay, and either --json or --link");
+            if !args.is_empty()
+                || (json && link)
+                || [companion, relay, desktop]
+                    .into_iter()
+                    .filter(|on| *on)
+                    .count()
+                    > 1
+            {
+                return usage(
+                    "pair takes --companion, --relay or --desktop, and either --json or --link",
+                );
             }
-            // With neither, the server makes its usual grant: owner where it
+            // A desktop invitation is its link alone: it has no QR.
+            if desktop && !json && !link {
+                return usage("pair --desktop takes --json or --link");
+            }
+            // With none, the server makes its usual grant: owner where it
             // runs agents, relay where it runs only a relay.
-            let role = match (companion, relay) {
-                (true, _) => Some("companion"),
-                (_, true) => Some("relay"),
+            let role = match (companion, relay, desktop) {
+                (true, _, _) => Some("companion"),
+                (_, true, _) => Some("relay"),
+                (_, _, true) => Some("owner"),
                 _ => None,
             };
-            remote::pair(&room(), role, json, link)
+            let kind = desktop.then_some("desktop");
+            remote::pair(&room(), role, kind, json, link)
         }
         "devices" if args.is_empty() => remote::devices(&room()),
         "revoke" if args.len() == 1 => remote::revoke(&room(), &args[0]),

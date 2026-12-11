@@ -579,6 +579,16 @@ fn relay_servers(root: &Path) -> Vec<PairedRelay> {
     read_list(&root.join("relays.json"))
 }
 
+/// Whether this computer is paired with a desk or a relay server named
+/// `desk_id` under a key other than `key` (task-606 review R1): one desk id
+/// is one key, across pairings and links, so a desk naming that id under
+/// another key is not that desk.
+pub(super) fn paired_under_another_key(root: &Path, desk_id: &str, key: &str) -> bool {
+    stand_ins(root)
+        .iter()
+        .any(|desk| desk.desk_id == desk_id && desk.desk_key != key)
+}
+
 /// Every server this desk may stand in on: a desk it owns, or a relay.
 fn stand_ins(root: &Path) -> Vec<PairedDesk> {
     let mut servers = paired(root);

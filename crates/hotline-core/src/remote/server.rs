@@ -420,6 +420,18 @@ pub(super) async fn sealed_session<S>(
                         "serves": remote.serves(),
                     })
                 }
+                // A desk invitation's claim makes a link, not a device:
+                // its answer is this desk's id and name, as a link ask's is.
+                super::v2::Claimed::Linked(undo) => {
+                    unanswered = Some(Unanswered {
+                        remote: remote.clone(),
+                        undo: Some(undo),
+                    });
+                    json!({
+                        "deskId": remote.status_desktop_id(),
+                        "name": desktop_name(),
+                    })
+                }
                 super::v2::Claimed::Refused(invitation) => json!({"refused": invitation}),
             };
             (None, serde_json::to_vec(&answer).ok()?)
@@ -473,6 +485,9 @@ pub(super) async fn sealed_session<S>(
             // Message 1 decrypted successfully: the initiator knows the desk
             // key. Seal any refusal under that same Noise identity.
             let answer = match &phone {
+                // A desktop's grant the person here has not confirmed: not
+                // refused as unknown, so the desktop keeps it and tries again.
+                None if remote.unconfirmed_key(&public) => sealed::UNCONFIRMED.to_vec(),
                 None => sealed::DEVICE_REJECTED.to_vec(),
                 Some(phone) if !purpose.admits(phone.role) => sealed::ROLE_REFUSED.to_vec(),
                 Some(_) => Vec::new(),
@@ -481,6 +496,11 @@ pub(super) async fn sealed_session<S>(
         };
         let mut response = [0u8; 4096];
         let size = noise.write_message(&answer, &mut response).ok()?;
+        // The handshake is whole once the answer is written: a claim that
+        // waits on the person here shows its code from now on.
+        if let Some(undo) = unanswered.as_ref().and_then(|u| u.undo.as_ref()) {
+            remote.sealed_claim(undo, noise.get_handshake_hash());
+        }
         socket
             .send(Message::Binary(response[..size].to_vec().into()))
             .await

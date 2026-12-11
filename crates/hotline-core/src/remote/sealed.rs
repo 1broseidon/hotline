@@ -11,6 +11,26 @@ pub(super) const DEVICE_REJECTED: &[u8] = br#"{"error":"device_not_authorized"}"
 /// A known key at a door its role does not open. Not a revocation: the
 /// client keeps the pairing, which still opens the doors its role does.
 pub(super) const ROLE_REFUSED: &[u8] = br#"{"error":"role_not_permitted"}"#;
+/// A desktop's grant or a desk's link made by an invitation the person here
+/// has not confirmed yet. Not a revocation: the client keeps it and tries
+/// again, and a claim the person refuses is then refused as unknown.
+pub(super) const UNCONFIRMED: &[u8] = br#"{"error":"not_confirmed"}"#;
+
+/// The six digits both computers show for one claim of a desktop or desk
+/// invitation: the first 20 bits of SHA-256 over a label and the claim's
+/// finished Noise handshake hash, taken modulo a million. A claim someone
+/// else made with a leaked invitation has another handshake, so another
+/// code, and the computer the person pasted it on has none at all.
+pub(crate) fn pair_code(handshake_hash: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::new()
+        .chain_update(b"hotline/pair-code/1")
+        .chain_update(handshake_hash)
+        .finalize();
+    let bits =
+        (u32::from(digest[0]) << 12) | (u32::from(digest[1]) << 4) | (u32::from(digest[2]) >> 4);
+    format!("{:06}", bits % 1_000_000)
+}
 
 const PATTERN: &str = "Noise_IK_25519_ChaChaPoly_SHA256";
 const PROLOGUE: &[u8] = b"hotline/2";
@@ -192,6 +212,37 @@ mod tests {
         let n = state.write_message(plaintext, &mut ciphertext).unwrap();
         ciphertext.truncate(n);
         ciphertext
+    }
+
+    #[test]
+    fn the_pair_code_is_six_digits_from_the_first_twenty_bits() {
+        // The rule spelled out once more, apart from the function.
+        let digest = {
+            use sha2::{Digest, Sha256};
+            Sha256::digest(b"hotline/pair-code/1")
+        };
+        let bits = (u32::from(digest[0]) << 12)
+            | (u32::from(digest[1]) << 4)
+            | (u32::from(digest[2]) >> 4);
+        assert_eq!(pair_code(&[]), format!("{:06}", bits % 1_000_000));
+        let (mut i, mut r) = handshake();
+        let mut bytes = [0; MAX_CIPHERTEXT];
+        let mut payload = [0; MAX_CIPHERTEXT];
+        let n = i.write_message(b"claim", &mut bytes).unwrap();
+        r.read_message(&bytes[..n], &mut payload).unwrap();
+        let n = r.write_message(b"answer", &mut bytes).unwrap();
+        i.read_message(&bytes[..n], &mut payload).unwrap();
+        let code = pair_code(i.get_handshake_hash());
+        assert_eq!(code, pair_code(r.get_handshake_hash()));
+        assert_eq!(code.len(), 6);
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
+        // Another claim of the same invitation is another handshake.
+        let (mut other, mut desk) = handshake();
+        let n = other.write_message(b"claim", &mut bytes).unwrap();
+        desk.read_message(&bytes[..n], &mut payload).unwrap();
+        let n = desk.write_message(b"answer", &mut bytes).unwrap();
+        other.read_message(&bytes[..n], &mut payload).unwrap();
+        assert_ne!(i.get_handshake_hash(), other.get_handshake_hash());
     }
 
     #[test]

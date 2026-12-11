@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DeviceRole, PairedRelay, RemoteStatus, SealedPairing } from "../generated/contract";
+import type { DeviceRole, PairedRelay, PairingClaim, RemoteStatus, SealedPairing } from "../generated/contract";
 import { allDesks, useDesks, wireFor, type Desk } from "../desks";
 import { declineRelay, forgetRelay, moveDeskToRelay, pairDeskByLink, writeClipboard } from "../native";
 import { Picker } from "../ui/Menu";
@@ -16,6 +16,14 @@ const ROLE_LABELS: Record<DeviceRole, string> = { owner: "Owner", companion: "Co
 function cancelPairing(id: string) {
 	return wire.command("remote.pairing", { id, cancel: true }).catch(() => {});
 }
+
+/** Six digits as both computers show them: 482 913. */
+export function spacedCode(code: string): string {
+	return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+}
+
+/** A desktop's or a desk's invitation: its link alone, never a QR. */
+type Invite = { pairing: SealedPairing; kind: "desktop" | "desk" };
 
 /**
  * Optional, and quiet until someone has one: the https address a tunnel, a
@@ -189,6 +197,10 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const [page, setPage] = useState<"network" | "public" | "relay" | null>(null);
 	const [asking, setAsking] = useState<{ kind: "revoke" | "forget"; id: string } | null>(null);
 	const [relays, setRelays] = useState<PairedRelay[]>([]);
+	const [invite, setInvite] = useState<Invite | null>(null);
+	const [claim, setClaim] = useState<PairingClaim | null>(null);
+	const [inviteCopied, setInviteCopied] = useState(false);
+	const [answered, setAnswered] = useState<string | null>(null);
 	const revision = useRef(0);
 	const pending = useRef(false);
 	const mounted = useRef(false);
@@ -241,6 +253,36 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 			void cancelPairing(pairing.id);
 		};
 	}, [pairing]);
+	// A desktop or desk invitation is polled until someone claims it, then
+	// waits on the person's answer to the code. Leaving it unanswered, or
+	// leaving the page, refuses the claim.
+	useEffect(() => {
+		setClaim(null);
+		if (!invite) return;
+		let active = true;
+		let polling = false;
+		const poll = async () => {
+			if (Number(invite.pairing.expiresAt) <= Date.now()) { clearInterval(timer); return; }
+			if (polling || pending.current) return;
+			polling = true;
+			const started = revision.current;
+			try {
+				const result = await wire.command("remote.pairing", { id: invite.pairing.id, cancel: false });
+				if (active && started === revision.current && result && "code" in result) {
+					clearInterval(timer);
+					setClaim(result);
+				}
+			} catch (e) {
+				if (active && started === revision.current) setError(refused("Couldn't check the invitation", e));
+			} finally { polling = false; }
+		};
+		const timer = setInterval(() => void poll(), 2000);
+		return () => {
+			active = false;
+			clearInterval(timer);
+			void cancelPairing(invite.pairing.id);
+		};
+	}, [invite]);
 	/**
 	 * One change at a time, refused in `words`; answers whether it was made.
 	 * `after` reads again what a step that half happened may have changed
@@ -282,7 +324,10 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const beginPairing = () => run("Couldn't link a phone", async () => {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
 		setPairing(null);
-		const next = await wire.command("remote.pairing", { cancel: false });
+		// The desk keeps one invitation at a time.
+		setInvite(null);
+		setAnswered(null);
+		const next = await wire.command("remote.pairing", { kind: "phone", cancel: false });
 		if (!next || !("qrSvg" in next)) throw new Error("No pairing invitation returned");
 		if (!mounted.current) {
 			await cancelPairing(next.id);
@@ -292,6 +337,28 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 		setClock(Date.now());
 		setCopied(false);
 	});
+	const beginInvite = (kind: Invite["kind"]) => run(kind === "desk" ? "Couldn't link a desk" : "Couldn't pair a desktop", async () => {
+		setInvite(null);
+		setPairing(null);
+		setAnswered(null);
+		const next = await wire.command("remote.pairing", kind === "desk" ? { kind, cancel: false } : { kind, role: "owner", cancel: false });
+		if (!next || !("link" in next)) throw new Error("No invitation returned");
+		if (!mounted.current) {
+			await cancelPairing(next.id);
+			return;
+		}
+		setInvite({ pairing: next, kind });
+		setClock(Date.now());
+		setInviteCopied(false);
+	});
+	const answer = (yes: boolean) => run("Couldn't answer", async () => {
+		if (!invite) return;
+		await wire.command("remote.confirm", { id: invite.pairing.id, yes });
+		setAnswered(!yes ? "Nothing was added" : invite.kind === "desk" ? "Desks linked" : "Desktop paired");
+		setClaim(null);
+		setInvite(null);
+	}, reread);
+	const inviteExpired = invite !== null && claim === null && Number(invite.pairing.expiresAt) <= clock;
 	const host = status?.host ?? "all";
 	// A relay is a server this computer pairs with, as a desk or as a relay
 	// only; the server carries sealed records it cannot read, and phones
@@ -307,7 +374,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const addRelay = async (link: string) => {
 		let added = false;
 		await run("Couldn't pair the relay", async () => {
-			const kept = await keepPairedRelay(await pairDeskByLink(link));
+			const kept = await keepPairedRelay((await pairDeskByLink(link)).deskId);
 			setRelays(kept.relays);
 			// A desk's link pairs a desk, which the shell keeps as one: said in
 			// our words, with nothing behind them, and the page stays.
@@ -417,7 +484,10 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 		);
 	}
 
-	const devices = [...(status?.devices ?? [])].sort((a, b) => Number(!b.publicKey) - Number(!a.publicKey));
+	const everyDevice = [...(status?.devices ?? [])].sort((a, b) => Number(!b.publicKey) - Number(!a.publicKey));
+	// Desktops are listed apart; a device paired before kinds is listed with the phones.
+	const devices = everyDevice.filter((device) => device.kind !== "desktop");
+	const desktops = everyDevice.filter((device) => device.kind === "desktop");
 	const meta = status === null ? undefined : status.enabled ? `On · ${count(status.devices.length, "phone")}` : "Off";
 	// Remote is drawn only for this computer's own desk (a server's says where
 	// it pairs instead), so everything here is kept on this computer.
@@ -514,6 +584,62 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 								</Row>
 							),
 						)}
+					</Group>
+				</section>
+			)}
+			{status && (status.enabled || desktops.length > 0) && (
+				<section aria-label="Desktop pairing">
+					<Group title="Desktops" count={desktops.length}>
+						{status.enabled && invite && claim === null && !inviteExpired && (
+							<section className="set-callout set-pairing" aria-label="Invitation">
+								<div className="set-pairing-words">
+									<p className="set-row-title">Paste on the other computer</p>
+									<p className="set-row-detail">
+										Expires in <span className="set-mono">{Math.max(0, Math.ceil((Number(invite.pairing.expiresAt) - clock) / 1000))}s</span>
+									</p>
+									<TextKey disabled={busy} onClick={() => void run("Couldn't copy the link", async () => { await writeClipboard(invite.pairing.link); setInviteCopied(true); })}>
+										{inviteCopied ? "Copied" : "Copy link"}
+									</TextKey>
+								</div>
+							</section>
+						)}
+						{claim && (
+							<Row glyph={<Glyph state="warn" />} title={`${claim.name} wants to ${claim.kind === "desk" ? "link" : "pair"}`} detail={<>Same code there? <span className="set-mono">{spacedCode(claim.code)}</span></>}>
+								<TextKey disabled={busy} onClick={() => void answer(false)}>
+									Deny
+								</TextKey>
+								<PrimaryButton disabled={busy} onClick={() => void answer(true)}>
+									Confirm
+								</PrimaryButton>
+							</Row>
+						)}
+						{inviteExpired && <Footnote>Invitation expired</Footnote>}
+						{answered && <Footnote tone="accent">{answered}</Footnote>}
+						{desktops.map((device) =>
+							asking?.kind === "revoke" && asking.id === device.id ? (
+								<ConfirmRow
+									key={device.id}
+									question={`Revoke ${device.name}?`}
+									detail="It can't reach this desk"
+									act="Revoke"
+									busy={busy}
+									holdCancel={false}
+									onCancel={() => setAsking(null)}
+									onAct={() => {
+										setAsking(null);
+										void run("Couldn't revoke the desktop", async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); });
+									}}
+								/>
+							) : (
+								<Row key={device.id} glyph={<Glyph state="on" label="Paired" />} title={device.name} tag="desktop" detail={<>Paired <span className="set-mono">{shortDate(Number(device.pairedAt))}</span></>}>
+									<TextKey danger disabled={busy} onClick={() => setAsking({ kind: "revoke", id: device.id })}>
+										Revoke
+									</TextKey>
+								</Row>
+							),
+						)}
+						{status.enabled && <AddRow label="Pair a desktop" disabled={busy} onAdd={() => void beginInvite("desktop")} />}
+						{status.enabled && <AddRow label="Link a desk" disabled={busy} onAdd={() => void beginInvite("desk")} />}
 					</Group>
 				</section>
 			)}

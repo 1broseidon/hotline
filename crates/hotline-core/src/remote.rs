@@ -15,7 +15,9 @@ mod served;
 mod server;
 mod v2;
 mod viewer_files;
-pub use crate::contract::{PairingPayload, RemoteDevice, RemoteStatus, SealedPairing};
+pub use crate::contract::{
+    PairKind, PairingClaim, PairingPayload, RemoteDevice, RemoteStatus, SealedPairing,
+};
 pub use served::ServeOptions;
 
 use crate::contract::{DeviceRole, MobileAttachmentChunk, ThreadId, ThreadKind};
@@ -152,6 +154,12 @@ struct Saved {
     /// reader ignores this list, so it never authenticates a relay key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     relay_grants: Vec<Grant>,
+    /// Desktop grants claimed and not yet confirmed here (`remote.confirm`),
+    /// each with when it was claimed. Kept out of `grants` as relay grants
+    /// are, so no reader, this one or an older one, authenticates their keys
+    /// until the person says yes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unconfirmed: Vec<(Grant, i64)>,
     /// The paired desk whose relay this one stands in on, when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<String>,
@@ -339,9 +347,15 @@ pub(crate) struct Phone {
     remote: Arc<Remote>,
     id: String,
     role: DeviceRole,
+    /// The kind of invitation its grant was made from, never guessed.
+    kind: Option<crate::contract::PairKind>,
     pub cancel: CancellationToken,
 }
 impl Phone {
+    /// What the person made this device's invitation for: none before kinds.
+    pub(crate) fn kind(&self) -> Option<crate::contract::PairKind> {
+        self.kind
+    }
     pub(crate) fn call_owner(&self) -> String {
         self.id.clone()
     }
@@ -824,6 +838,7 @@ impl Remote {
         // A desk dials the links it made whether or not its own listener is
         // on: the other desk is the one being reached.
         self.restore_links();
+        self.keep_sweeping();
         if self.served.is_some() {
             self.restore_served().await;
             return;

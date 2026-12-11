@@ -1,6 +1,6 @@
 //! A desk is authenticated by its pinned Noise identity, independently of TLS.
 //! Secrets never belong in the shell's desk registry or the loopback window.
-use super::{PairingPayload, channel::Channel, sealed};
+use super::{PairKind, PairingPayload, channel::Channel, sealed};
 use crate::contract::LinkReach;
 pub use crate::contract::PairedRelay;
 use crate::credentials::{NativeStore, SecretStore};
@@ -79,8 +79,28 @@ impl Default for Client {
     }
 }
 
+/// What claiming an invitation made of this computer, and for a desktop
+/// invitation the code both computers show until the desk confirms it.
+#[derive(Debug)]
+pub struct Invited {
+    pub paired: Paired,
+    pub code: Option<String>,
+}
+
+/// What a desktop is told of a phone's invitation, before it is spent.
+pub const PHONE_INVITATION: &str = "Needs a desktop invitation.";
+/// What a desktop is told of a desk invitation pasted to operate a desk.
+pub const DESK_INVITATION: &str = "That invitation links desks.";
+/// What a claim is told when the desk's invitation is of another kind.
+const OTHER_KIND: &str = "That invitation is another kind.";
+
 /// Claims an invitation as this computer: a desk's, or a relay's.
 pub async fn pair(payload: &PairingPayload, device_name: &str) -> Result<Paired, String> {
+    Ok(invited(payload, device_name).await?.paired)
+}
+
+/// [`pair`], with the code a desktop invitation shows.
+pub async fn invited(payload: &PairingPayload, device_name: &str) -> Result<Invited, String> {
     Client::default().claim(payload, device_name).await
 }
 
@@ -98,7 +118,7 @@ impl Client {
         if payload.role == crate::contract::DeviceRole::Relay {
             return Err("This invitation is for using the server as a relay.".into());
         }
-        match self.claim(payload, device_name).await? {
+        match self.claim(payload, device_name).await?.paired {
             Paired::Desk(desk) => Ok(desk),
             Paired::Relay(_) => Err("The desk granted a different pairing role.".into()),
         }
@@ -113,30 +133,25 @@ impl Client {
         if payload.role != crate::contract::DeviceRole::Relay {
             return Err("This invitation is not for a relay.".into());
         }
-        match self.claim(payload, device_name).await? {
+        match self.claim(payload, device_name).await?.paired {
             Paired::Relay(relay) => Ok(relay),
             Paired::Desk(_) => Err("The desk granted a different pairing role.".into()),
         }
     }
 
-    async fn claim(&self, payload: &PairingPayload, device_name: &str) -> Result<Paired, String> {
-        if payload.version != 2 {
-            return Err("This pairing invitation needs a newer Hotline.".into());
+    pub(super) async fn claim(
+        &self,
+        payload: &PairingPayload,
+        device_name: &str,
+    ) -> Result<Invited, String> {
+        // A phone's or a desk's invitation is refused before it is spent:
+        // this computer claims as a desktop or a relay stand-in only.
+        match payload.kind {
+            Some(PairKind::Phone) => return Err(PHONE_INVITATION.into()),
+            Some(PairKind::Desk) => return Err(DESK_INVITATION.into()),
+            Some(PairKind::Desktop) | None => {}
         }
-        if payload.expires_at <= super::now() {
-            return Err("This pairing invitation has expired. Open a new one on the desk.".into());
-        }
-        if device_name.trim().is_empty() || device_name.len() > 80 {
-            return Err("Choose a device name of 1–80 bytes.".into());
-        }
-        let desk = decode_key(&payload.desk_key)?;
-        endpoint(&payload.url, "v2/pair")?;
-        if URL_SAFE_NO_PAD
-            .decode(&payload.secret)
-            .map_or(true, |s| s.len() != 32)
-        {
-            return Err("Invalid pairing secret.".into());
-        }
+        let desk = checked(payload, device_name)?;
         let slot = identity_slot(&payload.desk_key);
         let identity = {
             // SecretStore exposes individual operations, not compare-and-set.
@@ -156,28 +171,20 @@ impl Client {
                 identity
             }
         };
-        let mut claim = json!({"secret":payload.secret,"name":device_name.trim()});
-        // Only a relay invitation is answered with a purpose: an older server
-        // never issues one, and refuses a claim with a field it does not know.
-        if payload.role == crate::contract::DeviceRole::Relay {
-            claim["purpose"] = json!("relay");
-        }
-        let claim = claim.to_string();
-        let addresses = [
-            Some(payload.url.as_str()),
-            payload.public.as_deref(),
-            payload.relay.as_deref(),
-        ];
-        let (_, reply) = handshake_first(addresses, "v2/pair", &identity, &claim).await?;
+        let claim = claim_body(payload, device_name);
+        let (_, reply, hash) =
+            handshake_first(addresses(payload), "v2/pair", &identity, &claim).await?;
         let reply: Value = serde_json::from_slice(&reply)
             .map_err(|_| "The desk sent an invalid pairing reply.")?;
         match reply["refused"].as_str() {
             Some("relay") => {
                 return Err("This invitation is for using the server as a relay.".into());
             }
-            Some(_) => return Err("This invitation is not for a relay.".into()),
+            Some("device") => return Err("This invitation is not for a relay.".into()),
+            Some(_) => return Err(OTHER_KIND.into()),
             None => {}
         }
+        let code = (payload.kind == Some(PairKind::Desktop)).then(|| sealed::pair_code(&hash));
         let desk_id = reply["deskId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -187,23 +194,29 @@ impl Client {
         }
         let name = reply["deskName"].as_str().unwrap_or(&payload.name).into();
         if payload.role == crate::contract::DeviceRole::Relay {
-            return Ok(Paired::Relay(PairedRelay {
+            return Ok(Invited {
+                paired: Paired::Relay(PairedRelay {
+                    desk_id: desk_id.into(),
+                    name,
+                    url: payload.url.clone(),
+                    desk_key: payload.desk_key.clone(),
+                    public: payload.public.clone(),
+                }),
+                code,
+            });
+        }
+        Ok(Invited {
+            paired: Paired::Desk(PairedDesk {
                 desk_id: desk_id.into(),
                 name,
                 url: payload.url.clone(),
                 desk_key: payload.desk_key.clone(),
+                relay: payload.relay.clone(),
                 public: payload.public.clone(),
-            }));
-        }
-        Ok(Paired::Desk(PairedDesk {
-            desk_id: desk_id.into(),
-            name,
-            url: payload.url.clone(),
-            desk_key: payload.desk_key.clone(),
-            relay: payload.relay.clone(),
-            public: payload.public.clone(),
-            relay_declined: false,
-        }))
+                relay_declined: false,
+            }),
+            code,
+        })
     }
 
     /// Moves this device's owner grant on `desk` to a relay grant, over its
@@ -340,6 +353,58 @@ impl Client {
         sealed_as(desk, &identity, "v2/link", &payload).await
     }
 
+    /// Claims a desk invitation as this computer's own desk, `desk_id`,
+    /// under that desk's identity key `private` (the key `link` dials with),
+    /// pinned to the inviting desk's key, at `at`: those of the invitation's
+    /// addresses this desk may dial ([`invitation_at`]), never the others.
+    /// Answers that desk's id, its name and the code both desks show until
+    /// it confirms.
+    pub(super) async fn claim_link(
+        payload: &PairingPayload,
+        at: &LinkReach,
+        private: &[u8; 32],
+        desk_id: &str,
+        name: &str,
+        endpoints: &LinkReach,
+    ) -> Result<(String, String, String), String> {
+        if payload.kind != Some(PairKind::Desk) {
+            return Err("That is not a desk invitation.".into());
+        }
+        let identity = Identity {
+            private: *private,
+            desk: checked(payload, name)?,
+        };
+        let claim = json!({
+            "secret": payload.secret,
+            "name": name.trim(),
+            "purpose": "link",
+            "deskId": desk_id,
+            "endpoints": endpoints,
+        })
+        .to_string();
+        let at = [at.url.as_deref(), at.public.as_deref(), at.relay.as_deref()];
+        let (_, reply, hash) = handshake_first(at, "v2/pair", &identity, &claim).await?;
+        let reply: Value = serde_json::from_slice(&reply)
+            .map_err(|_| "The desk sent an invalid pairing reply.")?;
+        match reply["refused"].as_str() {
+            Some("linked") => return Err(super::v2::UNLINK_FIRST.into()),
+            Some("full") => return Err("That desk has too many links.".into()),
+            Some(_) => return Err(OTHER_KIND.into()),
+            None => {}
+        }
+        let their_id = reply["deskId"]
+            .as_str()
+            .filter(|id| crate::linked::valid_desk_id(id))
+            .ok_or("The desk sent an invalid pairing reply.")?;
+        let their_name = crate::linked::plain(reply["name"].as_str().unwrap_or(""), 80);
+        let their_name = if their_name.is_empty() {
+            crate::linked::plain(&payload.name, 80)
+        } else {
+            their_name
+        };
+        Ok((their_id.into(), their_name, sealed::pair_code(&hash)))
+    }
+
     async fn sealed(
         &self,
         desk: &PairedDesk,
@@ -370,11 +435,15 @@ async fn sealed_as(
         desk.public.as_deref(),
         desk.relay.as_deref(),
     ];
-    let (channel, response) = handshake_first(addresses, path, identity, payload).await?;
+    let (channel, response, _) = handshake_first(addresses, path, identity, payload).await?;
     // handshake() returns this payload only after Noise verifies the
     // pinned responder. Network/TLS/unauthenticated failures cannot revoke.
     if response == sealed::DEVICE_REJECTED {
         return Err(OpenError::Revoked);
+    }
+    // Known, and waiting on the person's yes there: kept, and tried again.
+    if response == sealed::UNCONFIRMED {
+        return Err(OpenError::Unconfirmed);
     }
     // The key is known and its grant stands; this door is not its role's.
     if response == sealed::ROLE_REFUSED {
@@ -480,6 +549,8 @@ pub(super) enum OpenError {
     /// The grant stands but does not open this door: a relay grant at the
     /// wire. Never a reason to forget a pairing.
     NotPermitted,
+    /// A desktop's pairing or a desk's link the desk has not confirmed yet.
+    Unconfirmed,
 }
 impl From<String> for OpenError {
     fn from(message: String) -> Self {
@@ -499,6 +570,7 @@ impl std::fmt::Display for OpenError {
             Self::NotPermitted => {
                 f.write_str("This computer is paired with that server only to use its relay.")
             }
+            Self::Unconfirmed => f.write_str(UNCONFIRMED),
         }
     }
 }
@@ -512,6 +584,88 @@ fn serves(said: &Value) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect()
+}
+
+/// What a computer shows while the desk it claimed waits on the person's yes.
+pub const UNCONFIRMED: &str = "Confirm on the other computer.";
+
+/// The checks every claim makes before it is spent: the invitation's
+/// version, time, desk key, address and secret, and the name it is
+/// claimed under. Answers the desk key to pin.
+fn checked(payload: &PairingPayload, device_name: &str) -> Result<[u8; 32], String> {
+    if payload.version != 2 {
+        return Err("This pairing invitation needs a newer Hotline.".into());
+    }
+    if payload.expires_at <= super::now() {
+        return Err("This pairing invitation has expired. Open a new one on the desk.".into());
+    }
+    if device_name.trim().is_empty() || device_name.len() > 80 {
+        return Err("Choose a device name of 1–80 bytes.".into());
+    }
+    let desk = decode_key(&payload.desk_key)?;
+    endpoint(&payload.url, "v2/pair")?;
+    if URL_SAFE_NO_PAD
+        .decode(&payload.secret)
+        .map_or(true, |s| s.len() != 32)
+    {
+        return Err("Invalid pairing secret.".into());
+    }
+    Ok(desk)
+}
+
+/// Where an invitation's desk is tried, in order: its own address, its
+/// public one, its relay.
+fn addresses(payload: &PairingPayload) -> [Option<&str>; 3] {
+    [
+        Some(payload.url.as_str()),
+        payload.public.as_deref(),
+        payload.relay.as_deref(),
+    ]
+}
+
+/// What a desktop claims `payload` with. A field beyond the secret and the
+/// name goes only to a desk that will read it: `purpose` for a relay
+/// invitation, `kind` for one that named its kind. A desk from before kinds
+/// never issues one, and refuses a claim with a field it does not know.
+pub(super) fn claim_body(payload: &PairingPayload, device_name: &str) -> String {
+    let mut claim = json!({"secret":payload.secret,"name":device_name.trim()});
+    if payload.role == crate::contract::DeviceRole::Relay {
+        claim["purpose"] = json!("relay");
+    }
+    if payload.kind == Some(PairKind::Desktop) {
+        claim["kind"] = json!("desktop");
+    }
+    claim.to_string()
+}
+
+/// A claim of `payload` with any `claim` body, under the static key
+/// `private`, as a client of any version might send it: the desk's answer,
+/// as it was sealed, and the code it shows.
+#[cfg(test)]
+pub(super) async fn claim_as(
+    payload: &PairingPayload,
+    private: &[u8; 32],
+    claim: &Value,
+) -> Result<(Vec<u8>, String), String> {
+    let identity = Identity {
+        private: *private,
+        desk: decode_key(&payload.desk_key)?,
+    };
+    let (_, reply, hash) =
+        handshake_first(addresses(payload), "v2/pair", &identity, &claim.to_string()).await?;
+    Ok((reply, sealed::pair_code(&hash)))
+}
+
+/// What `desk`'s device door (`/v2`) answers `private` with: empty when it
+/// seats it.
+#[cfg(test)]
+pub(super) async fn door_as(desk: &PairedDesk, private: &[u8; 32]) -> Result<Vec<u8>, String> {
+    let identity = Identity {
+        private: *private,
+        desk: decode_key(&desk.desk_key)?,
+    };
+    let (_, reply, _) = handshake(&desk.url, "v2", &identity, "").await?;
+    Ok(reply)
 }
 
 fn storage(error: impl std::fmt::Display) -> String {
@@ -548,6 +702,25 @@ fn decode_key(key: &str) -> Result<[u8; 32], String> {
 /// that desk's own relay address; its own listener is a bare IP address,
 /// as `near_endpoint` offers it. Nothing is resolved here or at the dial.
 pub(crate) fn dial_back_at(reach: LinkReach, desk_id: &str, loopback: bool) -> Option<LinkReach> {
+    held_to(reach, desk_id, loopback, true)
+}
+
+/// [`dial_back_at`], for where a desk invitation says the desk that made it
+/// is, on the desk that claims it (task-606 review R2): the claim and every
+/// dial of the link go only where this leaves. The invitation's own address
+/// is held to the machine rule alone, not to a bare IP: the person pasted
+/// it, and a served desk's is its public address, a host name that may
+/// carry a path.
+pub(crate) fn invitation_at(reach: LinkReach, desk_id: &str, loopback: bool) -> Option<LinkReach> {
+    held_to(reach, desk_id, loopback, false)
+}
+
+/// The desk id a relay address names, `/relay/<desk id>`, if it is one.
+pub(crate) fn relay_desk_id(raw: &str) -> Option<String> {
+    Some(relay_endpoint(raw)?.rsplit('/').next()?.to_string())
+}
+
+fn held_to(reach: LinkReach, desk_id: &str, loopback: bool, bare: bool) -> Option<LinkReach> {
     let kept = |raw: Option<String>| -> Option<(String, url::Url)> {
         let raw = raw?;
         if raw.len() > 512 || endpoint(&raw, "v2/link").is_err() {
@@ -565,9 +738,9 @@ pub(crate) fn dial_back_at(reach: LinkReach, desk_id: &str, loopback: bool) -> O
         machine.then_some((raw, url))
     };
     let url = kept(reach.url).and_then(|(raw, url)| {
-        let bare = matches!(url.host()?, url::Host::Ipv4(_) | url::Host::Ipv6(_))
+        let ip = matches!(url.host()?, url::Host::Ipv4(_) | url::Host::Ipv6(_))
             && matches!(url.path(), "" | "/");
-        bare.then_some(raw)
+        (ip || !bare).then_some(raw)
     });
     let relay = kept(reach.relay).and_then(|(raw, _)| {
         let relay = relay_endpoint(&raw)?;
@@ -723,7 +896,7 @@ async fn handshake_first(
     path: &str,
     identity: &Identity,
     payload: &str,
-) -> Result<(Connection, Vec<u8>), String> {
+) -> Result<(Connection, Vec<u8>, Vec<u8>), String> {
     let mut failure = String::new();
     for base in addresses.into_iter().flatten() {
         match handshake(base, path, identity, payload).await {
@@ -734,12 +907,14 @@ async fn handshake_first(
     Err(failure)
 }
 
+/// One sealed handshake: the channel, the desk's answer, and the
+/// handshake's hash, the same on both ends once both messages have passed.
 async fn handshake(
     base: &str,
     path: &str,
     identity: &Identity,
     payload: &str,
-) -> Result<(Connection, Vec<u8>), String> {
+) -> Result<(Connection, Vec<u8>, Vec<u8>), String> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut socket = dial(base, path).await?;
         let mut noise = sealed::initiator(&identity.private, &identity.desk)?;
@@ -758,10 +933,11 @@ async fn handshake(
             .read_message(&bytes, &mut buffer)
             .map_err(|_| "The desk identity did not match its pinned key.")?;
         let reply = buffer[..n].to_vec();
+        let hash = noise.get_handshake_hash().to_vec();
         let transport = noise
             .into_transport_mode()
             .map_err(|_| "The sealed handshake did not finish.")?;
-        Ok((Channel::new(socket, transport), reply))
+        Ok((Channel::new(socket, transport), reply, hash))
     })
     .await
     .map_err(|_| "The desk did not answer within ten seconds.".to_string())?

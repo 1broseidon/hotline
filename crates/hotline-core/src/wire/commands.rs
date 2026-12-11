@@ -249,7 +249,17 @@ pub(crate) async fn run(
         Command::RemotePublicUrl { url } => {
             Ok(json!(remote(parts)?.set_public_url(url.as_deref())?))
         }
-        Command::RemotePairing { role, id, cancel } => remote(parts)?.pairing(role, id, cancel),
+        Command::RemotePairing {
+            role,
+            kind,
+            id,
+            cancel,
+        } => remote(parts)?.pairing(role, kind, id, cancel),
+        Command::RemoteConfirm { id, yes } => {
+            remote(parts)?.confirm(&id, yes)?;
+            Ok(Value::Null)
+        }
+        Command::DesksLinkWith { link } => Ok(json!(remote(parts)?.link_with(&link).await?)),
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
         Command::DesksLink { desk_id } => Ok(json!(remote(parts)?.link(&desk_id).await?)),
         Command::DesksLinkAccept { desk_id, name, key } => {

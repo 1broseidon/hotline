@@ -3,7 +3,7 @@
 use super::Parts;
 use super::socket::PHONE_CAPABILITIES;
 use crate::contract::ThreadKind;
-use crate::contract::{Command, Target, ViewName};
+use crate::contract::{Command, PairKind, Target, ViewName};
 
 /// Reasons a harness is unavailable that say nothing about the machine's
 /// accounts or folders, which a companion may read as they are.
@@ -18,8 +18,17 @@ pub(super) const PRIVATE_REASON: &str = "Not available on this desk. Its owner c
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seat {
     Desk,
-    /// An authenticated owner has the local desk command set.
+    /// An authenticated owner has the local desk command set, but for the
+    /// desk-only set ([`desk_only`]). This one's grant has no kind: it was
+    /// paired before kinds (0.53), and may be a phone or a computer, so it
+    /// is told to pair again to do the desk-only set.
     Owner,
+    /// An owner whose grant came from a phone invitation: the owner set but
+    /// for the desk-only set.
+    PhoneOwner,
+    /// An owner whose grant came from a desktop invitation: the desk-only
+    /// set too, as the desk's own window, but no phone's pushes.
+    DesktopOwner,
     /// A companion retains the existing phone permissions.
     Phone,
     /// A linked desk (ADR 0003): its roster and messages for the exchange
@@ -29,16 +38,25 @@ pub enum Seat {
 }
 
 impl Seat {
-    /// A relay grant has no `WireRole`, so there is no seat to ask for.
-    pub(super) fn for_phone(role: crate::remote::WireRole) -> Self {
-        match role {
-            crate::remote::WireRole::Owner => Self::Owner,
-            crate::remote::WireRole::Companion => Self::Phone,
+    /// The seat of a device's grant: its role, and for an owner the kind of
+    /// invitation it was made from, never guessed. A relay grant has no
+    /// `WireRole`, so there is no seat to ask for.
+    pub(super) fn for_device(role: crate::remote::WireRole, kind: Option<PairKind>) -> Self {
+        match (role, kind) {
+            (crate::remote::WireRole::Owner, Some(PairKind::Desktop)) => Self::DesktopOwner,
+            (crate::remote::WireRole::Owner, Some(PairKind::Phone)) => Self::PhoneOwner,
+            (crate::remote::WireRole::Owner, _) => Self::Owner,
+            (crate::remote::WireRole::Companion, _) => Self::Phone,
         }
     }
 
     pub(super) fn is_remote(self) -> bool {
-        matches!(self, Self::Owner | Self::Phone | Self::Link)
+        !matches!(self, Self::Desk)
+    }
+
+    /// An owner, whatever its grant's kind.
+    pub(super) fn is_owner(self) -> bool {
+        matches!(self, Self::Owner | Self::PhoneOwner | Self::DesktopOwner)
     }
 
     pub fn permits(self, command: &Command) -> bool {
@@ -53,8 +71,14 @@ impl Seat {
             // Signing an agent in from the switcher runs that agent's own
             // login on the desk's screen, its browser or its terminal: it is
             // the desk's too, and an owner's phone is told to sign in there.
-            Seat::Owner => {
-                !federation_command(command) && !backup_command(command) && !agent_sign_in(command)
+            //
+            // The desk-only set is the desk's and a paired desktop's: a phone
+            // that could make a desktop invitation could mint itself a
+            // desktop grant, and the kind would mean nothing. A desktop has
+            // no phone's pushes.
+            Seat::Owner | Seat::PhoneOwner => owner_command(command) && !desk_only(command),
+            Seat::DesktopOwner => {
+                owner_command(command) && !matches!(command, Command::MobilePushRegister { .. })
             }
             Seat::Link => matches!(command, Command::Ping {}) || federation_command(command),
             // A phone answers for the person: a permission card, a
@@ -99,7 +123,7 @@ impl Seat {
             // `session.retry` sends a line already on the tape once more and
             // writes nothing new, so it is no more than the phone already did.
             Seat::Phone => {
-                !answers_desk_only_card(command)
+                !desk_only(command)
                     && !attaches_by_path(command)
                     && (phone_thread_command(command)
                         || matches!(
@@ -206,12 +230,22 @@ impl Seat {
         if agent_sign_in(command) {
             return SIGN_IN_AT_THE_DESK;
         }
+        if answers_desk_only_card(command)
+            && matches!(self, Seat::Phone | Seat::Owner | Seat::PhoneOwner)
+        {
+            return DESK_ONLY;
+        }
+        if desk_only(command) {
+            match self {
+                Seat::Owner => return PAIR_AGAIN,
+                Seat::PhoneOwner => return AT_A_DESK,
+                _ => {}
+            }
+        }
         if self != Seat::Phone {
             return "That seat may not run this command.";
         }
-        if answers_desk_only_card(command) {
-            DESK_ONLY
-        } else if attaches_by_path(command) {
+        if attaches_by_path(command) {
             OWN_UPLOADS
         } else if matches!(command, Command::SessionSetBackend { .. }) {
             AGENT_AT_THE_DESK
@@ -227,10 +261,10 @@ impl Seat {
     /// (`browser.visit_anyway` on one taken over) for the owner alone.
     pub(super) fn capabilities(self) -> Vec<&'static str> {
         let mut capabilities = PHONE_CAPABILITIES.to_vec();
-        if matches!(self, Seat::Desk | Seat::Owner) {
+        if self == Seat::Desk || self.is_owner() {
             capabilities.push("agentSwitch");
         }
-        if self == Seat::Owner {
+        if self.is_owner() {
             capabilities.push("personaAccess");
             capabilities.push("personaComputer");
             capabilities.push("browserDrive");
@@ -248,7 +282,7 @@ impl Seat {
         room: &dyn super::RoomHandle,
     ) -> Vec<&'static str> {
         let mut capabilities = self.capabilities_for(parts);
-        if matches!(self, Seat::Owner | Seat::Phone) && room.browser_streams() {
+        if (self.is_owner() || self == Seat::Phone) && room.browser_streams() {
             capabilities.push("browserStream");
         }
         capabilities
@@ -256,7 +290,7 @@ impl Seat {
 
     pub(super) fn capabilities_for(self, parts: &Parts) -> Vec<&'static str> {
         let mut capabilities = self.capabilities();
-        if matches!(self, Seat::Owner | Seat::Desk)
+        if (self.is_owner() || self == Seat::Desk)
             && let Some(voice) = &parts.voice
         {
             let audio = voice.status().direct_available;
@@ -280,7 +314,7 @@ impl Seat {
 
     pub fn permits_sub(self, target: &Target) -> bool {
         match self {
-            Seat::Desk | Seat::Owner => true,
+            Seat::Desk | Seat::Owner | Seat::PhoneOwner | Seat::DesktopOwner => true,
             Seat::Link => false,
             // A teammate's schedules are a read of one list, not the room
             // stream they are kept on, which also carries every setting.
@@ -313,6 +347,41 @@ impl Seat {
 /// What a phone is told when it answers a card only the desk answers.
 pub(super) const DESK_ONLY: &str =
     "A new outside source is approved at your desk. Answer this card there.";
+
+/// What an owner phone is told when it asks for the desk-only set.
+pub(super) const AT_A_DESK: &str = "Do this at a desk.";
+
+/// What an owner paired before kinds (0.53) is told when it asks for the
+/// desk-only set: a computer pairs again with a desktop invitation.
+pub(super) const PAIR_AGAIN: &str = "Desk only, or pair again.";
+
+/// An owner's command set, before the desk-only set: the desk's, but for
+/// what only a linked desk sends, a backup and an agent's sign-in.
+fn owner_command(command: &Command) -> bool {
+    !federation_command(command) && !backup_command(command) && !agent_sign_in(command)
+}
+
+/// The desk-only set (A.3): what changes who reaches this desk, or how it
+/// meets another, which only the desk itself or a paired desktop does.
+/// Making a desktop or desk invitation, confirming a claim of one, linking,
+/// unlinking and every switch of a link, and answering a teammate's
+/// proposal of a standing outside source.
+pub(super) fn desk_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::RemotePairing {
+            kind: Some(PairKind::Desktop | PairKind::Desk),
+            ..
+        } | Command::RemoteConfirm { .. }
+            | Command::DesksLink { .. }
+            | Command::DesksLinkWith { .. }
+            | Command::DesksLinkAccept { .. }
+            | Command::DesksUnlink { .. }
+            | Command::DesksTakeMessages { .. }
+            | Command::DesksAnswerComms { .. }
+            | Command::DesksRename { .. }
+    ) || answers_desk_only_card(command)
+}
 
 /// What a phone is told when it asks to sign an agent in.
 pub(super) const SIGN_IN_AT_THE_DESK: &str = "Sign in at the desk.";

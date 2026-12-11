@@ -227,14 +227,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ci-server-browser
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # The cache lacks the speech engine's unpacked library; see above.
-      - name: Unpack the speech engine again
-        run: rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys-* target/*/*/build/sherpa-onnx-sys* target/*/*/.fingerprint/sherpa-onnx-sys-*
+      # No cache: it is not the longest job, and its 1.3 GB kept the repository
+      # past the 10 GB GitHub allows.
 
       # The server build's libraries, WebKitGTK's headers, and the packages
       # `install --server --browser` puts on a server.
@@ -363,3 +357,25 @@ jobs:
     uses: ./.github/workflows/maintenance.yml
     with:
       mode: ${{ github.event_name == 'push' && vars.CI_SELECTIVE == 'true' && needs.route.outputs.warm_only == 'true' && 'warm' || 'validate' }}
+
+  # A change to Cargo.lock saves each cache again under a new name and leaves the
+  # old one; past the repository's 10 GB GitHub evicts whichever was used least
+  # recently, which on 2026-12-07 was the macOS cache a pull request needed.
+  # After main has saved its caches, this keeps the newest of each job and system.
+  prune-caches:
+    name: Prune superseded caches
+    needs: [check, isolation, server-browser, release-build]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 scripts/prune_caches.py

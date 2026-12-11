@@ -362,16 +362,23 @@ impl Host {
     /// Claims the invitation as this computer and keeps what it made: a
     /// desk, whose bridge starts, or a relay. Pairing the same server again
     /// replaces it, as a desk or a relay, never both.
-    async fn claim(self: &Arc<Self>, payload: Value) -> Result<String, String> {
+    ///
+    /// A phone's invitation is refused before it is spent, and one with no
+    /// kind (a desk from before kinds) is claimed as it always was. A
+    /// desktop's answers the code both computers show until the desk's
+    /// person confirms it; the desk is kept and dialled meanwhile.
+    async fn claim(self: &Arc<Self>, payload: Value) -> Result<Claimed, String> {
         let payload: PairingPayload = serde_json::from_value(payload).map_err(|_| {
             "The invitation isn't one this Hotline understands. Update Hotline on both ends."
                 .to_string()
         })?;
-        match hotline_core::remote::client::pair(&payload, &device_name()).await? {
+        let invited = hotline_core::remote::client::invited(&payload, &device_name()).await?;
+        let code = invited.code;
+        let desk_id = match invited.paired {
             Paired::Relay(relay) => {
                 let id = relay.desk_id.clone();
                 self.keep_relay(relay)?;
-                Ok(id)
+                id
             }
             Paired::Desk(desk) => {
                 let was_relay = {
@@ -392,9 +399,10 @@ impl Host {
                 // Replaces the old bridge, whose watcher then stands down.
                 self.start(&desk).await;
                 self.emit();
-                Ok(desk.desk_id)
+                desk.desk_id
             }
-        }
+        };
+        Ok(Claimed { desk_id, code })
     }
 
     /// Keeps `relay` as a relay, and stops listing and reaching it as a desk
@@ -645,6 +653,16 @@ fn extra(raw: Option<&str>) -> Vec<Value> {
 
 // ---------------------------------------------------------------- pairing
 
+/// What pairing kept: the desk or relay, and for a desktop invitation the
+/// code both computers show until the desk's person confirms it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Claimed {
+    desk_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+}
+
 /// How long SSH pairing waits for the server to print its invitation.
 const SSH_PAYLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -686,11 +704,28 @@ fn payload_from_output(output: &str) -> Option<Value> {
         })
 }
 
-/// Runs `hotline pair --json` on `target` with the person's own `ssh`, and
-/// answers the payload as soon as it is printed, with the ssh still running:
-/// the server's pair command waits until the invitation is claimed (or runs
-/// out), so the caller claims it and then lets the child finish.
+/// Runs `hotline pair --desktop --json` on `target` with the person's own
+/// `ssh`, and answers the payload as soon as it is printed, with the ssh
+/// still running: the server's pair command waits until the invitation is
+/// claimed (or runs out) and then for the code, so the caller claims it,
+/// types the code it got back into the command, and lets the child finish.
+/// A server whose `hotline` does not know `--desktop` is asked as before
+/// kinds, with `hotline pair --json`.
 async fn payload_over_ssh(target: &str) -> Result<(Value, tokio::process::Child), String> {
+    match payload_over_ssh_as(target, true).await {
+        Err(error) if error == OLDER_PAIR => payload_over_ssh_as(target, false).await,
+        other => other,
+    }
+}
+
+/// What [`payload_over_ssh_as`] says of a server's `hotline pair` that does
+/// not know `--desktop`: an older one, asked again without it.
+const OLDER_PAIR: &str = "pair: --desktop unknown";
+
+async fn payload_over_ssh_as(
+    target: &str,
+    desktop: bool,
+) -> Result<(Value, tokio::process::Child), String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     if target.is_empty() || target.starts_with('-') || target.contains(char::is_whitespace) {
         return Err("Enter the server as user@host, or a host from your SSH config.".into());
@@ -709,9 +744,11 @@ async fn payload_over_ssh(target: &str) -> Result<(Value, tokio::process::Child)
             target,
             "hotline",
             "pair",
-            "--json",
         ])
-        .stdin(std::process::Stdio::null())
+        .args(desktop.then_some("--desktop"))
+        .arg("--json")
+        // The code a desktop invitation's claim shows is typed back here.
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
@@ -738,6 +775,10 @@ async fn payload_over_ssh(target: &str) -> Result<(Value, tokio::process::Child)
                 .map_err(|error| error.to_string())?;
             let said = String::from_utf8_lossy(&output.stderr);
             let said = said.trim();
+            // A `hotline` from before kinds refuses the flag with its usage.
+            if desktop && said.contains("pair takes --companion or --relay, and either") {
+                return Err(OLDER_PAIR.into());
+            }
             Err(
                 if said.contains("Permission denied")
                     || said.contains("Host key verification failed")
@@ -767,17 +808,36 @@ async fn payload_over_ssh(target: &str) -> Result<(Value, tokio::process::Child)
 pub async fn desk_pair_link(
     host: tauri::State<'_, Arc<Host>>,
     link: String,
-) -> Result<String, String> {
+) -> Result<Claimed, String> {
     host.inner().claim(payload_from_link(&link)?).await
 }
+
+/// How long the server's pair command is given to take the code and end.
+const SSH_CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[tauri::command]
 pub async fn desk_pair_ssh(
     host: tauri::State<'_, Arc<Host>>,
     target: String,
-) -> Result<String, String> {
-    let (payload, child) = payload_over_ssh(target.trim()).await?;
+) -> Result<Claimed, String> {
+    use tokio::io::AsyncWriteExt;
+    let (payload, mut child) = payload_over_ssh(target.trim()).await?;
     let claimed = host.inner().claim(payload).await;
+    // Over SSH the person's own access stands in for reading the code off
+    // the server: the code this computer got is typed into the server's
+    // pair command, which confirms only that code. The invitation never
+    // left the SSH session, so no one else can have claimed it.
+    if let (
+        Ok(Claimed {
+            code: Some(code), ..
+        }),
+        Some(mut stdin),
+    ) = (&claimed, child.stdin.take())
+    {
+        let _ = stdin.write_all(format!("{code}\n").as_bytes()).await;
+        drop(stdin);
+        let _ = tokio::time::timeout(SSH_CONFIRM_TIMEOUT, child.wait()).await;
+    }
     // The server's pair command ends by itself once the invitation is
     // claimed or expires; dropping the child ends it if it is still waiting.
     drop(child);

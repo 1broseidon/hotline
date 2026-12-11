@@ -32,6 +32,7 @@ import type {
 	InboundSource,
 	InboxItemDetail,
 	InboxView,
+	LinkInvited,
 	LinkPreview,
 	LoginPrompt,
 	LoginStatus,
@@ -39,6 +40,7 @@ import type {
 	PasskeyRegistration,
 	PeerThreadSummary,
 	PairedRelay,
+	PairingClaim,
 	ProcessOutput,
 	Persona,
 	PersonaSaved,
@@ -144,10 +146,14 @@ type Results = {
 	/** A paired device's own command to a server; the window never sends it, the shell's `desk_move_to_relay` does. */
 	"remote.become_relay": { role: "relay"; deskName: string; deskId: string; serves: string[] };
     "remote.public_url": RemoteStatus;
-    "remote.pairing": SealedPairing | RemoteDevice | null;
+    "remote.pairing": SealedPairing | RemoteDevice | PairingClaim | null;
+	/** The person's answer to who claimed a desktop or desk invitation. */
+	"remote.confirm": null;
 	/** The desks this one is linked with (ADR 0003), and how each link is doing. */
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
+	/** A link made by a desk invitation, waiting on that desk's yes to the code. */
+	"desks.link_with": LinkInvited;
 	"desks.link_accept": { deskId: string; name: string };
 	"desks.unlink": null;
 	"desks.take_messages": null;

@@ -442,13 +442,22 @@ export async function saveSentFile(path: string): Promise<string | null> {
  * relay-only server) is kept as a relay instead: no desk, no bridge, and the
  * id answered is the one `remote.relays` lists it under.
  */
-export async function pairDeskByLink(link: string): Promise<string> {
-	return invoke<string>("desk_pair_link", { link });
+export async function pairDeskByLink(link: string): Promise<Paired> {
+	return invoke<Paired>("desk_pair_link", { link });
 }
 
-/** The same, reading the payload by running `hotline pair --json` on `target` with the person's own `ssh`. */
-export async function pairDeskOverSsh(target: string): Promise<string> {
-	return invoke<string>("desk_pair_ssh", { target });
+/**
+ * What pairing kept: the desk's id, and for a desktop invitation the code
+ * both computers show until the desk's person confirms it.
+ */
+export type Paired = { deskId: string; code?: string };
+
+/**
+ * The same, reading the payload by running `hotline pair --desktop --json`
+ * on `target` with the person's own `ssh`, which also types the code back.
+ */
+export async function pairDeskOverSsh(target: string): Promise<Paired> {
+	return invoke<Paired>("desk_pair_ssh", { target });
 }
 
 /** Unpairs a remote desk from this window: it forgets the keys and the desk leaves the list. */

@@ -31,7 +31,7 @@ const status = { enabled: true, host: "all", endpoint: null, endpoints: [], addr
 type Call = { cmd: string; params: Record<string, unknown> };
 let relays: (typeof muskox)[];
 let chosen: string | null;
-let paired: { id: string; relay: boolean };
+let paired: { id: string; relay: boolean; code?: string };
 let closed: number;
 
 /** A core that answers every command at once: the local one holds this computer's relays, a server's says nothing of them. */
@@ -53,6 +53,7 @@ class FakeSocket {
 		if (cmd === "client.hello") return answer({ capabilities: ["threads2"] });
 		if (!this.url.startsWith(`${local.origin}/`)) return queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id, ok: false, error: `${cmd} is this computer's` }) }));
 		if (cmd === "remote.relays") return answer(relays);
+		if (cmd === "desks.link_with") return answer({ deskId: "grizzly", name: "Grizzly", code: "123456" });
 		if (cmd === "remote.relay") chosen = typeof params["deskId"] === "string" ? params["deskId"] : null;
 		answer({ ...status, relay: chosen === null ? null : { deskId: chosen, name: chosen, url: "https://relay.example", error: null } });
 	}
@@ -79,7 +80,8 @@ beforeEach(async () => {
 			// The shell keeps a relay in relays.json; a desk joins the list it sends.
 			if (paired.relay) relays = [...relays, muskox];
 			else replaceDesks([...allDesks(), grizzly]);
-			return paired.id;
+			// A relay's or an old desk's invitation has no code to confirm.
+			return paired.code === undefined ? { deskId: paired.id } : { deskId: paired.id, code: paired.code };
 		},
 	};
 	const { createRoot } = await import("react-dom/client");
@@ -95,18 +97,29 @@ afterEach(async () => {
 
 /** Opens a window on `desks`, every desk's core connected, then pastes `link` into Add a server and pairs. */
 async function pairFrom(desks: Desk[], link: string) {
+	await pasteInto(desks, link, "#desk-link", "Pair");
+}
+/** The same, on the default route that links this computer's desk with another. */
+async function linkFrom(desks: Desk[], link: string) {
+	await pasteInto(desks, link, "#desk-invitation", "Link");
+}
+async function pasteInto(desks: Desk[], link: string, field: string, key: string) {
 	replaceDesks(desks);
 	wire.connect();
 	for (const socket of FakeSocket.all) socket.onopen?.();
 	await act(async () => { root!.render(createElement(AddDesk, { onClose: () => closed++ })); });
-	const field = container.querySelector("#desk-link") as HTMLTextAreaElement;
+	if (key === "Pair") await click("Open that desk here");
+	const input = container.querySelector(field) as HTMLTextAreaElement;
 	await act(async () => {
-		Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(field, link);
-		field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(input, link);
+		input.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
-	const pair = [...container.querySelectorAll("button")].find((node) => node.textContent === "Pair")!;
+	await click(key);
+}
+async function click(label: string) {
+	const found = [...container.querySelectorAll("button")].find((node) => node.textContent === label)!;
 	await act(async () => {
-		pair.click();
+		found.click();
 		for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
 	});
 }
@@ -144,5 +157,27 @@ describe("Add a server", () => {
 		expect(activeDeskId()).toBe("grizzly");
 		expect(closed).toBe(1);
 		expect(core(local).calls.some((call) => call.cmd === "remote.relay")).toBe(false);
+	});
+});
+
+describe("Add a desk", () => {
+	test("a desktop invitation shows its code until Done, then switches to the desk", async () => {
+		paired = { id: "grizzly", relay: false, code: "482913" };
+		await pairFrom([local], "hotline://pair?p=desktop");
+		expect(container.textContent).toContain("482 913");
+		expect(container.textContent).toContain("Confirm on the other computer");
+		expect(activeDeskId()).toBe("local");
+		expect(closed).toBe(0);
+		await click("Done");
+		expect(activeDeskId()).toBe("grizzly");
+		expect(closed).toBe(1);
+	});
+
+	test("linking is the default and asks this computer's desk, which shows the code", async () => {
+		await linkFrom([local], "hotline://pair?p=desk");
+		expect(core(local).calls.filter((call) => call.cmd === "desks.link_with")).toEqual([{ cmd: "desks.link_with", params: { link: "hotline://pair?p=desk" } }]);
+		expect(container.textContent).toContain("123 456");
+		expect(activeDeskId()).toBe("local");
+		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
 	});
 });

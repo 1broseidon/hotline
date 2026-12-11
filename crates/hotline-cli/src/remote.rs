@@ -93,8 +93,16 @@ pub fn unlink(room: &Room, id: &str) -> ExitCode {
 }
 
 /// `role` is the grant the invitation makes: owner, companion or relay, or
-/// none for the one the server usually makes.
-pub fn pair(room: &Room, role: Option<&str>, json: bool, link: bool) -> ExitCode {
+/// none for the one the server usually makes. `kind` is `desktop` for a
+/// desktop's invitation, which the person here confirms by typing the code
+/// the desktop shows.
+pub fn pair(
+    room: &Room,
+    role: Option<&str>,
+    kind: Option<&str>,
+    json: bool,
+    link: bool,
+) -> ExitCode {
     outcome(door::runtime().and_then(|runtime| {
         runtime.block_on(async {
             let desk = door::running(room)?;
@@ -109,7 +117,11 @@ pub fn pair(room: &Room, role: Option<&str>, json: bool, link: bool) -> ExitCode
             // One socket owns the invitation until this command exits. Disconnect
             // also closes the window, including when SSH or this process dies.
             let mut serial = 0;
-            let invitation = ask(&mut socket, &mut serial, json!({"role":role})).await?;
+            let mut asked = json!({"role":role});
+            if let Some(kind) = kind {
+                asked["kind"] = json!(kind);
+            }
+            let invitation = ask(&mut socket, &mut serial, asked).await?;
             let id = field(&invitation, "id")?.to_owned();
             if json {
                 println!(
@@ -161,7 +173,9 @@ fn print_invitation(invitation: &Value) -> Result<(), String> {
             "To pair the desktop, run `hotline pair --relay --link` and paste the link into it."
         );
     } else {
-        println!("Pairing a desktop instead? Run `hotline pair --link` and paste the link.");
+        println!(
+            "Pairing a desktop instead? Run `hotline pair --desktop --link` and paste the link into Add a desk."
+        );
     }
     Ok(())
 }
@@ -191,14 +205,60 @@ async fn wait_for_phone(
             () = &mut deadline => return Err("Pairing expired.".into()),
             result = ask(socket, serial, json!({"id":id})) => result?,
         };
-        if !device.is_null() {
-            eprintln!(
-                "Paired {} as {}.",
-                field(&device, "name")?.escape_default(),
-                field(&device, "role")?
-            );
-            return Ok(());
+        if device.is_null() {
+            continue;
         }
+        // A desktop's claim waits on the person here: the code it shows,
+        // typed back, says it is the computer they pasted the link on.
+        if let Some(code) = device.get("code").and_then(Value::as_str) {
+            let name = field(&device, "name")?;
+            return tokio::select! {
+                _ = term.recv() => Err("Pairing cancelled.".into()),
+                _ = interrupt.recv() => Err("Pairing cancelled.".into()),
+                result = confirm(socket, serial, id, name, code) => result,
+            };
+        }
+        eprintln!(
+            "Paired {} as {}.",
+            field(&device, "name")?.escape_default(),
+            field(&device, "role")?
+        );
+        return Ok(());
+    }
+}
+
+/// How long the code waits to be typed: the desk's own wait for a yes.
+const CONFIRM_WITHIN: Duration = Duration::from_mins(5);
+
+/// Asks for the code `name` shows and confirms the claim `id` only when the
+/// line typed is that code; any other line, an end of input or the wait
+/// running out refuses it.
+async fn confirm(
+    socket: &mut Socket,
+    serial: &mut u64,
+    id: &str,
+    name: &str,
+    code: &str,
+) -> Result<(), String> {
+    use tokio::io::AsyncBufReadExt;
+    eprintln!(
+        "{} claimed this invitation. Type the code it shows to confirm:",
+        name.escape_default()
+    );
+    let mut line = String::new();
+    let read = tokio::time::timeout(
+        CONFIRM_WITHIN,
+        tokio::io::BufReader::new(tokio::io::stdin()).read_line(&mut line),
+    )
+    .await;
+    let typed: String = line.chars().filter(char::is_ascii_digit).collect();
+    let yes = matches!(read, Ok(Ok(_))) && typed == code;
+    answer(socket, serial, "remote.confirm", json!({"id":id,"yes":yes})).await?;
+    if yes {
+        eprintln!("Paired {} as desktop.", name.escape_default());
+        Ok(())
+    } else {
+        Err("The code did not match. Nothing was paired.".into())
     }
 }
 
@@ -210,12 +270,21 @@ fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
 }
 
 async fn ask(socket: &mut Socket, serial: &mut u64, params: Value) -> Result<Value, String> {
+    answer(socket, serial, "remote.pairing", params).await
+}
+
+async fn answer(
+    socket: &mut Socket,
+    serial: &mut u64,
+    cmd: &str,
+    params: Value,
+) -> Result<Value, String> {
     *serial += 1;
     let id = *serial;
     tokio::time::timeout(Duration::from_secs(5), async {
         socket
             .send(Message::text(
-                json!({"id":id,"cmd":"remote.pairing","params":params}).to_string(),
+                json!({"id":id,"cmd":cmd,"params":params}).to_string(),
             ))
             .await
             .map_err(|_| "The desk disconnected".to_string())?;

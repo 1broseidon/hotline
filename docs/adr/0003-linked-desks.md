@@ -5,6 +5,12 @@
   through their inbox ([agent-inbox.md](../design/agent-inbox.md)), which
   does not cross a link yet, so cross-desk messaging below is refused there;
   rosters still cross.
+- Amended 2026-12-11 (task-609): the inbox crosses a link since 0.51
+  ([agent-inbox.md § Across a link](../design/agent-inbox.md#across-a-link-051)),
+  so the refusal above held only until then. `send` reaches a teammate on a
+  linked desk, files included, and answers and results come back as items;
+  an item for a desk that is asleep goes when it wakes, and the person there
+  may be asked once before it is let in.
 - Date: 2026-10-13
 - Design: [design.md § Linked desks](../design.md#linked-desks),
   [security.md § Linked desks](../security.md#linked-desks-bro-177-adr-0003),

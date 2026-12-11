@@ -44,10 +44,10 @@ const RETURN_ANYWAY_MS = 4_000;
  * the teammate is made the way the plus makes one, so nothing is learned
  * twice.
  *
- * On this computer's own desk the greeting also offers a server the person
- * runs (BRO-151), as the quieter of two ways in. `onConnectServer` opens
- * that pane; it is null on a server's own desk, which has nothing to choose
- * between.
+ * On this computer's own desk the greeting also offers a desk the person
+ * runs elsewhere, a server or another desktop app (BRO-151, task-608), as
+ * the quieter of two ways in. `onConnectServer` opens that pane; it is null
+ * on a desk on another computer, which has nothing to choose between.
  */
 export function Welcome({
 	models,
@@ -115,7 +115,7 @@ export function Welcome({
 					<Hello onStart={() => setView("agents")} />
 					{onConnectServer !== null && (
 						<p className="wz-aside">
-							Team on a server?
+							Team on another desk?
 							<button type="button" className="set-key" onClick={onConnectServer}>
 								Connect
 							</button>

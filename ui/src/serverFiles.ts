@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import { activeDeskId, allDesks } from "./desks";
+import { openDeskName } from "./deskWords";
 import type { Attachment } from "./generated/contract";
 import { openSentFile, pickDirectory, pickFiles, revealPath, saveSentFile } from "./native";
 import { toBase64 } from "./voice/wav";
@@ -10,9 +11,10 @@ import { wire } from "./wire";
  * Files, wherever the open desk keeps them (BRO-145).
  *
  * On this computer's desk a path is a path on this disk, and the system's
- * pickers and file manager handle it. On a desk on a server every path is
- * the server's: a folder is chosen, and a folder is shown, in the window's
- * own browser of the server's disk (ServerFiles.tsx); a file goes up in
+ * pickers and file manager handle it. On a desk on another computer, a
+ * server or a desktop app, every path is that computer's: a folder is
+ * chosen, and a folder is shown, in the window's own browser of that
+ * disk (ServerFiles.tsx), named by the desk's name; a file goes up in
  * chunks and comes down in chunks, over the desk's own wire. The shell
  * reads only files the person picked or dropped, and writes only where they
  * chose to save (crates/hotline-app/src/transfer.rs).
@@ -21,18 +23,18 @@ import { wire } from "./wire";
  * need to know which kind of desk is open.
  */
 
-/** Whether the open desk is on a server, so its paths are not this computer's. */
+/** Whether the open desk is on another computer (a server or a desktop app), so its paths are not this computer's. */
 export function onServer(): boolean {
 	const id = activeDeskId();
 	return allDesks().find((desk) => desk.id === id)?.kind === "remote";
 }
 
-/** What a "reveal" is called where it happens: the file manager here, the window's own browser on a server. */
+/** What a "reveal" is called where it happens: the file manager here, the window's own browser of another desk, by its name. */
 export function revealLabel(): string {
-	return onServer() ? "Show on the server" : "Reveal in the file manager";
+	return onServer() ? `Show on ${openDeskName()}` : "Reveal in the file manager";
 }
 
-/** What the server browser is doing: choosing a folder, or showing one. */
+/** What the browser of another desk's disk is doing: choosing a folder, or showing one. */
 export type Browsing =
 	| { mode: "folder"; start: string; title: string; resolve(path: string | null): void }
 	| { mode: "show"; start: string; title: string; highlight?: string; resolve(path: string | null): void };
@@ -67,10 +69,10 @@ export function endBrowsing(path: string | null) {
 /** Where a browser starts when nothing better is known. */
 const ROOT = "/";
 
-/** A folder, on this computer or the server; null when the person backed out. */
-export function chooseFolder(start?: string, title = "Choose a folder on the server"): Promise<string | null> {
+/** A folder, on this computer or on the open desk's; null when the person backed out. */
+export function chooseFolder(start?: string, title?: string): Promise<string | null> {
 	if (!onServer()) return pickDirectory();
-	return new Promise((resolve) => set({ mode: "folder", start: start || ROOT, title, resolve }));
+	return new Promise((resolve) => set({ mode: "folder", start: start || ROOT, title: title ?? `Choose a folder on ${openDeskName()}`, resolve }));
 }
 
 /** Shows a folder, or the folder a file is in. */
@@ -81,10 +83,10 @@ export function showPath(path: string): void {
 		return;
 	}
 	// A folder opens on itself; a file, on its folder, lit (ServerFiles climbs).
-	set({ mode: "show", start: path, title: "On the server", highlight: path, resolve: () => {} });
+	set({ mode: "show", start: path, title: `On ${openDeskName()}`, highlight: path, resolve: () => {} });
 }
 
-/** A Windows server's drive root, `C:\`, when the path starts on one. */
+/** A Windows desk's drive root, `C:\`, when the path starts on one. */
 function driveOf(path: string): string | undefined {
 	return /^[A-Za-z]:[\\/]/.exec(path)?.[0];
 }
@@ -111,13 +113,17 @@ export function nameOf(path: string): string {
 
 /* Down. */
 
-type Chunk = { data: string; next?: number | null };
+type Chunk = { data: string; size?: number; next?: number | null };
+
+/** How far a file coming down has got: bytes landed of its whole size. */
+export type Progress = (done: number, total: number) => void;
 
 /**
  * Brings a file down into a save dialog's choice, or into a private place to
  * open it. Answers where it went, or null when the dialog was dismissed.
+ * `onProgress` hears each chunk land, once the dialog has a place for it.
  */
-async function bringDown(name: string, open: boolean, read: (offset: number) => Promise<Chunk>): Promise<string | null> {
+async function bringDown(name: string, open: boolean, read: (offset: number) => Promise<Chunk>, onProgress?: Progress): Promise<string | null> {
 	const id = await invoke<string | null>("transfer_begin", { name, open });
 	if (id === null) return null;
 	let finished = false;
@@ -127,6 +133,7 @@ async function bringDown(name: string, open: boolean, read: (offset: number) => 
 			const chunk: Chunk = await read(offset);
 			await invoke("transfer_write", { id, data: chunk.data });
 			offset = chunk.next;
+			if (chunk.size !== undefined) onProgress?.(offset ?? chunk.size, chunk.size);
 		}
 		finished = true;
 	} finally {
@@ -135,7 +142,7 @@ async function bringDown(name: string, open: boolean, read: (offset: number) => 
 	return invoke<string | null>("transfer_end", { id, finished: true });
 }
 
-/** Saves a copy of any server file where the person chooses. */
+/** Saves a copy of any file on the open desk's computer where the person chooses. */
 export function downloadServerFile(path: string): Promise<string | null> {
 	return bringDown(nameOf(path), false, (offset) => wire.command("files.download", { path, offset }));
 }
@@ -148,19 +155,21 @@ function readSent(sent: Sent) {
 		wire.command("file.read", { personaId: sent.personaId, eventId: sent.eventId, index: sent.index, offset });
 }
 
-export async function openSent(sent: Sent): Promise<void> {
+/** Opens a sent file; on a desk elsewhere it comes down first, `onProgress` hearing how far. */
+export async function openSent(sent: Sent, onProgress?: Progress): Promise<void> {
 	if (!onServer()) return openSentFile(sent.file.path);
-	await bringDown(sent.file.name, true, readSent(sent));
+	await bringDown(sent.file.name, true, readSent(sent), onProgress);
 }
 
-export async function saveSent(sent: Sent): Promise<string | null> {
+/** Saves a sent file where the person chooses; on a desk elsewhere it comes down, `onProgress` hearing how far. */
+export async function saveSent(sent: Sent, onProgress?: Progress): Promise<string | null> {
 	if (!onServer()) return saveSentFile(sent.file.path);
-	return bringDown(sent.file.name, false, readSent(sent));
+	return bringDown(sent.file.name, false, readSent(sent), onProgress);
 }
 
 /* Up. */
 
-/** Files to attach: the system's picker, through the shell when they must be carried to a server. */
+/** Files to attach: the system's picker, through the shell when they must be carried to another desk. */
 export async function pickAttachments(): Promise<{ path: string; size?: number }[]> {
 	if (!onServer()) return (await pickFiles()).map((path) => ({ path }));
 	try {
@@ -171,8 +180,8 @@ export async function pickAttachments(): Promise<{ path: string; size?: number }
 }
 
 /**
- * Carries what a message has attached to the server, when the desk is on
- * one, and answers the attachments as the server will find them. On this
+ * Carries what a message has attached to the open desk, when it is on
+ * another computer, and answers the attachments as that desk will find them. On this
  * computer's desk they are already where the desk can read them.
  */
 export async function carry(attachments: Attachment[], onProgress?: (sent: number, total: number) => void): Promise<Attachment[]> {
@@ -193,7 +202,7 @@ const UPLOAD_CHUNK = 512 * 1024;
 /**
  * Bytes the window holds, a pasted picture, as a file the desk can read: put
  * in the desk's own uploads folder over its wire, which a desk on this
- * computer and one on a server both keep. Answers where the desk has it.
+ * computer and one on another computer both keep. Answers where the desk has it.
  */
 export async function stage(name: string, bytes: Uint8Array): Promise<{ path: string; size: number }> {
 	if (bytes.length === 0) throw new Error("There was nothing in it.");

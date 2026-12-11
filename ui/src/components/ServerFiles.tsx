@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chordKeys } from "../chords";
+import { openDeskName } from "../deskWords";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, FileIcon, FolderIcon, PlusIcon } from "../icons";
 import { type Browsing, childOf, downloadServerFile, endBrowsing, parentOf, useBrowsing } from "../serverFiles";
 import { sizeText } from "../sizes";
@@ -9,8 +10,8 @@ import { wire } from "../wire";
 type Listing = { path: string; parent: string | null; entries: { name: string; path: string; directory: boolean; size: number }[] };
 
 /**
- * The window's own view of a server's disk, for a desk on a server
- * (serverFiles.ts). It chooses a folder where this computer's desk would open
+ * The window's own view of another computer's disk, for a desk on a server
+ * or on another desktop app (serverFiles.ts), named by the desk's name. It chooses a folder where this computer's desk would open
  * the system's folder chooser, and shows a folder where it would open the
  * file manager, with a way to bring any file in it down.
  */
@@ -52,7 +53,7 @@ function Browser({ browsing }: { browsing: Browsing }) {
 					setListing(next);
 					setTyped(next.path);
 					const found = next.entries.some((entry) => entry.path === browsing.start);
-					if (path !== browsing.start && !found) setRefusal(`${browsing.start} is not on the server yet.`);
+					if (path !== browsing.start && !found) setRefusal(`${browsing.start} is not on ${openDeskName()} yet.`);
 					return;
 				} catch (error) {
 					if (gone) return;
@@ -133,7 +134,7 @@ function Browser({ browsing }: { browsing: Browsing }) {
 					</button>
 					<input
 						className="field min-w-0 flex-1 font-mono text-sm"
-						aria-label="Folder on the server"
+						aria-label={`Folder on ${openDeskName()}`}
 						spellCheck={false}
 						value={typed}
 						onChange={(event) => setTyped(event.target.value)}

@@ -12,12 +12,13 @@ import { SettingsPage } from "./settings/Page";
 import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
 
 /**
- * The desks this window reaches (BRO-145): this computer's, and the servers
- * it is paired with as owner. Forgetting a server stops reaching it from
- * here; the server still lists this computer until it is revoked there.
+ * The desks this window reaches (BRO-145): this computer's, and the desks on
+ * other computers it is paired with as owner, servers and desktop apps
+ * alike. Forgetting one stops reaching it from here; that desk still lists
+ * this computer until it is revoked there.
  *
- * Linking a server (ADR 0003) is a separate, deliberate step: it lets this
- * computer's teammates and the server's see and message each other, each
+ * Linking a desk (ADR 0003) is a separate, deliberate step: it lets this
+ * computer's teammates and that desk's see and message each other, each
  * under its own grants. Either side can end it, and ending it ends it on
  * both. A linked desk goes by a short form of its own name, or by the one
  * the person gives it here, which this computer's desk says everywhere it

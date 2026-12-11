@@ -168,3 +168,31 @@ describe("what says the window needs a newer core", () => {
 		wire.close();
 	});
 });
+
+describe("what kind of desk the hello says it is (task-608)", () => {
+	test("a server says server, a desktop app says desktop, and nothing said is unknown", async () => {
+		for (const kind of ["server", "desktop"] as const) {
+			FakeSocket.all = [];
+			const { wire, socket } = dial();
+			expect(wire.deskKind()).toBeNull();
+			await socket.answer({ type: "hello", deskKind: kind, serves: ["agents"], version: "0.53.0" });
+			expect(wire.deskKind()).toBe(kind);
+			wire.close();
+		}
+		FakeSocket.all = [];
+		const { wire, socket } = dial();
+		await socket.answer({ type: "hello", deskKind: "toaster" });
+		expect(wire.deskKind()).toBeNull();
+		wire.close();
+	});
+
+	test("the kind outlives a redial, so the words naming the desk do not flicker while it reconnects", async () => {
+		const { wire, socket } = dial();
+		await socket.answer({ type: "hello", deskKind: "desktop" });
+		socket.close();
+		socket.onopen?.();
+		expect(wire.serves()).toBeNull();
+		expect(wire.deskKind()).toBe("desktop");
+		wire.close();
+	});
+});

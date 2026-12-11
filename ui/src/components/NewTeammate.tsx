@@ -1,3 +1,4 @@
+import { deskTagName, useLinkNames } from "../deskLinks";
 import { useActiveDesk, useDesks } from "../desks";
 import type { ConfigChoice } from "../generated/contract";
 import { Band } from "../ui/Band";
@@ -28,17 +29,23 @@ export function NewTeammate({
 }) {
 	const desks = useDesks();
 	const here = useActiveDesk();
+	const names = useLinkNames();
 	return (
 		<div className="pane">
 			<Band>
 				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold" data-flush="">
 					New teammate
 				</h2>
-				{/* With more than one desk in the window, which one it lives on is the first thing asked. */}
+				{/* With more than one desk in the window, which one it lives on is the first thing asked: another
+				 * desk goes by the name the rail calls it, a server or a desktop app alike. */}
 				{desks.length > 1 && here !== null && onDesk !== undefined && (
 					<Picker
 						value={here.id}
-						choices={desks.map((desk) => ({ id: desk.id, name: `On ${desk.name}`, group: desk.kind === "local" ? "On this computer" : "Remote" }))}
+						choices={desks.map((desk) =>
+							desk.kind === "local"
+								? { id: desk.id, name: `On ${desk.name}`, group: "On this computer" }
+								: { id: desk.id, name: `On ${deskTagName(desk, names)}`, group: "Other desks" },
+						)}
 						placeholder="Desk"
 						label="Desk"
 						onChange={(deskId) => {

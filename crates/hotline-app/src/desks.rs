@@ -660,25 +660,27 @@ fn extra(raw: Option<&str>) -> Vec<Value> {
 const SSH_PAYLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The payload in a `hotline://pair?p=<base64url(json)>` link, the same one
-/// the phone's QR carries. Its fields are the server's to name; the window
-/// only unwraps it.
+/// the phone's QR carries. Its fields are the other desk's to name; the
+/// window only unwraps it. Until it is unwrapped nothing says whether that
+/// desk is a server or a desktop app, so a refusal here names neither
+/// (task-608).
 fn payload_from_link(link: &str) -> Result<Value, String> {
     use base64::Engine;
     let rest = link
         .trim()
         .strip_prefix("hotline://pair?")
-        .ok_or("That isn't a pairing link. On the server, run `hotline pair --link` and paste what it prints.")?;
+        .ok_or("Not a pairing link")?;
     let encoded = rest
         .split('&')
         .find_map(|pair| pair.strip_prefix("p="))
         .ok_or("The pairing link is missing its invitation.")?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(encoded.trim_end_matches('='))
-        .map_err(|_| "The pairing link is damaged. Copy it again from the server.".to_string())?;
-    let payload: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| "The pairing link is damaged. Copy it again from the server.".to_string())?;
+        .map_err(|_| "Link damaged, copy it again".to_string())?;
+    let payload: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "Link damaged, copy it again".to_string())?;
     if !payload.is_object() {
-        return Err("The pairing link is damaged. Copy it again from the server.".into());
+        return Err("Link damaged, copy it again".into());
     }
     Ok(payload)
 }
@@ -1082,21 +1084,29 @@ mod tests {
 
     #[test]
     fn a_link_unwraps_to_its_payload_and_anything_else_says_what_to_do() {
+        // A link from a server and one from a desktop app look alike until
+        // unwrapped, so no refusal here says "server" (task-608).
         use base64::Engine;
         let payload = r#"{"v":1,"url":"https://desk.example:9443"}"#;
         let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload);
         let unwrapped = payload_from_link(&format!("  hotline://pair?p={encoded}\n")).unwrap();
         assert_eq!(unwrapped["url"], "https://desk.example:9443");
-        assert!(
-            payload_from_link("https://example.com")
-                .unwrap_err()
-                .contains("hotline pair --link")
+        assert_eq!(
+            payload_from_link("https://example.com").unwrap_err(),
+            "Not a pairing link"
         );
-        assert!(
-            payload_from_link("hotline://pair?p=%%%")
-                .unwrap_err()
-                .contains("damaged")
+        assert_eq!(
+            payload_from_link("hotline://pair?p=%%%").unwrap_err(),
+            "Link damaged, copy it again"
         );
+        let not_json = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("[1]");
+        for refused in [
+            payload_from_link("https://example.com"),
+            payload_from_link("hotline://pair?p=%%%"),
+            payload_from_link(&format!("hotline://pair?p={not_json}")),
+        ] {
+            assert!(!refused.unwrap_err().contains("server"));
+        }
         assert!(
             payload_from_link("hotline://pair?x=1")
                 .unwrap_err()

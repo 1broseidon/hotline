@@ -275,6 +275,8 @@ describe("Settings › Backup", () => {
 	});
 
 	test("Settings routes a remote desk to its commands and this computer's desk to the page, the scope said once", async () => {
+		// The desk's hello says it is a server; a desktop app's page is in remote-desk-words.test.tsx.
+		spyOn(Wire.prototype, "deskKind").mockReturnValue("server");
 		replaceDesks([LOCAL, SERVER]);
 		setActiveDesk(SERVER.id);
 		await act(async () => root.render(<Settings section="backup" />));

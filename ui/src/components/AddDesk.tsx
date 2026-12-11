@@ -11,13 +11,15 @@ import { Scroll } from "../ui/Scroll";
 type Way = "link" | "ssh";
 
 /**
- * Links this window to a desk on a server (BRO-145), as its owner. Two ways,
- * both carrying the same one-time payload the phone's QR does:
+ * Links this window to a desk on another computer (BRO-145), as its owner:
+ * a server, or another desktop app (task-608). Two ways, both carrying the
+ * same one-time payload the phone's QR does:
  *
- * - a link: run `hotline pair --link` on the server and paste what it prints;
- * - SSH: the window runs `hotline pair --json` on the server through the
- *   person's own `ssh`, so nothing is copied and the trust is the SSH access
- *   they already have.
+ * - a link: on a server, run `hotline pair --link` and paste what it prints;
+ *   in a desktop app, Settings › Remote › Link a phone, then Copy link;
+ * - SSH, a server's only: the window runs `hotline pair --json` there
+ *   through the person's own `ssh`, so nothing is copied and the trust is
+ *   the SSH access they already have.
  *
  * Either way the invitation lasts two minutes and pairs one device. A relay's
  * invitation pairs a relay, not a desk (ADR 0006): the pane says so and stays,
@@ -62,15 +64,12 @@ export function AddDesk({ onClose }: { onClose(): void }) {
 	return (
 		<div className="pane">
 			<Band>
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Add a server</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Add a desk</h2>
 				<PaneClose onClose={onClose} />
 			</Band>
 			<Scroll>
 				<div className="pane-column flex flex-col gap-6">
-					<p className="text-ink-2">
-						Link this computer to a Hotline desk running on a server, as its owner. Its teammates, schedules and
-						computers keep running there; this window becomes one of the ways you reach them, alongside your phone.
-					</p>
+					<p className="text-ink-2">Use another desk's team</p>
 
 					<div className="segmented self-start" role="tablist" aria-label="How to pair" onKeyDown={onTablistKey}>
 						<button type="button" role="tab" className="segment" aria-selected={way === "link"} onClick={() => setWay("link")}>
@@ -83,9 +82,12 @@ export function AddDesk({ onClose }: { onClose(): void }) {
 
 					{way === "link" ? (
 						<section>
-							<h3 className="group-title">On the server</h3>
+							<h3 className="group-title">On the other desk</h3>
+							<p className="group-hint">On a server</p>
 							<p className="selectable rounded-md bg-well px-3 py-2 font-mono text-sm">hotline pair --link</p>
-							<p className="group-hint">It prints a link that works once, for two minutes. Paste it here.</p>
+							<p className="group-hint">On a desktop app</p>
+							<p className="selectable rounded-md bg-well px-3 py-2 text-sm">Settings › Remote › Link a phone</p>
+							<p className="group-hint">Works once, for two minutes</p>
 							<label className="label mt-4" htmlFor="desk-link">
 								Link
 							</label>
@@ -102,9 +104,9 @@ export function AddDesk({ onClose }: { onClose(): void }) {
 						<section>
 							<h3 className="group-title">Your SSH access</h3>
 							<p className="group-hint">
-								Hotline runs <code>hotline pair --json</code> on the server with your own <code>ssh</code>, and reads the
-								answer back. Use a host you can already reach without a password prompt, or one in your SSH config.
+								Servers only, over <code>ssh</code>
 							</p>
+							<p className="group-hint">Needs passwordless SSH access</p>
 							<label className="label mt-4" htmlFor="desk-ssh">
 								Server
 							</label>

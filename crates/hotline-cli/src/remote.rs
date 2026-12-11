@@ -118,7 +118,7 @@ pub fn pair(
             // also closes the window, including when SSH or this process dies.
             let mut serial = 0;
             let mut asked = json!({"role":role});
-            if let Some(kind) = kind {
+            if let Some(kind) = kind.or(qr_kind(role, json, link, &desk.capabilities)) {
                 asked["kind"] = json!(kind);
             }
             let invitation = ask(&mut socket, &mut serial, asked).await?;
@@ -143,6 +143,23 @@ pub fn pair(
             result
         })
     }))
+}
+
+/// The kind a QR's invitation is made for when none is named (task-606,
+/// version floor, review N1): only a phone scans a QR, so it is a phone's,
+/// and its grant is seated as one. `--link` and `--json` stay without a
+/// kind: they are how a window from before 0.53 pairs with this desk and is
+/// seated as the owner it was. A relay's has no kind, nor has a server's
+/// that runs only a relay, whose usual grant is a relay's (`capabilities`
+/// empty is a door from before the choice, which ran agents).
+fn qr_kind(
+    role: Option<&str>,
+    json: bool,
+    link: bool,
+    capabilities: &[String],
+) -> Option<&'static str> {
+    let agents = capabilities.is_empty() || capabilities.iter().any(|name| name == "agents");
+    (!json && !link && role != Some("relay") && agents).then_some("phone")
 }
 
 fn print_invitation(invitation: &Value) -> Result<(), String> {
@@ -309,4 +326,22 @@ async fn answer(
     })
     .await
     .map_err(|_| "The desk did not answer within five seconds".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::qr_kind;
+
+    #[test]
+    fn a_qr_is_a_phones_and_a_link_or_json_has_no_kind() {
+        let agents = vec!["agents".to_owned()];
+        for role in [None, Some("owner"), Some("companion")] {
+            assert_eq!(qr_kind(role, false, false, &agents), Some("phone"));
+            assert_eq!(qr_kind(role, false, false, &[]), Some("phone"));
+            assert_eq!(qr_kind(role, true, false, &agents), None);
+            assert_eq!(qr_kind(role, false, true, &agents), None);
+        }
+        assert_eq!(qr_kind(Some("relay"), false, false, &agents), None);
+        assert_eq!(qr_kind(None, false, false, &["relay".to_owned()]), None);
+    }
 }

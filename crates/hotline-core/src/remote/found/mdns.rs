@@ -17,9 +17,10 @@
 //! its browse is replaced by a cache-only one, which clears the query
 //! schedule and keeps listening for announcements, so it asks nothing more.
 //! Each time a look is read it asks its daemon for its metrics, and says how
-//! many PTR, SRV, TXT and address records its cache holds, so the look can
-//! end before that grows (see [`super::KEPT_MAX`]). Whatever fails (no permission, the port held, no interface) is no
-//! advertisement or an empty look.
+//! many records its cache holds (PTR, SRV, TXT, address, NSEC and
+//! subtype), so the look can end before that grows (see
+//! [`super::KEPT_MAX`]). Whatever fails (no permission, the port held, no
+//! interface) is no advertisement or an empty look.
 use super::{Advertisement, Advertising, Heard, Interface, Looking, Network, SERVICE, Subnet};
 use mdns_sd::{IfKind, IfPredicate, Metrics, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::IpAddr;
@@ -29,8 +30,17 @@ use std::time::{Duration, Instant};
 /// look, so nobody's cache asks again while either lasts. The goodbye ends
 /// them sooner.
 const TTL: u32 = 300;
-/// The counters of the records a daemon's cache holds that a look bounds.
-const CACHED: [&str; 4] = ["cached-ptr", "cached-srv", "cached-txt", "cached-addr"];
+/// The counters of every record a daemon's cache holds, which a look
+/// bounds together: NSEC records and the subtype map grow it as much as
+/// the others do.
+const CACHED: [&str; 6] = [
+    "cached-ptr",
+    "cached-srv",
+    "cached-txt",
+    "cached-addr",
+    "cached-nsec",
+    "cached-subtype",
+];
 /// How long a look's daemon may take to say its metrics before the look
 /// counts them unreadable.
 const METRICS_WITHIN: Duration = Duration::from_secs(1);
@@ -270,6 +280,37 @@ mod tests {
         let info = service_info(&ad(name.clone())).expect("a record");
         assert_eq!(info.get_property_val_str("name"), Some(name.as_str()));
         assert!(service_info(&ad(crate::linked::plain(&long, 80))).is_none());
+    }
+
+    /// Every record the library caches counts: NSEC records and the
+    /// subtype map too, which a flood could grow while the other counts
+    /// stay at nothing.
+    #[test]
+    fn nsec_records_count_towards_what_a_look_keeps() {
+        let metrics = |large: &str| -> Metrics {
+            [
+                "cached-ptr",
+                "cached-srv",
+                "cached-txt",
+                "cached-addr",
+                "cached-nsec",
+                "cached-subtype",
+            ]
+            .iter()
+            .map(|counter| {
+                let count = if *counter == large { 10_000 } else { 0 };
+                ((*counter).to_owned(), count)
+            })
+            .collect()
+        };
+        for large in ["cached-nsec", "cached-subtype", "cached-ptr"] {
+            let kept = cached(&metrics(large)).expect("every counter said");
+            assert!(kept > super::super::KEPT_MAX, "{large}");
+        }
+        // A counter missing: it cannot say.
+        let mut missing = metrics("cached-ptr");
+        missing.remove("cached-nsec");
+        assert_eq!(cached(&missing), None);
     }
 
     /// What this computer's one network is, by hand (`--ignored

@@ -41,8 +41,8 @@ const READ_EVERY: Duration = Duration::from_millis(100);
 /// The most rows a look keeps: the first so many distinct keys. A look
 /// that holds them ends.
 pub(super) const ROWS_MAX: usize = 8;
-/// The most records a look's library may keep (its cached PTR, SRV, TXT
-/// and address records together). A look past it ends, so a network that
+/// The most records a look's library may keep (every record it caches:
+/// PTR, SRV, TXT, address and NSEC records and subtypes, together). A look past it ends, so a network that
 /// floods it with announcements cannot grow it for two minutes.
 pub(super) const KEPT_MAX: usize = 256;
 /// The most addresses a row keeps.

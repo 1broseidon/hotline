@@ -2,6 +2,11 @@ use super::*;
 use serde_json::json;
 use std::net::IpAddr;
 
+/// One test here at a time: each asks whether a port it let go is still
+/// held, which is a question about the whole process, and a port one test
+/// lets go is one the kernel may hand the next.
+static PORTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 const STATE: &str = "state-0123456789abcdef-secret";
 const CODE: &str = "code-the-secret-one";
 
@@ -83,14 +88,36 @@ fn closed(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Closed)
 }
 
+/// How long a test gives a closed port to stop answering.
+const SETTLE: Duration = Duration::from_secs(10);
+
+/// Nothing listens on `port`, once a moment has passed. A process another
+/// test in this binary forks holds a copy of every socket here until it
+/// execs, so a port just closed can still take a connection for that long;
+/// one this catcher never closed takes them until the deadline. A
+/// connection the kernel made from `port` to itself (when it picks the
+/// closed port as the client's own) reached no listener either.
 async fn refused_at_connect(port: u16) -> bool {
-    TcpStream::connect(("127.0.0.1", port)).await.is_err()
+    let deadline = std::time::Instant::now() + SETTLE;
+    loop {
+        let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await else {
+            return true;
+        };
+        if stream.local_addr().ok() == stream.peer_addr().ok() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// The task's done-when: one sign-in opens one port, one return comes
 /// through it, and then nothing does.
 #[tokio::test]
 async fn one_sign_in_one_port_one_return_then_closed() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);
     assert!(
@@ -125,6 +152,7 @@ async fn one_sign_in_one_port_one_return_then_closed() {
 
 #[tokio::test]
 async fn taken_port_answers_taken_and_binds_nothing() {
+    let _ports = PORTS.lock().await;
     // Another program's listener on the port.
     let other = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = other.local_addr().expect("its address").port();
@@ -141,11 +169,10 @@ async fn taken_port_answers_taken_and_binds_nothing() {
     let _browser = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connects");
     other.accept().expect("the port's own program answers");
 
-    // A port this app already listens on is taken too, though nothing
-    // else would stop the bind: the desk does not get to share it.
-    let free = bind_loopback(0).expect("a port");
-    let port = free.local_addr().expect("its address").port();
-    drop(free);
+    // A port this app already listens on is taken too, without trying the
+    // bind: the desk does not get to share it. Below every ephemeral range,
+    // so no other test is handed it while it is held here.
+    let port = 1029;
     let ours = listening::hold(port);
     let back = redirect(port);
     let began = catcher
@@ -158,6 +185,7 @@ async fn taken_port_answers_taken_and_binds_nothing() {
 
 #[tokio::test]
 async fn binds_ipv4_loopback_only() {
+    let _ports = PORTS.lock().await;
     let listener = bind_loopback(0).expect("a loopback port");
     let address = listener.local_addr().expect("its address");
     assert_eq!(address.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
@@ -171,6 +199,7 @@ async fn binds_ipv4_loopback_only() {
 
 #[tokio::test]
 async fn refuses_a_redirect_that_is_not_hotlines_callback_shape() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     for redirect in [
         "http://localhost:41777/oauth/callback/linear",
@@ -203,6 +232,7 @@ async fn refuses_a_redirect_that_is_not_hotlines_callback_shape() {
 
 #[tokio::test]
 async fn refuses_an_authorization_address_that_is_not_https_or_names_another_redirect() {
+    let _ports = PORTS.lock().await;
     let back = redirect(41777);
     let good = authorization(&back, STATE);
     assert!(expected(&good, &back).is_ok());
@@ -233,6 +263,7 @@ async fn refuses_an_authorization_address_that_is_not_https_or_names_another_red
 
 #[tokio::test]
 async fn wrong_state_is_404_and_keeps_listening() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);
     for state in ["another-state-0123456789", &STATE[..STATE.len() - 1], ""] {
@@ -260,6 +291,7 @@ async fn wrong_state_is_404_and_keeps_listening() {
 
 #[tokio::test]
 async fn wrong_path_wrong_host_header_post_and_origin_are_404() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);
     let query = format!("code={CODE}&state={STATE}");
@@ -331,6 +363,7 @@ async fn wrong_path_wrong_host_header_post_and_origin_are_404() {
 
 #[tokio::test]
 async fn twenty_bad_requests_close_it() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);
     for _ in 0..BAD_REQUESTS {
@@ -344,6 +377,7 @@ async fn twenty_bad_requests_close_it() {
 
 #[tokio::test]
 async fn forwards_only_code_state_iss_error() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);
     visit(
@@ -378,6 +412,7 @@ async fn forwards_only_code_state_iss_error() {
 
 #[tokio::test]
 async fn second_begin_ends_the_first() {
+    let _ports = PORTS.lock().await;
     let catcher = Arc::new(Catcher::default());
     let port = catching(&catcher, "login-1", STATE);
     let first = tokio::spawn({
@@ -390,8 +425,18 @@ async fn second_begin_ends_the_first() {
     let began = catcher
         .begin("main", "login-2", &authorization(&back, state), &back)
         .await;
-    assert_eq!(began, Ok(Began::Ready));
     assert!(closed(&first.await.expect("the first wait")));
+    // As for `refused_at_connect`: a fork elsewhere in this binary may hold
+    // the first catcher's socket a moment longer, and the port reads taken.
+    let deadline = std::time::Instant::now() + SETTLE;
+    let mut began = began;
+    while began == Ok(Began::Taken) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        began = catcher
+            .begin("main", "login-2", &authorization(&back, state), &back)
+            .await;
+    }
+    assert_eq!(began, Ok(Began::Ready));
     assert!(closed(&catcher.wait("login-1").await));
 
     let stale = visit(
@@ -417,6 +462,7 @@ async fn second_begin_ends_the_first() {
 /// Cancelling, and the window that began it going away, end it the same way.
 #[tokio::test]
 async fn a_cancel_or_its_window_going_ends_it() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);
     catcher.cancel("another-login");
@@ -434,17 +480,20 @@ async fn a_cancel_or_its_window_going_ends_it() {
 
 #[tokio::test(start_paused = true)]
 async fn times_out_and_releases_the_port() {
+    let _ports = PORTS.lock().await;
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);
     let began = Instant::now();
     assert!(matches!(catcher.wait("login-1").await, Outcome::Timeout));
     assert!(began.elapsed() >= LIFETIME);
     assert!(!listening::held(port));
-    assert!(bind_loopback(port).is_ok(), "the port is free again");
+    tokio::time::resume();
+    assert!(refused_at_connect(port).await, "the port is free again");
 }
 
 #[tokio::test]
 async fn logs_and_errors_hold_no_address_code_or_state() {
+    let _ports = PORTS.lock().await;
     // Every road through: caught, taken, refused, closed.
     let catcher = Catcher::default();
     let port = catching(&catcher, "login-1", STATE);

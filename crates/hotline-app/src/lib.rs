@@ -337,7 +337,7 @@ pub(crate) fn desk_window(
                     .hand(paths);
             }
             // A return caught for a window that is gone would be handed to no one.
-            if let tauri::WindowEvent::Destroyed = event {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
                 window
                     .state::<std::sync::Arc<signin_return::Catcher>>()
                     .window_gone(window.label());

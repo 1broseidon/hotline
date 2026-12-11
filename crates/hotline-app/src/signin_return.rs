@@ -396,17 +396,15 @@ async fn read_return(
         Ok(Some(head)) => valid_return(&head, &expected),
         _ => None,
     };
-    match caught {
-        Some(callback_url) => Some((socket, callback_url)),
-        None => {
-            answer(
-                &mut socket,
-                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            )
-            .await;
-            None
-        }
+    if let Some(callback_url) = caught {
+        return Some((socket, callback_url));
     }
+    answer(
+        &mut socket,
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    None
 }
 
 /// The request head, up to its blank line, or nothing if it is longer than

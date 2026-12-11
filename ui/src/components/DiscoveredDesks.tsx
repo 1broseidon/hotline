@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { FoundDesk } from "../generated/contract";
+import type { Refused } from "../ui/Refusal";
 import { wire } from "../wire";
 import { Group } from "./settings/Group";
 import { OpenRow } from "./settings/Rows";
@@ -71,16 +72,29 @@ function same(was: FoundDesk[], now: FoundDesk[]): boolean {
 	return was.length === now.length && was.every((row, at) => row.key === now[at]?.key && row.name === now[at]?.name);
 }
 
-/** The Discovered group: drawn only once a row is found. Pressing a row claims a link with that desk. */
-export function DiscoveredGroup({ rows, busy, onChoose }: { rows: FoundDesk[]; busy: boolean; onChoose(desk: FoundDesk): void }) {
+/**
+ * The Discovered group: drawn only once a row is found, one line a desk, its
+ * name. Pressing a row claims a link with that desk; what refused it is said
+ * under the list (`said`), naming the desk.
+ */
+export function DiscoveredGroup({ rows, busy, said, onChoose }: { rows: FoundDesk[]; busy: boolean; said?: ReactNode; onChoose(desk: FoundDesk): void }) {
 	if (rows.length === 0) return null;
 	return (
 		<Group title="Discovered">
 			{rows.map((desk) => (
-				<OpenRow key={desk.key} title={desk.name} detail="On this network" disabled={busy} onOpen={() => onChoose(desk)} />
+				<OpenRow key={desk.key} title={desk.name} disabled={busy} onOpen={() => onChoose(desk)} />
 			))}
+			{said}
 		</Group>
 	);
+}
+
+/** What the claiming desk's refusal of a found desk is called here: by that desk's name, in a few words. */
+export function foundRefusal(name: string, error: unknown): Refused {
+	const said = error instanceof Error ? error.message : String(error);
+	// The desk's own words for an answer that did not open what it advertised (`remote/found.rs`).
+	if (said === "Couldn't verify that desk") return { message: `Couldn't verify ${name}` };
+	return { message: `Couldn't link ${name}`, detail: said };
 }
 
 /**

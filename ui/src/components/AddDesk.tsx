@@ -2,10 +2,10 @@ import { type ReactNode, useState } from "react";
 import { linkDeskWith } from "../deskLinks";
 import type { FoundDesk } from "../generated/contract";
 import { wire } from "../wire";
-import { DiscoveredGroup, useDiscovered, useFoundLink } from "./DiscoveredDesks";
+import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
 import { keepPairedRelay, spacedCode } from "./RemoteSection";
-import { Refusal } from "../ui/Refusal";
+import { Refusal, type Refused } from "../ui/Refusal";
 import { Group } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
 import { FormFoot, FormRow, Footnote, PrimaryButton, Row, TextKey } from "./settings/Rows";
@@ -58,6 +58,8 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 	// Desks found on this network, while the page is open on Link desks.
 	const discovered = useDiscovered(route === "linked" && code === null);
 	const foundLink = useFoundLink(code?.found?.deskId ?? null);
+	// What refused a found desk's row, said under the Discovered list, by that desk's name.
+	const [foundRefused, setFoundRefused] = useState<Refused | null>(null);
 
 	const pasted = link.trim().startsWith("hotline://pair");
 	const ready = route === "linked" || way === "link" ? pasted : sshTarget(target.trim());
@@ -65,6 +67,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 	const linkDesks = async () => {
 		setBusy(true);
 		setRefusal(null);
+		setFoundRefused(null);
 		try {
 			const invited = await linkDeskWith(link.trim());
 			setLink("");
@@ -79,12 +82,13 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 	const linkFound = async (desk: FoundDesk) => {
 		setBusy(true);
 		setRefusal(null);
+		setFoundRefused(null);
 		try {
 			const invited = await wire.command("desks.link_found", { desk });
 			setLink("");
 			setCode({ code: invited.code, found: { deskId: invited.deskId, name: invited.name } });
 		} catch (error) {
-			setRefusal(error instanceof Error ? error.message : String(error));
+			setFoundRefused(foundRefusal(desk.name, error));
 		} finally {
 			setBusy(false);
 		}
@@ -166,7 +170,10 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 			>
 				{code !== null ? (
 					<Group title="Code">
-						<Row title={<span className="set-code selectable">{spacedCode(code.code)}</span>} detail={code.found !== undefined ? `Type it on ${code.found.name}` : "Confirm on the other desk"} />
+						<Row
+							title={<span className="set-code selectable">{spacedCode(code.code)}</span>}
+							detail={code.found === undefined ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
+						/>
 						{code.found !== undefined && said}
 					</Group>
 				) : (
@@ -185,7 +192,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 								</div>
 							</Group>
 						)}
-						{route === "linked" && <DiscoveredGroup rows={discovered} busy={busy} onChoose={(desk) => void linkFound(desk)} />}
+						{route === "linked" && <DiscoveredGroup rows={discovered} busy={busy} said={foundRefused !== null && <Refusal {...foundRefused} />} onChoose={(desk) => void linkFound(desk)} />}
 						{route === "open" && way === "ssh" ? (
 							<Group title="Your SSH access">
 								<FormRow wide label="Server" htmlFor="desk-ssh">

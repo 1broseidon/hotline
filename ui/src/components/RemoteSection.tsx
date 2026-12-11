@@ -25,6 +25,15 @@ export function spacedCode(code: string): string {
 /** What a found claim's card is told when the typed code is not the other desk's (`remote/found.rs`). */
 const CODE_MISMATCH = "That code doesn't match";
 
+/** What a found claim's card leaves behind when the typed code was not that desk's: the claim is gone. */
+const CODE_CLOSED = "Wrong code. Nothing linked";
+
+/** What is typed on a found claim's card, kept as the other desk shows it: digits only, 482 913. */
+function groupedCode(typed: string): string {
+	const digits = typed.replace(/[^0-9]/g, "").slice(0, 6);
+	return digits.length > 3 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits;
+}
+
 /** Six digits typed on a found claim's card, spaces and all dropped; none until there are six. */
 function foundCode(typed: string): string | undefined {
 	const digits = typed.replace(/\s/g, "");
@@ -215,6 +224,8 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const [answered, setAnswered] = useState<string | null>(null);
 	/* The code typed on a found claim's card (task-606, discovery D.4): the desk never says it here. */
 	const [typed, setTyped] = useState("");
+	/* A found claim the typed code closed (one try): said where its card was, until another invitation. */
+	const [closed, setClosed] = useState(false);
 	/* Whether this seat makes desktop and desk invitations, as its hello says (`wire/seat.rs`): the desk's
 	 * own window and a paired desktop do; a window paired before 0.53 keeps what it had and not these. */
 	const [invites, setInvites] = useState(() => wire.can(DESK_INVITATIONS));
@@ -344,6 +355,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const beginPairing = () => run("Couldn't link a phone", async () => {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
 		setPairing(null);
+		setClosed(false);
 		// The desk keeps one invitation at a time.
 		setInvite(null);
 		setAnswered(null);
@@ -358,6 +370,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 		setCopied(false);
 	});
 	const beginInvite = (kind: Invite["kind"]) => run(kind === "desk" ? "Couldn't link a desk" : "Couldn't pair a desktop", async () => {
+		setClosed(false);
 		setInvite(null);
 		setPairing(null);
 		setAnswered(null);
@@ -388,7 +401,8 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 			setInvite(null);
 		}, reread);
 		if (mismatch && mounted.current) {
-			setError({ message: CODE_MISMATCH });
+			setError(null);
+			setClosed(true);
 			setClaim(null);
 			setInvite(null);
 		}
@@ -651,7 +665,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 										maxLength={7}
 										value={typed}
 										disabled={busy}
-										onChange={(event) => setTyped(event.target.value)}
+										onChange={(event) => setTyped(groupedCode(event.target.value))}
 										onKeyDown={(event) => {
 											if (event.key === "Enter" && foundCode(typed) !== undefined) void answer(true);
 										}}
@@ -665,6 +679,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 								</span>
 							</Row>
 						)}
+						{closed && <Refusal message={CODE_CLOSED} />}
 						{claim && claim.found !== true && claim.code !== undefined && (
 							<Row glyph={<Glyph state="warn" />} title={`${claim.name} wants to ${claim.kind === "desk" ? "link" : "pair"}`} detail={<>Same code there? <span className="set-mono">{spacedCode(claim.code)}</span></>}>
 								<TextKey disabled={busy} onClick={() => void answer(false)}>

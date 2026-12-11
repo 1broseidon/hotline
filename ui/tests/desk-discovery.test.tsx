@@ -158,8 +158,10 @@ describe("discovered desks on Add a desk", () => {
 		await mount();
 		await tick();
 		expect(text()).toContain("Discovered");
-		expect(text()).toContain("GrizzlyOn this network");
-		expect(text()).toContain("StudioOn this network");
+		// One line a desk: its name, nothing repeated under it.
+		const rows = [...container.querySelectorAll(".set-open")].map((row) => row.textContent);
+		expect(rows).toEqual(["Grizzly", "Studio"]);
+		expect(text()).not.toContain("On this network");
 		// Paste stays, as the fallback, with where the link comes from.
 		expect(text()).toContain("Or paste a link");
 		expect(text()).not.toContain("On the other desk");
@@ -180,7 +182,10 @@ describe("discovered desks on Add a desk", () => {
 		await mount();
 		await tick();
 		await click("Grizzly");
-		expect(text()).toContain("Couldn't verify that desk");
+		// Said under the Discovered list, by the desk's name, not under the paste.
+		const said = container.querySelector('[aria-label="Discovered"] .refusal');
+		expect(said?.textContent).toContain("Couldn't verify Grizzly");
+		expect(container.querySelector('[aria-label="Or paste a link"] .refusal')).toBeNull();
 		expect(text()).not.toContain("Type it on");
 	});
 
@@ -198,9 +203,12 @@ describe("discovered desks on Add a desk", () => {
 		expect(button("Done").disabled).toBe(true);
 		await tick();
 		expect(button("Done").disabled).toBe(true);
+		expect(text()).toContain("Type it on Grizzly");
 		taken = true;
 		await tick();
 		expect(button("Done").disabled).toBe(false);
+		expect(text()).toContain("Grizzly took the code");
+		expect(text()).not.toContain("Type it on");
 		await click("Done");
 		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ deskId: "grizzly-id", yes: true }]);
 		expect(backs).toBe(1);

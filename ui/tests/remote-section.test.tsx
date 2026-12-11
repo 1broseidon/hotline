@@ -292,13 +292,23 @@ describe("Remote settings over the wire", () => {
 		expect(button("Confirm").disabled).toBe(true);
 		await type("482 913");
 		expect(button("Confirm").disabled).toBe(false);
+		// Kept as the other desk shows it, whatever is typed.
+		await type("48-29 13x");
+		expect(field!.value).toBe("482 913");
 		// A wrong code: the desk deletes the claim; the card goes and says so.
 		answer = () => { throw new Error("That code doesn't match"); };
 		await click("Confirm");
 		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true, code: "482913" } }]);
-		expect(text()).toContain("That code doesn't match");
+		// Said where the card was, at the top of Desktops, above the keys that start again.
+		const desktops = container.querySelector('[aria-label="Desktops"] .set-rows')!;
+		expect(desktops.firstElementChild?.classList.contains("refusal")).toBe(true);
+		expect(desktops.firstElementChild?.textContent).toBe("Wrong code. Nothing linked");
 		expect(text()).not.toContain("Grizzly wants to link");
 		expect(container.querySelector("#found-code")).toBeNull();
+		// A new invitation clears it.
+		answer = () => null;
+		await click("Link a desk");
+		expect(text()).not.toContain("Wrong code");
 	});
 
 	test("a found claim confirmed with its code links the desks", async () => {

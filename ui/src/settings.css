@@ -777,6 +777,10 @@
 		margin-top: 4px;
 	}
 	/* A refusal under a form's field sits 12px under its last hint, and 20px above the keys. */
+	/* A refusal with rows under it (Desktops' wrong code, over its add rows) keeps them off its fill. */
+	.set-rows > .refusal:has(+ .set-row) {
+		margin-bottom: 8px;
+	}
 	.set-rows > .set-form-row[data-wide] + .refusal {
 		margin-top: 0;
 	}
@@ -1132,9 +1136,11 @@
 		width: 80px;
 		justify-content: center;
 	}
+	/* Its ring as strong as a number box's, so the sunk well reads as tall as the raised keys beside it. */
 	.set-found > .set-found-code {
 		width: 84px;
 		height: var(--key);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
 		font-family: var(--font-mono);
 		font-variant-numeric: tabular-nums;
 		text-align: center;

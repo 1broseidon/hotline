@@ -56,9 +56,12 @@ teammate. A server **Runs**:
   - **Header**: a token you paste, sent in a header you name.
 
   Tokens are kept on this machine, bound to that server's address. On a desk
-  on a server, the browser can't reach the server's own address: approve
-  the sign-in, then paste the address of the page you land on (it won't
-  load, and that is expected) and choose **Finish sign-in**.
+  on a server, the browser can't reach the server's own address, so the
+  desktop app catches the browser's return for it and the sign-in finishes
+  as it would on this computer. If the port it needs is in use on your
+  computer, or the browser did not come back, approve the sign-in, then
+  paste the address of the page you land on (it won't load, and that is
+  expected) and choose **Finish sign-in**.
 
 Removing a server takes its tools away from every teammate on their next
 start.

@@ -46,8 +46,9 @@ const RETURN_ANYWAY_MS = 4_000;
  *
  * On this computer's own desk the greeting also offers a desk the person
  * runs elsewhere, a server or another desktop app (BRO-151, task-608), as
- * the quieter of two ways in. `onConnectServer` opens that pane; it is null
- * on a desk on another computer, which has nothing to choose between.
+ * the quieter of two ways in. `onConnectServer` opens Settings › Desks ›
+ * Add a desk (task-606); it is null on a desk on another computer, which
+ * has nothing to choose between.
  */
 export function Welcome({
 	models,

@@ -31,6 +31,7 @@ import { UpdatesSection } from "./UpdatesSection";
 import { RemoteSection } from "./RemoteSection";
 import { onServer } from "../serverFiles";
 import { DesksSection } from "./DesksSection";
+import { AddDesk } from "./AddDesk";
 import { type Desk, useActiveDesk, useDesks, wireFor } from "../desks";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useRemoteKind } from "../deskWords";
@@ -343,14 +344,24 @@ export function Settings({
 	section,
 	onSection,
 	onBack,
+	addingDesk = false,
 	onAddDesk,
+	onDesksBack,
+	onDeskAdded,
 	team = [],
 	onOpenTeammate,
 }: {
 	section: SettingsSection;
 	onSection?: (section: SettingsSection) => void;
 	onBack?: () => void;
+	/** Desks' page Add a desk is open in Desks' place (task-606). */
+	addingDesk?: boolean;
+	/** Opens Add a desk under Desks. */
 	onAddDesk?: () => void;
+	/** Add a desk's way back, to Desks. */
+	onDesksBack?: () => void;
+	/** A desk Add a desk paired, to open the window on. */
+	onDeskAdded?: (deskId: string) => void;
 	/** Who is on the team, to name whom an inbound source may aside, and who takes work unasked, to say what a new tool server reaches. */
 	team?: readonly TeamMember[];
 	/** Opens a teammate's pane, from a row naming it. */
@@ -408,7 +419,11 @@ export function Settings({
 				/>
 			);
 		case "desks":
-			return <DesksSection onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />;
+			return addingDesk ? (
+				<AddDesk back={{ label: "Desks", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
+			) : (
+				<DesksSection onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
+			);
 		case "providers":
 			return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} scope={scope} />;
 		case "voice":

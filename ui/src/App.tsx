@@ -38,7 +38,6 @@ import { activeDeskId, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "./de
 import { deskTagName, useLinkNames } from "./deskLinks";
 import { useCalm, windowUp } from "./calm";
 import { cachedRoster, keepRoster, syncWatches, useBackgroundRosters, useBackgroundUnread } from "./deskWatch";
-import { AddDesk } from "./components/AddDesk";
 import { ServerFiles } from "./components/ServerFiles";
 import { useSaved } from "./useSaved";
 import { openOnDesk, useNavigation } from "./useNavigation";
@@ -108,6 +107,9 @@ export function App() {
 		setPane,
 		settingsSection,
 		setSettingsSection,
+		addingDesk,
+		setAddingDesk,
+		addDesk,
 		select,
 		closePane,
 		togglePane,
@@ -531,6 +533,18 @@ export function App() {
 	/* Another desk's teammates in the window are a room to be in, with its
 	 * rail, whether or not this desk has been set up. */
 	const welcome = empty && setUp !== true && Object.values(elsewhere).every((entries) => entries.length === 0);
+	/* A desk Add a desk paired opens: the window moves to it, in Settings ›
+	 * Desks, where the person was (task-606). A room never set up has no
+	 * settings to come back to, so there it opens on that desk's team, as the
+	 * welcome's Connect promised. */
+	const deskAdded = useCallback(
+		(deskId: string) => {
+			setAddingDesk(false);
+			if (deskId === activeDeskId()) return;
+			openOnDesk(deskId, welcome ? {} : { pane: "settings", section: "desks" });
+		},
+		[setAddingDesk, welcome],
+	);
 	const call = useCall();
 	const callState = useCallSnapshot(call);
 	const callPhase = callState.phase;
@@ -677,7 +691,7 @@ export function App() {
 				// A room never set up is the welcome alone: no rail, nothing to pick in it yet.
 				<div className="flex min-h-0 flex-1 p-2 pt-0">
 					{setUp === false && (
-						<Welcome models={models} onCreated={select} onConnectServer={desk?.kind === "local" ? () => togglePane("add-desk") : null} />
+						<Welcome models={models} onCreated={select} onConnectServer={desk?.kind === "local" ? addDesk : null} />
 					)}
 				</div>
 			) : (
@@ -693,7 +707,7 @@ export function App() {
 						onSection={setSettingsSection}
 						onBack={closePane}
 						onDesk={(deskId) => openOnDesk(deskId, { pane: "settings", section: settingsSection })}
-						onAddDesk={() => togglePane("add-desk")}
+						onAddDesk={addDesk}
 						width={settingsWidth}
 					/>
 				</Suspense>
@@ -750,7 +764,10 @@ export function App() {
 						<Settings
 							section={settingsSection}
 							onSection={setSettingsSection}
-							onAddDesk={() => togglePane("add-desk")}
+							addingDesk={addingDesk}
+							onAddDesk={addDesk}
+							onDesksBack={() => setAddingDesk(false)}
+							onDeskAdded={deskAdded}
 							team={roster.map((entry) => ({ ...entry.persona, ...(entry.always !== undefined ? { always: entry.always } : {}) }))}
 							onOpenTeammate={(personaId) => {
 								closePane();
@@ -759,8 +776,6 @@ export function App() {
 							}}
 						/>
 					</Suspense>
-				) : pane === "add-desk" ? (
-					<AddDesk onClose={closePane} />
 				) : pane === "new-teammate" ? (
 					<NewTeammate
 							models={models}

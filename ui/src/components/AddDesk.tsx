@@ -1,13 +1,11 @@
-import { useState } from "react";
-import { PaneClose } from "../ui/PaneClose";
-import { setActiveDesk } from "../desks";
+import { type ReactNode, useState } from "react";
 import { linkDeskWith } from "../deskLinks";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
 import { keepPairedRelay, spacedCode } from "./RemoteSection";
-import { Band } from "../ui/Band";
-import { onTablistKey } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
-import { Scroll } from "../ui/Scroll";
+import { Group } from "./settings/Group";
+import { type Back, SettingsPage } from "./settings/Page";
+import { FormFoot, FormRow, Footnote, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
 type Way = "link" | "ssh";
 
@@ -35,10 +33,14 @@ type Route = "linked" | "open";
  *   the SSH access they already have, and types the code back for them.
  *
  * Either way the invitation lasts two minutes and pairs one device. A relay's
- * invitation pairs a relay, not a desk (ADR 0006): the pane says so and stays,
+ * invitation pairs a relay, not a desk (ADR 0006): the page says so and stays,
  * since there is no desk to switch to.
+ *
+ * A page under Settings › Desks (task-606), drawn as Remote's Pair a relay is:
+ * its way back is to Desks, and so is Cancel. A desk opened here is handed to
+ * `onOpen`, which moves the window to it.
  */
-export function AddDesk({ onClose }: { onClose(): void }) {
+export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | undefined; onOpen(deskId: string): void }) {
 	const [route, setRoute] = useState<Route>("linked");
 	const [way, setWay] = useState<Way>("link");
 	const [link, setLink] = useState("");
@@ -82,8 +84,7 @@ export function AddDesk({ onClose }: { onClose(): void }) {
 			}
 			const kept = await keepPairedRelay(deskId);
 			if (kept.relay === undefined) {
-				setActiveDesk(deskId);
-				onClose();
+				onOpen(deskId);
 				return;
 			}
 			setLink("");
@@ -100,137 +101,112 @@ export function AddDesk({ onClose }: { onClose(): void }) {
 		}
 	};
 
+	const done = () => {
+		if (code?.deskId !== undefined) onOpen(code.deskId);
+		else back.onBack();
+	};
+
+	/* One form in every step, so the page's elements stay what they were as
+	 * it moves on: Enter does the step's one thing, as its primary key does. */
 	return (
-		<div className="pane">
-			<Band>
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Add a desk</h2>
-				<PaneClose onClose={onClose} />
-			</Band>
-			<Scroll>
+		<SettingsPage title="Add a desk" back={back} scope={scope}>
+			<form
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (code !== null) done();
+					else if (!ready || busy) return;
+					else if (route === "linked") void linkDesks();
+					else void pair();
+				}}
+			>
 				{code !== null ? (
-					<div className="pane-column flex flex-col gap-6">
-						<section aria-label="Code">
-							<h3 className="group-title">Code</h3>
-							<p className="selectable font-mono text-2xl tabular-nums">{spacedCode(code.code)}</p>
-							<p className="group-hint">Confirm on the other computer</p>
-						</section>
-						<div className="flex justify-end">
-							<button
-								type="button"
-								className="control btn btn-primary"
-								onClick={() => {
-									if (code.deskId !== undefined) setActiveDesk(code.deskId);
-									onClose();
-								}}
-							>
-								Done
-							</button>
-						</div>
-					</div>
+					<Group title="Code">
+						<Row title={<span className="set-code selectable">{spacedCode(code.code)}</span>} detail="Confirm on the other computer" />
+					</Group>
 				) : (
-				<div className="pane-column flex flex-col gap-6">
-					<div className="segmented self-start" role="tablist" aria-label="What to add" onKeyDown={onTablistKey}>
-						<button type="button" role="tab" className="segment" aria-selected={route === "linked"} onClick={() => setRoute("linked")}>
-							Link desks
-						</button>
-						<button type="button" role="tab" className="segment" aria-selected={route === "open"} onClick={() => setRoute("open")}>
-							Open that desk here
-						</button>
-					</div>
-
-					{route === "linked" ? (
-						<section>
-							<h3 className="group-title">On the other desk</h3>
-							<p className="group-hint">Teammates message across desks</p>
-							<p className="selectable rounded-md bg-well px-3 py-2 text-sm">Settings › Remote › Link a desk</p>
-							<label className="label mt-4" htmlFor="desk-invitation">
-								Link
-							</label>
-							<textarea
-								id="desk-invitation"
-								className="field h-20 w-full font-mono text-sm"
-								placeholder="hotline://pair?p=…"
-								value={link}
-								spellCheck={false}
-								onChange={(event) => setLink(event.target.value)}
-							/>
-						</section>
-					) : (
 					<>
-					<p className="text-ink-2">Use another desk's team</p>
-
-					<div className="segmented self-start" role="tablist" aria-label="How to pair" onKeyDown={onTablistKey}>
-						<button type="button" role="tab" className="segment" aria-selected={way === "link"} onClick={() => setWay("link")}>
-							Paste a link
-						</button>
-						<button type="button" role="tab" className="segment" aria-selected={way === "ssh"} onClick={() => setWay("ssh")}>
-							Pair over SSH
-						</button>
-					</div>
-
-					{way === "link" ? (
-						<section>
-							<h3 className="group-title">On the other desk</h3>
-							<p className="group-hint">On a server</p>
-							<p className="selectable rounded-md bg-well px-3 py-2 font-mono text-sm">hotline pair --desktop --link</p>
-							<p className="group-hint">On a desktop app</p>
-							<p className="selectable rounded-md bg-well px-3 py-2 text-sm">Settings › Remote › Pair a desktop</p>
-							<p className="group-hint">Works once, for two minutes</p>
-							<label className="label mt-4" htmlFor="desk-link">
-								Link
-							</label>
-							<textarea
-								id="desk-link"
-								className="field h-20 w-full font-mono text-sm"
-								placeholder="hotline://pair?p=…"
-								value={link}
-								spellCheck={false}
-								onChange={(event) => setLink(event.target.value)}
-							/>
-						</section>
-					) : (
-						<section>
-							<h3 className="group-title">Your SSH access</h3>
-							<p className="group-hint">
-								Servers only, over <code>ssh</code>
-							</p>
-							<p className="group-hint">Needs passwordless SSH access</p>
-							<label className="label mt-4" htmlFor="desk-ssh">
-								Server
-							</label>
-							<input
-								id="desk-ssh"
-								className="field w-full font-mono text-sm"
-								placeholder="you@server.example"
-								value={target}
-								spellCheck={false}
-								onChange={(event) => setTarget(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key === "Enter" && ready && !busy) void pair();
-								}}
-							/>
-						</section>
-					)}
-					</>
-					)}
-
-					<div className="flex justify-end">
-						{route === "linked" ? (
-							<button type="button" className="control btn btn-primary" disabled={!ready || busy} onClick={() => void linkDesks()}>
-								{busy ? "Linking…" : "Link"}
-							</button>
-						) : (
-							<button type="button" className="control btn btn-primary" disabled={!ready || busy} onClick={() => void pair()}>
-								{busy ? "Pairing…" : "Pair"}
-							</button>
+						<Group title="What to add">
+							<div role="radiogroup" aria-label="What to add" className="contents">
+								<Choice name="add-desk-route" checked={route === "linked"} title="Link desks" detail="Teammates message across desks" onChoose={() => setRoute("linked")} />
+								<Choice name="add-desk-route" checked={route === "open"} title="Open that desk here" detail="Use another desk's team" onChoose={() => setRoute("open")} />
+							</div>
+						</Group>
+						{route === "open" && (
+							<Group title="How to pair">
+								<div role="radiogroup" aria-label="How to pair" className="contents">
+									<Choice name="add-desk-way" checked={way === "link"} title="Paste a link" detail="Servers and desktop apps" onChoose={() => setWay("link")} />
+									<Choice name="add-desk-way" checked={way === "ssh"} title="Pair over SSH" detail={<>Servers only, over <span className="set-mono">ssh</span></>} onChoose={() => setWay("ssh")} />
+								</div>
+							</Group>
 						)}
-					</div>
-					{addedRelay !== null && <p role="status" className="text-sm text-accent-ink">{addedRelay}</p>}
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
+						{route === "open" && way === "ssh" ? (
+							<Group title="Your SSH access">
+								<FormRow wide label="Server" htmlFor="desk-ssh">
+									<input
+										id="desk-ssh"
+										className="field font-mono text-sm"
+										placeholder="you@server.example"
+										value={target}
+										spellCheck={false}
+										autoComplete="off"
+										disabled={busy}
+										onChange={(event) => setTarget(event.target.value)}
+									/>
+									<span className="set-hint">Needs passwordless SSH access</span>
+								</FormRow>
+								{addedRelay !== null && <Footnote tone="accent">{addedRelay}</Footnote>}
+							</Group>
+						) : (
+							<Group title="On the other desk">
+								{route === "linked" ? (
+									<Row title="Settings › Remote › Link a desk" />
+								) : (
+									<>
+										<Row mono title="hotline pair --desktop --link" detail="On a server" />
+										<Row title="Settings › Remote › Pair a desktop" detail="On a desktop app" />
+									</>
+								)}
+								<FormRow wide label="Link" htmlFor={route === "linked" ? "desk-invitation" : "desk-link"}>
+									<textarea
+										id={route === "linked" ? "desk-invitation" : "desk-link"}
+										className="field h-20 font-mono text-sm"
+										placeholder="hotline://pair?p=…"
+										value={link}
+										spellCheck={false}
+										disabled={busy}
+										onChange={(event) => setLink(event.target.value)}
+									/>
+									{route === "open" && <span className="set-hint">Works once, for two minutes</span>}
+								</FormRow>
+								{addedRelay !== null && <Footnote tone="accent">{addedRelay}</Footnote>}
+							</Group>
+						)}
+					</>
 				)}
-			</Scroll>
-		</div>
+				<FormFoot>
+					{code === null && <TextKey onClick={back.onBack}>Cancel</TextKey>}
+					<PrimaryButton type="submit" disabled={code === null && (!ready || busy)}>
+						{code !== null ? "Done" : route === "linked" ? (busy ? "Linking…" : "Link") : busy ? "Pairing…" : "Pair"}
+					</PrimaryButton>
+				</FormFoot>
+			</form>
+			{refusal !== null && <Refusal message={refusal} />}
+		</SettingsPage>
+	);
+}
+
+/** One choice of a few, as Computer's runtimes are: its radio in the gutter, its words, one line under them. */
+function Choice({ name, checked, title, detail, onChoose }: { name: string; checked: boolean; title: string; detail: ReactNode; onChoose(): void }) {
+	return (
+		<label className="set-row set-choice set-radio-row">
+			<input type="radio" className="radio" name={name} checked={checked} onChange={onChoose} />
+			<span className="set-row-text">
+				<span className="set-row-title">
+					<span className="set-row-name">{title}</span>
+				</span>
+				<span className="set-row-detail">{detail}</span>
+			</span>
+		</label>
 	);
 }
 

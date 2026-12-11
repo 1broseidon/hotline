@@ -6,7 +6,7 @@ import { chatWindow } from "./chatWindow";
 import { activeDeskId, allDesks, deskFilter, deskKey, LOCAL_DESK, setActiveDesk } from "./desks";
 
 /** What stands in the conversation's place: a room-wide pane, or nothing. */
-export type Pane = "settings" | "new-teammate" | "add-desk" | null;
+export type Pane = "settings" | "new-teammate" | null;
 
 /**
  * What the window opens on when it next shows a desk: the pane, and whether
@@ -74,7 +74,21 @@ export function useNavigation() {
 	useEffect(() => {
 		arriving = { pane: null, settings: false };
 	}, []);
-	const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => arriving.section ?? "general");
+	const [settingsSection, showSection] = useState<SettingsSection>(() => arriving.section ?? "general");
+	/* Add a desk, a page under Settings › Desks (task-606), as Pair a relay is
+	 * under Remote: the settings rail stays, and its way back is to Desks. Like
+	 * Remote's pages it is left behind when another section or the pane is. */
+	const [addingDesk, setAddingDesk] = useState(false);
+	const setSettingsSection = useCallback((section: SettingsSection) => {
+		setAddingDesk(false);
+		showSection(section);
+	}, []);
+	/** Opens Settings › Desks › Add a desk, from settings or from the welcome. */
+	const addDesk = useCallback(() => {
+		showSection("desks");
+		setAddingDesk(true);
+		setPane("settings");
+	}, []);
 
 	useEffect(() => {
 		saveSelected(selectedId);
@@ -88,10 +102,12 @@ export function useNavigation() {
 		}
 		selectedRef.current = personaId;
 		setSelectedId(personaId);
+		setAddingDesk(false);
 		setPane(null);
 	}, []);
 
 	const closePane = useCallback(() => {
+		setAddingDesk(false);
 		setPane(null);
 	}, []);
 	const togglePane = useCallback(
@@ -100,6 +116,7 @@ export function useNavigation() {
 				closePane();
 				return;
 			}
+			setAddingDesk(false);
 			setPane(id);
 		},
 		[pane, closePane],
@@ -128,6 +145,9 @@ export function useNavigation() {
 		setPane,
 		settingsSection,
 		setSettingsSection,
+		addingDesk,
+		setAddingDesk,
+		addDesk,
 		select,
 		closePane,
 		togglePane,

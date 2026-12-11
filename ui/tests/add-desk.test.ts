@@ -32,7 +32,9 @@ type Call = { cmd: string; params: Record<string, unknown> };
 let relays: (typeof muskox)[];
 let chosen: string | null;
 let paired: { id: string; relay: boolean; code?: string; refused?: string };
-let closed: number;
+/** How often the page went back to Desks, and the desks it handed on to open. */
+let back: number;
+let opened: string[];
 
 /** A core that answers every command at once: the local one holds this computer's relays, a server's says nothing of them. */
 class FakeSocket {
@@ -73,7 +75,8 @@ beforeEach(async () => {
 	FakeSocket.all = [];
 	relays = [];
 	chosen = null;
-	closed = 0;
+	back = 0;
+	opened = [];
 	(dom as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
 		invoke: async (cmd: string) => {
 			if (cmd !== "desk_pair_link") throw new Error(`Unexpected shell command ${cmd}`);
@@ -97,6 +100,11 @@ afterEach(async () => {
 	await teardown();
 });
 
+/** Add a desk, as Settings › Desks draws it. */
+function page() {
+	return createElement(AddDesk, { back: { label: "Desks", onBack: () => back++ }, onOpen: (deskId: string) => opened.push(deskId) });
+}
+
 /** Opens a window on `desks`, every desk's core connected, then pastes `link` into Add a desk and pairs. */
 async function pairFrom(desks: Desk[], link: string) {
 	await pasteInto(desks, link, "#desk-link", "Pair");
@@ -109,7 +117,7 @@ async function pasteInto(desks: Desk[], link: string, field: string, key: string
 	replaceDesks(desks);
 	wire.connect();
 	for (const socket of FakeSocket.all) socket.onopen?.();
-	await act(async () => { root!.render(createElement(AddDesk, { onClose: () => closed++ })); });
+	await act(async () => { root!.render(page()); });
 	if (key === "Pair") await click("Open that desk here");
 	const input = container.querySelector(field) as HTMLTextAreaElement;
 	await act(async () => {
@@ -118,8 +126,12 @@ async function pasteInto(desks: Desk[], link: string, field: string, key: string
 	});
 	await click(key);
 }
+/** Presses a key, or picks a choice, by its words. */
 async function click(label: string) {
-	const found = [...container.querySelectorAll("button")].find((node) => node.textContent === label)!;
+	const found =
+		[...container.querySelectorAll("button")].find((node) => node.textContent === label) ??
+		[...container.querySelectorAll("label")].find((node) => node.querySelector(".set-row-name")?.textContent === label)?.querySelector("input");
+	if (found === undefined || found === null) throw new Error(`No ${label} here`);
 	await act(async () => {
 		found.click();
 		for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -130,16 +142,29 @@ function said() { return container.querySelector('[role="status"]')?.textContent
 describe("Add a desk", () => {
 	test("is a desk, not a server: the link tab says where a server and a desktop app each make one, SSH says it is a server's", async () => {
 		replaceDesks([local]);
-		await act(async () => { root!.render(createElement(AddDesk, { onClose: () => closed++ })); });
+		await act(async () => { root!.render(page()); });
 		expect(container.querySelector("h2")?.textContent).toBe("Add a desk");
+		expect(container.querySelector(".set-back")?.textContent).toBe("Desks");
+		expect(container.textContent).toContain("Link desksTeammates message across desks");
+		expect(container.textContent).toContain("On the other deskSettings › Remote › Link a desk");
+		await click("Open that desk here");
 		const words = container.textContent ?? "";
 		expect(words).toContain("On the other desk");
-		expect(words).toContain("On a serverhotline pair --link");
-		expect(words).toContain("On a desktop appSettings › Remote › Link a phone");
+		expect(words).toContain("hotline pair --desktop --linkOn a server");
+		expect(words).toContain("Settings › Remote › Pair a desktopOn a desktop app");
 		expect(words).not.toMatch(/the server|running on a server/i);
-		const ssh = [...container.querySelectorAll("button")].find((node) => node.textContent === "Pair over SSH")!;
-		await act(async () => ssh.click());
+		await click("Pair over SSH");
 		expect(container.textContent).toContain("Servers only, over ssh");
+		expect(container.querySelector("#desk-ssh")).not.toBeNull();
+	});
+
+	test("Cancel goes back to Desks, as its way back does", async () => {
+		replaceDesks([local]);
+		await act(async () => { root!.render(page()); });
+		await click("Cancel");
+		expect(back).toBe(1);
+		await act(async () => (container.querySelector(".set-back") as HTMLButtonElement).click());
+		expect(back).toBe(2);
 	});
 
 	test("a relay link says it added a relay, chooses it when none is chosen, and never lists a desk", async () => {
@@ -149,7 +174,7 @@ describe("Add a desk", () => {
 		expect(core(local).calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: "muskox" } });
 		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
 		expect(activeDeskId()).toBe("local");
-		expect(closed).toBe(0);
+		expect(back + opened.length).toBe(0);
 	});
 
 	test("a relay link while a relay is chosen leaves the choice and points to where to change it, asking this computer from a server's desk", async () => {
@@ -163,30 +188,29 @@ describe("Add a desk", () => {
 		expect(core(local).calls.some((call) => call.cmd === "remote.relay")).toBe(false);
 		expect(core(grizzly).calls.map((call) => call.cmd)).toEqual(["client.hello"]);
 		expect(activeDeskId()).toBe("grizzly");
-		expect(closed).toBe(0);
+		expect(back + opened.length).toBe(0);
 	});
 
-	test("a desk link switches to the new desk and closes, as before", async () => {
+	test("a desk link hands the new desk on to open, as before", async () => {
 		paired = { id: "grizzly", relay: false };
 		await pairFrom([local], "hotline://pair?p=desk");
 		expect(said()).toBeNull();
-		expect(activeDeskId()).toBe("grizzly");
-		expect(closed).toBe(1);
+		expect(opened).toEqual(["grizzly"]);
+		expect(back).toBe(0);
 		expect(core(local).calls.some((call) => call.cmd === "remote.relay")).toBe(false);
 	});
 });
 
 describe("Add a desk", () => {
-	test("a desktop invitation shows its code until Done, then switches to the desk", async () => {
+	test("a desktop invitation shows its code until Done, then hands the desk on to open", async () => {
 		paired = { id: "grizzly", relay: false, code: "482913" };
 		await pairFrom([local], "hotline://pair?p=desktop");
 		expect(container.textContent).toContain("482 913");
 		expect(container.textContent).toContain("Confirm on the other computer");
-		expect(activeDeskId()).toBe("local");
-		expect(closed).toBe(0);
+		expect(opened).toEqual([]);
 		await click("Done");
-		expect(activeDeskId()).toBe("grizzly");
-		expect(closed).toBe(1);
+		expect(opened).toEqual(["grizzly"]);
+		expect(back).toBe(0);
 	});
 
 	/* The version floor (task-606): the shell refuses an invitation from a desk on 0.52 or older before it
@@ -198,7 +222,7 @@ describe("Add a desk", () => {
 		expect(container.textContent).not.toMatch(/the server/i);
 		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
 		expect(activeDeskId()).toBe("local");
-		expect(closed).toBe(0);
+		expect(back + opened.length).toBe(0);
 	});
 
 	test("linking is the default and asks this computer's desk, which shows the code", async () => {
@@ -207,5 +231,9 @@ describe("Add a desk", () => {
 		expect(container.textContent).toContain("123 456");
 		expect(activeDeskId()).toBe("local");
 		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
+		// A link opens no desk here: Done is back to Desks.
+		await click("Done");
+		expect(opened).toEqual([]);
+		expect(back).toBe(1);
 	});
 });

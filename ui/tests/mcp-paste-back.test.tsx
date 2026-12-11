@@ -217,7 +217,7 @@ describe("The sign-in return", () => {
 
 	test("the paste prompt stays reachable while it listens, and takes over once it stops", async () => {
 		await signIn("server");
-		await click("Did not come back?");
+		await click("Paste");
 		expect(field()).not.toBeNull();
 		expect(text()).toContain("Approve, then paste the address");
 

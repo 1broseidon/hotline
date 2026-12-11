@@ -623,9 +623,12 @@ function PasteOrCatch({
 }) {
 	if (returning?.way === "listening" && !pasting) {
 		return (
-			<div className="mt-3">
-				<TextKey onClick={onPaste}>Did not come back?</TextKey>
-			</div>
+			<>
+				<p className="group-hint">Did not come back?</p>
+				<div className="mt-3 flex justify-end">
+					<TextKey onClick={onPaste}>Paste</TextKey>
+				</div>
+			</>
 		);
 	}
 	return (

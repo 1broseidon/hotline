@@ -12,9 +12,12 @@
 
 pub mod server;
 
+// The callback page and its policy are the app's too: a return caught on
+// the person's computer lands on the same page the desk would show.
 pub use hotline_mcp::{
-    CallContent, CallError, CallImage, Connections, FailedServer, Grant, HttpAuth, McpServer,
-    McpTool, McpTransport, NO_SAVED_TOKEN, connect, grant, missing_reason, servers, unsupported,
+    CALLBACK_CONTENT_SECURITY_POLICY, CallContent, CallError, CallImage, Connections, FailedServer,
+    Grant, HttpAuth, McpServer, McpTool, McpTransport, NO_SAVED_TOKEN, callback_page, connect,
+    grant, missing_reason, servers, unsupported,
 };
 pub(crate) use hotline_mcp::{
     McpOAuthRegistration, Presented, launch_values_pending, manager_for_server, public_room_event,

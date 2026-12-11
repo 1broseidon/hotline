@@ -51,12 +51,14 @@ tempfile = "3"
 tokio-util = "0.7"
 serde_json.workspace = true
 base64 = "0.22"
-tokio = { workspace = true, features = ["rt-multi-thread", "process", "io-util", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "process", "io-util", "time", "net", "macros"] }
 rand = "0.9"
 # The shell's own word with a paired desk, over its loopback bridge (`desks`).
 tokio-tungstenite = "0.30"
 futures-util = "0.3.34"
 hotline-core = { path = "../hotline-core" }
+# A sign-in return's state, compared in constant time (`signin_return`).
+hotline-room = { path = "../hotline-room" }
 # Where a process this window starts is made (`ssh` in `desks.rs`), so none
 # opens a console window of its own on Windows.
 hotline-support = { path = "../hotline-support" }
@@ -97,6 +99,8 @@ async-trait = "0.1.92"
 webview2-com = "0.38"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    # The sign-in return's port, bound for this app alone (`signin_return`).
+    "Win32_Networking_WinSock",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_System_Com",

@@ -887,6 +887,75 @@ async fn a_pasted_address_finishes_only_its_own_sign_in_and_is_never_echoed() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A return the desktop app caught on its own loopback reaches the desk as
+/// `mcp.auth_callback`, the command a pasted address uses, and is checked
+/// the same way: the app hands on this sign-in's redirect with only `code`,
+/// `state`, `iss` and `error`, re-encoded, where a paste carries whatever
+/// the browser's address bar held. Both finish their own sign-in, and
+/// neither has a way around the address, state or PKCE checks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caught_return_and_a_pasted_one_are_the_same_command() {
+    let mock = MockOAuthServer::start().await;
+    let finish = |name: &'static str, address: fn(&Value, &str) -> String| {
+        let mock = &mock;
+        async move {
+            let root = scratch(name);
+            let vault = Arc::new(Vault::open(&root, Log::open(&root)).expect("vault"));
+            let server = mock.server();
+            let service = McpOAuth::new(vault);
+            let started = service.start(&server).await.expect("start OAuth");
+            let login_id = started["loginId"].as_str().expect("login id").to_string();
+            let address = address(&started, &mock.base);
+            let finished = service.complete(&login_id, &address).await;
+            let _ = std::fs::remove_dir_all(root);
+            finished
+        }
+    };
+
+    // As the browser's address bar holds it, extra parameters and all.
+    let pasted = finish("pasted-whole", |started, _| {
+        let mut url = Url::parse(started["redirectUri"].as_str().expect("redirect")).unwrap();
+        url.query_pairs_mut()
+            .append_pair("session_state", "abc")
+            .append_pair("code", "good-code")
+            .append_pair("scope", "mcp")
+            .append_pair("state", &state_from(started));
+        url.to_string()
+    })
+    .await
+    .expect("a pasted address finishes its sign-in");
+    assert_eq!(pasted["status"], "signed_in");
+
+    // As the app forwards it: the redirect, then only the four it hands on.
+    let caught = finish("caught", |started, base| {
+        let mut url = Url::parse(started["redirectUri"].as_str().expect("redirect")).unwrap();
+        url.query_pairs_mut()
+            .append_pair("code", "good-code")
+            .append_pair("state", &state_from(started))
+            .append_pair("iss", &format!("{base}/as"));
+        url.to_string()
+    })
+    .await
+    .expect("a caught return finishes its sign-in");
+    assert_eq!(caught["status"], "signed_in");
+    assert_eq!(mock.state.code_exchanges.load(Ordering::SeqCst), 2);
+
+    // A caught return names the issuer the provider said; a wrong one is
+    // refused like any other wrong return, and nothing is exchanged.
+    let forged = finish("caught-forged-issuer", |started, _| {
+        let mut url = Url::parse(started["redirectUri"].as_str().expect("redirect")).unwrap();
+        url.query_pairs_mut()
+            .append_pair("code", "good-code")
+            .append_pair("state", &state_from(started))
+            .append_pair("iss", "https://elsewhere.example/as");
+        url.to_string()
+    })
+    .await
+    .expect_err("a return naming another issuer is refused");
+    assert!(!forged.contains("good-code"), "{forged}");
+    assert_eq!(mock.state.code_exchanges.load(Ordering::SeqCst), 2);
+}
+
 /// DNS for a test: each name's answers in turn, the last one kept, and no
 /// answer for a name it was not given.
 struct Names(Mutex<HashMap<String, Vec<Vec<IpAddr>>>>);

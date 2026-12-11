@@ -885,8 +885,13 @@ client only when the advertised DCR endpoint exists, and return an
 authorization URL. The browser returns to the native loopback listener;
 `mcp.auth_callback` is for a browser that is not on the desk's machine. The
 window on a laptop uses it for a desk on a server: the redirect lands on the
-laptop's own `127.0.0.1` and fails to load, so the person pastes the address
-of the page it ends on. Only that login's own callback finishes it: the
+laptop's own `127.0.0.1`. The desktop app listens there for that one return
+just before the browser opens (`crates/hotline-app/src/signin_return.rs`)
+and the window sends what it caught, the redirect with only `code`, `state`,
+`iss` and `error`; when the port is in use on the laptop, or the app stops
+listening, the page fails to load and the person pastes the address it ends
+on. The desk cannot tell the two apart, and checks the state in constant
+time. Only that login's own callback finishes it: the
 redirect's scheme, host, port and path, no userinfo or fragment, and the
 login's `state`. A wrong address leaves the sign-in waiting for the right one,
 and no answer repeats the address, which carries the code. `mcp.auth_status` reports `signed_out`, `pending`, `signed_in` or

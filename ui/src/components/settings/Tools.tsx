@@ -10,6 +10,8 @@ import { wire } from "../../wire";
 import { McpPasteBack } from "../McpPasteBack";
 import { namesSaid } from "../teammate/Always";
 import { onServer } from "../../serverFiles";
+import { activeDeskId, wireFor } from "../../desks";
+import { beginReturn, cancelReturn, waitForReturn } from "../../signinReturn";
 import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
 import { type Back, SettingsPage } from "./Page";
@@ -442,10 +444,24 @@ function ServerPage({
 	);
 }
 
+/**
+ * How the browser's return comes back from a sign-in this page started on a
+ * desk on a server: caught by the app (`listening`), or pasted because the
+ * port is in use here (`taken`) or the app stopped listening (`ended`).
+ */
+type Returning = { loginId: string; port: string; way: "listening" | "taken" | "ended" };
+
 export function McpOAuthControls({ server }: { server: Extract<McpServer, { type: "http" }> }) {
 	const [status, setStatus] = useState<McpOAuthStatus | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
+	const [returning, setReturning] = useState<Returning | null>(null);
+	/** The person asked for the paste prompt while the app was still listening. */
+	const [pasting, setPasting] = useState(false);
+	/** What the desk said to a caught return it refused; it names no address. */
+	const [caughtRefused, setCaughtRefused] = useState<string | null>(null);
+	/** The sign-in the app is listening for, so leaving the page stops it. */
+	const listeningFor = useRef<string | null>(null);
 
 	const refresh = async () => {
 		try {
@@ -462,12 +478,61 @@ export function McpOAuthControls({ server }: { server: Extract<McpServer, { type
 		return () => window.clearInterval(timer);
 	}, [server.id]);
 
+	const stopListening = () => {
+		if (listeningFor.current !== null) cancelReturn(listeningFor.current);
+		listeningFor.current = null;
+	};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: stopping reads only the ref, and only leaving the page stops it here.
+	useEffect(() => stopListening, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only a sign-in that is no longer pending stops the app listening.
+	useEffect(() => {
+		if (status?.status !== "pending") stopListening();
+	}, [status?.status]);
+
+	/**
+	 * Hands a caught return to the desk that started the sign-in, as a paste
+	 * would be: on that desk's own wire, whichever desk is open by then.
+	 */
+	const handOn = async (deskId: string, loginId: string) => {
+		const callbackUrl = await waitForReturn(loginId);
+		// A return for a sign-in this page has since stopped or replaced is handed to no one.
+		const current = listeningFor.current === loginId;
+		if (current) listeningFor.current = null;
+		if (callbackUrl === null || !current) {
+			setReturning((now) => (now?.loginId === loginId ? { ...now, way: "ended" } : now));
+			return;
+		}
+		try {
+			setStatus(await wireFor(deskId).command("mcp.auth_callback", { loginId, callbackUrl }));
+		} catch (error) {
+			setCaughtRefused(error instanceof Error ? error.message : String(error));
+			setReturning((now) => (now?.loginId === loginId ? { ...now, way: "ended" } : now));
+		}
+	};
+
+	/** On a desk on a server, the app listens for the return before the browser opens. */
+	const listen = async (next: McpOAuthStatus) => {
+		const deskId = activeDeskId();
+		if (!onServer() || deskId === null || next.loginId === undefined || next.authorizationUrl === undefined || next.redirectUri === undefined) return;
+		stopListening();
+		const loginId = next.loginId;
+		const began = await beginReturn(deskId, loginId, next.authorizationUrl, next.redirectUri);
+		setPasting(false);
+		setCaughtRefused(null);
+		setReturning({ loginId, port: portOf(next.redirectUri), way: began === "ready" ? "listening" : began === "taken" ? "taken" : "ended" });
+		if (began === "ready") {
+			listeningFor.current = loginId;
+			void handOn(deskId, loginId);
+		}
+	};
+
 	const signIn = async () => {
 		setBusy(true);
 		setRefusal(null);
 		try {
 			const next = await wire.command("mcp.auth_start", { serverId: server.id });
 			setStatus(next);
+			await listen(next);
 			if (next.authorizationUrl) await openLink(next.authorizationUrl);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
@@ -516,11 +581,64 @@ export function McpOAuthControls({ server }: { server: Extract<McpServer, { type
 					/>
 				)}
 			</Row>
-			{/* On a server's desk the provider's redirect lands on the wrong computer's loopback (BRO-154). */}
-			{onServer() && state === "pending" && status?.loginId !== undefined && <McpPasteBack loginId={status.loginId} onStatus={setStatus} />}
+			{/* On a server's desk the provider's redirect lands on the wrong computer's loopback (BRO-154): the app catches it, or the person pastes it. */}
+			{onServer() && state === "pending" && status?.loginId !== undefined && (
+				<PasteOrCatch
+					loginId={status.loginId}
+					returning={returning?.loginId === status.loginId ? returning : null}
+					pasting={pasting}
+					onPaste={() => setPasting(true)}
+					onStatus={setStatus}
+				/>
+			)}
+			{caughtRefused !== null && state === "pending" && <Refusal message="Sign-in not finished" detail={caughtRefused} />}
 			{state === "failed" && status?.error !== undefined && <Refusal message="Sign-in failed" detail={status.error} />}
 			{refusal !== null && <Refusal message={refusal} />}
 		</Group>
+	);
+}
+
+/** The port a redirect names, for the line that says it is in use here. */
+function portOf(redirectUri: string): string {
+	try {
+		return new URL(redirectUri).port;
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * The paste prompt, as before, unless the app is listening for the return:
+ * then only the way to it, for a browser that did not come back.
+ */
+function PasteOrCatch({
+	loginId,
+	returning,
+	pasting,
+	onPaste,
+	onStatus,
+}: {
+	loginId: string;
+	returning: Returning | null;
+	pasting: boolean;
+	onPaste(): void;
+	onStatus(status: McpOAuthStatus): void;
+}) {
+	if (returning?.way === "listening" && !pasting) {
+		return (
+			<>
+				<p className="group-hint">Did not come back?</p>
+				<div className="mt-3 flex justify-end">
+					<TextKey onClick={onPaste}>Paste</TextKey>
+				</div>
+			</>
+		);
+	}
+	return (
+		<>
+			{returning?.way === "taken" && <p className="group-hint">Port {returning.port} in use here</p>}
+			<McpPasteBack loginId={loginId} onStatus={onStatus} />
+		</>
 	);
 }
 

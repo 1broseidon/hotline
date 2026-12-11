@@ -61,6 +61,9 @@ fn main() {
         "browser_bar_trust",
         "backup_save_dialog",
         "restore_backup",
+        "signin_return_begin",
+        "signin_return_wait",
+        "signin_return_cancel",
     ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {

@@ -262,8 +262,15 @@ pub(crate) async fn run(
         Command::DesksLinkWith { link } => Ok(json!(remote(parts)?.link_with(&link).await?)),
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
         Command::DesksLink { desk_id } => Ok(json!(remote(parts)?.link(&desk_id).await?)),
-        Command::DesksLinkAccept { desk_id, name, key } => {
-            remote(parts)?.accept_link(&desk_id, &name, &key).await
+        Command::DesksLinkAccept {
+            desk_id,
+            name,
+            key,
+            generation,
+        } => {
+            remote(parts)?
+                .accept_link(&desk_id, &name, &key, generation)
+                .await
         }
         Command::DesksUnlink { desk_id } => {
             remote(parts)?.unlink(&desk_id).await?;

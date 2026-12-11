@@ -766,6 +766,7 @@ mod admission;
 mod browser_screen;
 mod changes;
 mod computer;
+mod floor;
 mod identity;
 mod kinds;
 mod legacy;

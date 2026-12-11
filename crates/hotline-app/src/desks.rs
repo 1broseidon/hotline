@@ -374,8 +374,10 @@ impl Host {
     /// desk, whose bridge starts, or a relay. Pairing the same server again
     /// replaces it, as a desk or a relay, never both.
     ///
-    /// A phone's invitation is refused before it is spent, and one with no
-    /// kind (a desk from before kinds) is claimed as it always was. A
+    /// A phone's invitation is refused before it is spent, and so is a
+    /// desk's that says no generation: a desk on 0.52 or older, which this
+    /// window neither pairs with nor opens (task-606, version floor). One
+    /// with no kind from a 0.53 desk is claimed as it always was. A
     /// desktop's answers the code both computers show until the desk's
     /// person confirms it; the desk is kept and dialled meanwhile.
     async fn claim(self: &Arc<Self>, payload: Value) -> Result<Claimed, String> {
@@ -722,23 +724,26 @@ fn payload_from_output(output: &str) -> Option<Value> {
 /// still running: the server's pair command waits until the invitation is
 /// claimed (or runs out) and then for the code, so the caller claims it,
 /// types the code it got back into the command, and lets the child finish.
-/// A server whose `hotline` does not know `--desktop` is asked as before
-/// kinds, with `hotline pair --json`.
+/// A server whose `hotline` does not know `--desktop` is on 0.52 or older,
+/// which this window does not pair with (task-606, version floor): it is
+/// asked nothing more, and the person is told to update it.
 async fn payload_over_ssh(target: &str) -> Result<(Value, tokio::process::Child), String> {
-    match payload_over_ssh_as(target, true).await {
-        Err(error) if error == OLDER_PAIR => payload_over_ssh_as(target, false).await,
+    match payload_over_ssh_as(target).await {
+        Err(error) if error == OLDER_PAIR => Err(update_first(target)),
         other => other,
     }
 }
 
+/// What a server on 0.52 or older is, named as the person typed it.
+fn update_first(target: &str) -> String {
+    format!("Update {target} first.")
+}
+
 /// What [`payload_over_ssh_as`] says of a server's `hotline pair` that does
-/// not know `--desktop`: an older one, asked again without it.
+/// not know `--desktop`: one from before 0.53.
 const OLDER_PAIR: &str = "pair: --desktop unknown";
 
-async fn payload_over_ssh_as(
-    target: &str,
-    desktop: bool,
-) -> Result<(Value, tokio::process::Child), String> {
+async fn payload_over_ssh_as(target: &str) -> Result<(Value, tokio::process::Child), String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     if target.is_empty() || target.starts_with('-') || target.contains(char::is_whitespace) {
         return Err("Enter the server as user@host, or a host from your SSH config.".into());
@@ -757,9 +762,9 @@ async fn payload_over_ssh_as(
             target,
             "hotline",
             "pair",
+            "--desktop",
+            "--json",
         ])
-        .args(desktop.then_some("--desktop"))
-        .arg("--json")
         // The code a desktop invitation's claim shows is typed back here.
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -789,7 +794,7 @@ async fn payload_over_ssh_as(
             let said = String::from_utf8_lossy(&output.stderr);
             let said = said.trim();
             // A `hotline` from before kinds refuses the flag with its usage.
-            if desktop && said.contains("pair takes --companion or --relay, and either") {
+            if said.contains("pair takes --companion or --relay, and either") {
                 return Err(OLDER_PAIR.into());
             }
             Err(
@@ -946,6 +951,33 @@ mod tests {
             public: None,
             relay_declined: false,
         }
+    }
+
+    /// The version floor (task-606): a paired desk that says it is on 0.52
+    /// or older stays in the list, as `outdated`, never removed; a server
+    /// whose `hotline` is too old to make a desktop invitation is named.
+    #[test]
+    fn a_desk_under_the_floor_is_listed_as_outdated_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        host.paired.lock().unwrap().push(desk());
+        let behind = Live {
+            bridge: None,
+            state: State::Outdated,
+            error: None,
+            generation: 1,
+        };
+        assert!(host.place(&desk(), behind, false));
+        let listed = host.listed();
+        let entry = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "d1")
+            .unwrap();
+        assert_eq!(entry["state"], "outdated");
+        assert!(host.pairs_with("d1"));
+        assert_eq!(update_first("ops@grizzly"), "Update ops@grizzly first.");
     }
 
     #[test]

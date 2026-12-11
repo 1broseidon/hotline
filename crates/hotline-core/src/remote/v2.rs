@@ -313,6 +313,7 @@ impl Remote {
             relay: relay.clone(),
             public: public_address.clone(),
             kind,
+            generation: self.floored().then(|| self.generation()),
         };
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         query

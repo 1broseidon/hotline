@@ -58,6 +58,11 @@ pub const COMMS: &str = "comms";
 /// sent it knows the refusal for a pause and not a failure.
 pub const COMMS_OFF: &str = "Cross-desk communications with this desk are off.";
 
+/// What a link shows while the other desk is on 0.52 or older (task-606,
+/// version floor): this desk keeps the link and stops it until that desk
+/// says it is 0.53.
+pub const UPDATE_THAT_DESK: &str = "Update that desk first.";
+
 /// The one feature asides cross a link under.
 pub const ASIDES: &str = "asides";
 
@@ -545,6 +550,9 @@ struct Peer {
     /// (nowhere at all is `Some(None)`), once it has in this run: ahead of
     /// the record, which is written at most every [`NAMES_EVERY`].
     endpoints: Option<Option<LinkReach>>,
+    /// The other desk was last heard of as 0.52 or older: no channel is
+    /// kept up with it until it is heard of as 0.53, by a channel opening.
+    outdated: bool,
 }
 
 /// How often a linked desk's teammates' names may be written down. The
@@ -669,6 +677,7 @@ impl Links {
                 stop: CancellationToken::new(),
             });
             peer.error = None;
+            peer.outdated = false;
             peer.changed.notify_waiters();
         }
         generation
@@ -719,6 +728,7 @@ impl Links {
             stop: opening.stop,
         });
         peer.error = None;
+        peer.outdated = false;
         peer.changed.notify_waiters();
         Some(generation)
     }
@@ -825,6 +835,16 @@ impl Links {
         peer.error = error;
     }
 
+    /// The other desk is on 0.52 or older, as a dial or a dial from it just
+    /// showed (task-606, version floor): the link is shown as needing that
+    /// desk updated until a channel opens.
+    pub fn outdated(&self, desk_id: &str) {
+        let mut peers = self.peers();
+        let peer = peers.entry(desk_id.to_string()).or_default();
+        peer.outdated = true;
+        peer.error = None;
+    }
+
     pub fn is_open(&self, desk_id: &str) -> bool {
         self.peers()
             .get(desk_id)
@@ -835,6 +855,9 @@ impl Links {
     pub fn state(&self, desk_id: &str) -> (DeskLinkState, Option<String>) {
         match self.peers().get(desk_id) {
             Some(peer) if peer.live.is_some() => (DeskLinkState::Connected, None),
+            Some(peer) if peer.outdated => {
+                (DeskLinkState::Outdated, Some(UPDATE_THAT_DESK.to_string()))
+            }
             Some(peer) => (DeskLinkState::Offline, peer.error.clone()),
             None => (DeskLinkState::Offline, None),
         }

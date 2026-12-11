@@ -30,6 +30,7 @@ fn desk_only() -> Vec<Command> {
             desk_id: "grizzly".into(),
             name: "Grizzly".into(),
             key: "key".into(),
+            generation: Some(53),
         },
         Command::DesksUnlink {
             desk_id: "grizzly".into(),

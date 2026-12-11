@@ -26,6 +26,7 @@
 //! back, as a desk too old to know its key would refuse it too.
 use super::backoff::Dialled;
 use super::client::{Client, OpenError};
+use super::floor;
 use super::server::Seat;
 use super::*;
 use crate::contract::{LinkInvited, LinkReach, LinkedTeammate, PairKind};
@@ -131,9 +132,29 @@ impl Remote {
             .open(&desk, None)
             .await
             .map_err(|error| error.to_string())?;
-        let ask = json!({"id": 1, "cmd": "desks.link_accept", "params": {
+        // A desk under the version floor is not linked with (task-606): its
+        // sealed hello, the first frame of the seat, says what it is.
+        if self.floored() {
+            let hello = tokio::time::timeout(STEP_WITHIN, owner.next()).await;
+            let said = match hello {
+                Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .as_ref()
+                    .and_then(floor::said),
+                _ => None,
+            };
+            if !floor::current(said) {
+                let _ = tokio::time::timeout(STEP_WITHIN, owner.close()).await;
+                return Err(floor::UPDATE_THAT_DESK.into());
+            }
+        }
+        let mut params = json!({
             "deskId": me, "name": desktop_name(), "key": URL_SAFE_NO_PAD.encode(public),
-        }});
+        });
+        if self.floored() {
+            params["generation"] = json!(self.generation());
+        }
+        let ask = json!({"id": 1, "cmd": "desks.link_accept", "params": params});
         tokio::time::timeout(STEP_WITHIN, owner.send(Message::text(ask.to_string())))
             .await
             .ok()
@@ -201,7 +222,20 @@ impl Remote {
     /// The other half of [`Self::link`]: trust `key`, the other desk's own
     /// identity, for `/v2/link`. Asked over an owner seat here, so it is the
     /// owner's decision on this desk too.
-    pub async fn accept_link(&self, desk_id: &str, name: &str, key: &str) -> Result<Value, String> {
+    ///
+    /// A desk that says no `generation`, or one under the floor, is on 0.52
+    /// or older and is not linked with (task-606): its person is told to
+    /// update their desk, in words a desk of theirs shows as they are.
+    pub async fn accept_link(
+        &self,
+        desk_id: &str,
+        name: &str,
+        key: &str,
+        generation: Option<u32>,
+    ) -> Result<Value, String> {
+        if self.floored() && !floor::current(generation.map(u64::from)) {
+            return Err(floor::UPDATE_THIS_DESK.into());
+        }
         let Agents { log, room, .. } = self.agents()?;
         let name = linked::plain(name, 80);
         if linked::record(log, desk_id).is_none() && linked::records(log).len() >= v2::LINKS_MAX {
@@ -298,6 +332,11 @@ impl Remote {
         let payload = PairingPayload::from_link(link.trim())?;
         if payload.kind != Some(PairKind::Desk) {
             return Err("That is not a desk invitation.".into());
+        }
+        // Only a desk from 0.53 makes a desk invitation; one that says no
+        // generation is not claimed (task-606, version floor).
+        if self.floored() && !floor::current(payload.generation.map(u64::from)) {
+            return Err(floor::UPDATE_THAT_DESK.into());
         }
         let (private, public) = self.noise_keys()?;
         let me = self.status_desktop_id();
@@ -447,7 +486,8 @@ impl Remote {
             .dial_target(&record)
             .map_err(OpenError::Unreachable)?
             .ok_or("That desk cannot be dialled from here.")?;
-        let mut channel = self.open_link(&desk).await?;
+        // Said to a desk under the floor too: ending a link keeps nothing up.
+        let (mut channel, _) = self.open_link(&desk).await?;
         let goodbye = json!({"id": 1, "cmd": "federation.unlink", "params": {}});
         channel
             .send(Message::text(goodbye.to_string()))
@@ -562,10 +602,17 @@ impl Remote {
             .is_some_and(|bound| bound.address.ip().is_loopback())
     }
 
-    async fn open_link(&self, desk: &client::PairedDesk) -> Result<client::Connection, OpenError> {
+    /// The channel to the other desk of a link, and the generation it said
+    /// (none: it is on 0.52 or older).
+    async fn open_link(
+        &self,
+        desk: &client::PairedDesk,
+    ) -> Result<(client::Connection, Option<u64>), OpenError> {
         let (private, _) = self.noise_keys()?;
+        #[cfg(test)]
+        lock(&self.link_dials).push("dial");
         Client::new(self.store.clone())
-            .link(desk, &private, &self.status_desktop_id())
+            .link(desk, &private, &self.status_desktop_id(), self.generation())
             .await
     }
 
@@ -678,7 +725,20 @@ impl Remote {
                     // Unlinked while this dial was opening: the channel is
                     // dropped unused, and nothing of the link is made again.
                     Ok(_) if cancel.is_cancelled() => Dialled::Stop,
-                    Ok(channel) => {
+                    // The other desk let the dial in and is on 0.52 or older
+                    // (task-606, version floor): the channel is closed
+                    // unused, the link and every address it holds are kept,
+                    // and it is looked at again only on the slow schedule,
+                    // so it opens by itself once that desk is updated. A
+                    // link this desk claimed stays unconfirmed meanwhile.
+                    Ok((mut channel, said)) if remote.floored() && !floor::current(said) => {
+                        let _ = tokio::time::timeout(STEP_WITHIN, channel.close()).await;
+                        links.outdated(desk_id);
+                        #[cfg(test)]
+                        lock(&remote.link_dials).push("outdated");
+                        Dialled::Outdated
+                    }
+                    Ok((channel, _)) => {
                         if record.dials {
                             remote.trust_back(desk_id, &desk.desk_key);
                         }
@@ -735,7 +795,9 @@ impl Remote {
     }
 
     /// The token a dialing desk's channel runs under, if `public` is the key
-    /// this desk's link record for `desk_id` trusts.
+    /// this desk's link record for `desk_id` trusts. Nothing is written:
+    /// a link this desk claimed is confirmed only once the dialler has said
+    /// it is 0.53 ([`Self::confirm_dialled`]).
     fn authenticate_link(&self, desk_id: &str, public: &[u8]) -> Option<CancellationToken> {
         if lock(&self.state).endpoints.is_empty() {
             return None;
@@ -746,14 +808,22 @@ impl Remote {
         // it, once the link is confirmed here. A link this desk claimed by
         // invitation is confirmed by that desk dialling it under the key
         // the invitation pinned: it dials only once its person said yes.
-        let record = linked::record(log, desk_id).filter(|record| {
+        linked::record(log, desk_id).filter(|record| {
             (record.unconfirmed.is_none() || record.dials)
                 && record.key.as_deref() == Some(public.as_str())
         })?;
-        if record.unconfirmed.is_some() {
+        Some(parts.links.as_ref()?.token(desk_id).child_token())
+    }
+
+    /// A dial [`Self::authenticate_link`] let in is to stand: a link this
+    /// desk claimed by invitation is confirmed by it. None when that could
+    /// not be written, and the dial is dropped.
+    fn confirm_dialled(&self, desk_id: &str) -> Option<()> {
+        let log = &self.agents().ok()?.log;
+        if linked::record(log, desk_id).is_some_and(|record| record.unconfirmed.is_some()) {
             linked::update(log, desk_id, |record| record.unconfirmed.take().is_some()).ok()?;
         }
-        Some(parts.links.as_ref()?.token(desk_id).child_token())
+        Some(())
     }
 
     /// Whether `public` is the key of a link with `desk_id` that waits on
@@ -900,7 +970,18 @@ where
                 .authenticate_v2(&public)
                 .is_some_and(|phone| phone.role == DeviceRole::Relay)
         };
-        let answer = if link.is_some() {
+        // Let in, a desk from 0.53 on says its generation (task-606, version
+        // floor), sealed under its own key as this message is. A desk from
+        // 0.52 takes any answer but an empty one as a refusal it does not
+        // know: it says "The desk refused this session.", keeps its link,
+        // and dials again on its slow schedule. Nothing more is needed to
+        // refuse it, and nothing it reads ends the link there.
+        let floored = remote.floored();
+        let answer = if link.is_some() && floored {
+            json!({"generation": remote.generation()})
+                .to_string()
+                .into_bytes()
+        } else if link.is_some() {
             Vec::new()
         } else if remote.link_unconfirmed(&binding.desk_id, &public) {
             sealed::UNCONFIRMED.to_vec()
@@ -917,6 +998,26 @@ where
             .ok()?;
         let link = link?;
         let state = noise.into_transport_mode().ok()?;
+        let mut channel = super::channel::Channel::new(socket, state).limited(FRAME_MAX);
+        // The dialler's first frame says its generation. A desk from 0.52
+        // took this desk's answer as a refusal and says nothing: it is shown
+        // as needing an update, its link kept, and no channel stands.
+        if floored {
+            let said = match channel.next().await {
+                Some(Ok(Message::Text(text))) => serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .as_ref()
+                    .and_then(floor::said),
+                _ => None,
+            };
+            if !floor::current(said) {
+                if let Ok(links) = remote.link_registry() {
+                    links.outdated(&binding.desk_id);
+                }
+                return None;
+            }
+        }
+        remote.confirm_dialled(&binding.desk_id)?;
         // A linked desk takes an authenticated seat like a device does, under
         // a name no device can have, so the same limits bound it.
         let admitted = format!("link:{}", binding.desk_id);
@@ -929,12 +1030,7 @@ where
             }
             Seat::Relayed { .. } => Some(remote.admission.seat(&admitted)?),
         };
-        Some((
-            super::channel::Channel::new(socket, state),
-            binding.desk_id,
-            link,
-            seated,
-        ))
+        Some((channel, binding.desk_id, link, seated))
     };
     let established = tokio::select! {
         biased;

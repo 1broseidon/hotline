@@ -137,6 +137,13 @@ pub struct PairingPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<PairKind>,
+    /// The generation of the desk that made it (task-606, version floor):
+    /// 53 from 0.53 on, absent from any desk before. A window on 0.53 does
+    /// not claim an invitation from a desk under its floor, so the
+    /// invitation is not spent; the desk's sealed hello says it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub generation: Option<u32>,
 }
 
 /// A desktop or desk invitation once it is claimed: who claimed it and the

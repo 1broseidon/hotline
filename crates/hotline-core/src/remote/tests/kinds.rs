@@ -248,6 +248,7 @@ fn client_sends_no_kind_for_an_invitation_without_one() {
         relay: None,
         public: None,
         kind,
+        generation: Some(53),
     };
     let fields = |kind, role| {
         let body: Value =

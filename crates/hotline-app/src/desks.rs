@@ -90,6 +90,17 @@ impl Host {
         self.registry.parent().unwrap_or(Path::new("."))
     }
 
+    /// Whether `desk_id` is a desk this computer paired with, kept in the
+    /// registry: never this computer's own desk, nor an extra one named for
+    /// development.
+    pub(crate) fn pairs_with(&self, desk_id: &str) -> bool {
+        self.paired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|desk| desk.desk_id == desk_id)
+    }
+
     /// Starts a bridge for every paired desk, all at once, so one slow desk
     /// never holds up the rest or the window that waits on the list. A
     /// bridge is a local listener; it dials the server only once the window

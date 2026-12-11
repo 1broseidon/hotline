@@ -1,6 +1,6 @@
 [[set]]
 identifier = "main-commands"
-description = "The trusted main window, and a teammate's chat opened in a window of its own from it, can administer desks and the desktop shell, and hear its person through on-device speech."
+description = "The trusted main window, and a teammate's chat opened in a window of its own from it, can administer desks and the desktop shell, hear its person through on-device speech, and catch the browser's return from a sign-in it started on a paired desk."
 permissions = [
   "allow-notify",
   "allow-desk-pair-link",
@@ -43,4 +43,7 @@ permissions = [
   "allow-browser-bar-trust",
   "allow-backup-save-dialog",
   "allow-restore-backup",
+  "allow-signin-return-begin",
+  "allow-signin-return-wait",
+  "allow-signin-return-cancel",
 ]

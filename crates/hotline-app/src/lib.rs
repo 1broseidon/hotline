@@ -46,6 +46,7 @@ mod laptop;
     reason = "Linux only: no console window to keep off"
 )]
 mod linux_package;
+mod signin_return;
 mod speech;
 mod transfer;
 mod updater;
@@ -288,6 +289,10 @@ pub(crate) fn desk_window(
             // session id, and the microphone would stay open for it.
             if matches!(payload.event(), PageLoadEvent::Started) {
                 tauri::async_runtime::spawn(speech::speech_cancel(String::new()));
+                // Nor would it know the sign-in whose return it was waiting for.
+                window
+                    .state::<std::sync::Arc<signin_return::Catcher>>()
+                    .window_gone(window.label());
             }
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 shown.call_once(|| {
@@ -330,6 +335,12 @@ pub(crate) fn desk_window(
                 window
                     .state::<std::sync::Arc<transfer::Transfers>>()
                     .hand(paths);
+            }
+            // A return caught for a window that is gone would be handed to no one.
+            if let tauri::WindowEvent::Destroyed = event {
+                window
+                    .state::<std::sync::Arc<signin_return::Catcher>>()
+                    .window_gone(window.label());
             }
             if !main {
                 return;
@@ -546,6 +557,9 @@ fn start() -> Result<(), String> {
         browser::browser_bar_take,
         browser::browser_bar_go,
         browser::browser_bar_trust,
+        signin_return::signin_return_begin,
+        signin_return::signin_return_wait,
+        signin_return::signin_return_cancel,
     ]);
     #[cfg(not(target_os = "macos"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -589,10 +603,14 @@ fn start() -> Result<(), String> {
         browser::browser_bar_take,
         browser::browser_bar_go,
         browser::browser_bar_trust,
+        signin_return::signin_return_begin,
+        signin_return::signin_return_wait,
+        signin_return::signin_return_cancel,
     ]);
     builder
         .manage(desks.clone())
         .manage(std::sync::Arc::new(transfer::Transfers::default()))
+        .manage(std::sync::Arc::new(signin_return::Catcher::default()))
         .setup(move |app| {
             desks.attach(app.handle().clone());
             browser::install(app.handle(), &browser_desk, port);

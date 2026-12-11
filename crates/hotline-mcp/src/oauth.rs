@@ -1135,7 +1135,7 @@ async fn read_callback_request(
 /// The callback page runs nothing and loads nothing: its one style sheet is
 /// inline, so the policy allows inline style and refuses everything else,
 /// and an error message that slipped past escaping still could not run.
-const CALLBACK_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+pub const CALLBACK_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// The window's dark and light planes, ink and signals, copied from
 /// `ui/src/tokens.css`, because the browser tab cannot reach the window's
@@ -1162,7 +1162,7 @@ h1::before{content:\"\";width:8px;height:8px;border-radius:50%;background:var(--
 
 /// The page the browser lands on after the provider sends it back: what
 /// happened in a heading, and a line saying what to do or what went wrong.
-fn callback_page(title: &str, detail: &str, failed: bool) -> String {
+pub fn callback_page(title: &str, detail: &str, failed: bool) -> String {
     let class = if failed { " class=\"failed\"" } else { "" };
     let title = html_escape(title);
     let detail = html_escape(detail);

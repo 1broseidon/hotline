@@ -104,7 +104,7 @@ describe("Add a desk", () => {
 		await press(byWords(".set-rail-item", "Desks"));
 		expect(title()).toBe("Desks");
 
-		await press(byWords(".set-add", "Add desk"));
+		await press(byWords(".set-add", "Add a desk"));
 		expect(title()).toBe("Add a desk");
 		expect(settingsRail()).not.toBeNull();
 		expect(teamRail()).toBeNull();
@@ -116,10 +116,10 @@ describe("Add a desk", () => {
 		expect(settingsRail()).not.toBeNull();
 
 		// Cancel is the same way back; another section leaves the page behind.
-		await press(byWords(".set-add", "Add desk"));
+		await press(byWords(".set-add", "Add a desk"));
 		await press(byWords("button", "Cancel"));
 		expect(title()).toBe("Desks");
-		await press(byWords(".set-add", "Add desk"));
+		await press(byWords(".set-add", "Add a desk"));
 		await press(byWords(".set-rail-item", "Remote"));
 		await press(byWords(".set-rail-item", "Desks"));
 		expect(title()).toBe("Desks");

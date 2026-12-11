@@ -118,10 +118,12 @@ async function pasteInto(desks: Desk[], link: string, field: string, key: string
 	wire.connect();
 	for (const socket of FakeSocket.all) socket.onopen?.();
 	await act(async () => { root!.render(page()); });
-	if (key === "Pair") await click("Open that desk here");
-	const input = container.querySelector(field) as HTMLTextAreaElement;
+	if (key === "Pair") await click("Open a desk here");
+	const input = container.querySelector(field) as HTMLInputElement;
+	// One line, as Pair a relay's: a long link scrolls in it rather than wrapping.
+	expect(input.tagName).toBe("INPUT");
 	await act(async () => {
-		Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(input, link);
+		Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input, link);
 		input.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 	await click(key);
@@ -146,15 +148,16 @@ describe("Add a desk", () => {
 		expect(container.querySelector("h2")?.textContent).toBe("Add a desk");
 		expect(container.querySelector(".set-back")?.textContent).toBe("Desks");
 		expect(container.textContent).toContain("Link desksTeammates message across desks");
-		expect(container.textContent).toContain("On the other deskSettings › Remote › Link a desk");
-		await click("Open that desk here");
+		expect(container.textContent).toContain("From Settings › Remote › Link a deskWorks once, for two minutes");
+		await click("Open a desk here");
 		const words = container.textContent ?? "";
 		expect(words).toContain("On the other desk");
-		expect(words).toContain("hotline pair --desktop --linkOn a server");
-		expect(words).toContain("Settings › Remote › Pair a desktopOn a desktop app");
+		expect(words).toContain("On a server: hotline pair --desktop --link");
+		expect(words).toContain("On a desktop app: Settings › Remote › Pair a desktop");
+		expect(words).toContain("Works once, for two minutes");
 		expect(words).not.toMatch(/the server|running on a server/i);
 		await click("Pair over SSH");
-		expect(container.textContent).toContain("Servers only, over ssh");
+		expect(container.textContent).toContain("Servers with SSH access");
 		expect(container.querySelector("#desk-ssh")).not.toBeNull();
 	});
 
@@ -206,7 +209,7 @@ describe("Add a desk", () => {
 		paired = { id: "grizzly", relay: false, code: "482913" };
 		await pairFrom([local], "hotline://pair?p=desktop");
 		expect(container.textContent).toContain("482 913");
-		expect(container.textContent).toContain("Confirm on the other computer");
+		expect(container.textContent).toContain("Confirm on the other desk");
 		expect(opened).toEqual([]);
 		await click("Done");
 		expect(opened).toEqual(["grizzly"]);
@@ -219,6 +222,10 @@ describe("Add a desk", () => {
 		paired = { id: "grizzly", relay: false, refused: "Update that desk first." };
 		await pairFrom([local], "hotline://pair?p=old");
 		expect(container.querySelector(".refusal-message")?.textContent).toBe("Update that desk first.");
+		// Said under the field it is about, above the keys.
+		const refusal = container.querySelector(".refusal")!;
+		expect(refusal.closest(".set-group")?.querySelector("#desk-link")).not.toBeNull();
+		expect(refusal.compareDocumentPosition(container.querySelector(".set-form-foot")!) & 4).toBe(4);
 		expect(container.textContent).not.toMatch(/the server/i);
 		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
 		expect(activeDeskId()).toBe("local");

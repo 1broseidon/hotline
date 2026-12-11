@@ -47,6 +47,9 @@
 		width: 100%;
 		max-width: calc(var(--set-words) + 96px);
 		margin: 0 auto;
+		/* Centred on a whole pixel: an odd leftover put every edge in the column on a half
+		 * pixel, and a 1x screen then draws a control's ring a pixel off its fill. */
+		margin-left: round(down, calc((100% - min(100%, var(--set-words) + 96px)) / 2), 1px);
 		padding: 8px clamp(32px, 7%, 48px) 64px;
 	}
 
@@ -782,6 +785,10 @@
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
+	}
+	/* Cancel stands as tall as the primary beside it, so the two rings share a top and a bottom. */
+	.set-form-foot > .set-key {
+		height: var(--key);
 	}
 	.set-form-foot > .set-key + .btn-primary,
 	.set-form-foot > .set-key:has(+ .btn-primary) {

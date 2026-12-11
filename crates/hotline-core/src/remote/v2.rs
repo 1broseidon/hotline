@@ -850,10 +850,11 @@ impl Remote {
         {
             return Err("Invalid pairing claim.".into());
         }
-        let endpoints = claim.endpoints.unwrap_or_default();
-        if !link_endpoints(&endpoints) {
-            return Err("Invalid pairing claim.".into());
-        }
+        // Where it says it can be dialled keeps only what a dial back may go
+        // to (review R2), as a roster's `reach` does: nothing else is stored.
+        let endpoints = claim
+            .endpoints
+            .and_then(|said| client::dial_back_at(said, &desk_id, self.loopback_here()));
         let key = URL_SAFE_NO_PAD.encode(public);
         let records = linked::records(log);
         // One desk id, one key (review R1): across this desk's links, and
@@ -874,7 +875,7 @@ impl Remote {
             name: name.clone(),
             dials: false,
             key: Some(key),
-            endpoints: endpoints.any().then_some(endpoints),
+            endpoints,
             teammates: Vec::new(),
             paused: false,
             called: None,
@@ -949,15 +950,4 @@ impl Remote {
             cancel,
         })
     }
-}
-
-/// Where a desk claiming a link says it can be dialled: at most its own
-/// listener, its public address and its relay, each an HTTPS address with no
-/// credentials, query or fragment, as a pairing link's are. Hints, never
-/// identity: a dial is always the sealed handshake to the pinned key.
-pub(super) fn link_endpoints(endpoints: &LinkReach) -> bool {
-    [&endpoints.url, &endpoints.public, &endpoints.relay]
-        .into_iter()
-        .flatten()
-        .all(|address| address.len() <= 512 && client::plausible_endpoint(address))
 }

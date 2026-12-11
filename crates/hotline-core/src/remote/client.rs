@@ -355,14 +355,17 @@ impl Client {
 
     /// Claims a desk invitation as this computer's own desk, `desk_id`,
     /// under that desk's identity key `private` (the key `link` dials with),
-    /// pinned to the inviting desk's key. Answers that desk's id, its name
-    /// and the code both desks show until it confirms.
+    /// pinned to the inviting desk's key, at `at`: those of the invitation's
+    /// addresses this desk may dial ([`invitation_at`]), never the others.
+    /// Answers that desk's id, its name and the code both desks show until
+    /// it confirms.
     pub(super) async fn claim_link(
         payload: &PairingPayload,
+        at: &LinkReach,
         private: &[u8; 32],
         desk_id: &str,
         name: &str,
-        endpoints: &crate::contract::LinkReach,
+        endpoints: &LinkReach,
     ) -> Result<(String, String, String), String> {
         if payload.kind != Some(PairKind::Desk) {
             return Err("That is not a desk invitation.".into());
@@ -379,8 +382,8 @@ impl Client {
             "endpoints": endpoints,
         })
         .to_string();
-        let (_, reply, hash) =
-            handshake_first(addresses(payload), "v2/pair", &identity, &claim).await?;
+        let at = [at.url.as_deref(), at.public.as_deref(), at.relay.as_deref()];
+        let (_, reply, hash) = handshake_first(at, "v2/pair", &identity, &claim).await?;
         let reply: Value = serde_json::from_slice(&reply)
             .map_err(|_| "The desk sent an invalid pairing reply.")?;
         match reply["refused"].as_str() {
@@ -665,12 +668,6 @@ pub(super) async fn door_as(desk: &PairedDesk, private: &[u8; 32]) -> Result<Vec
     Ok(reply)
 }
 
-/// Whether `address` could be a desk's: HTTPS, a host, and no credentials,
-/// query or fragment.
-pub(super) fn plausible_endpoint(address: &str) -> bool {
-    endpoint(address, "v2").is_ok()
-}
-
 fn storage(error: impl std::fmt::Display) -> String {
     format!("Could not access this device's secret store: {error}")
 }
@@ -705,6 +702,25 @@ fn decode_key(key: &str) -> Result<[u8; 32], String> {
 /// that desk's own relay address; its own listener is a bare IP address,
 /// as `near_endpoint` offers it. Nothing is resolved here or at the dial.
 pub(crate) fn dial_back_at(reach: LinkReach, desk_id: &str, loopback: bool) -> Option<LinkReach> {
+    held_to(reach, desk_id, loopback, true)
+}
+
+/// [`dial_back_at`], for where a desk invitation says the desk that made it
+/// is, on the desk that claims it (task-606 review R2): the claim and every
+/// dial of the link go only where this leaves. The invitation's own address
+/// is held to the machine rule alone, not to a bare IP: the person pasted
+/// it, and a served desk's is its public address, a host name that may
+/// carry a path.
+pub(crate) fn invitation_at(reach: LinkReach, desk_id: &str, loopback: bool) -> Option<LinkReach> {
+    held_to(reach, desk_id, loopback, false)
+}
+
+/// The desk id a relay address names, `/relay/<desk id>`, if it is one.
+pub(crate) fn relay_desk_id(raw: &str) -> Option<String> {
+    Some(relay_endpoint(raw)?.rsplit('/').next()?.to_string())
+}
+
+fn held_to(reach: LinkReach, desk_id: &str, loopback: bool, bare: bool) -> Option<LinkReach> {
     let kept = |raw: Option<String>| -> Option<(String, url::Url)> {
         let raw = raw?;
         if raw.len() > 512 || endpoint(&raw, "v2/link").is_err() {
@@ -722,9 +738,9 @@ pub(crate) fn dial_back_at(reach: LinkReach, desk_id: &str, loopback: bool) -> O
         machine.then_some((raw, url))
     };
     let url = kept(reach.url).and_then(|(raw, url)| {
-        let bare = matches!(url.host()?, url::Host::Ipv4(_) | url::Host::Ipv6(_))
+        let ip = matches!(url.host()?, url::Host::Ipv4(_) | url::Host::Ipv6(_))
             && matches!(url.path(), "" | "/");
-        bare.then_some(raw)
+        (ip || !bare).then_some(raw)
     });
     let relay = kept(reach.relay).and_then(|(raw, _)| {
         let relay = relay_endpoint(&raw)?;

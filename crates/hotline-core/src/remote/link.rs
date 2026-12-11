@@ -312,14 +312,24 @@ impl Remote {
         {
             return Err(TOO_MANY.into());
         }
-        let (desk_id, name, code) = Client::claim_link(
-            &payload,
-            &private,
-            &me,
-            &desktop_name(),
-            &self.claim_reach(),
-        )
-        .await?;
+        // Only the invitation's addresses this desk may dial are claimed at
+        // and kept (review R2). Before the claim the relay's own id stands
+        // for the desk's; after it, the id the desk answered with.
+        let loopback = self.loopback_here();
+        let invitation = LinkReach {
+            url: Some(payload.url.clone()),
+            public: payload.public.clone(),
+            relay: payload.relay.clone(),
+        };
+        let named = payload.relay.as_deref().and_then(client::relay_desk_id);
+        let at = client::invitation_at(invitation, named.as_deref().unwrap_or_default(), loopback)
+            .ok_or(NOWHERE)?;
+        // What this desk says of where it can be dialled, as it says it in
+        // every roster of the link: its own listener only on a network the
+        // two share, judged by the address it reaches that desk at.
+        let reach = self.link_reach(at.url.as_deref());
+        let (desk_id, name, code) =
+            Client::claim_link(&payload, &at, &private, &me, &desktop_name(), &reach).await?;
         if desk_id == me {
             return Err(THIS_DESK.into());
         }
@@ -334,11 +344,7 @@ impl Remote {
         {
             return Err(v2::UNLINK_FIRST.into());
         }
-        let endpoints = LinkReach {
-            url: Some(payload.url.clone()),
-            public: payload.public.clone(),
-            relay: payload.relay.clone(),
-        };
+        let endpoints = client::invitation_at(at, &desk_id, loopback).ok_or(NOWHERE)?;
         match records.iter().find(|record| record.desk_id == desk_id) {
             // Linked already under this key: its record is refreshed.
             Some(kept) if kept.unconfirmed.is_none() => {
@@ -380,21 +386,6 @@ impl Remote {
             name,
             code,
         })
-    }
-
-    /// Where this desk can be dialled, as a link claim tells the other desk:
-    /// its own listener, its public address and its relay, while Remote is
-    /// on. None of it, and only this desk can open the link.
-    fn claim_reach(&self) -> LinkReach {
-        let s = lock(&self.state);
-        let url = s.endpoints.first().cloned();
-        LinkReach {
-            public: self
-                .public_endpoint_of(&s)
-                .filter(|public| Some(public) != url.as_ref()),
-            relay: s.relay.url.clone(),
-            url,
-        }
     }
 
     /// Keeps dialing a link once the person confirmed it here: a dialler
@@ -542,14 +533,21 @@ impl Remote {
     /// Where the other desk of `record` can be dialled: what it last said
     /// over the link in this run, else what its record kept, each held again
     /// to what a dial back may go to (review R1), so a record kept from
-    /// before, or edited, is dialled nowhere the link could not say.
+    /// before, or edited, is dialled nowhere the link could not say. On the
+    /// desk that made the link, the only endpoints are a desk invitation's
+    /// (nothing the other desk says over the link is kept there), held to
+    /// what the claim was (task-606 review R2).
     fn endpoints_of(&self, record: &Record) -> Option<LinkReach> {
         let said = self
             .link_registry()
             .ok()
             .and_then(|links| links.endpoints(&record.desk_id))
             .unwrap_or_else(|| record.endpoints.clone())?;
-        client::dial_back_at(said, &record.desk_id, self.loopback_here())
+        if record.dials {
+            client::invitation_at(said, &record.desk_id, self.loopback_here())
+        } else {
+            client::dial_back_at(said, &record.desk_id, self.loopback_here())
+        }
     }
 
     /// Whether this desk's own listener is on loopback: only a test rig's
@@ -783,6 +781,8 @@ impl Remote {
 const TOO_MANY: &str = "Too many linked desks.";
 /// What a desk is told of its own invitation.
 const THIS_DESK: &str = "That invitation is this desk's.";
+/// What a desk is told of an invitation naming nowhere it may dial.
+const NOWHERE: &str = "That invitation can't be reached.";
 
 /// The private range an address is in, if it is in one: loopback, 10/8,
 /// 172.16/12, 192.168/16, 100.64/10 (carrier grade, a tailnet's), or an IPv6

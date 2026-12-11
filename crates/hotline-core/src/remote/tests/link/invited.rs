@@ -258,38 +258,66 @@ async fn self_link_by_invitation_is_refused() {
     assert!(grizzly.remote.pairing_open());
 }
 
-#[tokio::test]
-async fn endpoints_must_be_https_and_at_most_three() {
-    let grizzly = desk("lou", "Lou").await;
+/// A link claim of a fresh invitation from `grizzly`, under a key of its
+/// own as desk "somebody", saying it can be dialled at `endpoints`, and
+/// confirmed: where grizzly keeps that it can be dialled. The link is ended
+/// again, so the next claim starts from nothing.
+async fn kept_after_yes(grizzly: &Linked, endpoints: Value) -> Option<LinkReach> {
     let invitation = grizzly
         .remote
         .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
         .unwrap();
     let (private, _) = sealed::keypair().unwrap();
+    let reply = claim(&invitation, &private, "somebody", endpoints.clone())
+        .await
+        .unwrap();
+    assert!(reply["deskId"].is_string(), "{endpoints}: {reply}");
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    let kept = crate::linked::record(&grizzly.log, "somebody")
+        .unwrap()
+        .endpoints;
+    crate::linked::Links::forget(&grizzly.room.links(), "somebody");
+    crate::linked::remove(&grizzly.log, "somebody").unwrap();
+    kept
+}
+
+/// An address that is not HTTPS, carries credentials or a query, or is too
+/// long is kept as nothing, as a roster's `reach` is; a fourth slot is no
+/// claim at all.
+#[tokio::test]
+async fn endpoints_must_be_https_and_at_most_three() {
+    let grizzly = desk("lou", "Lou").await;
     let long = format!("https://{}.example", "a".repeat(520));
     for endpoints in [
         json!({"url": "http://192.0.2.7:8788"}),
         json!({"url": "https://user:pass@192.0.2.7:8788"}),
         json!({"public": "https://desk.example/?token=t"}),
-        json!({"relay": "wss://relay.example/relay/desk"}),
+        json!({"relay": "wss://relay.example/relay/somebody"}),
         json!({"url": long}),
-        // A fourth address has nowhere to go.
-        json!({"url": "https://192.0.2.7:8788", "public": "https://desk.example", "relay": "https://relay.example/relay/desk", "other": "https://192.0.2.8:8788"}),
     ] {
-        assert!(
-            claim(&invitation, &private, "somebody", endpoints.clone())
-                .await
-                .is_err(),
+        assert_eq!(
+            kept_after_yes(&grizzly, endpoints.clone()).await,
+            None,
             "{endpoints}"
         );
     }
-    assert_eq!(crate::linked::records(&grizzly.log).len(), 0);
-    let three = json!({"url": "https://192.0.2.7:8788", "public": "https://desk.example", "relay": "https://relay.example/relay/desk"});
+    // A fourth address has nowhere to go.
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let (private, _) = sealed::keypair().unwrap();
+    let four = json!({"url": "https://192.0.2.7:8788", "public": "https://desk.example", "relay": "https://relay.example/relay/somebody", "other": "https://192.0.2.8:8788"});
     assert!(
-        claim(&invitation, &private, "somebody", three)
+        claim(&invitation, &private, "somebody", four)
             .await
-            .unwrap()["deskId"]
-            .is_string()
+            .is_err()
+    );
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 0);
+    let three = json!({"url": "https://192.0.2.7:8788", "public": "https://desk.example", "relay": "https://relay.example/relay/somebody"});
+    assert_eq!(
+        kept_after_yes(&grizzly, three.clone()).await,
+        Some(serde_json::from_value(three).unwrap())
     );
 }
 
@@ -569,6 +597,7 @@ async fn two_desktops_link_through_a_shared_relay() {
         }
     }
 }
+
 // ---------------------------------------------------------------------------
 // Shield's review of task-606 (R1-R4): one desk id, one key; where an
 // invitation link dials; its pacing; a refused dial back
@@ -719,6 +748,172 @@ async fn a_link_never_dials_a_pairing_under_another_key() {
     .await;
     assert_eq!(record(&laptop, &grizzly).unwrap().key, Some(key(&grizzly)));
     assert_eq!(crate::linked::records(&other.log).len(), 0);
+}
+
+/// R2: where a link claim says the claiming desk can be dialled keeps only
+/// what a dial back may go to: an address naming no machine, a link-local
+/// one, many, or this machine by name (`localhost`) is kept as nothing, in
+/// every slot, and the rest of the claim stands. (Loopback by IP is kept
+/// only by a desk whose own listener is loopback, as this rig's is, and
+/// dropped everywhere else: `reach_naming_loopback_link_local_or_unspecified_is_dropped`
+/// holds `client::dial_back_at` to that.)
+#[tokio::test]
+async fn a_link_claim_naming_loopback_link_local_or_unspecified_keeps_none_of_it() {
+    let grizzly = desk("lou", "Lou").await;
+    for host in [
+        "localhost:8788",
+        "LocalHost.:8788",
+        "desk.localhost:8788",
+        "0.0.0.0:8788",
+        "[::]:8788",
+        "169.254.10.10:8788",
+        "[fe80::1]:8788",
+        "[::ffff:169.254.1.1]:8788",
+        "224.0.0.251:8788",
+        "255.255.255.255:8788",
+    ] {
+        let address = format!("https://{host}");
+        let endpoints = json!({
+            "url": address, "public": address, "relay": format!("{address}/relay/somebody"),
+        });
+        assert_eq!(kept_after_yes(&grizzly, endpoints).await, None, "{address}");
+    }
+    // Beside an address it keeps, the rest of what it said stands.
+    let mixed = json!({
+        "url": "https://169.254.10.10:8788",
+        "public": "https://desk.example",
+        "relay": "https://relay.example/relay/somebody",
+    });
+    assert_eq!(
+        kept_after_yes(&grizzly, mixed).await,
+        Some(LinkReach {
+            url: None,
+            public: Some("https://desk.example".into()),
+            relay: Some("https://relay.example/relay/somebody".into()),
+        })
+    );
+}
+
+/// R2: an invitation whose only address names this machine is never
+/// dialled, not even to claim it; one that also names an address this desk
+/// may dial is claimed and dialled there, and the other is not kept.
+#[tokio::test]
+async fn an_invitation_naming_loopback_is_never_dialled() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let endpoint = grizzly.remote.status().endpoint.unwrap();
+    let port = url::Url::parse(&endpoint).unwrap().port().unwrap();
+    // `localhost` reaches grizzly's own listener on this rig: a dial there
+    // would be answered.
+    let here = format!("https://localhost:{port}");
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let mut payload = invitation.payload.clone();
+    payload.url.clone_from(&here);
+    assert_eq!(
+        (payload.public.as_ref(), payload.relay.as_ref()),
+        (None, None)
+    );
+    assert!(
+        laptop
+            .remote
+            .link_with(&payload.link().unwrap())
+            .await
+            .is_err()
+    );
+    assert_eq!(grizzly.remote.pairing_claim(&invitation.id).unwrap(), None);
+    assert!(grizzly.remote.pairing_open());
+    assert_eq!(crate::linked::records(&laptop.log).len(), 0);
+    // Its real address beside it: claimed and kept there alone.
+    payload.public = Some(endpoint.clone());
+    let claimed = laptop
+        .remote
+        .link_with(&payload.link().unwrap())
+        .await
+        .unwrap();
+    let kept = record(&laptop, &grizzly).unwrap().endpoints.unwrap();
+    assert_eq!(kept.url, None);
+    assert_eq!(kept.public, Some(endpoint.clone()));
+    let target = laptop
+        .remote
+        .dial_target(&record(&laptop, &grizzly).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(target.url, endpoint);
+    assert_eq!(target.public, None);
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    until("linked both ways", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+    assert_eq!(claimed.desk_id, grizzly.remote.status_desktop_id());
+}
+
+/// R2: every address an invitation this build makes carries passes the
+/// check a claiming desk holds it to: a desktop's own listener, its public
+/// address and its relay, and a served desk's address, which is its public
+/// one, a path and all (a host name in a real one). Claimed for real, the
+/// served desk's is kept whole.
+#[tokio::test]
+async fn an_invitation_this_build_makes_loses_no_address_to_the_check() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let (_relay_root, relay, _) = super::super::relay::served().await;
+    stand_in(&grizzly, &relay).await;
+    grizzly
+        .remote
+        .set_public_url(Some("https://grizzly.example.com"))
+        .unwrap();
+    let (_served_root, served, served_url) = super::super::relay::served().await;
+    let loopback = laptop.remote.loopback_here();
+    for (desk, remote) in [("grizzly", &grizzly.remote), ("served", &served)] {
+        let invitation = remote
+            .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+            .unwrap();
+        let said = LinkReach {
+            url: Some(invitation.payload.url.clone()),
+            public: invitation.payload.public.clone(),
+            relay: invitation.payload.relay,
+        };
+        assert!(said.url.is_some(), "{desk}");
+        if desk == "grizzly" {
+            assert!(said.public.is_some() && said.relay.is_some(), "{said:?}");
+        }
+        assert_eq!(
+            client::invitation_at(said.clone(), &remote.status_desktop_id(), loopback),
+            Some(said),
+            "{desk}"
+        );
+    }
+    // A served desk's address has a path: a bare IP it is not.
+    assert!(url::Url::parse(&served_url).unwrap().path().len() > 1);
+    let named = LinkReach {
+        url: Some("https://hotline.example.com/room".into()),
+        public: None,
+        relay: None,
+    };
+    assert_eq!(
+        client::invitation_at(named.clone(), "served", false),
+        Some(named)
+    );
+    // Claimed through the real command, the served desk's address is kept.
+    let invitation = served
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let claimed = laptop.remote.link_with(&invitation.link).await.unwrap();
+    let kept = crate::linked::record(&laptop.log, &claimed.desk_id)
+        .unwrap()
+        .endpoints
+        .unwrap();
+    assert_eq!(kept.url, Some(served_url.clone()));
+    let target = laptop
+        .remote
+        .dial_target(&crate::linked::record(&laptop.log, &claimed.desk_id).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(target.url, served_url);
 }
 
 /// R4: the desk that made the invitation dials the link back and is

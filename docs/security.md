@@ -2834,6 +2834,68 @@ it lets a colleague use another's tools.
   stolen invitation first, claimed before the person's own, and it yields a
   link (`Seat::Link`: a roster and inbox items behind the first-contact
   card), never an owner seat.
+- **Links made from a found desk (0.53, task-606, discovery):** a desk
+  invitation the local desk's own window opens (`remote.pairing` kind desk
+  from `Seat::Desk` only; never one an owner seat opens, a phone's or a
+  desktop's, and never on a served desk or a relay-only server) is
+  advertised on the local network for its two minutes as
+  `_hotline._tcp.local.`, through `mdns-sd` (pinned 0.22.1, default
+  features off, `remote/found/mdns.rs`). The advertisement says six things
+  and nothing else: `v`, `kind`, the desk's name, its Noise key, `c` (a
+  SHA-256 commitment to a 32-byte nonce `nb` made with the window) and the
+  generation. Never the secret, `nb`, the desk id, the relay or public
+  address. It is on only the listener's private addresses (10/8,
+  172.16/12, 192.168/16, fc00::/7) and only the interfaces holding them;
+  none, no advertisement. It ends with a goodbye when any claim takes the
+  window, or it is cancelled, replaced, expires or Remote stops. Add a
+  desk's Link desks page looks (`desks.discover`, `Seat::Desk` only, on a
+  desktop app's own Remote; capability `deskDiscovery`): one daemon, two
+  queries in its first two seconds, then only listening, for at most two
+  minutes or until the page closes, a row is pressed or another look
+  starts; no retry. Whatever it hears is hostile: a row needs `v` 1, kind
+  desk, a 32-byte key and commitment, a key not this desk's, a generation
+  at the floor, and at least one address that passes
+  `client::dial_back_at` and is private, inside a subnet of one of this
+  desk's own interfaces, at a port of 1024 or more (at most two, IPv4
+  first); eight distinct keys at most, names through `linked::plain` at
+  40. A row the window hands back (`desks.link_found`) is checked again by
+  the same function. The claim carries the claiming desk's nonce `na` and
+  no secret, at the row's addresses only, once per press. The inviting
+  desk takes it only on a window advertised now, as a link claim, that
+  arrived on its own listener from a private address on one of its
+  subnets: the peer address comes from the accepted TCP connection
+  (`admission::Permit::peer`), and a claim the relay carried has none, so
+  it is refused (`found`), with no nonce, and the window stays open. Its
+  answer reveals `nb` once: a window whose found claim was answered never
+  takes another claim, even when the answer could not be sent. The six
+  digits are SHA-256("hotline/found-code/1" ‖ A's key ‖ B's key ‖ `na` ‖
+  `nb`), never the handshake hash, so a machine answering the claim
+  itself cannot grind them, and each side's nonce was fixed before it saw
+  the other's. The inviting desk's poll never carries the code: its person
+  types the code the claiming desk shows (`remote.confirm` with `code`;
+  wrong, the claim is deleted at the one try). The claiming desk keeps the
+  record marked `found`: an accepted dial notes that the other desk took
+  the code, says nothing over the channel and closes it; the link opens
+  only on the person's Done (`desks.link_settle` yes). No, or the usual
+  six-minute sweep, deletes it. Two found claims in a row that end
+  unconfirmed make this desk's invitations paste only for ten minutes.
+  macOS asks for Local Network access (`NSLocalNetworkUsageDescription`);
+  denied, the look is empty and nothing is advertised, with no error.
+  Tests: `remote/tests/found.rs`, `wire/tests/discovery.rs`.
+- **Residual risk (discovery):** someone on the same network learns,
+  for those two minutes, that an invitation is open, the desk's name, its
+  public key (a stable identifier), address and port. They can spoof rows
+  (eight at most, crowding out the real desk; paste still works), and can
+  claim an open invitation first, which spends that window (the
+  ten-minute paste-only rule keeps paste usable). The code covers that the
+  two screens ran one claim with each other only when the person types it
+  on the inviting desk and presses Done on the claiming one: a person who
+  presses Done without typing the code anywhere links with whoever
+  answered, as a link (`Seat::Link`), never an owner seat. The private
+  peer rule trusts the TCP peer address: a reverse proxy or NAT hairpin on
+  the LAN that makes outside traffic look private would let a claim
+  through it, still bound by the typed code. Loopback is never a peer on
+  this rule outside a test rig's loopback listener.
 - **Version floor (0.53, task-606):** a desk on 0.53 says its generation,
   53, and makes no desk-to-desk connection with a desk that does not say 53
   or more. Refused, on 0.53: a link either way over the owner seat (asked,

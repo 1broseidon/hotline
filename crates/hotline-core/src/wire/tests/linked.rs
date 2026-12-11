@@ -158,8 +158,9 @@ fn only_the_desk_and_an_owner_may_rename_a_linked_desk() {
     };
     assert!(Seat::Desk.permits(&rename));
     assert!(Seat::DesktopOwner.permits(&rename));
-    // Since kinds (0.53) a phone's or a kind-less owner grant is not a desk's.
-    assert!(!Seat::Owner.permits(&rename));
+    // An owner paired before kinds keeps it, as in 0.52 (task-606, version
+    // floor); since kinds a phone's grant is not a desk's.
+    assert!(Seat::Owner.permits(&rename));
     assert!(!Seat::PhoneOwner.permits(&rename));
     assert!(!Seat::Phone.permits(&rename));
     assert!(!Seat::Link.permits(&rename));
@@ -185,7 +186,8 @@ async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real
     for command in [&set, &answer] {
         assert!(Seat::Desk.permits(command), "{command:?}");
         assert!(Seat::DesktopOwner.permits(command), "{command:?}");
-        assert!(!Seat::Owner.permits(command), "{command:?}");
+        // Kept by an owner paired before kinds, as in 0.52.
+        assert!(Seat::Owner.permits(command), "{command:?}");
         assert!(!Seat::PhoneOwner.permits(command), "{command:?}");
         assert!(!Seat::Phone.permits(command), "{command:?}");
         assert!(!Seat::Link.permits(command), "{command:?}");

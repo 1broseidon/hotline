@@ -187,31 +187,82 @@ async fn desktop_and_link_invitations_carry_no_qr() {
     );
 }
 
+/// The owner's ruling (task-606, version floor): a window or phone from
+/// before 0.53, under a pairing from before kinds, is seated on a 0.53 desk
+/// as before and keeps what it did in 0.52; it gets nothing new.
 #[tokio::test]
-async fn grant_from_before_kinds_is_not_a_desktop() {
+async fn grant_from_before_kinds_keeps_what_it_had_and_gets_nothing_new() {
     let h = Harness::new().await;
     let pairing = h.remote.pairing_v2(DeviceRole::Owner).unwrap();
     let (private, _) = sealed::keypair().unwrap();
+    // Claimed as a 0.52 desktop claims: the secret and a name, nothing more.
     claim(&pairing, &private, json!({})).await;
     // As a 0.52 desk wrote it: no kind at all.
     let saved = fs::read_to_string(h.root.path().join("remote.json")).unwrap();
     assert!(!saved.contains("\"kind\""), "{saved}");
     let mut socket = h.socket(&private).await.unwrap();
-    read(&mut socket).await;
+    let hello = read(&mut socket).await;
+    // Seated as an owner, its hello says what it keeps, and the generation
+    // an older window reads past.
+    assert_eq!(hello["type"], "hello", "{hello}");
+    assert_eq!(hello["generation"], 53, "{hello}");
+    let capabilities: Vec<&str> = hello["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(capabilities.contains(&"agentSwitch"), "{hello}");
+    assert!(capabilities.contains(&"deskLinks"), "{hello}");
+    assert!(!capabilities.contains(&"deskInvitations"), "{hello}");
+    // Linking over this seat is 0.52's, and is not refused by the seat: it
+    // gets as far as the desk it names.
     send(
         &mut socket,
         json!({"id": 1, "cmd": "desks.link", "params": {"deskId": "grizzly"}}),
     )
     .await;
+    let linked = read(&mut socket).await;
+    assert_eq!(linked["ok"], false, "{linked}");
+    assert_eq!(
+        linked["error"], "Connect to that desk first, then link with it.",
+        "{linked}"
+    );
+    // So is a link's switch.
+    send(
+        &mut socket,
+        json!({"id": 2, "cmd": "desks.take_messages", "params": {"deskId": "grizzly", "on": true}}),
+    )
+    .await;
+    let switched = read(&mut socket).await;
+    assert_ne!(switched["error"], "Desk only, or pair again.", "{switched}");
+    // A desktop invitation is new in 0.53, and is refused in a few words.
+    send(
+        &mut socket,
+        json!({"id": 3, "cmd": "remote.pairing", "params": {"kind": "desktop", "role": "owner"}}),
+    )
+    .await;
     let refused = read(&mut socket).await;
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(refused["error"], "Desk only, or pair again.", "{refused}");
-    // The rest of the owner set stands.
+    // A phone's invitation, as 0.52 made one, stands.
     send(
         &mut socket,
-        json!({"id": 2, "cmd": "remote.pairing", "params": {"kind": "phone"}}),
+        json!({"id": 4, "cmd": "remote.pairing", "params": {"role": "companion"}}),
     )
     .await;
+    assert_eq!(read(&mut socket).await["ok"], true);
+
+    // A phone from before kinds, claiming its QR as it always has, is seated
+    // as a companion, told the same generation, and asked nothing of it.
+    let pairing = h.remote.pairing_v2(DeviceRole::Companion).unwrap();
+    let (phone, _) = sealed::keypair().unwrap();
+    claim(&pairing, &phone, json!({})).await;
+    let mut socket = h.socket(&phone).await.unwrap();
+    let hello = read(&mut socket).await;
+    assert_eq!(hello["type"], "hello", "{hello}");
+    assert_eq!(hello["generation"], 53, "{hello}");
+    send(&mut socket, json!({"id": 1, "cmd": "ping", "params": {}})).await;
     assert_eq!(read(&mut socket).await["ok"], true);
 }
 

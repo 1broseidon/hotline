@@ -810,8 +810,11 @@
 		height: 14px;
 		margin: 0;
 		border: 0;
+		/* The ring is a border, never an inset shadow: WebKit snaps a border to the screen's
+		 * pixels with its fill, and paints a shadow apart from it, so off a whole pixel on a
+		 * 1x screen a shadow ring sat a pixel off the circle it rings (owner, 2026-12-11). */
+		border: var(--hairline) solid var(--line-strong);
 		background: var(--well);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
 		display: inline-grid;
 		place-items: center;
 		transition: background-color var(--dur-press) var(--ease-out);
@@ -824,8 +827,8 @@
 	}
 	.check:checked,
 	.radio:checked {
+		border-color: transparent;
 		background: var(--accent);
-		box-shadow: none;
 	}
 	.check:checked::after {
 		content: "";
@@ -837,8 +840,9 @@
 	}
 	.radio:checked::after {
 		content: "";
-		width: 5px;
-		height: 5px;
+		/* Even, as the circle is: an odd dot's centre fell between two pixels. */
+		width: 6px;
+		height: 6px;
 		border-radius: 50%;
 		background: var(--on-accent);
 	}

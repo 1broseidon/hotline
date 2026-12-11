@@ -12,6 +12,7 @@
 mod reach;
 
 use crate::{HttpAuth, McpServer, McpTransport, NO_VAULT, Vaulted};
+use hotline_room::secret::same_secret;
 use reach::{DISCOVERY_FAILED, NameLookup, REFUSED_FROM_THE_INTERNET, SignInClient};
 use rmcp::ServiceExt;
 use rmcp::service::RunningService;
@@ -919,7 +920,10 @@ impl McpOAuthService {
             .find(|(key, _)| key == "state")
             .map(|(_, value)| value.into_owned())
             .ok_or_else(|| "MCP OAuth callback did not include state".to_string())?;
-        if callback_state != login.csrf_state {
+        // Compared without saying, through timing, how much of a guessed
+        // state matched: a return caught on another computer arrives here
+        // too, and nothing but the state and the exact address binds it.
+        if !same_secret(&callback_state, &login.csrf_state) {
             return Err("MCP OAuth callback state did not match this sign-in.".to_string());
         }
         let mut state = login.state.lock().await;
@@ -1524,6 +1528,32 @@ mod tests {
             assert!(validate_callback_url(expected, wrong).is_err(), "{wrong}");
         }
         assert!(validate_callback_url(expected, "not a url").is_err());
+    }
+
+    /// A return caught on the person's computer reaches the desk as a pasted
+    /// one does, so the state it carries is checked without saying, through
+    /// timing, how much of a guess matched. Read from the source, because
+    /// timing is not something a test here can measure reliably.
+    #[test]
+    fn state_is_compared_in_constant_time() {
+        let source = include_str!("oauth.rs");
+        let (_, body) = source
+            .split_once("async fn complete_login(")
+            .expect("complete_login");
+        let body = body
+            .split_once("\n    }\n")
+            .expect("end of complete_login")
+            .0;
+        assert!(body.contains("same_secret(&callback_state, &login.csrf_state)"));
+        let plain = [
+            "callback_state != ",
+            "callback_state == ",
+            "!= login.csrf_state",
+            "== login.csrf_state",
+        ];
+        for compare in plain {
+            assert!(!body.contains(compare), "a plain comparison: {compare}");
+        }
     }
 
     /// rmcp names a discovery request that never got an answer with its own

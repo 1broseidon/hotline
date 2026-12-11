@@ -772,6 +772,17 @@
 	.set-form-row[data-wide] .set-hint {
 		text-align: left;
 	}
+	/* How long it lasts stands a little apart from where the link comes from. */
+	.set-form-control > .set-hint-after {
+		margin-top: 4px;
+	}
+	/* A refusal under a form's field sits 12px under its last hint, and 20px above the keys. */
+	.set-rows > .set-form-row[data-wide] + .refusal {
+		margin-top: 0;
+	}
+	.set-group:has(> .set-rows > .refusal:last-child) + .set-form-foot {
+		margin-top: 20px;
+	}
 	.set-form-foot {
 		display: flex;
 		align-items: center;
@@ -1111,10 +1122,17 @@
 		align-items: center;
 		gap: 8px;
 	}
+	/* Each a whole number of pixels wide, so the field to their left starts on a whole pixel too. */
 	.set-found > .set-key {
+		width: 64px;
 		height: var(--key);
+		justify-content: center;
 	}
-	.set-found-code {
+	.set-found > .btn-primary {
+		width: 80px;
+		justify-content: center;
+	}
+	.set-found > .set-found-code {
 		width: 84px;
 		height: var(--key);
 		font-family: var(--font-mono);

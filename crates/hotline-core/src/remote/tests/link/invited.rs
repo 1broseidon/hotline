@@ -574,6 +574,153 @@ async fn two_desktops_link_through_a_shared_relay() {
 // invitation link dials; its pacing; a refused dial back
 // ---------------------------------------------------------------------------
 
+/// Writes `desks` as the desks `desk`'s computer is paired with, as the
+/// shell keeps them.
+fn pairs_with(desk: &Linked, desks: &[client::PairedDesk]) {
+    fs::write(
+        desk.root.path().join("desks.json"),
+        serde_json::to_vec(desks).unwrap(),
+    )
+    .unwrap();
+}
+
+/// `desk`'s own address and key, under the desk id `as_id`: what a desk
+/// that answered a pairing with another desk's id would be kept as.
+fn paired_as(desk: &Linked, as_id: &str) -> client::PairedDesk {
+    client::PairedDesk {
+        desk_id: as_id.into(),
+        name: "Paired".into(),
+        url: desk.remote.status().endpoint.unwrap(),
+        desk_key: key(desk),
+        public: None,
+        relay: None,
+        relay_declined: false,
+    }
+}
+
+/// R1 (a): a desk answering a link invitation with the id of a server this
+/// computer is paired with, as a desk or only as a relay, under a key of
+/// its own, is refused and nothing is kept; the server itself, under its
+/// own key, is not.
+#[tokio::test]
+async fn a_link_claim_under_a_paired_desks_id_with_another_key_is_refused() {
+    let grizzly = desk("lou", "Lou").await;
+    let server = desk("ada", "Ada").await;
+    connect(&grizzly, &server).await;
+    let server_id = server.remote.status_desktop_id();
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let (stranger, _) = sealed::keypair().unwrap();
+    assert_eq!(
+        claim(&invitation, &stranger, &server_id, somewhere())
+            .await
+            .unwrap(),
+        json!({"refused": "linked"})
+    );
+    // A relay server's id the same.
+    let relay = client::PairedRelay {
+        desk_id: "a-relay-server".into(),
+        name: "Relay".into(),
+        url: "https://192.0.2.9:8788".into(),
+        desk_key: URL_SAFE_NO_PAD.encode([5u8; 32]),
+        public: None,
+    };
+    fs::write(
+        grizzly.root.path().join("relays.json"),
+        serde_json::to_vec(&vec![relay]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        claim(&invitation, &stranger, "a-relay-server", somewhere())
+            .await
+            .unwrap(),
+        json!({"refused": "linked"})
+    );
+    assert_eq!(crate::linked::records(&grizzly.log).len(), 0);
+    assert!(grizzly.remote.pairing_open());
+    // The server it is paired with, under the key it is paired under.
+    let (own, _) = server.remote.noise_keys().unwrap();
+    let reply = claim(&invitation, &own, &server_id, somewhere())
+        .await
+        .unwrap();
+    assert_eq!(reply["deskId"], grizzly.remote.status_desktop_id());
+}
+
+/// R1 (b), the other way: an invitation whose desk answers with the id of
+/// a desk this computer is paired with under another key is refused, and
+/// this desk keeps nothing of it.
+#[tokio::test]
+async fn an_invitation_answered_with_a_paired_desks_id_under_another_key_is_refused() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let other = desk("ada", "Ada").await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    pairs_with(&laptop, &[paired_as(&other, &grizzly_id)]);
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    assert_eq!(
+        laptop
+            .remote
+            .link_with(&invitation.link)
+            .await
+            .err()
+            .as_deref(),
+        Some("Unlink that desk first.")
+    );
+    assert_eq!(crate::linked::records(&laptop.log).len(), 0);
+    assert!(!laptop.room.links().is_open(&grizzly_id));
+}
+
+/// R1 (b): a link made by invitation, then a pairing with a desk that
+/// answered as the linked desk under its own key. The link is still dialled
+/// at its own addresses under its own key, never at that pairing, and
+/// comes back up with the desk it was made with.
+#[tokio::test]
+async fn a_link_never_dials_a_pairing_under_another_key() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let other = desk("ada", "Ada").await;
+    linked(&laptop, &grizzly).await;
+    let (laptop_id, grizzly_id) = (
+        laptop.remote.status_desktop_id(),
+        grizzly.remote.status_desktop_id(),
+    );
+    pairs_with(&laptop, &[paired_as(&other, &grizzly_id)]);
+    let kept = record(&laptop, &grizzly).unwrap();
+    let target = laptop.remote.dial_target(&kept).unwrap().unwrap();
+    assert_eq!(target.desk_key, key(&grizzly));
+    assert_ne!(target.url, other.remote.status().endpoint.unwrap());
+    // Only the laptop can dial: grizzly is told nowhere it can be reached.
+    crate::linked::update(&grizzly.log, &laptop_id, |record| {
+        record.endpoints = Some(LinkReach {
+            url: Some("https://127.0.0.1:9".into()),
+            public: None,
+            relay: None,
+        });
+        true
+    })
+    .unwrap();
+    crate::linked::Links::forget(&laptop.room.links(), &grizzly_id);
+    crate::linked::Links::forget(&grizzly.room.links(), &laptop_id);
+    until("closed", || {
+        !laptop.room.links().is_open(&grizzly_id) && !grizzly.room.links().is_open(&laptop_id)
+    })
+    .await;
+    laptop.remote.dial_link(grizzly_id.clone());
+    until("linked again, the laptop's dial", || {
+        knows(&laptop, "Lou")
+            && knows(&grizzly, "Clementine")
+            && laptop.room.links().dialled_here(&grizzly_id) == Some(true)
+    })
+    .await;
+    assert_eq!(record(&laptop, &grizzly).unwrap().key, Some(key(&grizzly)));
+    assert_eq!(crate::linked::records(&other.log).len(), 0);
+}
+
 /// R4: the desk that made the invitation dials the link back and is
 /// refused (the claiming desk ended it unheard): it forgets every address
 /// it was told, in this run and on the record, and keeps the link, only

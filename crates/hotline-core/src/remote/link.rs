@@ -324,12 +324,14 @@ impl Remote {
             return Err(THIS_DESK.into());
         }
         // The same checks that desk made, the other way round: one record
-        // per desk id and per key.
+        // per desk id and per key, and (review R1) no desk id this computer
+        // is paired with, as a desk or a relay, under another key.
         let records = linked::records(log);
         if records.iter().any(|record| {
             (record.desk_id == desk_id)
                 != (record.key.as_deref() == Some(payload.desk_key.as_str()))
-        }) {
+        }) || relay::paired_under_another_key(&self.root, &desk_id, &payload.desk_key)
+        {
             return Err(v2::UNLINK_FIRST.into());
         }
         let endpoints = LinkReach {
@@ -492,11 +494,7 @@ impl Remote {
         &self,
         record: &Record,
     ) -> Result<Option<client::PairedDesk>, String> {
-        if record.dials
-            && let Some(desk) = relay::paired(&self.root)
-                .into_iter()
-                .find(|desk| desk.desk_id == record.desk_id)
-        {
+        if let Some(desk) = self.pairing_of(record) {
             return Ok(Some(desk));
         }
         let endpoints = self.endpoints_of(record);
@@ -525,6 +523,20 @@ impl Remote {
             desk_key: key.clone(),
             relay_declined: false,
         }))
+    }
+
+    /// The desk this computer is paired with as the other desk of `record`,
+    /// on the desk that made the link: one desk id is one key (task-606
+    /// review R1), so a pairing under a key other than the one the record
+    /// holds is another desk naming that id, and never dialled for the link.
+    fn pairing_of(&self, record: &Record) -> Option<client::PairedDesk> {
+        if !record.dials {
+            return None;
+        }
+        relay::paired(&self.root).into_iter().find(|desk| {
+            desk.desk_id == record.desk_id
+                && record.key.as_ref().is_none_or(|key| *key == desk.desk_key)
+        })
     }
 
     /// Where the other desk of `record` can be dialled: what it last said
@@ -991,12 +1003,9 @@ async fn session<S>(
     // invitation's own address — says which network they share.
     let near = linked::record(log, &desk_id)
         .filter(|record| record.dials)
-        .map(|record| {
-            relay::paired(&remote.root)
-                .into_iter()
-                .find(|desk| desk.desk_id == desk_id)
-                .map(|desk| desk.url)
-                .or_else(|| remote.endpoints_of(&record).and_then(|reach| reach.url))
+        .map(|record| match remote.pairing_of(&record) {
+            Some(desk) => Some(desk.url),
+            None => remote.endpoints_of(&record).and_then(|reach| reach.url),
         });
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;

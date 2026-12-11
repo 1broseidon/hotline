@@ -856,9 +856,13 @@ impl Remote {
         }
         let key = URL_SAFE_NO_PAD.encode(public);
         let records = linked::records(log);
+        // One desk id, one key (review R1): across this desk's links, and
+        // the desks and relay servers this computer is paired with, so a
+        // desk naming the id of one of those under its own key is refused.
         if records.iter().any(|record| {
             (record.desk_id == desk_id) != (record.key.as_deref() == Some(key.as_str()))
-        }) {
+        }) || relay::paired_under_another_key(&self.root, &desk_id, &key)
+        {
             return Ok(Claimed::Refused("linked"));
         }
         let kept = records.iter().find(|record| record.desk_id == desk_id);

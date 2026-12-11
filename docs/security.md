@@ -2850,7 +2850,12 @@ it lets a colleague use another's tools.
   refused: an older window or phone opening a desk on 0.53 (a grant without
   a kind keeps every command it had in 0.52 and is refused only what is new
   in 0.53: desktop and desk invitations, `remote.confirm` and
-  `desks.link_with`), relay pairings and standing in on a relay. An older
+  `desks.link_with`), relay pairings and standing in on a relay. A device
+  paired before 0.53 keeps link control and the outside-source card's
+  answer until it is paired again. Only the desk's own seat (`hotline pair
+  --link` or `--json`) makes a grant without a kind: an invitation any
+  remote seat opens without one is a phone's (`Seat::invitation`), so no
+  phone owner can mint itself that wider seat. An older
   desk dialling `/v2/link` gets the handshake's answer `{"generation":53}`,
   which 0.52 reads as a refused session: it keeps its link and backs off.
   `device_not_authorized` would have made it delete the link, and

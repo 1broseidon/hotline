@@ -14,10 +14,25 @@ class Prune(unittest.TestCase):
         other = cache("v0-rust-ci-macos-macos-Darwin-arm64-d4ec2477-aaaaaaaa", "2026-12-01T00:00:00Z")
         self.assertEqual(stale([old, new, other]), [old])
 
-    def test_a_different_toolchain_is_a_different_name(self):
+    def test_a_new_toolchain_supersedes_the_old_one(self):
         a = cache("v0-rust-ci-linux-check-Linux-x64-bdcd9416-aaaaaaaa", "2026-12-01T00:00:00Z")
         b = cache("v0-rust-ci-linux-check-Linux-x64-11111111-bbbbbbbb", "2026-12-02T00:00:00Z")
-        self.assertEqual(stale([a, b]), [])
+        self.assertEqual(stale([a, b]), [a])
+
+    def test_a_new_toolchain_on_the_same_lockfile_supersedes_it_too(self):
+        a = cache("v0-rust-ci-linux-check-Linux-x64-bdcd9416-aaaaaaaa", "2026-12-01T00:00:00Z")
+        b = cache("v0-rust-ci-linux-check-Linux-x64-11111111-aaaaaaaa", "2026-12-02T00:00:00Z")
+        self.assertEqual(stale([a, b]), [a])
+
+    def test_jobs_and_systems_never_prune_each_other(self):
+        keys = ["v0-rust-ci-linux-check-Linux-x64-bdcd9416-aaaaaaaa",
+                "v0-rust-ci-macos-macos-Darwin-arm64-d4ec2477-bbbbbbbb",
+                "v0-rust-ci-windows-check-Windows_NT-x64-404943f5-cccccccc",
+                "v0-rust-release-x86_64-unknown-linux-gnu-Linux-x64-bdcd9416-aaaaaaaa",
+                "v0-rust-release-aarch64-unknown-linux-gnu-Linux-arm64-6577a697-aaaaaaaa",
+                "v0-rust-ci-linux-check-Linux-arm64-6577a697-aaaaaaaa"]
+        caches = [cache(key, f"2026-12-0{n}T00:00:00Z") for n, key in enumerate(keys, 1)]
+        self.assertEqual(stale(caches), [])
 
     def test_only_mains_rust_caches_are_touched(self):
         pull = [cache("v0-rust-ci-linux-check-Linux-x64-bdcd9416-aaaaaaaa", "2026-12-01T00:00:00Z", ref="refs/pull/9/merge"),

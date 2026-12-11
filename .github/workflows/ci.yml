@@ -361,7 +361,7 @@ jobs:
   # A change to Cargo.lock saves each cache again under a new name and leaves the
   # old one; past the repository's 10 GB GitHub evicts whichever was used least
   # recently, which on 2026-12-07 was the macOS cache a pull request needed.
-  # After main has saved its caches, this keeps the newest of each name.
+  # After main has saved its caches, this keeps the newest of each job and system.
   prune-caches:
     name: Prune superseded caches
     needs: [check, isolation, server-browser, release-build]

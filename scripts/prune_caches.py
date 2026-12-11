@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """Delete the Rust caches an earlier lockfile left behind.
 
-rust-cache names a cache `v0-rust-<job>-<system>-<toolchain>-<lockfile hash>`, so
-each change to Cargo.lock saves one more cache beside the last and leaves that one
-until GitHub, past the repository's 10 GB, evicts whichever was used least
-recently, which was as likely to be the one a pull request needed. This keeps the
-newest cache of each name on main and deletes the others. It runs after main's
-Verify has saved, and touches nothing but main's `v0-rust-` caches.
+rust-cache names a cache `v0-rust-<job>-<system>-<arch>-<toolchain hash>-<lockfile
+hash>`, so each change to Cargo.lock, or a new Rust stable, saves one more cache
+beside the last and leaves that one until GitHub, past the repository's 10 GB,
+evicts whichever was used least recently, which was as likely to be the one a pull
+request needed. The name here is everything before the two hashes: it keeps the
+newest cache of each job on each system on main and deletes the others. It runs
+after main's Verify has saved, so a newer cache is always there when an older one
+goes, and touches nothing but main's `v0-rust-` caches.
+
+That a new toolchain supersedes the old holds while every job sharing a cache key
+runs one toolchain and one environment, as the Desktop and isolation jobs do. Two
+jobs sharing a key with different toolchains would delete each other's caches on
+every run.
 
     GH_REPO=owner/name python3 scripts/prune_caches.py [--dry-run]
 """
@@ -17,7 +24,7 @@ import subprocess
 import sys
 
 MAIN = "refs/heads/main"
-KEY = re.compile(r"^(v0-rust-.+)-[0-9a-f]{8}$")
+KEY = re.compile(r"^(v0-rust-.+)-[0-9a-f]{8}-[0-9a-f]{8}$")
 
 
 def stale(caches):

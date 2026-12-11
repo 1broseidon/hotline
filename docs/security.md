@@ -2851,32 +2851,42 @@ it lets a colleague use another's tools.
   holding the default route's address (`network::addresses` puts it
   first), its private addresses only: advertised on, looked on, a found
   claim's peer and a row's addresses all held to it, never a bridge to a
-  teammate's computer, a VPN or a tunnel; no default route, nothing
-  advertised and an empty look (`found::home`). It ends with a goodbye when any claim takes the
-  window, or it is cancelled, replaced, expires or Remote stops. Add a
-  desk's Link desks page looks (`desks.discover`, `Seat::Desk` only, on a
+  teammate's computer, a VPN or a tunnel beside it; no default route,
+  nothing advertised and an empty look (`found::home`).
+  An IPv6-only network has no discovery (the route is found over IPv4);
+  paste works.
+  A VPN holding the default route takes discovery with it: a
+  point-to-point tunnel has no peers and no multicast, so nothing is
+  found; a VPN that carries multicast between its members is a network
+  the person joined, bounded by the typed code and Done; while a
+  full-tunnel VPN is up, the home LAN is not looked on.
+  The advertisement ends with a goodbye when any claim takes the window,
+  or it is cancelled, replaced, expires or Remote stops. Add a desk's
+  Link desks page looks (`desks.discover`, `Seat::Desk` only, on a
   desktop app's own Remote; capability `deskDiscovery`): one daemon, two
   queries in its first two seconds, then only listening, for at most two
   minutes or until the page closes, a row is pressed or another look
   starts, it holds eight rows, or its library keeps more than 256 cached
-  PTR, SRV, TXT and address records or cannot say how many (`get_metrics`,
-  read each time it reads); no retry. An ended look keeps its rows. Whatever it hears is hostile: a row needs `v` 1, kind
-  desk, a 32-byte key and commitment, a key not this desk's, a generation
+  records (PTR, SRV, TXT, address, NSEC and subtype together) or cannot
+  say how many (`get_metrics`, read each time it reads); no retry. An
+  ended look keeps its rows. Whatever it hears is hostile: a row needs
+  `v` 1, kind desk, a 32-byte key and commitment, a key not this desk's,
+  a generation
   at the floor, and at least one address that passes
-  `client::dial_back_at` and is private, inside a subnet of one of this
-  desk's own interfaces, at a port of 1024 or more (at most two, IPv4
+  `client::dial_back_at` and is private, inside a subnet of this desk's
+  one network, at a port of 1024 or more (at most two, IPv4
   first); eight distinct keys at most, names through `linked::plain` at
   40. A row the window hands back (`desks.link_found`) is checked again by
   the same function. The claim carries the claiming desk's nonce `na` and
   no secret, at the row's addresses only, once per press. The inviting
   desk takes it only on a window advertised now, as a link claim, that
-  arrived on its own listener from a private address on one of its
-  subnets: the peer address comes from the accepted TCP connection
+  arrived on its own listener from a private address on its one
+  network: the peer address comes from the accepted TCP connection
   (`admission::Permit::peer`), and a claim the relay carried has none.
   A found claim refused for any of these is answered as a closed window
   is, with nothing (no nonce, and no word that a window is open), and the
-  window stays open. Its
-  answer reveals `nb` once: a window whose found claim was answered never
+  window stays open. Its answer reveals `nb` once: a window whose found
+  claim was answered never
   takes another claim, even when the answer could not be sent. The six
   digits are SHA-256("hotline/found-code/1" ‖ A's key ‖ B's key ‖ `na` ‖
   `nb`), never the handshake hash, so a machine answering the claim
@@ -2906,6 +2916,15 @@ it lets a colleague use another's tools.
   the LAN that makes outside traffic look private would let a claim
   through it, still bound by the typed code. Loopback is never a peer on
   this rule outside a test rig's loopback listener.
+  A teammate's computer reaches other desks on the LAN through this
+  Mac's NAT, so to another desk it looks like this Mac; it cannot hear
+  that desk's advertisement, and the typed code still bounds it.
+  The library's read loop has no budget (`handle_poller_events` reads
+  until empty before it runs commands), so a sender flooding UDP 5353
+  faster than it parses keeps its thread reading: the look ends for
+  Hotline after a second, but the thread and its cache live until the
+  flood stops. It takes someone already able to flood the Mac's network;
+  a reason to own the socket or patch the crate after 0.53.
 - **Version floor (0.53, task-606):** a desk on 0.53 says its generation,
   53, and makes no desk-to-desk connection with a desk that does not say 53
   or more. Refused, on 0.53: a link either way over the owner seat (asked,

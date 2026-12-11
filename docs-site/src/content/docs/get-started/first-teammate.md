@@ -23,8 +23,8 @@ A teammate needs an AI to think with. There are two kinds:
 - **Hotline Agent**, Hotline's own agent, on an AI service you connect:
   ChatGPT, Claude, Grok, Gemini, a model on your own machine, and more. This
   is the recommended choice if you are not sure.
-- **An AI coding tool you already have**: Claude Code, Codex, Cursor, Gemini
-  CLI, Grok Build, Muse Code and others that run on this computer. They use
+- **An AI coding tool you already have**: Claude Code, Codex, Grok Build,
+  Gemini CLI, Muse Code and others that run on this computer. They use
   your own account with that tool, so there is nothing to connect in
   Hotline.
 

@@ -140,7 +140,6 @@ test("a pinned face that blinks has a steady dot, and one with no eyes-shut pict
 					entries={[row("a", { state: "thinking", shut: true }), { ...row("b", { state: "thinking" }), pin: 1 } as RosterEntry]}
 					selectedId={null}
 					seen={{}}
-					connection="open"
 					onSelect={() => {}}
 					onEdit={() => {}}
 					onDelete={() => {}}
@@ -171,9 +170,9 @@ test("a pinned face that blinks has a steady dot, and one with no eyes-shut pict
 
 test("the face in the band's pill, and in a thread's crumb, blinks by the rail's rule, and the conversation's own faces do not", async () => {
 	const { readFileSync } = await import("node:fs");
-	// The menu has no face of its own now: the band's pill names the teammate.
+	// The menu shows no face of its own (owner, 2026-12-09): the rail and the band's pill do.
 	const menu = readFileSync(new URL("../src/components/MenuPane.tsx", import.meta.url), "utf8");
-	expect(menu).not.toContain("<Avatar");
+	expect(menu).not.toMatch(/<Avatar /);
 	const pill = readFileSync(new URL("../src/components/NamePill.tsx", import.meta.url), "utf8");
 	expect(pill.match(/const blinking = entry !== undefined && faceBlinks\(entry\);/g)).toHaveLength(2);
 	expect(pill.match(/<Avatar [^>]*shut=\{entry\.persona\.avatar\?\.poses\?\.shut\} blinking=\{blinking\}/g)).toHaveLength(2);

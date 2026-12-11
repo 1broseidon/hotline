@@ -56,6 +56,9 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 	});
 	replaceDesks([desk(LOCAL_DESK, "This computer", "local"), desk("grizzly", "grizzly", "remote", "open"), desk("lab", "lab", "remote", "unreachable")]);
 	setActiveDesk(LOCAL_DESK);
+	// Lab has been out of reach longer than its redial takes to slow down (calm.ts): away, so dimmed.
+	const { observe, AWAY_MS } = await import("../src/calm");
+	observe("desk:lab", false, Date.now() - AWAY_MS);
 	// An older installation may have saved a desk filter. The rail must ignore it.
 	localStorage.setItem("hotline.rail.desk", "grizzly");
 	const picked: Array<[string, string | undefined]> = [];
@@ -69,7 +72,6 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 				elsewhere={{ grizzly: [entry("lou", { latest: 20 })], lab: [entry("wren", { latest: 5 })] }}
 				selectedId="clementine"
 				seen={{ clementine: 10 }}
-				connection="open"
 				onSelect={(id, deskId) => picked.push([id, deskId])}
 				onEdit={() => {}}
 				onDelete={() => {}}
@@ -138,7 +140,6 @@ test("a teammate of another desk has its picture read from that desk, not the on
 					elsewhere={{ grizzly: [faced("ghost", "hash-g", { pin: 0 }), faced("lou", "hash-l")] }}
 					selectedId="clementine"
 					seen={{}}
-					connection="open"
 					onSelect={() => {}}
 					onEdit={() => {}}
 					onDelete={() => {}}
@@ -185,7 +186,6 @@ test("in the faces-only rail a face grows out over its own row to the right: the
 					entries={[entry("huck", { latest: 10 })]}
 					selectedId={null}
 					seen={{ huck: 10 }}
-					connection="open"
 					onSelect={() => {}}
 					onEdit={() => {}}
 					onDelete={() => {}}

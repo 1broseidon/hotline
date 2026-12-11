@@ -336,10 +336,53 @@ describe("Remote settings over the wire", () => {
 		expect(text()).toContain("Test owner");
 	});
 
+	test("a public address refused keeps its page open with the address as typed, and says so there", async () => {
+		await mount();
+		await network();
+		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("Public address"))!.click());
+		const input = () => container.querySelector<HTMLInputElement>('[aria-label="Public address"]')!;
+		await settle(() => {
+			Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input(), "https://desk.example.com");
+			input().dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		respond = ({ cmd }) => { if (cmd === "remote.public_url") throw new Error("Hotline is not connected."); return enabled; };
+		await click("Save");
+		expect(calls.at(-1)).toEqual({ cmd: "remote.public_url", params: { url: "https://desk.example.com" } });
+		expect(container.querySelector(".set-title")?.textContent).toBe("Public address");
+		expect(input().value).toBe("https://desk.example.com");
+		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't save the address");
+	});
+
+	test("removing a public address refused keeps the page and the address, and says so there", async () => {
+		respond = ({ cmd }) => {
+			if (cmd === "remote.public_url") throw new Error("Hotline is not connected.");
+			return { ...enabled, publicUrl: "https://desk.example.com" };
+		};
+		await mount();
+		await network();
+		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("Public address"))!.click());
+		await click("Remove");
+		expect(container.querySelector(".set-title")?.textContent).toBe("Public address");
+		expect(container.querySelector<HTMLInputElement>('[aria-label="Public address"]')!.value).toBe("https://desk.example.com");
+		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't remove the address");
+	});
+
+	test("Remote access refused stays as the desk has it, and says so in our words", async () => {
+		respond = ({ cmd }) => { if (cmd === "remote.configure") throw new Error("Hotline is not connected."); return { ...enabled, enabled: false }; };
+		await mount();
+		await settle(() => (container.querySelector('[role="switch"]') as HTMLInputElement).click());
+		expect((container.querySelector('[role="switch"]') as HTMLInputElement).checked).toBe(false);
+		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't change remote access");
+		expect(text()).not.toContain("Error:");
+	});
+
 	test("wire failures are visible and a failed action releases the controls", async () => {
 		await mount();
 		respond = () => { throw new Error("test wire refused"); };
 		await click("Link a phone");
+		// Our words, with the desk's own behind Details.
+		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't link a phone");
+		await click("Details");
 		expect(text()).toContain("test wire refused");
 		expect(button("Link a phone").disabled).toBe(false);
 		expect(container.querySelector("img") === null).toBe(true);

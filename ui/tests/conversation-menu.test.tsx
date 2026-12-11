@@ -241,11 +241,12 @@ describe("the key and the pane", () => {
 						overlay={false}
 						onConversation={() => {}}
 						onThread={() => {}}
+						onOpenThread={() => {}}
 						onProcess={() => {}}
 						onAllThreads={() => {}}
 						onSearch={() => {}}
 						onFiles={() => {}}
-						onModel={() => {}}
+						onAgent={() => {}}
 						onSettings={() => {}}
 						models={[]}
 						onSaid={() => {}}
@@ -280,11 +281,12 @@ describe("the key and the pane", () => {
 					overlay={false}
 					onConversation={() => picked.push("conversation")}
 					onThread={(thread) => picked.push(thread.key)}
+					onOpenThread={() => {}}
 					onProcess={(id) => picked.push(`process ${id}`)}
 					onAllThreads={() => picked.push("all")}
 					onSearch={() => picked.push("search")}
 					onFiles={() => picked.push("files")}
-					onModel={() => picked.push("model")}
+					onAgent={() => picked.push("agent")}
 					onSettings={() => picked.push("settings")}
 					models={[]}
 					onSaid={() => {}}
@@ -294,15 +296,17 @@ describe("the key and the pane", () => {
 		await settle();
 		const pane = container.querySelector<HTMLElement>("#conversation-menu")!;
 		expect(pane.getAttribute("aria-label")).toBe("Goldie's menu");
-		// No head of its own: the band's pill names the teammate, and the menu's band is room to drag under its key.
-		expect(pane.querySelector(".band")?.textContent).toBe("");
-		expect(pane.querySelector(".band .avatar, .band h2")).toBeNull();
+		// The band carries the teammate's name and no face: the rail and the band's pill show that (owner, 2026-12-09).
+		expect(pane.querySelector(".band")?.textContent).toBe("Goldie");
+		expect(pane.querySelector(".band .avatar")).toBeNull();
 		expect(pane.querySelector("nav")?.getAttribute("aria-label")).toBe("Goldie's menu");
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);
-		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Settings", "Model"]);
-		// Model is the foot's own row, pinned above the plan's meters.
-		expect(container.querySelector(".menu-foot .menu-row .menu-row-title")?.textContent).toBe("Model");
+		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Settings", "Agent"]);
+		// Agent stands at the foot under the pinned pages, the plan's meters under it, and opens a page as its chevron says.
+		const agent = container.querySelector<HTMLElement>(".menu-foot > .menu-row")!;
+		expect(agent.querySelector(".menu-row-title")?.textContent).toBe("Agent");
+		expect(agent.querySelector(".model-page-chevron")).not.toBeNull();
 		// The conversation says its chapter and is where the person is; a thread has no icon, its tree line and dot say what it is.
 		expect(rows[0]?.querySelector(".menu-row-under")?.textContent).toBe("Renewals and the boiler");
 		expect(rows[0]?.getAttribute("aria-current")).toBe("page");
@@ -311,9 +315,10 @@ describe("the key and the pane", () => {
 		expect(rows[1]?.querySelector(".menu-row-live")).not.toBeNull();
 		expect(rows[2]?.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("needs");
 		for (const one of rows) await act(async () => one.click());
-		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "settings", "model"]);
+		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "settings", "agent"]);
 		// What runs the teammate is said once, on the Model row.
-		expect(rows[9]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
+		// The agent, by its id until the desk's list names it, and its model.
+		expect(rows[9]?.querySelector(".menu-row-under")?.textContent).toBe("gemini · gemini-9");
 	});
 
 	test("All threads counts what the teammate was told that the person has not read", async () => {
@@ -322,7 +327,7 @@ describe("the key and the pane", () => {
 		await act(async () =>
 			root.render(
 				<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={false}
-					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+					onConversation={() => {}} onThread={() => {}} onOpenThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 			),
 		);
 		await settle();
@@ -338,7 +343,7 @@ describe("the key and the pane", () => {
 			act(async () =>
 				root.render(
 					<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={overlay}
-						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+						onConversation={() => {}} onThread={() => {}} onOpenThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 				),
 			);
 		await draw(true);
@@ -445,7 +450,8 @@ describe("the key and the pane", () => {
 		expect(container.querySelector('textarea[aria-label="Goal"]')).not.toBeNull();
 		expect(container.querySelector(".profile-card, .grouped .profile")).toBeNull();
 		const permissions = [...container.querySelectorAll("section")].find((one) => one.querySelector("h3")?.textContent === "Permissions")!;
-		expect(permissions.textContent).toContain("Managed by");
+		// The agent's own mode is on the Agent page now, not here.
+		expect(permissions.textContent).not.toContain("Managed by");
 		expect(permissions.textContent).toContain("Background work");
 		expect(permissions.textContent).toContain("Collaboration · None");
 		// The rows with a list behind them open pages, in the menu's order, each with its chevron.

@@ -326,6 +326,7 @@ impl Desk {
         install_crypto_provider();
         let log = Log::open(root);
         log.migrate_backend_id()?;
+        log.migrate_grok_build()?;
         // A desk from before the lead, with one teammate, gets that one as
         // its lead here, by the rule creating and deleting follow.
         room::settle_lead(&log).map_err(io::Error::other)?;
@@ -542,6 +543,37 @@ impl RoomHandle for Desk {
         self.room.agent_auth_cancel(persona_id, id)
     }
 
+    /// Once the agent is signed in, the teammates at rest on it are drawn
+    /// again with what it now offers.
+    fn backend_auth_start(
+        &self,
+        backend_id: &str,
+        size: (Option<u16>, Option<u16>),
+        owner: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        let room = Arc::downgrade(&self.room);
+        let landed = backend_id.to_string();
+        let size = acp::signin::terminal_size(size);
+        acp::signin::start(self.log.root(), backend_id, size, owner, move || {
+            if let Some(room) = room.upgrade() {
+                room.redraw_resting(&landed);
+            }
+        })
+    }
+    fn backend_auth_poll(
+        &self,
+        backend_id: &str,
+        id: &str,
+    ) -> Result<crate::wire::AuthStatus, String> {
+        acp::signin::poll(backend_id, id)
+    }
+    fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {
+        acp::signin::input(backend_id, id, input)
+    }
+    fn backend_auth_cancel(&self, backend_id: &str, id: &str) -> Result<(), String> {
+        acp::signin::cancel(backend_id, id)
+    }
+
     fn protect_mcp_settings(&self, value: &serde_json::Value) -> Result<serde_json::Value, String> {
         self.vault
             .protect_mcp_settings(value)
@@ -601,6 +633,26 @@ impl RoomHandle for Desk {
 
     async fn reattach_all(&self) -> Result<(), String> {
         self.room.reattach_all().await
+    }
+
+    fn agent_switch_begin(
+        &self,
+        persona_id: &str,
+        previous: &crate::contract::Persona,
+        backend_id: &str,
+        waiting: bool,
+    ) -> u64 {
+        self.room
+            .agent_switch_begin(persona_id, previous, backend_id, waiting)
+    }
+
+    async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {
+        self.room.agent_switch_soon(persona_id, token).await
+    }
+
+    fn agent_switch_refused(&self, persona_id: &str, backend_id: &str, kind: &str, said: &str) {
+        self.room
+            .agent_switch_refused(persona_id, backend_id, kind, said);
     }
 
     async fn prompt(
@@ -708,6 +760,10 @@ impl RoomHandle for Desk {
 
     fn info(&self, persona_id: &str) -> SessionInfo {
         self.room.info(persona_id)
+    }
+
+    fn launched_mode(&self, persona_id: &str) -> Option<String> {
+        self.room.launched_mode(persona_id)
     }
 
     fn subscribe_info(&self) -> broadcast::Receiver<SessionInfo> {
@@ -1103,30 +1159,47 @@ impl RoomHandle for Desk {
     /// Hotline Agent first, then whatever the ACP catalogue and the PATH say,
     /// each with the models it last reported here.
     async fn backends(&self) -> Vec<BackendChoice> {
-        let mut choices = vec![BackendChoice {
-            id: HOTLINE_BACKEND_ID.to_string(),
-            name: "Hotline Agent".to_string(),
-            description: "Hotline's own agent. Runs any model from the providers you connect."
-                .to_string(),
-            unavailable: None,
-            models: None,
-            sign_in: None,
-        }];
+        let mut choices = vec![hotline_backend_choice()];
         let root = self.log.root();
         self.look_at_agents();
-        let mut models = acp::models::cached(root);
-        let sign_in = acp::models::needing_sign_in(root);
+        let listing = acp::models::Listing::read(root);
         for backend in acp::registry::backends(root).await {
             choices.push(BackendChoice {
-                models: models.remove(&backend.id),
-                sign_in: sign_in.contains(&backend.id).then_some(true),
+                models: listing.models(&backend.id),
+                sign_in: listing.needs_sign_in(&backend.id).then_some(true),
+                checking: listing.first_look_under_way(&backend).then_some(true),
                 id: backend.id,
                 name: backend.name,
                 description: backend.description,
                 unavailable: backend.unavailable,
+                link: backend.link,
             });
         }
         choices
+    }
+
+    async fn backend(&self, backend_id: &str) -> Option<BackendChoice> {
+        if backend_id == HOTLINE_BACKEND_ID {
+            return Some(hotline_backend_choice());
+        }
+        let root = self.log.root();
+        acp::registry::refresh_in_background(root);
+        let backend = acp::registry::known(root, backend_id)?;
+        // `backends()` lists canonical ids only (aliases like "cursor" are not rows).
+        if backend.id != backend_id {
+            return None;
+        }
+        let listing = acp::models::Listing::read(root);
+        Some(BackendChoice {
+            models: listing.models(&backend.id),
+            sign_in: listing.needs_sign_in(&backend.id).then_some(true),
+            checking: listing.first_look_under_way(&backend).then_some(true),
+            id: backend.id,
+            name: backend.name,
+            description: backend.description,
+            unavailable: backend.unavailable,
+            link: backend.link,
+        })
     }
 
     fn credentials(&self) -> Vec<Credential> {
@@ -2024,6 +2097,20 @@ impl Desk {
     }
 }
 
+fn hotline_backend_choice() -> BackendChoice {
+    BackendChoice {
+        id: HOTLINE_BACKEND_ID.to_string(),
+        name: "Hotline Agent".to_string(),
+        description: "Hotline's own agent. Runs any model from the providers you connect."
+            .to_string(),
+        unavailable: None,
+        models: None,
+        sign_in: None,
+        checking: None,
+        link: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Desk;
@@ -2167,6 +2254,7 @@ mod tests {
             secrets: None,
             secret_grants: None,
             voice: None,
+            face_seed: None,
             session_checkpoints: Vec::new(),
             last_session_id: None,
             created_at: 1,
@@ -2409,5 +2497,120 @@ mod tests {
         assert!(super::listings_due(root.path()));
         std::fs::write(&path, (now + 60_000).to_string()).unwrap();
         assert!(super::listings_due(root.path()));
+    }
+
+    /// Listing backends scans the registry once, regardless of how many
+    /// agents are in the cached catalogue.
+    #[tokio::test]
+    async fn backends_scans_registry_once_with_many_catalogue_agents() {
+        use crate::wire::RoomHandle;
+
+        let root = tempfile::tempdir().unwrap();
+        let catalogue_path = crate::paths::acp_registry_path(root.path());
+        std::fs::create_dir_all(catalogue_path.parent().unwrap()).unwrap();
+        let target = json!({
+            "archive": "https://example.com/agent.tar.gz",
+            "cmd": "./agent"
+        });
+        let agents: Vec<Value> = (0..30)
+            .map(|i| {
+                json!({
+                    "id": format!("catalogue-agent-{i}"),
+                    "name": format!("Catalogue Agent {i}"),
+                    "distribution": {
+                        "binary": {
+                            "darwin-aarch64": target,
+                            "darwin-x86_64": target,
+                            "linux-x86_64": target,
+                            "linux-aarch64": target,
+                            "windows-x86_64": target
+                        }
+                    }
+                })
+            })
+            .collect();
+        std::fs::write(
+            &catalogue_path,
+            serde_json::to_vec(&json!({
+                "format": 2,
+                "fetchedAt": chrono::Utc::now().timestamp_millis(),
+                "agents": agents
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let log = Log::open(root.path());
+        let room = Room::with_agents(
+            log.clone(),
+            Arc::new(TestKeys),
+            Arc::new(RetainingAgents::default()),
+        );
+        let vault = Arc::new(Vault::open(root.path(), log.clone()).unwrap());
+        let desk = Desk {
+            voice: crate::voice::Calls::new(
+                log.clone(),
+                crate::voice::room::RoomSide::new(Arc::downgrade(&room), vault.clone()),
+                None,
+            ),
+            log,
+            room,
+            mcp_oauth: Arc::new(crate::mcp::McpOAuth::new(vault.clone())),
+            vault,
+            logins: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        let _ = crate::driver::acp::registry::take_cached_backends_calls();
+        let choices = desk.backends().await;
+        let scans = crate::driver::acp::registry::take_cached_backends_calls();
+
+        assert!(choices.iter().any(|b| b.id == "catalogue-agent-0"));
+        assert_eq!(
+            scans, 1,
+            "Desk::backends() rescanned the registry {scans} times"
+        );
+    }
+
+    /// Validating a single backend resolves only that entry without scanning
+    /// the whole catalogue, and preserves alias rejection.
+    #[tokio::test]
+    async fn backend_lookup_skips_full_registry_scan() {
+        use crate::wire::RoomHandle;
+
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        let room = Room::with_agents(
+            log.clone(),
+            Arc::new(TestKeys),
+            Arc::new(RetainingAgents::default()),
+        );
+        let vault = Arc::new(Vault::open(root.path(), log.clone()).unwrap());
+        let desk = Desk {
+            voice: crate::voice::Calls::new(
+                log.clone(),
+                crate::voice::room::RoomSide::new(Arc::downgrade(&room), vault.clone()),
+                None,
+            ),
+            log,
+            room,
+            mcp_oauth: Arc::new(crate::mcp::McpOAuth::new(vault.clone())),
+            vault,
+            logins: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        let _ = crate::driver::acp::registry::take_cached_backends_calls();
+        let hotline = desk
+            .backend(crate::driver::HOTLINE_BACKEND_ID)
+            .await
+            .unwrap();
+        assert_eq!(hotline.id, crate::driver::HOTLINE_BACKEND_ID);
+        assert!(desk.backend("claude-acp").await.is_some());
+        assert!(desk.backend("cursor").await.is_none());
+        assert!(desk.backend("no-such-agent").await.is_none());
+        assert_eq!(
+            crate::driver::acp::registry::take_cached_backends_calls(),
+            0,
+            "Desk::backend() must not scan all backends"
+        );
     }
 }

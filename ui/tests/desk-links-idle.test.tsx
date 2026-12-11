@@ -72,7 +72,6 @@ async function mountRail() {
 				elsewhere={{ grizzly: [entry("lou")] }}
 				selectedId="clementine"
 				seen={{ clementine: 1 }}
-				connection="open"
 				onSelect={() => {}}
 				onEdit={() => {}}
 				onDelete={() => {}}

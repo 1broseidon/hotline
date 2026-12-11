@@ -2,6 +2,7 @@
 //! Its identity key uses the same OS credential store as provider credentials.
 mod admission;
 mod attachments;
+mod backoff;
 pub mod bridge;
 mod browser_screen;
 mod channel;

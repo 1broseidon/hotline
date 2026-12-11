@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Persona } from "../../generated/contract";
 import { type RosterEntry, wire } from "../../wire";
 import { toldLine, useSenderName } from "./Always";
@@ -23,25 +23,43 @@ function toldUnder(patch: Partial<Persona>): ToldUnder | null {
  * what the teammate reaches while senders hand it work unasked comes back
  * told: `told` is the one line the page says under that change, until the
  * next one (`roster` names the senders).
+ *
+ * `save` answers whether the desk took the change, so a field that drew
+ * the change before sending it can put back what the teammate still has.
+ * A change made while another is out (the goal left while the name is
+ * still saving, whose fields are not held) waits its turn rather than
+ * being dropped, so nothing typed is lost without a word.
  */
 export function useTeammateSave(persona: Persona, roster: readonly RosterEntry[] = []) {
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [told, setTold] = useState<{ personaId: string; under: ToldUnder; line: string } | null>(null);
 	const nameOf = useSenderName(roster);
-	const save = (patch: Partial<Persona>) => {
-		if (busy) return;
+	// The changes still out, in order, and how many, so the page is held until the last one lands.
+	const queue = useRef<Promise<unknown>>(Promise.resolve());
+	const out = useRef(0);
+	const save = (patch: Partial<Persona>): Promise<boolean> => {
+		out.current += 1;
 		setBusy(true);
 		setRefusal(null);
 		setTold(null);
-		void wire
-			.command("persona.update", { id: persona.id, patch })
+		const sent = queue.current
+			.then(() => wire.command("persona.update", { id: persona.id, patch }))
 			.then((saved) => {
 				const under = toldUnder(patch);
 				if (saved.told !== undefined && under !== null) setTold({ personaId: persona.id, under, line: toldLine(saved.told, nameOf, persona.name) });
+				return true;
 			})
-			.catch((error: Error) => setRefusal(error.message))
-			.finally(() => setBusy(false));
+			.catch((error: Error) => {
+				setRefusal(error.message);
+				return false;
+			});
+		queue.current = sent;
+		void sent.then(() => {
+			out.current -= 1;
+			if (out.current === 0) setBusy(false);
+		});
+		return sent;
 	};
 	// What was said of one teammate's change is not said on another's page.
 	const said = told?.personaId === persona.id ? { under: told.under, line: told.line } : null;

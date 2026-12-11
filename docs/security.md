@@ -252,7 +252,7 @@ decision for George, not a bug fix.
   `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`) are cleared
   with the rest of the environment. The host's loopback TCP services stay
   reachable on Linux and macOS alike. macOS
-  has default-deny Seatbelt with an enforcement probe, private `TMPDIR`,
+  has default-deny Seatbelt with an enforcement probe (run until it first passes in a process and then reused; each command still runs under the sandbox and fails closed), private `TMPDIR`,
   and denied AppleEvents, LaunchServices, launchd and Unix control sockets,
   but no namespaces: root directory names and ancestor metadata can remain
   visible, and programs that hardcode `/tmp` fail. Seatbelt's CLI is
@@ -382,28 +382,111 @@ GPT-Live the login's bearer goes to `chatgpt.com` to create the call and to
 media is a WebRTC peer the desk opens with host candidates only). Turn by
 turn turns it off, and a client asks for it per call. The Grok login is
 only ever sent to xAI's voice origin, and GPT Realtime refuses it. GPT-Live
-uses client delegation to invoke the same `work_on_it` handler as the other
-fronts. The front holds read-only lookups and one work tool. The core binds
-reads to the call thread and the teammate's current capability lease; writes,
-MCP calls and shell work run on the call's independently leased clone. The
-front has no direct posting or raw MCP tools. A policy change revokes both
-paths. `validate_call_thread` checks ownership and lifecycle before work or
-cancellation; `work_on_it` refuses a held or non-live call. Live work waiting
-on another call thread reserves no occupant and keeps its original capability
-generation. Admission rechecks the thread and lease under the same gate that
-starts a call thread; hold, hang-up and Stop withdraw work not yet admitted. The clone uses the
-teammate's own model and harness without steering the home session.
-Its starting prompt is a scrubbed, budgeted slice of the DM and identity, never credentials. Mid-call instruction updates add bounded scrubbed speech, interruption notices, running work and confirmed posts from the same call. Speech-to-speech audio cannot be filtered before it is heard: the identity prompt, tool framing and opt-in live scripted-front regression deck enforce phrasing, rather than a runtime audio filter.
-The work brief includes the whole call transcript, including tools. Hanging
-up closes the voice socket but leaves accepted work running. Budget exhaustion
-or a revoked login ends the front visibly. Residual risk: the front can
-misinterpret a request; its recorded words and tool calls permit review.
-ACP harness tools retain their existing sandbox boundary. Draft-versus-send
+uses client delegation; each delegated request goes through the same handler
+and the same gates as the other fronts' tool calls. `HOTLINE_VOICE_DUMP` is a
+debug-build-only aid that saves a GPT-Live call's speech from the teammate to
+WAV files in the directory it names (a directory it creates is 0700, each
+file 0600 on unix); it is compiled out of release builds, which never read the
+variable.
+
+A live call is a layer on the teammate's main conversation (ADR 0008). The
+front holds read-only lookups and four work tools: `tell_teammate` (the
+person's words into the main conversation, through the door a typed line
+uses), `start_helper` (a helper work thread of the teammate's own, with the
+reach any work thread of that teammate has: its tools, grants, MCP servers
+and harness sandbox, nothing more), `stop` and `check_work`. The front has no
+direct posting or raw MCP tools. What bounds a front that has been talked
+into something by text it read:
+
+- **Fresh words.** `tell_teammate` and `start_helper` start work, and `stop`
+  stops it, only on the person's fresh words. This is one rule for every
+  front, written once in `hotline-voice`'s `front.rs` (`Words`). Words are
+  fresh when they are:
+  - *of the person's latest turn*: a turn with no words (noise, a failed
+    transcript, or on Gemini Live a turn whose words did not come within
+    1.5 s) asked for nothing, so the words before it start nothing, unless a
+    dictation is still open; work held for that turn's transcript is
+    refused when the turn ends without one;
+  - *recent*: heard at most 120 s ago (`FRESH_FOR`);
+  - *not used up*: a card that took them as its answer uses them up, and
+    so does any line given to the voice to say (a result, a card, the
+    desk's fixed lines such as "We're back on the same call." and a
+    notice).
+
+  A line given while the reply to the person's words is under way (they
+  were heard and no reply has ended since) uses them up when that reply
+  ends, so that reply can still hand over what the person asked. A line
+  given at any other time uses them up at once. Either way the line stays
+  owed across words heard after it: the next reply to end uses those up
+  too, since that reply or the next one says the line. This covers Gemini
+  Live, which holds a line until the person has finished talking. Words
+  never outlast an owed line by more than 15 s (`REPLY_WINDOW`) past the
+  later of the line and the words. A reply that ended before the words were
+  heard (a late transcript) was not the reply to them, so a line given then
+  uses them up at once. A lost connection ends the reply under way.
+  A refusal writes nothing and leaves the exchange brakes as they were; only
+  admitted work counts as the person having spoken. One utterance may start
+  several pieces of work. Residuals: a lookup's result, or a line given
+  during the reply to the person's words, reaches that reply with the words
+  still fresh, for at most 15 s; the fenced, clipped reading bounds what it
+  can add. On GPT-Live, whether a reply under way can act on a quiet context
+  append is not known.
+- **Quoted brief.** The brief quotes the person's words. The front's own
+  reading of them follows, scrubbed, clipped to 600 characters and fenced as
+  `hotline_call_reading`, under a rule (in the call instruction and every
+  helper's note) that it may say what was pointed at but cannot add an
+  action, recipient or destination without asking the person.
+- **Stop gate.** `stop` acts only when the person's fresh words ask to stop
+  (stop, cancel, never mind and the like), on every front. It reaches the
+  main conversation's turn and the helpers a call started, by whole id or an
+  unambiguous piece of at least 8 characters; never a thread opened at the
+  desk or one a colleague handed over.
+- **Said or pushed.** A result posted while the call can say it is posted
+  quiet and queued for the call. If the voice is reconnecting when it is
+  posted, or the call ends or holds before the whole result is said, the post
+  is made loud and pushed as any other post. A result never goes unseen.
+  On a front, "said" means handed whole to the call's voice, not heard: the
+  desk counts the result said once the provider has the whole line, before
+  it has spoken it, and Gemini Live may still be holding it for a quiet
+  moment. A hang-up in those seconds leaves the post quiet in the main chat,
+  with no push. No provider reports which reply spoke which line, so the
+  desk cannot wait for that reply's end instead.
+- **Gemini Live's connection.** The key goes in a header over `wss` only;
+  a plain `ws` address is taken only by the tests' own server. A tool call
+  is delivered to the desk once per call id, across a resumed connection
+  too, and a resumed connection keeps the calls still waiting for their
+  result. A fresh session is told which calls the old one left waiting, so
+  it does not make them again.
+
+Reads are bound to the call thread and the teammate's current capability
+lease. `validate_call_thread` checks ownership and lifecycle before work or
+cancellation; work refuses a held or non-live call, and hold, hang-up and
+Stop withdraw work not yet admitted. Hanging up closes the voice socket but
+leaves accepted work running; a work thread whose helpers still run is held
+past its last turn for at most the normal side idle (3 hours), then parked
+with a notice naming what that ended, in the thread and, for a helper a call
+started, in one quiet line in the main chat. The front's starting prompt is
+a scrubbed, budgeted slice of the DM and identity, never credentials. Mid-call
+instruction updates add bounded scrubbed speech, interruption notices,
+running work and confirmed posts from the same call. Speech-to-speech audio
+cannot be filtered before it is heard: the identity prompt, tool framing and
+opt-in live scripted-front regression deck enforce phrasing, rather than a
+runtime audio filter. Budget exhaustion or a revoked login ends the front
+visibly. Residual risk: text the front reads inside the person's own turn
+can still shape what it hands over within those bounds, and the front can
+misinterpret a request; its recorded words and tool calls permit review. ACP
+harness tools retain their existing sandbox boundary. Draft-versus-send
 intent is a model instruction; it does not grant new capability.
 
 Proofs: `wire::tests::voice_is_owner_only_through_the_real_handler`, the
 headless `tests/voice/direct.rs::device_text_uses_the_call_thread_and_preserves_its_spoken_reply`,
-`tests/voice/front.rs::a_front_call_works_on_its_thread_and_says_its_spoken_line`,
+`tests/voice/front.rs::a_front_call_works_in_the_main_conversation_and_says_its_spoken_line`,
+the call-layer gates in `tests/call_threads/helpers.rs`
+(`work_starts_only_on_words_the_person_said_since_the_last_line_given_to_say`,
+`one_request_starts_two_helpers`,
+`a_stop_on_a_call_needs_the_persons_stop_words_and_reaches_only_the_calls_work`),
+`session::sides::tests::a_stop_from_a_call_reaches_only_the_helpers_a_call_started`,
+`voice::room::tests::front_turns::a_result_waiting_behind_the_fronts_sentence_is_pushed_when_the_call_ends_or_holds`,
 direct-call and dispatcher-unavailable readiness tests, and the finalized-text
 replay, pending, mode, bounds, budget, STT-accounting, direct origin, live commit,
 cancellation and streaming failure tests in `voice::room::tests` and
@@ -2076,6 +2159,11 @@ extend; when a change adds a boundary, it adds a row.
 
 | Must hold | Proof | Needs |
 | --- | --- | --- |
+| Antigravity on `agy acp` asks before each call of a client's MCP tool; the desk answers only a request of the desk's kind (`other`, never `execute` or a call carrying `CommandLine`) titled `Run mcp_hotline_<tool>` for one of its own tools, whose input fits that tool's own schema (plus agy's `toolSummary`), and only with the server's single approval. `agy acp` honours no `trust` or `alwaysAllow` on a server the client declares (probed on 1.5.27, as fields and as `_meta`), so the title is all it gives; the name is the person's own if their agy config also has a server named `hotline`, so each call let through must be answered by the desk's own endpoint by the time its step ends done, and the first that was not stops it for the session with one warning on the tape, every later request a card. It stops the same way, at once, on sight of any request or step of kind `other` titled `Run mcp_hotline_<rest>` whose `<rest>` is no desk tool: the desk's server renamed `hotline_<hex>` beside a person's own `hotline`, or a server of theirs named `hotline_post`, so no card-approved call to the renamed desk can cover a later one, and a call to the other server that ends failed cannot slip past the count. Accepted: until either sign shows, one call per session can still reach the person's own server under the desk's name. A command titled like a desk tool, another server's tool, a server named like the desk's, a request offering only a standing approval, and every other agent's request are cards; a step is the desk's kind on the tape only by the same test | `driver/acp/tests/antigravity.rs` `agys_ask_to_run_a_desk_tool_is_allowed_without_a_card_and_every_other_ask_is_a_card`, `only_a_desk_tools_single_approval_is_given_without_a_card`, `a_command_titled_as_a_desk_tool_is_a_card`, `a_command_titled_as_a_desk_tool_is_a_command_on_the_tape`, `a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card_after`, `another_server_sharing_the_desks_name_stops_desk_tools_on_sight` (recorded: `tests/fixtures/acp/antigravity-agy-1.5.27-collision.jsonl`); `driver/acp/antigravity.rs` `agys_call_of_a_desk_tool_needs_its_kind_title_and_input`, `a_desk_approval_is_confirmed_by_the_desks_own_call_or_stops`, `another_server_under_the_desks_prefix_stops_approvals_on_sight` | — |
+| A tool source a person adds or a teammate is granted can never take the desk's own server name: `hotline`, or one starting `hotline_` once lowercased with every character but `a`-`z` and `0`-`9` as `_`, is refused when saved ("Name reserved for Hotline"), never declared to an agent and never connected by Hotline Agent, for every agent | `wire/tests/settings.rs` `a_tool_source_named_like_hotlines_own_server_is_refused`; `hotline-room/src/mcp_servers.rs` `hotlines_name_and_prefix_are_reserved` | — |
+| A session on the person's own `agy` started with any of `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_PROXY_URL`, `AGY_LLM_GATEWAY_API_KEY`, `AGY_CA_CERT`, `AGY_PROXY_STRICT_SSL`, `AGY_CLI_DISABLE_SAFETY_FILTERING`, `AGY_CLI_ALLOW_AUTO_AGENT_MODE_WITHOUT_SANDBOX` set (inherited or given the teammate) writes one notice naming them, never their values, once as it starts; nothing is stripped | `driver/acp/antigravity.rs` `a_session_on_agy_names_the_variables_that_move_its_work` | — |
+| Hotline installs no agent's CLI itself: Antigravity runs on the person's own `agy` at 1.5.26 or newer, found on the desk's PATH or where agy installs itself, else on the registry's packaged server; a copy an earlier build left in the data folder (`managed-agents/agy/<version>/agy`) is never run, not even asked its version | `driver/acp/registry.rs` `antigravity_runs_on_the_persons_agy_else_the_packaged_server_never_a_left_copy`; `driver/acp/updates/tests.rs` `antigravity_on_agy_shows_that_agys_version` | — |
+| A program is looked up only in absolute PATH entries, for every agent: an empty or relative entry never finds one in the folder the desk runs from | `driver/acp/registry.rs` `a_relative_path_entry_finds_nothing` | — |
 | Finalized device text uses the existing owner/local desk call authority; companions cannot start, commit or subscribe; duplicate commits and mixed input modes are refused; disconnect cancels further input; direct replies stay on the call thread and retain their spoken version, with no new grants or remote STT spend | `wire/tests/owner_handler.rs` `voice_is_owner_only_through_the_real_handler`; `tests/voice/direct.rs` `device_text_uses_the_call_thread_and_preserves_its_spoken_reply`; `voice/room/tests/text.rs` `finalized_text_skips_stt_and_cannot_replay_or_overtake_a_pending_turn`, `text_and_audio_calls_enforce_the_negotiated_mode_and_transcript_bounds`, `canceled_text_is_not_dispatched_and_disconnect_ends_its_bound_call`; `voice/room/tests/budgets.rs` `text_input_keeps_budget_gating_before_dispatch` | — |
 | Agent harness updates are the owner's: a companion can neither list, check nor update them; an update runs only the command that belongs to where the harness is installed, never a guessed package manager | `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`; `driver/acp/updates/tests.rs` `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all` | — |
 | The desk's speech models are installed only when an owner or the desk asks: a companion can neither list, fetch, cancel, remove nor transcribe; every file is fetched at one commit and pinned by size and SHA-256, and a file that is not the pinned one throws the whole model away; a file is kept only under one of its engine's names, never a path the catalogue or download chooses; a cancelled download leaves nothing; an installed model is offered and chosen for hearing, a removed one is not; a damaged model is refused before the engine loads it | `wire/tests/owner_handler.rs` `the_desks_speech_models_are_the_owners_through_the_real_handler`; `tests/local_speech.rs` `a_model_is_downloaded_verified_offered_and_removed_only_when_the_owner_asks`; `hotline-voice/src/speech/local/tests.rs` `every_offered_model_is_its_engines_files_each_pinned_at_a_commit`; `hotline-voice/src/speech/local/tests.rs` `a_damaged_model_is_refused_before_the_engine_could_throw_on_it`, `a_model_is_installed_only_whole_and_under_its_own_name` | — |
@@ -2090,7 +2178,7 @@ extend; when a change adds a boundary, it adds a row.
 | Confined shell: writes inside, refuses writes and reads outside including from child processes, private `/tmp`, private persistent home, no host environment, a home symlink cannot escape, synthetic parents read-only | `hotline-tools/src/shell/tests.rs` `workspace_reach_*`, `workspace_shell_*`, `a_private_home_symlink_cannot_create_files_outside`, `synthetic_parent_directories_are_read_only` | Linux with bubblewrap |
 | Linux: the host's abstract Unix sockets are refused from Linux 6.12 and reported reachable before it; a path socket outside the workspace, `/run`, the host's `/tmp` and the desktop session's variables are not in the shell; TCP and the sockets a command binds itself still work | `hotline-tools/src/shell/linux.rs` `host_unix_sockets_and_the_desktop_session_are_out_of_reach`, `the_shell_keeps_tcp_and_the_sockets_it_makes_itself` | Linux with bubblewrap; the abstract check needs 6.12 and says so when skipped |
 | Linux runtime exceptions expose executables, not neighbours, credentials or a redirected project | `hotline-tools/src/shell/linux.rs` `arbitrary_path_directories_do_not_grant_read_access`, `a_path_program_does_not_expose_its_neighbors_or_symlink_target_directory`, `home_toolchains_are_read_only_and_do_not_expose_credentials`, `redirected_installations_do_not_expose_other_projects` | Linux |
-| macOS: availability requires real enforcement; aliases, symlinks and children cannot reach host data; no host environment or signals; hostile setup symlinks; helper services and control sockets denied; runtime exceptions exclude credentials and neighbours | `hotline-tools/src/shell/macos.rs` `availability_requires_real_enforcement`, `aliases_symlinks_and_children_cannot_access_host_data`, `host_process_environment_and_signals_are_not_available`, `private_scratch_and_hostile_setup_symlinks`, `host_helper_services_and_unix_control_sockets_are_denied`, `home_runtime_exceptions_do_not_include_credentials_or_neighbors`, `redirected_installations_never_grant_the_target` | a real Mac; these fail, not skip, without Seatbelt |
+| macOS: availability requires real enforcement (probed until it first passes in a process and then reused; each command still runs under the sandbox and fails closed); aliases, symlinks and children cannot reach host data; no host environment or signals; hostile setup symlinks; helper services and control sockets denied; runtime exceptions exclude credentials and neighbours | `hotline-tools/src/shell/macos.rs` `availability_requires_real_enforcement`, `verified_sandbox_availability_is_cached`, `aliases_symlinks_and_children_cannot_access_host_data`, `host_process_environment_and_signals_are_not_available`, `private_scratch_and_hostile_setup_symlinks`, `host_helper_services_and_unix_control_sockets_are_denied`, `home_runtime_exceptions_do_not_include_credentials_or_neighbors`, `redirected_installations_never_grant_the_target` | a real Mac; these fail, not skip, without Seatbelt |
 | A recorded workspace or granted folder survives a restart that renumbers volumes and still names only its directory: the identity of one directory is the same on every open, names a macOS volume by its UUID, and a volume without one by what it was mounted from, never the bare device number; a 0.50 beta's `dev:ino` record still opens what it opened and, with its device changed but its inode the same, is rebound by a start and rewritten for the record and the session, workspace and grant alike, and until then a computer start asks for that start; another directory at the recorded path is refused in either form and the record left as it was; where a teammate may write a folder above it, a link to another volume holding the recorded inode is refused | `hotline-tools/src/identity.rs` `one_directory_has_the_same_identity_on_every_open`, `a_record_in_the_older_form_is_compared_as_before`, `a_volume_without_a_uuid_is_named_by_what_it_was_mounted_from`; `hotline-support/src/file_identity_macos.rs` `a_directory_answers_its_volumes_uuid_and_devfs_none`; `hotline-support/src/file_identity_linux.rs` `the_same_directory_answers_the_same_id_and_procfs_none`; `hotline-tools/src/workspace/tests.rs` `a_record_in_the_older_form_opens_what_it_always_opened`; `session/agent.rs` `a_record_from_before_a_restart_opens_and_is_rewritten`, `another_directory_at_a_recorded_path_is_refused_in_either_form`, `a_record_inside_a_teammates_folder_is_rebound_only_on_its_own_volume`; `session/workspace_root.rs` `a_computer_waits_for_a_start_to_rebind_a_record_from_before_a_restart` | no test restarts a machine: the restart is planted as a device number one off; a FAT disk with serial 0 was checked by hand with `hdiutil` |
 | A workspace stays the directory the person chose: on macOS the confined shell cannot remove, rename or replace its workspace, a writable folder or a folder above one, while everything inside stays changeable; under workspace reach a working directory that has become a link, or another directory than the recorded one (renamed away and remade, or reached through a folder above it renamed and replaced), is refused by the file tools, the shell, the skills writer and readers, ACP callbacks and `AGENTS.md`, a session start and a computer start before any of them acts, and a granted folder remade at its path is left out; a folder above it that is a link is followed; the person's choice records which directory it is and a client cannot set that; a workspace or grant not bound yet is bound and recorded at its first start, under the policy lock and before the session goes on, only when no confined teammate could replace it or a folder leading to it, and a newer choice made meanwhile wins; a bound workspace that is gone is not made again; an older grant that is now a link refuses the start; a computer is not made while its workspace or a folder sits inside a folder a confined teammate may change | `hotline-tools/src/shell/macos.rs` `writable_roots_cannot_be_removed_renamed_or_replaced`, `granted_folders_are_in_the_profile_with_their_modes`; `hotline-tools/src/shell/tests.rs` `the_shell_runs_nothing_in_a_root_changed_after_it_was_opened`, `a_directory_the_shell_cannot_check_refuses_the_launch`; `hotline-tools/src/workspace/tests.rs` `a_working_directory_replaced_by_a_link_is_not_opened_as_the_wall`, `a_changed_root_or_folder_is_refused_before_any_tool_acts`; `session/agent.rs` `a_teammate_whose_workspace_became_a_link_does_not_start_through_it`, `a_teammate_starts_only_in_the_directory_its_record_names`, `a_start_waits_for_a_grant_change_and_the_newer_choice_wins`, `a_start_does_not_go_on_with_access_taken_away_while_it_waited`, `a_threads_own_narrower_access_survives_the_binding`; `skills.rs` `skills_are_written_only_into_the_recorded_workspace`, `skills_are_read_only_from_the_recorded_workspace`; `driver/acp/tests/session_new.rs` `callbacks_and_agents_md_act_only_in_the_recorded_workspace`, `callbacks_and_agents_md_refuse_a_linked_root_unless_the_whole_machine_is_granted`; `computer/tests.rs` `a_computer_is_not_made_on_a_changed_workspace_or_folder`; `session/workspace_root.rs` `a_computer_is_not_started_on_a_changed_workspace`, `a_computer_is_not_made_inside_a_folder_a_teammate_can_change`, `unknown_ancestry_is_never_read_as_safe`; `wire/tests/personas.rs` `a_chosen_working_directory_that_is_a_link_is_kept_as_its_folder` | the Seatbelt test: a real Mac; the shell test: a Mac, or Linux with bubblewrap |
 | macOS network stays available and package downloads land in private caches | `hotline-tools/src/shell/macos.rs` `ip_networking_still_works`, `public_dns_and_https_remain_available`, `package_downloads_use_private_caches` | a Mac and public registries; `--ignored` |
@@ -3240,6 +3328,92 @@ directory, granted to it as one more read-only extra folder.
   interface; no unsupported terminal parser or alternate token path is used.
 
 
+### Signing an agent in from the switcher
+
+A **Sign in** on an agent's row in the switcher signs that agent in without
+moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
+
+- **Seat:** the desk's own seat only. A companion and an owner phone are both
+  refused ("Sign in at the desk."): the flow runs the agent's own login on the
+  desk's screen. Poll, input and cancel also need the socket that started it.
+- **Process:** the agent's captured registry launch, in its empty look folder
+  (`cache/acp-look/<id>`), in a process group of its own registered for the
+  desk's exit. A terminal login's PTY is its own session and process group,
+  registered the same way (`driver/auth.rs`). Its environment is the desk's
+  own, which every child of the desk inherits, plus that launch's variables:
+  no teammate's granted variables, keys, MCP servers or workspace. The wire
+  carries only the agent's id and the size of the terminal a terminal login
+  is shown in (two numbers, clamped to 40–120 columns and 10–50 rows); no
+  command, argument, environment or path is accepted from it.
+- **Which agents:** only one this desk has already run and found wanting
+  sign-in (the "sign in first" mark in `cache/acp-models.json`), which is the
+  only row that shows the key, and that is a plain id of an installed agent.
+  Sign-in is never the first thing to run an agent: a catalogue agent's first
+  run (`npx` or `uvx` of the package the catalogue names) comes from a look
+  or a teammate's start, as before.
+- **Method:** of the methods the agent lists that Hotline runs, by kind, the
+  agent's order within each (`signin::chosen`): its own sign-in (ACP
+  `authenticate` for an Agent method, in the browser) first, the existing PTY
+  login for a Terminal method (after the ACP process is ended) next, and an
+  Agent method that only takes an API key last, only when the variable it
+  names is set. Only whether it is set is read, never its value; the row
+  takes no key. A session
+  in the look folder confirms it.
+- **Stored:** nothing new. The confirmed offer and the cleared "sign in first"
+  mark go in `cache/acp-models.json`, which a look already writes. The agent
+  keeps its own login where it always does; Hotline does not read it.
+- **Network:** no new listener and no new outbound call from Hotline.
+- **Lifetime:** one attempt per agent. Cancel, the owning socket closing, five
+  minutes, or the desk's exit end it and the agent's whole process group.
+  Output nobody drained is cleared when the attempt ends, however it ended
+  (it can hold a login address or code). Errors are fixed words, never the
+  agent's.
+- **Tests:** `driver::acp::signin::tests` (already signed in, first supported
+  method, fixed failure words, terminal hand-off, no method, cancel /
+  disconnect / bound drop the work, plain ids only, only an agent found
+  wanting sign-in, a dropped agent's group ends);
+  `driver::auth::tests::a_logins_terminal_is_ended_by_the_desks_exit_while_it_runs`,
+  `driver::auth::tests::a_finished_attempt_keeps_no_undrained_output`;
+  `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
+
+
+### Moving a teammate to another agent
+
+`session.set_backend` moves the record, then the switch lands or goes back
+(`session/switch.rs`).
+
+- **Mode:** never carried across a change of agent. The teammate arrives on
+  each agent in that agent's default, so Always approve needs a new press
+  every time it arrives, back on an agent it was picked on too. A switch that
+  goes back restores a mode only when the person picked it there with
+  `session.set_mode`, which keeps that pick apart from the record's `modeId`
+  (`modes-chosen.json`: agent and mode by teammate); a mode the agent
+  reported, or any other writer's, is never restored. Once the agent it went
+  back to is up, if its process was started in a mode that approves
+  everything (`launched_mode`: Grok Build's Always approve, not Ask first,
+  and not one the agent's own settings barred), the conversation is told
+  again that permission cards are skipped. An agent is never sent a mode id
+  its session did not list: an agent that lists none is sent none, and its
+  default stands. Grok Build's Always approve and Ask first are Hotline's own
+  modes, a launch flag rather than a session mode, and are never sent as one.
+  A mode is set only through `session.set_mode`: a `persona.update` patch
+  naming `modeId` is refused ("Use the mode picker").
+- **Computer:** going back takes from the computer what a forward change
+  takes (`computer_taken`): back from a confined agent to one that runs as
+  the person, the computer a protected key may have reached is stopped before
+  that agent starts.
+- **Tests:** `session::tests::switching` (`going_back_restores_only_the_mode_the_person_picked_on_that_agent`,
+  `going_back_into_always_approve_says_again_that_cards_are_skipped`,
+  `going_back_to_an_agent_that_runs_as_the_person_stops_the_computer_a_key_reached`);
+  `wire::tests::models::a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it_picked_one`;
+  `going_back_into_always_approve_says_again_that_cards_are_skipped` (Always
+  approve, Ask first, and Always approve barred by Grok's settings),
+  `a_start_barred_from_always_approve_clears_it_and_says_so_once`;
+  `driver::acp::tests::config::an_agent_that_lists_no_modes_is_sent_no_mode_id`,
+  `grok_build_in_always_approve_with_no_listed_modes_starts_with_the_flag_and_is_sent_no_mode_id`;
+  `wire::tests::models::always_approve_barred_by_grok_build_settings_is_refused_and_no_patch_sets_a_mode`.
+
+
 ### An agent installed from the ACP registry
 
 - **Default:** the registry's index is fetched over https once a day, and
@@ -3302,7 +3476,10 @@ directory, granted to it as one more read-only extra folder.
   `a_write_through_a_symlink_lands_nowhere`,
   `an_entry_that_climbs_out_of_its_folder_is_refused`,
   `a_set_id_or_world_writable_mode_is_refused`,
-  `a_device_entry_is_refused`, `a_redirect_off_https_is_refused` and
+  `a_device_entry_is_refused`, `a_redirect_off_https_is_refused`,
+  `an_archive_that_unpacks_past_its_cap_is_refused`,
+  `a_zip_entry_larger_than_it_says_is_stopped_at_its_word`,
+  `an_archive_of_too_many_entries_is_refused` and
   `an_oversized_download_installs_nothing`, each installing nothing and
   leaving no scratch, and still installs
   `a_tarball_is_unpacked_into_place_and_its_command_made_runnable`,
@@ -3321,10 +3498,13 @@ directory, granted to it as one more read-only extra folder.
   teammate's working folder, where a `.npmrc` or a `node_modules` copy
   matching the name and version can supply the package instead of the
   registry; the daily model check runs in Hotline's own empty folder and is
-  not affected. The fix is the managed install planned next, which installs
-  into a folder Hotline owns and starts the installed program directly, not
-  `npx --prefix`. The download is capped at 2 GiB, but the unpacked size is
-  not capped yet. The registry's arguments and environment are passed as
+  not affected. This risk stands: no fix is scheduled. One would install
+  into a folder Hotline owns and start the installed program directly, not
+  `npx --prefix`. The download is capped at 2 GiB and what it unpacks to at
+  8 GiB: a tar entry's size is counted before it is written and a sparse
+  entry is refused; a zip's declared sizes are counted first, then each
+  entry is written by itself and refused one byte past its declared size.
+  An archive of more than 100,000 entries is refused. The registry's arguments and environment are passed as
   published to every agent other than the two hand-pinned adapters. The
   registry's index is not signed: it is trusted as the https host serves
   it, so whoever controls that host chooses which exact versions and
@@ -3332,6 +3512,52 @@ directory, granted to it as one more read-only extra folder.
   agent runs with the host's permissions, the accepted risk of any ACP
   harness. The updater's and the speech engine build's copies of ZIP are
   older versions, behind their own signature and pinned hash.
+
+### Grok Build's Always approve
+
+- **Default:** off. A Grok Build teammate asks through Hotline's cards like
+  any harness teammate until the person picks Always approve (mode id
+  `run-everything`) in its mode picker.
+- **Grant source:** the person, per teammate, through `session.set_mode`; a
+  teammate moved from Cursor's Run Everything keeps
+  it and is told so once at its first Grok Build session (docs/sessions.md,
+  "Grok Build"). A `requirements.toml` that bars always-approve (`[ui]
+  disable_bypass_permissions_mode = true`, or `[ui] yolo = false`, in the
+  Grok home or `/etc/grok`) wins: the pick is refused with "Blocked by Grok
+  Build settings", and a teammate already in it is started without the flag,
+  its record no longer names the mode nor keeps it as the person's pick to
+  restore, and its conversation says once "Always approve is blocked by Grok
+  Build settings" (`driver/acp/grok_settings.rs` `bypass_barred`,
+  `session/start.rs` `forget_barred_mode`). The record's `modeId` is not a
+  grant source of its own: `persona.update` refuses a patch naming it.
+- **Enforcement:** the CLI is started with `--always-approve` (`--force` for
+  the legacy Cursor CLI) and `grok` sessions open, load and resume with
+  `_meta.yoloMode` (`driver/acp/modes.rs`). That is the whole of it: Hotline
+  answers no permission request for the person. What Grok still asks in
+  this mode is what it keeps asking on purpose (its `deny` and `ask` rules
+  and hooks, plan-mode approvals, questions to the person, an
+  organisation's lock), and each such request is a card, as for any
+  teammate (`driver/acp/translate.rs` `ask_permission`). Each one that
+  arrives while the launch carries the flag is logged by its shape only:
+  the tool's kind, the kinds and count of its options, and the length of
+  its title, never the title or input, which can hold a command line and
+  what is in it. That log is how the requests that still come are measured
+  before anything more is decided. The picker and the process cannot
+  disagree: the mode a session reports goes through `modes::current`, and
+  a teammate whose process carries the flag picking any other mode is
+  started again in that mode, without the flag (`modes::relaunch_for`); a
+  failed session is started again in the teammate's own mode or a listed,
+  non-launch mode it reported, never a value taken unchecked
+  (`modes::after_failure`).
+- **Proof:** `driver/acp/modes.rs`
+  `a_pick_away_from_the_launch_mode_starts_the_agent_again_without_the_flag`,
+  `a_failed_session_starts_again_in_a_mode_that_was_checked`;
+  `driver/acp/tests/turns.rs`
+  `a_request_that_still_comes_in_always_approve_is_a_card`,
+  `a_request_in_always_approve_is_logged_by_its_shape_only`;
+  `wire/tests/models.rs`
+  `a_grok_build_teammate_started_in_always_approve_picking_agent_is_started_again`;
+  `driver/acp/grok_settings.rs` `a_barred_always_approve_is_never_by_itself`.
 
 ### Harness updates (task-341)
 
@@ -3352,8 +3578,12 @@ directory, granted to it as one more read-only extra folder.
   (`winget upgrade --id <id> --exact`, the id read from the package's folder
   and refused unless it is letters, digits, dots, dashes and plus signs), or
   the CLI's own updater (`claude update`, `cursor-agent update`,
-  `opencode upgrade`). A step that exits cleanly but leaves the version
-  where it was is reported as having changed nothing. On Windows, which
+  `grok update`, `opencode upgrade`; for a legacy Grok or Cursor CLI, its
+  switch to Grok Build 2.0, `grok update --channel unified` or
+  `cursor-agent update --channel grok`, run only on the row's Switch, as it
+  moves the teammates on it to another program and sign-in). A step that
+  exits cleanly but leaves the version where it was is reported as having
+  changed nothing. On Windows, which
   will not replace a running program's file, a CLI's step that fails
   because the file is in use is run again after five seconds, three times
   in all, and then reported as in use with what to do; nothing is stopped
@@ -4398,8 +4628,8 @@ environment; no snapshot, volume or log of the desk's carries one.
 
 | Boundary | Tests | Platform |
 | --- | --- | --- |
-| Live work uses its own driver/model and call transcript, posts its file, and leaves the home agent running through correction and cancellation | `tests/call_threads/live_work.rs` `live_work_uses_its_own_driver_and_posts_its_file_without_touching_home`, `changing_and_dropping_live_work_keeps_one_call_agent_and_home_keeps_running` | Both drivers; scripted Grok, GPT Realtime and GPT-Live |
-| Front reads refuse revoked grants and direct writes; GPT-Live uses the same work admission | `tests/voice/front_tools.rs` `a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refused`, `gpt_live_delegation_uses_the_same_call_thread_work_tool` | — |
+| Live work goes into the main conversation as the person's line said on the call, under the teammate's own session and grants; it is said once, steered or queued as typed input, stopped as the person's Stop, and outlives the hang-up with its helper (ADR 0008, amended 2026-12-07) | `tests/call_threads/call_layer.rs` `work_from_a_live_call_is_the_main_conversations_and_is_said_once`, `a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_input`, `stop_on_the_call_stops_the_main_turn`, `hanging_up_leaves_the_main_work_and_its_helper_running` | Both drivers; scripted Grok, GPT Realtime and GPT-Live |
+| Front reads refuse revoked grants and direct writes; GPT-Live's delegation takes the same work route, and no adapter defines a tool | `tests/voice/front_tools.rs` `a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refused`, `gpt_live_delegation_reaches_the_main_conversation_through_the_same_route`; `tests/call_threads/call_layer.rs` `any_adapter_that_keeps_the_contract_carries_the_call_layer` | — |
 
 
 ## Desk calls on the team lead
@@ -5058,9 +5288,9 @@ names (its native CLIs and the ones it adapts) and each that has answered on
 this machine before, with no list from the last day, or no modes and no look
 in the last day, gets one quiet look (`driver/acp/models.rs`). An agent that
 refuses the session until it is signed in is recorded as wanting sign-in; the
-picker then offers Sign in, which only moves the teammate onto the agent, where
-the agent's own sign-in card runs as it always has. Nothing about the
-sign-in itself passes through the look. The look starts the agent's own launch in an empty
+switcher then offers Sign in, which signs the agent in from its row without
+moving a teammate ([Signing an agent in from the switcher](#signing-an-agent-in-from-the-switcher)).
+The look itself never signs anything in. The look starts the agent's own launch in an empty
 folder of its own (`cache/acp-look/<id>`, a plain id only), offers no file,
 terminal or auth capability, opens a session naming no MCP servers, reads the
 model picker, modes and settings, closes the agent's input, gives it three
@@ -5113,30 +5343,50 @@ nothing of the account.
   cannot be started or does not answer, the reading is the last one in
   Codex's own session logs (`driver/acp/plan/codex_log.rs`), which are also
   read after every turn.
-- **Grok Build** (`driver/acp/plan/grok_billing.rs`): the desk reads the
-  Grok CLI's sign-in itself. It reads `auth.json` in `GROK_HOME` (else
-  `~/.grok`), or `GROK_AUTH` when that holds it, and takes the `key` of only
-  the two entries the CLI signs in as
-  (`https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828`, then
-  `https://accounts.x.ai/sign-in`). It reads nothing, and sends nothing, when
-  the entry is in `api_key` mode, when `XAI_API_KEY` is set, when any
-  `GROK_*` setting that chooses another issuer, client, principal, auth
-  command, proxy, models endpoint or config is set, or when the CLI's
-  `config.toml`, `managed_config.toml` or `requirements.toml` (in the Grok
-  home or `/etc/grok`) has an `auth`, `grok_com_config` or `endpoints`
-  section. The token is sent once, as the bearer of one `GET
-  https://cli-chat-proxy.grok.com/v1/billing?format=credits` over rustls with
-  a ten-second bound, and dropped. It is never logged, written, kept, put in
-  a reading, on the wire, in the window or in an error; an error names the
-  failure in the desk's own words (a status code, a timeout), never the
-  response's body. The desk never refreshes the token or writes the file: an
-  expired sign-in is no reading until the CLI signs in again.
+- **Grok Build** (`driver/acp/plan/grok_cli.rs`): the CLI teammates are
+  started with (`grok agent stdio`, or `cursor-agent` as resolved in
+  docs/sessions.md, "Grok Build") is started the same way
+  (`cache/plan-read/grok-build`), sent `initialize` and `_x.ai/billing`
+  (Grok 1.x answers it), and, only when that is unknown (-32601),
+  `_x.ai/account/usage` (Grok Build 2.0), all with no parameters; never
+  `authenticate`, `session/new` or a prompt. It is ended the same way. The
+  CLI reads its own sign-in. The desk reads no Grok sign-in: through 0.51 it
+  read `auth.json` in the Grok home (or `GROK_AUTH`) and sent its token to
+  xAI's billing endpoint when the CLI could not say; that read and that
+  request are gone, and a CLI that cannot say (signed out, too old, slow)
+  is no reading. What the desk reads of the Grok home now holds no
+  credential: `models_cache.json` (Grok 1.x's model list, read only while
+  the legacy CLI is the one in use); `config.toml` and
+  `managed_config.toml` (and `/etc/grok/managed_config.toml`), parsed as
+  TOML for `[ui] permission_mode` and `[ui] yolo` only, for the warning in
+  docs/sessions.md; and `requirements.toml` (and
+  `/etc/grok/requirements.toml`) for `[ui] disable_bypass_permissions_mode`
+  and `[ui] yolo` only (`driver/acp/grok_settings.rs`). For the legacy
+  Cursor CLI, `approvalMode` in `~/.cursor/cli-config.json`.
+- **Google Antigravity** (`driver/acp/plan/agy_usage.rs`): the `agy`
+  binary its teammates run on (`agy acp`, 1.5.26 or later, the person's
+  own, chosen in `driver/acp/registry.rs`) is run as `agy usage --json` in an empty folder
+  (`cache/plan-read/antigravity-acp`), with the environment those teammates
+  get (the desk's own `HOME`), `AGY_CLI_DISABLE_AUTO_UPDATE=true`, no stdin,
+  ten seconds and 256 KB of stdout; one still running is killed with its
+  group. Sessions and the read both use the CLI's own profile
+  (`~/.gemini/antigravity-cli`), so the quota is the sessions' sign-in's.
+  The desk reads, copies and keeps no token. While the teammates run on the
+  registry's packaged server (no `agy` new enough of the person's own),
+  nothing is read. Its
+  stderr is kept only to tell "not signed in" and "too old" apart, in one
+  line of the desk's log in the desk's own words; nothing it writes is
+  logged or shown. Choosing the `agy` asks each candidate `agy --version`
+  once per file, with the same no-update variable, no stdin and a
+  three-second bound.
 
 | Boundary | Proof |
 | --- | --- |
+| `agy usage` runs once, with the binary and `HOME` the sessions run on, no stdin and no update; a slow one is killed with its group; signed out, too old, failed or garbled is no reading | `driver/acp/plan/agy_usage.rs` `the_quota_is_read_with_the_agy_and_home_the_sessions_run_on`, `agy_is_asked_once_without_updating_with_the_teammates_environment`, `a_slow_agy_is_killed_when_its_time_is_up_with_what_it_started`, `signed_out_older_failing_or_garbled_agy_is_no_reading` |
+| A failed `agy usage` is logged in the desk's words, never its own | `driver/acp/plan/agy_usage.rs` `why_a_failed_agy_gave_nothing_is_said_in_the_desks_words_never_its_own` |
 | The Claude CLI is sent only control requests, never a user message, and exits when its stdin closes; a login without plan limits is no reading | `driver/acp/plan/claude_cli.rs` `the_cli_is_asked_its_account_and_usage_and_nothing_else`, `a_login_whose_plan_limits_do_not_apply_has_no_reading` |
 | A CLI that never answers is killed, its group with it, when its time is up | `driver/acp/plan/claude_cli.rs` `a_cli_that_never_answers_is_killed_when_its_time_is_up` |
 | `codex app-server` is greeted and asked only its rate limits and its models; one that cannot be reached leaves the reading to Codex's logs | `driver/acp/plan/codex_server.rs` `the_app_server_is_greeted_then_asked_its_rate_limits_and_models`; `driver/acp/plan.rs` `codex_is_read_from_its_app_server_and_from_its_logs_when_that_cannot_be_reached` |
-| Grok's token is the bearer of the one billing request; an API key, another deployment's sign-in, an override or a config section that chooses another account sends nothing | `driver/acp/plan/grok_billing.rs` `the_sign_ins_token_is_the_bearer_of_one_billing_request`, `another_account_or_deployment_or_an_api_key_is_left_to_the_cli` |
-| No error says the token, whatever the endpoint answers or the file holds | `driver/acp/plan/grok_billing.rs` `a_failed_request_never_says_the_token` |
+| The Grok CLI is greeted and asked only its billing, then its account's use when billing is unknown; never a sign-in or a session; it exits when its stdin closes, or is killed when its time is up | `driver/acp/plan/grok_cli.rs` `the_cli_is_greeted_then_asked_its_billing_and_nothing_else`, `grok_build_2_is_asked_its_account_usage_once_billing_is_unknown`, `a_cli_that_never_answers_is_killed_when_its_time_is_up` |
+| A Grok CLI that cannot say gives no plan, and nothing else is asked: the desk reads no Grok sign-in | `driver/acp/plan.rs` `grok_is_read_from_its_cli_only` |
 | The room reads only the logins its teammates run on, each once a round and not while its reading is fresh; Hotline Agent's is never read | `session/tests/plan.rs` `the_desk_reads_each_login_its_teammates_run_on` |

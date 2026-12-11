@@ -160,50 +160,51 @@ describe("the pane's sections, built from a recorded turn", () => {
 	});
 });
 
-describe("the composer's slot while a teammate works (epic-42)", () => {
-	async function row(work: { activity: Activity; open?: boolean }, onToggle: () => void = () => {}) {
-		const { Composer } = await import("../src/components/Composer");
-		await act(async () =>
-			root.render(
-				<Composer
-					personaId="ada"
-					name="Ada"
-					state="thinking"
-					replyQuote={null}
-					onSend={() => {}}
-					onCancel={() => {}}
-					onClearReply={() => {}}
-					work={{ sleeping: false, open: false, onToggle, ...work }}
-				/>,
-			),
-		);
-		return container.querySelector<HTMLButtonElement>("button.composer-work")!;
+describe("the status pill while a teammate works (epic-42, owner 2026-12-09)", () => {
+	async function row(work: { activity: Activity; open?: boolean; sleeping?: boolean }, onToggle: () => void = () => {}) {
+		const { StatusPill } = await import("../src/components/StatusPill");
+		await act(async () => root.render(<StatusPill sleeping={false} open={false} onToggle={onToggle} {...work} />));
+		return container.querySelector<HTMLButtonElement>(".status-pill > button.status-pill-key")!;
 	}
 
 	test("the teammate's own words beside the mark, and no step count, chevron or word of the desk's", async () => {
 		const button = await row({ activity: { phase: "read", word: "Reading the lease" } });
 		expect(button.querySelector(".glyph")).not.toBeNull();
-		expect(button.querySelector(".composer-work-word")?.textContent).toBe("Reading the lease");
+		expect(button.querySelector(".status-pill-word")?.textContent).toBe("Reading the lease");
 		expect(button.textContent).toBe("Reading the lease");
-		expect(button.querySelector(".composer-work-chevron")).toBeNull();
+		expect(button.querySelector(".status-pill-chevron")).toBeNull();
 		expect(button.title).toBe("Show the path");
 	});
 
-	test("the slot adds no words of its own: a mark handed none, as it hangs up, is the mark alone, with its name for a screen reader", async () => {
+	test("the desk's stock words are not drawn: the mark alone, named by them for a screen reader; the teammate's own words are words", async () => {
+		for (const word of ["Getting started", "Thinking", "Working on it"]) {
+			const button = await row({ activity: { phase: "thinking", word } });
+			expect(button.querySelector(".glyph")).not.toBeNull();
+			expect(button.textContent).toBe("");
+			expect(button.getAttribute("aria-label")).toBe(word);
+			expect(button.hasAttribute("data-bare")).toBe(true);
+		}
+		const own = await row({ activity: { phase: "thinking", word: "Thinking it through" } });
+		expect(own.textContent).toBe("Thinking it through");
+		expect(own.hasAttribute("data-bare")).toBe(false);
+		const helpers = await row({ activity: { phase: "rest", word: "2 helpers working" } });
+		expect(helpers.textContent).toBe("2 helpers working");
+	});
+
+	test("the pill adds no words of its own: a mark handed none, as it hangs up, is the mark alone, with its name for a screen reader", async () => {
 		const button = await row({ activity: { phase: "execute", word: "" } });
 		expect(button.querySelector(".glyph")).not.toBeNull();
-		expect(button.querySelector(".composer-work-word")).toBeNull();
+		expect(button.querySelector(".status-pill-word")).toBeNull();
 		expect(button.textContent).toBe("");
 		expect(button.getAttribute("aria-label")).toBe("Show the path");
 	});
 
-	test("new words come in as new words, so they fade in rather than change in place", async () => {
-		const first = (await row({ activity: { phase: "search", word: "Finding plumbers near you" } })).querySelector(".composer-work-word");
-		const same = (await row({ activity: { phase: "search", word: "Finding plumbers near you" } })).querySelector(".composer-work-word");
-		expect(same).toBe(first);
-		const next = (await row({ activity: { phase: "edit", word: "Filling out form T-128" } })).querySelector(".composer-work-word");
-		expect(next).not.toBe(first);
-		expect(next?.textContent).toBe("Filling out form T-128");
+	test("new words replace the old in place, and the mark stays where it is", async () => {
+		const first = await row({ activity: { phase: "search", word: "Finding plumbers near you" } });
+		const mark = first.querySelector(".glyph");
+		const next = await row({ activity: { phase: "edit", word: "Filling out form T-128" } });
+		expect(next.querySelector(".glyph")).toBe(mark);
+		expect(next.querySelector(".status-pill-word")?.textContent).toBe("Filling out form T-128");
 	});
 
 	test("pressed, it opens the running turn's path, and reads as open while the pane shows it", async () => {
@@ -218,8 +219,72 @@ describe("the composer's slot while a teammate works (epic-42)", () => {
 
 	test("Needs you stays the desk's own: amber, with what waits, and its chevron", async () => {
 		const button = await row({ activity: { phase: "blocked", word: "Needs you · Allow rm -rf build" } });
-		expect(button.hasAttribute("data-blocked")).toBe(true);
-		expect(button.querySelector(".composer-work-word")?.textContent).toBe("Needs you · Allow rm -rf build");
-		expect(button.querySelector(".composer-work-chevron")).not.toBeNull();
+		expect(container.querySelector(".status-pill")!.hasAttribute("data-blocked")).toBe(true);
+		expect(button.querySelector(".status-pill-word")?.textContent).toBe("Needs you · Allow rm -rf build");
+		expect(button.querySelector(".status-pill-chevron")).not.toBeNull();
+		expect(button.title).toBe("Show the steps");
+	});
+
+	test("helpers at work: the mark rests and the words step back; going to sleep, it fades and takes no press", async () => {
+		await row({ activity: { phase: "rest", word: "1 helper working" } });
+		expect(container.querySelector(".status-pill")!.hasAttribute("data-resting")).toBe(true);
+		await row({ activity: { phase: "rest", word: "" }, sleeping: true });
+		expect(container.querySelector(".status-pill")!.hasAttribute("data-sleeping")).toBe(true);
+	});
+
+	test("the conversation's pill has no Stop: Stop stays in the message box", async () => {
+		await row({ activity: { phase: "thinking", word: "Thinking" } });
+		expect(container.querySelector(".status-pill-stop")).toBeNull();
+		const { Composer } = await import("../src/components/Composer");
+		await act(async () => root.render(<Composer personaId="ada" name="Ada" state="thinking" replyQuote={null} onSend={() => {}} onCancel={() => {}} onClearReply={() => {}} />));
+		const composer = container.querySelector(".composer")!;
+		expect(composer.querySelector('[aria-label="Interrupt"]')).not.toBeNull();
+		// One row: the plus, the words, Stop and the voice keys; the mark is not in the box.
+		expect(composer.querySelector(".glyph")).toBeNull();
+		expect(composer.hasAttribute("data-rows")).toBe(false);
+	});
+
+	test("Stop in the message box is a fuller square: 10px, its corners 2px round", async () => {
+		const { Composer } = await import("../src/components/Composer");
+		await act(async () => root.render(<Composer personaId="ada" name="Ada" state="thinking" replyQuote={null} onSend={() => {}} onCancel={() => {}} onClearReply={() => {}} />));
+		const square = container.querySelector('.composer [aria-label="Interrupt"] svg rect')!;
+		expect(container.querySelector('.composer [aria-label="Interrupt"] svg')?.getAttribute("width")).toBe("16");
+		expect([square.getAttribute("width"), square.getAttribute("height"), square.getAttribute("rx")]).toEqual(["10", "10", "2"]);
+	});
+
+	describe("its row over the message box", () => {
+		const thinking = { activity: { phase: "thinking", word: "Thinking" } as Activity, sleeping: false, open: false, onToggle() {} };
+		async function rowOf(status: typeof thinking | undefined) {
+			const { StatusRow } = await import("../src/components/StatusPill");
+			await act(async () => root.render(<StatusRow status={status} />));
+			return container.querySelector<HTMLElement>(".status-row")!;
+		}
+		const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+
+		test("idle, it holds no room: the row is closed and empty", async () => {
+			const row = await rowOf(undefined);
+			expect(row.hasAttribute("data-open")).toBe(false);
+			expect(row.querySelector(".status-pill")).toBeNull();
+		});
+
+		test("it opens as work starts and stays open through new words, a handoff and a moment's gap; it closes only once truly idle", async () => {
+			const { ROW_CLOSE_MS } = await import("../src/components/StatusPill");
+			expect((await rowOf(undefined)).hasAttribute("data-open")).toBe(false);
+			expect((await rowOf(thinking)).hasAttribute("data-open")).toBe(true);
+			expect((await rowOf({ ...thinking, activity: { phase: "read", word: "Reading the lease" } })).hasAttribute("data-open")).toBe(true);
+			expect((await rowOf({ ...thinking, activity: { phase: "rest", word: "1 helper working" } })).hasAttribute("data-open")).toBe(true);
+			// A gap between one state and the next, shorter than the close: the row never shuts.
+			expect((await rowOf(undefined)).hasAttribute("data-open")).toBe(true);
+			await wait(ROW_CLOSE_MS / 2);
+			expect((await rowOf({ ...thinking, activity: { phase: "blocked", word: "Needs you" } })).hasAttribute("data-open")).toBe(true);
+			await wait(ROW_CLOSE_MS + 50);
+			expect(container.querySelector(".status-row")!.hasAttribute("data-open")).toBe(true);
+			// Idle for good: it closes after the wait, and the pill is gone at once.
+			const idle = await rowOf(undefined);
+			expect(idle.querySelector(".status-pill")).toBeNull();
+			expect(idle.hasAttribute("data-open")).toBe(true);
+			await wait(ROW_CLOSE_MS + 50);
+			expect(container.querySelector(".status-row")!.hasAttribute("data-open")).toBe(false);
+		});
 	});
 });

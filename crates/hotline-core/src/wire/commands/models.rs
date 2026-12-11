@@ -363,18 +363,17 @@ fn remember_on_desk(log: &Log, key: &str, level: &str) -> Result<(), String> {
     update_settings(log, patch).map(|_| ())
 }
 
-/// How long a switch of agent waits for a busy teammate to finish its turn
-/// before it gives up and leaves the record to take effect on the next start.
-const SWITCH_PATIENCE: std::time::Duration = std::time::Duration::from_hours(6);
-
 /// Moves a teammate to another agent, with a model when one is named.
 ///
 /// The record is written at once, so a desk that restarts starts the
-/// teammate on the new agent. The new agent's saved session is withdrawn
+/// teammate on the new agent. The teammate is then brought up on it, and
+/// put back on the agent, model and effort it ran on when it does not start
+/// (`session/switch.rs`); a refusal before the write, or a start that fails,
+/// is said on the switcher's row through the teammate's session info. The new agent's saved session is withdrawn
 /// first: the teammate starts it fresh, seeded from the chapter like any
 /// new session, and never reopens one it left earlier (A→B→A). A turn in
-/// progress is not cut short: the live session restarts on the new agent
-/// once the teammate is idle, and the switch lands on its next turn. The
+/// progress is not cut short: the switch waits for it and lands as it ends,
+/// and a line said meanwhile waits too and goes to the new agent. The
 /// person's Always for colleagues to hand it work goes: it was given for the
 /// agent it ran on.
 pub(super) async fn set_backend(
@@ -385,19 +384,27 @@ pub(super) async fn set_backend(
     model_id: Option<&str>,
 ) -> Result<SessionInfo, String> {
     let persona = living(log, persona_id)?;
-    match room
-        .backends()
-        .await
-        .into_iter()
-        .find(|backend| backend.id == backend_id)
-    {
-        None => return Err(format!("There is no agent {backend_id} on this desk.")),
+    // A refusal changes nothing, and the switcher's row for the agent says why.
+    let refused = |kind: &str, said: String| {
+        room.agent_switch_refused(persona_id, backend_id, kind, &said);
+        Err(said)
+    };
+    match room.backend(backend_id).await {
+        None => {
+            return refused(
+                "no_agent",
+                format!("There is no agent {backend_id} on this desk."),
+            );
+        }
         Some(backend) if backend.unavailable.is_some() => {
-            return Err(format!(
-                "{} is not ready: {}",
-                backend.name,
-                backend.unavailable.unwrap_or_default()
-            ));
+            return refused(
+                "not_ready",
+                format!(
+                    "{} is not ready: {}",
+                    backend.name,
+                    backend.unavailable.unwrap_or_default()
+                ),
+            );
         }
         Some(_) => {}
     }
@@ -417,7 +424,7 @@ pub(super) async fn set_backend(
             None => Ok(room.info(persona_id)),
         };
     }
-    let taken = {
+    let (taken, token) = {
         let gate = room.policy_update_lock();
         let _held = gate.lock().await;
         let mut moved = living(log, persona_id)?;
@@ -429,16 +436,27 @@ pub(super) async fn set_backend(
         moved.model_id = model_id.map(str::to_string);
         moved.effort_id = None;
         moved.config_choices.clear();
+        // Nor its mode: a teammate arrives on an agent in that agent's
+        // default, and Always approve needs a new press each time it does.
+        moved.mode_id = None;
         moved.updated_at = chrono::Utc::now().timestamp_millis();
         // The person's Always to hand it work was given for the agent it ran
         // on: on another one it is suspended and asks once, and back on that
         // one it is in force again (`session/consent.rs`).
         room::append_persona(log, &moved)?;
         room::clear_checkpoint(log, persona_id, backend_id)?;
+        // The switch is on its way from here: the agent it ran on is kept to
+        // go back to, should the new one not start.
+        let token = room.agent_switch_begin(
+            persona_id,
+            &previous,
+            backend_id,
+            busy(room.info(persona_id).state),
+        );
         // A harness runs as the person, who could read a protected key out
         // of its computer, so the keys it was handed protected are held back
         // from now on and its running computer is stopped with them.
-        super::persona::computer_taken(&previous, &moved)
+        (super::persona::computer_taken(&previous, &moved), token)
     };
     let stopped = match taken {
         Some(taken) => {
@@ -452,21 +470,11 @@ pub(super) async fn set_backend(
     {
         write_last_model(log, model)?;
     }
-    if busy(room.info(persona_id).state) {
-        let room = room.clone();
-        let persona_id = persona_id.to_string();
-        tokio::spawn(async move {
-            let started = std::time::Instant::now();
-            while busy(room.info(&persona_id).state) && started.elapsed() < SWITCH_PATIENCE {
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            }
-            if let Err(error) = room.reattach(&persona_id).await {
-                eprintln!("{persona_id} did not restart on its new agent: {error}");
-            }
-        });
-    } else {
-        room.reattach(persona_id).await?;
-    }
+    // The teammate comes up on its new agent, or, when that does not start,
+    // goes back to the one it ran on (`session/switch.rs`). The answer does
+    // not wait for it: an agent can take a minute to start. One in the middle
+    // of a turn is left waiting for it, and the turn's end lands it.
+    room.agent_switch(persona_id, token).await?;
     stopped?;
     Ok(offered_info(log, room, persona_id))
 }
@@ -784,6 +792,8 @@ mod welcome_tests {
             unavailable: unavailable.map(str::to_string),
             models: None,
             sign_in: None,
+            checking: None,
+            link: None,
         }
     }
 

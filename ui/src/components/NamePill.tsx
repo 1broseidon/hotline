@@ -6,6 +6,7 @@ import { AgentBadge } from "../ui/AgentBadge";
 import type { ConfigChoice } from "../generated/contract";
 import { ModelWords } from "./Pickers";
 import type { Connection, RosterEntry } from "../wire";
+import type { Calm } from "../calm";
 
 /*
  * The conversation's header as the phone draws it (owner, 2026-11-29: "a
@@ -28,9 +29,13 @@ export type PillLine = { text: string; tone?: "needs" | "danger" | undefined } |
  * word; a teammate at rest or stopped says nothing, since whether a session
  * is up is plumbing the window never reports.
  */
-export function conversationLine(connection: Connection, entry: RosterEntry): PillLine {
-	if (connection === "connecting") return { text: "Connecting…" };
-	if (connection === "closed") return { text: "Reconnecting…" };
+export function conversationLine(connection: Connection, entry: RosterEntry, calm: Calm, unpaired = false): PillLine {
+	// The desk's state is read calmly (calm.ts, `windowUp`): a drop or a connect in progress
+	// says nothing, reconnecting is the pill's slow amber ring and no words, and only a desk
+	// away says so. A desk that no longer pairs with this computer says so at once.
+	if (connection === "outdated") return { text: "Needs a newer Hotline", tone: "danger" };
+	if (unpaired) return { text: "Unpaired", tone: "danger" };
+	if (calm === "away") return { text: "Can't reach desk", tone: "needs" };
 	const state = shownState(entry.session);
 	if (state === "starting") return { text: "Starting…" };
 	if (state === "error") return { text: "Error", tone: "danger" };
@@ -49,6 +54,7 @@ export function NamePill({
 	hint,
 	onPress,
 	models,
+	reconnecting = false,
 }: {
 	/** Whose face it shows; a thread drawn on its own, with no teammate named, has none. */
 	entry?: RosterEntry | undefined;
@@ -60,6 +66,8 @@ export function NamePill({
 	onPress(): void;
 	/** Hotline Agent's models: given, the pill says what runs the teammate while the pointer is over it. */
 	models?: ConfigChoice[] | undefined;
+	/** The desk is reconnecting past the grace (calm.ts): a slow amber ring travels the pill's edge, and nothing else changes. */
+	reconnecting?: boolean;
 }) {
 	const blinking = entry !== undefined && faceBlinks(entry);
 	const working = entry !== undefined && isWorking(entry.session);
@@ -70,9 +78,10 @@ export function NamePill({
 		<button
 			type="button"
 			className="lifted name-pill"
+			data-reconnecting={reconnecting || undefined}
 			onMouseEnter={tells ? () => setOver(true) : undefined}
 			onMouseLeave={tells ? () => setOver(false) : undefined}
-			aria-label={[title, working ? "working" : "", line?.text ?? ""].filter((part) => part !== "").join(", ")}
+			aria-label={[title, working ? "working" : "", reconnecting ? "reconnecting" : "", line?.text ?? ""].filter((part) => part !== "").join(", ")}
 			title={hint}
 			onClick={onPress}
 		>

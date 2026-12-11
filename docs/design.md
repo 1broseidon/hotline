@@ -1002,10 +1002,10 @@ note includes only new work even when timestamps tie. New input during the
 summary causes it to be retried before publication; queue admission and final
 parking share a gate. If no summariser answers, the post explicitly says so
 and links to the transcript. The front's Digest and five-minute summaries
-are gone. Live voices use `work_on_it` to start or steer one clone on the
-call thread, on the teammate's selected model and harness. The whole call
-so far is its brief. Reads still run beside it; the home session is never
-interrupted. Stop cancels the call's work and drops queued changes. Speech
+are gone. Live voices use `tell_teammate` to put the person's words, quoted,
+into the main conversation, or `start_helper` for a work thread of the
+teammate's that reports to the chat (ADR 0008, amended 2026-12-07). Reads
+still run beside them. `stop` ends one helper, the main turn or all. Speech
 from both sides and each read/work tool are written in order on the thread.
 Live text is buffered until completion or a work boundary; repeated updates
 still fold by id. An interruption keeps the generated text before its cut
@@ -1188,7 +1188,7 @@ do not establish real-provider VAD timing, which needs the Linux audio QA pass.
 Live work admission also checks the caller's finalized words. English dictation
 opened by “draft”, “say” or “write” and ending in a dangling connector, article
 or verb (such as “saying that” or “the fog horn should”) stays unfinished across
-provider turns. A `work_on_it` attempt receives a silent wait result, even if
+provider turns. A `tell_teammate` attempt receives a silent wait result, even if
 its arguments invent a complete sentence. Silence alone never releases it;
 caller continuation closes the phrase, and the front requests the complete
 work again. Stop remains available. When a tool beats transcription after
@@ -1489,7 +1489,7 @@ changes nothing else about a teammate: its own model, memory and tools stay
 its own. A desk call opens the lead's own call thread and voice front. The
 front answers roster questions with `list_teammates` and puts named work in
 the teammate's inbox with `send`, `wants: work`, saying whose inbox it is in;
-a question for a colleague goes through `work_on_it` to the lead's own
+a question for a colleague goes through `tell_teammate` to the lead's own
 session, which asks it.
 The live desk call and current lead together let that item in without a
 first-contact card; a direct call, DM, stopped call or former lead does not
@@ -1527,7 +1527,8 @@ A link trusts the other desk's own Noise key, not a device key, and its
 channel is answered under the link seat: a linked desk publishes its
 teammates and delivers messages, and every other command and subscription
 is refused before it runs. The desk that made the link dials the other's
-`/v2/link`, directly or through its relay, and redials until the link ends;
+`/v2/link`, directly or through its relay, and redials until the link ends
+(quickly at first, every five minutes once the other desk has been away five);
 the channel then carries both directions, so a laptop behind NAT is never
 dialled.
 
@@ -1593,7 +1594,15 @@ where it had a switcher. The screen follows the teammate: opening one on
 another desk makes that desk the one the window talks to, so its settings,
 computer and files are that desk's, and nothing is switched by hand. A desk
 that cannot be reached keeps its teammates listed, dimmed, as they last
-were.
+were, once it has been away a minute, and that look then holds until the
+desk is back; a drop shows nothing for eight
+seconds, then reads as reconnecting: the conversation's name pill keeps its
+name with a slow amber arc going round it (`ui/src/calm.ts`). Away, the
+pill says "Can't reach desk"; unpaired, "Unpaired"; a core too old for the
+window, "Needs a newer Hotline". The pill is the one notice: the rail and
+the message box say nothing of the connection. A pane with no conversation
+has no pill and says nothing; Settings › Desks names each desk's state.
+Nothing flips for a blip, and coming back shows at once.
 
 ### Cards use the call without moving their authority into the model
 

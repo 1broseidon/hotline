@@ -6,7 +6,8 @@
 //! a gap is visible and nothing is queued without a bound.
 
 use super::front::{self, FRONT_LINE_PREFIX};
-use super::front_prompt::{self, Behind, Line, Speaker as LineSpeaker, Start};
+use super::front_context::Shape;
+use super::front_prompt::{self, Behind, Start};
 use super::front_tools::FrontTools;
 use super::heard::{Playback, Stop};
 use super::realtime::{
@@ -38,11 +39,26 @@ pub(super) struct Front {
     /// Absent while the provider is connecting.
     input: Option<RealtimeInput>,
     mic_rate: u32,
+    /// The rate the front's model hears at ([`Realtime::input_rate`]).
+    heard_rate: u32,
     mic_seq: Option<u32>,
     out_seq: u32,
     interrupted: bool,
     pub(super) responding: bool,
+    /// The desk's fixed notices for the front to say, taken by the loop
+    /// that carries the front ([`Calls::front_notice`]).
+    notices: Option<mpsc::UnboundedSender<Notice>>,
 }
+
+/// A fixed notice for the front to say, and where to answer whether it was
+/// handed to the voice.
+type Notice = (String, tokio::sync::oneshot::Sender<Result<(), String>>);
+
+/// How long a notice waits for the front to take it before it is pushed.
+const NOTICE_WAIT: Duration = Duration::from_secs(10);
+
+/// What the front says once a lost connection is back.
+const BACK_ON_THE_CALL: &str = "We're back on the same call.";
 
 impl Front {
     pub(super) fn new(asked_rate: Option<u32>) -> Self {
@@ -51,10 +67,12 @@ impl Front {
             mic_rate: asked_rate
                 .filter(|rate| MIC_RATES.contains(rate))
                 .unwrap_or(FRONT_RATE),
+            heard_rate: FRONT_RATE,
             mic_seq: None,
             out_seq: 0,
             interrupted: false,
             responding: false,
+            notices: None,
         }
     }
 
@@ -63,6 +81,16 @@ impl Front {
             input_rate: self.mic_rate,
             output_rate: FRONT_RATE,
         }
+    }
+}
+
+/// The person's microphone audio at the rate the front's model hears: as it
+/// came when the two match, else resampled.
+fn to_front(pcm: Vec<u8>, mic_rate: u32, heard_rate: u32) -> Vec<u8> {
+    if mic_rate == heard_rate {
+        pcm
+    } else {
+        resample(&pcm, mic_rate, heard_rate)
     }
 }
 
@@ -99,15 +127,29 @@ impl Calls {
         }
     }
 
-    /// A fixed notice still uses the selected live voice while it is available.
+    /// A fixed notice still uses the selected live voice while it is
+    /// available. It goes through the loop that carries the front, as a
+    /// result does, so it uses up the person's words there
+    /// ([`front::Front::gives`]); one the front does not take is an error,
+    /// and pushed.
     pub(super) async fn front_notice(&self, id: &str, text: &str) -> Result<(), String> {
-        let input = self.change(id, |call| {
-            Ok(call.front.as_ref().and_then(|front| front.input.clone()))
+        let notices = self.change(id, |call| {
+            Ok(call
+                .front
+                .as_ref()
+                .filter(|front| front.input.is_some())
+                .and_then(|front| front.notices.clone()))
         })?;
-        if let Some(input) = input {
-            input.say(text).await.map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        let Some(notices) = notices else {
+            return Ok(());
+        };
+        let gone = || "The live voice is no longer on the call.".to_string();
+        let (said, taken) = tokio::sync::oneshot::channel();
+        notices.send((text.into(), said)).map_err(|_| gone())?;
+        tokio::time::timeout(NOTICE_WAIT, taken)
+            .await
+            .map_err(|_| "The live voice did not take the notice.".to_string())?
+            .map_err(|_| gone())?
     }
 
     /// Whether the login or key a front was opened with is still connected.
@@ -124,14 +166,28 @@ impl Calls {
             .unwrap_or(false)
     }
 
-    /// What the front is told before the call: on a call to a teammate, its
-    /// name, the open chapter's handoff note and the latest lines of its DM
-    /// said in words; on a desk call, only how to behave.
-    fn front_instructions(&self, persona: Option<&Persona>, tools: &[front::Tool]) -> String {
+    /// What the front is told for the whole call: on a call to a teammate,
+    /// who it is and the tools it holds; on a desk call, only how to behave.
+    /// A model that `delegates` is told who it is and how to delegate, in the
+    /// words its own client uses, and holds no tools by name
+    /// ([`front_prompt::delegating_instructions`]). The teammate's main
+    /// conversation is not here: it changes while the call is up, so it
+    /// rides the context ([`Calls::front_context`]).
+    fn front_instructions(
+        &self,
+        persona: Option<&Persona>,
+        tools: &[front::Tool],
+        delegates: bool,
+    ) -> String {
         let settings = hotline_room::room::settings(&self.log);
         let person = settings
             .get("personName")
             .and_then(serde_json::Value::as_str);
+        let prompt = if delegates {
+            front_prompt::delegating_instructions
+        } else {
+            front_prompt::instructions
+        };
         let Some(persona) = persona else {
             let roster: Vec<_> = hotline_room::room::roster(&self.log)
                 .into_iter()
@@ -139,7 +195,7 @@ impl Calls {
                 .collect();
             return format!(
                 "{}\nRoster (data): {}",
-                front_prompt::instructions(
+                prompt(
                     &Behind::Desk,
                     &Start {
                         person,
@@ -149,37 +205,12 @@ impl Calls {
                 super::dispatcher::untrusted(&serde_json::json!(roster))
             );
         };
-        let tape = self.log.load(&StreamId::Tape(persona.id.clone()));
-        let handoff = tape
-            .iter()
-            .rev()
-            .filter(|event| event["kind"] == "chapter")
-            .find_map(|event| event["note"].as_str());
-        let recent: Vec<Line> = tape
-            .iter()
-            .filter_map(|event| {
-                let speaker = match event["kind"].as_str()? {
-                    "user" => LineSpeaker::Person,
-                    "agent" => LineSpeaker::Teammate,
-                    _ => return None,
-                };
-                Some(Line {
-                    speaker,
-                    text: event["text"].as_str()?,
-                })
-            })
-            .collect();
-        front_prompt::instructions(
+        prompt(
             &Behind::Teammate {
                 public_name: &persona.name,
                 voice: &persona.goal,
             },
-            &Start {
-                person,
-                handoff,
-                recent: &recent,
-                tools,
-            },
+            &Start { person, tools },
         )
     }
 
@@ -242,7 +273,7 @@ impl Calls {
         if bytes.is_empty() || bytes.len() > CHUNK_LIMIT || bytes.len() % 2 != 0 {
             return Err("Send at most 32 KiB of PCM16 per chunk.".into());
         }
-        let (input, rate) = self.change(id, |call| {
+        let (input, mic_rate, heard_rate) = self.change(id, |call| {
             if call.state == VoiceState::Held {
                 return Err("Resume the call before speaking.".into());
             }
@@ -255,13 +286,9 @@ impl Calls {
                 .input
                 .clone()
                 .ok_or("The front is still connecting.")?;
-            Ok((input, front.mic_rate))
+            Ok((input, front.mic_rate, front.heard_rate))
         })?;
-        let pcm = if rate == FRONT_RATE {
-            bytes
-        } else {
-            resample(&bytes, rate, FRONT_RATE)
-        };
+        let pcm = to_front(bytes, mic_rate, heard_rate);
         input
             .try_push_audio(pcm)
             .map_err(|_| "The front is behind. Drop this audio and send the next.".to_string())
@@ -355,6 +382,9 @@ impl Calls {
                 Some(FrontProvider::OpenAi) => {
                     "The realtime voice needs an OpenAI API key in Settings."
                 }
+                Some(FrontProvider::Gemini) => {
+                    "The realtime voice needs a Google API key in Settings."
+                }
                 _ => "The realtime voice needs an xAI sign-in or API key in Settings.",
             }
             .to_string()
@@ -420,26 +450,42 @@ impl Calls {
             .as_ref()
             .map(|tools| tools.definitions())
             .unwrap_or_default();
-        let mut instructions = self.front_instructions(persona.as_ref(), &desk_definitions);
-        if desk_definitions.iter().any(|tool| tool.name == "send") {
-            instructions.push_str("\nYou are answering the desk as team lead. Answer roster questions yourself with list_teammates. Keep the spoken answer short: names and what each teammate is working on, or idle. Do not recite models, tools or machine reach unless the person asks for those details. When the person names a teammate to do work, use send with wants work, a short title and their words unchanged as the message. Say whose inbox it is in once it is sent. This routing is the exception to work_on_it and to not mentioning handoffs: never send named work through work_on_it. A question, a note or a check for a teammate is not work and is not sent from the call: use work_on_it with the person's words, and your own session asks them or passes it on; never turn it into a work item to get it through. If the name is ambiguous, ask which teammate. You cannot stop or reassign another teammate's work; that stays the person's choice.");
+        // A model with no tools of its own delegates in plain words, and the
+        // core routes each delegation to the tool it stands for
+        // ([`front::Front::delegation`]); it is told so, and of no tool.
+        let delegates = realtime.delegates();
+        let mut instructions =
+            self.front_instructions(persona.as_ref(), &desk_definitions, delegates);
+        let lead = desk_definitions.iter().any(|tool| tool.name == "send") && !delegates;
+        let tools: Vec<front::Tool> = front::tools(speaks)
+            .into_iter()
+            .chain(desk_definitions)
+            .collect();
+        if lead {
+            instructions.push_str("\nYou are answering the desk as team lead. Answer roster questions yourself with list_teammates. Keep the spoken answer short: names and what each teammate is working on, or idle. Do not recite models, tools or machine reach unless the person asks for those details. When the person names a teammate to do work, use send with wants work, a short title and their words unchanged as the message. Say whose inbox it is in once it is sent. This routing is the exception to tell_teammate and to not mentioning handoffs: never send named work through tell_teammate. A question, a note or a check for a teammate is not work and is not sent from the call: use tell_teammate with the person's words, and your own session asks them or passes it on; never turn it into a work item to get it through. If the name is ambiguous, ask which teammate. You cannot stop or reassign another teammate's work; that stays the person's choice.");
         }
         let config = RealtimeConfig {
-            instructions: self.front_context(&id, &instructions, None),
+            instructions: self.front_context(&id, &instructions, None, Shape::of(delegates, true)),
             voice: self.front_voice(persona.as_ref()),
-            tools: front::tools()
+            tools: tools
                 .into_iter()
-                .chain(desk_definitions)
                 .map(|tool| RealtimeTool {
                     name: tool.name,
                     description: tool.description,
                     parameters: tool.parameters,
                 })
                 .collect(),
-            input_rate: FRONT_RATE,
+            input_rate: realtime.input_rate(),
             output_rate: FRONT_RATE,
         };
         let mut bridge = bridge.with_desk_tools(desk_tools);
+        let (notices, notices_out) = mpsc::unbounded_channel();
+        let _ = self.change(&id, |call| {
+            if let Some(front) = &mut call.front {
+                front.notices = Some(notices);
+            }
+            Ok(())
+        });
         let opened = tokio::select! {
             () = cancel.cancelled() => return,
             opened = realtime.open(config.clone()) => opened,
@@ -454,6 +500,8 @@ impl Calls {
         };
         let mut kept = Kept {
             base: instructions,
+            notices: Some(notices_out),
+            tools: config.tools.iter().map(|tool| tool.name.clone()).collect(),
             ..Kept::default()
         };
         let mut session = session;
@@ -513,7 +561,12 @@ impl Calls {
                 Ok(())
             });
             let mut replacement = config.clone();
-            replacement.instructions = self.front_context(&id, &kept.base, Some(&kept.carry));
+            replacement.instructions = self.front_context(
+                &id,
+                &kept.base,
+                Some(&kept.carry),
+                Shape::of(delegates, true),
+            );
             if let Ok(Some(cut)) = self.change(&id, |call| Ok(call.speech_line.pending.clone())) {
                 replacement.instructions.push_str("\n\n");
                 replacement
@@ -570,12 +623,17 @@ impl Calls {
             carry,
             heard,
             replies,
+            tools,
+            notices,
         } = kept;
         let RealtimeSession { input, mut events } = session;
         let connected = self.change(id, |call| {
             call.front
                 .as_mut()
-                .map(|front| front.input = Some(input.clone()))
+                .map(|front| {
+                    front.input = Some(input.clone());
+                    front.heard_rate = realtime.input_rate();
+                })
                 .ok_or_else(|| "No front.".to_string())
         });
         if connected.is_err() {
@@ -590,10 +648,20 @@ impl Calls {
             })
             .unwrap_or(false);
         if recovered {
-            let _ = input.say("We're back on the same call.").await;
+            // The reply under way, if any, ended with the old connection.
+            bridge.reply_ended();
+            bridge.gives(BACK_ON_THE_CALL);
+            let _ = input.say(BACK_ON_THE_CALL).await;
         }
         let mut saying = String::new();
-        let mut pending_work = Vec::<(String, String)>::new();
+        // The reply under way began while the caller's turn was still open:
+        // it answers the line about to be heard, so it is kept after that
+        // line, as it ends, not before it as the line arrives. GPT-Live
+        // starts replies so: "Sure." came 200 ms before the caller's turn
+        // closed, and the call's record had " Sure." above the question and
+        // the whole reply again below it.
+        let mut answering_early = false;
+        let mut pending_work = Vec::<(String, String, String)>::new();
         // Subscribe before reading, so a post racing the snapshot is refreshed.
         // Idle calls must not parse the whole home tape twice a second.
         let mut context_events = self
@@ -610,7 +678,10 @@ impl Calls {
             })
             .unwrap_or_default();
         let mut work_state = self.change(id, |call| Ok((call.answering, call.utterance_pending)));
-        let mut last_instructions = self.front_context(id, base, Some(carry));
+        // Mid-call, a model that delegates is given only what it cannot
+        // otherwise have ([`Shape::Update`]).
+        let update = Shape::of(realtime.delegates(), false);
+        let mut last_instructions = self.front_context(id, base, Some(carry), update);
         let mut refresh = tokio::time::interval(Duration::from_millis(500));
 
         let mut minutes =
@@ -620,6 +691,7 @@ impl Calls {
                 () = cancel.cancelled() => return FrontEnd::Call,
                 _ = refresh.tick() => {
                     if let Some(text) = self.next_card(id) {
+                        bridge.gives(&text);
                         let _ = input.say(&text).await;
                     }
                     let state = self.change(id, |call| Ok((call.answering, call.utterance_pending)));
@@ -631,7 +703,7 @@ impl Calls {
                         }
                     }
                     if !changed { continue; }
-                    let fresh = self.front_context(id, base, Some(carry));
+                    let fresh = self.front_context(id, base, Some(carry), update);
                     if fresh != last_instructions {
                         if input.instructions(&fresh).await.is_err() { return FrontEnd::Lost; }
                         last_instructions = fresh;
@@ -655,9 +727,30 @@ impl Calls {
                     let _ = input.say(&note).await;
                     continue;
                 }
+                // The desk's fixed notices, given as any line is.
+                Some((line, said)) = next_notice(notices) => {
+                    bridge.gives(&line);
+                    let _ = said.send(input.say(&line).await.map_err(|error| error.to_string()));
+                    continue;
+                }
                 event = events.recv() => event,
             };
             let event = match event {
+                // A delegation is the call of the tool it stands for, by
+                // another way: from here it takes that tool's path, a read
+                // tool's beside the call as another model's call to it does.
+                Some(Ok(RealtimeEvent::Delegated { call_id, text })) => {
+                    let (name, arguments) = bridge.delegation(&text, tools);
+                    eprintln!(
+                        "[voice] call {id}: delegation text_bytes={} routed to {name}",
+                        text.len()
+                    );
+                    RealtimeEvent::ToolCall {
+                        call_id,
+                        name,
+                        arguments,
+                    }
+                }
                 Some(Ok(event)) => event,
                 failure => {
                     match failure {
@@ -674,14 +767,29 @@ impl Calls {
                     return FrontEnd::Lost;
                 }
             };
-            if matches!(
-                event,
-                RealtimeEvent::ToolCall { .. } | RealtimeEvent::Heard(_)
-            ) {
-                let _ = self.change(id, |call| {
-                    call.keep_front_speech();
-                    Ok(())
-                });
+            match &event {
+                RealtimeEvent::ToolCall { .. } => {
+                    let _ = self.change(id, |call| {
+                        call.keep_front_speech();
+                        Ok(())
+                    });
+                }
+                // Once heard, the caller's line is above the reply, and a
+                // later line of theirs comes after what it said by then.
+                RealtimeEvent::Heard(_) if std::mem::take(&mut answering_early) => {}
+                RealtimeEvent::Heard(_) => {
+                    let _ = self.change(id, |call| {
+                        call.keep_front_speech();
+                        Ok(())
+                    });
+                }
+                RealtimeEvent::Audio(_) | RealtimeEvent::Saying(_) if saying.is_empty() => {
+                    answering_early = self
+                        .change(id, |call| Ok(call.caller_speaking))
+                        .unwrap_or(false);
+                }
+                RealtimeEvent::ResponseDone => answering_early = false,
+                _ => {}
             }
             let renewed = matches!(event, RealtimeEvent::Renewed);
             let refresh_now = renewed
@@ -704,26 +812,33 @@ impl Calls {
                     }
                     self.front_speaks(id, &pcm)
                 }
-                RealtimeEvent::SpeechStarted => self.change(id, |call| {
-                    call.caller_speaking = true;
-                    if call.front.as_ref().is_some_and(|front| front.responding) {
-                        call.cut_speech(Stop::CutIn, Playback::Unreported);
-                    }
-                    if let Some(front) = &mut call.front {
-                        front.interrupted = front.responding;
-                    }
-                    let _ = call.events.send(VoiceEvent::FrontStop {});
-                    if call.state == VoiceState::Speaking {
-                        call.state(call.resting(), None);
-                    }
-                    Ok(())
-                }),
+                RealtimeEvent::SpeechStarted => {
+                    bridge.caller_speaks();
+                    self.change(id, |call| {
+                        call.caller_speaking = true;
+                        if call.front.as_ref().is_some_and(|front| front.responding) {
+                            call.cut_speech(Stop::CutIn, Playback::Unreported);
+                        }
+                        if let Some(front) = &mut call.front {
+                            front.interrupted = front.responding;
+                        }
+                        let _ = call.events.send(VoiceEvent::FrontStop {});
+                        if call.state == VoiceState::Speaking {
+                            call.state(call.resting(), None);
+                        }
+                        Ok(())
+                    })
+                }
                 // The detector opened and no words came: nobody said anything,
-                // and nothing is coming to wait for.
-                RealtimeEvent::Heard(text) if text.trim().is_empty() => self.change(id, |call| {
-                    call.caller_speaking = false;
-                    Ok(())
-                }),
+                // and nothing is coming to wait for. The turn asked for
+                // nothing, so the words before it start nothing either.
+                RealtimeEvent::Heard(text) if text.trim().is_empty() => {
+                    bridge.heard("");
+                    self.change(id, |call| {
+                        call.caller_speaking = false;
+                        Ok(())
+                    })
+                }
                 RealtimeEvent::Heard(text) => {
                     bridge.heard(&text);
                     let _ = self.change(id, |call| {
@@ -759,6 +874,7 @@ impl Calls {
                         Ok(())
                     });
                     if let Some(answer) = self.answer_card_words(id, &text).await {
+                        bridge.words_answered_a_card();
                         let _ = self.change(id, |call| {
                             if let Some(front) = &mut call.front {
                                 front.responding = true;
@@ -767,8 +883,8 @@ impl Calls {
                         });
                         let _ = input.say(&answer).await;
                     }
-                    for (call_id, arguments) in pending_work.drain(..) {
-                        work(bridge, &input, &call_id, &arguments).await;
+                    for (call_id, name, arguments) in pending_work.drain(..) {
+                        work(bridge, &input, &call_id, &name, &arguments).await;
                     }
                     self.change(id, |call| {
                         call.activity = Instant::now();
@@ -788,6 +904,7 @@ impl Calls {
                     })
                 }
                 RealtimeEvent::ResponseDone => {
+                    bridge.reply_ended();
                     let interrupted = self
                         .change(id, |call| {
                             call.keep_front_speech();
@@ -840,11 +957,14 @@ impl Calls {
                     name,
                     arguments,
                 } => {
-                    if name == crate::realtime::WORK_ON_IT {
+                    if front::hands_work_over(&name) || name == front::STOP {
                         // A tool can beat asynchronous transcription. Admission
-                        // needs caller words, not the model's proposed completion.
-                        if front::stops_work(&arguments) {
-                            for (pending_id, _) in pending_work.drain(..) {
+                        // needs caller words, not the model's proposed completion,
+                        // and a stop needs the person's stop words. A stop
+                        // withdraws what waited for them, then waits for those
+                        // words itself.
+                        if name == front::STOP {
+                            for (pending_id, _, _) in pending_work.drain(..) {
                                 let _ = input
                                     .tool_result(
                                         &pending_id,
@@ -857,10 +977,10 @@ impl Calls {
                         let awaiting = self
                             .change(id, |call| Ok(call.caller_speaking))
                             .unwrap_or(false);
-                        if awaiting && !front::stops_work(&arguments) {
-                            pending_work.push((call_id, arguments));
+                        if awaiting {
+                            pending_work.push((call_id, name, arguments));
                         } else {
-                            work(bridge, &input, &call_id, &arguments).await;
+                            work(bridge, &input, &call_id, &name, &arguments).await;
                         }
                     } else {
                         let (output, reply) = bridge.tool_call(&name, &arguments).await;
@@ -868,21 +988,27 @@ impl Calls {
                     }
                     Ok(())
                 }
+                // Read as a tool call where it arrived, above.
+                RealtimeEvent::Delegated { .. } => Ok(()),
                 RealtimeEvent::Refused { code } => {
                     eprintln!("[voice] the front refused a request: {code:?}");
                     Ok(())
                 }
-                RealtimeEvent::Reconnecting => self.change(id, |call| {
-                    call.reconnecting = true;
-                    call.caller_speaking = false;
-                    if let Some(front) = &mut call.front {
-                        front.interrupted = false;
-                        front.responding = false;
-                    }
-                    let _ = call.events.send(VoiceEvent::FrontStop {});
-                    let _ = call.events.send(call.snapshot());
-                    Ok(())
-                }),
+                RealtimeEvent::Reconnecting => {
+                    // The reply under way, if any, ends with the connection.
+                    bridge.reply_ended();
+                    self.change(id, |call| {
+                        call.reconnecting = true;
+                        call.caller_speaking = false;
+                        if let Some(front) = &mut call.front {
+                            front.interrupted = false;
+                            front.responding = false;
+                        }
+                        let _ = call.events.send(VoiceEvent::FrontStop {});
+                        let _ = call.events.send(call.snapshot());
+                        Ok(())
+                    })
+                }
                 RealtimeEvent::Renewed => {
                     eprintln!("[voice] call {id}: provider renewed or reconnected with context");
                     let recovered = self.change(id, |call| {
@@ -892,24 +1018,29 @@ impl Calls {
                         Ok(recovered)
                     });
                     if matches!(recovered, Ok(true)) {
-                        let _ = input.say("We're back on the same call.").await;
+                        bridge.gives(BACK_ON_THE_CALL);
+                        let _ = input.say(BACK_ON_THE_CALL).await;
                     }
                     recovered.map(|_| ())
                 }
             };
             // Work held back for a transcript goes on once the caller is no
             // longer mid-turn, however the turn ended: words, nothing, a hold.
+            // Words release it where they are heard, above; here the turn
+            // ended without them, so it asked for nothing and the words
+            // before it are not quoted for this work.
             if !pending_work.is_empty()
                 && !self
                     .change(id, |call| Ok(call.caller_speaking))
                     .unwrap_or(false)
             {
-                for (call_id, arguments) in pending_work.drain(..) {
-                    work(bridge, &input, &call_id, &arguments).await;
+                bridge.heard("");
+                for (call_id, name, arguments) in pending_work.drain(..) {
+                    work(bridge, &input, &call_id, &name, &arguments).await;
                 }
             }
             if refresh_now {
-                let fresh = self.front_context(id, base, Some(carry));
+                let fresh = self.front_context(id, base, Some(carry), update);
                 if renewed || fresh != last_instructions {
                     if input.instructions(&fresh).await.is_err() {
                         return FrontEnd::Lost;
@@ -960,13 +1091,29 @@ struct Kept {
     carry: realtime::socket::Carry,
     heard: u32,
     replies: u32,
+    /// The names of the tools the front holds, which a delegation may name.
+    tools: Vec<String>,
+    /// The desk's fixed notices for the front to say ([`Calls::front_notice`]).
+    notices: Option<mpsc::UnboundedReceiver<Notice>>,
+}
+
+/// The next fixed notice for the front to say.
+async fn next_notice(notices: &mut Option<mpsc::UnboundedReceiver<Notice>>) -> Option<Notice> {
+    match notices {
+        Some(notices) => notices.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Admit or stop work and answer the provider without waiting for a model turn.
-async fn work(bridge: &mut front::Front, input: &RealtimeInput, call_id: &str, arguments: &str) {
-    let (output, reply) = bridge
-        .tool_call(crate::realtime::WORK_ON_IT, arguments)
-        .await;
+async fn work(
+    bridge: &mut front::Front,
+    input: &RealtimeInput,
+    call_id: &str,
+    name: &str,
+    arguments: &str,
+) {
+    let (output, reply) = bridge.tool_call(name, arguments).await;
     let _ = input.tool_result(call_id, &output, reply).await;
 }
 
@@ -979,4 +1126,69 @@ enum FrontEnd {
     Lost,
     /// The Voice budget cannot pay for another minute: the call ends.
     Budget,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::realtime::{GptLive, RealtimeSocket, live};
+    use crate::speech::Endpoint;
+
+    fn pcm(samples: &[i16]) -> Vec<u8> {
+        samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect()
+    }
+
+    /// Grok Voice, GPT Realtime and GPT-Live hear at 24 kHz, so their
+    /// microphone audio is exactly what it was before a front had a rate of
+    /// its own: 24 kHz as it came, 16 kHz resampled to 24 kHz.
+    #[test]
+    fn a_24_khz_front_hears_the_microphone_byte_for_byte_as_before() {
+        fn no_login(
+            _: &std::path::Path,
+        ) -> futures_util::future::BoxFuture<'_, Result<live::Login, String>> {
+            Box::pin(async { Err("none".to_string()) })
+        }
+        let endpoint = |provider_id: &str| Endpoint {
+            provider_id: provider_id.into(),
+            base_url: "https://example.com/v1".into(),
+            key: Some("key".into()),
+        };
+        let fronts: [Box<dyn Realtime>; 3] = [
+            Box::new(RealtimeSocket::grok(endpoint("xai"))),
+            Box::new(RealtimeSocket::openai(endpoint("openai"))),
+            Box::new(GptLive::new("/nowhere".into(), no_login)),
+        ];
+        let sixteen = pcm(&[0, 3_000, 6_000, 9_000, -4_000, 12]);
+        let twenty_four = pcm(&[5, -5, 1_000, 2_000]);
+        for front in fronts {
+            assert_eq!(front.input_rate(), FRONT_RATE, "{}", front.id().model_id);
+            // The path the desk took before: resampled to the front's rate.
+            assert_eq!(
+                to_front(sixteen.clone(), 16_000, front.input_rate()),
+                resample(&sixteen, 16_000, FRONT_RATE)
+            );
+            assert_eq!(
+                to_front(twenty_four.clone(), FRONT_RATE, front.input_rate()),
+                twenty_four
+            );
+        }
+        assert_eq!(resample(&sixteen, 16_000, FRONT_RATE).len(), 18);
+    }
+
+    /// A front that hears at 16 kHz takes a 16 kHz microphone untouched, and
+    /// a 24 kHz one resampled down to it.
+    #[test]
+    fn a_16_khz_front_takes_a_16_khz_microphone_as_it_came() {
+        let sixteen = pcm(&[0, 3_000, 6_000, 9_000]);
+        assert_eq!(to_front(sixteen.clone(), 16_000, 16_000), sixteen);
+        let twenty_four = pcm(&[0, 300, 600, 900, 1_200, 1_500]);
+        assert_eq!(
+            to_front(twenty_four.clone(), FRONT_RATE, 16_000),
+            resample(&twenty_four, FRONT_RATE, 16_000)
+        );
+        assert_eq!(to_front(twenty_four, FRONT_RATE, 16_000).len(), 8);
+    }
 }

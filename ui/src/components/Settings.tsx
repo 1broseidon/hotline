@@ -21,7 +21,7 @@ import {
 } from "../icons";
 import { useRoomSettings } from "../room";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
-import { Refusal } from "../ui/Refusal";
+import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { wire } from "../wire";
 import { AboutSection } from "./About";
 import { SecretsSection } from "./Secrets";
@@ -355,41 +355,53 @@ export function Settings({
 	onOpenTeammate?: (personaId: string) => void;
 }) {
 	const settings = useRoomSettings();
-	const [refusal, setRefusal] = useState<string | null>(null);
+	// A refusal belongs to the page whose change was refused: a name refused
+	// as General is left is said on General when it is opened again, never on
+	// Computer, and Computer's on Computer.
+	const [refusal, setRefusal] = useState<{ section: SettingsSection; refused: Refused } | null>(null);
 	const scope = useScope();
 	const here = useActiveDesk();
 	const names = useLinkNames();
 
-	const patch = (patch: Record<string, unknown>) => {
+	/** Sends one change, and answers whether the desk took it, so a field can put back what the room still has. */
+	const patch = (on: SettingsSection, words: string, patch: Record<string, unknown>): Promise<boolean> => {
 		setRefusal(null);
-		void wire.command("settings.update", { patch }).catch((error: Error) => setRefusal(error.message));
+		return wire.command("settings.update", { patch }).then(
+			() => true,
+			(error: unknown) => {
+				setRefusal({ section: on, refused: refused(words, error) });
+				return false;
+			},
+		);
 	};
-	const refused = refusal === null ? null : <Refusal message={refusal} />;
+	const refusalOn = (on: SettingsSection) => (refusal?.section === on ? <Refusal {...refusal.refused} /> : null);
+	const general = (words: string, change: Record<string, unknown>) => patch("general", words, change);
+	const computer = (words: string, change: Record<string, unknown>) => patch("computer", words, change);
 
 	switch (section) {
 		case "general":
 			return (
 				<GeneralSection
 					personName={settings.personName}
-					onPersonName={(name) => patch({ personName: name })}
+					onPersonName={(name) => general("Couldn't save your name", { personName: name })}
 					accent={settings.accent}
-					onAccent={(accent) => patch({ accent: accent === "mint" ? null : accent })}
+					onAccent={(accent) => general("Couldn't change the accent", { accent: accent === "mint" ? null : accent })}
 					idleHours={settings.chapterIdleHours}
 					defaultBackendId={settings.defaultBackendId}
 					defaultModelId={settings.defaultModelId}
-					onIdleHours={(hours) => patch({ chapterIdleHours: hours })}
+					onIdleHours={(hours) => general("Couldn't save chapter hours", { chapterIdleHours: hours })}
 					keepDays={settings.inboxKeepDays}
-					onKeepDays={(days) => patch({ inboxKeepDays: days })}
+					onKeepDays={(days) => general("Couldn't save the days", { inboxKeepDays: days })}
 					quietTurns={settings.quietTurnsPerHour}
-					onQuietTurns={(turns) => patch({ quietTurnsPerHour: turns })}
+					onQuietTurns={(turns) => general("Couldn't save the pause", { quietTurnsPerHour: turns })}
 					linkPreviews={settings.linkPreviews}
-					onLinkPreviews={(on) => patch({ linkPreviews: on ? null : false })}
-					onBackend={(id) => patch({ defaultBackendId: id })}
-					onDefaultModel={(id) => patch({ defaultModelId: id })}
+					onLinkPreviews={(on) => general("Couldn't change link previews", { linkPreviews: on ? null : false })}
+					onBackend={(id) => general("Couldn't change the agent", { defaultBackendId: id })}
+					onDefaultModel={(id) => general("Couldn't change the model", { defaultModelId: id })}
 					onProviders={onSection === undefined ? undefined : () => onSection("providers")}
 					scope={scope}
 					onBack={onBack}
-					refusal={refused}
+					refusal={refusalOn("general")}
 				/>
 			);
 		case "desks":
@@ -407,11 +419,11 @@ export function Settings({
 				<ComputerSection
 					runtime={settings.computerRuntime}
 					image={settings.computerImage}
-					onRuntime={(id) => patch({ computerRuntime: id })}
-					onImage={(image) => patch({ computerImage: image })}
+					onRuntime={(id) => computer("Couldn't change the runtime", { computerRuntime: id })}
+					onImage={(image) => computer("Couldn't change the image", { computerImage: image })}
 					scope={scope}
 					onBack={onBack}
-					refusal={refused}
+					refusal={refusalOn("computer")}
 				/>
 			);
 		case "secrets":

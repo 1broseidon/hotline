@@ -1,11 +1,11 @@
 use super::super::*;
-use super::live_work::{Front, event, result};
-use hotline_voice::realtime::{RealtimeEvent, RealtimeSession};
 use std::fmt::Write as _;
-use std::sync::Mutex;
 
-/// Real wire, work admission, both drivers, filesystem tools and stored-file
-/// readback. The realtime provider is scripted; no model prose supplies paths.
+/// Real wire, both drivers, filesystem tools and stored-file readback, on
+/// the call thread's own agent. Changed: this ran as live (front) work, which
+/// now goes to the main conversation (ADR 0008, amended 2026-12-07); the
+/// call's files are still posted for a Turn by turn call, whose agent works
+/// on the call's thread, so the same checks run there.
 #[tokio::test]
 async fn call_files_are_delivered_once_and_large_batches_are_one_openable_card() {
     for driver in [Driver::HotlineAgent, Driver::Acp] {
@@ -17,13 +17,7 @@ async fn call_files_are_delivered_once_and_large_batches_are_one_openable_card()
             (6, false),
             (6, true),
         ] {
-            let (session, mut asked, events) = RealtimeSession::scripted(64);
-            let front = Arc::new(Front {
-                provider: "grok",
-                session: Mutex::new(Some(session)),
-                config: Mutex::new(None),
-            });
-            let mut desk = open_with_front(Some(front.clone())).await;
+            let mut desk = open().await;
             let (ada, _) = desk.teammate("Ada", driver, false).await;
             // Merely present files are never evidence of work on this call.
             std::fs::write(
@@ -31,16 +25,7 @@ async fn call_files_are_delivered_once_and_large_batches_are_one_openable_card()
                 "private",
             )
             .unwrap();
-            let call = uuid::Uuid::new_v4().to_string();
-            let started = desk
-                .client
-                .call(
-                    "voice.call_start",
-                    json!({"callId":call,"personaId":ada,"mode":"front"}),
-                )
-                .await;
-            assert_eq!(started["ok"], true, "{started}");
-            crate::common::until("front opens", || front.config.lock().unwrap().is_some()).await;
+            let (call, thread, sub) = desk.call_on(&ada, None).await;
             let mut words = String::from("Write the requested files.\n");
             if count == 0 {
                 writeln!(
@@ -82,27 +67,18 @@ async fn call_files_are_delivered_once_and_large_batches_are_one_openable_card()
                 }
             }
             words.push_str("REPLY_JSON \"Done.\"");
-            event(
-                &events,
-                RealtimeEvent::Heard("Write the requested files.".into()),
-            )
-            .await;
-            event(
-                &events,
-                RealtimeEvent::ToolCall {
-                    call_id: "work".into(),
-                    name: "work_on_it".into(),
-                    arguments: json!({"words":words}).to_string(),
-                },
-            )
-            .await;
-            assert!(result(&mut asked, "work").await.contains("Work accepted"));
+            let earlier = desk.turns(&thread);
+            desk.say(&call, 1, &words).await;
+            desk.finished_after(sub, &earlier).await;
             let stream = StreamId::Call(call.clone());
-            crate::common::until("call work completes", || {
-                desk.log
-                    .load(&stream)
+            let expected = if count > 3 { 1 } else { count };
+            // The files are posted once the turn's last line is written.
+            crate::common::until("the call's files are posted", || {
+                desk.chat(&ada)
                     .iter()
-                    .any(|line| line["title"] == "Work result")
+                    .filter(|line| line["attachments"].is_array())
+                    .count()
+                    >= expected
             })
             .await;
             let posts: Vec<_> = desk
@@ -112,7 +88,7 @@ async fn call_files_are_delivered_once_and_large_batches_are_one_openable_card()
                 .collect();
             assert_eq!(
                 posts.len(),
-                if count > 3 { 1 } else { count },
+                expected,
                 "count={count} send={send}: {posts:?}; call={:?}",
                 desk.log.load(&stream)
             );
@@ -141,9 +117,7 @@ async fn call_files_are_delivered_once_and_large_batches_are_one_openable_card()
                 }
             }
             assert_eq!(seen, count);
-            desk.client
-                .call("voice.call_end", json!({"callId":call}))
-                .await;
+            desk.hang_up(&call, sub).await;
         }
     }
 }

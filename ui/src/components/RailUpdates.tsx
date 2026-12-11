@@ -242,7 +242,8 @@ function AgentRow({ row, deskId }: { row: Extract<NoticeRow, { kind: "agent" }>;
 			if (harness.canUpdate) action = update("Retry");
 			break;
 		default:
-			action = update("Update");
+			// Another program with its own sign-in: a switch, not an update.
+			action = update(harness.switchTo ? "Switch" : "Update");
 	}
 	return (
 		<UpdateRow

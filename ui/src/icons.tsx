@@ -182,6 +182,14 @@ export const LockIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/** A key: an API key, as against a sign-in. */
+export const KeyIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<circle cx="5.5" cy="10.5" r="2.75" />
+		<path d="M7.5 8.5 13 3M11 5l1.5 1.5M9.5 6.5 11 8" />
+	</Icon>
+);
+
 export const FileIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<path d="M9 2.5H4.75A1.25 1.25 0 0 0 3.5 3.75v8.5a1.25 1.25 0 0 0 1.25 1.25h6.5a1.25 1.25 0 0 0 1.25-1.25V6z" />
@@ -201,7 +209,13 @@ export const ArrowLeftIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
-export const ArrowDownIcon = ({ className }: IconProps) => (
+export const ArrowRightIcon = ({ className }: IconProps) => (
+	<Icon className={className} strokeWidth={1.75}>
+		<path d="M3.5 8h9M8.75 4.25L12.5 8l-3.75 3.75" />
+	</Icon>
+);
+
+export const ArrowDownIcon =({ className }: IconProps) => (
 	<Icon className={className} strokeWidth={1.75}>
 		<path d="M8 3.5v9M4.25 8.75L8 12.5l3.75-3.75" />
 	</Icon>
@@ -210,6 +224,14 @@ export const ArrowDownIcon = ({ className }: IconProps) => (
 export const StopIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" stroke="none" />
+	</Icon>
+);
+
+/* The message box's Stop key: a fuller square, so the one way to interrupt
+ * reads at a glance in its round key. */
+export const StopKeyIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor" stroke="none" />
 	</Icon>
 );
 
@@ -228,13 +250,6 @@ export const ChevronLeftIcon = ({ className }: IconProps) => (
 export const ChevronRightIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<path d="M6.5 4.5L10 8l-3.5 3.5" />
-	</Icon>
-);
-
-/* Change agent: one arrow out, one back. */
-export const SwapIcon = ({ className }: IconProps) => (
-	<Icon className={className}>
-		<path d="M3 5.5h9.5M10.25 3.25l2.25 2.25-2.25 2.25M13 10.5H3.5M5.75 8.25L3.5 10.5l2.25 2.25" />
 	</Icon>
 );
 

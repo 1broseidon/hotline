@@ -55,8 +55,11 @@ export function ThreadPage({
 	onOpen,
 	onBack,
 	onOpenInboxItem,
+	said = null,
 }: {
 	open: ThreadRef;
+	/** What the window's menu or rail was refused with: said here, as the conversation would say it. */
+	said?: string | null;
 	/** Whose conversation the thread stands in. */
 	entry: RosterEntry;
 	roster: RosterEntry[];
@@ -87,9 +90,9 @@ export function ThreadPage({
 		<ThreadNamed.Provider value={named}>
 		<div className="thread-place dock" data-glow={glowOf(entry.persona.bubble, entry.persona.id)}>
 			{open.thread.kind === "call" ? (
-				<CallPane key={key} open={open} row={row} teammate={teammate} working={working} onChanged={reload} onOpen={onOpen} onBack={onBack} />
+				<CallPane key={key} open={open} row={row} teammate={teammate} working={working} onChanged={reload} onOpen={onOpen} onBack={onBack} said={said} />
 			) : open.thread.kind === "job" ? (
-				<JobPane key={key} open={open} row={row} job={jobs.find((one) => one.id === open.thread.key)} teammate={teammate} working={working} onChanged={reload} onBack={onBack} />
+				<JobPane key={key} open={open} row={row} job={jobs.find((one) => one.id === open.thread.key)} teammate={teammate} working={working} onChanged={reload} onBack={onBack} said={said} />
 			) : (
 				<ThreadView
 					key={key}
@@ -105,6 +108,7 @@ export function ThreadPage({
 					onOpenInboxItem={onOpenInboxItem}
 					inboxItem={open.thread.kind === "side" ? inboxWork.get(open.thread.key) : undefined}
 					onBack={onBack}
+					said={said}
 				/>
 			)}
 		</div>
@@ -155,8 +159,11 @@ function ThreadView({
 	onOpenInboxItem,
 	inboxItem,
 	onBack,
+	said,
 }: {
 	open: ThreadRef;
+	/** What the window's menu or rail was refused with. */
+	said: string | null;
 	/** The team, for Loop in…'s colleagues. */
 	roster: RosterEntry[];
 	/** What the list knows of it: its state and its title. */
@@ -355,7 +362,7 @@ function ThreadView({
 					</>
 				)}
 			</div>
-			{(refused ?? threadSends.notice) !== null && <p className="dock-note selectable" style={{ color: "var(--warn)" }}>{refused ?? threadSends.notice}</p>}
+			{(refused ?? said ?? threadSends.notice) !== null && <p className="dock-note selectable" style={{ color: "var(--warn)" }}>{refused ?? said ?? threadSends.notice}</p>}
 			{opener !== undefined && asked !== undefined ? (
 				<AnswerField thread={id} name={self.name} actionId={asked.actionId} onRefused={refuse} />
 			) : powers.say ? (
@@ -373,7 +380,7 @@ function ThreadView({
 						{...(refill !== null ? { refill } : {})}
 						replyQuote={null}
 						onSend={send}
-						onCancel={() => void interrupt().catch(() => undefined)}
+						onCancel={() => void interrupt().catch(refuse)}
 						{...(callable ? { onCall: () => void startCall(undefined, { personaId: self.id, name: self.name, thread: id }).catch(refuse) } : {})}
 						onClearReply={() => undefined}
 					/>

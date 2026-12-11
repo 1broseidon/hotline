@@ -465,6 +465,9 @@ async fn connect_one<S: CredentialStore + Clone + 'static>(
     ),
     String,
 > {
+    if hotline_room::mcp_servers::reserved_name(&server.name) {
+        return Err(hotline_room::mcp_servers::RESERVED_NAME.to_string());
+    }
     let vaulted = vaulted?;
     if matches!(
         &server.transport,
@@ -624,6 +627,16 @@ fn http_transport(
 }
 
 fn parse_server(value: &Value) -> Option<McpServer> {
+    let mut server = parse_entry(value)?;
+    // Hotline's own server's name, from a settings file, a backup or an older
+    // build, is refused whoever reads it.
+    if hotline_room::mcp_servers::reserved_name(&server.name) {
+        server.refuse = Some(hotline_room::mcp_servers::RESERVED_NAME.to_string());
+    }
+    Some(server)
+}
+
+fn parse_entry(value: &Value) -> Option<McpServer> {
     let object = value.as_object()?;
     let id = object.get("id")?.as_str()?.to_string();
     let name = object.get("name")?.as_str()?.to_string();

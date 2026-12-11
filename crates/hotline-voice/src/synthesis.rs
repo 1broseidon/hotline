@@ -746,11 +746,30 @@ pub(super) fn calling<'a>(
 /// words go. None when the call has too much queued to take it: the reply is
 /// then left to the phone, and never begun later from its middle.
 pub(super) fn begin_answer(call: &mut Call, event: &str) -> Option<mpsc::UnboundedSender<String>> {
+    queue_answer(call, event, None)
+}
+
+/// [`begin_answer`] for a result posted to the main chat
+/// ([`super::Calls::say_posted`]), which pushes it if it is dropped unsaid.
+pub(super) fn begin_posted(
+    call: &mut Call,
+    event: &str,
+    posted: super::Posted,
+) -> Option<mpsc::UnboundedSender<String>> {
+    queue_answer(call, event, Some(posted))
+}
+
+fn queue_answer(
+    call: &mut Call,
+    event: &str,
+    posted: Option<super::Posted>,
+) -> Option<mpsc::UnboundedSender<String>> {
     let (words, chunks) = mpsc::unbounded_channel();
     let queued = call.work.try_send(Work::Answer {
         event: event.into(),
         chunks: Mutex::new(Some(chunks)),
         speech: call.deliveries.child_token(),
+        posted,
     });
     if queued.is_err() {
         call.cut_off(event.into());

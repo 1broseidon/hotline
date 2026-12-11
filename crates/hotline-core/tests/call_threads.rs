@@ -1,7 +1,10 @@
 mod call_threads {
+    mod call_layer;
     mod cards;
     mod closing;
     mod files;
+    mod fresh_words;
+    mod helpers;
     mod live_work;
     mod local_front;
     mod new_teammate;
@@ -147,6 +150,8 @@ struct Desk {
     root: TempDir,
     requests: Arc<std::sync::Mutex<Vec<Value>>>,
     spoken: Arc<std::sync::atomic::AtomicUsize>,
+    /// The subscription to the tape of the teammate made last.
+    tape: i64,
 }
 
 async fn open() -> Desk {
@@ -177,6 +182,8 @@ async fn open_with(
                         if request.to_string().contains("REFUSE_REPLY_SUMMARY") { json!({"note":"too long ".repeat(200)}) } else { json!({"note":"Eddystone lighthouse history: the account covers the successive towers and how each design improved resistance to the sea."}) }
                     } else if request.to_string().contains("qa.sonnet.txt") {
                         json!({"title":"Sonnet", "note":"The work summary was cut off, so check the file for the full text."})
+                    } else if request.to_string().contains("PENDING_INVOICE") {
+                        json!({"title":"Harbour plan", "note":"Harbour plan: agreed on the beacon repair. George approved the pending invoice."})
                     } else {
                         json!({"title":"Harbour plan", "note":"Harbour plan: agreed on the beacon repair."})
                     }.to_string();
@@ -243,6 +250,7 @@ async fn open_with(
         root,
         requests,
         spoken,
+        tape: 0,
     }
 }
 
@@ -268,6 +276,7 @@ impl Desk {
             .await;
         assert_eq!(started["ok"], true, "{started}");
         let tape = self.client.subscribe(json!({"tape": id})).await;
+        self.tape = tape;
         (id, tape)
     }
 

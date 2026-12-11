@@ -27,7 +27,6 @@ import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
 import { EmptyRoom, Welcome } from "./components/Welcome";
 import { LeadPrompt } from "./components/LeadPrompt";
-import { DeskBand, PairAgain } from "./components/DeskBand";
 import { confirmRemove, listenToastClicks, platform, setBadge, watchWindowShape } from "./native";
 import { watchLooking } from "./looking";
 import { noticeRoster, setWindowTitle, toastTarget } from "./notify";
@@ -36,6 +35,7 @@ import { applyAccent } from "./accent";
 import { Band } from "./ui/Band";
 import { wire, type Connection, type RosterEntry } from "./wire";
 import { activeDeskId, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "./desks";
+import { useCalm, windowUp } from "./calm";
 import { cachedRoster, keepRoster, syncWatches, useBackgroundRosters, useBackgroundUnread } from "./deskWatch";
 import { AddDesk } from "./components/AddDesk";
 import { ServerFiles } from "./components/ServerFiles";
@@ -73,6 +73,9 @@ export function DeskRoot() {
 export function App() {
 	const desk = useActiveDesk();
 	const [connection, setConnection] = useState<Connection>("connecting");
+	// What the window shows of it: nothing for a blip (calm.ts).
+	const calm = useCalm(`wire:${desk?.id ?? ""}`, windowUp(connection, desk));
+	const unpaired = desk?.kind === "remote" && desk.state === "revoked";
 	/* The last roster this desk showed, so switching back to it draws at
 	 * once while the fresh snapshot is on its way. */
 	const [roster, setRoster] = useState<RosterEntry[]>(() => cachedRoster(activeDeskId() ?? "") ?? []);
@@ -410,39 +413,52 @@ export function App() {
 		[works, closeWork],
 	);
 
-	/* A refusal here is a race — the pane and the menu both stop at three —
-	 * so the next roster event is the whole answer. */
+	/* The rail's menu has no room for a sentence, so a refused pin, move, lead or
+	 * remove is said where the model picker's refusal is: by the conversation, or
+	 * the thread, on screen. The roster's next rows carry each place, pin and lead,
+	 * so nothing moved and nothing needs undoing; what was refused is said, so a
+	 * press on a desk that is away does not look as if it did nothing. */
+	const sayRefused = useCallback((words: string) => (error: unknown) => setSaid(`${words}. ${error instanceof Error ? error.message : String(error)}`), []);
+
 	/* A teammate on another desk is pinned and removed on its own desk. */
-	const pinTeammate = useCallback(async (personaId: string, slot: number | null, deskId?: string) => {
-		const params = slot === null ? { id: personaId } : { id: personaId, slot };
-		try {
-			if (deskId === undefined) await wire.command("persona.pin", params);
-			else await wireFor(deskId).command("persona.pin", params);
-		} catch {
-			// Nothing to undo: the roster never moved.
-		}
-	}, []);
+	const pinTeammate = useCallback(
+		async (personaId: string, slot: number | null, deskId?: string) => {
+			const params = slot === null ? { id: personaId } : { id: personaId, slot };
+			try {
+				if (deskId === undefined) await wire.command("persona.pin", params);
+				else await wireFor(deskId).command("persona.pin", params);
+			} catch (error) {
+				sayRefused(slot === null ? "Couldn't unpin teammate" : "Couldn't pin teammate")(error);
+			}
+		},
+		[sayRefused],
+	);
 
-	/* The roster's next rows carry each place, so a refusal leaves nothing to undo. */
-	const arrangeTeam = useCallback(async (personaIds: string[], deskId?: string) => {
-		try {
-			if (deskId === undefined) await wire.command("persona.arrange", { ids: personaIds });
-			else await wireFor(deskId).command("persona.arrange", { ids: personaIds });
-		} catch {
-			// A desk whose core predates the order refuses it; the list stays as it was.
-		}
-	}, []);
+	const arrangeTeam = useCallback(
+		async (personaIds: string[], deskId?: string) => {
+			try {
+				if (deskId === undefined) await wire.command("persona.arrange", { ids: personaIds });
+				else await wireFor(deskId).command("persona.arrange", { ids: personaIds });
+			} catch (error) {
+				// A desk whose core predates the order refuses it too; the list stays as it was.
+				sayRefused("Couldn't move teammate")(error);
+			}
+		},
+		[sayRefused],
+	);
 
-	/* The roster's next rows carry the lead, so a refusal leaves nothing to undo. */
-	const leadTeammate = useCallback(async (personaId: string, lead: boolean, deskId?: string) => {
-		const params = lead ? { id: personaId } : {};
-		try {
-			if (deskId === undefined) await wire.command("persona.lead", params);
-			else await wireFor(deskId).command("persona.lead", params);
-		} catch {
-			// Clearing the lead of a desk of one is refused; the menu does not offer it.
-		}
-	}, []);
+	const leadTeammate = useCallback(
+		async (personaId: string, lead: boolean, deskId?: string) => {
+			const params = lead ? { id: personaId } : {};
+			try {
+				if (deskId === undefined) await wire.command("persona.lead", params);
+				else await wireFor(deskId).command("persona.lead", params);
+			} catch (error) {
+				sayRefused("Couldn't change the lead")(error);
+			}
+		},
+		[sayRefused],
+	);
 
 	const removeTeammate = useCallback(
 		async (personaId: string, name: string, deskId?: string) => {
@@ -458,11 +474,12 @@ export function App() {
 				// Whoever is open by the answer, not whoever was open when asked.
 				setSelectedId((open) => (open === personaId ? null : open));
 				setSpaces(({ [personaId]: _, ...rest }) => rest);
-			} catch {
-				// The inspector's own Remove reports a refusal if this fails.
+			} catch (error) {
+				// The rail's Remove has no page to say it on; the teammate stays listed.
+				sayRefused(`Couldn't remove ${name}`)(error);
 			}
 		},
-		[setSelectedId, setSpaces],
+		[setSelectedId, setSpaces, sayRefused],
 	);
 
 	/* Right-clicking chrome should not offer Reload. Fields and a live
@@ -621,7 +638,6 @@ export function App() {
 			roster={roster}
 			onOpenTeammate={(personaId) => select(personaId, call.deskId ?? undefined)}
 			bare={conversationShown && call.target?.personaId === selected?.persona.id}
-			alone={!conversationShown}
 		/>
 	);
 	const deskCallKey = (className?: string) => (
@@ -683,7 +699,6 @@ export function App() {
 				loaded={rosterLoaded}
 				selectedId={selectedId}
 				seen={seen}
-				connection={connection}
 				onSelect={select}
 				elsewhere={elsewhere}
 				onEdit={(id, deskId) => {
@@ -712,8 +727,6 @@ export function App() {
 			{!narrow && railShown && <RailEdge size={railSize} onSize={setRailSize} />}
 
 			<main ref={mainRef} className="@container flex min-w-0 flex-1 flex-col gap-0">
-				<PairAgain.Provider value={() => togglePane("add-desk")}>
-				<DeskBand place="pane" />
 				{rosterLoaded && (
 					<LeadPrompt deskId={desk?.id ?? ""} roster={roster} deskCalling={deskCalling} onLead={(id) => void leadTeammate(id, true)} />
 				)}
@@ -765,6 +778,7 @@ export function App() {
 							onOpen={openThread}
 							onBack={backToConversation}
 							onOpenInboxItem={openInboxItem}
+							said={said}
 						/>
 					</ThreadPlace.Provider>
 				) : selected ? (
@@ -784,7 +798,7 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint="Settings" onPress={openSettingsPage} models={models} />}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm, unpaired)} reconnecting={!unpaired && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (
@@ -814,6 +828,7 @@ export function App() {
 							onThread={(row) => {
 								if (row.open !== undefined) openThread(row.open);
 							}}
+							onOpenThread={openThread}
 							onProcess={(processId) => {
 								pickedFromMenu();
 								setThread(null);
@@ -822,7 +837,8 @@ export function App() {
 							onAllThreads={openThreadList}
 							onSearch={() => openPage({ kind: "search" })}
 							onFiles={() => openPage({ kind: "files" })}
-							onModel={() => openPage({ kind: "model" })}
+							// The Agent row opens the one Agent page, on the agent in use (owner, 2026-12-09).
+							onAgent={() => openPage({ kind: "model" })}
 							onSettings={() => openPage({ kind: "settings" })}
 							page={
 								page === null ? undefined : (
@@ -865,7 +881,6 @@ export function App() {
 				</div>
 				</OpenFull.Provider>
 				</Speakers.Provider>
-				</PairAgain.Provider>
 			</main>
 			</div>
 			)}

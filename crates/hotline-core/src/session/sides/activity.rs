@@ -60,8 +60,20 @@ impl Room {
         }
         // The subagents its harness starts are the teammate's runs, listed
         // with the main conversation's, so the main composer counts them.
+        // They run inside the agent, so the thread keeps it while any run
+        // ([`LiveSide::work_out`]).
         if let Some(reports) = agent.driver.subscribe_subagents() {
-            self.watch_subagents(side.persona_id.clone(), side.thread.clone(), reports);
+            let weak = Arc::downgrade(side);
+            self.watch_subagents_then(
+                side.persona_id.clone(),
+                side.thread.clone(),
+                reports,
+                move |running| {
+                    if let Some(side) = weak.upgrade() {
+                        side.helpers_running(running);
+                    }
+                },
+            );
         }
         if let Some(processes) = agent.driver.processes() {
             let mut changes = processes.changes();

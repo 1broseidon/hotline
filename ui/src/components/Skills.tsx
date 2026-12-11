@@ -46,12 +46,10 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 	const [busy, setBusy] = useState(false);
 	const { skillsHome } = useRoomSettings();
 
+	const relist = useCallback(() => wire.command("skills.list", {}).then(setEntries), []);
 	const refresh = useCallback(() => {
-		void wire
-			.command("skills.list", {})
-			.then(setEntries)
-			.catch((error: unknown) => setRefusal(refused("Couldn't list skills", error)));
-	}, []);
+		void relist().catch((error: unknown) => setRefusal(refused("Couldn't list skills", error)));
+	}, [relist]);
 
 	// The folder may change under the list, so a new folder lists again.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new folder is what lists again.
@@ -67,6 +65,11 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 			refresh();
 		} catch (error) {
 			setRefusal(refused(label, error));
+			// Part of the work may have landed before the refusal (Make all
+			// available offers one skill at a time), so the list is read again
+			// to show it. A list that cannot be read either leaves the refusal
+			// said, not its own.
+			void relist().catch(() => {});
 		} finally {
 			setBusy(false);
 		}

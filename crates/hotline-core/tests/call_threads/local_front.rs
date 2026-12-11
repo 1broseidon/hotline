@@ -114,7 +114,11 @@ pub(super) async fn said_until(desk: &mut Desk, voice: i64, last: &str) -> Vec<S
     }
 }
 
-/// The teammate's work briefs: what it was handed from the call.
+/// What marks a line handed from a live call to the main conversation.
+pub(super) const FROM_THE_CALL: &str = "[Said on a live call with you";
+
+/// The teammate's work briefs: the lines its main conversation was handed
+/// from the call, each the person's words with how to answer on the call.
 pub(super) fn briefs(desk: &Desk) -> Vec<String> {
     desk.requests
         .lock()
@@ -125,7 +129,7 @@ pub(super) fn briefs(desk: &Desk) -> Vec<String> {
                 .as_array()?
                 .iter()
                 .map(text_of)
-                .find(|text| text.contains("Work requested on this call:"))
+                .find(|text| text.contains(FROM_THE_CALL))
         })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -157,7 +161,7 @@ async fn a_local_front_speaks_first_hands_over_the_real_words_and_says_results_v
                 says("I'll draft "),
                 says("that now. "),
                 calls(
-                    json!([{"function":{"name":"work_on_it","arguments":{"words":"PARAPHRASE a harbour thing"}}}]),
+                    json!([{"function":{"name":"tell_teammate","arguments":{"words":"PARAPHRASE a harbour thing"}}}]),
                 ),
             ]
         } else {
@@ -177,8 +181,7 @@ async fn a_local_front_speaks_first_hands_over_the_real_words_and_says_results_v
     let briefs = briefs(&desk);
     assert_eq!(briefs.len(), 1, "{briefs:?}");
     assert!(
-        briefs[0].contains("Work requested on this call: Draft the harbour note.")
-            && !briefs[0].contains("PARAPHRASE"),
+        briefs[0].contains("Draft the harbour note.") && !briefs[0].contains("PARAPHRASE"),
         "{briefs:?}"
     );
     {
@@ -195,8 +198,9 @@ async fn a_local_front_speaks_first_hands_over_the_real_words_and_says_results_v
                 .all(|request| request["think"] == false)
         );
     }
-    desk.event(thread_sub, |event| event["title"] == "Work result")
-        .await;
+    // The result is the main conversation's reply.
+    let tape = desk.tape;
+    desk.event(tape, |event| event["kind"] == "agent").await;
     desk.say(&call, 2, "Thanks.").await;
     said_until(&mut desk, voice, "You're welcome.").await;
     let streamed = local.lock().unwrap().streamed.clone();
@@ -346,7 +350,7 @@ async fn a_local_front_holds_only_lookups_and_is_refused_anything_else() {
         .iter()
         .filter_map(|tool| tool["function"]["name"].as_str())
         .collect();
-    assert_eq!(offered[..2], ["work_on_it", "remain_silent"]);
+    assert_eq!(offered[..2], ["tell_teammate", "remain_silent"]);
     for name in &offered[2..] {
         assert!(
             [
@@ -412,7 +416,7 @@ async fn a_stop_the_person_did_not_ask_for_is_handed_over_as_work() {
             vec![
                 says("I'll switch to the beacon. "),
                 calls(
-                    json!([{"function":{"name":"work_on_it","arguments":{"words":"stop","action":"stop"}}}]),
+                    json!([{"function":{"name":"tell_teammate","arguments":{"words":"stop","action":"stop"}}}]),
                 ),
             ]
         })
@@ -429,9 +433,7 @@ async fn a_stop_the_person_did_not_ask_for_is_handed_over_as_work() {
     said_until(&mut desk, voice, result).await;
     let briefs = briefs(&desk);
     assert_eq!(briefs.len(), 1, "{briefs:?}");
-    assert!(
-        briefs[0].contains("Work requested on this call: Actually, fix the beacon test first.")
-    );
+    assert!(briefs[0].contains("Actually, fix the beacon test first."));
     desk.hang_up(&call, thread_sub).await;
 }
 
@@ -447,8 +449,8 @@ async fn a_hand_off_counts_once_and_a_failed_line_after_it_is_quiet() {
             return Err(500);
         }
         Ok(vec![calls(json!([
-            {"function":{"name":"work_on_it","arguments":{"words":"one"}}},
-            {"function":{"name":"work_on_it","arguments":{"words":"two"}}}
+            {"function":{"name":"tell_teammate","arguments":{"words":"one"}}},
+            {"function":{"name":"tell_teammate","arguments":{"words":"two"}}}
         ]))])
     });
     let (base, local) = local_model(local(), Duration::ZERO, reply).await;
@@ -491,8 +493,8 @@ async fn a_refused_hand_off_is_tried_again_and_spoken_about() {
             vec![says("I couldn't start the harbour note.")]
         } else {
             vec![calls(json!([
-                {"function":{"name":"work_on_it","arguments":{"words":"one"}}},
-                {"function":{"name":"work_on_it","arguments":{"words":"two"}}}
+                {"function":{"name":"tell_teammate","arguments":{"words":"one"}}},
+                {"function":{"name":"tell_teammate","arguments":{"words":"two"}}}
             ]))]
         })
     });
@@ -527,7 +529,7 @@ async fn a_refused_hand_off_the_model_is_quiet_about_is_still_said() {
             vec![]
         } else {
             vec![calls(
-                json!([{"function":{"name":"work_on_it","arguments":{"words":"one"}}}]),
+                json!([{"function":{"name":"tell_teammate","arguments":{"words":"one"}}}]),
             )]
         })
     });
@@ -580,7 +582,7 @@ fn tool_answers(request: &Value) -> Vec<String> {
 }
 
 /// A bare "Stop." with work running is the desk's: the stop is sent before
-/// the model sees the turn, through the call's own `work_on_it`, after the
+/// the model sees the turn, through the call's own `tell_teammate`, after the
 /// person's words on the call; the model is given the stop and its answer as
 /// its own call and speaks from that, and the teammate's turn ends.
 #[tokio::test]
@@ -594,7 +596,7 @@ async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_
         } else {
             vec![
                 says("I'll draft that now. "),
-                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"draft"}}}])),
+                calls(json!([{"function":{"name":"tell_teammate","arguments":{"words":"draft"}}}])),
             ]
         })
     });
@@ -618,7 +620,7 @@ async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_
                 messages.last().is_some_and(|last| last["role"] == "tool")
                     && messages
                         .iter()
-                        .any(|message| text_of(message).contains("Work requested on this call"))
+                        .any(|message| text_of(message).contains(FROM_THE_CALL))
             })
         })
     })
@@ -631,7 +633,7 @@ async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_
     let n = messages.len();
     assert_eq!(text_of(&messages[n - 3]), "Stop.");
     let call_made = &messages[n - 2]["tool_calls"][0]["function"];
-    assert_eq!(call_made["name"], "work_on_it");
+    assert_eq!(call_made["name"], "tell_teammate");
     assert_eq!(call_made["arguments"]["action"], "stop");
     let answer = text_of(&messages[n - 1]);
     assert!(
@@ -647,10 +649,10 @@ async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_
         .iter()
         .position(|line| {
             line["kind"] == "tool"
-                && line["title"] == "work_on_it"
+                && line["title"] == "stop"
                 && line["output"][0]["text"]
                     .as_str()
-                    .is_some_and(|text| text.contains("\"stop\"") && text.contains("Stopped work"))
+                    .is_some_and(|text| text.contains("\"main\"") && text.contains("Stopped work"))
         })
         .expect("the desk's stop is on the call");
     assert!(
@@ -675,7 +677,7 @@ async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so
             vec![says("There was nothing to stop.")]
         } else if last.contains("cancel dad") {
             vec![calls(
-                json!([{"function":{"name":"work_on_it","arguments":{"words":"cancel","action":"stop"}}}]),
+                json!([{"function":{"name":"tell_teammate","arguments":{"words":"cancel","action":"stop"}}}]),
             )]
         } else {
             vec![says("I've stopped.")]
@@ -696,9 +698,8 @@ async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so
     );
     let stream = desk.stream(&json!({"kind":"call","key":call}));
     assert!(
-        !stream
-            .iter()
-            .any(|line| line["kind"] == "tool" && line["title"] == "work_on_it"),
+        !stream.iter().any(|line| line["kind"] == "tool"
+            && matches!(line["title"].as_str(), Some("stop" | "tell_teammate"))),
         "no stop was sent: {stream:?}"
     );
     desk.say(&call, 2, "No, cancel dad.").await;
@@ -725,7 +726,7 @@ async fn a_short_reply_to_the_teammates_question_goes_to_the_teammate() {
         } else if messages.len() <= 2 {
             vec![
                 says("I'll draft that now. "),
-                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"draft"}}}])),
+                calls(json!([{"function":{"name":"tell_teammate","arguments":{"words":"draft"}}}])),
             ]
         } else {
             vec![says("I'll get that done for you.")]
@@ -737,8 +738,9 @@ async fn a_short_reply_to_the_teammates_question_goes_to_the_teammate() {
     desk.say(&call, 1, &asking("Draft the note for Sam.", asked))
         .await;
     said_until(&mut desk, voice, asked).await;
-    desk.event(thread_sub, |event| event["title"] == "Work result")
-        .await;
+    // The result is the main conversation's reply.
+    let tape = desk.tape;
+    desk.event(tape, |event| event["kind"] == "agent").await;
     desk.say(&call, 2, "Yes.").await;
     let said = said_until(&mut desk, voice, "On it.").await;
     assert!(
@@ -768,7 +770,7 @@ async fn a_short_reply_to_a_card_goes_where_it_would_with_no_local_front() {
         } else {
             vec![
                 says("I'll ask. "),
-                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"ask"}}}])),
+                calls(json!([{"function":{"name":"tell_teammate","arguments":{"words":"ask"}}}])),
             ]
         })
     });
@@ -803,8 +805,11 @@ async fn a_short_reply_to_a_card_goes_where_it_would_with_no_local_front() {
         "CALL ask_question {\"question\":\"Is the beacon blue?\"}",
     )
     .await;
+    // The card is the main conversation's, where the work runs, and is
+    // said on the call as any card of the teammate's is.
+    let tape = desk.tape;
     let second = desk
-        .event(thread_sub, |e| {
+        .event(tape, |e| {
             e["kind"] == "human_action"
                 && e["status"] == "pending"
                 && e["reason"]
@@ -815,13 +820,14 @@ async fn a_short_reply_to_a_card_goes_where_it_would_with_no_local_front() {
     desk.event(thread_sub, card_said("Is the beacon blue?"))
         .await;
     desk.say(&call, 4, "yes").await;
-    desk.event(thread_sub, |e| {
-        e["id"] == second["id"] && e["status"] == "done"
-    })
-    .await;
+    desk.event(tape, |e| e["id"] == second["id"] && e["status"] == "done")
+        .await;
     desk.say(&call, 5, "Draft the harbour note.").await;
-    desk.event(thread_sub, |e| {
-        e["kind"] == "notice" && e["text"] == "Work: Draft the harbour note."
+    // The work goes to the main conversation, as the person's line said on the call.
+    desk.event(tape, |e| {
+        e["kind"] == "user"
+            && e["text"] == "Draft the harbour note."
+            && e["id"].as_str().is_some_and(|id| id.starts_with("voice:"))
     })
     .await;
     desk.hang_up(&call, thread_sub).await;
@@ -845,7 +851,9 @@ async fn a_result_is_said_without_its_lines_that_are_not_speech() {
         } else {
             vec![
                 says("I'll set that reminder. "),
-                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"remind"}}}])),
+                calls(
+                    json!([{"function":{"name":"tell_teammate","arguments":{"words":"remind"}}}]),
+                ),
             ]
         })
     });
@@ -870,8 +878,9 @@ async fn a_result_is_said_without_its_lines_that_are_not_speech() {
         !said.iter().any(|line| line.contains("outcome")),
         "{said:?}"
     );
-    desk.event(thread_sub, |event| event["title"] == "Work result")
-        .await;
+    // The result is the main conversation's reply.
+    let tape = desk.tape;
+    desk.event(tape, |event| event["kind"] == "agent").await;
     desk.say(
         &call,
         2,
@@ -935,7 +944,7 @@ async fn a_promise_with_no_tool_behind_it_hands_the_words_over() {
     );
     let briefs = briefs(&desk);
     assert_eq!(briefs.len(), 1, "{briefs:?}");
-    assert!(briefs[0].contains("Work requested on this call: Book a car for nine thirty."));
+    assert!(briefs[0].contains("Book a car for nine thirty."));
     assert_eq!(local.lock().unwrap().streamed.len(), 1);
     desk.hang_up(&call, thread_sub).await;
 }
@@ -985,9 +994,8 @@ async fn a_promise_after_the_desks_stop_hands_nothing_over() {
     assert_eq!(briefs(&desk), [] as [String; 0]);
     let stream = desk.stream(&json!({"kind":"call","key":call}));
     assert!(
-        !stream
-            .iter()
-            .any(|line| line["kind"] == "tool" && line["title"] == "work_on_it"),
+        !stream.iter().any(|line| line["kind"] == "tool"
+            && matches!(line["title"].as_str(), Some("stop" | "tell_teammate"))),
         "{stream:?}"
     );
     desk.hang_up(&call, thread_sub).await;

@@ -258,12 +258,19 @@ describe("the path in the pane", () => {
 		const row = `[data-teammate-row][aria-label^="${who.name}"]`;
 		await until(() => container.querySelector(row) !== null, "the teammate in the rail");
 		await press(container.querySelector(row));
-		await until(() => container.querySelectorAll(".steps-caption").length > 0 || container.querySelector(".composer-work, .ambient-mark") !== null, "the conversation");
+		await until(() => container.querySelectorAll(".steps-caption").length > 0 || container.querySelector(".status-pill-key") !== null, "the conversation");
 	}
 
 	test("the line under a reply opens the path, which lists the helpers as one line that unfolds, each opening its activity with Back to the path; a lone helper opens from its line", async () => {
 		tape = [...firstTurn, ...secondTurn];
 		await openHana();
+		// At rest the status row over the box is closed and empty: it opens only while the teammate works.
+		await until(() => container.querySelector(".steps-caption") !== null, "the line under the reply");
+		const closed = container.querySelector(".status-row");
+		expect(closed).not.toBeNull();
+		expect(closed?.hasAttribute("data-open")).toBe(false);
+		expect(closed?.querySelector(".status-pill")).toBeNull();
+		expect(closed?.nextElementSibling?.querySelector(".composer")).not.toBeNull();
 		expect(container.querySelector(".link-row")).toBeNull();
 		await press(container.querySelectorAll(".steps-caption")[0]);
 		await until(() => container.querySelector("#conversation-menu .work-page") !== null, "the path");
@@ -321,9 +328,9 @@ describe("the path in the pane", () => {
 		await openHana();
 		// No line under the reply while it waits: the resting mark is the line.
 		expect(container.querySelector(".steps-caption")).toBeNull();
-		await until(() => container.querySelector("button.composer-work") !== null, "the resting mark");
-		expect(container.querySelector("button.composer-work .composer-work-word")?.textContent).toBe("1 helper working");
-		await press(container.querySelector("button.composer-work"));
+		await until(() => container.querySelector(".status-row button.status-pill-key") !== null, "the resting mark");
+		expect(container.querySelector(".status-row button.status-pill-key .status-pill-word")?.textContent).toBe("1 helper working");
+		await press(container.querySelector(".status-row button.status-pill-key"));
 		await until(() => container.querySelector("#conversation-menu .work-page") !== null, "the path");
 		expect(container.querySelector("#conversation-menu .work-page h2")?.textContent).toBe("Waiting");
 		expect(pathLines()).toEqual([["Started 2 helpers", "1 running"]]);

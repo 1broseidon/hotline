@@ -33,7 +33,7 @@ pub fn install(root: &Path) -> PathBuf {
         std::env::consts::ARCH
     );
     let catalogue = json!({
-        "format": 2,
+        "format": 3,
         "fetchedAt": chrono::Utc::now().timestamp_millis(),
         "agents": [{
             "id": BACKEND,

@@ -1511,6 +1511,7 @@
         "gemini-3.1-flash-live-preview": "realtime",
         "gemini-3.1-flash-tts-preview": "speech",
         "gemini-3.5-live-translate-preview": "realtime",
+        "gemini-4-live": "realtime",
         "gemini-embedding-001": "embedding",
         "gemini-embedding-2": "embedding",
         "gemini-omni-flash-preview": "video"

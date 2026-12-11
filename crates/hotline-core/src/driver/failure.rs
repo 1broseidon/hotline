@@ -876,6 +876,13 @@ mod tests {
             "acp_start",
         );
         assert_eq!(required.kind, Kind::AgentAuth);
+        // Muse Code's own words for it (muse 1.4.28, signed out).
+        let muse = Failure::classify(
+            r#"The agent would not open a session: {"code":-32000,"message":"log in to Muse before opening a session"}"#,
+            None,
+            "acp_start",
+        );
+        assert_eq!(muse.kind, Kind::AgentAuth);
         let provider = Failure::classify(
             r#"{"error":{"code":"invalid_api_key"}}"#,
             Some(401),

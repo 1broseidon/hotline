@@ -536,6 +536,10 @@ describe("the open view", () => {
 		expect(pageBack({ kind: "inbox", item: "i1", from: { kind: "settings" } })).toEqual({ kind: "settings" });
 		expect(pageBack({ kind: "inbox", item: "i1" })).toEqual({ kind: "inbox" });
 		expect(pageBack({ kind: "inbox" })).toBeNull();
+		expect(pageBack({ kind: "search" })).toBeNull();
+	});
+
+	test("Back from the one Agent page is the menu", () => {
 		expect(pageBack({ kind: "model" })).toBeNull();
 	});
 

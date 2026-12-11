@@ -15,15 +15,15 @@ import type { RosterEntry } from "./wire";
  * conversation-menu.ts, 157cf7d): the conversation's one right-hand pane,
  * opened by the count key in its band. It lists the threads going now under
  * the conversation as a quiet tree, then the rows (Computer or Browser,
- * Search, Files and links, Model, Settings), and the plan at its foot. Its
+ * Search, Files and links, Settings), and the Agent row and its plan at its foot. Its
  * rows open pages inside it. A row whose feature this teammate does not have
  * is left out, never drawn dead.
  */
 
 /**
  * A page of the menu, in the menu's place at its width, with a screen's
- * header and Back to the menu (owner's answers 4, 5 and 7): the Model
- * picker, the teammate's Settings, a turn's path and steps, All threads,
+ * header and Back to the menu (owner's answers 4, 5 and 7): the Agent page
+ * (`model`), the teammate's Settings, a turn's path and steps, All threads,
  * the teammate's inbox or one item in it (`from`: the page Back goes to,
  * when it is not the menu), Search in the conversation, and its Files and
  * links. Settings has pages of its own under its first one (`section`);

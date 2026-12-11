@@ -822,11 +822,11 @@ async fn a_child_thread_saves_its_session_after_a_turn_and_reopens_it() {
     agents.reporting("s-side", true);
     let log = scratch("side-session");
     let mut ada = persona("ada");
-    ada.backend_id = "cursor".to_string();
+    ada.backend_id = "grok-build".to_string();
     ada.cwd = log.root().join("ada").to_string_lossy().into_owned();
     // The teammate's own session is never the thread's.
     ada.session_checkpoints = vec![SessionCheckpoint {
-        backend_id: "cursor".to_string(),
+        backend_id: "grok-build".to_string(),
         session_id: "main".to_string(),
     }];
     enrol(&log, &ada);
@@ -845,7 +845,7 @@ async fn a_child_thread_saves_its_session_after_a_turn_and_reopens_it() {
     );
     let marker = tape(&room)[0].clone();
     assert_eq!(marker["sessionId"], "s-side");
-    assert_eq!(marker["backendId"], "cursor");
+    assert_eq!(marker["backendId"], "grok-build");
     assert_eq!(side_stream(&room, &id)[0]["sessionId"], "s-side");
 
     room.sweep_threads(now_ms() + SIDE_IDLE_MS + 60_000);
@@ -859,7 +859,7 @@ async fn a_child_thread_saves_its_session_after_a_turn_and_reopens_it() {
             reopened[0].backend_id.as_str(),
             reopened[0].session_id.as_str()
         ),
-        ("cursor", "s-side")
+        ("grok-build", "s-side")
     );
     assert_eq!(views.len(), 2, "recall worked, so nothing was replayed");
     let preamble = lock(&agents.preambles).last().cloned().unwrap();
@@ -876,7 +876,7 @@ async fn a_child_that_cannot_reopen_a_thread_is_given_its_transcript_instead() {
     agents.reporting("s-side", false);
     let log = scratch("side-transcript");
     let mut ada = persona("ada");
-    ada.backend_id = "cursor".to_string();
+    ada.backend_id = "grok-build".to_string();
     ada.cwd = log.root().join("ada").to_string_lossy().into_owned();
     enrol(&log, &ada);
     let room = Room::with_agents_and_computers(
@@ -1394,7 +1394,7 @@ async fn a_line_that_reaches_a_thread_as_it_parks_reopens_it_and_is_heard() {
     let ending = end_apart(&room, side.clone(), Ending::Park);
     held.entered();
 
-    room.say_in_side(&side, "a late line", None, None);
+    room.say_in_side(&side, "a late line", None, None, None);
     held.release();
     ending.join().unwrap();
     until("the late line is heard by an agent again", || {
@@ -1803,18 +1803,18 @@ async fn a_line_steered_into_a_thread_turn_the_restart_cuts_is_kept() {
     drop(stopped);
 }
 
+/// A call thread's slot is held by the call whose turn runs: another call's
+/// agent is not started beside it. Live calls no longer take a slot at all:
+/// their work goes to the main conversation (ADR 0008, amended 2026-12-07),
+/// so what this pinned for live work (queued behind another call) is gone.
 #[tokio::test]
-async fn live_call_work_waits_for_the_other_call_without_taking_its_slot() {
-    use tokio_util::sync::CancellationToken;
-
+async fn a_second_call_is_not_prepared_while_the_first_holds_the_slot() {
     let gate = Arc::new(Semaphore::new(0));
     let agents = Fake::new(Scripted::new(vec![turn()]).gated(gate.clone()));
     let room = room("live-call-slot", agents.clone());
     let holder = ThreadId::call("holder");
     let next = ThreadId::call("next");
-    let dropped = ThreadId::call("dropped");
-    let revoked = ThreadId::call("revoked");
-    for thread in [&holder, &next, &dropped, &revoked] {
+    for thread in [&holder, &next] {
         room.call_began(thread, "ada", now_ms());
     }
     room.prompt_call_work("ada", &holder, "Finish the first task")
@@ -1823,86 +1823,80 @@ async fn live_call_work_waits_for_the_other_call_without_taking_its_slot() {
     heard(&agents, 1).await;
     let refused = room.prepare_call("ada", &next).await.unwrap_err();
     assert!(refused.contains("holder"), "{refused}");
-    let origin = |thread: &ThreadId| crate::voice::Origin {
-        call_id: thread.key.clone(),
-        seq: 1,
-        direct: true,
-        front: true,
-    };
-    let lease = room.capability_lease("ada");
-    let cancel = CancellationToken::new();
-    let waiting = room
-        .start_live_call_work(
-            "ada",
-            &dropped,
-            "Do not run this",
-            &origin(&dropped),
-            &cancel,
-            &lease,
-        )
-        .await
-        .unwrap()
-        .expect("queued behind the holder");
-    cancel.cancel();
-    room.stop_live_call_work("ada", &dropped, true)
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(2), waiting.done.cancelled())
-        .await
-        .unwrap();
-
-    let revoked_lease = lease.scoped();
-    let waiting = room
-        .start_live_call_work(
-            "ada",
-            &revoked,
-            "Do not run after the lease is revoked",
-            &origin(&revoked),
-            &CancellationToken::new(),
-            &revoked_lease,
-        )
-        .await
-        .unwrap()
-        .expect("queued with a current lease");
-    revoked_lease.revoke();
-    tokio::time::timeout(Duration::from_secs(2), waiting.done.cancelled())
-        .await
-        .unwrap();
-    assert!(room.sides.get(&revoked.key).is_none());
-
-    let words = "Keep the exact words";
-    room.call_said(
-        &next,
-        "ada",
-        &serde_json::json!({
-            "kind": "user", "id": "caller", "ts": now_ms(), "text": words
-        }),
-    );
-    let live = CancellationToken::new();
-    let waiting = room
-        .start_live_call_work("ada", &next, words, &origin(&next), &live, &lease)
-        .await
-        .unwrap()
-        .expect("queued behind the holder");
-    assert!(waiting.holder.contains("holder"));
-    assert!(room.sides.get(&next.key).is_none());
-    assert_eq!(agents.prompts().len(), 1);
     gate.add_permits(1);
-    tokio::time::timeout(Duration::from_secs(2), waiting.done.cancelled())
+    settled(&room, &holder.key).await;
+}
+
+/// M3 (Shield, slice 2): a stop said on a call reaches only the helpers a
+/// call started. A thread the person opened at the desk and one a colleague
+/// handed over are not stopped by "all", and naming one by id is refused; a
+/// piece of an id shorter than the front is given names nothing.
+#[tokio::test]
+async fn a_stop_from_a_call_reaches_only_the_helpers_a_call_started() {
+    use hotline_voice::call_room::StopWhat;
+    let agents = Fake::new(Scripted::new(vec![say("m1", "On it."), turn()]));
+    let room = room("stop-from-call", agents);
+    let desk = room.start_side("ada", "Paint the shed").await.unwrap();
+    let (colleague, launch) = room
+        .bring_up(
+            "ada",
+            Start {
+                thread: ThreadId::side(new_id()),
+                title: "Wire the gateway".to_string(),
+                started: now_ms(),
+                opener: Some(Opener {
+                    persona_id: "mack".to_string(),
+                    name: "Mack".to_string(),
+                }),
+                fresh: true,
+                saved: None,
+                handoff: None,
+                asked: None,
+                opened_with: None,
+            },
+        )
+        .unwrap();
+    room.launch(launch);
+    let helper = room
+        .start_helper("ada", "Boat count", "Count the boats.")
         .await
         .unwrap();
-    heard(&agents, 2).await;
-    assert!(room.sides.get(&holder.key).is_none());
-    assert!(room.sides.get(&dropped.key).is_none());
-    assert!(agents.prompts()[1].contains(words));
-    let transcript = room.log.load(&StreamId::Call(next.key.clone()));
+    let helper_side = room
+        .sides
+        .of("ada")
+        .into_iter()
+        .find(|side| side.id.starts_with(&helper.id))
+        .unwrap();
+    // Each is idle between turns with a background command still out, so
+    // each is running work.
+    for side in [&desk.side_id, &colleague.id, &helper_side.id] {
+        settled(&room, side).await;
+        room.sides
+            .get(side)
+            .unwrap()
+            .helpers_running(vec!["tail -f log".into()]);
+    }
+    assert_eq!(room.running_work("ada").helpers.len(), 3);
+
+    let short = StopWhat::Helper(helper.id[..4].to_string());
     assert_eq!(
-        transcript
-            .iter()
-            .filter(|line| line["id"] == "caller")
-            .count(),
-        1
+        room.stop_from_call("ada", &short).unwrap(),
+        Vec::<String>::new()
     );
-    gate.add_permits(1);
-    settled(&room, &next.key).await;
+    for other in [&desk.side_id, &colleague.id] {
+        let refused = room
+            .stop_from_call("ada", &StopWhat::Helper(other.clone()))
+            .unwrap_err();
+        assert!(refused.contains("not started from a call"), "{refused}");
+    }
+    assert_eq!(
+        room.stop_from_call("ada", &StopWhat::All).unwrap(),
+        ["Boat count"]
+    );
+    assert!(matches!(*lock(&helper_side.cut), Some(Cut::Stop)));
+    for other in [&desk.side_id, &colleague.id] {
+        let side = room.sides.get(other).unwrap();
+        assert!(lock(&side.cut).is_none(), "{other} is not stopped");
+        assert!(!side.is_ending());
+    }
 }

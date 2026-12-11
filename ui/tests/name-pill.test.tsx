@@ -27,14 +27,19 @@ const entry = (state: SessionState = "ready"): RosterEntry => ({ persona, sessio
 
 describe("what the pill says under the name", () => {
 	test("nothing while all is well: at rest, working, or stopped (a session is plumbing the window never reports)", () => {
-		for (const state of ["idle", "ready", "thinking", "stopped"] as const) expect(conversationLine("open", entry(state))).toBeNull();
+		for (const state of ["idle", "ready", "thinking", "stopped"] as const) expect(conversationLine("open", entry(state), "up")).toBeNull();
 	});
 
-	test("the wire when it is not up, then a teammate starting or failed, as the rail's vital says it", () => {
-		expect(conversationLine("connecting", entry())).toEqual({ text: "Connecting…" });
-		expect(conversationLine("closed", entry("thinking"))).toEqual({ text: "Reconnecting…" });
-		expect(conversationLine("open", entry("starting"))).toEqual({ text: "Starting…" });
-		expect(conversationLine("open", entry("error"))).toEqual({ text: "Error", tone: "danger" });
+	test("the wire only once the desk is away or too old (calm.ts), then a teammate starting or failed, as the rail's vital says it", () => {
+		// A drop, a connect in progress, and reconnecting past the grace say nothing: the ring says that.
+		for (const calm of ["up", "starting", "reconnecting"] as const) {
+			expect(conversationLine("connecting", entry(), calm)).toBeNull();
+			expect(conversationLine("closed", entry(), calm)).toBeNull();
+		}
+		expect(conversationLine("closed", entry("thinking"), "away")).toEqual({ text: "Can't reach desk", tone: "needs" });
+		expect(conversationLine("outdated", entry(), "up")).toEqual({ text: "Needs a newer Hotline", tone: "danger" });
+		expect(conversationLine("open", entry("starting"), "up")).toEqual({ text: "Starting…" });
+		expect(conversationLine("open", entry("error"), "up")).toEqual({ text: "Error", tone: "danger" });
 	});
 
 	test("a thread's standing in a word, under its title", () => {
@@ -145,8 +150,8 @@ describe("the floating band", () => {
 
 	test("lets the conversation run under it to the window's top", () => {
 		expect(rule(".float-head")).toContain("position: absolute;");
-		expect(css).toMatch(/\n\.conversation:not\(:has\(\.call-head\)\) \.tape-column \{\n\tpadding-top: 64px;\n\}/);
+		expect(css).toMatch(/\n\.conversation:not\(:has\(\.call-strip\)\) \.tape-column \{\n\tpadding-top: 64px;\n\}/);
 		// What scrolls fades out under the band, solid under its line and gone 24px below it.
-		expect(css).toMatch(/\n\.conversation:not\(:has\(\.call-head\)\) \.scroller::before \{[^}]*background: linear-gradient\(to bottom, var\(--canvas\) 0, var\(--canvas\) 40px, transparent\);/);
+		expect(css).toMatch(/\n\.conversation:not\(:has\(\.call-strip\)\) \.scroller::before \{[^}]*background: linear-gradient\(to bottom, var\(--canvas\) 0, var\(--canvas\) 40px, transparent\);/);
 	});
 });

@@ -5,6 +5,7 @@ test("each agent wears its maker's mark, Muse Code Meta's under either of its id
 	expect(harnessMark("claude-acp")).toBe("anthropic");
 	expect(harnessMark("codex-acp")).toBe("openai");
 	expect(harnessMark("grok-build")).toBe("xai");
+	expect(harnessMark("cursor")).toBe("xai");
 	expect(harnessMark("muse-acp")).toBe("meta");
 	expect(harnessMark("muse-code")).toBe("meta");
 	expect(harnessMark("amp")).toBeNull();

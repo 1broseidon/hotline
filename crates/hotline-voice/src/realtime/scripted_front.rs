@@ -3,6 +3,7 @@
 //! alarm, not a runtime filter or a guarantee about future model replies.
 
 use super::*;
+use crate::front::{START_HELPER, TELL_TEAMMATE};
 use crate::front_prompt::{Behind, Start, instructions};
 use crate::speech::Endpoint;
 use std::collections::HashSet;
@@ -96,13 +97,18 @@ fn pcm(wav: &[u8]) -> &[u8] {
 }
 
 async fn deck(model: &dyn Realtime, voice: &str) {
-    let mut tools = crate::front::tools();
+    let mut tools = crate::front::tools(crate::front::Speaks::AsTeammate);
     tools.push(crate::front::Tool {
         name: "read_thread".into(),
         description: "Look up the current call work, test results and recent conversation.".into(),
         parameters: serde_json::json!({"type":"object", "properties":{}}),
     });
-    let base = instructions(
+    let prompt = if model.delegates() {
+        crate::front_prompt::delegating_instructions
+    } else {
+        instructions
+    };
+    let base = prompt(
         &Behind::Teammate {
             public_name: "Ada",
             voice: "Warm, brisk and precise.",
@@ -112,6 +118,7 @@ async fn deck(model: &dyn Realtime, voice: &str) {
             ..Start::default()
         },
     );
+    let known: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
     let mut session = model
         .open(RealtimeConfig {
             instructions: base.clone(),
@@ -152,11 +159,18 @@ async fn deck(model: &dyn Realtime, voice: &str) {
             let mut said = String::new();
             let mut work = false;
             loop {
-                match session.events.recv().await.expect("live call ended").expect("live provider failed") {
+                let event = match session.events.recv().await.expect("live call ended").expect("live provider failed") {
+                    RealtimeEvent::Delegated { call_id, text } => {
+                        let (name, arguments) = crate::front::delegated(&text, &known);
+                        RealtimeEvent::ToolCall { call_id, name, arguments }
+                    }
+                    event => event,
+                };
+                match event {
                     RealtimeEvent::Heard(_) => heard = true,
                     RealtimeEvent::Saying(piece) if heard => said.push_str(&piece),
                     RealtimeEvent::ToolCall { call_id, name, .. } => {
-                        work |= name == WORK_ON_IT;
+                        work |= name == TELL_TEAMMATE || name == START_HELPER;
                         let (output, reply) = if name == "read_thread" {
                             ("Current lookup: one parser test fails; beacon tests pass. No changes or posts yet.", true)
                         } else {
@@ -254,6 +268,22 @@ async fn scripted_front_gpt_live() {
             login,
         ),
         "cove",
+    )
+    .await;
+}
+
+/// The deck's microphone is 24 kHz; Gemini takes it as labelled and
+/// resamples it, where a call hands it 16 kHz.
+#[tokio::test]
+#[ignore = "runs the spoken deck on Gemini Live; needs HOTLINE_LIVE_GOOGLE_KEY"]
+async fn scripted_front_gemini() {
+    deck(
+        &GeminiLive::new(Endpoint {
+            provider_id: "google".into(),
+            base_url: "https://generativelanguage.googleapis.com".into(),
+            key: Some(std::env::var("HOTLINE_LIVE_GOOGLE_KEY").expect("HOTLINE_LIVE_GOOGLE_KEY")),
+        }),
+        "Sulafat",
     )
     .await;
 }

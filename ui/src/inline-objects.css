@@ -232,6 +232,26 @@
 	.speech .md-table td:not(.wide) {
 		min-width: 11ch;
 	}
+	/* In a document a table wider than the reading column scrolls across in
+	 * its own box (DocumentTable, Markdown.tsx), fading at the edge it goes
+	 * on past; a cell keeps a few words to a line rather than fold to one. */
+	.md-doc .md-table td:not(.num, .wide) {
+		min-width: 14ch;
+	}
+	.md-doc .md-table[data-more="after"] {
+		mask-image: linear-gradient(to right, black calc(100% - 48px), transparent);
+	}
+	.md-doc .md-table[data-more="before"] {
+		mask-image: linear-gradient(to left, black calc(100% - 48px), transparent);
+	}
+	.md-doc .md-table[data-more="before after"] {
+		mask-image: linear-gradient(to right, transparent, black 48px, black calc(100% - 48px), transparent);
+	}
+	/* Focused from the keyboard, its sheet shows it by its edge, as in a bubble. */
+	.md-doc .sheet:has(> .md-table:focus-visible),
+	.md-doc > .md-table:focus-visible {
+		box-shadow: inset 0 0 0 1px var(--line-strong);
+	}
 	/* A source in a table: the site's chip, its icon when the desk has one. */
 	.md a.site-chip {
 		display: inline-flex;

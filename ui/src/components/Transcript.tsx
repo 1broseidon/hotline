@@ -7,7 +7,7 @@ import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, WarningIco
 import { dmOf, type Streaming } from "../tape";
 import { handedIn, handoffsUnderway, namesSaid, threadOfLink } from "../links";
 import { type WorkMark, activityOf } from "../activity";
-import { Glyph } from "../ui/Glyph";
+import { StatusPill } from "./StatusPill";
 import type { Person } from "../avatars";
 import { Avatar } from "../ui/Avatar";
 import { Scroll } from "../ui/Scroll";
@@ -126,8 +126,14 @@ export function Transcript({
 	thread,
 	more = false,
 	onEarlier,
+	opener = false,
 }: {
 	personaId: string;
+	/**
+	 * The conversation's opener stands under the tape (Starters): an empty
+	 * tape is left blank for it rather than drawing its own face and goal.
+	 */
+	opener?: boolean;
 	/** Which thread this is, so a card is answered to it; the teammate's main conversation when unset. */
 	thread?: ThreadId;
 	name: string;
@@ -184,12 +190,12 @@ export function Transcript({
 	workOpen?: string | null | undefined;
 	/** Opens Settings › Providers, from a card saying no provider is connected. */
 	onProviders?(): void;
-	/** Stop on the work card while a turn runs, in the composer's place (Composer's `stopOnCard`). */
+	/** Stop on the status pill while a turn runs, for a thread with no message box of its own. */
 	onStop?(): void;
 	/**
-	 * Where the mark goes when the composer carries it (the composer's bottom
-	 * row): the activity and whether it is going to sleep, or null. Given, the
-	 * transcript draws no card of its own.
+	 * Where the mark goes when the conversation carries it (its status pill,
+	 * in the row above the message box): the activity and whether it is going
+	 * to sleep, or null. Given, the transcript draws no pill of its own.
 	 */
 	onMark?: ((mark: WorkMark | null) => void) | undefined;
 	/** Older lines are on the desk, above what is loaded. */
@@ -603,6 +609,7 @@ export function Transcript({
 	});
 
 	if (empty) {
+		if (opener) return <div className="flex-1" />;
 		return (
 			<div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-16">
 				<Avatar id={personaId} name={name} size={48} hash={avatarHash} />
@@ -727,16 +734,16 @@ export function Transcript({
 		<InboxRows.Provider value={inboxRows}>
 		<Scroll scrollerRef={scroller} programmatic={pinning}>
 			{/* `justify-end` rests a short conversation on the composer rather
-			    than stranding it at the top of an empty pane. The room at the
-			    bottom is the mark's for as long as the mark is there — through
-			    the landing and the sleep, not just the turn — so the last bubble
-			    never slides under it. It opens before the mark rises into it
-			    (`wake` waits 200ms) and closes once the mark is gone, at once:
-			    easing it would reflow every row for the length of the ease.
-			    Subagents at the composer's corner keep the same room. */}
+			    than stranding it at the top of an empty pane. In a thread the
+			    room at the bottom is the status pill's for as long as it is
+			    there — through the landing and the sleep, not just the turn — so
+			    the last bubble never slides under it; it opens and closes at
+			    once, since easing it would reflow every row for the length of
+			    the ease. The conversation holds its pill's row under the
+			    scroller instead (Conversation.tsx), whether or not it shows. */}
 			{/* A row pressed or typed in is noted here, so it stays in the page. */}
 			<div
-				className={`tape-column mx-auto flex min-h-full w-full max-w-[46rem] flex-col justify-end px-6 pt-6 ${activity !== null ? "pb-14" : "pb-6"}`}
+				className={`tape-column mx-auto flex min-h-full w-full max-w-[46rem] flex-col justify-end px-6 pt-6 ${activity !== null && onMark === undefined ? "pb-14" : "pb-6"}`}
 				onClickCapture={touch}
 				onInputCapture={touch}
 			>
@@ -768,23 +775,14 @@ export function Transcript({
 		{activity !== null && onMark === undefined && (
 			<div className="ambient">
 				<div className="mx-auto w-full max-w-[46rem] px-6">
-					<div className="ambient-card" data-sleeping={sleeping || undefined}>
-						<button
-							type="button"
-							className="ambient-mark"
-							aria-expanded={onOpenWork !== undefined ? workOpen === null : workShown}
-							title={(onOpenWork !== undefined ? workOpen === null : workShown) ? "Hide the work" : "Show the work"}
-							onClick={() => (onOpenWork !== undefined ? onOpenWork(null) : setWorkShown((was) => !was))}
-						>
-							<Glyph phase={activity.phase} />
-							{activity.word !== "" && <span className="ambient-word">{activity.word}</span>}
-						</button>
-						{onStop !== undefined && !sleeping && (
-							<button type="button" className="ambient-stop" title="Interrupt (Esc)" onClick={onStop}>
-								Stop
-							</button>
-						)}
-					</div>
+					<StatusPill
+						activity={activity}
+						sleeping={sleeping}
+						open={onOpenWork !== undefined ? workOpen === null : workShown}
+						title={(onOpenWork !== undefined ? workOpen === null : workShown) ? "Hide the work" : "Show the work"}
+						onToggle={() => (onOpenWork !== undefined ? onOpenWork(null) : setWorkShown((was) => !was))}
+						onStop={onStop}
+					/>
 				</div>
 			</div>
 		)}

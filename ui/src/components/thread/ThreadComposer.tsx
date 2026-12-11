@@ -18,6 +18,7 @@ export function ThreadComposer({
 	working,
 	prompt,
 	interrupt,
+	onRefused,
 }: {
 	thread: ThreadId;
 	name: string;
@@ -25,6 +26,8 @@ export function ThreadComposer({
 	working: boolean;
 	prompt(text: string, attachments?: Attachment[]): Promise<unknown>;
 	interrupt(): Promise<unknown>;
+	/** A refused stop: the pane says it where it says its own refusals. */
+	onRefused(error: unknown): void;
 }) {
 	const conv = `${thread.kind}:${thread.key}`;
 	const [refill, setRefill] = useState<Refill | null>(null);
@@ -45,7 +48,7 @@ export function ThreadComposer({
 				{...(refill !== null ? { refill } : {})}
 				replyQuote={null}
 				onSend={(text, attachments) => sends.send(conv, { text, attachments }, () => carry(attachments).then((carried) => prompt(text, carried)))}
-				onCancel={() => void interrupt().catch(() => undefined)}
+				onCancel={() => void interrupt().catch(onRefused)}
 				onClearReply={() => undefined}
 			/>
 		</>

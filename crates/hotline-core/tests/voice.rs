@@ -110,6 +110,7 @@ impl Dispatcher for ScriptDispatcher {
         &self,
         words: &str,
         written: &str,
+        _: &[String],
         instruction: &str,
         _: Arc<Budget>,
     ) -> Result<String, String> {
@@ -225,6 +226,9 @@ struct ScriptedFront {
     session: std::sync::Mutex<Option<RealtimeSession>>,
     config: std::sync::Mutex<Option<RealtimeConfig>>,
     delegates: bool,
+    /// The rate it hears at: 24 kHz, as Grok's and OpenAI's, unless a test
+    /// plays a front that hears at 16 kHz, as Gemini Live's.
+    input_rate: std::sync::atomic::AtomicU32,
 }
 #[async_trait::async_trait]
 impl Realtime for ScriptedFront {
@@ -240,6 +244,9 @@ impl Realtime for ScriptedFront {
     }
     fn delegates(&self) -> bool {
         self.delegates
+    }
+    fn input_rate(&self) -> u32 {
+        self.input_rate.load(std::sync::atomic::Ordering::SeqCst)
     }
     async fn open(&self, config: RealtimeConfig) -> Result<RealtimeSession, SpeechError> {
         *self.config.lock().unwrap() = Some(config);
@@ -276,6 +283,7 @@ async fn front_desk_with(front: bool, queue: usize, delegates: bool) -> FrontDes
         session: std::sync::Mutex::new(Some(session)),
         config: std::sync::Mutex::new(None),
         delegates,
+        input_rate: std::sync::atomic::AtomicU32::new(24_000),
     });
     let mut services = services();
     let dispatcher_calls = Arc::new(AtomicUsize::new(0));

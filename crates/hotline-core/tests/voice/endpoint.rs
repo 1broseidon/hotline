@@ -69,7 +69,14 @@ impl Dispatcher for Ears {
     ) -> Result<String, String> {
         Ok(text.into())
     }
-    async fn rewrite(&self, _: &str, _: &str, _: &str, _: Arc<Budget>) -> Result<String, String> {
+    async fn rewrite(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[String],
+        _: &str,
+        _: Arc<Budget>,
+    ) -> Result<String, String> {
         unreachable!("a desk call has no teammate's reply to rewrite")
     }
     async fn acknowledge(&self, _: &str, _: &str, _: Arc<Budget>) -> Result<String, String> {

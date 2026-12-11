@@ -69,6 +69,7 @@ fn idle(persona_id: &str) -> SessionInfo {
         processes: Vec::new(),
         plan_usage: None,
         browser: None,
+        agent_switch: None,
     }
 }
 
@@ -96,6 +97,8 @@ struct Quiet {
     /// a provider slow to say what it can do.
     slow_read: Option<tokio_util::sync::CancellationToken>,
     auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
+    /// The socket token an agent's sign-in from the switcher was started under.
+    backend_auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
     infos: broadcast::Sender<SessionInfo>,
     deltas: broadcast::Sender<StreamDelta>,
     states: Mutex<HashMap<String, SessionInfo>>,
@@ -113,6 +116,10 @@ struct Quiet {
     session_efforts: Mutex<HashMap<String, crate::contract::SessionConfig>>,
     /// Each `set_model` and `set_config` a live session was sent, in order.
     calls: Mutex<Vec<String>>,
+    /// The mode each live session's process was started in, by teammate.
+    launched: Mutex<HashMap<String, String>>,
+    /// Each switch of agent begun: the agent, and whether it waits for a turn.
+    switches: Mutex<Vec<(String, bool)>>,
 }
 
 impl Quiet {
@@ -122,11 +129,13 @@ impl Quiet {
             pending_login: None,
             slow_read: None,
             auth_owner: Mutex::new(None),
+            backend_auth_owner: Mutex::new(None),
             infos: broadcast::channel(16).0,
             deltas: broadcast::channel(16).0,
             states: Mutex::new(HashMap::new()),
             info_reads: Mutex::new(Vec::new()),
             reattaches: Mutex::new(Vec::new()),
+            switches: Mutex::new(Vec::new()),
             invalidations: Mutex::new(Vec::new()),
             computer_changes: Mutex::new(Vec::new()),
             thread_cards: Mutex::default(),
@@ -134,6 +143,7 @@ impl Quiet {
             offers: Mutex::default(),
             session_efforts: Mutex::default(),
             calls: Mutex::default(),
+            launched: Mutex::default(),
         }
     }
 
@@ -167,6 +177,24 @@ impl Quiet {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(info.persona_id.clone(), info.clone());
         let _ = self.infos.send(info);
+    }
+
+    fn launch_in(&self, persona_id: &str, mode: Option<&str>) {
+        let mut launched = self
+            .launched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match mode {
+            Some(mode) => launched.insert(persona_id.to_string(), mode.to_string()),
+            None => launched.remove(persona_id),
+        };
+    }
+
+    fn switches(&self) -> Vec<(String, bool)> {
+        self.switches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn reattached(&self) -> Vec<String> {
@@ -303,6 +331,26 @@ impl RoomHandle for CoreHandle {
 
     async fn reattach_all(&self) -> Result<(), String> {
         self.room.reattach_all().await
+    }
+
+    fn agent_switch_begin(
+        &self,
+        persona_id: &str,
+        previous: &crate::contract::Persona,
+        backend_id: &str,
+        waiting: bool,
+    ) -> u64 {
+        self.room
+            .agent_switch_begin(persona_id, previous, backend_id, waiting)
+    }
+
+    async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {
+        self.room.agent_switch_soon(persona_id, token).await
+    }
+
+    fn agent_switch_refused(&self, persona_id: &str, backend_id: &str, kind: &str, said: &str) {
+        self.room
+            .agent_switch_refused(persona_id, backend_id, kind, said);
     }
 
     async fn computer_taken_away(&self, persona_id: &str, remake: bool) -> Result<(), String> {
@@ -569,6 +617,34 @@ impl RoomHandle for CoreHandle {
 
 #[async_trait::async_trait]
 impl RoomHandle for Quiet {
+    fn agent_switch_begin(
+        &self,
+        _persona_id: &str,
+        _previous: &crate::contract::Persona,
+        backend_id: &str,
+        waiting: bool,
+    ) -> u64 {
+        let mut switches = self
+            .switches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        switches.push((backend_id.to_string(), waiting));
+        switches.len() as u64
+    }
+
+    /// The room lands a waiting switch when the turn ends
+    /// (`session::tests::switching`); this double only says it was handed one.
+    async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {
+        let waiting = self
+            .switches()
+            .get(token as usize - 1)
+            .is_some_and(|(_, waiting)| *waiting);
+        if waiting {
+            return Ok(());
+        }
+        self.reattach_soon(persona_id).await
+    }
+
     fn backend_offer(&self, backend_id: &str) -> Option<crate::contract::BackendOffer> {
         self.offers
             .lock()
@@ -634,6 +710,7 @@ impl RoomHandle for Quiet {
             state: "running",
             output: "ephemeral fixture output".into(),
             error: None,
+            method: None,
         })
     }
     fn agent_auth_input(&self, persona_id: &str, id: &str, input: &str) -> Result<(), String> {
@@ -645,6 +722,46 @@ impl RoomHandle for Quiet {
     }
     fn agent_auth_cancel(&self, persona_id: &str, id: &str) -> Result<(), String> {
         assert_eq!((persona_id, id), ("ada", "fixture-attempt"));
+        Ok(())
+    }
+
+    fn backend_auth_start(
+        &self,
+        backend_id: &str,
+        size: (Option<u16>, Option<u16>),
+        owner: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        assert_eq!(backend_id, "codex-acp");
+        assert_eq!(
+            size,
+            (Some(64), Some(24)),
+            "the window's size reaches the desk"
+        );
+        *self.backend_auth_owner.lock().unwrap() = Some(owner);
+        Ok("fixture-sign-in".into())
+    }
+    fn backend_auth_poll(
+        &self,
+        backend_id: &str,
+        id: &str,
+    ) -> Result<crate::wire::AuthStatus, String> {
+        assert_eq!((backend_id, id), ("codex-acp", "fixture-sign-in"));
+        Ok(crate::wire::AuthStatus {
+            state: "running",
+            output: "ephemeral login output".into(),
+            error: None,
+            method: Some("terminal"),
+        })
+    }
+    fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {
+        assert_eq!(
+            (backend_id, id, input),
+            ("codex-acp", "fixture-sign-in", "fixture input")
+        );
+        Ok(())
+    }
+    fn backend_auth_cancel(&self, backend_id: &str, id: &str) -> Result<(), String> {
+        assert_eq!((backend_id, id), ("codex-acp", "fixture-sign-in"));
         Ok(())
     }
 
@@ -820,6 +937,14 @@ impl RoomHandle for Quiet {
         Ok(())
     }
 
+    fn launched_mode(&self, persona_id: &str) -> Option<String> {
+        self.launched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(persona_id)
+            .cloned()
+    }
+
     fn info(&self, persona_id: &str) -> SessionInfo {
         self.info_reads.lock().unwrap().push(persona_id.to_string());
         self.states
@@ -895,14 +1020,18 @@ impl RoomHandle for Quiet {
                 unavailable: None,
                 models: None,
                 sign_in: None,
+                checking: None,
+                link: None,
             },
             crate::contract::BackendChoice {
-                id: "cursor".to_string(),
-                name: "Cursor".to_string(),
+                id: "grok-build".to_string(),
+                name: "Grok Build".to_string(),
                 description: "An external harness.".to_string(),
                 unavailable: Some("Not signed in.".to_string()),
                 models: None,
                 sign_in: None,
+                checking: None,
+                link: None,
             },
             crate::contract::BackendChoice {
                 id: "codex".to_string(),
@@ -911,6 +1040,8 @@ impl RoomHandle for Quiet {
                 unavailable: None,
                 models: None,
                 sign_in: None,
+                checking: None,
+                link: None,
             },
         ]
     }
@@ -1253,6 +1384,7 @@ async fn remote_control_answer(
         call_owner: "desk".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
+        backend_auth: Arc::default(),
         pairing: Arc::default(),
         uploads: Arc::default(),
         threads2: Arc::default(),

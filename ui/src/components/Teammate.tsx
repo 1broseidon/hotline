@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useCommitOnLeave } from "../commitOnLeave";
-import type { FolderGrant, Persona, ScheduledJob, SessionInfo } from "../generated/contract";
+import type { FolderGrant, Persona, ScheduledJob } from "../generated/contract";
 import { ClockIcon, CloseIcon, ComputerIcon, FolderIcon, InboxIcon, LockIcon, PlugIcon, PlusIcon, TrashIcon } from "../icons";
 import type { SettingsSection } from "../menu";
 import { confirmRemove, confirmRemovePicture } from "../native";
@@ -18,13 +18,13 @@ import { wire } from "../wire";
 import type { RosterEntry } from "../wire";
 import { MenuRow } from "./MenuPane";
 import { LocalAddresses } from "./teammate/LocalAddresses";
-import { asksOnceLine, CollaborationRows, pausedSenders, useSenderName } from "./teammate/Always";
-import { BACKGROUND_ABOUT, MACHINE_ABOUT, RowText, SwitchRow } from "./teammate/rows";
+import { CollaborationRows, useSenderName } from "./teammate/Always";
+import { BACKGROUND_ABOUT, RowText, SwitchRow } from "./teammate/rows";
 import { useTeammateSave } from "./teammate/save";
 import { computerSummary, foldersSummary, schedulesSummary, secretsSummary, toolsSummary } from "./teammate/summaries";
 
 // The pane's rows live in ./teammate by concern; what other components take from here is re-exported.
-export { BACKGROUND_ABOUT, COMPUTER_ABOUT, MACHINE_ABOUT, SwitchRow } from "./teammate/rows";
+export { BACKGROUND_ABOUT, COMPUTER_ABOUT, MACHINE_ABOUT } from "./teammate/rows";
 
 /** Where Back or the inbox returned to Settings' first page from: its row takes the focus again. */
 export type SettingsReturn = SettingsSection | "inbox";
@@ -48,7 +48,6 @@ export type SettingsReturn = SettingsSection | "inbox";
  */
 export function Teammate({
 	persona,
-	session,
 	jobs,
 	roster,
 	returnTo,
@@ -58,7 +57,6 @@ export function Teammate({
 	onDeleted,
 }: {
 	persona: Persona;
-	session: SessionInfo;
 	jobs: ScheduledJob[];
 	roster: RosterEntry[];
 	/** The row Back came back to the page from, to take the focus again. */
@@ -83,8 +81,6 @@ export function Teammate({
 	// Permissions › Collaboration, which the line under a change on one of its pages points to.
 	const [collaborationOpen, setCollaborationOpen] = useState(showCollaboration);
 	const collaboration = useRef<HTMLButtonElement>(null);
-	// Whole machine moved here: who will ask once on the new footing.
-	const [machineMoved, setMachineMoved] = useState(false);
 	const hotline = persona.backendId === "hotline";
 
 	useEffect(() => {
@@ -105,14 +101,8 @@ export function Teammate({
 		sections.current?.querySelector<HTMLElement>(`[data-section="${returnTo}"] > button`)?.focus();
 	}, []);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new teammate is what forgets the last one's move.
-	useEffect(() => {
-		setMachineMoved(false);
-	}, [persona.id]);
-
 	// Opened on a harness teammate, the core looks at its agent when due and
-	// reads its plan when old, so the modes the agent offers are here to
-	// choose before the teammate ever runs; the row comes with the roster.
+	// reads its plan when old; what it finds comes with the roster.
 	useEffect(() => {
 		if (hotline) return;
 		void wire.command("plan.refresh", { personaId: persona.id }).catch(() => {});
@@ -130,28 +120,33 @@ export function Teammate({
 		setGoalClipped(field.scrollHeight > field.clientHeight + 1);
 	}, [goal]);
 
-	// The agents are named for the harness's row, and for what each Always covers.
-	const backends = useRoomRead("backends.list", "", (!hotline && !session.agentName) || always.length > 0);
-	const harnessName = session.agentName || backends?.find((one) => one.id === persona.backendId)?.name || null;
-	const machineLine = machineMoved
-		? asksOnceLine(pausedSenders(always).map(nameOf), persona.reach === "machine" ? "With Whole machine on" : "With Whole machine off", persona.name)
-		: null;
+	// The agents are named for what each Always covers.
+	const backends = useRoomRead("backends.list", "", always.length > 0);
 
+	// A name or goal the desk refused goes back to the teammate's own, unless
+	// something else has been typed since; the refusal is said at the foot.
 	const saveName = () => {
 		const trimmed = name.trim();
 		if (!trimmed || trimmed === persona.name) {
 			setName(persona.name);
 			return;
 		}
-		save({ name: trimmed });
+		const was = persona.name;
+		void save({ name: trimmed }).then((saved) => {
+			if (!saved) setName((now) => (now.trim() === trimmed ? was : now));
+		});
 	};
 
 	const removePicture = async () => {
-		if (await confirmRemovePicture(persona.name)) save({ avatar: null } as unknown as Partial<Persona>);
+		if (await confirmRemovePicture(persona.name)) void save({ avatar: null } as unknown as Partial<Persona>);
 	};
 
 	const saveGoal = () => {
-		if (goal !== persona.goal) save({ goal });
+		if (goal === persona.goal) return;
+		const was = persona.goal;
+		void save({ goal }).then((saved) => {
+			if (!saved) setGoal((now) => (now === goal ? was : now));
+		});
 	};
 	// Leaving for one of its pages, or the menu, keeps what was typed.
 	useCommitOnLeave(saveName);
@@ -283,34 +278,10 @@ export function Teammate({
 					</div>
 				</div>
 
-				{/* What it may do without you: reach, waking itself, who may hand it work, where its browser may go. */}
+				{/* What it may do without you: waking itself, who may hand it work, where its browser may go. Its reach on the agent it runs on is on the Agent page. */}
 				<section>
 					<h3 className="label">Permissions</h3>
 					<div className="grouped">
-						{hotline ? (
-							<>
-								<SwitchRow
-									title="Whole machine"
-									about={MACHINE_ABOUT}
-									checked={persona.reach === "machine"}
-									disabled={busy}
-									onChange={(on) => {
-										setMachineMoved(true);
-										save({ reach: on ? "machine" : "workspace" });
-									}}
-								/>
-								{/* Moved on or off Whole machine, who will ask once there, under the switch that moved it. */}
-								{machineLine !== null && <p className="group-hint">{machineLine}</p>}
-							</>
-						) : (
-							<HarnessRows
-								personaId={persona.id}
-								session={session}
-								harness={harnessName ?? "the ACP harness"}
-								disabled={busy}
-								onRefusal={setRefusal}
-							/>
-						)}
 						<SwitchRow
 							title="Background work"
 							about={BACKGROUND_ABOUT}
@@ -444,60 +415,6 @@ function VoiceRow({ persona, disabled, onSave }: { persona: Persona; disabled: b
 					onSave({
 						voice: voice === DESK_VOICE ? null : { providerId: speaking.providerId, modelId: speaking.modelId, voice },
 					} as unknown as Partial<Persona>);
-				}}
-			/>
-		</div>
-	);
-}
-
-/**
- * An ACP teammate's reach is the harness's own, so who manages it is said
- * under the one thing Hotline can offer, the runtime mode the harness
- * advertised, or stands alone when there is none to choose. The modes are
- * the live session's, or at rest the ones its agent last offered here with
- * the teammate's own choice current. A mode chosen at rest is kept on the
- * teammate and set on its next session before the first prompt.
- */
-function HarnessRows({
-	personaId,
-	session,
-	harness,
-	disabled,
-	onRefusal,
-}: {
-	personaId: string;
-	session: SessionInfo;
-	harness: string;
-	disabled: boolean;
-	onRefusal(text: string | null): void;
-}) {
-	const modeLabel = session.modeLabel ?? "Runtime mode";
-	const managed = `Managed by ${harness}`;
-	// An agent that has offered no modes here has nothing to choose: who manages its access is the row.
-	if (session.modes.length === 0) {
-		return (
-			<div className="group-row">
-				<RowText title={managed} />
-			</div>
-		);
-	}
-	return (
-		<div className="group-row">
-			<span className="group-row-text">
-				<span className="group-row-title">{modeLabel}</span>
-				<span className="group-row-detail">{managed}</span>
-			</span>
-			<Picker
-				value={session.currentModeId ?? ""}
-				choices={session.modes}
-				placeholder={modeLabel}
-				label={modeLabel}
-				disabled={disabled}
-				onChange={(modeId) => {
-					onRefusal(null);
-					void wire
-						.command("session.set_mode", { personaId, modeId })
-						.catch((error: Error) => onRefusal(error.message));
 				}}
 			/>
 		</div>

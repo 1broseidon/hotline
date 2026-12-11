@@ -243,7 +243,18 @@ async fn a_phone_creates_a_confined_teammate_but_not_through_persona_create() {
             .collect();
         for field in fields {
             assert!(
-                ["id", "name", "description", "unavailable"].contains(&field),
+                // `checking`: an installed agent's first look is under way on
+                // this machine, which says nothing of the person's. `link`: the
+                // agent's own public site, as the ACP registry publishes it.
+                [
+                    "id",
+                    "name",
+                    "description",
+                    "unavailable",
+                    "checking",
+                    "link"
+                ]
+                .contains(&field),
                 "backends.list carried an unexpected field {field}"
             );
         }

@@ -49,7 +49,13 @@ impl Seat {
             // An owner has the desk's authority over its room, but a backup
             // names a file on the desk's own disk and a restore restarts the
             // desk: both are the desk's, or `hotline backup` on its computer.
-            Seat::Owner => !federation_command(command) && !backup_command(command),
+            //
+            // Signing an agent in from the switcher runs that agent's own
+            // login on the desk's screen, its browser or its terminal: it is
+            // the desk's too, and an owner's phone is told to sign in there.
+            Seat::Owner => {
+                !federation_command(command) && !backup_command(command) && !agent_sign_in(command)
+            }
             Seat::Link => matches!(command, Command::Ping {}) || federation_command(command),
             // A phone answers for the person: a permission card, a
             // human, credential or passkey card is a teammate waiting on
@@ -197,6 +203,9 @@ impl Seat {
         if backup_command(command) {
             return BACKUP_AT_THE_DESK;
         }
+        if agent_sign_in(command) {
+            return SIGN_IN_AT_THE_DESK;
+        }
         if self != Seat::Phone {
             return "That seat may not run this command.";
         }
@@ -304,6 +313,21 @@ impl Seat {
 /// What a phone is told when it answers a card only the desk answers.
 pub(super) const DESK_ONLY: &str =
     "A new outside source is approved at your desk. Answer this card there.";
+
+/// What a phone is told when it asks to sign an agent in.
+pub(super) const SIGN_IN_AT_THE_DESK: &str = "Sign in at the desk.";
+
+/// An agent's sign-in from the switcher (`driver/acp/signin.rs`), which only
+/// the desk's own seat runs.
+fn agent_sign_in(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::BackendAuthStart { .. }
+            | Command::BackendAuthPoll { .. }
+            | Command::BackendAuthInput { .. }
+            | Command::BackendAuthCancel { .. }
+    )
+}
 
 /// What a companion is told when it names a file by its path on the desk.
 pub(super) const OWN_UPLOADS: &str =

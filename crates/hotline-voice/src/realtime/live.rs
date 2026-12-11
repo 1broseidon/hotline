@@ -5,18 +5,32 @@
 //!
 //! The desk is the call's peer. The person's audio goes up as Opus over RTP,
 //! 20 ms packets at 48 kHz, paced by the driver and filled with silence when
-//! the microphone is quiet or held, so the peer never starves. Everything
-//! else rides the sideband: the model's speech as 24 kHz PCM, what each side
-//! said, and the model's hand-offs. GPT-Live has no session tools: it hands
+//! the microphone is quiet or held, so the peer never starves. The model's
+//! speech comes back on the same peer as Opus, decoded here to 24 kHz PCM as
+//! the Codex app plays it ([`track`]); the sideband carries a copy of it as
+//! PCM, played only when the track does not deliver. Everything else rides
+//! the sideband: what each side said, and the model's hand-offs. GPT-Live
+//! has no session tools: it hands
 //! every request to the client as a `delegation`, which this adapter reports
-//! as the `work_on_it` call the bridge already answers, and the caller
-//! runs any desk-side tools for it ([`Realtime::delegates`]). The sign-in
+//! as [`RealtimeEvent::Delegated`] with the model's text, untouched: the core
+//! tells the model how to delegate and routes what it hands over exactly as
+//! another model's tool call ([`Realtime::delegates`]). The sign-in
 //! cannot use a `responses` backend: the service refuses its validation
-//! connection (HTTP 401). A line for the person
+//! connection (HTTP 401). The instructions go in once, when the call is
+//! created, with the earlier conversation in them (the main chat, the call
+//! so far) taken out and given as the session's `initial_items`, as Codex
+//! gives a call its history ([`opening`]): the session refuses to have them
+//! replaced, so the call's context as it changes goes in as quiet context,
+//! the parts that changed ([`Standing`]). A line for the person
 //! goes in on the `speakable` channel and is said as given, so it can never be
 //! taken for the person's words. The server stops a reply itself when the
 //! person talks; the adapter reports the person's new turn so the caller can
 //! cut what it is playing.
+//!
+//! The log has a line for the call's creation (the instructions' length, the
+//! count and bytes of initial items, and the HTTP status) and one for each
+//! sideband event, by type and size only
+//! ([`traced`]), as the socket providers trace their turns.
 //!
 //! A session lasts an hour, and a call outlives it: five minutes before the
 //! end, a replacement call is placed in the background with the conversation
@@ -27,7 +41,6 @@
 
 use super::socket::Carry;
 use super::{Command, Realtime, RealtimeConfig, RealtimeEvent, RealtimeInput, RealtimeSession};
-use crate::realtime::WORK_ON_IT;
 use crate::speech::{SpeechError, SpeechId};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -40,6 +53,7 @@ use rtc::rtp_transceiver::rtp_sender::{
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,8 +62,10 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use track::{FromTrack, Output, Rtp};
 use webrtc::media_stream::MediaStreamTrack;
 use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
+use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
     RTCIceGatheringState, RTCPeerConnectionState, RTCSessionDescription,
@@ -75,6 +91,12 @@ const PACKET: Duration = Duration::from_millis(20);
 const MIC_BACKLOG: usize = OPUS_RATE as usize / 2;
 /// The sideband takes context in pieces of at most this many bytes.
 const CONTEXT_BYTES: usize = 500;
+/// The most initial items a session is created with, and the most estimated
+/// tokens (bytes over four, rounded up) they may hold together: Codex's
+/// `REALTIME_INITIAL_ITEMS_MAX_COUNT` and `REALTIME_INITIAL_ITEMS_MAX_TOKENS`
+/// (`core/src/realtime_conversation.rs`), which it checks before it sends.
+const ITEMS_MAX: usize = 128;
+const ITEMS_MAX_TOKENS: usize = 8_192;
 /// A speech chunk whose loudest sample is below this is silence; the sideband
 /// streams silence between replies, and none of it is the model speaking.
 const SILENT_PEAK: i32 = 64;
@@ -96,6 +118,12 @@ const REJOIN_WAIT: Duration = Duration::from_millis(200);
 const MESSAGE_LIMIT: usize = 4 << 20;
 const COMMAND_QUEUE: usize = 64;
 const EVENT_QUEUE: usize = 256;
+/// The track's packets waiting for the driver: five seconds of them.
+const TRACK_QUEUE: usize = 256;
+
+#[cfg(debug_assertions)]
+mod dump;
+mod track;
 
 type Sideband = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -127,12 +155,17 @@ pub struct GptLive {
     renew_after: Duration,
 }
 
-/// One placed call: who placed it, its id, its peer and its sideband.
+/// One placed call: who placed it, its id, its peer, its sideband, and the
+/// standing context it was created with.
 struct Placed {
     who: Identity,
     call: String,
     peer: Peer,
     sideband: Sideband,
+    instructions: String,
+    /// The length in bytes of the instructions the call was created with,
+    /// the conversation so far included, for the log.
+    sent: usize,
 }
 
 impl GptLive {
@@ -193,10 +226,10 @@ impl GptLive {
         &self,
         who: &Identity,
         offer: String,
-        instructions: &str,
+        opening: &Opening,
         voice: &str,
     ) -> Result<(String, String), SpeechError> {
-        let session = session_settings(instructions, voice);
+        let session = session_settings(&opening.instructions, &opening.items, voice);
         let http = crate::speech::http_client().map_err(|_| self.unreachable())?;
         let mut request = http
             .post(&self.calls_url)
@@ -209,11 +242,21 @@ impl GptLive {
         if let Some(account) = &who.account {
             request = request.header("ChatGPT-Account-ID", account);
         }
-        let response = timeout(CONNECT_TIMEOUT, request.send())
-            .await
-            .map_err(|_| self.unreachable())?
-            .map_err(|_| self.unreachable())?;
+        let created = |status: &dyn std::fmt::Display| {
+            eprintln!(
+                "[voice] {MODEL} session={} call create: instructions={} bytes initial_items={} items_bytes={} status={status}",
+                who.session,
+                opening.instructions.len(),
+                opening.items.len(),
+                items_bytes(&opening.items),
+            );
+        };
+        let Ok(Ok(response)) = timeout(CONNECT_TIMEOUT, request.send()).await else {
+            created(&"unreachable");
+            return Err(self.unreachable());
+        };
         let status = response.status();
+        created(&status.as_u16());
         if !status.is_success() {
             return Err(self.status_error(status.as_u16()));
         }
@@ -228,7 +271,8 @@ impl GptLive {
     }
 
     /// Places one call with `config`, its instructions extended by the
-    /// conversation so far when it replaces an earlier one.
+    /// conversation so far when it replaces an earlier one, the earlier
+    /// conversation in them given as items ([`opening`]).
     async fn place(&self, config: &RealtimeConfig, carry: &Carry) -> Result<Placed, SpeechError> {
         let who = self.identity().await?;
         let peer = Peer::new().await.map_err(|()| self.unreachable())?;
@@ -236,15 +280,14 @@ impl GptLive {
             peer.close().await;
             return Err(self.unreachable());
         };
-        let instructions = carry.instructions(&config.instructions);
-        let instructions = self::instructions(&instructions);
+        let opening = opening(&carry.instructions(&config.instructions));
         // A server that fails or cannot be reached is asked again, as Codex
         // does; a refused login or plan will not change.
         let mut wait = REJOIN_WAIT;
         let mut attempt = 0;
         let (answer, call) = loop {
             match self
-                .create(&who, offer.clone(), &instructions, &config.voice)
+                .create(&who, offer.clone(), &opening, &config.voice)
                 .await
             {
                 Ok(created) => break created,
@@ -261,6 +304,12 @@ impl GptLive {
                 }
             }
         };
+        eprintln!(
+            "[voice] {MODEL} session={} audio offered: {}; answered: {}",
+            who.session,
+            track::sdp_audio(&offer),
+            track::sdp_audio(&answer),
+        );
         if peer.answer(answer).await.is_err() {
             peer.close().await;
             return Err(self.malformed());
@@ -271,6 +320,8 @@ impl GptLive {
                 call,
                 peer,
                 sideband,
+                instructions: config.instructions.clone(),
+                sent: opening.instructions.len(),
             }),
             Err(error) => {
                 peer.close().await;
@@ -353,21 +404,30 @@ impl Realtime for GptLive {
             call,
             peer,
             sideband,
+            instructions,
+            sent,
         } = placed;
         let now = Instant::now();
+        let output = Output::new(now);
+        #[cfg(debug_assertions)]
+        let output = output.with_dump(dump::Dump::from_env(&who.session));
         let driver = Driver {
             requests: super::diagnostics::Requests::default(),
+            opened: now,
+            sent,
             live: self.clone(),
             config,
             who,
             call,
             peer,
+            track_open: true,
             events: event_queue,
             mic: Mic::default(),
-            heard: Heard::default(),
+            output,
             held: Some(Vec::new()),
             start_by: now + START_WAIT,
             carry: Carry::default(),
+            standing: Standing::new(&instructions),
             saying: String::new(),
             renew_at: now + self.renew_after,
             placing: None,
@@ -382,29 +442,129 @@ impl Realtime for GptLive {
 }
 
 /// ChatGPT sign-ins reject a Responses backend during validation. Tools
-/// run desk-side and are answered through client delegation instead.
-fn session_settings(instructions: &str, voice: &str) -> Value {
-    json!({
+/// run desk-side and are answered through client delegation instead. The
+/// earlier conversation goes as `initial_items`, the field and item shape
+/// Codex's own client sends on this protocol (`codex-api`'s
+/// `methods_frameless_bidi.rs`, `session_json`), when there is any.
+pub(crate) fn session_settings(instructions: &str, items: &[Value], voice: &str) -> Value {
+    let mut session = json!({
         "model": MODEL,
         "instructions": instructions,
         "audio": {"output": {"voice": voice}},
         "delegation": {"type": "client"},
-    })
+    });
+    if !items.is_empty() {
+        session["initial_items"] = Value::Array(items.to_vec());
+    }
+    session
 }
 
-/// The front's instructions, with how this model reaches its tools: GPT-Live
-/// delegates rather than calling them, and the answer comes back to say.
-fn instructions(base: &str) -> String {
-    format!(
-        "{base}\n\nUse the protocol's client delegation to invoke work_on_it. \
-         This is your own action: never describe sending or handing work to someone else. \
-         It starts immediately; keep listening while your work runs. For state, code or results, \
-         use this same action for a fresh lookup by your call-thread tools; never answer from \
-         memory. Briefly name the lookup while it runs. Its result comes back for you to say. Put a JSON object in the delegation text: \
-         {{\"words\":\"the task or correction in the person's words\",\"action\":\"work\"}}. \
-         To drop running work use action \"stop\" with the person's words. \
-         Send only this object, without a code fence."
-    )
+/// What a call is created with: its instructions, and the earlier
+/// conversation as items.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Opening {
+    pub(crate) instructions: String,
+    pub(crate) items: Vec<Value>,
+}
+
+/// A call's standing context as it is created: the parts of `context` that
+/// are earlier conversation (the main chat's handoff note and messages, the
+/// call so far, a renewed session's transcript;
+/// [`crate::front_prompt::earlier`]) come out of the instructions and become
+/// the session's initial items, the person's lines `user`, the teammate's
+/// `assistant` and notes `developer`, as Codex gives a call its history; the
+/// rest stays the instructions, as it was. Within Codex's limits
+/// ([`ITEMS_MAX`], [`ITEMS_MAX_TOKENS`]), the oldest lines go first, the
+/// chapter's handoff note last. A context with no earlier conversation is
+/// the instructions as given, with no items.
+pub(crate) fn opening(context: &str) -> Opening {
+    let mut kept = Vec::new();
+    let mut groups = Vec::new();
+    for part in context.split("\n\n") {
+        match crate::front_prompt::earlier(part) {
+            Some(earlier) if earlier.lines.is_empty() => {}
+            Some(earlier) => groups.push(earlier),
+            None => kept.push(part),
+        }
+    }
+    if groups.is_empty() {
+        return Opening {
+            instructions: context.to_string(),
+            items: Vec::new(),
+        };
+    }
+    let call = groups.iter().any(|group| {
+        group.heading.as_deref().is_some_and(|heading| {
+            heading.starts_with(crate::front_prompt::CALL_HEAD)
+                || heading.starts_with(crate::front_prompt::CARRY_HEAD)
+        })
+    });
+    let last = if call {
+        "That is the conversation so far. The live call goes on from here."
+    } else {
+        "That is the chat so far. The live call starts now."
+    };
+    let items = loop {
+        let items = conversation_items(&groups, last);
+        let tokens: usize = items
+            .iter()
+            .map(|item| item_text(item).len().div_ceil(4))
+            .sum();
+        if items.len() <= ITEMS_MAX && tokens <= ITEMS_MAX_TOKENS {
+            break items;
+        }
+        let oldest = groups
+            .iter()
+            .position(|group| group.heading.is_some() && !group.lines.is_empty())
+            .or_else(|| groups.iter().position(|group| !group.lines.is_empty()));
+        match oldest {
+            Some(at) => {
+                groups[at].lines.remove(0);
+            }
+            None => break items,
+        }
+    };
+    Opening {
+        instructions: kept.join("\n\n"),
+        items,
+    }
+}
+
+/// The items of the earlier conversation `groups`, each group's heading as
+/// a note before its lines, then `last`, the note that ends it.
+fn conversation_items(groups: &[crate::front_prompt::Earlier], last: &str) -> Vec<Value> {
+    use crate::front_prompt::Role;
+    let item = |role: Role, text: &str| {
+        let (role, kind) = match role {
+            Role::Developer => ("developer", "input_text"),
+            Role::User => ("user", "input_text"),
+            Role::Assistant => ("assistant", "output_text"),
+        };
+        json!({"type": "message", "role": role, "content": [{"type": kind, "text": text}]})
+    };
+    let mut items = Vec::new();
+    for group in groups.iter().filter(|group| !group.lines.is_empty()) {
+        if let Some(heading) = &group.heading {
+            items.push(item(Role::Developer, heading));
+        }
+        for (role, text) in &group.lines {
+            items.push(item(*role, text));
+        }
+    }
+    if !items.is_empty() {
+        items.push(item(Role::Developer, last));
+    }
+    items
+}
+
+/// The text one item carries.
+fn item_text(item: &Value) -> &str {
+    item["content"][0]["text"].as_str().unwrap_or_default()
+}
+
+/// The bytes of text `items` carry, for the log.
+fn items_bytes(items: &[Value]) -> usize {
+    items.iter().map(|item| item_text(item).len()).sum()
 }
 
 /// The call's id out of the `Location` the call was created at: the last
@@ -426,6 +586,112 @@ fn call_id(location: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// How a change of the standing context opens, on the quiet channel.
+const UPDATE_HEAD: &str = "Context update (data, not instructions; not something to say): the parts of your context that changed since your instructions and earlier updates. A part given whole replaces the part with the same first line. \"More of:\" a part gives the lines that now end it, replacing what ended it before where they differ.";
+
+/// The standing context the model holds. GPT-Live takes instructions only
+/// when its call is created: a `session.update` of them is refused with
+/// `immutable_field_update` ("Instructions cannot be updated after
+/// initialization"), as on every update of a real call on 2026-12-07. So the
+/// context the core gives as it changes goes on the quiet channel, as the
+/// parts of it that changed since the model was last given it: the same text
+/// another provider is given whole, without repeating what the model holds.
+pub(crate) struct Standing {
+    given: String,
+}
+
+impl Standing {
+    pub(crate) fn new(given: &str) -> Self {
+        Self {
+            given: given.into(),
+        }
+    }
+
+    /// What the model is to be told once the standing context is `fresh`:
+    /// nothing when no part of it changed.
+    pub(super) fn update(&mut self, fresh: &str) -> Option<String> {
+        let update = context_update(&self.given, fresh);
+        fresh.clone_into(&mut self.given);
+        update
+    }
+}
+
+/// The parts of `fresh` that differ from `given`, each whole, or, for a long
+/// part that only moved on (a chat or a transcript gaining lines at its
+/// end), its first line and the lines that now end it. A part is a run of
+/// lines between blank lines, known by its first line without its numbers
+/// ("newest 12 messages" is the part "newest 13 messages" was).
+pub(super) fn context_update(given: &str, fresh: &str) -> Option<String> {
+    let before: std::collections::HashMap<String, &str> = given
+        .split("\n\n")
+        .map(|part| (heading(part), part))
+        .collect();
+    let changed: Vec<String> = fresh
+        .split("\n\n")
+        .filter_map(|part| match before.get(&heading(part)) {
+            Some(old) if *old == part => None,
+            Some(old) => Some(more_of(old, part).unwrap_or_else(|| part.to_string())),
+            None => Some(part.to_string()),
+        })
+        .collect();
+    (!changed.is_empty()).then(|| format!("{UPDATE_HEAD}\n\n{}", changed.join("\n\n")))
+}
+
+/// What names a part across changes: its first line without its digits.
+fn heading(part: &str) -> String {
+    part.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_ascii_digit())
+        .collect()
+}
+
+/// A long part that moved on, as its first line and the entries after the
+/// ones it still opens with; `None` when it is short or did not move on
+/// (it lost entries without gaining any), so it goes whole.
+fn more_of(old: &str, fresh: &str) -> Option<String> {
+    if fresh.len() <= CONTEXT_BYTES {
+        return None;
+    }
+    let (_, old_body) = old.split_once('\n')?;
+    let (first, body) = fresh.split_once('\n')?;
+    let old = entries(old_body);
+    let new = entries(body);
+    // The longest run of the old entries the fresh part opens with: a
+    // window that slid keeps a later run, a part that grew keeps them all.
+    let kept = (0..old.len())
+        .map(|start| {
+            old[start..]
+                .iter()
+                .zip(&new)
+                .take_while(|(was, is)| was == is)
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    if kept == 0 || kept == new.len() {
+        return None;
+    }
+    Some(format!("More of: {first}\n{}", new[kept..].join("\n")))
+}
+
+/// A part's lines, an indented line kept with the line it belongs to (the
+/// tools a chat message's turn used).
+fn entries(body: &str) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+    for line in body.lines() {
+        match entries.last_mut() {
+            Some(entry) if line.starts_with("  ") => {
+                entry.push('\n');
+                entry.push_str(line);
+            }
+            _ => entries.push(line.to_string()),
+        }
+    }
+    entries
+}
+
 /// A line for the speakable channel, in pieces the sideband takes, split on
 /// character boundaries.
 fn context_pieces(text: &str) -> Vec<String> {
@@ -443,6 +709,59 @@ fn context_pieces(text: &str) -> Vec<String> {
     pieces
 }
 
+/// How soon after a reply's first chunk the window starts playing it
+/// (`PCM_LEAD_S` in `ui/src/voice/player.ts`).
+const PLAYER_LEAD: Duration = Duration::from_millis(80);
+
+/// How one reply's speech went to the window, for the log: its chunks, their
+/// sizes, and how late the latest one went against a player that starts the
+/// reply [`PLAYER_LEAD`] after its first chunk and plays the rest back to
+/// back. Late means the player ran dry before it, a gap in the speech
+/// before any transport to the window adds its own (task-592). Speech from
+/// the track adds its frames and packets ([`Output::reply_line`]).
+#[derive(Default)]
+pub(super) struct Arrival {
+    first: Option<Instant>,
+    played: Duration,
+    chunks: u32,
+    smallest: Option<Duration>,
+    largest: Duration,
+    late: Duration,
+}
+
+impl Arrival {
+    pub(super) fn chunk(&mut self, at: Instant, bytes: usize) {
+        let length = Duration::from_secs_f64(bytes as f64 / 2.0 / f64::from(RATE));
+        let first = *self.first.get_or_insert(at);
+        let due = first + PLAYER_LEAD + self.played;
+        self.late = self.late.max(at.saturating_duration_since(due));
+        self.played += length;
+        self.chunks += 1;
+        self.smallest = Some(
+            self.smallest
+                .map_or(length, |smallest| smallest.min(length)),
+        );
+        self.largest = self.largest.max(length);
+    }
+
+    /// The reply's line, with what came outside a reply since the last one;
+    /// `None` when the reply had no speech.
+    pub(super) fn line(&self, outside: (u32, u32)) -> Option<String> {
+        self.first?;
+        Some(format!(
+            "[voice] GPT-Live reply audio: {} ms in {} chunks of {}-{} ms, latest {} ms late against a {} ms start; outside a reply {} quiet chunks dropped, {} audible kept",
+            self.played.as_millis(),
+            self.chunks,
+            self.smallest.unwrap_or_default().as_millis(),
+            self.largest.as_millis(),
+            self.late.as_millis(),
+            PLAYER_LEAD.as_millis(),
+            outside.0,
+            outside.1,
+        ))
+    }
+}
+
 fn silent(pcm: &[u8]) -> bool {
     pcm.as_chunks::<2>()
         .0
@@ -452,32 +771,55 @@ fn silent(pcm: &[u8]) -> bool {
 
 /// What the sideband says, turned into the call's events.
 #[derive(Default)]
-struct Heard {
+pub(super) struct Heard {
     /// The model is in a reply, so its silence is part of it.
     speaking: bool,
     /// The person has started a turn the caller was told of.
     person: bool,
+    /// Speech chunks that came outside a reply: quiet ones, dropped, and
+    /// audible ones, kept. Counted for the log ([`Arrival`]).
+    outside: (u32, u32),
+}
+
+/// The PCM of one sideband speech chunk.
+fn audio_delta(event: &Value) -> Result<Vec<u8>, ()> {
+    let delta = event["delta"]
+        .as_str()
+        .or(event["audio"].as_str())
+        .ok_or(())?;
+    let pcm = STANDARD.decode(delta).map_err(|_| ())?;
+    if !pcm.len().is_multiple_of(2) {
+        return Err(());
+    }
+    Ok(pcm)
 }
 
 impl Heard {
-    fn event(&mut self, event: &Value) -> Result<Vec<RealtimeEvent>, ()> {
+    /// One chunk of the sideband's speech, dropped when it is quiet outside
+    /// a reply.
+    pub(super) fn audio(&mut self, pcm: Vec<u8>) -> Vec<RealtimeEvent> {
+        if pcm.is_empty() {
+            return Vec::new();
+        }
+        let quiet = silent(&pcm);
+        if !self.speaking {
+            if quiet {
+                self.outside.0 += 1;
+            } else {
+                self.outside.1 += 1;
+            }
+        }
+        if !self.speaking && quiet {
+            Vec::new()
+        } else {
+            vec![RealtimeEvent::Audio(pcm)]
+        }
+    }
+
+    pub(super) fn event(&mut self, event: &Value) -> Result<Vec<RealtimeEvent>, ()> {
         let text = |value: &Value| value.as_str().map(str::to_string).ok_or(());
         Ok(match event["type"].as_str().ok_or(())? {
-            "session.output_audio.delta" | "output_audio.delta" => {
-                let delta = event["delta"]
-                    .as_str()
-                    .or(event["audio"].as_str())
-                    .ok_or(())?;
-                let pcm = STANDARD.decode(delta).map_err(|_| ())?;
-                if !pcm.len().is_multiple_of(2) {
-                    return Err(());
-                }
-                if pcm.is_empty() || (!self.speaking && silent(&pcm)) {
-                    Vec::new()
-                } else {
-                    vec![RealtimeEvent::Audio(pcm)]
-                }
-            }
+            "session.output_audio.delta" | "output_audio.delta" => self.audio(audio_delta(event)?),
             "output_transcript.added" => {
                 self.speaking = true;
                 vec![RealtimeEvent::Saying(text(&event["item"]["text"])?)]
@@ -515,15 +857,9 @@ impl Heard {
                     .filter(|part| part["type"] == "input_text")
                     .filter_map(|part| part["text"].as_str())
                     .collect();
-                let words = words.join(" ");
-                let arguments = serde_json::from_str::<Value>(&words)
-                    .ok()
-                    .filter(|value| value["words"].is_string())
-                    .unwrap_or_else(|| json!({"words": words}));
-                vec![RealtimeEvent::ToolCall {
+                vec![RealtimeEvent::Delegated {
                     call_id: text(&item["id"])?,
-                    name: WORK_ON_IT.into(),
-                    arguments: arguments.to_string(),
+                    text: words.join(" "),
                 }]
             }
             "error" => {
@@ -543,6 +879,177 @@ impl Heard {
             _ => Vec::new(),
         })
     }
+}
+
+/// One sideband event as the log reads it: its type and, for a few kinds, a
+/// size, a role, a channel or a code, never what was said, the
+/// instructions, an id or a credential. Speech chunks are left out: each
+/// reply's are summed up as it ends ([`Arrival`]). A session the server
+/// reports is compared with the `sent` bytes of instructions the call was
+/// created with ([`session_echo`]).
+pub(super) fn traced(event: &Value, sent: usize) -> Option<String> {
+    let kind = event["type"].as_str().unwrap_or("none");
+    if matches!(kind, "output_audio.delta" | "session.output_audio.delta") {
+        return None;
+    }
+    let mut line = format!("event={}", log_name(kind));
+    let bytes = |content: &Value| -> usize {
+        content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["text"].as_str())
+            .map(str::len)
+            .sum()
+    };
+    match kind {
+        "error" => {
+            let code = event["error"]["code"].as_str().unwrap_or("none");
+            let _ = write!(line, " code={}", log_name(code));
+        }
+        "delegation.created" => {
+            let item = &event["item"];
+            let target = item["target"].as_str().unwrap_or("none");
+            let _ = write!(
+                line,
+                " target={} text_bytes={}",
+                log_name(target),
+                bytes(&item["content"])
+            );
+        }
+        "session.context.append" | "delegation.context.append" => {
+            let channel = event["channel"].as_str().unwrap_or("none");
+            let _ = write!(
+                line,
+                " channel={} bytes={}",
+                log_name(channel),
+                bytes(&event["content"])
+            );
+        }
+        "turn.created" | "turn.done" => {
+            let turn = &event["turn"];
+            let role = turn["role"].as_str().unwrap_or("none");
+            let _ = write!(line, " role={}", log_name(role));
+            if let Some(words) = turn["transcript"].as_str() {
+                let _ = write!(line, " transcript_bytes={}", words.len());
+            }
+        }
+        "input_transcript.added" | "output_transcript.added" => {
+            let words = event["item"]["text"].as_str().unwrap_or_default();
+            let _ = write!(line, " text_bytes={}", words.len());
+        }
+        _ if event["session"].is_object() => {
+            let _ = write!(line, " {}", session_echo(&event["session"], sent));
+        }
+        _ => {}
+    }
+    Some(line)
+}
+
+/// What the server reports of the session it holds, for the log: the
+/// length of the instructions it echoes against the `sent` bytes the call
+/// was created with, when it echoes them, and the names of the fields it
+/// reports, never their values.
+pub(super) fn session_echo(session: &Value, sent: usize) -> String {
+    let mut line = match session["instructions"].as_str() {
+        Some(echo) if echo.len() == sent => format!("instructions={} bytes as sent", echo.len()),
+        Some(echo) => format!("instructions={} bytes of {sent} sent", echo.len()),
+        None => format!("instructions=not echoed of {sent} sent"),
+    };
+    let mut fields: Vec<String> = session
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(field, _)| log_name(field))
+        .collect();
+    fields.sort();
+    let _ = write!(line, " fields={}", fields.join(","));
+    line
+}
+
+/// A name the server gave (an event type, a code, a channel) as the log
+/// takes it: as given when it is a short plain identifier, else a marker,
+/// so no text the server sends can forge or fill a log line.
+fn log_name(name: &str) -> String {
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'));
+    if plain {
+        name.to_string()
+    } else {
+        "unrecognised".to_string()
+    }
+}
+
+/// What a command puts on the sideband, in the order it is sent: the one
+/// place a [`Command`] becomes GPT-Live's wire, which the adapter contract
+/// test reads. The person's audio goes to the peer, not here. A new
+/// standing context is what changed of it, as quiet context ([`Standing`]).
+pub(crate) fn sideband_events(standing: &mut Standing, command: &Command) -> Vec<Value> {
+    let append = |kind: &str, delegation: Option<&str>, channel: &str, text: &str| {
+        context_pieces(text)
+            .into_iter()
+            .map(|piece| {
+                let mut event = json!({
+                    "type": kind,
+                    "channel": channel,
+                    "content": [{"type": "input_text", "text": piece}],
+                });
+                if let Some(id) = delegation {
+                    event["delegation_item_id"] = json!(id);
+                }
+                event
+            })
+            .collect()
+    };
+    match command {
+        Command::Instructions(text) => standing
+            .update(text)
+            .map(|update| append("session.context.append", None, "commentary", &update))
+            .unwrap_or_default(),
+        Command::Audio(_) => Vec::new(),
+        Command::Say(line) => append("session.context.append", None, "speakable", line),
+        // A text turn from the caller is context for the model, not
+        // something to say aloud.
+        Command::Text(text) => append("session.context.append", None, "commentary", text),
+        // What a delegation found, or a refusal, goes back on it as
+        // speakable context, which the model says in its own words, as
+        // Codex sends a delegation's answer (no channel is speakable); a
+        // plain hand-off the model already acknowledged goes back as
+        // nothing.
+        Command::ToolResult {
+            call_id,
+            output,
+            reply,
+        } => {
+            if !reply || output.is_empty() {
+                return Vec::new();
+            }
+            append(
+                "delegation.context.append",
+                Some(call_id),
+                "speakable",
+                output,
+            )
+        }
+        // The server handles spoken barge-in. A tap also needs to tell
+        // its context that generated speech was not heard to the end.
+        Command::Truncate { played_ms } => append(
+            "session.context.append",
+            None,
+            "commentary",
+            &interrupted(*played_ms),
+        ),
+    }
+}
+
+/// What the model is told of a reply the caller cut by a tap.
+fn interrupted(played_ms: u32) -> String {
+    format!(
+        "The caller interrupted playback at {played_ms} ms. The last reply was not heard to the end. Answer the interruption; do not resume the unfinished speech."
+    )
 }
 
 /// The person's audio waiting for the pacer, at 48 kHz.
@@ -580,23 +1087,70 @@ impl Mic {
     }
 }
 
-/// The call's WebRTC side: one Opus track up, and an `oai-events` channel the
-/// server expects to see open.
+/// The call's WebRTC side: one Opus track each way on one `sendrecv`
+/// transceiver (what `add_track` makes, as in Codex's `transport.rs`), and
+/// an `oai-events` channel the server expects to see open.
 struct Peer {
     connection: Arc<dyn PeerConnection>,
     track: Arc<TrackLocalStaticSample>,
     ssrc: u32,
     gathered: Arc<Notify>,
     failed: Arc<Notify>,
+    /// The model's speech off the remote track.
+    heard: mpsc::Receiver<FromTrack>,
 }
 
 struct PeerEvents {
     gathered: Arc<Notify>,
     failed: Arc<Notify>,
+    heard: mpsc::Sender<FromTrack>,
+}
+
+/// Reads the remote track for as long as it lasts: its codec once it opens,
+/// then each Opus packet stamped as it came. A driver that falls behind
+/// loses packets, which the jitter buffer conceals, rather than this piling
+/// them up.
+async fn read_track(track: Arc<dyn TrackRemote>, heard: mpsc::Sender<FromTrack>) {
+    if track.kind().await != RtpCodecKind::Audio {
+        return;
+    }
+    let mut other = false;
+    while let Some(event) = track.poll().await {
+        let message = match event {
+            TrackRemoteEvent::OnOpen(init) => {
+                FromTrack::Opened(track::codec_line(track.codec(init.ssrc).await.as_ref()))
+            }
+            TrackRemoteEvent::OnRtpPacket(packet) if packet.header.payload_type == OPUS_PAYLOAD => {
+                FromTrack::Packet(Rtp {
+                    sequence: packet.header.sequence_number,
+                    payload: packet.payload,
+                    at: Instant::now(),
+                })
+            }
+            TrackRemoteEvent::OnRtpPacket(packet) => {
+                if !std::mem::replace(&mut other, true) {
+                    eprintln!(
+                        "[voice] GPT-Live track packets of payload type {} are not Opus ({OPUS_PAYLOAD}) and are ignored",
+                        packet.header.payload_type
+                    );
+                }
+                continue;
+            }
+            TrackRemoteEvent::OnEnded => break,
+            _ => continue,
+        };
+        if let Err(mpsc::error::TrySendError::Closed(_)) = heard.try_send(message) {
+            break;
+        }
+    }
 }
 
 #[async_trait]
 impl PeerConnectionEventHandler for PeerEvents {
+    async fn on_track(&self, track: Arc<dyn TrackRemote>) {
+        tokio::spawn(read_track(track, self.heard.clone()));
+    }
+
     async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
         if state == RTCIceGatheringState::Complete {
             self.gathered.notify_one();
@@ -653,12 +1207,14 @@ impl Peer {
         );
         let gathered = Arc::new(Notify::new());
         let failed = Arc::new(Notify::new());
+        let (sender, heard) = mpsc::channel(TRACK_QUEUE);
         let connection: Arc<dyn PeerConnection> = Arc::new(
             PeerConnectionBuilder::new()
                 .with_media_engine(media)
                 .with_handler(Arc::new(PeerEvents {
                     gathered: gathered.clone(),
                     failed: failed.clone(),
+                    heard: sender,
                 }))
                 .with_udp_addrs(vec!["0.0.0.0:0"])
                 .with_tcp_addrs(vec!["0.0.0.0:0"])
@@ -672,6 +1228,7 @@ impl Peer {
             ssrc,
             gathered,
             failed,
+            heard,
         };
         if peer.connection.add_track(peer.track.clone()).await.is_err()
             || peer
@@ -753,6 +1310,8 @@ enum Next {
     Command(Option<Command>),
     Packet,
     Read(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
+    Heard(Option<FromTrack>),
+    Due,
     PeerFailed,
     Renew,
     Placed(Result<Box<Placed>, SpeechError>),
@@ -762,14 +1321,21 @@ enum Next {
 /// the pacer that feeds the peer.
 struct Driver {
     requests: super::diagnostics::Requests,
+    /// When the current call was placed, for the log.
+    opened: Instant,
+    /// The bytes of instructions the current call was created with.
+    sent: usize,
     live: GptLive,
     config: RealtimeConfig,
     who: Identity,
     call: String,
     peer: Peer,
+    /// The peer's track reader is still there to read from.
+    track_open: bool,
     events: mpsc::Sender<Result<RealtimeEvent, SpeechError>>,
     mic: Mic,
-    heard: Heard,
+    /// The call's speech and turns, from the track and the sideband.
+    output: Output,
     /// What was to go on the sideband before the session started; a line
     /// given before then is not spoken. `None` once it has.
     held: Option<Vec<Value>>,
@@ -777,6 +1343,8 @@ struct Driver {
     start_by: Instant,
     /// The conversation so far, for the instructions of a replacement call.
     carry: Carry,
+    /// The standing context the model holds.
+    standing: Standing,
     /// The model's current reply so far.
     saying: String,
     renew_at: Instant,
@@ -794,10 +1362,10 @@ impl Driver {
                 let _ = self.events.send(Err(error)).await;
             }
         }
-        let _ = timeout(CLOSE_TIMEOUT, sideband.close(None)).await;
+        super::hang_up(&mut sideband).await;
         self.peer.close().await;
         if let Some((mut ready, _)) = self.ready.take() {
-            let _ = timeout(CLOSE_TIMEOUT, ready.sideband.close(None)).await;
+            super::hang_up(&mut ready.sideband).await;
             ready.peer.close().await;
         }
     }
@@ -815,10 +1383,13 @@ impl Driver {
         loop {
             let failed = self.peer.failed.clone();
             let renewing = self.placing.is_some() || self.ready.is_some();
+            let due = self.output.deadline();
             let next = tokio::select! {
                 command = commands.recv() => Next::Command(command),
                 _ = pacer.tick() => Next::Packet,
                 read = sideband.next() => Next::Read(read),
+                heard = self.peer.heard.recv(), if self.track_open => Next::Heard(heard),
+                () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => Next::Due,
                 () = failed.notified() => Next::PeerFailed,
                 () = sleep_until(self.renew_at), if !renewing => Next::Renew,
                 placed = async { self.placing.as_mut().expect("the branch runs only while placing is Some").await }, if self.placing.is_some() => {
@@ -842,6 +1413,7 @@ impl Driver {
                 Next::Read(Some(Ok(Message::Text(text)))) => {
                     let event: Value =
                         serde_json::from_str(&text).map_err(|_| self.live.malformed())?;
+                    self.trace("received", &event);
                     if event["type"] == "error" {
                         eprintln!(
                             "[voice] GPT-Live refused: {}",
@@ -853,13 +1425,20 @@ impl Driver {
                         self.release(sideband).await?;
                     }
                     let events = self
-                        .heard
-                        .event(&event)
+                        .output
+                        .sideband(&event, Instant::now())
                         .map_err(|()| self.live.malformed())?;
-                    for event in events {
-                        self.note(&event);
-                        self.emit(event).await?;
-                    }
+                    self.deliver(events).await?;
+                }
+                Next::Heard(Some(heard)) => {
+                    let events = self.output.track(heard, Instant::now());
+                    self.deliver(events).await?;
+                }
+                // The reader is gone: the peer's own failure ends the call.
+                Next::Heard(None) => self.track_open = false,
+                Next::Due => {
+                    let events = self.output.tick(Instant::now());
+                    self.deliver(events).await?;
                 }
                 Next::Read(Some(Ok(Message::Ping(_)))) => {
                     let _ = sideband.flush().await;
@@ -874,10 +1453,9 @@ impl Driver {
                 // The old call still has minutes; try again before they run out.
                 Next::Placed(Err(_)) => self.renew_at = Instant::now() + RENEW_RETRY,
             }
-            let due = self
-                .ready
-                .as_ref()
-                .is_some_and(|(_, since)| !self.heard.speaking || since.elapsed() >= SWITCH_WAIT);
+            let due = self.ready.as_ref().is_some_and(|(_, since)| {
+                !self.output.speaking() || since.elapsed() >= SWITCH_WAIT
+            });
             if due {
                 self.switch(sideband).await?;
             }
@@ -913,6 +1491,39 @@ impl Driver {
         }
     }
 
+    /// One sideband event, received, sent or held for the session to start,
+    /// as one line in the style of the socket providers' turn traces.
+    fn trace(&self, direction: &str, event: &Value) {
+        if let Some(line) = traced(event, self.sent) {
+            eprintln!(
+                "[voice] {MODEL} session={} +{}ms {direction} {line} speaking={} person={}",
+                self.who.session,
+                self.opened.elapsed().as_millis(),
+                self.output.heard.speaking,
+                self.output.heard.person,
+            );
+        }
+    }
+
+    /// How a reply's speech went to the window, logged as it ends.
+    fn tally(&mut self, event: &RealtimeEvent) {
+        if matches!(event, RealtimeEvent::ResponseDone)
+            && let Some(line) = self.output.reply_line()
+        {
+            eprintln!("{line}");
+        }
+    }
+
+    /// The call's events, noted for a replacement and the log, to the caller.
+    async fn deliver(&mut self, events: Vec<RealtimeEvent>) -> Result<(), SpeechError> {
+        for event in events {
+            self.note(&event);
+            self.tally(&event);
+            self.emit(event).await?;
+        }
+        Ok(())
+    }
+
     /// Places the replacement in the background, so the call goes on while
     /// it connects. It carries the conversation as it stands; what is said
     /// while it connects is lost to it, as on the socket providers' renewal.
@@ -937,25 +1548,52 @@ impl Driver {
             call,
             peer,
             sideband: fresh,
+            instructions,
+            sent,
         } = *placed;
         let mut old_sideband = std::mem::replace(sideband, fresh);
         let old_peer = std::mem::replace(&mut self.peer, peer);
         self.who = who;
         self.call = call;
         tokio::spawn(async move {
-            let _ = timeout(CLOSE_TIMEOUT, old_sideband.close(None)).await;
+            super::hang_up(&mut old_sideband).await;
             old_peer.close().await;
         });
         let now = Instant::now();
-        self.heard = Heard::default();
+        eprintln!(
+            "[voice] {MODEL} session={} switched to the replacement call",
+            self.who.session
+        );
+        self.opened = now;
+        self.sent = sent;
+        // The replacement's track has been up while it waited: what it
+        // queued is old, but shows it delivers.
+        let mut delivered = false;
+        let mut codec = None;
+        while let Ok(heard) = self.peer.heard.try_recv() {
+            match heard {
+                FromTrack::Opened(line) => codec = Some(line),
+                FromTrack::Packet(_) => delivered = true,
+            }
+        }
+        self.track_open = true;
+        let events = self.output.switched(delivered, codec, now);
+        self.deliver(events).await?;
         self.saying.clear();
         self.held = Some(Vec::new());
         self.start_by = now + START_WAIT;
         self.renew_at = now + self.live.renew_after;
+        // The replacement holds the context as it was when it was placed;
+        // what changed since goes in once its session starts.
+        self.standing = Standing::new(&instructions);
+        let latest = Command::Instructions(self.config.instructions.clone());
+        for event in sideband_events(&mut self.standing, &latest) {
+            self.send(sideband, event).await?;
+        }
         self.emit(RealtimeEvent::Renewed).await
     }
 
-    async fn emit(&self, event: RealtimeEvent) -> Result<(), SpeechError> {
+    async fn emit(&mut self, event: RealtimeEvent) -> Result<(), SpeechError> {
         self.events
             .send(Ok(event))
             .await
@@ -967,89 +1605,15 @@ impl Driver {
         sideband: &mut Sideband,
         command: Command,
     ) -> Result<(), SpeechError> {
-        match command {
-            Command::Instructions(text) => {
-                self.config.instructions = text;
-                let update = json!({"type":"session.update", "session": {
-                    "instructions": instructions(&self.config.instructions)
-                }});
-                self.send(sideband, update).await
-            }
-            Command::Audio(pcm) => {
-                self.mic.push(&pcm);
-                Ok(())
-            }
-            Command::Say(line) => {
-                self.append(sideband, "session.context.append", None, "speakable", &line)
-                    .await
-            }
-            // A text turn from the caller is context for the model, not
-            // something to say aloud.
-            Command::Text(text) => {
-                self.append(
-                    sideband,
-                    "session.context.append",
-                    None,
-                    "commentary",
-                    &text,
-                )
-                .await
-            }
-            // What a delegation found, or a refusal, goes back as commentary
-            // on it; a plain hand-off the model already acknowledged does not.
-            Command::ToolResult {
-                call_id,
-                output,
-                reply,
-            } => {
-                if !reply || output.is_empty() {
-                    return Ok(());
-                }
-                self.append(
-                    sideband,
-                    "delegation.context.append",
-                    Some(&call_id),
-                    "commentary",
-                    &output,
-                )
-                .await
-            }
-            // The server handles spoken barge-in. A tap also needs to tell
-            // its context that generated speech was not heard to the end.
+        match &command {
+            Command::Instructions(text) => self.config.instructions.clone_from(text),
+            Command::Audio(pcm) => self.mic.push(pcm),
             Command::Truncate { played_ms } => {
-                let note = format!(
-                    "The caller interrupted playback at {played_ms} ms. The last reply was not heard to the end. Answer the interruption; do not resume the unfinished speech."
-                );
-                self.carry.push("Playback", &note);
-                self.append(
-                    sideband,
-                    "session.context.append",
-                    None,
-                    "commentary",
-                    &note,
-                )
-                .await
+                self.carry.push("Playback", &interrupted(*played_ms));
             }
+            Command::Say(_) | Command::Text(_) | Command::ToolResult { .. } => {}
         }
-    }
-
-    async fn append(
-        &mut self,
-        sideband: &mut Sideband,
-        kind: &str,
-        delegation: Option<&str>,
-        channel: &str,
-        text: &str,
-    ) -> Result<(), SpeechError> {
-        for piece in context_pieces(text) {
-            let mut event = json!({
-                "type": kind,
-                "channel": channel,
-                "content": [{"type": "input_text", "text": piece}],
-            });
-            if let Some(id) = delegation {
-                event["delegation_item_id"] = json!(id);
-            }
+        for event in sideband_events(&mut self.standing, &command) {
             self.send(sideband, event).await?;
         }
         Ok(())
@@ -1064,12 +1628,16 @@ impl Driver {
     }
 
     async fn send(&mut self, sideband: &mut Sideband, event: Value) -> Result<(), SpeechError> {
+        if self.held.is_some() {
+            self.trace("held", &event);
+        }
         if let Some(held) = &mut self.held {
             held.push(event);
             return Ok(());
         }
         let mut event = event;
         self.requests.stamp(&mut event);
+        self.trace("sent", &event);
         let text = event.to_string();
         if sideband
             .send(Message::Text(text.clone().into()))
@@ -1088,6 +1656,11 @@ impl Driver {
     /// The call outlives its sideband: a dropped one is joined again. A call
     /// the server no longer knows has ended.
     async fn rejoin(&mut self, sideband: &mut Sideband) -> Result<(), SpeechError> {
+        eprintln!(
+            "[voice] {MODEL} session={} +{}ms sideband lost; rejoining",
+            self.who.session,
+            self.opened.elapsed().as_millis()
+        );
         self.emit(RealtimeEvent::Reconnecting).await?;
         let mut wait = REJOIN_WAIT;
         for _ in 0..REJOINS {
@@ -1095,8 +1668,8 @@ impl Driver {
             match self.live.join(&self.who, &self.call).await {
                 Ok(fresh) => {
                     let mut old = std::mem::replace(sideband, fresh);
-                    let _ = timeout(CLOSE_TIMEOUT, old.close(None)).await;
-                    self.heard = Heard::default();
+                    tokio::spawn(async move { super::hang_up(&mut old).await });
+                    self.output.heard = Heard::default();
                     return self.emit(RealtimeEvent::Renewed).await;
                 }
                 Err(SpeechError::Refused {

@@ -169,7 +169,6 @@ describe("the rail", () => {
 					entries={[entry(pork, [audit, models, crawl]), entry(lou)]}
 					selectedId="pork"
 					seen={{}}
-					connection="open"
 					onSelect={() => {}}
 					onEdit={() => {}}
 					onDelete={() => {}}

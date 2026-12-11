@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ConnectFoot } from "./ConnectProvider";
 import type { Credential, OpenAiApi } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import { wire } from "../wire";
@@ -7,8 +8,10 @@ import { Segmented } from "../ui/Segmented";
 import { Group } from "./settings/Group";
 import { FormFoot, FormRow, PrimaryButton, TextKey } from "./settings/Rows";
 
-export function CustomProviderForm({ credential, flat = false, onSaved, onCancel }: {
+export function CustomProviderForm({ credential, flat = false, foot, onSaved, onCancel }: {
 	credential: Credential | undefined;
+	/** Flat only: the holder's own foot in place of Cancel and Save (the setup wizard's), under the form and what was said. */
+	foot?: ConnectFoot | undefined;
 	/** Drawn on a settings page: its groups and form rows, segmented choices rather than chips. */
 	flat?: boolean;
 	onSaved(credential: Credential): void;
@@ -90,14 +93,17 @@ export function CustomProviderForm({ credential, flat = false, onSaved, onCancel
 							</span>
 						</FormRow>
 					</Group>
-					<FormFoot>
-						<TextKey onClick={onCancel}>Cancel</TextKey>
-						<PrimaryButton type="submit" disabled={!name.trim() || !baseUrl.trim() || !models.trim()}>
-							{busy ? "Working…" : "Save connection"}
-						</PrimaryButton>
-					</FormFoot>
+					{foot === undefined && (
+						<FormFoot>
+							<TextKey onClick={onCancel}>Cancel</TextKey>
+							<PrimaryButton type="submit" disabled={!name.trim() || !baseUrl.trim() || !models.trim()}>
+								{busy ? "Working…" : "Save connection"}
+							</PrimaryButton>
+						</FormFoot>
+					)}
 				</fieldset>
 				{refusal !== null && <Refusal message={refusal} />}
+				{foot?.({ label: busy ? "Working…" : "Save connection", disabled: busy || !name.trim() || !baseUrl.trim() || !models.trim() })}
 			</form>
 		);
 	return (

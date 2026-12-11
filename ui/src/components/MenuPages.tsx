@@ -22,7 +22,8 @@ import { wire, type RosterEntry } from "../wire";
 import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
 import { type FollowUp, InboxTopicPane } from "./InboxTopic";
-import { ModelPage } from "./ModelPicker";
+import { AgentPermissions } from "./AgentPermissions";
+import { AgentPage } from "./AgentSwitcher";
 import { asksOnceLine, footingOf, pausedSenders, useSenderName } from "./teammate/Always";
 import { useModelChoices } from "./Pickers";
 import { Contents, DEBOUNCE_MS, eventOf, HitRow } from "./Search";
@@ -37,7 +38,7 @@ import { WorkPage } from "./Work";
 /**
  * A page of the conversation's menu, in the menu's place at its width, with
  * a screen's header and Back (owner's answers 4, 5 and 7, 2026-11-29): the
- * Model picker, the teammate's Settings, a turn's path and steps, All
+ * Agent page, the teammate's Settings, a turn's path and steps, All
  * threads, the teammate's inbox, Search in its conversation, and the
  * conversation's Files and links. A thread any of them opens takes the
  * conversation's place (`onOpenThread`), a line of the conversation is
@@ -93,7 +94,7 @@ export function MenuPageView({
 	}
 	switch (page.kind) {
 		case "model":
-			return <ModelPageFor entry={entry} roster={roster} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
+			return <AgentPageFor entry={entry} roster={roster} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
 			// A page under Settings goes back to its first page, which puts the focus back on the row that opened it.
 			if (page.section !== undefined)
@@ -117,7 +118,6 @@ export function MenuPageView({
 					<Teammate
 						key={`settings-${persona.id}`}
 						persona={persona}
-						session={session}
 						jobs={jobs}
 						roster={roster}
 						returnTo={settingsReturn(cameFrom.current)}
@@ -200,8 +200,8 @@ function settingsReturn(before: MenuPage | null): SettingsReturn | undefined {
 	return undefined;
 }
 
-/** The Model page: what the band's pill held, read fresh as it opens. */
-function ModelPageFor({
+/** The Agent page: the agent in use and the others, read fresh as it opens. */
+function AgentPageFor({
 	entry,
 	roster,
 	models,
@@ -239,13 +239,17 @@ function ModelPageFor({
 		void wire.command("plan.refresh", { personaId }).catch(() => {});
 	}, [personaId]);
 	return (
-		<ModelPage
-			{...choices}
+		<AgentPage
+			entry={entry}
+			models={models}
+			choices={choices}
 			extra={extra}
-			// Under the agent's head, where the page lands after Change agent: at the list's foot it was
-			// sixteen models below the fold.
+			// Under the state line, where the page lands: at the list's foot it was sixteen models below the fold.
 			notice={asks !== null && <p className="group-hint">{asks}</p>}
+			permissions={<AgentPermissions entry={entry} roster={roster} harness={entry.session.agentName || (backends?.find((one) => one.id === entry.persona.backendId)?.name ?? "the ACP harness")} onSaid={onSaid} />}
 			onBack={onBack}
+			onSaid={onSaid}
+			onProviders={onProviders}
 		/>
 	);
 }

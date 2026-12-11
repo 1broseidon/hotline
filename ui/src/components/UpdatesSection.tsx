@@ -210,6 +210,8 @@ export function harnessValue(harness: HarnessUpdate): string {
 		case "upToDate":
 			return "Up to date";
 		case "available":
+			// Another program with its own sign-in, not a newer version: a switch.
+			if (harness.switchTo) return `Switch to ${harness.switchTo}`;
 			// Behind, with no way to update it here: it is updated outside Hotline.
 			if (!harness.canUpdate) return harness.latest ? `Update to ${harness.latest} outside Hotline` : "Update outside Hotline";
 			return harness.latest ? `${harness.latest} is available` : "Update available";
@@ -329,7 +331,7 @@ export function HarnessSection({
 									<>
 										{stale !== null && <Value tone="warn">{`Still ${stale} after updating`}</Value>}
 										<TextKey disabled={busy} onClick={() => requestHarnessUpdate(deskId, harness)}>
-											{stale !== null ? "Retry" : "Update"}
+											{stale !== null ? "Retry" : harness.switchTo ? "Switch" : "Update"}
 										</TextKey>
 									</>
 								) : (

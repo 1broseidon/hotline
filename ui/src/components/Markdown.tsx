@@ -75,11 +75,13 @@ export function MarkdownDocument({ text }: { text: string }) {
 		<MarkdownSource.Provider value={text}>
 			{/* A document is already open at full size, over the window. */}
 			<OpenFull.Provider value={null}>
-				<article className="md md-doc">
-					<ReactMarkdown remarkPlugins={[remarkGfm]} components={DOCUMENT} skipHtml>
-						{text}
-					</ReactMarkdown>
-				</article>
+				<InDocument.Provider value={true}>
+					<article className="md md-doc">
+						<ReactMarkdown remarkPlugins={[remarkGfm]} components={DOCUMENT} skipHtml>
+							{text}
+						</ReactMarkdown>
+					</article>
+				</InDocument.Provider>
 			</OpenFull.Provider>
 		</MarkdownSource.Provider>
 	);
@@ -87,6 +89,46 @@ export function MarkdownDocument({ text }: { text: string }) {
 
 /** The markdown being drawn, so an object can copy or open exactly what was written for it. */
 const MarkdownSource = createContext("");
+
+/** Inside a document (`MarkdownDocument`), where nothing is cut and nothing opens. */
+const InDocument = createContext(false);
+
+/**
+ * A table in a document: its reading column's width, and as wide as its
+ * cells need inside it, scrolling across in its own box rather than cut at
+ * the column's edge. The box takes the keyboard's focus, so the arrows
+ * scroll it, and says on `data-more` which edges it goes on past, for their
+ * fade (inline-objects.css): a Mac hides the scrollbar until it is used.
+ */
+export function DocumentTable({ children }: { children: ReactNode }) {
+	const box = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		const scroller = box.current;
+		if (scroller === null) return;
+		const look = () => {
+			const before = scroller.scrollLeft > 1;
+			const after = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1;
+			const more = [before && "before", after && "after"].filter(Boolean).join(" ");
+			if (more === "") delete scroller.dataset["more"];
+			else scroller.dataset["more"] = more;
+		};
+		look();
+		scroller.addEventListener("scroll", look, { passive: true });
+		const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(look);
+		resized?.observe(scroller);
+		if (scroller.firstElementChild !== null) resized?.observe(scroller.firstElementChild);
+		return () => {
+			scroller.removeEventListener("scroll", look);
+			resized?.disconnect();
+		};
+	}, []);
+	return (
+		// biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls must take the focus, or a keyboard cannot scroll it.
+		<section ref={box} className="md-table" tabIndex={0} aria-label="Table">
+			{children}
+		</section>
+	);
+}
 
 /**
  * Inside a table, how each column reads, by its place: a column of numbers
@@ -194,6 +236,12 @@ const COMPONENTS: Components = {
 			return () => resized?.disconnect();
 		}, []);
 		const columns = names.length;
+		const inDocument = useContext(InDocument);
+		const drawn = (
+			<TableColumns.Provider value={kinds}>
+				<table>{children}</table>
+			</TableColumns.Provider>
+		);
 		return (
 			<Sheet
 				kind="table"
@@ -202,11 +250,13 @@ const COMPONENTS: Components = {
 				cut={cut.wide ? { summary: `Table · ${count(rows, "row")} · ${count(columns, "column")}`, ...cut } : null}
 				keys={null}
 			>
-				<div ref={box} className="md-table">
-					<TableColumns.Provider value={kinds}>
-						<table>{children}</table>
-					</TableColumns.Provider>
-				</div>
+				{inDocument ? (
+					<DocumentTable>{drawn}</DocumentTable>
+				) : (
+					<div ref={box} className="md-table">
+						{drawn}
+					</div>
+				)}
 			</Sheet>
 		);
 	},

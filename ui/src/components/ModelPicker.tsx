@@ -1,27 +1,19 @@
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import type { ChoiceAccount, ConfigChoice, CredentialKind, PlanUsage } from "../generated/contract";
+import { HOTLINE } from "../agents";
 import { planAccount } from "../plan";
-import { ArrowLeftIcon, ChevronRightIcon, CheckIcon, FastIcon, PlusIcon, SwapIcon } from "../icons";
+import { ArrowLeftIcon, ChevronRightIcon, CheckIcon, FastIcon, PlusIcon } from "../icons";
 import { Band } from "../ui/Band";
 import { harnessMark, Mark, modelMark, providerMark } from "../ui/Mark";
 import { Scroll } from "../ui/Scroll";
 import { accountName, plainModel } from "../accounts";
 
-/**
- * One row of the Change agent list: an account of Hotline Agent and the
- * models it serves, or another agent (`agent`, its backend id) and its models.
- */
+/** One account of Hotline Agent and the models it serves, or a harness's own list. */
 type AccountRow = {
 	key: string;
 	name: string;
 	detail: string;
-	mark: string | null;
 	choices: ConfigChoice[];
-	agent?: string;
-	/** Why an agent cannot be picked: it is not installed or not signed in. */
-	unavailable?: string;
-	/** The agent wants its own sign-in first: its row is a Sign in key. */
-	signIn?: boolean;
 };
 
 /**
@@ -29,13 +21,7 @@ type AccountRow = {
  * reported, and `signIn` when it last asked to be signed in first (new on
  * this desk, or its sign-in expired).
  */
-export type AgentChoice = { id: string; name: string; unavailable?: string; signIn?: boolean; choices: ConfigChoice[] };
-
-/** The row that gathers the registry's other ready agents, each a choice. */
-const MORE_AGENTS = "__more__";
-
-/** The agents people know by name: each stands on its own row, ready or not. */
-const MAJOR_AGENTS = ["antigravity-acp", "claude-acp", "codex-acp", "cursor", "grok-build"];
+type AgentChoice = { id: string; name: string; unavailable?: string; signIn?: boolean; choices: ConfigChoice[] };
 
 /**
  * How many models the page lists on one scroll. An agent with this many or
@@ -85,7 +71,6 @@ export function accountRows(choices: ConfigChoice[]): AccountRow[] {
 				key,
 				name: account === undefined ? provider : accountName(provider, account.label, account.shared),
 				detail: account === undefined ? "" : KIND[account.kind],
-				mark: providerMark(provider) ?? modelMark(choice.id, choice.name),
 				choices: [],
 			};
 			at.set(key, row);
@@ -96,48 +81,28 @@ export function accountRows(choices: ConfigChoice[]): AccountRow[] {
 	return rows;
 }
 
-/** The part of the Change agent list a row stands in: API or Agents. */
-function sectionOf(row: AccountRow): "api" | "agents" {
-	return row.agent === undefined ? "api" : "agents";
-}
-
 /** Which row a model id is under: the one listing it, else the first serving its plain id. */
 function rowOf(rows: AccountRow[], modelId: string): AccountRow | undefined {
 	return rows.find((row) => row.choices.some((choice) => choice.id === modelId)) ?? rows.find((row) => row.choices.some((choice) => plainModel(choice.id) === modelId));
 }
 
-/** A model's mark on an account's page: its maker's, or the harness's for a harness's own names ("Opus 5.5", "Default"). */
-function markOfChoice(row: AccountRow, choice: ConfigChoice): string | null {
-	return modelMark(choice.id, choice.name) ?? (row.agent === undefined ? null : harnessMark(row.agent === MORE_AGENTS ? choice.id : row.agent));
+/** A model's mark on the page: its maker's, or the harness's for a harness's own names ("Opus 5.5", "Default"). */
+function markOfChoice(backendId: string, choice: ConfigChoice): string | null {
+	return modelMark(choice.id, choice.name) ?? (backendId === HOTLINE ? providerMark(choice.group ?? "") : harnessMark(backendId));
 }
 
 /**
- * Whether an account's models carry marks that tell them apart. One mark on
- * every row (Claude Code's sixteen models) says what the page's head says
+ * Whether a list's models carry marks that tell them apart. One mark on
+ * every row (Claude Code's sixteen models) says what the page's title says
  * and pushes the names off the text edge, so it is left out.
  */
-function marksDiffer(row: AccountRow): boolean {
-	return new Set(row.choices.map((choice) => markOfChoice(row, choice))).size > 1;
+function marksDiffer(backendId: string, choices: ConfigChoice[]): boolean {
+	return new Set(choices.map((choice) => markOfChoice(backendId, choice))).size > 1;
 }
 
 /**
- * What Change agent shows of where it leads: the marks of up to three other
- * agents that are ready here, each maker once (owner, 2026-12-01: icons, not
- * a list of names that cut the key's own words short). The desk does not
- * say which were used last, so they are the first ready ones in the list's order.
- */
-function changeMarks(others: AccountRow[]): string[] {
-	const marks: string[] = [];
-	for (const row of others) {
-		if (row.agent === undefined || row.agent === MORE_AGENTS || row.unavailable !== undefined || row.mark === null) continue;
-		if (!marks.includes(row.mark)) marks.push(row.mark);
-	}
-	return marks.slice(0, 3);
-}
-
-/**
- * The agent's models with the one in use among the first few: past
- * SHOWN_MODELS the rest wait under More models.
+ * The models with the one in use among the first few: past SHOWN_MODELS
+ * the rest wait under More models.
  */
 function shownModels(models: ConfigChoice[], inUse: string | null): ConfigChoice[] {
 	if (models.length <= ALL_MODELS) return models;
@@ -165,10 +130,9 @@ function isAuto(level: ConfigChoice): boolean {
 	return id === "default" || id === "auto";
 }
 
-
-/** What the Model page is handed: the teammate's model, account, effort and agent, and what changes each. */
+/** What the agent page is handed: the teammate's model, account, effort and agent, and what changes each. */
 export type ModelChoices = {
-	/** The account's plan, for the plan's name beside the agent. */
+	/** The account's plan, named on the page's state line; its usage is on the menu's main view. */
 	plan?: PlanUsage | undefined;
 	/** What the page says before a harness has named its model: the harness. */
 	fallbackName?: string | undefined;
@@ -179,10 +143,8 @@ export type ModelChoices = {
 	modelId: string;
 	/** The agent the teammate runs on now: Hotline Agent, or a harness's id. */
 	backendId?: string;
-	/** The other agents it could run on (task-287), the one in use with its models. */
+	/** Every agent on the desk, the one in use with its models. */
 	agents?: AgentChoice[];
-	/** Moves the teammate to another agent, with a model when one is named. */
-	onAgent?: ((backendId: string, modelId: string | undefined) => Promise<void> | void) | undefined;
 	/** The current model's efforts and the one in use; none when it has no levels. */
 	effort: Effort | null;
 	/** Fast mode, when the model in use offers it. */
@@ -206,12 +168,16 @@ export type ModelChoices = {
 
 /**
  * What runs the teammate, in words: the model's name, the effort as the
- * Model row says it (Auto for the agent's own choice, Xhigh for Extra high),
- * and Fast while a faster speed is on. The menu's Model row says it once
- * ("Opus 5.5 · High"); the page says it in full.
+ * line says it (Auto for the agent's own choice, Xhigh for Extra high), and
+ * Fast while a faster speed is on.
  */
-export function modelWords({ choices, modelId, backendId = "hotline", agents = [], effort, fast = null, speed = null, knownName, fallbackName }: ModelChoices): { model: string; effort: string | null; fast: string | null; line: string } {
-	const onHotline = backendId === "hotline";
+export function modelWords({ choices, modelId, backendId = HOTLINE, agents = [], effort, fast = null, speed = null, knownName, fallbackName }: ModelChoices): {
+	model: string;
+	effort: string | null;
+	fast: string | null;
+	line: string;
+} {
+	const onHotline = backendId === HOTLINE;
 	const row = onHotline ? rowOf(accountRows(choices), modelId) : undefined;
 	const listed = onHotline ? (row?.choices ?? []) : (agents.find((agent) => agent.id === backendId)?.choices ?? []);
 	const current = listed.find((choice) => choice.id === modelId || plainModel(choice.id) === modelId);
@@ -221,36 +187,62 @@ export function modelWords({ choices, modelId, backendId = "hotline", agents = [
 	const level = effort?.choices.find((choice) => choice.id === effort.value);
 	const effortName = level === undefined ? null : isAuto(level) ? "Auto" : (PILL_SHORT[level.name] ?? level.name);
 	const fastName = fast?.on === true ? "Fast" : speed !== null && speed.value !== speed.standard ? (speed.choices.find((one) => one.id === speed.value)?.name ?? null) : null;
-	return { model, effort: effortName, fast: fastName, line: [model, effortName, fastName].filter((part) => part !== null).join(" · ") };
+	return {
+		model,
+		effort: effortName,
+		fast: fastName,
+		line: [model, effortName, fastName].filter((part) => part !== null).join(" · "),
+	};
 }
 
-/** Where the page stands: its main list, the rest of the models, the other agents, or one account's models. */
-type Level = { kind: "main" } | { kind: "more" } | { kind: "agents" } | { kind: "account"; key: string };
+/** Where the page stands: its main list, or the rest of one list's models. */
+type Level = { kind: "main" } | { kind: "more"; key: string };
 
 /**
- * The Model page of the conversation's menu (owner's answer 5, 2026-11-29):
- * the teammate's model, account and effort, as the band's pill once held
- * them (task-285), at the pane's width with a screen's header and Back. The
- * head is the agent and its account; the effort is a slider, and the model
- * and effort stay together on the one page; then fast mode, speed and
- * context where the model offers them, and the agent's models, one click
- * each. More models and Change agent open a level of the page, with Back to
- * it: Change agent lists every other account and agent, and an account opens
- * its models. Choosing keeps the page open: a model switch shows the new
- * model's levels at once, dimmed with its check beating until the desk
- * answers with the effort it landed on.
+ * A ready agent the page is looking at, not the one in use: its models,
+ * none ticked, a press moving the teammate there on the model pressed.
+ */
+type Looked = {
+	backendId: string;
+	name: string;
+	/** Hotline Agent's, each with its account; a harness's own list. */
+	models: ConfigChoice[];
+	/** The model a switch to it is on its way to: its tick beats. */
+	beating: string | null;
+	onPick(modelId: string): void;
+};
+
+/**
+ * What the page shows under its head: the agent in use, with its effort and
+ * models; a ready agent looked at, with its models; or neither, for an
+ * agent that needs something first (the head says what) or the other agents
+ * (`after`).
+ */
+export type Shown = { kind: "in-use" } | ({ kind: "pick" } & Looked) | { kind: "none" };
+
+/**
+ * The menu's one Agent page (owner's pick, 2026-12-09): the Agent row opens
+ * on it, and Back is the menu. Its head (the strip of agents and the name of
+ * the one looked at) stands over the rest. The agent in use has a quiet
+ * line saying so and on what account; then the effort as a slider, fast
+ * mode, speed and context where the model offers them, its permissions,
+ * and its models, one
+ * press each, Hotline Agent's under each account with a way to add one.
+ * Choosing keeps the page: a model switch shows the new model's levels at
+ * once, dimmed with its check beating until the desk answers with the
+ * effort it landed on. A ready agent looked at lists its models the same
+ * way, none ticked: one press moves the teammate there.
  */
 export function ModelPage({
 	choices,
 	modelId,
-	backendId = "hotline",
+	backendId = HOTLINE,
 	agents = [],
 	effort,
 	fast = null,
 	speed = null,
 	context = null,
 	onModel,
-	onAgent,
 	onEffort,
 	onFast,
 	onSpeed,
@@ -262,12 +254,23 @@ export function ModelPage({
 	plan,
 	extra,
 	notice,
+	permissions,
+	head,
+	shown = { kind: "in-use" },
+	after,
 	onBack,
 }: ModelChoices & {
 	/** The agent's other choices, each a picker of its own, at the page's foot. */
 	extra?: ReactNode;
-	/** One quiet line about the agent just chosen, under its head, where the switch lands. */
+	/** One quiet line about the agent just chosen, under the state line. */
 	notice?: ReactNode;
+	/** What the teammate may do on the agent in use, under the effort. */
+	permissions?: ReactNode;
+	/** At the page's top: the strip of agents and the name of the one looked at. */
+	head?: ReactNode;
+	shown?: Shown;
+	/** After the models, or in their place: the other agents. */
+	after?: ReactNode;
 	/** Back to the menu. */
 	onBack(): void;
 }) {
@@ -280,60 +283,26 @@ export function ModelPage({
 	const [flipped, setFlipped] = useState<{ on: boolean; answered: boolean } | null>(null);
 	const [sized, setSized] = useState<{ value: string; answered: boolean } | null>(null);
 	const [paced, setPaced] = useState<{ value: string; answered: boolean } | null>(null);
-	const onHotline = backendId === "hotline";
+	const onHotline = backendId === HOTLINE;
+	const agentName = onHotline ? "Hotline Agent" : (agents.find((agent) => agent.id === backendId)?.name ?? fallbackName ?? "Agent");
+	// Hotline Agent's models stand under each account; a harness's are one list.
 	const accounts = accountRows(choices);
-	// The agents people know by name stand on their own, ready or not, in
-	// alphabetical order; the registry's many others that are ready share one
-	// row, and those not ready are left out. The agent in use always stands
-	// on its own.
-	const harnesses = (onAgent === undefined ? [] : agents).filter((agent) => agent.id !== "hotline");
-	const known = (agent: AgentChoice) => agent.id === backendId || MAJOR_AGENTS.includes(agent.id);
-	const others = harnesses.filter((agent) => !known(agent) && agent.unavailable === undefined);
-	const agentRows: AccountRow[] = harnesses
-		.filter(known)
-		.sort((a, b) => a.name.localeCompare(b.name))
-		.map((agent) => ({
-			key: `agent:${agent.id}`,
-			name: agent.name,
-			detail: agent.unavailable !== undefined ? "Not ready" : "",
-			mark: harnessMark(agent.id),
-			// Until it is signed in its list may be stale or empty: the row is the way in.
-			choices: agent.signIn === true ? [] : agent.choices,
-			agent: agent.id,
-			...(agent.unavailable !== undefined ? { unavailable: agent.unavailable } : {}),
-			...(agent.signIn === true && agent.unavailable === undefined ? { signIn: true } : {}),
-		}));
-	if (others.length > 0) {
-		agentRows.push({
-			key: "agent:more",
-			name: "Other agents",
-			detail: String(others.length),
-			mark: null,
-			choices: others.map((agent) => ({ id: agent.id, name: agent.name })),
-			agent: MORE_AGENTS,
-		});
-	}
-	const currentRow = onHotline ? rowOf(accounts, modelId) : agentRows.find((row) => row.agent === backendId);
-	// Everything but what the teammate runs on: Hotline Agent's accounts
-	// (API, straight to a provider), then the other agents.
-	const elsewhere = [...accounts, ...agentRows].filter((row) => row !== currentRow);
-	const current = currentRow?.choices.find((choice) => choice.id === modelId || plainModel(choice.id) === modelId);
+	const currentAccount = onHotline ? rowOf(accounts, modelId) : undefined;
+	const harnessList = onHotline ? [] : (agents.find((agent) => agent.id === backendId)?.choices ?? []);
+	const allModels = onHotline ? choices : harnessList;
+	const current = allModels.find((choice) => choice.id === modelId) ?? allModels.find((choice) => plainModel(choice.id) === modelId);
 	const sameModel = choices.find((choice) => plainModel(choice.id) === plainModel(modelId));
 	const modelName = current?.name ?? sameModel?.name ?? knownName ?? (modelId.split("/").slice(1).join("/") || modelId || fallbackName || "Model");
-	// This agent's models; one that lists none has the model in use, once named.
-	const listed = currentRow?.choices ?? [];
-	const models: ConfigChoice[] = listed.length > 0 ? listed : modelId !== "" ? [{ id: modelId, name: modelName }] : [];
-	const inUse = current?.id ?? (listed.length === 0 && modelId !== "" ? modelId : null);
-	// The head is the agent and its account. Hotline Agent is the account it
-	// runs on; a harness is itself, on a subscription when it reports a plan,
-	// named when the plan says its name ("Max subscription").
-	const head = onHotline
-		? { mark: currentRow?.mark ?? modelMark(modelId, modelName), name: currentRow?.name ?? "Hotline Agent", kind: currentRow?.detail ?? "" }
-		: {
-				mark: harnessMark(backendId),
-				name: agents.find((agent) => agent.id === backendId)?.name ?? fallbackName ?? "Agent",
-				kind: planAccount(plan),
-			};
+	// A harness that lists none has the model in use, once named.
+	const inUseGroups: AccountRow[] = onHotline
+		? accounts
+		: [{ key: "agent", name: "Model", detail: "", choices: harnessList.length > 0 ? harnessList : modelId !== "" ? [{ id: modelId, name: modelName }] : [] }];
+	const inUse = current?.id ?? (harnessList.length === 0 && !onHotline && modelId !== "" ? modelId : null);
+	// The state line: in use, on what. A harness's plan names its account
+	// ("Max subscription"); Hotline Agent's account is the model's.
+	const held = currentAccount?.detail ?? "";
+	const on = onHotline ? held.charAt(0).toUpperCase() + held.slice(1) : planAccount(plan);
+	const stateLine = on === "" ? "In use" : `In use · ${on}`;
 
 	// A switch is done once the teammate's row says the new model; an effort
 	// once it says the level. An answer the row never catches up with lets
@@ -363,7 +332,7 @@ export function ModelPage({
 	}, [flipped, fast?.on]);
 
 	// The toggle, while the model in use, or the one being switched to, is not known to lack fast mode.
-	const toward = switching === null ? undefined : models.find((choice) => choice.id === switching.id);
+	const toward = switching === null ? undefined : allModels.find((choice) => choice.id === switching.id);
 	const fastShown = fast !== null && onFast !== undefined && toward?.fast !== false ? { ...fast, on: flipped?.on ?? fast.on } : null;
 	const flip = () => {
 		if (fastShown === null) return;
@@ -406,11 +375,11 @@ export function ModelPage({
 	// is likely to land on, else the model's default. A model whose levels
 	// only its session says keeps the old ones, dimmed, until the teammate's
 	// row has the new ones.
-	const target = switching === null ? undefined : models.find((choice) => choice.id === switching.id)?.efforts;
+	const target = switching === null ? undefined : allModels.find((choice) => choice.id === switching.id)?.efforts;
 	const levels = target ?? effort?.choices ?? [];
 	const levelValue =
 		switching !== null && target !== undefined
-			? (switching.effort ?? landsOn?.(switching.id) ?? models.find((choice) => choice.id === switching.id)?.defaultEffort ?? undefined)
+			? (switching.effort ?? landsOn?.(switching.id) ?? allModels.find((choice) => choice.id === switching.id)?.defaultEffort ?? undefined)
 			: (chosen?.value ?? effort?.value);
 	const levelsBusy = switching !== null && (!switching.answered || target === undefined);
 	const chooseLevel = (value: string) => {
@@ -422,31 +391,20 @@ export function ModelPage({
 		);
 	};
 
-	// A model under the agent in use is a model change; under another agent,
-	// a move to that agent (Hotline Agent's accounts included). A move leaves
-	// the page on its main level, where the new agent's models now are.
-	const pick = (row: AccountRow, id: string) => {
-		setLevel({ kind: "main" });
-		if (row.agent === MORE_AGENTS) {
-			void Promise.resolve(onAgent?.(id, undefined)).catch(() => {});
-			return;
-		}
-		const agent = row.agent ?? "hotline";
-		// An agent with no list yet is picked by its row, and runs its own model.
-		if (agent === backendId && id === "") return;
-		if (agent === backendId) switchTo(id);
-		else void Promise.resolve(onAgent?.(agent, id === "" ? undefined : id)).catch(() => {});
+	// A ready agent looked at lists its own models, none ticked but the one
+	// a switch to it is on its way to, which beats.
+	const looked = shown.kind === "pick" ? shown : null;
+	const listBackend = looked?.backendId ?? backendId;
+	const listName = looked?.name ?? agentName;
+	const groups: AccountRow[] =
+		looked === null ? inUseGroups : looked.backendId === HOTLINE ? accountRows(looked.models) : [{ key: "agent", name: "Model", detail: "", choices: looked.models }];
+	const checked = looked === null ? (switching?.id ?? inUse) : looked.beating;
+	const beating = looked === null ? (switching !== null && !switching.answered ? switching.id : null) : looked.beating;
+	const press = (id: string) => {
+		if (looked === null) switchTo(id);
+		else if (id !== looked.beating) looked.onPick(id);
 	};
-	const opens = (row: AccountRow) => row.unavailable === undefined && row.choices.length > 0;
-	const shown = shownModels(models, switching?.id ?? inUse);
-	const more = models.filter((choice) => !shown.includes(choice));
-	const checked = switching?.id ?? inUse;
-	const beating = switching !== null && !switching.answered ? switching.id : null;
-	const openRow = level.kind === "account" ? elsewhere.find((row) => row.key === level.key) : undefined;
-	const changes = elsewhere.length > 0 || onAddAccount !== undefined;
-	const firstAgent = elsewhere.findIndex((row) => sectionOf(row) === "agents");
-
-	const modelRow = (choice: ConfigChoice, mark?: string | null) => (
+	const modelRow = (choice: ConfigChoice, marked: boolean) => (
 		// biome-ignore lint/a11y/useSemanticElements: one row of a list of choices, its check drawn as the menus draw it; a native radio cannot hold the row.
 		<button
 			key={choice.id}
@@ -455,18 +413,24 @@ export function ModelPage({
 			aria-checked={choice.id === checked}
 			aria-busy={choice.id === beating ? "true" : undefined}
 			className="model-page-row"
-			onClick={() => switchTo(choice.id)}
+			data-model=""
+			data-on={choice.id === checked || undefined}
+			onClick={() => press(choice.id)}
 		>
 			<span className={`model-page-check${choice.id === beating ? " beat" : ""}`}>{choice.id === checked && <CheckIcon />}</span>
-			{mark !== undefined && <Mark id={mark} />}
+			{marked && <Mark id={markOfChoice(listBackend, choice)} />}
 			<span className="model-page-name">{choice.name}</span>
 		</button>
 	);
+	const models = shown.kind !== "none";
+	// One list is headed Model where the effort ends; several are each headed by their account.
+	const oneList = groups.length <= 1;
+	const openGroup = level.kind === "more" ? groups.find((group) => group.key === level.key) : undefined;
 
-	const title = level.kind === "main" ? "Model" : level.kind === "more" ? head.name : level.kind === "agents" ? "Change agent" : (openRow?.name ?? "Change agent");
+	const title = openGroup !== undefined ? (oneList ? listName : openGroup.name) : "Agent";
 	const up = () => {
 		if (level.kind === "main") onBack();
-		else setLevel(level.kind === "account" ? { kind: "agents" } : { kind: "main" });
+		else setLevel({ kind: "main" });
 	};
 	return (
 		<section
@@ -481,127 +445,86 @@ export function ModelPage({
 			}}
 		>
 			<Band>
+				{/* Back is the menu from the page, and the page from its More models. */}
 				<button type="button" className="control menu-back" title="Back" aria-label={level.kind === "main" ? "Back to the menu" : "Back"} onClick={up}>
 					<ArrowLeftIcon />
 					<span className="menu-back-title">{title}</span>
 				</button>
 			</Band>
-			{/* What runs the teammate and how hard it thinks stay put; only the models under the
-			    "Model" label scroll (owner, 2026-12-01). */}
-			{level.kind === "main" && (
-				<div className="model-page-body model-page-fixed">
-					<div className="model-head">
-						<Mark id={head.mark} size={14} />
-						<span className="model-head-name">{head.name}</span>
-						{head.kind !== "" && <span className="model-head-kind">{head.kind}</span>}
-					</div>
-					{notice}
-					{levels.length > 1 && <EffortSlider levels={levels} value={levelValue} busy={levelsBusy} backendId={backendId} onChoose={chooseLevel} />}
-					{fastShown !== null && (
-						<button type="button" role="switch" aria-checked={fastShown.on} className="model-page-row model-fast" title={fastShown.note} onClick={flip}>
-							<FastIcon className="model-page-check" />
-							<span className="model-page-name">Fast</span>
-							<span className="model-page-hint">{fastShown.note !== undefined && !fastShown.on ? "Unavailable" : fastShown.hint}</span>
-							<span aria-hidden="true" className="switch" data-on={fastShown.on ? "true" : undefined} />
-						</button>
-					)}
-					{speedShown !== null && (
-						<Sizes label="Speed" hint={speedShown.hint} value={speedShown.value} choices={speedShown.choices} onChoose={(value) => send(value, speedShown.value, setPaced, onSpeed)} />
-					)}
-					{contextShown !== null && (
-						<Sizes label="Context" value={contextShown.value} choices={contextShown.choices} onChoose={(value) => send(value, contextShown.value, setSized, onContext)} />
-					)}
-					<h3 className="menu-label">Model</h3>
-				</div>
-			)}
+			{/* How hard it thinks stays put; only the models scroll (owner, 2026-12-01). Hidden under More models, not gone: a sign-in under way in the head goes on. */}
+			<div className="model-page-body model-page-fixed" hidden={level.kind !== "main"}>
+				{head}
+				{shown.kind === "in-use" && (
+					<>
+						<p className="state-line">{stateLine}</p>
+						{notice}
+						{levels.length > 1 && <EffortSlider levels={levels} value={levelValue} busy={levelsBusy} backendId={backendId} onChoose={chooseLevel} />}
+						{fastShown !== null && (
+							<button type="button" role="switch" aria-checked={fastShown.on} className="model-page-row model-fast" data-on={fastShown.on || undefined} title={fastShown.note} onClick={flip}>
+								<FastIcon className="model-page-check" />
+								<span className="menu-row-words">
+									<span className="model-page-name">Fast</span>
+									<span className="menu-row-under">{fastShown.note !== undefined && !fastShown.on ? "Unavailable" : fastShown.hint}</span>
+								</span>
+								<span aria-hidden="true" className="switch" data-on={fastShown.on ? "true" : undefined} />
+							</button>
+						)}
+						{speedShown !== null && (
+							<Sizes label="Speed" hint={speedShown.hint} value={speedShown.value} choices={speedShown.choices} onChoose={(value) => send(value, speedShown.value, setPaced, onSpeed)} />
+						)}
+						{contextShown !== null && (
+							<Sizes label="Context" value={contextShown.value} choices={contextShown.choices} onChoose={(value) => send(value, contextShown.value, setSized, onContext)} />
+						)}
+						{permissions}
+					</>
+				)}
+				{models && oneList && <h3 className="menu-label">Model</h3>}
+			</div>
 			<Scroll className="menu-scroll">
 				<div className="model-page-body">
-					{level.kind === "main" && (
+					{level.kind === "main" && models && (
 						<>
-							<div role="radiogroup" aria-label={`${head.name} models`}>
-								{shown.map((choice) => modelRow(choice))}
-							</div>
-							{more.length > 0 && (
-								<button type="button" className="model-page-row model-more" onClick={() => setLevel({ kind: "more" })}>
-									<span className="model-page-check" />
-									<span className="model-page-name">More models</span>
-									<ChevronRightIcon className="model-page-chevron" />
+							{groups.map((group) => {
+								const shownHere = shownModels(group.choices, checked);
+								const more = group.choices.length - shownHere.length;
+								const marked = marksDiffer(listBackend, group.choices);
+								return (
+									<div key={group.key} className="model-group">
+										{!oneList && <h3 className="menu-label">{group.name}</h3>}
+										<div role="radiogroup" aria-label={oneList ? `${listName} models` : group.name}>
+											{shownHere.map((choice) => modelRow(choice, marked))}
+										</div>
+										{more > 0 && (
+											<button type="button" className="model-page-row model-more" onClick={() => setLevel({ kind: "more", key: group.key })}>
+												<span className="model-page-check" />
+												<span className="model-page-name">More models</span>
+												<ChevronRightIcon className="model-page-chevron" />
+											</button>
+										)}
+									</div>
+								);
+							})}
+							{listBackend === HOTLINE && onAddAccount !== undefined && (
+								<button type="button" className="model-page-row model-add" onClick={onAddAccount}>
+									<PlusIcon className="model-page-check" />
+									<span className="model-page-name">Add an account</span>
 								</button>
 							)}
-							{extra}
+							{shown.kind === "in-use" && extra}
 						</>
 					)}
-					{level.kind === "more" && (
-						<div role="radiogroup" aria-label={`${head.name} models`}>
-							{more.map((choice) => modelRow(choice))}
+					{openGroup !== undefined && (
+						<div role="radiogroup" aria-label={oneList ? `${listName} models` : openGroup.name}>
+							{openGroup.choices.filter((choice) => !shownModels(openGroup.choices, checked).includes(choice)).map((choice) => modelRow(choice, marksDiffer(listBackend, openGroup.choices)))}
 						</div>
 					)}
-					{level.kind === "agents" && (
-						<>
-							{elsewhere.map((row, at) => (
-								<Fragment key={row.key}>
-									{(at === 0 || at === firstAgent) && <h3 className="menu-label">{sectionOf(row) === "api" ? "API" : "Agents"}</h3>}
-									<button
-										type="button"
-										className="model-page-row model-account"
-										aria-disabled={row.unavailable !== undefined ? "true" : undefined}
-										title={row.unavailable ?? (row.signIn === true ? "Opens its sign-in" : undefined)}
-										onClick={() => {
-											if (row.unavailable !== undefined) return;
-											if (row.choices.length === 0) pick(row, "");
-											else setLevel({ kind: "account", key: row.key });
-										}}
-									>
-										<Mark id={row.mark} />
-										<span className="model-page-name">{row.name}</span>
-										{row.signIn === true ? <span className="model-page-signin">Sign in</span> : row.detail !== "" && <span className="model-page-hint">{row.detail}</span>}
-										{opens(row) && <ChevronRightIcon className="model-page-chevron" />}
-									</button>
-								</Fragment>
-							))}
-							{onAddAccount !== undefined && (
-								<>
-									{elsewhere.length > 0 && <hr className="menu-rule" />}
-									<button type="button" className="model-page-row model-add" onClick={onAddAccount}>
-										<PlusIcon className="model-page-check" />
-										<span className="model-page-name">Add an account…</span>
-									</button>
-								</>
-							)}
-						</>
-					)}
-					{level.kind === "account" && openRow !== undefined && (
-						<div role="radiogroup" aria-label={openRow.name}>
-							{openRow.choices.map((choice) => (
-								// biome-ignore lint/a11y/useSemanticElements: one row of a list of choices, its check drawn as the menus draw it; a native radio cannot hold the row.
-								<button key={choice.id} type="button" role="radio" aria-checked={choice.id === modelId} className="model-page-row" onClick={() => pick(openRow, choice.id)}>
-									<span className="model-page-check">{choice.id === modelId && <CheckIcon />}</span>
-									{marksDiffer(openRow) && <Mark id={markOfChoice(openRow, choice)} />}
-									<span className="model-page-name">{choice.name}</span>
-								</button>
-							))}
+					{after !== undefined && (
+						<div className="model-page-after" hidden={level.kind !== "main"}>
+							{after}
 						</div>
 					)}
 				</div>
 			</Scroll>
-			{/* Change agent stands pinned at the page's foot, where the menu's Model row was pressed
-			    (owner, 2026-12-01): the way on is under the pointer, and the models fill the room above it. */}
-			{level.kind === "main" && changes && (
-				<div className="menu-foot model-foot">
-					<button type="button" className="model-page-row model-change" onClick={() => setLevel({ kind: "agents" })}>
-						<SwapIcon className="model-page-check" />
-						<span className="model-page-name">Change agent</span>
-						{changeMarks(elsewhere).length > 0 && (
-							<span className="model-change-marks" aria-hidden="true">
-								{changeMarks(elsewhere).map((mark) => (
-									<Mark key={mark} id={mark} size={14} />
-								))}
-							</span>
-						)}
-						<ChevronRightIcon className="model-page-chevron" />
-					</button>
-				</div>
-			)}
 		</section>
 	);
 }

@@ -304,6 +304,61 @@ async fn an_antigravity_turn_that_ran_lets_its_logins_limit_go_and_another_login
     assert_eq!(reopened.plan_of("claude-acp"), Some(claude));
 }
 
+/// Antigravity's login is read like the others, and the tier its sessions
+/// name as they open does not make a kept reading look fresh: alone it is
+/// never fresh, and over windows it leaves when they were read.
+#[tokio::test]
+async fn antigravitys_login_is_read_and_a_named_tier_does_not_make_its_reading_fresh() {
+    use crate::driver::acp::antigravity::ANTIGRAVITY;
+    use crate::driver::acp::plan::Extent;
+    let gus_room = |name: &str| {
+        let log = scratch(name);
+        let mut gus = persona("gus");
+        gus.backend_id = ANTIGRAVITY.to_string();
+        enrol(&log, &gus);
+        let fake = Fake::new(Scripted::new(saying("a", "ok")));
+        (logins_room(log, fake.clone()), fake)
+    };
+    let named = |at: i64| PlanUsage {
+        windows: Vec::new(),
+        at,
+        plan: Some("Google AI Pro".into()),
+        banked: None,
+        banked_expires_at: None,
+    };
+    let quota = |at: i64| PlanUsage {
+        plan: None,
+        ..reading(at)
+    };
+    let now = now_ms();
+
+    // Only the tier, just named: read all the same, and the name kept.
+    let (room, fake) = gus_room("plan-antigravity-named");
+    room.take_plan(ANTIGRAVITY, named(now), Extent::Part);
+    *lock(&fake.driver.plan) = Some(quota(now + 1));
+    let weak = Arc::downgrade(&room);
+    assert!(crate::session::plan::read_logins(&weak, crate::session::plan::REFRESH_AFTER_MS).await);
+    assert_eq!(reads_of(&fake, ANTIGRAVITY), 1);
+    let kept = room.plan_of(ANTIGRAVITY).unwrap();
+    assert_eq!(kept.windows, quota(now + 1).windows);
+    assert_eq!(kept.plan.as_deref(), Some("Google AI Pro"));
+
+    // Windows ten minutes old, then a session names the tier: still ten
+    // minutes old, so the next round reads them again.
+    let (room, fake) = gus_room("plan-antigravity-old");
+    let old = now - 10 * 60_000;
+    room.take_plan(ANTIGRAVITY, quota(old), Extent::Whole);
+    room.take_plan(ANTIGRAVITY, named(now), Extent::Part);
+    let kept = room.plan_of(ANTIGRAVITY).unwrap();
+    assert_eq!(
+        (kept.at, kept.plan.as_deref()),
+        (old, Some("Google AI Pro"))
+    );
+    let weak = Arc::downgrade(&room);
+    assert!(crate::session::plan::read_logins(&weak, 9 * 60_000).await);
+    assert_eq!(reads_of(&fake, ANTIGRAVITY), 1);
+}
+
 /// A reading of a login reaches the teammates on it that are not running
 /// too: each is told to be drawn again, and the roster takes the reading
 /// from the login when it draws them.

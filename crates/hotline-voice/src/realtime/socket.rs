@@ -42,7 +42,6 @@ const OPENAI_RENEW_AFTER: Duration = Duration::from_mins(55);
 const OPENAI_TRANSCRIBE: &str = "gpt-4o-mini-transcribe";
 const RENEW_GRACE: Duration = Duration::from_mins(4);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Unreachable providers are retried this many times, a doubling wait apart.
 const RECONNECTS: u32 = 3;
 const RECONNECT_WAIT: Duration = Duration::from_millis(250);
@@ -341,8 +340,8 @@ impl Carry {
         }
         let lines: Vec<&str> = self.lines.iter().map(String::as_str).collect();
         format!(
-            "{base}\n\nThis call was already under way when this session began. \
-             The conversation so far, as transcribed:\n{}",
+            "{base}\n\n{} The conversation so far, as transcribed:\n{}",
+            crate::front_prompt::CARRY_HEAD,
             lines.join("\n")
         )
     }
@@ -401,7 +400,7 @@ impl Driver {
                 let _ = self.events.send(Err(error)).await;
             }
         }
-        let _ = timeout(CLOSE_TIMEOUT, socket.close(None)).await;
+        super::hang_up(&mut socket).await;
     }
 
     async fn drive(
@@ -607,6 +606,12 @@ impl Driver {
                 // Empty words still end the caller's turn.
                 self.emit(RealtimeEvent::Heard(words.into())).await?;
             }
+            // A transcript that failed ends the turn with no words, as an
+            // empty one does: work held for it is not admitted on the words
+            // of a turn before.
+            "conversation.item.input_audio_transcription.failed" => {
+                self.emit(RealtimeEvent::Heard(String::new())).await?;
+            }
             "response.function_call_arguments.done" => {
                 let field = |name: &str| event[name].as_str().map(str::to_string);
                 let (Some(call_id), Some(name), Some(arguments)) =
@@ -763,7 +768,8 @@ impl Driver {
 
     async fn replace(&mut self, socket: &mut Socket, fresh: Socket) -> Result<(), SpeechError> {
         let mut old = std::mem::replace(socket, fresh);
-        let _ = timeout(CLOSE_TIMEOUT, old.close(None)).await;
+        // The call goes on on `fresh` while the old socket hangs up.
+        tokio::spawn(async move { super::hang_up(&mut old).await });
         self.said();
         self.audio_item = None;
         self.responding = false;

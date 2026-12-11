@@ -453,9 +453,15 @@ mod tests {
     /// still meets the read's deadline: reading straight from the pipe while
     /// bytes keep coming must hand the runtime back each time, or the
     /// deadline around the read is never looked at. The deadline is 2 s; it
-    /// must fire within 3. The runtime is on a thread of its own, watched
-    /// from this one, so a read that pins it fails the test rather than
-    /// hanging it.
+    /// must fire within 6. The runtime looks at its timers between passes
+    /// of the read, not on each one, and every pass parses a pipe's worth
+    /// of frames, so how late the deadline fires grows with how busy the
+    /// machine is: 3.1 s and 3.5 s on a loaded CI runner (2026-12-09),
+    /// where a bound of 3 failed. What is held here is that the overrun is
+    /// bounded; the fault this guards, a read that never hands the runtime
+    /// back, has no bound and meets the 10 s watch below. The runtime is on
+    /// a thread of its own, watched from this one, so a read that pins it
+    /// fails the test rather than hanging it.
     #[test]
     fn a_browser_that_never_stops_writing_still_meets_the_deadline() {
         let (told, heard) = std::sync::mpsc::channel();
@@ -495,7 +501,7 @@ mod tests {
         assert!(timed_out, "the flood never answers, so the deadline fires");
         eprintln!("the 2 s deadline fired after {after:?}");
         assert!(
-            after < std::time::Duration::from_secs(3),
+            after < std::time::Duration::from_secs(6),
             "the 2 s deadline fired after {after:?}"
         );
     }

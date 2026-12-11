@@ -1,0 +1,340 @@
+//! How long a desk that could not be reached waits before it is dialled
+//! again: a paired desk's owner session (`client.rs`) and a linked desk's
+//! channel (`link.rs`) both keep to it.
+//!
+//! The first tries come quickly, half a second and then twice as long each
+//! time, up to thirty seconds, so a desk that only restarted is back at
+//! once. A desk still away after five minutes is likely gone for a while (a
+//! server switched off, a tunnel closed): it is dialled every five minutes
+//! from then on, never given up on, so one that comes back reconnects by
+//! itself. Each wait is jittered by a fifth either way, so desks and windows
+//! that lost the same server do not all dial it at the same moment. A
+//! connection that stood ten seconds starts the schedule over when it closes;
+//! one that drops at once keeps its place in it.
+use std::time::Duration;
+// Tokio's clock, so a test can pause it and walk the schedule at once.
+use tokio::time::Instant;
+
+/// The first wait after a failed dial.
+pub(super) const FIRST: Duration = Duration::from_millis(500);
+/// The longest wait while the desk has been away only a little while.
+pub(super) const FAST_MOST: Duration = Duration::from_secs(30);
+/// How long a desk fails continuously before it is dialled slowly.
+pub(super) const SETTLE_AFTER: Duration = Duration::from_mins(5);
+/// The wait once it has settled.
+pub(super) const SLOW: Duration = Duration::from_mins(5);
+/// How long a connection must stand before its closing starts the schedule
+/// over: one that opens and drops at once is a desk failing, not returning.
+pub(super) const STOOD: Duration = Duration::from_secs(10);
+
+/// The desks this process has just reached, by id: an owner session that
+/// opened says so here, and a link dialer waiting out its slow cadence to
+/// the same desk dials now instead (security review L5). Only a wait is cut
+/// short; nothing is dialled that was not going to be.
+fn reached_desks() -> &'static tokio::sync::broadcast::Sender<String> {
+    static REACHED: std::sync::OnceLock<tokio::sync::broadcast::Sender<String>> =
+        std::sync::OnceLock::new();
+    REACHED.get_or_init(|| tokio::sync::broadcast::channel(16).0)
+}
+
+/// An owner session reached `desk_id`.
+pub(super) fn reached(desk_id: &str) {
+    let _ = reached_desks().send(desk_id.to_string());
+}
+
+/// Whoever waits to dial `desk_id`: [`Self::reached`] ends when another
+/// session reaches it. Taken before the wait, so a reach during it counts.
+pub(super) struct Reach(tokio::sync::broadcast::Receiver<String>);
+
+impl Reach {
+    pub(super) fn watch() -> Self {
+        Self(reached_desks().subscribe())
+    }
+
+    /// Ends when `desk_id` is reached; never, if nothing can say so.
+    pub(super) async fn reached(&mut self, desk_id: &str) {
+        loop {
+            match self.0.recv().await {
+                Ok(id) if id == desk_id => return,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    return std::future::pending().await;
+                }
+            }
+        }
+    }
+}
+
+/// How one dial of [`keep_dialing`] ended.
+pub(super) enum Dialled {
+    /// The dialer is done: the link ended, or nothing is left to dial.
+    Stop,
+    /// It opened, and closed after standing this long.
+    Stood(Duration),
+    /// It failed.
+    Failed,
+}
+
+/// Dials `desk_id` with `dial` for as long as it says to go on, waiting out
+/// the schedule between dials. A wait ends early when an owner session
+/// reaches the same desk, counting one that did so while the dial before it
+/// was still failing (a dial to a down desk can take half a minute to fail).
+pub(super) async fn keep_dialing<F>(
+    desk_id: &str,
+    cancel: &tokio_util::sync::CancellationToken,
+    mut dial: impl FnMut() -> F,
+) where
+    F: Future<Output = Dialled>,
+{
+    let mut backoff = Backoff::default();
+    loop {
+        // Taken before the dial, so a reach while it is in flight counts.
+        let mut reach = Reach::watch();
+        match dial().await {
+            Dialled::Stop => return,
+            // One that stood a while starts the backoff over; one closed at
+            // once is a desk refusing, and waits longer. A reach while it
+            // stood is old news: only one after it closed counts.
+            Dialled::Stood(open_for) => {
+                backoff.closed_after(open_for);
+                reach = Reach::watch();
+            }
+            Dialled::Failed => {}
+        }
+        tokio::select! {
+            () = cancel.cancelled() => return,
+            () = tokio::time::sleep(backoff.failed()) => {}
+            () = reach.reached(desk_id) => {}
+        }
+    }
+}
+
+/// One desk's schedule of dials, from its first failure until a dial opens.
+#[derive(Debug, Default)]
+pub(super) struct Backoff {
+    tries: u32,
+    failing_since: Option<Instant>,
+}
+
+impl Backoff {
+    /// A dial failed now: how long to wait before the next, at a random
+    /// point of the jitter.
+    pub(super) fn failed(&mut self) -> Duration {
+        let roll = f64::from(uuid::Uuid::new_v4().as_bytes()[0]) / 255.0;
+        self.failed_at(Instant::now(), roll)
+    }
+
+    /// A dial failed at `now`: how long to wait before the next, `roll`
+    /// (0 to 1) placing it in the jitter, a fifth either side of the plan.
+    pub(super) fn failed_at(&mut self, now: Instant, roll: f64) -> Duration {
+        let since = *self.failing_since.get_or_insert(now);
+        let planned = if now.saturating_duration_since(since) >= SETTLE_AFTER {
+            SLOW
+        } else {
+            FIRST
+                .saturating_mul(1u32 << self.tries.min(10))
+                .min(FAST_MOST)
+        };
+        self.tries = self.tries.saturating_add(1);
+        planned.mul_f64(0.8 + 0.4 * roll.clamp(0.0, 1.0))
+    }
+
+    /// Whether the desk has been away long enough to be dialled slowly.
+    #[cfg(test)]
+    fn settled(&self, now: Instant) -> bool {
+        self.failing_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= SETTLE_AFTER)
+    }
+
+    /// A connection that was open for `open_for` closed: if it stood longer
+    /// than [`STOOD`], the next failure starts the schedule over. One that
+    /// said hello and dropped at once keeps the schedule where it was, or a
+    /// desk doing that would be dialled twice a second for ever.
+    pub(super) fn closed_after(&mut self, open_for: Duration) {
+        if open_for > STOOD {
+            *self = Self::default();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Walks the schedule on a paused clock, failing at once each time:
+    /// every wait, and the clock when it was planned.
+    fn walk(
+        backoff: &mut Backoff,
+        start: Instant,
+        roll: f64,
+        for_: Duration,
+    ) -> Vec<(Duration, Duration)> {
+        let mut now = start;
+        let mut waits = Vec::new();
+        while now.saturating_duration_since(start) < for_ {
+            let wait = backoff.failed_at(now, roll);
+            waits.push((now.saturating_duration_since(start), wait));
+            now += wait;
+        }
+        waits
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quick_at_first_then_every_thirty_seconds_then_every_five_minutes_after_five_minutes_away()
+     {
+        let start = Instant::now();
+        let mut backoff = Backoff::default();
+        let waits = walk(&mut backoff, start, 0.5, Duration::from_hours(1));
+        let secs: Vec<f64> = waits.iter().map(|(_, wait)| wait.as_secs_f64()).collect();
+        // Doubling from half a second to thirty.
+        assert_eq!(&secs[..8], &[0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]);
+        // Thirty seconds apart until the desk has been away five minutes...
+        let fast: Vec<_> = waits.iter().filter(|(at, _)| *at < SETTLE_AFTER).collect();
+        assert!(fast.iter().all(|(_, wait)| *wait <= FAST_MOST));
+        assert_eq!(fast.len(), 15, "{waits:?}");
+        // ...then five minutes apart, for as long as it stays away.
+        let slow: Vec<_> = waits.iter().filter(|(at, _)| *at >= SETTLE_AFTER).collect();
+        assert!(slow.iter().all(|(_, wait)| *wait == SLOW), "{slow:?}");
+        // An hour away is 26 dials, not the 120 of a dial every thirty seconds.
+        assert_eq!(waits.len(), 26);
+        assert!(backoff.settled(start + Duration::from_hours(1)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_wait_is_jittered_a_fifth_either_way_and_never_stops() {
+        let start = Instant::now();
+        for roll in [0.0, 0.25, 1.0] {
+            let mut backoff = Backoff::default();
+            let waits = walk(&mut backoff, start, roll, Duration::from_hours(24));
+            let (first, last) = (waits[0].1, waits.last().unwrap().1);
+            assert_eq!(first, FIRST.mul_f64(0.8 + 0.4 * roll));
+            assert_eq!(last, SLOW.mul_f64(0.8 + 0.4 * roll));
+            // Never more than six minutes between two dials, a day on.
+            assert!(
+                waits
+                    .iter()
+                    .all(|(_, wait)| *wait <= Duration::from_mins(6))
+            );
+        }
+        // A roll from outside the range stays inside the jitter.
+        assert_eq!(Backoff::default().failed_at(start, 7.0), FIRST.mul_f64(1.2));
+        // The real roll lands between the two ends.
+        let wait = Backoff::default().failed();
+        assert!(
+            wait >= FIRST.mul_f64(0.8) && wait <= FIRST.mul_f64(1.2),
+            "{wait:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dial_that_opens_starts_it_over() {
+        let start = Instant::now();
+        let mut backoff = Backoff::default();
+        walk(&mut backoff, start, 0.5, Duration::from_mins(20));
+        let now = start + Duration::from_mins(20);
+        assert!(backoff.settled(now));
+        assert_eq!(backoff.failed_at(now, 0.5), SLOW);
+        // Open for a moment and closed again: still slow.
+        backoff.closed_after(Duration::from_secs(1));
+        assert!(backoff.settled(now));
+        assert_eq!(backoff.failed_at(now, 0.5), SLOW);
+        backoff.closed_after(STOOD);
+        assert!(backoff.settled(now));
+        // Stood longer than that: over from the start.
+        backoff.closed_after(STOOD + Duration::from_millis(1));
+        assert!(!backoff.settled(now));
+        assert_eq!(backoff.failed_at(now, 0.5), FIRST);
+        assert_eq!(backoff.failed_at(now + FIRST, 0.5), FIRST * 2);
+    }
+
+    /// Security review L2: a desk that says hello and drops at once each
+    /// time is dialled on the same schedule as one that never answers, not
+    /// twice a second.
+    #[tokio::test(start_paused = true)]
+    async fn a_desk_that_opens_and_drops_at_once_is_dialled_no_faster_than_one_that_never_answers()
+    {
+        let start = tokio::time::Instant::now();
+        let mut backoff = Backoff::default();
+        let mut dials = 0;
+        while start.elapsed() < Duration::from_hours(1) {
+            dials += 1;
+            // It opens, says hello, and is gone a second later.
+            tokio::time::advance(Duration::from_secs(1)).await;
+            backoff.closed_after(Duration::from_secs(1));
+            let wait = backoff.failed_at(tokio::time::Instant::now(), 0.5);
+            tokio::time::advance(wait).await;
+        }
+        assert!(dials <= 26, "{dials} dials in an hour");
+        assert!(backoff.settled(tokio::time::Instant::now()));
+    }
+
+    /// Security review L5: a link dialer waiting out five minutes dials as
+    /// soon as an owner session reaches the same desk; another desk's reach
+    /// does not wake it.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_ends_when_an_owner_session_reaches_that_desk() {
+        let mut reach = Reach::watch();
+        let start = tokio::time::Instant::now();
+        let waiting = tokio::spawn(async move {
+            tokio::select! {
+                () = tokio::time::sleep(SLOW) => false,
+                () = reach.reached("grizzly") => true,
+            }
+        });
+        tokio::time::advance(Duration::from_secs(60)).await;
+        reached("attic");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(!waiting.is_finished());
+        reached("grizzly");
+        assert!(waiting.await.unwrap(), "woken by the reach, not the timer");
+        assert!(start.elapsed() < SLOW);
+    }
+
+    /// Review N1: a link to a desk long down, whose dial takes twenty seconds
+    /// to fail. The owner session reaches the desk ten seconds into that
+    /// dial: the link dials again as soon as its dial has failed, not after
+    /// its five-minute wait.
+    #[tokio::test(start_paused = true)]
+    async fn an_owner_session_that_reaches_the_desk_while_the_links_dial_is_failing_has_it_dial_again_at_once()
+     {
+        use std::sync::{Arc, Mutex};
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let start = Instant::now();
+        let dials: Arc<Mutex<Vec<Duration>>> = Arc::default();
+        let seen = dials.clone();
+        let dialer = tokio::spawn({
+            let cancel = cancel.clone();
+            async move {
+                keep_dialing("grizzly", &cancel, || {
+                    seen.lock().unwrap().push(start.elapsed());
+                    async {
+                        tokio::time::sleep(Duration::from_secs(20)).await;
+                        Dialled::Failed
+                    }
+                })
+                .await;
+            }
+        });
+        // Away an hour: well into the five-minute cadence.
+        tokio::time::sleep(Duration::from_hours(1)).await;
+        let before = dials.lock().unwrap().len();
+        // The next dial starts, and ten seconds into it the owner session opens.
+        while dials.lock().unwrap().len() == before {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let in_flight = *dials.lock().unwrap().last().unwrap();
+        tokio::time::sleep_until(start + in_flight + Duration::from_secs(10)).await;
+        reached("grizzly");
+        // It fails at twenty seconds, and the next dial follows at once.
+        tokio::time::sleep_until(start + in_flight + Duration::from_secs(21)).await;
+        let after = *dials.lock().unwrap().last().unwrap();
+        assert_eq!(
+            after.saturating_sub(in_flight),
+            Duration::from_secs(20),
+            "the next dial follows the failed one at once (started {:?} after it)",
+            after.saturating_sub(in_flight)
+        );
+        cancel.cancel();
+        dialer.await.unwrap();
+    }
+}

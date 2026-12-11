@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
-import type { Persona, SessionInfo } from "../src/generated/contract";
+import type { Persona } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
@@ -13,10 +13,6 @@ const persona: Persona = {
 	id: "ada", name: "Ada", goal: "", backendId: "hotline", cwd: "/work/ada",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
 	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
-};
-const session: SessionInfo = {
-	personaId: "ada", state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],
-	capabilities: { activeInput: false, loadSession: false, resume: false, fork: false, mcpHttp: false, image: false, additionalDirectories: false },
 };
 
 class NoResize {
@@ -85,7 +81,7 @@ const { faceHue } = await import("../src/ui/Avatar");
 async function mount(who: Persona) {
 	await act(async () => {
 		root.render(
-			<Teammate persona={who} session={session} jobs={[]} roster={[]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />,
+			<Teammate persona={who} jobs={[]} roster={[]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />,
 		);
 	});
 }

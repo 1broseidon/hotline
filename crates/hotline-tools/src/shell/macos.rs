@@ -112,8 +112,24 @@ pub(super) fn command(
     Ok(process)
 }
 
+/// Seatbelt enforcement is a booted-kernel invariant of `/usr/bin/sandbox-exec`:
+/// once verified in this process it stays verified; failures are never cached.
+static VERIFIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static PROBE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn available() -> Result<(), String> {
-    probe(Path::new("/usr/bin/sandbox-exec"))
+    if VERIFIED.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(());
+    }
+    #[cfg(test)]
+    PROBE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    probe(Path::new("/usr/bin/sandbox-exec"))?;
+    VERIFIED.store(true, std::sync::atomic::Ordering::Release);
+    Ok(())
 }
 
 fn probe(executable: &Path) -> Result<(), String> {
@@ -150,7 +166,7 @@ fn probe(executable: &Path) -> Result<(), String> {
                 return Ok(());
             }
             Ok(Some(_)) | Err(_) => return Err(UNAVAILABLE.to_string()),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -409,6 +425,20 @@ mod tests {
         .output()
         .await
         .unwrap()
+    }
+
+    #[test]
+    fn verified_sandbox_availability_is_cached() {
+        available().unwrap();
+        let after_first = PROBE_CALLS.with(std::cell::Cell::get);
+        for _ in 0..4 {
+            available().unwrap();
+        }
+        assert_eq!(
+            PROBE_CALLS.with(std::cell::Cell::get),
+            after_first,
+            "verified sandbox availability must not re-run sandbox-exec"
+        );
     }
 
     #[test]

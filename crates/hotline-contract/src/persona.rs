@@ -134,6 +134,12 @@ pub struct Persona {
     /// face (decision-43); `grey` is grey by choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bubble: Option<String>,
+    /// What the face setup draws for this teammate is seeded from, in place
+    /// of its id: the seed `avatar.preview` showed before `persona.create`,
+    /// so the teammate gets the face the person saw. Set only by a draft,
+    /// never by `persona.update`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_seed: Option<String>,
     pub backend_id: String,
     pub cwd: String,
     /// Which directory `cwd` was when the person chose it: `<volume>:<inode>`,
@@ -323,6 +329,14 @@ impl Persona {
     /// `secrets` keeps its own.
     pub fn from_record(record: &serde_json::Value) -> serde_json::Result<Self> {
         let mut persona = Self::deserialize(record)?;
+        // A record written before Cursor became Grok Build, or by a client
+        // that still says `cursor`, is a Grok Build teammate.
+        if let Some((_, now)) = RENAMED_BACKENDS
+            .iter()
+            .find(|(was, _)| *was == persona.backend_id)
+        {
+            persona.backend_id = (*now).to_string();
+        }
         if persona.secrets.is_none()
             && let Some(names) = record.pointer("/computer/secrets")
         {
@@ -353,6 +367,12 @@ impl Persona {
             .collect()
     }
 }
+
+/// Backend ids that were renamed, `(was, is)`. Cursor became Grok Build on
+/// 2026-11-30 and its CLI merged into Grok Build's; `hotline-store` rewrites
+/// stored records once, and a record read before or after is read as the new
+/// id here.
+pub const RENAMED_BACKENDS: &[(&str, &str)] = &[("cursor", "grok-build")];
 
 /// The linked desktop a teammate lives on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -636,6 +656,11 @@ pub struct PersonaDraft {
     /// is off, as on the pane.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_work: Option<bool>,
+    /// The seed of the face `avatar.preview` showed: the teammate's face is
+    /// drawn from it, in its bubble colour, rather than from its id. Up to 64
+    /// letters, digits, `-` and `_`. Absent is the id, as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_seed: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

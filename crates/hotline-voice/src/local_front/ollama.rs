@@ -355,13 +355,13 @@ mod tests {
             .unwrap()
         );
         assert!(!read_line(b"  \n", &steps).unwrap());
-        assert!(!read_line(br#"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"work_on_it","arguments":{"words":"fix"}}}]},"done":false}"#, &steps).unwrap());
+        assert!(!read_line(br#"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"tell_teammate","arguments":{"words":"fix"}}}]},"done":false}"#, &steps).unwrap());
         assert!(read_line(br#"{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":42,"prompt_eval_duration":118000000,"load_duration":2000000}"#, &steps).unwrap());
         assert_eq!(read.try_recv().unwrap(), Step::Text("I'll fix".into()));
         let Step::Tool(call) = read.try_recv().unwrap() else {
             panic!("a tool call")
         };
-        assert_eq!(call["function"]["name"], "work_on_it");
+        assert_eq!(call["function"]["name"], "tell_teammate");
         assert_eq!(
             read.try_recv().unwrap(),
             Step::Done(Cost {

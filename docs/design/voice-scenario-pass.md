@@ -112,7 +112,7 @@ Device results: Linux — pending; desk — pending; phone — pending.
 
 ### 3. Asking for real work
 
-Scripted: [`call_threads/live_work.rs::live_work_uses_its_own_driver_and_posts_its_file_without_touching_home`](../../crates/hotline-core/tests/call_threads/live_work.rs). Both real drivers, all three front identities, explicit file sending, lookups during work and home isolation. Task-253 adds `call_threads/files.rs::call_files_are_delivered_once_and_large_batches_are_one_openable_card` for automatic attachment on both drivers, grouping, deduplication and indexed readback. Real-call confirmation of that change is pending.
+Scripted: [`call_threads/call_layer.rs::work_from_a_live_call_is_the_main_conversations_and_is_said_once`](../../crates/hotline-core/tests/call_threads/call_layer.rs). Both real drivers, all three front identities, explicit file sending, said once and written once. Since 2026-12-07 the work runs in the main conversation (ADR 0008, amended), so "the home agent is never interrupted" below no longer applies to live calls: the request joins or waits behind the main conversation's work. `call_threads/files.rs::call_files_are_delivered_once_and_large_batches_are_one_openable_card` now covers automatic attachment on a Turn by turn call's thread, both drivers, grouping, deduplication and indexed readback. Real-call confirmation is pending.
 
 Device results: Linux — pending; desk — pending; phone — pending.
 
@@ -125,7 +125,7 @@ Device results: Linux — pending; desk — pending; phone — pending.
 
 ### 4. Changing your mind mid-work
 
-Scripted: [`call_threads/live_work.rs::changing_and_dropping_live_work_keeps_one_call_agent_and_home_keeps_running`](../../crates/hotline-core/tests/call_threads/live_work.rs). One occupant, steering and stop on both drivers; live confirmation wording remains manual.
+Scripted: [`call_threads/call_layer.rs::a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_input`](../../crates/hotline-core/tests/call_threads/call_layer.rs) and `stop_on_the_call_stops_the_main_turn`. A correction joins the main conversation's work as typed input does; stop is the person's Stop of it; both drivers. Live confirmation wording remains manual.
 
 Device results: Linux — pending; desk — pending; phone — pending.
 

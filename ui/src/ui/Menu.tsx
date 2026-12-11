@@ -56,10 +56,23 @@ function Menu({
 		highlightChecked ? items.findIndex((one) => one.checked && !one.disabled) : -1,
 	);
 
+	/* Placed again after every render: what the menu hangs from can move under it while it is
+	 * open (a row the list sorted elsewhere when its desk's state moved), and the menu follows.
+	 * Only a place that differs is set, so a render that moved nothing settles at once. */
 	useLayoutEffect(() => {
 		const el = root.current;
 		if (!el) return;
 		const at = anchor.getBoundingClientRect();
+		if (style.visibility !== "hidden") {
+			const height = el.offsetHeight;
+			const width = el.offsetWidth;
+			const above = typeof style.top === "number" && style.top < at.top;
+			const top = above ? Math.max(8, at.top - 4 - height) : at.bottom + 4;
+			let left = align === "end" ? at.right - width : at.left;
+			left = Math.min(Math.max(8, left), window.innerWidth - width - 8);
+			if (top !== style.top || left !== style.left) setStyle({ ...style, top, left });
+			return;
+		}
 		const height = el.offsetHeight;
 		const gap = 4;
 		const roomBelow = window.innerHeight - at.bottom - gap - 8;
@@ -76,7 +89,7 @@ function Menu({
 		let left = align === "end" ? at.right - width : at.left;
 		left = Math.min(Math.max(8, left), window.innerWidth - width - 8);
 		setStyle({ top, left, width, maxHeight });
-	}, [anchor, align]);
+	});
 
 	// Focus once the menu is placed: it opens hidden until it is measured,
 	// and a hidden element cannot take focus. Without it, Escape reaches the
@@ -86,7 +99,13 @@ function Menu({
 		if (placed) root.current?.focus({ preventScroll: true });
 	}, [placed]);
 
+	/* The latest close, read when it is called. A new one comes with every render of whatever
+	 * opened the menu; listening again for each, the old listeners' cleanup gave focus back to
+	 * the anchor every time the list behind the menu moved, and the menu's keys stopped working. */
+	const close = useRef(onClose);
+	close.current = onClose;
 	useEffect(() => {
+		const onClose = () => close.current();
 		const away = (event: MouseEvent) => {
 			const target = event.target as Node | null;
 			if (root.current?.contains(target) || anchor.contains(target)) return;
@@ -102,7 +121,7 @@ function Menu({
 			window.removeEventListener("blur", resize);
 			anchor.focus({ preventScroll: true });
 		};
-	}, [anchor, onClose]);
+	}, [anchor]);
 
 	useEffect(() => {
 		root.current

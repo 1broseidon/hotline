@@ -114,7 +114,8 @@ describe("an empty room", () => {
 			button!.click();
 		});
 		// The pane is the plus's own form, in the conversation's place.
-		expect(text()).toContain("An AI helper with a name and a job.");
+		expect(container.querySelector(".pane input#wz-name")).not.toBeNull();
+		expect(text()).toContain("Runs on");
 		expect(text()).not.toContain("Add one to start a conversation.");
 	});
 

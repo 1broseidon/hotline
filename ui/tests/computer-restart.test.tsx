@@ -48,7 +48,7 @@ afterEach(async () => {
 /** The Computer page, whose size shows without a press: the Desktop fold it was under is the page now. */
 async function openDesktop() {
 	await act(async () => {
-		root.render(<ComputerRows personaId="ada" computer={{ enabled: true, memory: "2048m" }} disabled={false} onChange={() => {}} />);
+		root.render(<ComputerRows personaId="ada" computer={{ enabled: true, memory: "2048m" }} disabled={false} onChange={async () => true} />);
 	});
 }
 

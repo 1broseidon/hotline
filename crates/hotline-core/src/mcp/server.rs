@@ -206,14 +206,18 @@ const JOB_WITHOUT: [&str; 8] = [
     PROPOSE_INBOUND,
 ];
 
-/// What a voice front is given of these: the desk-side reads. The front
-/// answers the person on a call, so it may look things up in its teammate's
-/// conversation, its schedules and the web, and nothing that writes, wakes,
-/// messages or moves a chapter: that is the working session's, handed
-/// work through `work_on_it`. The current lead on a live desk call also gets
-/// `send`, to put named work in a teammate's inbox, checked separately at
-/// use. A front can also propose `set_person_name`; only the person answering
-/// its card writes it.
+/// What a voice front is given of these: the desk-side reads, for what it
+/// can answer at once. A live call is a layer on the teammate's main
+/// conversation (ADR 0008, amended 2026-12-07): the front may look things up
+/// in that conversation, its threads, its schedules and the web, and nothing
+/// that writes, wakes, messages or moves a chapter. Work goes through the
+/// front's own routes (`tell_teammate` and `start_helper`, defined in
+/// `hotline-voice`'s `front.rs`, not here) into the main conversation as the
+/// person's line, or into a helper the teammate owns, and keeps running after
+/// the call. The
+/// current lead on a live desk call also gets `send`, to put named work in a
+/// teammate's inbox, checked separately at use. A front can also propose
+/// `set_person_name`; only the person answering its card writes it.
 pub(crate) const FRONT_TOOLS: [&str; 7] = [
     SET_PERSON_NAME,
     SEARCH_THREAD,
@@ -368,10 +372,109 @@ fn schema(value: Value) -> Arc<JsonObject> {
 /// Code does — rejects the listing and the teammate ends up with no tools at
 /// all. Zero and private is the truthful answer: the tools do not change, but
 /// what they reach is one teammate's tape.
+///
+/// Each tool says Antigravity should load it up front
+/// (`_meta["antigravity/alwaysLoad"]`, read since `agy` 1.3.3): from 1.5.26
+/// `agy acp` lists a client's tools only by name and has the model read a
+/// schema file and call them through `call_mcp_tool`, unless they say so.
+/// Every other client ignores a key that is not its own.
 fn listing(tools: Vec<Tool>) -> ListToolsResult {
+    let tools = tools
+        .into_iter()
+        .map(|mut tool| {
+            tool.meta
+                .get_or_insert_with(rmcp::model::MetaObject::new)
+                .0
+                .insert(ALWAYS_LOAD.to_string(), Value::Bool(true));
+            tool
+        })
+        .collect();
     ListToolsResult::with_all_items(tools)
         .with_ttl_ms(0)
         .with_cache_scope(CacheScope::Private)
+}
+
+/// The `_meta` key a tool tells Antigravity to load it up front with.
+const ALWAYS_LOAD: &str = "antigravity/alwaysLoad";
+
+/// Whether `name` is one of the tools this server gives any teammate,
+/// work thread or lead: how a call an agent names only by its tool is known
+/// as the desk's ([`crate::driver::acp::antigravity::desk_tool`]).
+pub(crate) fn is_desk_tool(name: &str) -> bool {
+    TOOL_NAMES.contains(&name) || [ARCHIVE_THREAD, ADD_TEAMMATE, BROWSER].contains(&name)
+}
+
+/// The key Antigravity adds to every call's arguments: the model's few words
+/// for the step (`toolSummary`, recorded from `agy acp` 1.5.27).
+const ANTIGRAVITY_SUMMARY: &str = "toolSummary";
+
+/// Whether `input` is a call of the desk tool `name` as that tool's own
+/// schema takes it, besides the `toolSummary` Antigravity adds: an object,
+/// every required key present, and every key one the schema names, with a
+/// value of its type. A schema shape this check does not know is no fit, so
+/// whatever grants on it fails closed.
+pub(crate) fn desk_call_fits(name: &str, input: &Value) -> bool {
+    let mut tools = descriptors()
+        .into_iter()
+        .chain([lead_descriptor(), browser_descriptor()])
+        .chain(
+            work_descriptors()
+                .into_iter()
+                .filter(|tool| tool.name == ARCHIVE_THREAD),
+        );
+    tools
+        .rfind(|tool| tool.name == name)
+        .is_some_and(|tool| fits_object(&tool.input_schema, input, true))
+}
+
+fn fits_object(schema: &JsonObject, input: &Value, top: bool) -> bool {
+    if schema.get("type").and_then(Value::as_str) != Some("object") {
+        return false;
+    }
+    let Some(input) = input.as_object() else {
+        return false;
+    };
+    let properties = schema.get("properties").and_then(Value::as_object);
+    let required = match schema.get("required") {
+        None => true,
+        Some(required) => required.as_array().is_some_and(|keys| {
+            keys.iter()
+                .all(|key| key.as_str().is_some_and(|key| input.contains_key(key)))
+        }),
+    };
+    required
+        && input.iter().all(|(key, value)| {
+            if top && key == ANTIGRAVITY_SUMMARY {
+                return value.is_string();
+            }
+            properties
+                .and_then(|properties| properties.get(key))
+                .and_then(Value::as_object)
+                .is_some_and(|property| fits_value(property, value))
+        })
+}
+
+fn fits_value(schema: &JsonObject, value: &Value) -> bool {
+    let typed = match schema.get("type").and_then(Value::as_str) {
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        Some("array") => value.as_array().is_some_and(|items| {
+            match schema.get("items").and_then(Value::as_object) {
+                Some(item) => items.iter().all(|value| fits_value(item, value)),
+                None => schema.get("items").is_none(),
+            }
+        }),
+        Some("object") => fits_object(schema, value, false),
+        _ => false,
+    };
+    typed
+        && schema.get("enum").is_none_or(|allowed| {
+            allowed
+                .as_array()
+                .is_some_and(|allowed| allowed.contains(value))
+        })
 }
 
 /// The tools a work thread is shown: [`descriptors`] less [`WORK_WITHOUT`],
@@ -427,12 +530,12 @@ struct FrontWork;
 impl FrontWork {
     const FIELDS: [&str; 4] = ["to", "title", "message", "wants"];
     const WANTS: InboxWants = InboxWants::Work;
-    const REFUSAL: &str = "Nothing was sent: from a call only a job goes to a teammate, with a title and wants work. For a question, a note or a check for a colleague, use work_on_it so your own session asks them or passes it on, and never turn a question into a work item to get it through.";
+    const REFUSAL: &str = "Nothing was sent: from a call only a job goes to a teammate, with a title and wants work. For a question, a note or a check for a colleague, use tell_teammate so your own session asks them or passes it on, and never turn a question into a work item to get it through.";
 
     fn descriptor() -> Tool {
         Tool::new(
             SEND,
-            "Hand a named teammate a job from this call: it lands in their inbox as work for them to do. Give a short title and the person's words unchanged as the message. Nothing else is sent from a call: a question, a note or a check for a colleague goes through work_on_it instead.",
+            "Hand a named teammate a job from this call: it lands in their inbox as work for them to do. Give a short title and the person's words unchanged as the message. Nothing else is sent from a call: a question, a note or a check for a colleague goes through tell_teammate instead.",
             schema(json!({
                 "type": "object",
                 "properties": {
@@ -2525,6 +2628,42 @@ mod tests {
         ));
     }
 
+    /// Every tool listed, whichever list, tells Antigravity to load it up
+    /// front: without it `agy acp` 1.5.26+ shows the model only the tools'
+    /// names (`# hotline` / `Lazy:` in its prompt, as recorded from 1.5.27)
+    /// and has it read a schema file before each call.
+    #[test]
+    fn every_listed_tool_tells_antigravity_to_load_it_up_front() {
+        for tools in [descriptors(), work_descriptors()] {
+            let listed = serde_json::to_value(listing(tools)).unwrap();
+            let tools = listed["tools"].as_array().unwrap();
+            assert_ne!(tools.len(), 0);
+            for tool in tools {
+                assert_eq!(
+                    tool["_meta"]["antigravity/alwaysLoad"],
+                    Value::Bool(true),
+                    "{}",
+                    tool["name"]
+                );
+            }
+        }
+    }
+
+    /// The desk's tools are known by name, whichever list gave them; another
+    /// server's are not.
+    #[test]
+    fn the_desks_tools_are_known_by_name() {
+        for name in TOOL_NAMES
+            .iter()
+            .chain([ADD_TEAMMATE, BROWSER, ARCHIVE_THREAD].iter())
+        {
+            assert!(is_desk_tool(name), "{name}");
+        }
+        for name in ["", "post", "to_chat", "x_post_to_chat", "message_teammate"] {
+            assert!(!is_desk_tool(name), "{name}");
+        }
+    }
+
     #[test]
     fn how_to_use_says_granted_tools_are_named_server_tool() {
         assert!(how_to_use(&|_| true).contains("<server>__<tool>"));
@@ -2731,6 +2870,7 @@ mod tests {
             secrets: None,
             secret_grants: None,
             voice: None,
+            face_seed: None,
             session_checkpoints: Vec::new(),
             last_session_id: None,
             created_at: 1_700_000_000_000,

@@ -1,5 +1,6 @@
 import type {
 	Aside,
+	AvatarPreview,
 	BackupMade,
 	BackupStatus,
 	BackupSummary,
@@ -163,6 +164,12 @@ type Results = {
     "agent.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string };
     "agent.auth.input": null;
     "agent.auth.cancel": null;
+	/** An agent signed in from its row in the switcher, no teammate on it; the desk's own seat only. */
+	"backend.auth.start": { id: string };
+	/** `method` once chosen: the agent's own login in the browser, or in the private terminal. */
+	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key" };
+	"backend.auth.input": null;
+	"backend.auth.cancel": null;
 	"persona.create": Persona;
 	/** The record as written, and who now hands it work further unasked when the change grew its access. */
 	"persona.update": PersonaSaved;
@@ -251,6 +258,8 @@ type Results = {
 	/** One part of a teammate's picture, by the hash on its record. */
 	"avatar.read": FileChunk;
 	"avatar.generate": null;
+	/** The face a teammate made with this seed is given, drawn by the desk. */
+	"avatar.preview": AvatarPreview;
 	"files.browse": {
 		path: string;
 		parent: string | null;
@@ -451,6 +460,12 @@ function restoreRosterCatalogs(sub: Live, item: unknown): unknown {
 /** What this window reads beyond what every desk sends: see `client.hello` in docs/wire.md. */
 const THREADS2 = "threads2";
 
+/** A core from before `client.hello` refuses it as a command it cannot read (`wire/commands.rs`). */
+const TOO_OLD = /unknown (variant|command) `?client\.hello/;
+
+/** How long to wait before asking a core that said it is too old again: as long as a desk's slow redial (`remote/backoff.rs`). */
+const OUTDATED_RETRY_MS = 5 * 60_000;
+
 /** How long to wait before dialling again, growing with each failure. */
 const BACKOFF_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
 
@@ -508,7 +523,6 @@ export class Wire {
 		this.socket = socket;
 
 		socket.onopen = () => {
-			this.failures = 0;
 			this.said = null;
 			this.told = null;
 			this.granted = [];
@@ -517,6 +531,11 @@ export class Wire {
 			// so it is made, and answered, before anything subscribes.
 			const ready = () => {
 				if (this.socket !== socket) return;
+				// A socket counts as a connection once the desk has answered its hello. Opening is
+				// not enough: the shell's bridge to a remote desk always opens, and a window that
+				// started over at the first wait each time it did dialled a desk that was gone a few
+				// times a second (owner, 2026-12-08).
+				this.failures = 0;
 				this.outdated = false;
 				// A subscription belongs to the window, not to the socket that
 				// happened to carry it: everything still on screen is asked for
@@ -528,23 +547,32 @@ export class Wire {
 				for (const [id, sub] of this.live) this.send({ id, sub: sub.target });
 				this.setState("open");
 			};
-			// A core that rejects the hello, or does not list `threads2` in its
-			// answer, cannot send what the window reads: the connection is not
-			// opened to replay subscriptions it would answer with empty views.
-			const refused = () => {
+			// A core that answers the hello without `threads2`, or cannot read the
+			// hello at all, cannot send what the window reads: the connection is
+			// not opened to replay subscriptions it would answer with empty views,
+			// and the window says it needs a newer core. Only a core's own answer
+			// says that. A hello that failed for any other reason (the socket
+			// dropped, the shell's bridge saying a remote desk is unreachable) is
+			// a connection that did not come up, and is dialled again: read as
+			// "outdated", it put "needs a newer Hotline" under the rail of a
+			// window newer than everything it talked to (owner, 2026-12-08).
+			const refused = (outdated: boolean) => {
 				if (this.socket !== socket) return;
-				this.outdated = true;
+				this.outdated = outdated;
 				socket.close();
 			};
-			this.command("client.hello", { capabilities: [THREADS2, "rosterOptions"] }).then((hello) => {
-				if (!hello?.capabilities?.includes(THREADS2)) {
-					refused();
-					return;
-				}
-				// Kept before the state says open, so whoever hears "open" reads them.
-				if (this.socket === socket) this.granted = hello.capabilities;
-				ready();
-			}, refused);
+			this.command("client.hello", { capabilities: [THREADS2, "rosterOptions"] }).then(
+				(hello) => {
+					if (!hello?.capabilities?.includes(THREADS2)) {
+						refused(true);
+						return;
+					}
+					// Kept before the state says open, so whoever hears "open" reads them.
+					if (this.socket === socket) this.granted = hello.capabilities;
+					ready();
+				},
+				(error: unknown) => refused(error instanceof Error && TOO_OLD.test(error.message)),
+			);
 		};
 		socket.onmessage = (message) => this.receive(message.data);
 		socket.onclose = () => this.drop();
@@ -711,7 +739,9 @@ export class Wire {
 		}
 		this.pending.clear();
 		if (this.closed || this.retry !== null) return;
-		const wait = BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length - 1)] ?? 8_000;
+		// A core that said it is too old for this window stays so until it is updated: it is
+		// asked again every few minutes, not every few seconds (security review L3).
+		const wait = this.outdated ? OUTDATED_RETRY_MS : (BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length - 1)] ?? 8_000);
 		this.failures++;
 		this.retry = setTimeout(() => {
 			this.retry = null;

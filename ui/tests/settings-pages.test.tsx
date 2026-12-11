@@ -302,6 +302,9 @@ describe("glyphs mean one thing each", () => {
 		const AWAY = { id: "sp-away", name: "beastie.local", kind: "remote" as const, origin: "ws://away", token: "t", state: "unreachable" as const };
 		const GONE = { id: "sp-gone", name: "old-box", kind: "remote" as const, origin: "ws://gone", token: "t", state: "revoked" as const };
 		replaceDesks([LOCAL, SERVER, AWAY, GONE]);
+		// Out of reach longer than its redial takes to slow down (calm.ts): it waits on you.
+		const { observe, AWAY_MS } = await import("../src/calm");
+		observe("desk:sp-away", false, Date.now() - AWAY_MS);
 		await draw(<Settings section="desks" />);
 		const glyph = (name: string) =>
 			[...container.querySelectorAll(".set-row")].find((row) => row.querySelector(".set-row-name")?.textContent === name)?.querySelector(".set-glyph")?.getAttribute("data-state");

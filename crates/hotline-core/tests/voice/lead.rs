@@ -78,7 +78,7 @@ async fn the_desk_lead_looks_up_the_roster_and_hands_named_words_straight_on() {
     })
     .await;
     assert!(config.instructions.contains(
-        "A question, a note or a check for a teammate is not work and is not sent from the call: use work_on_it"
+        "A question, a note or a check for a teammate is not work and is not sent from the call: use tell_teammate"
     ));
     assert_eq!(config.voice, "ara");
     let front_send = config.tools.iter().find(|t| t.name == "send").unwrap();
@@ -194,7 +194,7 @@ async fn the_desk_lead_looks_up_the_roster_and_hands_named_words_straight_on() {
         let refused = tool(&mut desk, "send", arguments).await;
         assert!(
             refused.contains("Nothing was sent: from a call only a job goes to a teammate")
-                && refused.contains("use work_on_it so your own session asks them")
+                && refused.contains("use tell_teammate so your own session asks them")
                 && refused.contains("never turn a question into a work item"),
             "{refused}"
         );

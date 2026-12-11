@@ -11,7 +11,7 @@ needs. They are starting points; mix them.
 You pay for Claude Code or Codex already and want it as a teammate.
 
 1. Make sure its CLI runs in a terminal on this machine (`claude`, `codex`,
-   `cursor-agent`, `opencode`, `gemini`, `grok` or `muse`), signed in.
+   `grok`, `opencode`, `gemini` or `muse`), signed in.
 2. **New teammate**, then under **Thinks with → Agent** pick it from the
    agents you already use. A row that cannot start says what is missing.
    In the welcome, choose **An AI coding tool you already have** under

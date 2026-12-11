@@ -37,6 +37,13 @@ pub struct AuthStatus {
     pub output: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// How an agent's sign-in from the switcher goes once it is chosen:
+    /// `agent` (the agent opens its own login, in the browser), `api-key`
+    /// (the agent signs in with an API key that is set, which bills the key)
+    /// or `terminal` (its login runs in the private terminal). Absent
+    /// before, and for a teammate's sign-in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<&'static str>,
 }
 
 /// The live half of the room, which the wire calls but does not own: the
@@ -177,6 +184,26 @@ pub trait RoomHandle: Send + Sync + 'static {
     fn agent_auth_cancel(&self, _persona_id: &str, _id: &str) -> Result<(), String> {
         Err("That sign-in is no longer available.".into())
     }
+    /// Signs an agent in from the switcher with no teammate on it; the
+    /// attempt's id. `owner` is the asking socket's, and it closing ends the
+    /// attempt. A room with no agents of its own to sign in refuses.
+    fn backend_auth_start(
+        &self,
+        _backend_id: &str,
+        _size: (Option<u16>, Option<u16>),
+        _owner: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        Err("This room does not offer agent sign-in.".into())
+    }
+    fn backend_auth_poll(&self, _backend_id: &str, _id: &str) -> Result<AuthStatus, String> {
+        Err("That sign-in is no longer available.".into())
+    }
+    fn backend_auth_input(&self, _backend_id: &str, _id: &str, _input: &str) -> Result<(), String> {
+        Err("That sign-in is no longer available.".into())
+    }
+    fn backend_auth_cancel(&self, _backend_id: &str, _id: &str) -> Result<(), String> {
+        Err("That sign-in is no longer available.".into())
+    }
     async fn start(&self, persona_id: &str) -> Result<SessionInfo, String>;
     fn stop(&self, persona_id: &str) -> Result<(), String>;
     /// Reads the plan of the teammate's login again when its reading is
@@ -218,6 +245,32 @@ pub trait RoomHandle: Send + Sync + 'static {
     }
     /// Every live session: a change to the room's servers reaches all of them.
     async fn reattach_all(&self) -> Result<(), String>;
+    /// A move to another agent is on its way: the teammate's record already
+    /// names `backend_id`, and `previous` is the record it ran on, which a
+    /// switch that does not start goes back to. `waiting` while a turn in
+    /// progress holds it. Answers the switch's token, which a later switch
+    /// supersedes. A room that keeps no switches answers 0.
+    fn agent_switch_begin(
+        &self,
+        _persona_id: &str,
+        _previous: &hotline_contract::Persona,
+        _backend_id: &str,
+        _waiting: bool,
+    ) -> u64 {
+        0
+    }
+    /// The switch `token` named, behind the teammate's start gate: the
+    /// teammate up on its new agent, or, when that does not start, back on
+    /// the one it ran on. Answers once the work is placed behind the gate,
+    /// as [`Self::reattach_soon`] does. A room that keeps no switches
+    /// restarts the teammate on its record.
+    async fn agent_switch(&self, persona_id: &str, _token: u64) -> Result<(), String> {
+        self.reattach_soon(persona_id).await
+    }
+    /// A move refused before anything changed, for the switcher's row to say
+    /// why: `kind` is the refusal (`not_ready`, `no_agent`), `said` its words.
+    fn agent_switch_refused(&self, _persona_id: &str, _backend_id: &str, _kind: &str, _said: &str) {
+    }
     async fn prompt(
         &self,
         persona_id: &str,
@@ -308,6 +361,14 @@ pub trait RoomHandle: Send + Sync + 'static {
 
     /// What this teammate's session is doing, idle when it has none.
     fn info(&self, persona_id: &str) -> SessionInfo;
+
+    /// The mode this teammate's running process was started in, when its
+    /// agent has modes that are launches (Grok Build's Always approve), so a
+    /// pick of any other mode starts it again: the session's reported mode
+    /// can differ from it. `None` with no session, or none launched so.
+    fn launched_mode(&self, _persona_id: &str) -> Option<String> {
+        None
+    }
 
     /// Every session's info as it changes, for the roster view.
     fn subscribe_info(&self) -> broadcast::Receiver<SessionInfo>;
@@ -547,6 +608,14 @@ pub trait RoomHandle: Send + Sync + 'static {
 
     /// Every harness a teammate could run on here, the built-in one first.
     async fn backends(&self) -> Vec<hotline_contract::BackendChoice>;
+    /// One backend by id, avoiding a full catalogue scan when validating a
+    /// single choice.
+    async fn backend(&self, backend_id: &str) -> Option<hotline_contract::BackendChoice> {
+        self.backends()
+            .await
+            .into_iter()
+            .find(|backend| backend.id == backend_id)
+    }
 
     /// Where each harness this desk runs stands on updates, as last checked.
     /// A room that runs no harnesses has none.

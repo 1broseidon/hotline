@@ -3,7 +3,7 @@ import { chooseBackupDestination, pickBackupFile, restoreBackup } from "../../ba
 import type { BackupMade, BackupStatus, BackupSummary } from "../../generated/contract";
 import { isDesktop, revealPath, writeClipboard } from "../../native";
 import { Refusal } from "../../ui/Refusal";
-import { wire } from "../../wire";
+import { type RemoteKind, wire } from "../../wire";
 import { clockTime, number, shortDate, size } from "./format";
 import { Group, type Scope } from "./Group";
 import { SettingsPage } from "./Page";
@@ -41,12 +41,14 @@ type Problem = { at: "backup" | "restore"; message: string };
  * What needs the person stands first: restored teammates held, on the amber
  * glyph with Release; a restore not made, on the red cross. Restoring is
  * asked in place, in the one boxed surface. On a desk on another computer
- * the file would be that computer's, so the page gives the two commands to
- * run there instead of keys that cannot work here.
+ * the file would be that computer's, so the page says where to make it
+ * there instead of keys that cannot work here: a server's two commands, or
+ * a desktop app's own Backup page.
  */
 export function BackupSection({
 	remote,
 	deskName,
+	deskKind,
 	scope,
 	onBack,
 	shell = SHELL,
@@ -55,11 +57,17 @@ export function BackupSection({
 	remote: boolean;
 	/** What the rail calls the open desk. */
 	deskName: string;
+	/**
+	 * What the open desk on another computer said it is, null until it says;
+	 * undefined where no desk elsewhere is open (this window is a browser on
+	 * a served desk, whose commands are the way).
+	 */
+	deskKind?: RemoteKind | null | undefined;
 	scope?: Scope;
 	onBack?: (() => void) | undefined;
 	shell?: BackupShell;
 }) {
-	if (remote) return <ElsewherePage deskName={deskName} scope={scope} onBack={onBack} />;
+	if (remote) return <ElsewherePage deskName={deskName} deskKind={deskKind} scope={scope} onBack={onBack} />;
 	return <HerePage scope={scope} onBack={onBack} shell={shell} />;
 }
 
@@ -350,13 +358,26 @@ function ListedRow({ glyph, title, items, more = false }: { glyph?: ReactNode; t
 	);
 }
 
-/** A desk on another computer: its backups are made there, by these two commands. */
-function ElsewherePage({ deskName, scope, onBack }: { deskName: string; scope?: Scope; onBack?: (() => void) | undefined }) {
+/**
+ * A desk on another computer: its backups are made there. A server makes
+ * them by these two commands, a desktop app on its own Backup page; until
+ * the desk says which it is, the page only says they are made there.
+ */
+function ElsewherePage({ deskName, deskKind, scope, onBack }: { deskName: string; deskKind: RemoteKind | null | undefined; scope?: Scope; onBack?: (() => void) | undefined }) {
 	// The head says which desk once (its scope); with one desk it names it here.
 	const where = scope !== undefined || deskName === "" ? "that computer" : deskName;
+	const there = deskName === "" ? "that computer" : deskName;
+	if (deskKind === "desktop" || deskKind === null)
+		return (
+			<SettingsPage title="Backup" meta={`Made on ${where}`} scope={scope?.desk} docs={DOCS} onBack={onBack}>
+				<Group title={`On ${there}`}>
+					{deskKind === "desktop" ? <Row title="Settings › Backup" detail="Back up or restore" /> : <Row title="Back up and restore" detail="Only on that desk" />}
+				</Group>
+			</SettingsPage>
+		);
 	return (
 		<SettingsPage title="Backup" meta={`Made on ${where}`} scope={scope?.desk} docs={DOCS} onBack={onBack}>
-			<Group title={`Run on ${deskName === "" ? "that computer" : deskName}`}>
+			<Group title={`Run on ${there}`}>
 				<CommandRow command="hotline backup <file>" what="Back up the desk" />
 				<CommandRow command="hotline restore <file>" what="Restore a backup" />
 			</Group>

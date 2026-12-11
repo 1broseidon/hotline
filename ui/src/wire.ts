@@ -434,6 +434,9 @@ declare global {
  */
 export type Connection = "connecting" | "open" | "closed" | "outdated";
 
+/** What a desk's hello says it is: a headless `hotline serve`, or a person's desktop app. */
+export type RemoteKind = "server" | "desktop";
+
 type Pending = { resolve(value: unknown): void; reject(error: Error): void };
 
 type RosterCatalogs = Pick<RosterEntry["session"], "models" | "slashCommands">;
@@ -504,6 +507,13 @@ export class Wire {
 	private said: string[] | null = null;
 	/** The version the same hello names, for its owner only: null where none was said (the local Door, an older server). */
 	private told: string | null = null;
+	/**
+	 * What kind of desk the same hello said this is, for its owner only: a
+	 * headless `server`, or a person's `desktop` app. Null until a hello says,
+	 * and for the local Door. Kept across a redial: a desk does not change
+	 * kind, and its words should not flicker while it reconnects.
+	 */
+	private kind: RemoteKind | null = null;
 	/**
 	 * What the desk's answer to this socket's `client.hello` said this seat
 	 * may do (`browserDrive`, `browserVisitAnyway`). A seat is the socket's,
@@ -587,6 +597,11 @@ export class Wire {
 	/** The Hotline version the desk's hello on this socket named, or null when it named none. */
 	deskVersion(): string | null {
 		return this.told;
+	}
+
+	/** What kind of desk the hello said this is, or null when no hello has said. */
+	deskKind(): RemoteKind | null {
+		return this.kind;
 	}
 
 	/**
@@ -685,6 +700,8 @@ export class Wire {
 			this.said = Array.isArray(serves) ? serves.filter((one): one is string => typeof one === "string") : null;
 			const version = frame["version"];
 			this.told = typeof version === "string" && version !== "" ? version : null;
+			const kind = frame["deskKind"];
+			if (kind === "server" || kind === "desktop") this.kind = kind;
 			return;
 		}
 

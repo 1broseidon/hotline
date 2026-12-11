@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Attachment, FileChunk } from "../generated/contract";
 import { FolderIcon, OpenOutsideIcon, SaveIcon } from "../icons";
 import { openSentFile } from "../native";
-import { onServer, openSent, saveSent, showPath, type Sent } from "../serverFiles";
+import { onServer, openSent, revealLabel, saveSent, showPath, type Sent } from "../serverFiles";
 import { sizeText } from "../sizes";
 import { Viewer } from "../ui/Viewer";
 import { wire } from "../wire";
@@ -50,7 +50,7 @@ export function SentFiles({ personaId, items, mine = false }: { personaId: strin
  * viewer (`picture`), text in the window's preview (`viewer`), a PDF or the
  * like in its own app (`outside`), and a file you sent from where it was on
  * this computer (`own`). Null when its message has no Open for it: a file
- * you sent on a desk on a server, or one no viewer reads.
+ * you sent on a desk on another computer, or one no viewer reads.
  */
 export function openWayOf(file: Attachment, mine: boolean): "picture" | "viewer" | "outside" | "own" | null {
 	if (file.kind === "image") return "picture";
@@ -217,8 +217,8 @@ function SentKeys({ sent, act }: { sent: Sent; act: (work: () => Promise<unknown
 			<button
 				type="button"
 				className="line-key"
-				title={onServer() ? "Show on the server" : "Show in folder"}
-				aria-label={onServer() ? "Show in its folder on the server" : "Show in folder"}
+				title={onServer() ? revealLabel() : "Show in folder"}
+				aria-label={onServer() ? revealLabel() : "Show in folder"}
 				onClick={() => showPath(sent.file.path)}
 			>
 				<FolderIcon />

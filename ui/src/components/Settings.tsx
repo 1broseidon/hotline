@@ -33,6 +33,7 @@ import { onServer } from "../serverFiles";
 import { DesksSection } from "./DesksSection";
 import { type Desk, useActiveDesk, useDesks, wireFor } from "../desks";
 import { deskTagName, useLinkNames } from "../deskLinks";
+import { useRemoteKind } from "../deskWords";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
 import { Row } from "./settings/Rows";
@@ -362,6 +363,7 @@ export function Settings({
 	const scope = useScope();
 	const here = useActiveDesk();
 	const names = useLinkNames();
+	const kind = useRemoteKind(here?.id);
 
 	/** Sends one change, and answers whether the desk took it, so a field can put back what the room still has. */
 	const patch = (on: SettingsSection, words: string, patch: Record<string, unknown>): Promise<boolean> => {
@@ -431,7 +433,7 @@ export function Settings({
 		case "inbound":
 			return <InboundSection team={team} scope={scope} onBack={onBack} />;
 		case "remote":
-			return onServer() ? <ServerRemoteNote scope={scope} onBack={onBack} /> : <RemoteSection scope={scope} onBack={onBack} />;
+			return onServer() ? <ElsewhereRemoteNote deskId={here?.id} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} /> : <RemoteSection scope={scope} onBack={onBack} />;
 		case "updates":
 			return <UpdatesSection scope={scope} onBack={onBack} />;
 		case "shortcuts":
@@ -447,6 +449,7 @@ export function Settings({
 				<BackupSection
 					remote={!backsUpHere(here?.kind)}
 					deskName={deskTagName(here ?? undefined, names)}
+					deskKind={here?.kind === "remote" ? kind : undefined}
 					scope={scope}
 					onBack={onBack}
 				/>
@@ -470,17 +473,28 @@ function useScope(): Scope {
 }
 
 /**
- * A desk on a server keeps its listener and its devices to itself: a remote
- * owner cannot pair more devices or revoke them, so the page says where
- * that is done instead: on the server, by these commands.
+ * A desk on another computer keeps its listener and its devices to itself:
+ * a remote owner cannot pair more devices or revoke them, so the page says
+ * where that is done instead, on that desk: a server by these commands, a
+ * desktop app on its own Remote page. Until its hello says which, the page
+ * only says it is done there.
  */
-function ServerRemoteNote({ scope, onBack }: { scope: Scope; onBack?: (() => void) | undefined }) {
+function ElsewhereRemoteNote({ deskId, deskName, scope, onBack }: { deskId: string | undefined; deskName: string; scope: Scope; onBack?: (() => void) | undefined }) {
+	const kind = useRemoteKind(deskId);
 	return (
 		<SettingsPage title="Remote" scope={scope?.desk} docs="server/pair/" onBack={onBack}>
-			<Group title="On the server">
-				<Row mono title="hotline pair" detail="Pair a phone" />
-				<Row mono title="hotline devices" detail="List paired devices" />
-				<Row mono title="hotline revoke" detail="Remove one" />
+			<Group title={`On ${deskName === "" ? "that desk" : deskName}`}>
+				{kind === "server" ? (
+					<>
+						<Row mono title="hotline pair" detail="Pair a phone" />
+						<Row mono title="hotline devices" detail="List paired devices" />
+						<Row mono title="hotline revoke" detail="Remove one" />
+					</>
+				) : kind === "desktop" ? (
+					<Row title="Settings › Remote" detail="Pair or revoke phones" />
+				) : (
+					<Row title="Pair and revoke phones" detail="Only on that desk" />
+				)}
 			</Group>
 		</SettingsPage>
 	);

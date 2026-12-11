@@ -178,8 +178,8 @@ async function eachScreen(check: (name: string) => void) {
 	for (const [section, sub, selector, text] of subs) {
 		await draw(null);
 		await draw(<Settings section={section as (typeof PAGES)[number]} />);
-		// A server's Remote is the note of where it pairs: no page under it.
-		if (container.textContent?.includes("hotline pair")) continue;
+		// A desk elsewhere's Remote is the note of where it pairs: no page under it.
+		if (section === "remote" && container.querySelector(".set-open") === null) continue;
 		await press(selector, text);
 		check(`${section} › ${sub}`);
 	}

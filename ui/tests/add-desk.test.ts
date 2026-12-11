@@ -93,7 +93,7 @@ afterEach(async () => {
 	await teardown();
 });
 
-/** Opens a window on `desks`, every desk's core connected, then pastes `link` into Add a server and pairs. */
+/** Opens a window on `desks`, every desk's core connected, then pastes `link` into Add a desk and pairs. */
 async function pairFrom(desks: Desk[], link: string) {
 	replaceDesks(desks);
 	wire.connect();
@@ -112,7 +112,21 @@ async function pairFrom(desks: Desk[], link: string) {
 }
 function said() { return container.querySelector('[role="status"]')?.textContent ?? null; }
 
-describe("Add a server", () => {
+describe("Add a desk", () => {
+	test("is a desk, not a server: the link tab says where a server and a desktop app each make one, SSH says it is a server's", async () => {
+		replaceDesks([local]);
+		await act(async () => { root!.render(createElement(AddDesk, { onClose: () => closed++ })); });
+		expect(container.querySelector("h2")?.textContent).toBe("Add a desk");
+		const words = container.textContent ?? "";
+		expect(words).toContain("On the other desk");
+		expect(words).toContain("On a serverhotline pair --link");
+		expect(words).toContain("On a desktop appSettings › Remote › Link a phone");
+		expect(words).not.toMatch(/the server|running on a server/i);
+		const ssh = [...container.querySelectorAll("button")].find((node) => node.textContent === "Pair over SSH")!;
+		await act(async () => ssh.click());
+		expect(container.textContent).toContain("Servers only, over ssh");
+	});
+
 	test("a relay link says it added a relay, chooses it when none is chosen, and never lists a desk", async () => {
 		paired = { id: "muskox", relay: true };
 		await pairFrom([local], "hotline://pair?p=relay");

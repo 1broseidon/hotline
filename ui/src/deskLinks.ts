@@ -288,6 +288,11 @@ export function useLinkNames(): Readonly<Record<string, string>> {
 	);
 }
 
+/** The same names, read once, for words made outside a component (deskWords.ts). */
+export function linkNamesNow(): Readonly<Record<string, string>> {
+	return keptNames();
+}
+
 /**
  * A desk's own name as a tag: a host name reads by its first label
  * (s223265.example.net is s223265), any other name, and an address of

@@ -148,6 +148,42 @@ describe("where Open on a teammate's file goes", () => {
 		}
 	});
 
+	test("on a desk elsewhere a file coming down fills a ring in its mark's place, Open and Save alike, then the mark is back", async () => {
+		desks.replaceDesks([{ id: "srv", name: "Build box", kind: "remote", origin: "http://127.0.0.1:1", token: "t" }]);
+		desks.setActiveDesk("srv");
+		const { wire } = await import("../src/wire");
+		let release = () => {};
+		spyOn(wire, "command").mockImplementation((async (_cmd: string, params: Record<string, unknown>) => {
+			if (params["offset"] === 0) return { data: btoa("PK\x03\x04"), size: 8, next: 4 };
+			await new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			return { data: btoa("rest"), size: 8 };
+		}) as unknown as typeof wire.command);
+		await draw([sent(PACK)]);
+		const save = (name: string) => [...row(name).querySelectorAll("button")].find((one) => one.textContent === "Save")!;
+		for (const press of [() => open("invoice-1182.pdf")!.click(), () => save("invoice-1182.pdf").click()]) {
+			await act(async () => {
+				press();
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+			const mark = row("invoice-1182.pdf").querySelector(".file-mark")!;
+			expect(mark.querySelector("svg")).not.toBeNull();
+			expect(mark.textContent).toBe("");
+			expect(row("invoice-1182.pdf").getAttribute("aria-busy")).toBe("true");
+			// Half of it has landed: the ring's arc is half the way round.
+			const arc = mark.querySelectorAll("circle")[1]!.getAttribute("stroke-dasharray")!.split(" ").map(Number);
+			expect(arc[0]! / arc[1]!).toBeCloseTo(0.5);
+			expect(row("notes.txt").querySelector(".file-mark svg")).toBeNull();
+			await act(async () => {
+				release();
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+			expect(row("invoice-1182.pdf").querySelector(".file-mark")!.textContent).toBe("PDF");
+			expect(row("invoice-1182.pdf").hasAttribute("aria-busy")).toBe(false);
+		}
+	});
+
 	test("your own files open as they always have, whatever their kind", async () => {
 		await draw([{ kind: "user", id: "u1", ts: 1, text: "For you.", attachments: [file("exports.zip", "application/zip"), file("brief.docx", WORD)] }]);
 		for (const name of ["exports.zip", "brief.docx"]) {

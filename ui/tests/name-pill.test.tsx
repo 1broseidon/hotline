@@ -42,6 +42,14 @@ describe("what the pill says under the name", () => {
 		expect(conversationLine("open", entry("error"), "up")).toEqual({ text: "Error", tone: "danger" });
 	});
 
+	test("a desk away says its short name when the window knows one, and the old words when not; the timing is calm.ts's, unchanged", () => {
+		expect(conversationLine("closed", entry(), "away", false, "grizzly")).toEqual({ text: "Can't reach grizzly", tone: "needs" });
+		expect(conversationLine("closed", entry(), "away", false, "")).toEqual({ text: "Can't reach desk", tone: "needs" });
+		// A blip, a connect and reconnecting still say nothing, name or not: the ring says that.
+		for (const calm of ["up", "starting", "reconnecting"] as const) expect(conversationLine("closed", entry(), calm, false, "grizzly")).toBeNull();
+		expect(conversationLine("closed", entry(), "away", true, "grizzly")).toEqual({ text: "Unpaired", tone: "danger" });
+	});
+
 	test("a thread's standing in a word, under its title", () => {
 		expect(["live", "closed", "parked", "working", "running", "earlier"].map(standingOf)).toEqual(["Open", "Ended", "Parked", "Working", "Running", "Earlier"]);
 	});

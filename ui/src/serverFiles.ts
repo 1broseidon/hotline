@@ -113,13 +113,17 @@ export function nameOf(path: string): string {
 
 /* Down. */
 
-type Chunk = { data: string; next?: number | null };
+type Chunk = { data: string; size?: number; next?: number | null };
+
+/** How far a file coming down has got: bytes landed of its whole size. */
+export type Progress = (done: number, total: number) => void;
 
 /**
  * Brings a file down into a save dialog's choice, or into a private place to
  * open it. Answers where it went, or null when the dialog was dismissed.
+ * `onProgress` hears each chunk land, once the dialog has a place for it.
  */
-async function bringDown(name: string, open: boolean, read: (offset: number) => Promise<Chunk>): Promise<string | null> {
+async function bringDown(name: string, open: boolean, read: (offset: number) => Promise<Chunk>, onProgress?: Progress): Promise<string | null> {
 	const id = await invoke<string | null>("transfer_begin", { name, open });
 	if (id === null) return null;
 	let finished = false;
@@ -129,6 +133,7 @@ async function bringDown(name: string, open: boolean, read: (offset: number) => 
 			const chunk: Chunk = await read(offset);
 			await invoke("transfer_write", { id, data: chunk.data });
 			offset = chunk.next;
+			if (chunk.size !== undefined) onProgress?.(offset ?? chunk.size, chunk.size);
 		}
 		finished = true;
 	} finally {
@@ -150,14 +155,16 @@ function readSent(sent: Sent) {
 		wire.command("file.read", { personaId: sent.personaId, eventId: sent.eventId, index: sent.index, offset });
 }
 
-export async function openSent(sent: Sent): Promise<void> {
+/** Opens a sent file; on a desk elsewhere it comes down first, `onProgress` hearing how far. */
+export async function openSent(sent: Sent, onProgress?: Progress): Promise<void> {
 	if (!onServer()) return openSentFile(sent.file.path);
-	await bringDown(sent.file.name, true, readSent(sent));
+	await bringDown(sent.file.name, true, readSent(sent), onProgress);
 }
 
-export async function saveSent(sent: Sent): Promise<string | null> {
+/** Saves a sent file where the person chooses; on a desk elsewhere it comes down, `onProgress` hearing how far. */
+export async function saveSent(sent: Sent, onProgress?: Progress): Promise<string | null> {
 	if (!onServer()) return saveSentFile(sent.file.path);
-	return bringDown(sent.file.name, false, readSent(sent));
+	return bringDown(sent.file.name, false, readSent(sent), onProgress);
 }
 
 /* Up. */

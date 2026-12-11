@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Attachment, FileChunk } from "../generated/contract";
-import { FolderIcon, OpenOutsideIcon, SaveIcon } from "../icons";
+import { FolderIcon, OpenOutsideIcon, ProgressRing, SaveIcon } from "../icons";
 import { openSentFile } from "../native";
-import { onServer, openSent, revealLabel, saveSent, showPath, type Sent } from "../serverFiles";
+import { onServer, openSent, type Progress, revealLabel, saveSent, showPath, type Sent } from "../serverFiles";
 import { sizeText } from "../sizes";
 import { Viewer } from "../ui/Viewer";
 import { wire } from "../wire";
@@ -81,7 +81,7 @@ export function SentOpened({ personaId, item, mine, onClose, onRefused }: { pers
 			sent={sent}
 			actions={
 				<>
-					<SentKeys sent={sent} act={act} />
+					<SentKeys sent={sent} onSave={(one) => act(() => saveSent(one))} />
 					{error !== null && <span className="sent-error">{error}</span>}
 				</>
 			}
@@ -137,13 +137,25 @@ function useRefusal(): [string | null, (work: () => Promise<unknown>) => void] {
 function FileBlock({ personaId, items, mine }: { personaId: string; items: SentItem[]; mine: boolean }) {
 	const [error, act] = useRefusal();
 	const [previewing, setPreviewing] = useState<Sent | null>(null);
+	/* A file coming down from a desk on another computer fills a ring where its mark stands, the
+	 * menu's download ring (ProgressRing), from its first chunk to its last; nothing on this desk. */
+	const [down, setDown] = useState<{ key: string; value: number } | null>(null);
 	const sent = (item: SentItem): Sent => ({ personaId, ...item });
+	const keyOf = (item: { eventId: string; index: number }) => `${item.eventId}/${item.index}`;
+	const fill = (key: string): Progress => (done, whole) => setDown({ key, value: whole > 0 ? done / whole : 1 });
+	const landed = (key: string) => setDown((was) => (was?.key === key ? null : was));
+	/** Brings one file down, opened or saved, with its ring filling as it comes. */
+	const bring = <T,>(one: Sent, work: (progress: Progress) => Promise<T>): Promise<T> => {
+		const key = keyOf(one);
+		return work(fill(key)).finally(() => landed(key));
+	};
 	const sizes = items.map((item) => item.file.size);
 	const total = sizes.every((size) => size !== undefined) ? sizeText(sizes.reduce<number>((sum, size) => sum + size!, 0)) : undefined;
 	const count = `${items.length} files`;
 	const saveAll = async () => {
-		for (const item of items) if ((await saveSent(sent(item))) === null) return;
+		for (const item of items) if ((await bring(sent(item), (progress) => saveSent(sent(item), progress))) === null) return;
 	};
+	const save = (one: Sent) => act(() => bring(one, (progress) => saveSent(one, progress)));
 	return (
 		<section className="file-block" aria-label={items.length === 1 ? items[0]!.file.name : count}>
 			{items.length > 1 && (
@@ -166,9 +178,9 @@ function FileBlock({ personaId, items, mine }: { personaId: string; items: SentI
 				</div>
 			)}
 			{items.map((item) => (
-				<div key={`${item.eventId}/${item.index}`} className="file-line">
+				<div key={`${item.eventId}/${item.index}`} className="file-line" aria-busy={down?.key === keyOf(item) ? true : undefined}>
 					<span className="file-mark" aria-hidden="true">
-						{markOf(item.file)}
+						{down?.key === keyOf(item) ? <ProgressRing value={down.value} /> : markOf(item.file)}
 					</span>
 					<span className="file-name">{item.file.name}</span>
 					<span className="file-end">
@@ -183,7 +195,7 @@ function FileBlock({ personaId, items, mine }: { personaId: string; items: SentI
 							) : (
 								<>
 									{opensIn(item.file) === "outside" && (
-										<button type="button" className="line-key" title="Opens outside Hotline" onClick={() => act(() => openSent(sent(item)))}>
+										<button type="button" className="line-key" title="Opens outside Hotline" onClick={() => act(() => bring(sent(item), (progress) => openSent(sent(item), progress)))}>
 											<OpenOutsideIcon />
 											Open
 										</button>
@@ -193,7 +205,7 @@ function FileBlock({ personaId, items, mine }: { personaId: string; items: SentI
 											Open
 										</button>
 									)}
-									<SentKeys sent={sent(item)} act={act} />
+									<SentKeys sent={sent(item)} onSave={save} />
 								</>
 							)}
 						</span>
@@ -201,16 +213,16 @@ function FileBlock({ personaId, items, mine }: { personaId: string; items: SentI
 				</div>
 			))}
 			{error !== null && <p className="sent-error">{error}</p>}
-			{previewing !== null && <SentPreview sent={previewing} actions={<SentKeys sent={previewing} act={act} />} onClose={() => setPreviewing(null)} />}
+			{previewing !== null && <SentPreview sent={previewing} actions={<SentKeys sent={previewing} onSave={save} />} onClose={() => setPreviewing(null)} />}
 		</section>
 	);
 }
 
 /** Save and Show in folder, on a row and over the viewer. */
-function SentKeys({ sent, act }: { sent: Sent; act: (work: () => Promise<unknown>) => void }) {
+function SentKeys({ sent, onSave }: { sent: Sent; onSave(sent: Sent): void }) {
 	return (
 		<>
-			<button type="button" className="line-key" onClick={() => act(() => saveSent(sent))}>
+			<button type="button" className="line-key" onClick={() => onSave(sent)}>
 				<SaveIcon />
 				Save
 			</button>
@@ -346,7 +358,7 @@ function PictureViewer({ personaId, item, mine, preview, onClose }: { personaId:
 			onClose={onClose}
 			actions={
 				<>
-					<SentKeys sent={{ personaId, ...item }} act={act} />
+					<SentKeys sent={{ personaId, ...item }} onSave={(one) => act(() => saveSent(one))} />
 					{error !== null && <span className="sent-error">{error}</span>}
 				</>
 			}

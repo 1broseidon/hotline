@@ -35,6 +35,7 @@ import { applyAccent } from "./accent";
 import { Band } from "./ui/Band";
 import { wire, type Connection, type RosterEntry } from "./wire";
 import { activeDeskId, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "./desks";
+import { deskTagName, useLinkNames } from "./deskLinks";
 import { useCalm, windowUp } from "./calm";
 import { cachedRoster, keepRoster, syncWatches, useBackgroundRosters, useBackgroundUnread } from "./deskWatch";
 import { AddDesk } from "./components/AddDesk";
@@ -76,6 +77,9 @@ export function App() {
 	// What the window shows of it: nothing for a blip (calm.ts).
 	const calm = useCalm(`wire:${desk?.id ?? ""}`, windowUp(connection, desk));
 	const unpaired = desk?.kind === "remote" && desk.state === "revoked";
+	// A desk on another computer goes by its short name when it is away; this computer's has none to say.
+	const linkNames = useLinkNames();
+	const awayName = desk?.kind === "remote" ? deskTagName(desk, linkNames) : "";
 	/* The last roster this desk showed, so switching back to it draws at
 	 * once while the fresh snapshot is on its way. */
 	const [roster, setRoster] = useState<RosterEntry[]>(() => cachedRoster(activeDeskId() ?? "") ?? []);
@@ -798,7 +802,7 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm, unpaired)} reconnecting={!unpaired && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm, unpaired, awayName)} reconnecting={!unpaired && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (

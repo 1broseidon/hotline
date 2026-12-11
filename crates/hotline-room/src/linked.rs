@@ -497,6 +497,10 @@ pub struct Links {
     /// the open chapter's title, so a row is made again only when that has
     /// moved, and every link shares what was made.
     rows: Mutex<HashMap<String, (String, LinkedTeammate)>>,
+    /// Whether this desk's own listener is on loopback, as only a test rig's
+    /// is: only then is a loopback address a linked desk names to be dialled
+    /// back at kept (security review R1).
+    loopback: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -745,6 +749,18 @@ impl Links {
         let moved = peer.endpoints != said;
         peer.endpoints = said;
         moved
+    }
+
+    /// Says whether this desk's own listener is on loopback ([`Self::loopback`]).
+    pub fn set_loopback(&self, loopback: bool) {
+        self.loopback
+            .store(loopback, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether this desk's own listener is on loopback, as last said: a test
+    /// rig's, never a person's desk.
+    pub fn loopback(&self) -> bool {
+        self.loopback.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Where the other desk last said it can be dialled back, in this run;

@@ -390,3 +390,282 @@ async fn a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler() 
     );
     assert!(crate::linked::record(&desk.log, "laptop").is_none());
 }
+
+/// A desk linked with "laptop" through the real handler: the laptop made the
+/// link (`dials` here) or this desk was linked with.
+struct DialledBack {
+    _root: tempfile::TempDir,
+    desk: Arc<crate::desk::Desk>,
+    room: Arc<dyn RoomHandle>,
+    links: Arc<crate::linked::Links>,
+}
+
+impl DialledBack {
+    fn linked_with_laptop(dials: bool) -> Self {
+        use crate::credentials::MemoryStore;
+        let root = tempfile::tempdir().unwrap();
+        let desk = Arc::new(
+            crate::desk::Desk::open_with_store(root.path(), Arc::new(MemoryStore::default()))
+                .unwrap(),
+        );
+        crate::linked::save(
+            &desk.log,
+            &crate::linked::Record {
+                desk_id: "laptop".into(),
+                name: "laptop".into(),
+                dials,
+                key: Some("a-key".into()),
+                teammates: Vec::new(),
+                paused: false,
+                called: None,
+                whole: false,
+                asked_at: None,
+                declined_at: None,
+                asking: false,
+                ask_open: false,
+                endpoints: None,
+            },
+        )
+        .unwrap();
+        let links = desk.parts().links.unwrap();
+        Self {
+            _root: root,
+            room: desk.clone(),
+            desk,
+            links,
+        }
+    }
+
+    /// The laptop's roster says `features` and where it is dialled back:
+    /// what this desk holds of that now, as it would dial it.
+    async fn told(&self, features: &[&str], reach: Value) -> Option<Value> {
+        let roster = json!({"id": 1, "cmd": "federation.roster", "params": {
+            "teammates": [], "features": features, "reach": reach,
+        }});
+        let answer = federation(&roster, "laptop", &self.room).await.unwrap();
+        assert_eq!(answer["ok"], true, "{answer}");
+        self.links
+            .endpoints("laptop")
+            .flatten()
+            .map(|kept| serde_json::to_value(kept).unwrap())
+    }
+
+    /// [`Self::told`], under `dialback`.
+    async fn kept(&self, reach: Value) -> Option<Value> {
+        self.told(&["asides", "inbox", "comms", "dialback"], reach)
+            .await
+    }
+
+    fn on_record(&self) -> Option<crate::contract::LinkReach> {
+        crate::linked::record(&self.desk.log, "laptop")
+            .unwrap()
+            .endpoints
+    }
+}
+
+/// Review R1: an address that names no machine, many, a link-local one, or
+/// this desk's own is dropped as it arrives, in every slot. Loopback is
+/// kept only by a desk whose own listener is loopback, which only a test
+/// rig's is; the rest never.
+#[tokio::test]
+async fn reach_naming_loopback_link_local_or_unspecified_is_dropped() {
+    let here = DialledBack::linked_with_laptop(false);
+    let refused = [
+        "127.0.0.1:8788",
+        "127.3.4.5:8788",
+        "[::1]:8788",
+        "0.0.0.0:8788",
+        "[::]:8788",
+        "169.254.10.10:8788",
+        "[fe80::1]:8788",
+        "224.0.0.251:8788",
+        "[ff02::1]:8788",
+        "255.255.255.255:8788",
+        "[::ffff:127.0.0.1]:8788",
+        "[::ffff:169.254.1.1]:8788",
+        "localhost:8788",
+        "LocalHost.:8788",
+        "desk.localhost:8788",
+    ];
+    for host in refused {
+        let address = format!("https://{host}");
+        let reach = json!({
+            "url": address, "public": address, "relay": format!("{address}/relay/laptop"),
+        });
+        assert_eq!(here.kept(reach).await, None, "{address}");
+        assert_eq!(here.on_record(), None, "{address}");
+    }
+    here.links.set_loopback(true);
+    assert_eq!(
+        here.kept(json!({"url": "https://127.0.0.1:8788"})).await,
+        Some(json!({"url": "https://127.0.0.1:8788"}))
+    );
+    for host in refused.iter().filter(|host| {
+        ![
+            "127.0.0.1:8788",
+            "127.3.4.5:8788",
+            "[::1]:8788",
+            "[::ffff:127.0.0.1]:8788",
+        ]
+        .contains(host)
+    }) {
+        let address = format!("https://{host}");
+        assert_eq!(
+            here.kept(json!({"url": address, "public": address})).await,
+            None,
+            "{address}"
+        );
+    }
+}
+
+/// Review R1: the relay a linked desk says it is dialled back through is its
+/// own relay address, `/relay/<its desk id>` on a relay's HTTPS origin and
+/// optional base path, never another desk's or any other path.
+#[tokio::test]
+async fn reach_relay_must_be_that_desks_own_relay_address() {
+    let here = DialledBack::linked_with_laptop(false);
+    for (said, kept) in [
+        (
+            "https://relay.example.com/relay/laptop",
+            "https://relay.example.com/relay/laptop",
+        ),
+        (
+            "https://example.com/hotline/relay/laptop/",
+            "https://example.com/hotline/relay/laptop",
+        ),
+    ] {
+        assert_eq!(
+            here.kept(json!({"relay": said})).await,
+            Some(json!({"relay": kept})),
+            "{said}"
+        );
+    }
+    for said in [
+        "https://relay.example.com/relay/grizzly",
+        "https://relay.example.com/relay/LAPTOP",
+        "https://relay.example.com/relay/laptop/v2",
+        "https://relay.example.com/laptop",
+        "https://relay.example.com/v2/link",
+        "https://relay.example.com",
+        "https://192.168.1.20:8788",
+    ] {
+        assert_eq!(here.kept(json!({"relay": said})).await, None, "{said}");
+    }
+}
+
+/// Review R1: where a linked desk says its own listener is, the `url` slot,
+/// is a bare IP address, as a desk only ever offers it there; a name or a
+/// path is dropped. Its public address may be a name.
+#[tokio::test]
+async fn reach_url_must_be_a_bare_ip_address() {
+    let here = DialledBack::linked_with_laptop(false);
+    for said in [
+        "https://192.168.1.20:8788",
+        "https://192.168.1.20:8788/",
+        "https://[fd00::20]:8788",
+    ] {
+        assert_eq!(
+            here.kept(json!({"url": said})).await,
+            Some(json!({"url": said})),
+            "{said}"
+        );
+    }
+    for said in [
+        "https://grizzly.local:8788",
+        "https://grizzly.example.net",
+        "https://192.168.1.20:8788/hotline",
+        "https://192.168.1.20:8788/relay/laptop",
+    ] {
+        assert_eq!(here.kept(json!({"url": said})).await, None, "{said}");
+    }
+    assert_eq!(
+        here.kept(json!({"public": "https://grizzly.example.net"}))
+            .await,
+        Some(json!({"public": "https://grizzly.example.net"}))
+    );
+}
+
+/// Review R1: a laptop on the same LAN or tailnet is the case dialling back
+/// is for: every private range, the carrier-grade one a tailnet uses, IPv6
+/// unique local addresses, and names on the internet or a tailnet, are kept.
+#[tokio::test]
+async fn private_and_tailnet_addresses_are_kept() {
+    let here = DialledBack::linked_with_laptop(false);
+    for url in [
+        "https://10.0.0.5:8788",
+        "https://172.16.0.5:8788",
+        "https://172.31.255.1:8788",
+        "https://192.168.1.20:8788",
+        "https://100.64.0.9:8788",
+        "https://100.127.1.1:8788",
+        "https://[fd7a:115c:a1e0::1]:8788",
+    ] {
+        let reach = json!({
+            "url": url,
+            "public": "https://laptop.tail1234.ts.net",
+            "relay": "https://relay.example.com/relay/laptop",
+        });
+        assert_eq!(here.kept(reach.clone()).await, Some(reach), "{url}");
+    }
+    assert_eq!(
+        here.kept(json!({"public": "https://203.0.113.9:8788"}))
+            .await,
+        Some(json!({"public": "https://203.0.113.9:8788"}))
+    );
+}
+
+/// Review R4: the desk that made a link dials where it is paired with the
+/// other desk, and keeps nothing that desk says of where it is dialled.
+#[tokio::test]
+async fn the_desk_that_made_the_link_ignores_reach() {
+    let here = DialledBack::linked_with_laptop(true);
+    assert_eq!(
+        here.kept(json!({"url": "https://192.168.1.20:8788"})).await,
+        None
+    );
+    assert_eq!(here.links.endpoints("laptop"), None, "nothing held");
+    assert_eq!(here.on_record(), None);
+}
+
+/// Review R4: `reach` in a roster whose features do not say `dialback` is
+/// read as a desk before 0.53 would: not at all.
+#[tokio::test]
+async fn reach_without_the_dialback_word_is_ignored() {
+    let here = DialledBack::linked_with_laptop(false);
+    let reach = json!({"url": "https://192.168.1.20:8788"});
+    for features in [&["asides", "inbox", "comms"][..], &[]] {
+        assert_eq!(here.told(features, reach.clone()).await, None);
+        assert_eq!(here.links.endpoints("laptop"), None, "nothing held");
+        assert_eq!(here.on_record(), None);
+    }
+    assert_eq!(here.kept(reach.clone()).await, Some(reach));
+}
+
+/// Review R4: an address that is not HTTPS, or carries credentials, a query
+/// or a fragment, or is longer than any address, is dropped in every slot.
+#[tokio::test]
+async fn reach_that_is_not_https_or_carries_credentials_a_query_or_a_fragment_is_dropped() {
+    let here = DialledBack::linked_with_laptop(false);
+    let long = format!("https://192.168.1.20:8788/{}", "a".repeat(512));
+    for address in [
+        "http://192.168.1.20:8788",
+        "wss://192.168.1.20:8788",
+        "https://me:secret@192.168.1.20:8788",
+        "https://me@192.168.1.20:8788",
+        "https://192.168.1.20:8788?token=1",
+        "https://192.168.1.20:8788#here",
+        "not an address",
+        "",
+        &long,
+    ] {
+        let relay = format!("{address}/relay/laptop");
+        for reach in [
+            json!({"url": address}),
+            json!({"public": address}),
+            json!({"relay": relay}),
+        ] {
+            assert_eq!(here.kept(reach.clone()).await, None, "{reach}");
+            assert_eq!(here.on_record(), None, "{reach}");
+        }
+    }
+}

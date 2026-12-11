@@ -218,14 +218,29 @@ impl Remote {
         // A link this desk made with that desk already: the ask is folded
         // into it, never stored twice (task-613). Both desks made the link
         // at once, or that desk lost it unheard and makes it again: this
-        // desk keeps its record, takes that desk's key for its door if it
-        // had none, and both dial (`linked::Links::opened_while`).
+        // desk keeps its record and both dial (`linked::Links::opened_while`).
+        // The key its door takes for the link is the one this desk pinned,
+        // never one the ask names (review R3): the key it is paired with
+        // that desk under, else the one its record holds. An ask naming
+        // another, or one this desk has no pinned key to check against, is
+        // refused.
         if let Some(record) = linked::record(log, desk_id).filter(|record| record.dials) {
-            if record.key.as_deref().is_some_and(|kept| kept != key) {
+            let paired = relay::paired(&self.root)
+                .into_iter()
+                .find(|desk| desk.desk_id == desk_id)
+                .map(|desk| desk.desk_key);
+            let pinned = paired.or_else(|| record.key.clone());
+            if pinned.as_deref() != Some(key)
+                || record.key.as_deref().is_some_and(|kept| kept != key)
+            {
                 return Err(linked::UNLINK_FIRST.into());
             }
             linked::update(log, desk_id, |record| {
-                record.key.replace(key.to_string()).is_none()
+                if record.key.is_some() {
+                    return false;
+                }
+                record.key.clone_from(&pinned);
+                true
             })?;
             return Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}));
         }
@@ -344,7 +359,10 @@ impl Remote {
     /// endpoints, under the key the record holds. None while there are none:
     /// this desk only waits to be dialled. The desk that made the link and
     /// no longer pairs with that desk, nor holds endpoints, is told so.
-    fn dial_target(&self, record: &Record) -> Result<Option<client::PairedDesk>, String> {
+    pub(super) fn dial_target(
+        &self,
+        record: &Record,
+    ) -> Result<Option<client::PairedDesk>, String> {
         if record.dials
             && let Some(desk) = relay::paired(&self.root)
                 .into_iter()
@@ -381,12 +399,28 @@ impl Remote {
     }
 
     /// Where the other desk of `record` can be dialled: what it last said
-    /// over the link in this run, else what its record kept.
+    /// over the link in this run, else what its record kept, each held again
+    /// to what a dial back may go to (review R1), so a record kept from
+    /// before, or edited, is dialled nowhere the link could not say.
     fn endpoints_of(&self, record: &Record) -> Option<LinkReach> {
-        self.link_registry()
+        let said = self
+            .link_registry()
             .ok()
             .and_then(|links| links.endpoints(&record.desk_id))
-            .unwrap_or_else(|| record.endpoints.clone())
+            .unwrap_or_else(|| record.endpoints.clone())?;
+        client::dial_back_at(said, &record.desk_id, self.loopback_here())
+    }
+
+    /// Whether this desk's own listener is on loopback: only a test rig's
+    /// is, a socket the test bound (`Remote::open_on`), as Remote refuses a
+    /// loopback host (`configure_local`). Judged by that socket, not by
+    /// what Remote serves now, so it holds while Remote is off, and nothing
+    /// a person can set, a served desk's public address included, makes it
+    /// true.
+    pub(super) fn loopback_here(&self) -> bool {
+        self.bound
+            .as_ref()
+            .is_some_and(|bound| bound.address.ip().is_loopback())
     }
 
     async fn open_link(&self, desk: &client::PairedDesk) -> Result<client::Connection, OpenError> {
@@ -469,6 +503,14 @@ impl Remote {
                 let Some(record) = linked::record(log, desk_id) else {
                     return Dialled::Stop;
                 };
+                // How a channel that stood counts: on the desk that dials
+                // back, the other desk opens and closes channels at will, so
+                // only one that stood long starts the schedule over (R2).
+                let stood = |open_for| if record.dials {
+                    Dialled::Stood(open_for)
+                } else {
+                    Dialled::StoodBack(open_for)
+                };
                 // Open already, whoever dialled it: nothing to dial until it closes.
                 if links.is_open(desk_id) {
                     let since = tokio::time::Instant::now();
@@ -477,7 +519,7 @@ impl Remote {
                         () = cancel.cancelled() => return Dialled::Stop,
                         () = links.until_closed(desk_id) => {}
                     }
-                    return Dialled::Stood(since.elapsed());
+                    return stood(since.elapsed());
                 }
                 let desk = match remote.dial_target(&record) {
                     Ok(Some(desk)) => desk,
@@ -510,7 +552,7 @@ impl Remote {
                         }
                         let opened = tokio::time::Instant::now();
                         session(remote.clone(), channel, desk_id.clone(), cancel.clone(), true).await;
-                        Dialled::Stood(opened.elapsed())
+                        stood(opened.elapsed())
                     }
                     // Dialling back, refused: that desk does not take this
                     // one's key (it ended the link unheard, or is too old to
@@ -768,6 +810,9 @@ async fn session<S>(
     let Some(links) = parts.links.clone() else {
         return;
     };
+    // Before any frame is read: whether a loopback address the other desk
+    // names may be kept (review R1).
+    links.set_loopback(remote.loopback_here());
     let room = room.clone();
     let mut channel = channel.limited(FRAME_MAX);
     let mut throttled = false;

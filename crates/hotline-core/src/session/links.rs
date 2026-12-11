@@ -269,8 +269,8 @@ impl Room {
 
     /// The desk that made the link with `desk_id` said over the link where
     /// it can be dialled back (task-607, `dialback`): kept on the link's
-    /// record as its endpoints, each one only as far as it is a desk address
-    /// a dial may go to (HTTPS, no credentials, query or fragment), so this
+    /// record as its endpoints, each one only as far as it is an address a
+    /// dial back may go to (`client::dial_back_at`), so this
     /// desk dials it too, and the dialler waiting on the link looks again.
     /// Only on the desk that was linked with: the desk that made the link
     /// dials where it is paired. Nowhere at all keeps nothing, and this desk
@@ -280,15 +280,9 @@ impl Room {
     pub(crate) fn federation_reach(&self, desk_id: &str, reach: LinkReach) -> Result<(), String> {
         let record =
             linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
-        let address = |address: Option<String>| {
-            address.filter(|address| crate::remote::client::link_endpoint(address))
-        };
-        let reach = Some(LinkReach {
-            url: address(reach.url),
-            public: address(reach.public),
-            relay: address(reach.relay),
-        })
-        .filter(LinkReach::any);
+        // Only what this desk may dial is kept (review R1); `dial_target`
+        // holds what was kept to the same before each dial.
+        let reach = crate::remote::client::dial_back_at(reach, desk_id, self.links.loopback());
         if record.dials {
             return Ok(());
         }

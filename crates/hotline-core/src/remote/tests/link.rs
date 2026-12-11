@@ -1386,3 +1386,385 @@ async fn a_desk_owner_paired_and_linked_both_ways_shows_every_teammate_once_and_
     assert_eq!(again["delivery"], "held", "{again}");
     assert_eq!(items_called(&grizzly, "lou", "Once only"), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Shield's review of task-607 (R1, R3, R4): whose key opens which door, and
+// where a desk dials back
+// ---------------------------------------------------------------------------
+
+/// A link's record as the tests here write it straight to a desk's room.
+fn link_record(
+    desk_id: &str,
+    dials: bool,
+    key: Option<String>,
+    endpoints: Option<crate::contract::LinkReach>,
+) -> crate::linked::Record {
+    crate::linked::Record {
+        desk_id: desk_id.into(),
+        name: "Other".into(),
+        dials,
+        key,
+        teammates: Vec::new(),
+        paused: false,
+        called: None,
+        whole: false,
+        asked_at: None,
+        declined_at: None,
+        asking: false,
+        ask_open: false,
+        endpoints,
+    }
+}
+
+/// `desk`'s own desk key, as a desk it is linked with or paired with pins it.
+fn desk_key(desk: &Linked) -> String {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    URL_SAFE_NO_PAD.encode(desk.remote.noise_keys().unwrap().1)
+}
+
+/// Where a test dials `desk`'s own `/v2/link`, under its desk key.
+fn link_door(desk: &Linked) -> client::PairedDesk {
+    client::PairedDesk {
+        desk_id: desk.remote.status_desktop_id(),
+        name: "door".into(),
+        url: desk.remote.status().endpoint.unwrap(),
+        desk_key: desk_key(desk),
+        relay: None,
+        public: None,
+        relay_declined: false,
+    }
+}
+
+fn stranger_key() -> String {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    URL_SAFE_NO_PAD.encode(sealed::keypair().unwrap().1)
+}
+
+/// R1: a record whose endpoints were kept before the check, or written by
+/// hand, is held to it again before any dial: an address the link could not
+/// say now is not dialled, and this desk only waits. A loopback address is
+/// dialled only by a desk whose own listener is loopback, as this rig's is
+/// (refused elsewhere: `reach_naming_loopback_link_local_or_unspecified_is_dropped`).
+#[tokio::test]
+async fn a_kept_record_with_a_refused_address_is_not_dialled() {
+    use crate::contract::LinkReach;
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let laptop_id = laptop.remote.status_desktop_id();
+    let endpoint = laptop.remote.status().endpoint.unwrap();
+    let kept = |reach: LinkReach| {
+        crate::linked::save(
+            &grizzly.log,
+            &link_record(&laptop_id, false, Some(desk_key(&laptop)), Some(reach)),
+        )
+        .unwrap();
+        crate::linked::record(&grizzly.log, &laptop_id).unwrap()
+    };
+    let at = |slot: &str, address: &str| -> LinkReach {
+        serde_json::from_value(json!({ slot: address })).unwrap()
+    };
+    for refused in [
+        at("url", "https://169.254.10.10:8788"),
+        at("url", "https://0.0.0.0:8788"),
+        at("url", "https://[fe80::1]:8788"),
+        at("url", "https://224.0.0.251:8788"),
+        at("public", "https://localhost:8788"),
+        at("url", "https://grizzly.local:8788"),
+        at("url", &format!("{endpoint}/hotline")),
+        at("relay", "https://relay.example.com/relay/another-desk"),
+        at("public", "http://192.168.1.20:8788"),
+    ] {
+        let record = kept(refused.clone());
+        assert!(
+            matches!(grizzly.remote.dial_target(&record), Ok(None)),
+            "{refused:?}"
+        );
+        assert!(
+            !grizzly.remote.desk_links().unwrap()[0].dials,
+            "{refused:?}"
+        );
+    }
+    // The laptop's own address, loopback as this rig's listeners are.
+    let record = kept(at("url", &endpoint));
+    let target = grizzly.remote.dial_target(&record).unwrap().unwrap();
+    assert_eq!(target.url, endpoint);
+    assert_eq!(target.desk_key, desk_key(&laptop));
+}
+
+/// R3: an ask folded into a link this desk made takes the key this desk is
+/// paired with that desk under for its door, never the key the ask names:
+/// one naming another key is refused and the record keeps none, and once
+/// this desk no longer pairs with that desk, a record with no key takes
+/// none at all.
+#[tokio::test]
+async fn a_folded_ask_takes_the_paired_key_never_the_named_one() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    let pinned = paired(&laptop).desk_key;
+    assert_eq!(pinned, desk_key(&grizzly));
+    let key_here = || crate::linked::record(&laptop.log, &grizzly_id).unwrap().key;
+    // A link the laptop made before 0.53: its record holds no key.
+    crate::linked::save(&laptop.log, &link_record(&grizzly_id, true, None, None)).unwrap();
+    assert_eq!(
+        laptop
+            .remote
+            .accept_link(&grizzly_id, "Lou", &stranger_key())
+            .await
+            .unwrap_err(),
+        crate::linked::UNLINK_FIRST
+    );
+    assert_eq!(key_here(), None);
+    laptop
+        .remote
+        .accept_link(&grizzly_id, "Lou", &pinned)
+        .await
+        .unwrap();
+    assert_eq!(key_here(), Some(pinned.clone()));
+    assert!(
+        crate::linked::record(&laptop.log, &grizzly_id)
+            .unwrap()
+            .dials
+    );
+    assert_eq!(crate::linked::records(&laptop.log).len(), 1);
+
+    // No longer paired, and no key kept: nothing to check an ask against.
+    crate::linked::save(&laptop.log, &link_record(&grizzly_id, true, None, None)).unwrap();
+    fs::write(laptop.root.path().join("desks.json"), b"[]").unwrap();
+    assert_eq!(
+        laptop
+            .remote
+            .accept_link(&grizzly_id, "Lou", &pinned)
+            .await
+            .unwrap_err(),
+        crate::linked::UNLINK_FIRST
+    );
+    assert_eq!(key_here(), None);
+}
+
+/// R3: an ask folded into a link this desk made that names a key other than
+/// the one this desk pinned is refused, paired or not, and the record keeps
+/// its key.
+#[tokio::test]
+async fn a_folded_ask_naming_another_key_is_refused() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    let pinned = paired(&laptop).desk_key;
+    crate::linked::save(
+        &laptop.log,
+        &link_record(&grizzly_id, true, Some(pinned.clone()), None),
+    )
+    .unwrap();
+    let key_here = || crate::linked::record(&laptop.log, &grizzly_id).unwrap().key;
+    for _paired in [true, false] {
+        assert_eq!(
+            laptop
+                .remote
+                .accept_link(&grizzly_id, "Lou", &stranger_key())
+                .await
+                .unwrap_err(),
+            crate::linked::UNLINK_FIRST
+        );
+        assert_eq!(key_here(), Some(pinned.clone()));
+        // The pinned key is folded in, the record as it was.
+        laptop
+            .remote
+            .accept_link(&grizzly_id, "Lou", &pinned)
+            .await
+            .unwrap();
+        assert_eq!(key_here(), Some(pinned.clone()));
+        // Then once this computer no longer pairs with that desk.
+        fs::write(laptop.root.path().join("desks.json"), b"[]").unwrap();
+    }
+    assert_eq!(crate::linked::records(&laptop.log).len(), 1);
+}
+
+/// R4: one record per key. A desk paired here under a key another link
+/// holds is not linked with, nor is an ask naming that key taken, for a new
+/// link or folded into one this desk made.
+#[tokio::test]
+async fn a_key_another_link_holds_is_refused_on_link_and_on_accept() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    let pinned = paired(&laptop).desk_key;
+    crate::linked::save(
+        &laptop.log,
+        &link_record("another-desk", false, Some(pinned.clone()), None),
+    )
+    .unwrap();
+    assert_eq!(
+        laptop.remote.link(&grizzly_id).await.unwrap_err(),
+        crate::linked::UNLINK_FIRST
+    );
+    assert!(crate::linked::record(&laptop.log, &grizzly_id).is_none());
+    assert!(
+        crate::linked::records(&grizzly.log).is_empty(),
+        "never asked"
+    );
+    assert_eq!(
+        laptop
+            .remote
+            .accept_link("third-desk", "Third", &pinned)
+            .await
+            .unwrap_err(),
+        crate::linked::UNLINK_FIRST
+    );
+    assert!(crate::linked::record(&laptop.log, "third-desk").is_none());
+    crate::linked::save(&laptop.log, &link_record(&grizzly_id, true, None, None)).unwrap();
+    assert_eq!(
+        laptop
+            .remote
+            .accept_link(&grizzly_id, "Lou", &pinned)
+            .await
+            .unwrap_err(),
+        crate::linked::UNLINK_FIRST
+    );
+    assert_eq!(
+        crate::linked::record(&laptop.log, &grizzly_id).unwrap().key,
+        None
+    );
+    assert_eq!(crate::linked::records(&laptop.log).len(), 2);
+}
+
+/// R4, the mirror of [`only_the_linked_desks_own_key_opens_its_link`]: the
+/// door of the desk that made the link, which the other desk now dials back,
+/// opens to that desk's own key only, never a stranger's, never its owner
+/// device key for this desk, and never its key under another desk's id.
+#[tokio::test]
+async fn only_the_paired_key_opens_the_makers_link_door() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    // Grizzly is paired with the laptop as an owner too: its device key.
+    connect(&grizzly, &laptop).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    laptop.remote.link(&grizzly_id).await.unwrap();
+    until("connected", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+
+    let client = client::Client::new(grizzly.store.clone());
+    let (stranger, _) = sealed::keypair().unwrap();
+    assert!(matches!(
+        client
+            .link(&link_door(&laptop), &stranger, &grizzly_id)
+            .await,
+        Err(client::OpenError::Revoked)
+    ));
+    let device: Value = serde_json::from_slice(
+        &grizzly
+            .store
+            .get(&format!("remote-client-{}", hash(&desk_key(&laptop))))
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    let device: [u8; 32] = serde_json::from_value(device["private"].clone()).unwrap();
+    assert!(matches!(
+        client.link(&link_door(&laptop), &device, &grizzly_id).await,
+        Err(client::OpenError::Revoked)
+    ));
+    let (own, _) = grizzly.remote.noise_keys().unwrap();
+    assert!(matches!(
+        client.link(&link_door(&laptop), &own, "another-desk").await,
+        Err(client::OpenError::Revoked)
+    ));
+    assert_eq!(state(&laptop), Some(DeskLinkState::Connected));
+}
+
+/// R4 (`trust_back`): a link made before 0.53 holds no key on the desk that
+/// made it, whose door then opens to none, the other desk's own included,
+/// until that desk's own dial opens under the key it is paired with the
+/// other under; from then on that key opens it, and still no other.
+#[tokio::test]
+async fn a_maker_from_before_0_53_admits_no_key_until_its_own_dial_proved_one() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    let laptop_id = laptop.remote.status_desktop_id();
+    // As 0.52 left the link: the laptop's record holds no key, and
+    // grizzly's the laptop's.
+    crate::linked::save(&laptop.log, &link_record(&grizzly_id, true, None, None)).unwrap();
+    crate::linked::save(
+        &grizzly.log,
+        &link_record(&laptop_id, false, Some(desk_key(&laptop)), None),
+    )
+    .unwrap();
+    let client = client::Client::new(grizzly.store.clone());
+    let (own, _) = grizzly.remote.noise_keys().unwrap();
+    assert!(matches!(
+        client.link(&link_door(&laptop), &own, &grizzly_id).await,
+        Err(client::OpenError::Revoked)
+    ));
+    assert_eq!(
+        crate::linked::record(&laptop.log, &grizzly_id).unwrap().key,
+        None
+    );
+
+    // The laptop starts, and dials the desk it made the link with.
+    laptop.remote.restore_links();
+    until("the laptop's own dial proved grizzly's key", || {
+        knows(&laptop, "Lou")
+            && crate::linked::record(&laptop.log, &grizzly_id).unwrap().key
+                == Some(paired(&laptop).desk_key)
+    })
+    .await;
+    let (stranger, _) = sealed::keypair().unwrap();
+    assert!(matches!(
+        client
+            .link(&link_door(&laptop), &stranger, &grizzly_id)
+            .await,
+        Err(client::OpenError::Revoked)
+    ));
+    assert!(
+        client
+            .link(&link_door(&laptop), &own, &grizzly_id)
+            .await
+            .is_ok()
+    );
+}
+
+/// R4: the desk that was linked with dials back where it was told, and is
+/// refused (the desk that made the link ended it unheard). It forgets every
+/// address it was told, in this run and on the record, and keeps the link,
+/// only waiting from then on.
+#[tokio::test]
+async fn a_refused_dial_back_forgets_the_addresses_and_keeps_the_link() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let laptop_id = laptop.remote.status_desktop_id();
+    let endpoint = laptop.remote.status().endpoint.unwrap();
+    crate::linked::save(
+        &grizzly.log,
+        &link_record(
+            &laptop_id,
+            false,
+            Some(desk_key(&laptop)),
+            Some(serde_json::from_value(json!({"url": endpoint})).unwrap()),
+        ),
+    )
+    .unwrap();
+    assert!(grizzly.remote.desk_links().unwrap()[0].dials);
+    grizzly.remote.restore_links();
+    until("refused, and grizzly forgot where", || {
+        grizzly.room.links().endpoints(&laptop_id) == Some(None)
+            && crate::linked::record(&grizzly.log, &laptop_id)
+                .is_some_and(|record| record.endpoints.is_none())
+    })
+    .await;
+    let rows = grizzly.remote.desk_links().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].desk_id, laptop_id);
+    assert!(!rows[0].dials, "the waiting side");
+    assert_eq!(
+        crate::linked::record(&grizzly.log, &laptop_id).unwrap().key,
+        Some(desk_key(&laptop))
+    );
+}

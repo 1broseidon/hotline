@@ -352,7 +352,10 @@ impl Remote {
                     &Record {
                         desk_id: desk_id.clone(),
                         name: name.clone(),
-                        dials: false,
+                        // This desk made the link, by the other's invitation:
+                        // it dials, at the addresses the invitation carried,
+                        // under the key the claim's handshake proved.
+                        dials: true,
                         key: Some(payload.desk_key.clone()),
                         endpoints: Some(endpoints),
                         teammates: Vec::new(),
@@ -733,10 +736,16 @@ impl Remote {
         let public = URL_SAFE_NO_PAD.encode(public);
         let Agents { log, parts, .. } = self.agents().ok()?;
         // Either desk of a link may dial it: the key its record names opens
-        // it, once the link is confirmed here.
-        linked::record(log, desk_id).filter(|record| {
-            record.unconfirmed.is_none() && record.key.as_deref() == Some(public.as_str())
+        // it, once the link is confirmed here. A link this desk claimed by
+        // invitation is confirmed by that desk dialling it under the key
+        // the invitation pinned: it dials only once its person said yes.
+        let record = linked::record(log, desk_id).filter(|record| {
+            (record.unconfirmed.is_none() || record.dials)
+                && record.key.as_deref() == Some(public.as_str())
         })?;
+        if record.unconfirmed.is_some() {
+            linked::update(log, desk_id, |record| record.unconfirmed.take().is_some()).ok()?;
+        }
         Some(parts.links.as_ref()?.token(desk_id).child_token())
     }
 
@@ -746,7 +755,9 @@ impl Remote {
         let public = URL_SAFE_NO_PAD.encode(public);
         self.agents().is_ok_and(|agents| {
             linked::record(&agents.log, desk_id).is_some_and(|record| {
-                record.unconfirmed.is_some() && record.key.as_deref() == Some(public.as_str())
+                record.unconfirmed.is_some()
+                    && !record.dials
+                    && record.key.as_deref() == Some(public.as_str())
             })
         })
     }

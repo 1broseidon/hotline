@@ -145,3 +145,119 @@ describe("MCP sign-in on this computer's own desk", () => {
 		expect(callbacks()).toEqual([]);
 	});
 });
+
+/**
+ * The sign-in return (task-612): on a desk on a server, the app listens on
+ * the desk's loopback port for the browser's return just before the browser
+ * opens, and hands what it caught to the desk through the paste's own
+ * command. When the port is in use here, or the app stops listening, the
+ * paste prompt is the way, as before. A desk on this computer catches its
+ * own return, so the app never listens for it.
+ */
+describe("The sign-in return", () => {
+	type Shell = { cmd: string; args: Record<string, unknown> };
+	let shell: Shell[];
+	let began: "ready" | "taken";
+	let returned: (outcome: unknown) => void;
+
+	beforeEach(() => {
+		shell = [];
+		began = "ready";
+		let current: unknown = { serverId: "linear", status: "signed_out" };
+		answer = ({ cmd }) => {
+			if (cmd === "mcp.auth_status") return current;
+			if (cmd === "mcp.auth_start") current = pending;
+			else if (cmd === "mcp.auth_callback") current = { serverId: "linear", status: "signed_in" };
+			else throw new Error(`Unexpected command ${cmd}`);
+			return current;
+		};
+		(dom as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+			invoke: async (cmd: string, args: Record<string, unknown>) => {
+				shell.push({ cmd, args });
+				if (cmd === "signin_return_begin") return began;
+				if (cmd === "signin_return_wait") {
+					return new Promise((resolve) => {
+						returned = resolve;
+					});
+				}
+				if (cmd === "signin_return_cancel" || cmd === "plugin:opener|open_url") return null;
+				throw new Error(`Unexpected shell command ${cmd}`);
+			},
+		};
+	});
+
+	const asked = (cmd: string) => shell.filter((call) => call.cmd === cmd);
+	const order = () => shell.map(({ cmd }) => cmd).filter((cmd) => cmd !== "signin_return_wait");
+	async function signIn(desk: "local" | "server") {
+		await mount(desk);
+		await click("Sign in");
+	}
+	async function comeBack(outcome: unknown) {
+		await act(async () => {
+			returned(outcome);
+		});
+	}
+
+	test("remote_desk_begins_the_catcher_before_opening_the_browser", async () => {
+		await signIn("server");
+		expect(order()).toEqual(["signin_return_begin", "plugin:opener|open_url"]);
+		expect(asked("signin_return_begin")[0]?.args).toEqual({ deskId: "server-1", loginId: "login-1", authorizationUrl: pending.authorizationUrl, redirectUri: pending.redirectUri });
+		// Nothing new while it listens: the status line, and the way to the paste prompt.
+		expect(text()).toContain("Finish in your browser");
+		expect(text()).toContain("Did not come back?");
+		expect(field()).toBeNull();
+
+		await comeBack({ outcome: "caught", callbackUrl: CALLBACK });
+		expect(callbacks()).toEqual([{ cmd: "mcp.auth_callback", params: { loginId: "login-1", callbackUrl: CALLBACK } }]);
+		expect(text()).toContain("Signed in");
+		expect(text()).not.toContain("secret-code");
+		expect(text()).not.toContain("Did not come back?");
+		expect(field()).toBeNull();
+	});
+
+	test("the paste prompt stays reachable while it listens, and takes over once it stops", async () => {
+		await signIn("server");
+		await click("Did not come back?");
+		expect(field()).not.toBeNull();
+		expect(text()).toContain("Approve, then paste the address");
+
+		await comeBack({ outcome: "timeout" });
+		expect(callbacks()).toEqual([]);
+		expect(field()).not.toBeNull();
+	});
+
+	test("a return that stopped coming shows the paste prompt", async () => {
+		await signIn("server");
+		await comeBack({ outcome: "closed" });
+		expect(field()).not.toBeNull();
+		expect(text()).not.toContain("Did not come back?");
+		expect(callbacks()).toEqual([]);
+	});
+
+	test("taken_shows_the_notice_and_the_paste_prompt", async () => {
+		began = "taken";
+		await signIn("server");
+		expect(text()).toContain("Port 41777 in use here");
+		expect(text()).toContain("Approve, then paste the address");
+		expect(field()).not.toBeNull();
+		expect(asked("signin_return_wait")).toEqual([]);
+		// The browser still opens: the person approves there and pastes here.
+		expect(order()).toEqual(["signin_return_begin", "plugin:opener|open_url"]);
+	});
+
+	test("leaving the page stops the app listening", async () => {
+		await signIn("server");
+		await act(async () => {
+			root?.unmount();
+			root = null;
+		});
+		expect(asked("signin_return_cancel").map(({ args }) => args)).toEqual([{ loginId: "login-1" }]);
+	});
+
+	test("local_desk_never_begins_the_catcher", async () => {
+		await signIn("local");
+		expect(order()).toEqual(["plugin:opener|open_url"]);
+		expect(text()).not.toContain("Did not come back?");
+		expect(field()).toBeNull();
+	});
+});

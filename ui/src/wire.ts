@@ -790,6 +790,10 @@ export const wire = {
 	onConnection(watcher: (state: Connection) => void): () => void {
 		return activeWire()?.onConnection(watcher) ?? (watcher("closed"), () => {});
 	},
+	/** Whether the open desk's hello lets this seat do `name` (`Wire.can`); false with none open. */
+	can(name: string): boolean {
+		return activeWire()?.can(name) ?? false;
+	},
 	command<Name extends CommandName>(cmd: Name, params: Commands[Name]["params"]): Promise<Commands[Name]["result"]> {
 		const one = activeWire();
 		return one ? one.command(cmd, params) : Promise.reject(new Error("No desk is open in this window."));

@@ -25,7 +25,7 @@ const link = (fields: Partial<DeskLink> = {}): DeskLink => ({
 	...fields,
 });
 
-type State = "connecting" | "open" | "unreachable" | "revoked";
+type State = "connecting" | "open" | "unreachable" | "revoked" | "outdated";
 
 let teardown: () => Promise<void>;
 let restores: (() => void)[];
@@ -121,4 +121,48 @@ test("Unlink from a menu opened while connecting still reaches the desk after th
 	expect(asked.filter((one) => one.cmd === "desks.unlink")).toEqual([{ cmd: "desks.unlink", params: { deskId: "grizzly" } }]);
 	expect(container.textContent).not.toContain("Linked");
 	await act(async () => root.unmount());
+});
+
+/*
+ * The version floor (task-606): a desk on 0.52 or older is kept in the list, said plainly to need an
+ * update, never offered a link, and still unlinked or forgotten from its row. A link to such a desk
+ * says so too, once on the row.
+ */
+test("a desk on 0.52 or older is listed as needing an update, its link kept, and is never offered a link", async () => {
+	links = [link({ state: "outdated", error: "Update that desk first." })];
+	const { container, root, act } = await settings("outdated");
+	expect(container.textContent).toContain("Needs update");
+	expect(container.textContent).not.toContain("Linked · needs update");
+	// The row's detail says it in words, and its tip says what to do.
+	const detail = [...container.querySelectorAll(".set-row-detail")].find((one) => one.textContent?.includes("Needs update"));
+	expect(detail?.getAttribute("data-tone")).toBe("warn");
+	expect(detail?.getAttribute("title")).toContain("Update that desk first");
+	await act(async () => more(container)!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 20)));
+	const words = items().map((one) => one.textContent);
+	expect(words).not.toContain("Link teammates");
+	expect(words).toContain("Unlink…");
+	expect(words).toContain("Forget…");
+	await act(async () => root.unmount());
+});
+
+test("a link to a desk gone back to 0.52 says so on a desk that is otherwise reached", async () => {
+	links = [link({ state: "outdated", error: "Update that desk first." })];
+	const { container, root, act } = await settings("open");
+	expect(container.textContent).toContain("Linked · needs update");
+	const { linkWords } = await import("../src/deskLinks");
+	expect(linkWords(links[0]!)).toBe("Update that desk first");
+	await act(async () => root.unmount());
+});
+
+test("an open desk with no link is offered one; one on 0.52 or older is not", async () => {
+	links = [];
+	for (const [state, offered] of [["open", true], ["outdated", false]] as const) {
+		const { container, root, act } = await settings(state);
+		await act(async () => more(container)!.click());
+		await act(async () => new Promise((done) => setTimeout(done, 20)));
+		expect(items().some((one) => one.textContent === "Link teammates")).toBe(offered);
+		await act(async () => root.unmount());
+		for (const restore of restores.splice(0).reverse()) restore();
+	}
 });

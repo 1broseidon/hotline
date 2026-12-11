@@ -115,7 +115,7 @@ export function Rail({
 	const offline = (row: TeamRow) => {
 		const desk = deskOf(row);
 		if (desk?.kind !== "remote" || desk.state === undefined || desk.state === "open") return false;
-		return desk.state === "revoked" || calms[`desk:${desk.id}`] === "away";
+		return desk.state === "revoked" || desk.state === "outdated" || calms[`desk:${desk.id}`] === "away";
 	};
 	const onDesk = (row: TeamRow) => row.deskId === here;
 	const unread = (row: TeamRow) =>

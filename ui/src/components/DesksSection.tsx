@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useState } from "react";
 import { forgetDesk } from "../native";
 import { LOCAL_DESK, useDesks, type Desk } from "../desks";
 import { type Calm, useCalmAll } from "../calm";
-import { answerComms, linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
+import { answerComms, linkComms, linkDesk, linkWords, OUTDATED, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
@@ -221,26 +221,29 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 }
 
 /** Where a desk stands as the row shows it: its raw state read calmly (calm.ts). */
-type Shown = "local" | "connected" | "connecting" | "reconnecting" | "away" | "revoked";
+type Shown = "local" | "connected" | "connecting" | "reconnecting" | "away" | "revoked" | "outdated";
 
 function shownState(desk: Desk, calm: Calm): Shown {
 	if (desk.kind === "local") return "local";
 	if (desk.state === "revoked") return "revoked";
+	// On 0.52 or older: kept, and not opened (task-606, version floor).
+	if (desk.state === "outdated") return "outdated";
 	if (desk.state === "open" || desk.state === undefined) return "connected";
 	if (calm === "up") return "connected";
 	if (calm === "starting") return "connecting";
 	return calm;
 }
 
-/** A desk out of reach for a while, or no longer paired, needs the person. */
+/** A desk out of reach for a while, no longer paired, or too old to open, needs the person. */
 function needsYou(shown: Shown): boolean {
-	return shown === "away" || shown === "revoked";
+	return shown === "away" || shown === "revoked" || shown === "outdated";
 }
 
 function glyphOf(shown: Shown): GlyphState {
 	switch (shown) {
 		case "reconnecting":
 		case "away":
+		case "outdated":
 			return "warn";
 		case "connecting":
 			return "off";
@@ -264,6 +267,8 @@ function stateWords(shown: Shown): string {
 			return "Can't reach";
 		case "revoked":
 			return "Unpaired";
+		case "outdated":
+			return "Needs update";
 		default:
 			return "Connected";
 	}
@@ -274,6 +279,8 @@ function stateWords(shown: Shown): string {
  * and so is one whose desk's own word already says it is down ("Reconnecting · Linked").
  */
 function linkState(link: DeskLink, calm: Calm, desk?: Shown): string {
+	// Said once on the row: a desk too old to open says it already.
+	if (link.state === "outdated") return desk === "outdated" ? "Linked" : "Linked · needs update";
 	if (link.state === "connected" || calm === "up" || calm === "starting") return "Linked";
 	if (desk === "reconnecting" || desk === "away") return "Linked";
 	return link.dials ? "Linked · reconnecting" : "Linked · asleep";
@@ -332,5 +339,7 @@ function detail(desk: Desk, shown: Shown): string {
 			return desk.error ? `Can't reach it: ${desk.error}` : "Can't reach it right now";
 		case "revoked":
 			return "No longer recognises this computer";
+		case "outdated":
+			return OUTDATED;
 	}
 }

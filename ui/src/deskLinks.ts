@@ -86,13 +86,16 @@ async function readDeskLinks(): Promise<void> {
 let sides: Readonly<Record<string, boolean>> = {};
 const sideListeners = new Set<() => void>();
 
-/** Whether this window may set a linked desk's side itself: it holds an owner seat there, open now. */
+/**
+ * Whether this window may set a linked desk's side itself: it holds a seat there, open now, that
+ * keeps the link commands. A seat paired before 0.53 keeps them; a phone's never had them.
+ */
 function ownsDesk(deskId: string): boolean {
-	return allDesks().some((desk) => desk.id === deskId && desk.kind === "remote" && desk.state === "open") && wireFor(deskId).can(FULL_SEAT);
+	return allDesks().some((desk) => desk.id === deskId && desk.kind === "remote" && desk.state === "open") && wireFor(deskId).can(DESK_LINKS);
 }
 
-/** What only a desk or owner seat is granted in its hello (`wire/seat.rs`): a companion's seat lacks it. */
-const FULL_SEAT = "agentSwitch";
+/** What a seat's hello says when it keeps the link commands (`wire/seat.rs`, `Seat::capabilities`). */
+const DESK_LINKS = "deskLinks";
 
 async function readOtherSides(): Promise<void> {
 	const next: Record<string, boolean> = {};
@@ -362,9 +365,14 @@ export function linkedTeammateName(id: string, links: readonly DeskLink[]): stri
 	return teammate === undefined ? `A teammate no longer on ${link.name}` : `${teammate.name} on ${link.name}`;
 }
 
+/** What a link to a desk on 0.52 or older says, and a desk this window will not open. */
+export const OUTDATED = "Update that desk first";
+
 /** How a link is doing, in a few words for a menu or a row. */
 export function linkWords(link: DeskLink): string {
 	if (link.state === "connected") return "Teammates linked";
+	// Kept, and stopped until that desk is on 0.53 (task-606, version floor).
+	if (link.state === "outdated") return OUTDATED;
 	if (link.error) return `Linked, can't reach it: ${link.error}`;
 	// A desk that dials (it made the link, or the desk that did said where to dial it back) says
 	// "reconnecting"; one that only waits to be dialled would say it was trying, so it is asleep,

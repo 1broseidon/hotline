@@ -42,6 +42,8 @@ let dom: Window;
 let restores: (() => void)[];
 let teardown: () => Promise<void>;
 let clipboard: string[];
+/** What the open desk's hello lets this seat do: the desk's own window's, unless a test says otherwise. */
+let granted: string[];
 
 beforeEach(() => {
 	restores = [];
@@ -77,6 +79,9 @@ beforeEach(() => {
 		return respond(call);
 	}) as typeof wire.command);
 	restores.push(() => command.mockRestore());
+	granted = ["agentSwitch", "deskLinks", "deskInvitations"];
+	const can = spyOn(wire, "can").mockImplementation((name: string) => granted.includes(name));
+	restores.push(() => can.mockRestore());
 	container = document.createElement("div");
 	document.body.append(container);
 	root = createRoot(container);
@@ -225,6 +230,17 @@ describe("Remote settings over the wire", () => {
 		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true } }]);
 		expect(text()).toContain("Desktop paired");
 		expect(text()).not.toContain("482 913");
+	});
+
+	/* The owner's ruling (task-606, version floor): a window paired before 0.53 keeps what it had,
+	 * and is offered nothing new. Its hello says links and no invitations. */
+	test("a seat paired before 0.53 is offered no desktop or desk invitation", async () => {
+		granted = ["agentSwitch", "deskLinks"];
+		await mount();
+		expect(text()).toContain("Desktops");
+		expect(text()).not.toContain("Pair a desktop");
+		expect(text()).not.toContain("Link a desk");
+		expect(pairingCalls()).toEqual([]);
 	});
 
 	test("a link invitation's claim can be denied", async () => {

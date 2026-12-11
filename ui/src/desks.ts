@@ -26,8 +26,12 @@ import { chatWindow } from "./chatWindow";
  */
 type DeskKind = "local" | "remote";
 
-/** How a remote desk's bridge is doing. A local desk is always reachable while the window runs. */
-type DeskState = "connecting" | "open" | "unreachable" | "revoked";
+/**
+ * How a remote desk's bridge is doing. A local desk is always reachable while the window runs.
+ * `outdated`: the desk said it is on 0.52 or older, which this window keeps listed and does not open
+ * (task-606, version floor); it opens by itself once that desk is updated.
+ */
+type DeskState = "connecting" | "open" | "unreachable" | "revoked" | "outdated";
 
 export type Desk = {
 	id: string;

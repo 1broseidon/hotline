@@ -351,8 +351,18 @@ column (a settings list, a fold of choices, a wizard card): it is a surface
 of its own set well in from the pane's edge, and gets 14.
 
 Controls are 26px high; a field is 28px and is sunk into its surface (the
-well's colour, an inset hairline), while a key is raised (the pop plane,
+well's colour, a hairline round it), while a key is raised (the pop plane,
 the top-light). You press a key and type into a well.
+
+Drawn so a 1x screen agrees with a 2x one (owner, 2026-12-11; guarded by
+`tests/ring-borders.test.ts`):
+
+- A ring is a border, never an inset shadow: its width comes back out of
+  the padding, a state changes only its colour, and no ring is a fraction
+  of a pixel at 1x.
+- A centred column stands on a whole pixel:
+  `margin-left: round(down, calc((100% - min(100%, <max>)) / 2), 1px)`.
+- Controls in a row share a height, so their rings share a top and a bottom.
 
 ## Motion
 

@@ -38,11 +38,16 @@ pub(super) const ASKING: Duration = Duration::from_secs(2);
 pub(super) const LISTENING: Duration = Duration::from_secs(120);
 /// How often a look reads what its daemon heard.
 const READ_EVERY: Duration = Duration::from_millis(100);
-/// The most rows a look keeps: the first so many distinct keys.
+/// The most rows a look keeps: the first so many distinct keys. A look
+/// that holds them ends.
 pub(super) const ROWS_MAX: usize = 8;
+/// The most records a look's library may keep (its cached PTR, SRV, TXT
+/// and address records together). A look past it ends, so a network that
+/// floods it with announcements cannot grow it for two minutes.
+pub(super) const KEPT_MAX: usize = 256;
 /// The most addresses a row keeps.
 pub(super) const ADDRESSES_MAX: usize = 2;
-/// The longest name a row shows.
+/// The longest name a row shows, and an advertisement says.
 const NAME_MAX: usize = 40;
 /// How long invitations are paste only after two found claims in a row
 /// ended unconfirmed.
@@ -121,9 +126,48 @@ pub(crate) fn private(ip: IpAddr) -> bool {
     }
 }
 
+/// One address of one of this computer's interfaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Interface {
+    pub name: String,
+    pub subnet: Subnet,
+}
+
+/// The one network discovery runs on: the interface holding the address
+/// this computer's default route leaves from (`route`, the address
+/// `network::addresses` puts first), and its private addresses only. On a
+/// test rig's loopback listener (`loopback`), its loopback ones too. Not a
+/// bridge to a teammate's computer, a VPN or a tunnel the computer also
+/// has: nothing is advertised on, looked on, or taken from any of them.
+/// No default route, or none private on its interface: none.
+pub(crate) fn home(interfaces: &[Interface], route: Option<IpAddr>, loopback: bool) -> Vec<Subnet> {
+    let Some(route) = route.map(plain_ip) else {
+        return Vec::new();
+    };
+    let Some(on) = interfaces
+        .iter()
+        .find(|interface| interface.subnet.ip == route)
+    else {
+        return Vec::new();
+    };
+    interfaces
+        .iter()
+        .filter(|interface| interface.name == on.name)
+        .map(|interface| interface.subnet)
+        .filter(|subnet| private(subnet.ip) || (loopback && subnet.ip.is_loopback()))
+        .collect()
+}
+
+/// The name an advertisement says: plain, and at most [`NAME_MAX`]
+/// characters, so even one of four-byte characters fits a TXT entry's 255
+/// bytes and the advertisement still goes out.
+pub(crate) fn advertised_name(name: &str) -> String {
+    linked::plain(name, NAME_MAX)
+}
+
 /// Whether a claim from `peer` came from this desk's own network: a private
-/// address on a subnet of one of `subnets`. On a test rig's own loopback
-/// listener (`loopback`), a loopback peer too, as nowhere else.
+/// address on a subnet of one of `subnets` (see [`home`]). On a test rig's
+/// own loopback listener (`loopback`), a loopback peer too, as nowhere else.
 pub(crate) fn on_network(peer: IpAddr, subnets: &[Subnet], loopback: bool) -> bool {
     let peer = plain_ip(peer);
     if loopback && peer.is_loopback() {
@@ -155,8 +199,11 @@ pub(crate) struct Heard {
 
 /// The local network as discovery uses it.
 pub(crate) trait Network: Send + Sync {
-    /// This computer's own interface addresses.
-    fn subnets(&self) -> Vec<Subnet>;
+    /// Every address of this computer's interfaces.
+    fn interfaces(&self) -> Vec<Interface>;
+    /// The address this computer's default route leaves from; none without
+    /// a default route.
+    fn route(&self) -> Option<IpAddr>;
     /// Starts advertising `ad`, on the interfaces holding its addresses
     /// only. None when it cannot: then there is no advertisement, and no
     /// error. Dropping what it answers ends it, with a goodbye.
@@ -175,6 +222,9 @@ pub(crate) trait Looking: Send {
     fn heard(&mut self) -> Vec<Heard>;
     /// Asks no more; it still hears.
     fn stop_asking(&mut self);
+    /// How many records its library keeps now, as the library last said;
+    /// none when it cannot say.
+    fn kept(&mut self) -> Option<usize>;
 }
 
 /// No network: what a test that does not name one runs on, so no unit test
@@ -183,8 +233,11 @@ pub(crate) trait Looking: Send {
 pub(crate) struct Offline;
 #[cfg(test)]
 impl Network for Offline {
-    fn subnets(&self) -> Vec<Subnet> {
+    fn interfaces(&self) -> Vec<Interface> {
         Vec::new()
+    }
+    fn route(&self) -> Option<IpAddr> {
+        None
     }
     fn advertise(&self, _: &Advertisement) -> Option<Box<dyn Advertising>> {
         None
@@ -196,12 +249,18 @@ impl Network for Offline {
 
 /// What an advertisement says of where this desk is (D.1): its listener's
 /// port, and only those of the listener's own addresses (`endpoints`) that
-/// are private. On a test rig's loopback listener (`loopback`), its
-/// loopback address, as nowhere else. None left: no advertisement.
+/// are on its one network (`home`, see [`home`]): private, on the default
+/// route's interface. On a test rig's loopback listener (`loopback`), its
+/// loopback address, as nowhere else, while it has a network at all. None
+/// left: no advertisement.
 pub(crate) fn advertised_addresses(
     endpoints: &[String],
+    home: &[Subnet],
     loopback: bool,
 ) -> Option<(u16, Vec<IpAddr>)> {
+    if home.is_empty() {
+        return None;
+    }
     let listener: Vec<SocketAddr> = endpoints
         .iter()
         .filter_map(|endpoint| endpoint.strip_prefix("https://")?.parse().ok())
@@ -211,7 +270,10 @@ pub(crate) fn advertised_addresses(
         .iter()
         .filter(|address| address.port() == port)
         .map(|address| plain_ip(address.ip()))
-        .filter(|ip| private(*ip) || (loopback && ip.is_loopback()))
+        .filter(|ip| {
+            (private(*ip) && home.iter().any(|subnet| subnet.ip == *ip))
+                || (loopback && ip.is_loopback())
+        })
         .collect();
     addresses.sort();
     addresses.dedup();
@@ -432,6 +494,13 @@ impl Remote {
         *lock(&self.found.network) = network;
     }
 
+    /// The one network this desk's discovery runs on (see [`home`]): what
+    /// it advertises on, looks on, and takes a found claim or a row from.
+    pub(super) fn home_network(&self) -> Vec<Subnet> {
+        let network = self.found.network();
+        home(&network.interfaces(), network.route(), self.loopback_here())
+    }
+
     /// Whether this desk looks for desks on its network: a desktop app's
     /// own Remote, never a served desk's or a relay-only server's.
     pub(crate) fn discovers(&self) -> bool {
@@ -457,8 +526,8 @@ impl Remote {
     /// app's own (a `hotline serve` desk and a relay-only server never
     /// advertise), the window is a desk invitation the local desk opened
     /// (the caller's), invitations are not paste only, and the listener has
-    /// a private address. Only those addresses, on only the interfaces
-    /// holding them.
+    /// a private address on this desk's one network. Only those addresses,
+    /// on only the interface holding them.
     pub(super) fn advertise(self: &Arc<Self>, id: &str) {
         if self.served.is_some() || self.agents.is_none() || self.found.paste_only(now()) {
             return;
@@ -467,6 +536,7 @@ impl Remote {
             return;
         };
         let generation = self.generation();
+        let home = self.home_network();
         let (ad, expires_at) = {
             let s = lock(&self.state);
             let Some(window) = s
@@ -476,7 +546,8 @@ impl Remote {
             else {
                 return;
             };
-            let Some((port, addresses)) = advertised_addresses(&s.endpoints, self.loopback_here())
+            let Some((port, addresses)) =
+                advertised_addresses(&s.endpoints, &home, self.loopback_here())
             else {
                 return;
             };
@@ -491,7 +562,7 @@ impl Remote {
                 txt: vec![
                     ("v", "1".into()),
                     ("kind", "desk".into()),
-                    ("name", linked::plain(&desktop_name(), 80)),
+                    ("name", advertised_name(&desktop_name())),
                     ("key", URL_SAFE_NO_PAD.encode(public)),
                     ("c", URL_SAFE_NO_PAD.encode(commitment(&window.nb))),
                     ("gen", generation.to_string()),
@@ -543,8 +614,11 @@ impl Remote {
     /// other, and answers it empty; with `id`, what it heard, and whether it
     /// still listens; with `stop`, ends it. A look asks for [`ASKING`] and
     /// listens for at most [`LISTENING`], until `closed` (the socket that
-    /// started it), `stop`, a row pressed or another look ends it. Anything
-    /// the network refuses is an empty look, never an error.
+    /// started it), `stop`, a row pressed or another look ends it, or until
+    /// it holds [`ROWS_MAX`] rows or its library keeps more than
+    /// [`KEPT_MAX`] records (or cannot say how many). An ended look still
+    /// answers the rows it found. Anything the network refuses is an empty
+    /// look, never an error.
     pub fn discover(
         self: &Arc<Self>,
         id: Option<String>,
@@ -613,12 +687,8 @@ impl Remote {
     /// runtime's threads; nothing of it outlives this.
     async fn keep_looking(&self, id: &str, stop: &CancellationToken, closed: &CancellationToken) {
         let network = self.found.network();
-        let subnets = network.subnets();
-        let on: Vec<IpAddr> = subnets
-            .iter()
-            .map(|subnet| plain_ip(subnet.ip))
-            .filter(|ip| private(*ip) || (self.loopback_here() && ip.is_loopback()))
-            .collect();
+        let subnets = self.home_network();
+        let on: Vec<IpAddr> = subnets.iter().map(|subnet| subnet.ip).collect();
         let Ok((_, own)) = self.noise_keys() else {
             return;
         };
@@ -652,24 +722,32 @@ impl Remote {
                 }
                 _ = every.tick() => {
                     let heard = looking.heard();
-                    if heard.is_empty() {
-                        continue;
-                    }
-                    let mut looks = lock(&self.found.look);
-                    let Some(look) = looks.as_mut().filter(|look| look.id == id) else {
-                        break;
-                    };
-                    for heard in heard {
+                    if !heard.is_empty() {
+                        let mut looks = lock(&self.found.look);
+                        let Some(look) = looks.as_mut().filter(|look| look.id == id) else {
+                            break;
+                        };
+                        for heard in heard {
+                            if look.rows.len() >= ROWS_MAX {
+                                break;
+                            }
+                            let Some(row) = heard_row(&heard, &own, &subnets, loopback) else {
+                                continue;
+                            };
+                            if look.rows.iter().any(|kept| kept.key == row.key) || self.linked_already(&row.key) {
+                                continue;
+                            }
+                            look.rows.push(row);
+                        }
+                        // Full: nothing more would be shown, so nothing
+                        // more is heard.
                         if look.rows.len() >= ROWS_MAX {
                             break;
                         }
-                        let Some(row) = heard_row(&heard, &own, &subnets, loopback) else {
-                            continue;
-                        };
-                        if look.rows.iter().any(|kept| kept.key == row.key) || self.linked_already(&row.key) {
-                            continue;
-                        }
-                        look.rows.push(row);
+                    }
+                    // What the library keeps is bounded too, rows or not.
+                    if looking.kept().is_none_or(|kept| kept > KEPT_MAX) {
+                        break;
                     }
                 }
             }
@@ -698,7 +776,7 @@ impl Remote {
         self.found.stop_look();
         let (private_key, public) = self.noise_keys()?;
         let own = URL_SAFE_NO_PAD.encode(public);
-        let subnets = self.found.network().subnets();
+        let subnets = self.home_network();
         let loopback = self.loopback_here();
         let row = handed_back(&desk, &own, &subnets, loopback).ok_or(NOT_VERIFIED)?;
         let records = linked::records(log);
@@ -732,8 +810,21 @@ impl Remote {
             "deskId": me,
             "endpoints": reach,
         });
+        // A desk that will not take a found claim (off its network, through
+        // its relay, a window it does not advertise) answers it as it does
+        // a closed window: it ends the handshake unanswered. So does a
+        // listener that is not the key the row said. Either is a desk not
+        // verified; one unreachable or silent is said as it is.
         let (reply, answered) =
-            client::claim_found(&row.at, &private_key, &their_key, &claim.to_string()).await?;
+            client::claim_found(&row.at, &private_key, &their_key, &claim.to_string())
+                .await
+                .map_err(|error| {
+                    if error == client::UNREACHABLE || error == client::SILENT {
+                        error
+                    } else {
+                        NOT_VERIFIED.to_owned()
+                    }
+                })?;
         let reply: Value = serde_json::from_slice(&reply).map_err(|_| NOT_VERIFIED)?;
         match reply["refused"].as_str() {
             Some("linked") => return Err(v2::UNLINK_FIRST.into()),

@@ -965,6 +965,11 @@ async fn handshake_first(
     Err(failure)
 }
 
+/// What [`claim_found`] says when no address of the found desk opened.
+pub(super) const UNREACHABLE: &str = "The desk is unreachable.";
+/// What it says when the found desk opened but never answered.
+pub(super) const SILENT: &str = "The desk did not answer within ten seconds.";
+
 /// A found desk's claim (discovery, D.3), under `private`, pinned to the
 /// found desk's `key`, at its addresses `at` only: the first that opens a
 /// socket gets the claim, and no other is tried after it, whatever happens
@@ -991,10 +996,10 @@ pub(super) async fn claim_found(
             sealed_over(socket, &identity, claim),
         )
         .await
-        .map_err(|_| "The desk did not answer within ten seconds.".to_string())??;
+        .map_err(|_| SILENT.to_string())??;
         return Ok((reply, base.clone()));
     }
-    Err("The desk is unreachable.".into())
+    Err(UNREACHABLE.into())
 }
 
 /// One sealed handshake: the channel, the desk's answer, and the

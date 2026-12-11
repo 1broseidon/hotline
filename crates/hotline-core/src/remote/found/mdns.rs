@@ -6,58 +6,67 @@
 //! first commands it runs, queued before anything else, turn every
 //! interface off and only the addresses asked for back on, so it neither
 //! sends on nor reads from any other (it drops a packet from an interface
-//! it has not enabled). A look's daemon asks with the crate's own schedule
+//! it has not enabled). One pass comes before those commands: the
+//! daemon's loop reads its sockets before its command queue, so for that
+//! first pass (a millisecond or so) packets from any interface are parsed,
+//! and may be cached, before the narrowing commands run. Nothing is sent in
+//! it: there is nothing registered to answer for and no browse yet. Anything
+//! that pass caches reaches a look only as a row, held to the same rules as
+//! any other. A look's daemon asks with the crate's own schedule
 //! (a query at once, another a second later); at [`Looking::stop_asking`]
 //! its browse is replaced by a cache-only one, which clears the query
 //! schedule and keeps listening for announcements, so it asks nothing more.
-//! Whatever fails (no permission, the port held, no interface) is no
+//! Each time a look is read it asks its daemon for its metrics, and says how
+//! many PTR, SRV, TXT and address records its cache holds, so the look can
+//! end before that grows (see [`super::KEPT_MAX`]). Whatever fails (no permission, the port held, no interface) is no
 //! advertisement or an empty look.
-use super::{Advertisement, Advertising, Heard, Looking, Network, SERVICE, Subnet};
-use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceEvent, ServiceInfo};
+use super::{Advertisement, Advertising, Heard, Interface, Looking, Network, SERVICE, Subnet};
+use mdns_sd::{IfKind, IfPredicate, Metrics, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::IpAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The records' time to live, in seconds: longer than an invitation and a
 /// look, so nobody's cache asks again while either lasts. The goodbye ends
 /// them sooner.
 const TTL: u32 = 300;
+/// The counters of the records a daemon's cache holds that a look bounds.
+const CACHED: [&str; 4] = ["cached-ptr", "cached-srv", "cached-txt", "cached-addr"];
+/// How long a look's daemon may take to say its metrics before the look
+/// counts them unreadable.
+const METRICS_WITHIN: Duration = Duration::from_secs(1);
 
 pub(crate) struct Mdns;
 
 impl Network for Mdns {
-    fn subnets(&self) -> Vec<Subnet> {
+    fn interfaces(&self) -> Vec<Interface> {
         if_addrs::get_if_addrs()
             .unwrap_or_default()
             .into_iter()
-            .map(|interface| match interface.addr {
-                if_addrs::IfAddr::V4(address) => Subnet {
-                    ip: IpAddr::V4(address.ip),
-                    prefix: address.prefixlen,
+            .map(|interface| Interface {
+                subnet: match interface.addr {
+                    if_addrs::IfAddr::V4(address) => Subnet {
+                        ip: IpAddr::V4(address.ip),
+                        prefix: address.prefixlen,
+                    },
+                    if_addrs::IfAddr::V6(address) => Subnet {
+                        ip: IpAddr::V6(address.ip),
+                        prefix: address.prefixlen,
+                    },
                 },
-                if_addrs::IfAddr::V6(address) => Subnet {
-                    ip: IpAddr::V6(address.ip),
-                    prefix: address.prefixlen,
-                },
+                name: interface.name,
             })
             .collect()
     }
 
+    fn route(&self) -> Option<IpAddr> {
+        super::super::network::primary()
+    }
+
     fn advertise(&self, ad: &Advertisement) -> Option<Box<dyn Advertising>> {
+        // Made before the daemon, which a record that cannot be made never
+        // starts.
+        let info = service_info(ad)?;
         let daemon = only_on(&ad.addresses)?;
-        let host = format!("{}.local.", ad.instance.to_ascii_lowercase());
-        let mut info = ServiceInfo::new(
-            SERVICE,
-            &ad.instance,
-            &host,
-            ad.addresses.as_slice(),
-            ad.port,
-            ad.txt.as_slice(),
-        )
-        .ok()?;
-        info.set_interfaces(ad.addresses.iter().map(|ip| IfKind::Addr(*ip)).collect());
-        if info.set_host_ttl(TTL).is_err() || info.set_other_ttl(TTL).is_err() {
-            return None;
-        }
         let fullname = info.get_fullname().to_owned();
         if daemon.register(info).is_err() {
             let _ = daemon.shutdown();
@@ -72,8 +81,42 @@ impl Network for Mdns {
             let _ = daemon.shutdown();
             return None;
         };
-        Some(Box::new(Look { daemon, events }))
+        Some(Box::new(Look {
+            daemon,
+            events,
+            kept: 0,
+            asked: None,
+        }))
     }
+}
+
+/// The record `ad` is advertised as, on its addresses' interfaces only.
+/// None when the crate will not make it (a TXT entry past 255 bytes).
+fn service_info(ad: &Advertisement) -> Option<ServiceInfo> {
+    let host = format!("{}.local.", ad.instance.to_ascii_lowercase());
+    let mut info = ServiceInfo::new(
+        SERVICE,
+        &ad.instance,
+        &host,
+        ad.addresses.as_slice(),
+        ad.port,
+        ad.txt.as_slice(),
+    )
+    .ok()?;
+    info.set_interfaces(ad.addresses.iter().map(|ip| IfKind::Addr(*ip)).collect());
+    if info.set_host_ttl(TTL).is_err() || info.set_other_ttl(TTL).is_err() {
+        return None;
+    }
+    Some(info)
+}
+
+/// The records `metrics` says a cache holds, of those a look bounds; none
+/// when a counter is missing.
+fn cached(metrics: &Metrics) -> Option<usize> {
+    CACHED.iter().try_fold(0usize, |sum, counter| {
+        let count = usize::try_from(*metrics.get(*counter)?).ok()?;
+        sum.checked_add(count)
+    })
 }
 
 /// A daemon running on the interfaces holding `addresses` and no other.
@@ -120,6 +163,10 @@ impl Drop for Advertised {
 struct Look {
     daemon: ServiceDaemon,
     events: mdns_sd::Receiver<ServiceEvent>,
+    /// What the daemon last said its cache holds.
+    kept: usize,
+    /// The metrics asked for and not yet answered, and since when.
+    asked: Option<(mdns_sd::Receiver<Metrics>, Instant)>,
 }
 impl Looking for Look {
     fn heard(&mut self) -> Vec<Heard> {
@@ -152,6 +199,23 @@ impl Looking for Look {
             self.events = events;
         }
     }
+
+    /// Never waits: the metrics asked for at one read are taken at a later
+    /// one, and asked for again. Unanswered for [`METRICS_WITHIN`], a daemon
+    /// gone, or a counter missing: none.
+    fn kept(&mut self) -> Option<usize> {
+        if let Some((answer, since)) = &self.asked {
+            match answer.try_recv() {
+                Ok(metrics) => self.kept = cached(&metrics)?,
+                Err(mdns_sd::TryRecvError::Empty) if since.elapsed() < METRICS_WITHIN => {
+                    return Some(self.kept);
+                }
+                Err(_) => return None,
+            }
+        }
+        self.asked = Some((self.daemon.get_metrics().ok()?, Instant::now()));
+        Some(self.kept)
+    }
 }
 impl Drop for Look {
     fn drop(&mut self) {
@@ -176,11 +240,50 @@ mod tests {
         if std::env::var(ON_LOOPBACK).is_ok() {
             return vec![IpAddr::from([127, 0, 0, 1])];
         }
-        Mdns.subnets()
+        super::super::home(&Mdns.interfaces(), Mdns.route(), false)
             .into_iter()
             .map(|subnet| subnet.ip)
-            .filter(|ip| super::super::private(*ip))
             .collect()
+    }
+
+    /// A name of four-byte characters, as long as a host name may be, is
+    /// cut to forty and still makes a record; at eighty it would not, and
+    /// the invitation would go out unadvertised.
+    #[test]
+    fn a_long_emoji_name_still_makes_a_record() {
+        let ad = |name: String| Advertisement {
+            instance: "Hotline-0123abcd".into(),
+            port: 8788,
+            addresses: vec![IpAddr::from([192, 168, 1, 5])],
+            txt: vec![
+                ("v", "1".into()),
+                ("kind", "desk".into()),
+                ("name", name),
+                ("key", "k".repeat(43)),
+                ("c", "c".repeat(43)),
+                ("gen", "53".into()),
+            ],
+        };
+        let long = "\u{1F980}".repeat(100);
+        let name = super::super::advertised_name(&long);
+        assert_eq!(name.chars().count(), 40);
+        let info = service_info(&ad(name.clone())).expect("a record");
+        assert_eq!(info.get_property_val_str("name"), Some(name.as_str()));
+        assert!(service_info(&ad(crate::linked::plain(&long, 80))).is_none());
+    }
+
+    /// What this computer's one network is, by hand (`--ignored
+    /// --nocapture`).
+    #[test]
+    #[ignore = "reads this computer's interfaces"]
+    fn this_computers_one_network() {
+        let interfaces = Mdns.interfaces();
+        let route = Mdns.route();
+        eprintln!("route {route:?}");
+        for interface in &interfaces {
+            eprintln!("{} {:?}", interface.name, interface.subnet);
+        }
+        eprintln!("home {:?}", super::super::home(&interfaces, route, false));
     }
 
     /// The second process: advertises for eight seconds, under the key it
@@ -243,6 +346,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         let took = started.elapsed();
+        // The cache's count comes back from the real daemon.
+        let mut kept = look.kept();
+        let asked = std::time::Instant::now();
+        while asked.elapsed() < Duration::from_millis(500) {
+            std::thread::sleep(Duration::from_millis(100));
+            kept = look.kept();
+        }
+        eprintln!("kept {kept:?}");
+        assert!(kept.is_some_and(|kept| kept > 0 && kept <= super::super::KEPT_MAX));
         drop(look);
         let _ = child.wait();
         let heard = heard.expect("heard the other process within five seconds");

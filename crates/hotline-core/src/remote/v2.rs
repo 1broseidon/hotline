@@ -789,6 +789,13 @@ impl Remote {
         } else {
             None
         };
+        // A found claim's peer is held to this desk's one network, read
+        // before the state is held too.
+        let home = if na.is_some() {
+            self.home_network()
+        } else {
+            Vec::new()
+        };
         let mut s = lock(&self.state);
         Self::throttle(&mut s)?;
         let window = s.sealed_pairing.as_ref().ok_or("Pairing is closed.")?;
@@ -809,18 +816,18 @@ impl Remote {
         // this desk's own listener from a private address on one of its
         // subnets. Never through the relay door, so knowing this desk's key
         // is not enough to claim from anywhere while a window is open. A
-        // refused one carries no nonce and leaves the window open.
+        // refused one is answered as a closed window is, with nothing: no
+        // nonce, and no word that a window is open. It stays open.
         if na.is_some() {
-            let here = peer.is_some_and(|peer| {
-                found::on_network(peer, &self.found.network().subnets(), self.loopback_here())
-            });
+            let here =
+                peer.is_some_and(|peer| found::on_network(peer, &home, self.loopback_here()));
             if window.advert.is_none()
                 || kind != Some(PairKind::Desk)
                 || !link_claim
                 || claim.kind.is_some()
                 || !here
             {
-                return Ok(Claimed::Refused("found"));
+                return Err("Pairing is closed.".into());
             }
         }
         // The throttle above has already counted this claim. A claim's own

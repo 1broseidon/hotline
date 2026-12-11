@@ -149,7 +149,7 @@ async fn the_advertisement_holds_no_secret_and_only_its_six_fields() {
     assert_eq!(said("kind"), "desk");
     assert_eq!(said("key"), b64(&key_of(&grizzly)));
     assert_eq!(said("gen"), grizzly.remote.generation().to_string());
-    assert_eq!(said("name"), crate::linked::plain(&desktop_name(), 80));
+    assert_eq!(said("name"), crate::linked::plain(&desktop_name(), 40));
     assert!(ad.instance.starts_with("Hotline-"));
     assert_eq!(ad.instance.len(), "Hotline-".len() + 8);
     assert!(
@@ -250,22 +250,27 @@ fn only_private_addresses_of_the_listener_are_advertised() {
             .map(|host| network::endpoint(host, 8788))
             .collect()
     };
-    let (port, kept) = advertised_addresses(
-        &endpoints(&[
-            "203.0.113.9",
-            "192.168.1.5",
-            "169.254.3.3",
-            "100.64.0.7",
-            "10.0.0.4",
-            "172.20.1.1",
-            "fd12::5",
-            "fe80::1",
-            "2001:db8::9",
-            "127.0.0.1",
-        ]),
-        false,
-    )
-    .unwrap();
+    let all = [
+        "203.0.113.9",
+        "192.168.1.5",
+        "169.254.3.3",
+        "100.64.0.7",
+        "10.0.0.4",
+        "172.20.1.1",
+        "fd12::5",
+        "fe80::1",
+        "2001:db8::9",
+        "127.0.0.1",
+    ];
+    // Were every one of them on the default route's interface.
+    let one: Vec<Subnet> = all
+        .iter()
+        .map(|ip| Subnet {
+            ip: ip.parse().unwrap(),
+            prefix: 24,
+        })
+        .collect();
+    let (port, kept) = advertised_addresses(&endpoints(&all), &one, false).unwrap();
     assert_eq!(port, 8788);
     let kept: Vec<String> = kept.iter().map(ToString::to_string).collect();
     assert_eq!(kept, ["10.0.0.4", "172.20.1.1", "192.168.1.5", "fd12::5"]);
@@ -273,13 +278,19 @@ fn only_private_addresses_of_the_listener_are_advertised() {
     assert_eq!(
         advertised_addresses(
             &endpoints(&["203.0.113.9", "100.64.0.7", "169.254.3.3", "127.0.0.1"]),
+            &one,
             false
         ),
         None
     );
-    assert_eq!(advertised_addresses(&[], false), None);
+    assert_eq!(advertised_addresses(&[], &one, false), None);
     // Loopback only on a test rig's own loopback listener.
-    assert!(advertised_addresses(&endpoints(&["127.0.0.1"]), true).is_some());
+    assert!(advertised_addresses(&endpoints(&["127.0.0.1"]), &one, true).is_some());
+    // No network at all: nothing, even there.
+    assert_eq!(
+        advertised_addresses(&endpoints(&["127.0.0.1", "192.168.1.5"]), &[], true),
+        None
+    );
 }
 
 #[tokio::test]
@@ -513,16 +524,10 @@ async fn a_found_claim_is_refused_on_a_window_that_is_not_advertising() {
 async fn a_found_claim_through_the_relay_or_from_off_the_network_is_refused() {
     let air = Air::new();
     let (laptop, grizzly) = two(&air).await;
-    air.set_subnets(vec![
-        Subnet {
-            ip: IpAddr::from([127, 0, 0, 1]),
-            prefix: 8,
-        },
-        Subnet {
-            ip: IpAddr::from([192, 168, 1, 5]),
-            prefix: 24,
-        },
-    ]);
+    air.set_network(
+        &[("lo0", "127.0.0.1", 8), ("en0", "192.168.1.5", 24)],
+        Some("192.168.1.5"),
+    );
     let me = laptop.remote.status_desktop_id();
     let (id, _) = invite_here(&grizzly);
     for peer in [
@@ -534,16 +539,15 @@ async fn a_found_claim_through_the_relay_or_from_off_the_network_is_refused() {
         Some("fe80::1"),
         Some("fd00::9"),
     ] {
-        let claimed = grizzly
-            .remote
-            .claim_v2(
-                &key_of(&laptop),
-                &found_claim(&[2; 32], &me),
-                peer.map(|peer| peer.parse().unwrap()),
-            )
-            .unwrap();
-        assert!(
-            matches!(claimed, Claimed::Refused("found")),
+        // Answered as a closed window is: nothing says one is open.
+        let claimed = grizzly.remote.claim_v2(
+            &key_of(&laptop),
+            &found_claim(&[2; 32], &me),
+            peer.map(|peer| peer.parse().unwrap()),
+        );
+        assert_eq!(
+            claimed.err().as_deref(),
+            Some("Pairing is closed."),
             "{peer:?} is not on this network"
         );
         assert!(grizzly.remote.advertising(&id));
@@ -608,9 +612,23 @@ async fn a_found_claim_through_a_real_relay_is_refused_and_at_the_listener_is_ta
         "purpose": "link",
         "deskId": laptop.remote.status_desktop_id(),
     });
-    let (reply, _) = client::claim_as(&through, &private, &claim).await.unwrap();
-    let reply: Value = serde_json::from_slice(&reply).unwrap();
-    assert_eq!(reply, json!({"refused": "found"}));
+    // Ended unanswered, as a claim of a closed window is.
+    let refused = client::claim_as(&through, &private, &claim)
+        .await
+        .unwrap_err();
+    assert!(home.remote.advertising(&id));
+    // A pasted claim with a secret that is not this window's is the same
+    // closed window.
+    let pasted = json!({
+        "secret": "not-this-window",
+        "name": "Laptop",
+        "purpose": "link",
+        "deskId": laptop.remote.status_desktop_id(),
+    });
+    let closed = client::claim_as(&through, &private, &pasted)
+        .await
+        .unwrap_err();
+    assert_eq!(refused, closed);
     assert!(home.remote.advertising(&id));
     // The same claim at home's own listener is taken.
     through.url = direct;
@@ -729,21 +747,20 @@ async fn a_refused_found_claim_carries_no_nonce() {
         "purpose": "link",
         "deskId": laptop.remote.status_desktop_id(),
     });
-    let (reply, _) = client::claim_found(
+    let refused = client::claim_found(
         &[grizzly.remote.status().endpoint.unwrap()],
         &private,
         &key_of(&grizzly),
         &claim.to_string(),
     )
     .await
-    .unwrap();
-    let reply: Value = serde_json::from_slice(&reply).unwrap();
-    assert_eq!(reply, json!({"refused": "found"}));
+    .unwrap_err();
+    assert_eq!(refused, "The desk did not authenticate this device.");
     // A found claim on a phone's window, advertised by force or not, too.
     assert_eq!(grizzly.remote.pairing_claim(&window.id).unwrap(), None);
     let phone = grizzly.remote.pairing_v2(DeviceRole::Owner).unwrap();
     grizzly.remote.advertise(&phone.id);
-    assert!(matches!(
+    assert_eq!(
         grizzly
             .remote
             .claim_v2(
@@ -751,9 +768,10 @@ async fn a_refused_found_claim_carries_no_nonce() {
                 &found_claim(&[8; 32], &laptop.remote.status_desktop_id()),
                 loopback_peer()
             )
-            .unwrap(),
-        Claimed::Refused("found")
-    ));
+            .err()
+            .as_deref(),
+        Some("Pairing is closed.")
+    );
     assert!(record(&grizzly, &laptop).is_none());
 }
 
@@ -1261,10 +1279,7 @@ async fn a_look_is_empty_when_the_network_refuses() {
     assert_eq!(air.looks_started(), 0);
     // A look with no private interface is as empty.
     let air = Air::new();
-    air.set_subnets(vec![Subnet {
-        ip: IpAddr::from([203, 0, 113, 4]),
-        prefix: 24,
-    }]);
+    air.set_network(&[("en0", "203.0.113.4", 24)], Some("203.0.113.4"));
     let laptop = desk("clementine", "Clementine").await;
     laptop.remote.use_network(air.network());
     let look = laptop
@@ -1326,4 +1341,212 @@ async fn a_row_handed_back_by_the_window_is_checked_again() {
         handed_back(&renamed, &own, &[], true).unwrap().name,
         crate::linked::plain("Lou\u{7}\u{202e}", 40)
     );
+}
+
+// Review: one network, and a bounded look
+
+fn subnet(ip: &str, prefix: u8) -> Subnet {
+    Subnet {
+        ip: ip.parse().unwrap(),
+        prefix,
+    }
+}
+
+fn heard_at(ip: &str, key: u8, name: &str) -> Heard {
+    Heard {
+        port: 8788,
+        addresses: vec![ip.parse().unwrap()],
+        txt: fields(&[key; 32], name),
+    }
+}
+
+/// What `desk`'s look `id` answers now.
+fn read(desk: &Linked, id: &str) -> crate::contract::DeskDiscovery {
+    desk.remote
+        .discover(Some(id.to_owned()), false, CancellationToken::new())
+        .unwrap()
+}
+
+/// Discovery keeps to the one network the default route is on: never a
+/// bridge to a teammate's computer, a VPN or a tunnel this computer also
+/// has. Not advertised on, not looked on, no claim and no row from it.
+#[tokio::test]
+async fn discovery_stays_on_the_default_routes_network() {
+    // A Mac like the one this was found on: Ethernet with the default
+    // route, two bridges to teammates' computers, a tunnel.
+    let interfaces = [
+        ("lo0", "127.0.0.1", 8),
+        ("en0", "192.168.1.5", 24),
+        ("en0", "fd12:3456::5", 64),
+        ("en0", "fe80::5", 64),
+        ("bridge100", "192.168.64.1", 24),
+        ("bridge101", "192.168.58.1", 24),
+        ("utun4", "10.8.0.2", 24),
+    ];
+    let air = Air::new();
+    air.set_network(&interfaces, Some("192.168.1.5"));
+    let network = air.network();
+    let one = found::home(&network.interfaces(), network.route(), false);
+    assert_eq!(one, [subnet("192.168.1.5", 24), subnet("fd12:3456::5", 64)]);
+    // Advertised there alone, though the listener is on every interface.
+    let endpoints: Vec<String> = [
+        "192.168.64.1",
+        "192.168.1.5",
+        "192.168.58.1",
+        "10.8.0.2",
+        "fd12:3456::5",
+    ]
+    .iter()
+    .map(|host| network::endpoint(host, 8788))
+    .collect();
+    let (_, advertised) = advertised_addresses(&endpoints, &one, false).unwrap();
+    let advertised: Vec<String> = advertised.iter().map(ToString::to_string).collect();
+    assert_eq!(advertised, ["192.168.1.5", "fd12:3456::5"]);
+
+    let (laptop, grizzly) = two(&air).await;
+    // Looked on there alone; a row at a bridge's address is dropped.
+    air.say(heard_at("192.168.64.7", 2, "Bridged"));
+    air.say(heard_at("10.8.0.9", 3, "Tunnelled"));
+    air.say(heard_at("192.168.1.9", 4, "Home"));
+    let look = laptop
+        .remote
+        .discover(None, false, CancellationToken::new())
+        .unwrap();
+    until("a row is found", || {
+        !read(&laptop, &look.id).desks.is_empty()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let rows = read(&laptop, &look.id).desks;
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["Home"]);
+    let on: Vec<String> = air.looked_on()[0].iter().map(ToString::to_string).collect();
+    assert_eq!(on, ["192.168.1.5", "fd12:3456::5"]);
+    // A found claim from a bridge's or the tunnel's subnet is answered as
+    // a closed window; from the default route's, taken.
+    let me = laptop.remote.status_desktop_id();
+    let (id, _) = invite_here(&grizzly);
+    assert!(grizzly.remote.advertising(&id));
+    for peer in ["192.168.64.7", "192.168.58.9", "10.8.0.9"] {
+        let claimed = grizzly.remote.claim_v2(
+            &key_of(&laptop),
+            &found_claim(&[2; 32], &me),
+            Some(peer.parse().unwrap()),
+        );
+        assert_eq!(
+            claimed.err().as_deref(),
+            Some("Pairing is closed."),
+            "{peer}"
+        );
+        assert!(grizzly.remote.advertising(&id));
+    }
+    let claimed = grizzly
+        .remote
+        .claim_v2(
+            &key_of(&laptop),
+            &found_claim(&[2; 32], &me),
+            Some("192.168.1.77".parse().unwrap()),
+        )
+        .unwrap();
+    assert!(matches!(claimed, Claimed::Linked(_, Some(_))));
+    // A row handed back at a bridge's address is not claimed.
+    let bridged = FoundDesk {
+        at: vec!["https://192.168.64.7:8788".into()],
+        ..rows[0].clone()
+    };
+    assert_eq!(
+        laptop.remote.link_found(bridged).await.unwrap_err(),
+        found::NOT_VERIFIED
+    );
+    // No default route: nothing advertised, and an empty look.
+    air.set_network(&interfaces, None);
+    let (id, _) = invite_here(&grizzly);
+    assert!(!grizzly.remote.advertising(&id));
+    let started = air.looks_started();
+    let look = laptop
+        .remote
+        .discover(None, false, CancellationToken::new())
+        .unwrap();
+    until("the look gave up", || !read(&laptop, &look.id).listening).await;
+    assert_eq!(read(&laptop, &look.id).desks.len(), 0);
+    assert_eq!(air.looks_started(), started);
+}
+
+/// A look that holds all the rows it may show ends: nothing more would be
+/// shown, so nothing more is heard. Its rows stay.
+#[tokio::test]
+async fn a_look_ends_when_its_rows_are_full() {
+    let air = Air::new();
+    let laptop = desk("clementine", "Clementine").await;
+    laptop.remote.use_network(air.network());
+    for key in 1..=found::ROWS_MAX {
+        let key = u8::try_from(key).unwrap();
+        air.say(heard_at("127.0.0.1", key, &format!("Desk {key}")));
+    }
+    let look = laptop
+        .remote
+        .discover(None, false, CancellationToken::new())
+        .unwrap();
+    until("the full look ended", || {
+        air.looks_started() == 1 && air.looks() == 0
+    })
+    .await;
+    let ended = read(&laptop, &look.id);
+    assert!(!ended.listening);
+    assert_eq!(ended.desks.len(), found::ROWS_MAX);
+    // One fewer, and it still listens.
+    let air = Air::new();
+    laptop.remote.use_network(air.network());
+    for key in 1..found::ROWS_MAX {
+        let key = u8::try_from(key).unwrap();
+        air.say(heard_at("127.0.0.1", key, &format!("Desk {key}")));
+    }
+    let look = laptop
+        .remote
+        .discover(None, false, CancellationToken::new())
+        .unwrap();
+    until("seven rows", || {
+        read(&laptop, &look.id).desks.len() == found::ROWS_MAX - 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(read(&laptop, &look.id).listening);
+    assert_eq!(air.looks(), 1);
+}
+
+/// A look whose library keeps more than [`found::KEPT_MAX`] records, or
+/// cannot say how many, ends, and drops its daemon. Its rows stay.
+#[tokio::test]
+async fn a_look_ends_when_it_has_heard_too_much() {
+    let air = Air::new();
+    let (laptop, grizzly) = two(&air).await;
+    invite_here(&grizzly);
+    air.set_kept(Some(found::KEPT_MAX));
+    let look = laptop
+        .remote
+        .discover(None, false, CancellationToken::new())
+        .unwrap();
+    until("a row is found", || {
+        !read(&laptop, &look.id).desks.is_empty()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(read(&laptop, &look.id).listening, "at the bound it listens");
+    assert_eq!(air.looks(), 1);
+    air.set_kept(Some(found::KEPT_MAX + 1));
+    until("past it, the look ended", || air.looks() == 0).await;
+    let ended = read(&laptop, &look.id);
+    assert!(!ended.listening);
+    assert_eq!(ended.desks.len(), 1);
+    // A library that cannot say ends a look too.
+    air.set_kept(None);
+    let look = laptop
+        .remote
+        .discover(None, false, CancellationToken::new())
+        .unwrap();
+    until("unreadable, the look ended", || {
+        air.looks_started() == 2 && air.looks() == 0
+    })
+    .await;
+    assert!(!read(&laptop, &look.id).listening);
 }

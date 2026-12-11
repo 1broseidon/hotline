@@ -779,7 +779,7 @@
 	/* A refusal under a form's field sits 12px under its last hint, and 20px above the keys. */
 	/* A refusal with rows under it (Desktops' wrong code, over its add rows) keeps them off its fill. */
 	.set-rows > .refusal:has(+ .set-row) {
-		margin-bottom: 8px;
+		margin-bottom: 12px;
 	}
 	.set-rows > .set-form-row[data-wide] + .refusal {
 		margin-top: 0;
@@ -1115,6 +1115,10 @@
 		font-size: var(--text-xl);
 		line-height: var(--text-xl--line-height);
 		letter-spacing: 0.08em;
+	}
+	/* Spent: the other desk took it, so its name and Done carry the page. */
+	.set-code[data-spent] {
+		color: var(--ink-2);
 	}
 	.set-search-row {
 		min-height: 44px;

@@ -171,7 +171,11 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 				{code !== null ? (
 					<Group title="Code">
 						<Row
-							title={<span className="set-code selectable">{spacedCode(code.code)}</span>}
+							title={
+								<span className="set-code selectable" data-spent={(code.found !== undefined && foundLink.taken) || undefined}>
+									{spacedCode(code.code)}
+								</span>
+							}
 							detail={code.found === undefined ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
 						/>
 						{code.found !== undefined && said}

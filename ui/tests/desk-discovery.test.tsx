@@ -204,10 +204,13 @@ describe("discovered desks on Add a desk", () => {
 		await tick();
 		expect(button("Done").disabled).toBe(true);
 		expect(text()).toContain("Type it on Grizzly");
+		expect(document.querySelector(".set-code")?.hasAttribute("data-spent")).toBe(false);
 		taken = true;
 		await tick();
 		expect(button("Done").disabled).toBe(false);
 		expect(text()).toContain("Grizzly took the code");
+		// The spent code steps back for the name and Done.
+		expect(document.querySelector(".set-code")?.hasAttribute("data-spent")).toBe(true);
 		expect(text()).not.toContain("Type it on");
 		await click("Done");
 		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ deskId: "grizzly-id", yes: true }]);

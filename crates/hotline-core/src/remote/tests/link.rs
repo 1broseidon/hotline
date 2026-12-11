@@ -13,12 +13,12 @@ use crate::test_support::until;
 mod floor;
 mod invited;
 
-struct Linked {
-    root: tempfile::TempDir,
-    log: Log,
-    room: Arc<Room>,
-    remote: Arc<Remote>,
-    store: Arc<MemoryStore>,
+pub(super) struct Linked {
+    pub(super) root: tempfile::TempDir,
+    pub(super) log: Log,
+    pub(super) room: Arc<Room>,
+    pub(super) remote: Arc<Remote>,
+    pub(super) store: Arc<MemoryStore>,
 }
 
 fn answers(who: &str) -> Scripted {
@@ -42,7 +42,7 @@ fn answers(who: &str) -> Scripted {
 }
 
 /// A desk with one teammate on scripted agents, its listener on.
-async fn desk(id: &str, name: &str) -> Linked {
+pub(super) async fn desk(id: &str, name: &str) -> Linked {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(MemoryStore::default());
     let log = Log::open(root.path());
@@ -94,7 +94,7 @@ async fn connect(laptop: &Linked, grizzly: &Linked) {
         .claim(&invitation.payload, "Laptop")
         .await
         .unwrap();
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     let client::Paired::Desk(paired) = invited.paired else {
         panic!("a desktop invitation pairs a desk");
     };
@@ -227,7 +227,7 @@ fn state(desk: &Linked) -> Option<DeskLinkState> {
         .map(|link| link.state)
 }
 
-fn knows(desk: &Linked, name: &str) -> bool {
+pub(super) fn knows(desk: &Linked, name: &str) -> bool {
     desk.remote
         .desk_links()
         .unwrap()
@@ -1056,6 +1056,7 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
             asking: false,
             unconfirmed: None,
             ask_open: false,
+            found: false,
             endpoints: None,
         },
     )
@@ -1431,6 +1432,7 @@ fn link_record(
         asking: false,
         unconfirmed: None,
         ask_open: false,
+        found: false,
         endpoints,
     }
 }

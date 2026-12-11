@@ -49,6 +49,15 @@ license beside a copy. The rest:
 r-efi also offers LGPL-2.1-or-later, as an alternative to MIT and
 Apache-2.0; the gate passes it on those.
 
+### Same-network discovery
+
+Add a desk finds desks on the local network with mdns-sd (Apache-2.0 OR
+MIT, Han Xu), pinned to 0.22.1 with its default features off. It brought
+flume (Apache-2.0 OR MIT), spin (MIT), socket-pktinfo (MIT) and a second
+if-addrs, 0.15 (MIT OR BSD-3-Clause, as 0.14 already in the tree). All
+keep the copyright and license beside a copy; none adds a license to the
+allow list.
+
 ### DiceBear's styles
 
 A teammate's face drawn on the desk comes from dicebear-core (MIT,

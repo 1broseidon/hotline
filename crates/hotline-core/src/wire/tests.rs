@@ -1462,6 +1462,7 @@ mod consent;
 #[cfg(unix)]
 mod cookie_asks;
 mod deltas;
+mod discovery;
 mod door;
 mod files;
 mod inbound;

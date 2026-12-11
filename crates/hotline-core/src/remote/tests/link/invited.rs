@@ -20,7 +20,7 @@ async fn invited(laptop: &Linked, grizzly: &Linked) -> (SealedPairing, LinkInvit
 /// [`invited`], confirmed at grizzly, and up on both desks.
 async fn linked(laptop: &Linked, grizzly: &Linked) {
     let (invitation, _) = invited(laptop, grizzly).await;
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     until("linked both ways", || {
         knows(laptop, "Lou") && knows(grizzly, "Clementine")
     })
@@ -82,7 +82,7 @@ async fn link_claim_stores_the_proven_key_not_a_named_one() {
         .await
         .unwrap();
     assert_eq!(reply["deskId"], grizzly.remote.status_desktop_id());
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     let kept = crate::linked::record(&grizzly.log, "somebody").unwrap();
     assert_eq!(kept.key, Some(URL_SAFE_NO_PAD.encode(public)));
     assert_eq!(kept.unconfirmed, None);
@@ -204,7 +204,7 @@ async fn same_desk_claiming_again_refreshes_one_record() {
         before.endpoints
     );
     assert_eq!(state(&grizzly), Some(DeskLinkState::Connected));
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     let after = record(&grizzly, &laptop).unwrap();
     assert_eq!(
         after.endpoints,
@@ -214,7 +214,7 @@ async fn same_desk_claiming_again_refreshes_one_record() {
     assert_eq!(crate::linked::records(&grizzly.log).len(), 1);
     // From the laptop, through the real command, the same: one record each.
     let (invitation, _) = invited(&laptop, &grizzly).await;
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     assert_eq!(crate::linked::records(&grizzly.log).len(), 1);
     assert_eq!(crate::linked::records(&laptop.log).len(), 1);
 }
@@ -272,7 +272,7 @@ async fn kept_after_yes(grizzly: &Linked, endpoints: Value) -> Option<LinkReach>
         .await
         .unwrap();
     assert!(reply["deskId"].is_string(), "{endpoints}: {reply}");
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     let kept = crate::linked::record(&grizzly.log, "somebody")
         .unwrap()
         .endpoints;
@@ -427,7 +427,7 @@ async fn unconfirmed_link_dials_nothing_and_lists_no_teammates() {
         );
     }
     // Yes: both list it, with the other's teammates.
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     until("linked both ways", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })
@@ -445,7 +445,7 @@ async fn both_desks_show_the_same_code_for_a_link() {
         .pairing_claim(&invitation.id)
         .unwrap()
         .unwrap();
-    assert_eq!(shown.code, claimed.code);
+    assert_eq!(shown.code, Some(claimed.code.clone()));
     assert_eq!(shown.kind, PairKind::Desk);
     assert_eq!(claimed.desk_id, grizzly.remote.status_desktop_id());
 }
@@ -455,7 +455,7 @@ async fn no_to_a_link_deletes_it_on_both_desks() {
     let laptop = desk("clementine", "Clementine").await;
     let grizzly = desk("lou", "Lou").await;
     let (invitation, _) = invited(&laptop, &grizzly).await;
-    grizzly.remote.confirm(&invitation.id, false).unwrap();
+    grizzly.remote.confirm(&invitation.id, false, None).unwrap();
     assert!(record(&grizzly, &laptop).is_none());
     // The laptop's waits out its last chance to be let in, then goes too.
     assert!(record(&laptop, &grizzly).is_some());
@@ -474,7 +474,7 @@ async fn an_unanswered_link_is_deleted_after_five_minutes() {
     assert!(record(&grizzly, &laptop).is_some());
     grizzly.remote.sweep_unconfirmed(now() + 5 * 60_000 + 1);
     assert!(record(&grizzly, &laptop).is_none());
-    assert!(grizzly.remote.confirm(&invitation.id, true).is_err());
+    assert!(grizzly.remote.confirm(&invitation.id, true, None).is_err());
 }
 
 /// Stands `desk` in on the relay `relay` serves, as "Pair a relay" does.
@@ -537,9 +537,9 @@ async fn two_desktops_link_through_a_shared_relay() {
             .unwrap()
             .unwrap()
             .code,
-        claimed.code
+        Some(claimed.code)
     );
-    home.remote.confirm(&invitation.id, true).unwrap();
+    home.remote.confirm(&invitation.id, true, None).unwrap();
 
     // Neither reaches the other but through the relay, whichever dials.
     let (home_id, laptop_id) = (
@@ -843,7 +843,7 @@ async fn an_invitation_naming_loopback_is_never_dialled() {
         .unwrap();
     assert_eq!(target.url, endpoint);
     assert_eq!(target.public, None);
-    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
     until("linked both ways", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })

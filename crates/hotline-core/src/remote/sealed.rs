@@ -27,6 +27,11 @@ pub(crate) fn pair_code(handshake_hash: &[u8]) -> String {
         .chain_update(b"hotline/pair-code/1")
         .chain_update(handshake_hash)
         .finalize();
+    six_digits(&digest)
+}
+
+/// Six digits from a digest: its first 20 bits, modulo a million.
+pub(crate) fn six_digits(digest: &[u8]) -> String {
     let bits =
         (u32::from(digest[0]) << 12) | (u32::from(digest[1]) << 4) | (u32::from(digest[2]) >> 4);
     format!("{:06}", bits % 1_000_000)

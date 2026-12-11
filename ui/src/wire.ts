@@ -21,9 +21,11 @@ import type {
 	CookieSite,
 	CookieSources,
 	Credential,
+	DeskDiscovery,
 	DeskLink,
 	EffortChoices,
 	FileChunk,
+	FoundLink,
 	GlobalSearchHit,
 	HarnessUpdate,
 	HarnessUpdates,
@@ -155,6 +157,12 @@ type Results = {
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */
 	"desks.link_with": LinkInvited;
 	"desks.link_accept": { deskId: string; name: string };
+	/** A look for desks on this computer's network: what it heard so far, and whether it still listens. The desk's own window only. */
+	"desks.discover": DeskDiscovery;
+	/** A link claimed from a found desk: the code to type on that desk. */
+	"desks.link_found": LinkInvited;
+	/** With no `yes`, whether that desk took the code; yes opens the link, no deletes it. */
+	"desks.link_settle": FoundLink | null;
 	"desks.unlink": null;
 	"desks.take_messages": null;
 	/** The person's answer to a linked desk's ask to turn this desk's side on. */

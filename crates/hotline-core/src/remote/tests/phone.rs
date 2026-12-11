@@ -1060,7 +1060,7 @@ async fn a_pairing_whose_reply_never_left_is_rolled_back_and_can_be_claimed_agai
     let (_, public) = sealed::keypair().unwrap();
     let claim =
         serde_json::to_vec(&json!({"secret": pairing.payload.secret, "name": "Phone"})).unwrap();
-    let Ok(v2::Claimed::Granted(_, undo)) = h.remote.claim_v2(&public, &claim) else {
+    let Ok(v2::Claimed::Granted(_, undo)) = h.remote.claim_v2(&public, &claim, None) else {
         panic!("the claim is granted");
     };
     assert!(h.remote.authenticate_v2(&public).is_some());
@@ -1073,7 +1073,7 @@ async fn a_pairing_whose_reply_never_left_is_rolled_back_and_can_be_claimed_agai
     assert!(saved.grants.is_empty());
     // The phone, which never heard back, tries again with the same invitation.
     assert!(matches!(
-        h.remote.claim_v2(&public, &claim),
+        h.remote.claim_v2(&public, &claim, None),
         Ok(v2::Claimed::Granted(..))
     ));
     assert!(h.remote.pairing_result(&pairing.id).unwrap().is_some());

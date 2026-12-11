@@ -1,8 +1,11 @@
 import { type ReactNode, useState } from "react";
 import { linkDeskWith } from "../deskLinks";
+import type { FoundDesk } from "../generated/contract";
+import { wire } from "../wire";
+import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
 import { keepPairedRelay, spacedCode } from "./RemoteSection";
-import { Refusal } from "../ui/Refusal";
+import { Refusal, type Refused } from "../ui/Refusal";
 import { Group } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
 import { FormFoot, FormRow, Footnote, PrimaryButton, Row, TextKey } from "./settings/Rows";
@@ -48,8 +51,15 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [addedRelay, setAddedRelay] = useState<string | null>(null);
-	// The code a desktop or desk claim shows here until the other computer confirms it.
-	const [code, setCode] = useState<{ code: string; deskId?: string } | null>(null);
+	// The code a desktop or desk claim shows here until the other computer confirms it. A link
+	// claimed from a found desk (`found`) is the other way round: its code is typed there, and
+	// Done here opens it once that desk took it (task-606, discovery D.4).
+	const [code, setCode] = useState<{ code: string; deskId?: string; found?: { deskId: string; name: string } } | null>(null);
+	// Desks found on this network, while the page is open on Link desks.
+	const discovered = useDiscovered(route === "linked" && code === null);
+	const foundLink = useFoundLink(code?.found?.deskId ?? null);
+	// What refused a found desk's row, said under the Discovered list, by that desk's name.
+	const [foundRefused, setFoundRefused] = useState<Refused | null>(null);
 
 	const pasted = link.trim().startsWith("hotline://pair");
 	const ready = route === "linked" || way === "link" ? pasted : sshTarget(target.trim());
@@ -57,6 +67,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 	const linkDesks = async () => {
 		setBusy(true);
 		setRefusal(null);
+		setFoundRefused(null);
 		try {
 			const invited = await linkDeskWith(link.trim());
 			setLink("");
@@ -64,6 +75,34 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 		} finally {
+			setBusy(false);
+		}
+	};
+
+	const linkFound = async (desk: FoundDesk) => {
+		setBusy(true);
+		setRefusal(null);
+		setFoundRefused(null);
+		try {
+			const invited = await wire.command("desks.link_found", { desk });
+			setLink("");
+			setCode({ code: invited.code, found: { deskId: invited.deskId, name: invited.name } });
+		} catch (error) {
+			setFoundRefused(foundRefusal(desk.name, error));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	/** Done, or Cancel, on a link claimed from a found desk: the person's answer, then back to Desks. */
+	const settleFound = async (yes: boolean) => {
+		setBusy(true);
+		setRefusal(null);
+		try {
+			await foundLink.settle(yes);
+			back.onBack();
+		} catch (error) {
+			setRefusal(error instanceof Error ? error.message : String(error));
 			setBusy(false);
 		}
 	};
@@ -102,7 +141,8 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 	};
 
 	const done = () => {
-		if (code?.deskId !== undefined) onOpen(code.deskId);
+		if (code?.found !== undefined) void settleFound(true);
+		else if (code?.deskId !== undefined) onOpen(code.deskId);
 		else back.onBack();
 	};
 
@@ -121,6 +161,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 			<form
 				onSubmit={(event) => {
 					event.preventDefault();
+					if (code?.found !== undefined && (!foundLink.taken || busy)) return;
 					if (code !== null) done();
 					else if (!ready || busy) return;
 					else if (route === "linked") void linkDesks();
@@ -129,7 +170,15 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 			>
 				{code !== null ? (
 					<Group title="Code">
-						<Row title={<span className="set-code selectable">{spacedCode(code.code)}</span>} detail="Confirm on the other desk" />
+						<Row
+							title={
+								<span className="set-code selectable" data-spent={(code.found !== undefined && foundLink.taken) || undefined}>
+									{spacedCode(code.code)}
+								</span>
+							}
+							detail={code.found === undefined ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
+						/>
+						{code.found !== undefined && said}
 					</Group>
 				) : (
 					<>
@@ -147,6 +196,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 								</div>
 							</Group>
 						)}
+						{route === "linked" && <DiscoveredGroup rows={discovered} busy={busy} said={foundRefused !== null && <Refusal {...foundRefused} />} onChoose={(desk) => void linkFound(desk)} />}
 						{route === "open" && way === "ssh" ? (
 							<Group title="Your SSH access">
 								<FormRow wide label="Server" htmlFor="desk-ssh">
@@ -165,7 +215,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 								{said}
 							</Group>
 						) : (
-							<Group title="On the other desk">
+							<Group title={route === "linked" && discovered.length > 0 ? "Or paste a link" : "On the other desk"}>
 								{/* Where the other desk makes the link, as Pair a relay says it: quiet lines
 								 * under the field they fill, the command in the instrument face. */}
 								<FormRow wide label="Link" htmlFor={route === "linked" ? "desk-invitation" : "desk-link"}>
@@ -190,7 +240,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 										</>
 									)}
 									{/* Both invitations, a link's and a desktop's, run out two minutes after they are made (remote/v2.rs). */}
-									<span className="set-hint">Works once, for two minutes</span>
+									<span className="set-hint set-hint-after">Works once, for two minutes</span>
 								</FormRow>
 								{said}
 							</Group>
@@ -198,8 +248,13 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 					</>
 				)}
 				<FormFoot>
-					{code === null && <TextKey onClick={back.onBack}>Cancel</TextKey>}
-					<PrimaryButton type="submit" disabled={code === null && (!ready || busy)}>
+					{/* Cancel on a found link's code says no to it, which deletes it. */}
+					{(code === null || code.found !== undefined) && (
+						<TextKey disabled={code !== null && busy} onClick={code === null ? back.onBack : () => void settleFound(false)}>
+							Cancel
+						</TextKey>
+					)}
+					<PrimaryButton type="submit" disabled={code === null ? !ready || busy : code.found !== undefined && (!foundLink.taken || busy)}>
 						{code !== null ? "Done" : route === "linked" ? (busy ? "Linking…" : "Link") : busy ? "Pairing…" : "Pair"}
 					</PrimaryButton>
 				</FormFoot>

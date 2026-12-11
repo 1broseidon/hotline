@@ -143,6 +143,12 @@ pub struct Record {
     /// and lists no teammates, and it is deleted if nobody answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unconfirmed: Option<i64>,
+    /// A link this desk claimed from a desk it found on the network
+    /// (task-606, discovery), until the person here settles it: an accepted
+    /// dial does not confirm it, and nothing is said over its channel until
+    /// they press Done, which clears this and [`Self::unconfirmed`] together.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub found: bool,
 }
 
 /// How long a desk whose person said no to a linked desk's ask answers that
@@ -1090,6 +1096,7 @@ mod tests {
                 asking: false,
                 unconfirmed: None,
                 ask_open: false,
+                found: false,
                 endpoints: None,
             },
         )
@@ -1140,6 +1147,7 @@ mod tests {
                 asking: false,
                 unconfirmed: None,
                 ask_open: false,
+                found: false,
                 endpoints: None,
             },
         )
@@ -1251,6 +1259,7 @@ mod tests {
                 asking: false,
                 unconfirmed: None,
                 ask_open: false,
+                found: false,
                 endpoints: None,
             },
         )

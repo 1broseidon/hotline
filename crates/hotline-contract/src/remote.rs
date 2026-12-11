@@ -155,8 +155,59 @@ pub struct PairingPayload {
 pub struct PairingClaim {
     pub name: String,
     pub kind: PairKind,
-    /// Six digits from the claim's sealed handshake, the same on both.
-    pub code: String,
+    /// Six digits from the claim's sealed handshake, the same on both. Never
+    /// said for a claim from a desk that found this one on the network
+    /// (`found`): the person types the code that desk shows instead, so no
+    /// window and no seat can read it off this desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<String>,
+    /// The claim came from a desk that found this desk's invitation on the
+    /// network (task-606, discovery): `remote.confirm`'s yes needs `code`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub found: bool,
+}
+
+/// A desk heard on this computer's network offering a link (task-606,
+/// discovery), as `desks.discover` answers it and `desks.link_found` takes
+/// it back. Anything on the network can say anything, so the desk checks a
+/// row again when the window hands it back, as it would a pasted link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct FoundDesk {
+    /// What it calls itself, as plain text of at most 40 characters.
+    pub name: String,
+    /// Its Noise public key, base64url: what the claim is sealed to.
+    pub key: String,
+    /// Its commitment to the nonce its answer reveals, base64url.
+    pub commit: String,
+    /// At most two `https://<address>:<port>` of its own listener, each on
+    /// a private network this computer is on.
+    pub at: Vec<String>,
+    /// The generation it said, at or above the floor.
+    pub generation: u32,
+}
+
+/// One look for desks on the network (`desks.discover`): what it has heard
+/// so far, and whether it still listens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskDiscovery {
+    pub id: String,
+    pub desks: Vec<FoundDesk>,
+    pub listening: bool,
+}
+
+/// A link this desk claimed from a found desk, while it waits on the person
+/// here (`desks.link_settle`): whether that desk took the code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct FoundLink {
+    pub taken: bool,
 }
 
 /// What `desks.link_with` made: the other desk, and the code both desks

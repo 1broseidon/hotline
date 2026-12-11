@@ -39,20 +39,27 @@ pub(super) fn addresses() -> Vec<String> {
         .collect();
     ips.sort();
     ips.dedup();
-    // UDP connect selects the local route without sending a packet. Prefer the
-    // active LAN/VPN route over a Docker bridge when making the pairing QR.
-    let primary = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-        .and_then(|socket| {
-            socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
-            socket.local_addr()
-        })
-        .ok()
-        .map(|address| address.ip());
+    // Prefer the active LAN/VPN route over a Docker bridge when making the
+    // pairing QR.
+    let primary = primary();
     if let Some(index) = ips.iter().position(|ip| Some(*ip) == primary) {
         let ip = ips.remove(index);
         ips.insert(0, ip);
     }
     ips.into_iter().map(|ip| ip.to_string()).collect()
+}
+
+/// The address this computer's default route leaves from, which
+/// [`addresses`] puts first: a UDP connect selects the local route without
+/// sending a packet. None without a default route.
+pub(super) fn primary() -> Option<IpAddr> {
+    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|socket| {
+            socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
+            socket.local_addr()
+        })
+        .ok()
+        .map(|address| address.ip())
 }
 
 pub(super) fn endpoint(host: &str, port: u16) -> String {

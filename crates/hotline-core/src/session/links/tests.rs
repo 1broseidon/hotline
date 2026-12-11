@@ -69,6 +69,7 @@ fn desk_with(
             asking: false,
             unconfirmed: None,
             ask_open: false,
+            found: false,
             endpoints: None,
         },
     )
@@ -464,6 +465,7 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
             asking: false,
             unconfirmed: None,
             ask_open: false,
+            found: false,
             endpoints: None,
         },
     )
@@ -570,6 +572,7 @@ async fn a_desk_linked_with_two_lists_each_teammate_once_and_passes_nothing_betw
             asking: false,
             unconfirmed: None,
             ask_open: false,
+            found: false,
             endpoints: None,
         },
     )

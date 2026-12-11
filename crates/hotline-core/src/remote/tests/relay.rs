@@ -7,7 +7,10 @@ pub(super) async fn served() -> (tempfile::TempDir, Arc<Remote>, String) {
 }
 
 /// A served desk running agents (a room is opened), a relay, or both.
-async fn served_running(agents: bool, relay: bool) -> (tempfile::TempDir, Arc<Remote>, String) {
+pub(super) async fn served_running(
+    agents: bool,
+    relay: bool,
+) -> (tempfile::TempDir, Arc<Remote>, String) {
     let root = tempfile::tempdir().unwrap();
     let listener = loopback();
     let listen = listener.local_addr().unwrap();

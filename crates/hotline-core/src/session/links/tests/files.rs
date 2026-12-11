@@ -1570,6 +1570,7 @@ async fn a_fetch_in_flight_at_an_unlink_lands_nothing_even_after_a_relink() {
             asking: false,
             unconfirmed: None,
             ask_open: false,
+            found: false,
             endpoints: None,
         },
     )

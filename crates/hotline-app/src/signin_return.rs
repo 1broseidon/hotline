@@ -18,8 +18,9 @@
 //!   exactly that redirect with a state of its own. So a desk cannot make
 //!   the app listen for another program's sign-in.
 //! - It binds `127.0.0.1` alone, never shares a port another program or this
-//!   one already holds (no `SO_REUSEADDR`), and holds the port against the
-//!   local desk's browser while it listens (`listening`).
+//!   one already holds (no `SO_REUSEADDR`; `SO_EXCLUSIVEADDRUSE` on
+//!   Windows, where that alone does not stop a second bind), and holds the
+//!   port against the local desk's browser while it listens (`listening`).
 //! - One at a time, for one sign-in, until one valid return, a cancel, the
 //!   window that began it going away, 20 bad requests or ten minutes.
 //! - A valid return is a `GET` of exactly the redirect's path, to
@@ -207,8 +208,31 @@ fn may_begin(host: &Host, desk_id: &str) -> Result<(), &'static str> {
 fn bind_loopback(port: u16) -> std::io::Result<TcpListener> {
     let socket = TcpSocket::new_v4()?;
     socket.set_reuseaddr(false)?;
+    #[cfg(windows)]
+    exclusive(&socket)?;
     socket.bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port).into())?;
     socket.listen(16)
+}
+
+/// Windows lets another program of the same user bind an address and port
+/// already bound, unless the first socket asked for it alone; without
+/// `SO_REUSEADDR` here that is not enough there.
+#[cfg(windows)]
+fn exclusive(socket: &TcpSocket) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows::Win32::Networking::WinSock::{
+        SO_EXCLUSIVEADDRUSE, SOCKET, SOL_SOCKET, setsockopt,
+    };
+    let raw = usize::try_from(socket.as_raw_socket()).map_err(std::io::Error::other)?;
+    let on = 1_i32.to_ne_bytes();
+    // SAFETY: `raw` is the open socket `socket` owns for the whole call, and
+    // the option is one `BOOL`, the four bytes `on` holds.
+    let set = unsafe { setsockopt(SOCKET(raw), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, Some(&on)) };
+    if set == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 /// The app's one catcher, and the sign-in it is for.

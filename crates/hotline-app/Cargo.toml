@@ -99,6 +99,8 @@ async-trait = "0.1.92"
 webview2-com = "0.38"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    # The sign-in return's port, bound for this app alone (`signin_return`).
+    "Win32_Networking_WinSock",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_System_Com",

@@ -8,7 +8,7 @@ and their ledger.
 
 ## What a call keeps
 
-A call is a thread. Live voice handles conversation and lookups; `work_on_it`
+A call is a thread. Live voice handles conversation and lookups; `tell_teammate`
 starts or steers one clone using the teammate's own model, driver and grants.
 Turn by turn feeds that same thread directly. Neither interrupts the home chat.
 Results posted or sent from the thread reach chat; merely writing a file does
@@ -736,14 +736,69 @@ while a desk text call also needs the dispatcher.
 
 ## One brain, two outputs
 
-A Turn by turn call feeds utterances to the teammate's call thread. A live voice
-answers conversation and read-only lookups itself, and uses `work_on_it` for
-writes, changes and commands. Work runs on one clone on the call thread,
-using the teammate's model, harness and grants. Further instructions steer
-that clone; stop cancels it. The full call is available as its brief. Neither
-path interrupts the home session. Both sides' speech and all tool calls are
-kept on the call thread; files and full drafts are explicitly posted to chat.
-See [voice-calls.md](voice-calls.md) and ADR 0008.
+A Turn by turn call feeds utterances to the teammate's call thread. A live call
+is a layer on the teammate's main conversation (ADR 0008, amended 2026-12-07).
+The live voice reads that conversation as it goes: the current chapter's newest
+20 messages, each teammate turn with the titles of the tools it used, file
+names and where a posted line came from, and the chapter's handoff note,
+rebuilt whenever the tape changes. It answers conversation and read-only
+lookups itself and uses `tell_teammate` for writes, changes, commands and
+anything slow. That puts the person's words into the main conversation as
+their line said on the call, steered or queued as a typed line is; the front
+is told whether the work started or the conversation was busy. A separate
+piece goes to `start_helper`, a work thread of the teammate's that outlives
+the hang-up and posts its result to the chat once: said on the call while the
+person is on it, pushed after. `stop` ends one helper, the main turn or all,
+only when the person's fresh words ask
+to stop (stop, cancel, never mind, drop it, forget it, scrap that), on every
+front; "all" and an id (whole, or at least eight characters that fit one)
+reach only the main turn and the helpers a call started, never a thread
+opened at the desk or a colleague's handoff. `check_work` reads what runs now, which the
+front's context also carries. Work starts only on the person's fresh words:
+`tell_teammate` and `start_helper` (and a GPT-Live delegation naming either,
+or naming no tool) are refused in words the voice can say unless the person's words are fresh:
+of their latest turn (a turn with no words, unless a dictation is open, asked
+for nothing), heard at most two minutes ago, and not used up by a card that
+took them as its answer or by a line given to the voice to say (a result, a
+card, a notice, the desk's own lines such as "We're back on the same
+call."). A line given while the reply to those words is under way uses them
+up when that reply ends, and never more than 15 s past the later of the line
+and the words; one given at any other time uses them up at once. The rule is
+written once, in `front.rs` (`Words`), and in full in
+[security.md](security.md). A hand-off does not use the
+words up, so one request can start two pieces of work; a refused one writes
+nothing and resets none of the runaway brakes. The turn's reply is said on the call once, when
+the turn ends or waits on its helpers, and its written result stays whole in
+the chat. Hang-up ends the audio and the front; the work and its helpers run
+on and report in the chat. Both sides' speech and the front's own tool calls
+are kept on the call thread. See [voice-calls.md](voice-calls.md).
+
+The front's tools are defined and routed once, in `front.rs`, for every live
+model and the local front. An adapter translates them to its wire and nothing
+more: the contract it must keep (declare tools, deliver a call, take a result,
+take a mid-session context update, take a say-this line, report the caller's
+speech) is written in `realtime.rs`. `realtime/socket/tests/contract.rs`
+pins it in one table, a row per adapter (Grok, OpenAI, GPT-Live, Gemini
+Live), and
+`tests/call_threads/call_layer.rs` runs one scripted call against a fake
+adapter that keeps only that contract, with tools and delegating. GPT-Live
+has no tools and is given the session its own client (Codex) gives it: its
+instructions tell it, in Codex's backend words and order, to delegate
+everything but clearly self-contained small talk, in plain words, and never
+to claim a result that did not come back; the main chat and the call so far
+go as the session's `initial_items` (person `user`, teammate `assistant`),
+not in the instructions, and the rest of the context sits in a
+`<startup_context>` fence after the rules. Mid-call it is sent only what it
+cannot otherwise have (the chat gaining a message, what runs, what the call
+posted), never the call's own turns. Its adapter reports each delegation's
+text and the core routes it: plain words are `tell_teammate`, since the main
+conversation holds every tool and answers a lookup as it does work, except a
+stop on the person's own stop words (`stop`) and a question about what runs
+while something runs (`check_work`); a JSON object naming a tool the front
+holds is still that tool's call, a read tool running on the desk through the
+same desk-side tools as Grok's call to it (time limit, size cap, lease). A
+result goes back on its delegation as speakable context, unprefixed, as
+Codex sends one on this protocol.
 
 Each voice turn carries the spoken contract and the call's state: caller-turn
 count, last pointer turn, and three recent generated spoken lines. Conversation
@@ -955,7 +1010,7 @@ The desk's own calls, which name no teammate, are not threads; they stay on the
 A teammate may have its own voice (`Persona.voice`: provider, model and
 voice), picked on its card from the voices of whatever calls speak with: the
 voice front when the desk runs one (`voice.status` reports it as `front`:
-`grok`, `openai` or `gpt-live`, its model, the desk's voice for it and all its
+`grok`, `openai`, `gpt-live` or `gemini`, its model, the desk's voice for it and all its
 voices), else Turn by turn's Speech model. A direct call to that teammate
 speaks in it while calls still run on that front, or that provider and model;
 otherwise, or if the provider refuses the voice, the call uses the desk's
@@ -980,7 +1035,7 @@ The person's finalized words go to the local model instead of the
 teammate's session, because the session takes seconds to its first words
 and the local model a fraction of one. It is the second driver of the
 front's seam (`front.rs`): it talks, it looks things up, and it hands work
-over with `work_on_it`. Its tools are `work_on_it`, `remain_silent` and four
+over with `tell_teammate`. Its tools are `tell_teammate`, `remain_silent` and four
 read-only lookups (`search_thread`, `list_chapters`, `list_schedules`,
 `list_teammates`) under the teammate's lease; anything else it asks for is
 refused by the desk, so it never writes, sends or changes a setting. Work
@@ -1194,6 +1249,13 @@ untagged written result before the live model speaks it: a short line is used
 as written, a longer result is rewritten within six seconds, and failure uses
 the bounded opening. This rewrite spends the Chat budget and never changes
 what was already heard. The live provider's actual speech is the transcript.
+The rewrite is shown the last three lines the call said, so it does not open
+as they did: it goes straight to the finding, never opens with "I checked"
+or another account of what was done, and names the topic only as far as it
+takes to tell this result from others. A helper started from a call writes
+its own spoken result under the same rule (its brief, in
+`session/sides/helpers.rs`), since helpers finish beside each other and each
+writes blind to the others' results.
 
 ### How each reply was said
 
@@ -1459,13 +1521,14 @@ A call runs on a **live** model, which hears, talks and uses tools in one
 stream, or **Turn by turn**, where the teammate answers on its own model and
 the desk transcribes what is said and speaks the reply. `voice.front` in the
 room's settings is that choice: `{ "provider": "grok" | "openai" |
-"gpt-live", "credential": "xai" | "xai-subscription" | "openai" |
-"openai-codex", "voices": { "grok": "eve", "openai": "marin", "gpt-live":
-"cove" } }` for a live model, a voice kept per model so switching back finds
-it. Absent, or with no provider, means Grok Voice on the first
-connected xAI login or key: a live model is the default for calls to the
-desk and to a teammate. `openai` is GPT Realtime (`gpt-realtime-2.1`) on an
-OpenAI API key; a ChatGPT sign-in does not run it.
+"gpt-live" | "gemini", "credential": "xai" | "xai-subscription" | "openai" |
+"openai-codex" | "google", "voices": { "grok": "eve", "openai": "marin",
+"gpt-live": "cove", "gemini": "Sulafat" } }` for a live model, a voice kept
+per model so switching back finds it. Absent, or with no provider, means
+Grok Voice on the first connected xAI login or key: a live model is the
+default for calls to the desk and to a teammate. `openai` is GPT Realtime
+(`gpt-realtime-2.1`) on an OpenAI API key; a ChatGPT sign-in does not run
+it. `gemini` is Gemini Live (`gemini-4-live`) on a Google API key.
 
 Settings › Voice › Calls › Model has two groups. **Live** lists
 `capabilities.options.live`: the realtime models the desk can open on what
@@ -1474,8 +1537,10 @@ model on each login or key that runs it, so nothing is listed a call could
 not run on, and a provider that is not connected is never listed), each
 once per login or key with what it runs through beside it. Where models.dev
 knows a live model's kind, the classifier agrees it is realtime (a test
-checks), and realtime models the desk has no adapter for (Gemini Live) are
-not offered. A live model chosen earlier whose provider has since gone stays
+checks), and realtime models the desk has no adapter for (Gemini's older
+Live models, its translation model) are not offered. A window takes any live
+model `options.live` lists as chosen, so a desk with a model newer than the
+window still shows it picked rather than Turn by turn. A live model chosen earlier whose provider has since gone stays
 in the list as Not connected. **Turn by turn** is one entry,
 `{ "provider": "turn-by-turn" }`. Desks up to 0.43 wrote `"legacy"` for the
 same choice, and phones of that time still do, so it reads as Turn by turn,
@@ -1524,15 +1589,50 @@ created at `chatgpt.com/backend-api/codex/realtime/calls` with the login's
 bearer and account, joined by a sideband socket at
 `wss://api.openai.com/v1/live/<call id>`. The desk is the peer and sends
 the person's audio up as Opus over RTP, 20 ms packets at 48 kHz paced by
-the adapter and filled with silence when the microphone is quiet or held;
-the model's speech (24 kHz PCM, the front's own rate), what each side said
-and its work requests come back on the sideband. It takes no tools on the
-session: client `delegation` invokes the bridge's `work_on_it`, which runs the
-same call-thread work as the other fronts. There is no intermediate call
-assistant. A line for the person goes in on the `speakable` channel, which
-the model says in its own words rather than verbatim.
+the adapter and filled with silence when the microphone is quiet or held.
+The model's speech comes back on the same peer's `sendrecv` Opus track and
+is played as the Codex app plays it: reordered by a small jitter buffer
+(40 ms at most for a missing packet), decoded straight to 24 kHz mono (the
+front's own rate) with packet-loss concealment, and sent to the window in
+pieces of up to 60 ms; quiet between replies is dropped, and a reply's end
+waits for the rest of its speech on the track. The sideband carries a PCM
+copy of the speech, played only when no RTP comes on the track within 3 s
+(the log says which source a call uses and the codec negotiated); what
+each side said and the model's work requests come back on the sideband.
+It takes no tools on the
+session: each client `delegation` names one of the front's tools and takes
+that tool's route, as another front's tool call does. There is no
+intermediate call assistant. A line for the person, and a delegation's
+answered result, go in on the `speakable` channel, which the model says in
+its own words rather than verbatim. Each reply logs how its speech reached
+the desk (`[voice] GPT-Live reply audio:` its source, length, frames or
+chunk sizes, the largest gap between track frames, packets lost, concealed,
+late or repeated, and how late its latest piece came against the window's
+80 ms start), so a gap in the speech can be told from an artefact of
+playback (task-592). In a debug build only, `HOTLINE_VOICE_DUMP=<dir>`
+writes each GPT-Live call's track and sideband speech there as two 24 kHz
+mono WAVs, to compare. Creating the call logs the instructions' length in bytes and the HTTP status
+(`[voice] gpt-live-1-codex session=… call create:`), and each sideband
+event received, sent or held for `session.started` logs one line in the
+socket providers' style (`… +<ms>ms received event=<type>`): the type, and
+only sizes, roles, channels or an error's code besides, never words,
+instructions, ids or credentials. Speech chunks are left to the per-reply
+line. A session event says how many bytes of instructions the server
+echoes against those sent, or that it echoes none.
 The sign-in cannot use `responses` delegation: the service refuses its
-validation connection with HTTP 401. The server stops a reply itself when the person talks; the
+validation connection with HTTP 401. Its instructions go in once, when the
+call is created: the session refuses `session.update` of them
+(`immutable_field_update`), so the call's context as it changes goes on the
+quiet `commentary` channel as `session.context.append`, the parts of the
+same text that changed since the model was last given it, each whole or,
+for a long part that only gained lines, its first line and the new lines.
+That text leaves out what the call itself carried (the person's lines on
+it, the replies to them, and the tools of a turn that has said nothing
+yet) and names running work without its latest step, so it changes only
+when something reaches the chat from elsewhere, work starts or ends, or
+the call posts: when it changed with every tool the teammate ran (44
+updates in two and a half minutes on 2026-12-08), the model narrated the
+steps. The server stops a reply itself when the person talks; the
 adapter reports the person's new turn as a barge-in so the client cuts its
 playback. Lines wait for `session.started`. Creating the call is retried on
 a 5xx or an unreachable server, and a dropped sideband is joined again. A
@@ -1545,6 +1645,81 @@ a minute later. A call the server no longer knows or a failed peer asks the
 call runtime to reconnect with its transcript. A replacement that fails
 ends the live call with a persistent reason, never as Turn by turn. GPT-Live
 costs nothing against the Voice budget.
+
+`gemini` is Gemini Live (`gemini-4-live`) on a Google API key, the key the
+desk's Gemini speech uses (`hotline-voice`'s `realtime/gemini.rs`, its own
+driver: the protocol shares nothing with the other two sockets). One
+WebSocket to `generativelanguage.googleapis.com` speaks `BidiGenerateContent`
+with the key in the `x-goog-api-key` header, never in the URL. The first
+message is a `setup` holding the whole call: the standing context as the
+system instruction, the front's tools as `NON_BLOCKING` function declarations
+with `parametersJsonSchema`, the voice (Gemini's 30 prebuilt voices, the
+same list its speech offers, Sulafat first), transcription both ways, the
+context window and session resumption; nothing else is sent before
+`setupComplete`. It hears 16 kHz (`Realtime::input_rate`), so the window's
+16 kHz microphone goes up as it came, where the 24 kHz fronts take it
+resampled; it speaks 24 kHz. What the protocol leaves to the client:
+
+- A new standing context is a `contextUpdate` of the system instruction,
+  sent once the reply in progress ends, the latest winning, and not at all on
+  a connection about to be left (the next opens with it).
+- A tool result names its call by id and name. One the model should speak
+  after is scheduled `WHEN_IDLE`, one it should not `SILENT`, so no reply is
+  asked for. The two Google pages disagree on where `scheduling` goes (the
+  API reference on the response, the tools guide inside it), so both carry
+  it. A result for a call the server cancelled (`toolCallCancellation`), or
+  one asked on a connection since replaced, is not sent; a call cancelled
+  while held is never delivered.
+- A line to say (prefixed `SAY_THIS`) and a text turn are a `clientContent`
+  user turn, which cuts off a reply in progress, so each waits until the
+  model is not speaking, the caller's turn is heard and no answer is owed,
+  and goes once, one at a time.
+- The caller's words come as transcription pieces with no ordering promise
+  against the reply. They make one `Heard` per caller turn, 300 ms after the
+  last piece once the turn ended (its reply began, the reply ended, or 3 s
+  of nothing), at most 1.5 s after it ended. A tool call the model makes
+  before that turn is heard waits for it, so the core's fresh-words gate
+  sees the words first; output nobody asked for opens such a turn too, so a
+  call that comes before any transcription waits the same bounded 1.5 s. A
+  turn always ends in a `Heard`, an empty one when no words came in time, so
+  a held call goes on with the words before it already spent and is refused;
+  words that come later are their own `Heard`.
+- `interrupted`, or a `voiceActivity` start, is the caller's barge-in:
+  `SpeechStarted` once, and the rest of the cut reply is dropped until its
+  `turnComplete`. Gemini keeps only what it sent, so the played length has no
+  wire event; it is noted in the transcript a fresh session reads.
+- After a second without microphone audio the adapter sends
+  `audioStreamEnd`, so the server flushes what it holds.
+- A connection lasts about ten minutes. A `goAway` moves the call to a new
+  connection between replies (at the latest two seconds before the time it
+  gives), resumed from the latest resumable `sessionResumptionUpdate`
+  handle; that is a `Renewed` with no `Reconnecting`. A lost connection
+  reports `Reconnecting`, resumes the same way, three tries a doubling wait
+  apart, then `Renewed`. A resumed session keeps the tool calls still
+  waiting for a result, so a result that comes after the resume is sent,
+  and a call id already delivered is not delivered again if the server
+  sends it once more. A refused handle, or none, opens a fresh session
+  whose instructions carry the conversation so far, as the other fronts'
+  renewals do, with a line for each call the old session left waiting:
+  the desk took it, its answer did not reach this session, do not call it
+  again.
+- The socket is `wss` only; a plain `ws` address is taken only by the
+  tests' own server (`cfg(test)` or the `test-support` feature), so the key
+  never crosses the network in the clear.
+
+The context window is held tight in one constant: past 16,000 tokens Gemini
+drops the oldest turns down to 8,000. Every turn bills the whole retained
+context again at the audio input rate, with no caching (the Live API best
+practices), so the window decides the cost of a long call. Gemini Live is
+charged at $0.12 a minute against the Voice budget: audio heard at $3.00 and
+spoken at $12.00 a million tokens, about $0.005 and $0.018 a minute, plus
+about 12,000 tokens re-billed at three turns a minute once the window is
+full ([pricing](https://aistudio.google.com/docs/pricing)).
+
+Hotline shows no line, card or confirmation about what a provider does with
+what is sent on a key (Google's terms, for one, differ between a free-tier
+Gemini key and a paid one): the person chose the key and its terms, and
+those are between them and the provider.
 
 A call resolves the selected front from the vault at start. The core follows
 Settings when `mode` is omitted, requires live for `mode: "front"`, and accepts

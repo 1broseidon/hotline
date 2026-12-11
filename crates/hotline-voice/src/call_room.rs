@@ -7,7 +7,6 @@ use hotline_contract::{ConfigChoice, End, ModelCost, Persona, SessionInfo, Threa
 use hotline_store::log::Log;
 use serde_json::{Map, Value};
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 tokio::task_local! { pub static VOICE_COMMAND: (); }
 tokio::task_local! { pub static PROMPT_CLIENT: hotline_contract::Client; }
@@ -35,10 +34,57 @@ impl std::fmt::Display for Handed {
     }
 }
 
-/// A live request saved on the call but not yet admitted to an occupant.
-pub struct WaitingForCall {
-    pub holder: String,
-    pub done: CancellationToken,
+/// Where the person's words from a live call went in the teammate's main
+/// conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// They begin a turn of their own.
+    Started,
+    /// A turn was already running, on what the person said last (`with`,
+    /// clipped): the words join it, or wait right behind it, as a typed line
+    /// does.
+    Busy { with: String },
+}
+
+/// A helper a live call started for the teammate: a work thread of its own
+/// that belongs to the teammate, not to the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Helper {
+    /// The short id the front names it by when it checks on it or stops it.
+    pub id: String,
+    pub title: String,
+}
+
+/// What the person asked a live call to stop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StopWhat {
+    /// The main conversation's turn.
+    Main,
+    /// One helper, by the id the front was given.
+    Helper(String),
+    /// The main conversation's turn and every helper.
+    All,
+}
+
+/// What runs for a teammate now, read from the room's own state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunningWork {
+    /// The main conversation's turn, when one runs.
+    pub main: Option<WorkItem>,
+    /// Each work thread of the teammate's with a turn in flight, or helpers
+    /// of its own still running, oldest first.
+    pub helpers: Vec<WorkItem>,
+}
+
+/// One piece of running work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkItem {
+    pub id: String,
+    pub title: String,
+    /// When it started, in milliseconds since the epoch.
+    pub started_ms: i64,
+    /// What it did last: a tool's title or the start of a line it said.
+    pub last: Option<String>,
 }
 
 #[async_trait]
@@ -81,21 +127,29 @@ pub trait CallRoom: Send + Sync {
         thread: &ThreadId,
         text: &str,
     ) -> Result<Handed, String>;
-    async fn live_work(
+    /// The person's words from a live call, into the teammate's main
+    /// conversation through the door a typed line uses: written as the
+    /// person's line said on the call (`origin`), steered into a running
+    /// turn or queued behind it as typed input is, with `instruction` (how a
+    /// reply is said on the call) for the agent only. The turn's replies are
+    /// said on the call while it is up, and it keeps running after.
+    async fn tell_teammate(
         &self,
         persona: &str,
-        thread: &ThreadId,
         text: &str,
         origin: &crate::Origin,
-        cancel: &CancellationToken,
-        capability: &hotline_tools::capability::CapabilityLease,
-    ) -> Result<Option<WaitingForCall>, String>;
-    async fn cancel_work(
-        &self,
-        persona: &str,
-        thread: &ThreadId,
-        waiting: bool,
-    ) -> Result<(), String>;
+        instruction: &str,
+    ) -> Result<Told, String>;
+    /// A helper of the teammate's for a separate piece of work the person
+    /// asked for on a call: a work thread with `text` as its first line,
+    /// titled `title`. It is the teammate's, so a hang-up leaves it running.
+    async fn start_helper(&self, persona: &str, title: &str, text: &str) -> Result<Helper, String>;
+    /// The person's explicit stop, said on a call: the main conversation's
+    /// turn, one helper, or both kinds. Answers the titles of what was
+    /// running and is now stopped.
+    async fn stop_work(&self, persona: &str, what: &StopWhat) -> Result<Vec<String>, String>;
+    /// What runs for the teammate now, from the room's state.
+    fn running_work(&self, persona: &str) -> RunningWork;
     /// Nudges a direct call's teammate turn once when it has stayed silent
     /// far beyond a normal tool run after speaking its opening scope.
     fn nudge_overrun(&self, _persona: &str, _thread: &ThreadId) -> bool {
@@ -106,6 +160,9 @@ pub trait CallRoom: Send + Sync {
     /// Keeps a Turn by turn reply's spoken version on its own thread.
     fn call_spoken(&self, persona: &str, thread: &ThreadId, event: &str, spoken: &str) -> bool;
     fn voice_spoken(&self, persona: &str, event: &str, spoken: &str) -> bool;
+    /// A result posted quiet to `persona`'s main chat as `event`, to be said
+    /// on a live call, was not said: it is made loud and pushed, once.
+    fn voice_unsaid(&self, persona: &str, event: &str);
     /// The no-lead fallback may narrate a completed handoff after hang-up.
     fn voice_push(&self, persona: &str, name: &str, text: &str);
     /// Tools bound to the call and the teammate's authority.

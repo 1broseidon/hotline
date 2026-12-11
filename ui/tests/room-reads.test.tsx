@@ -104,7 +104,7 @@ function Pane({ row }: { row: RosterEntry }) {
 	useLayoutEffect(() => { layouts.push(container.textContent ?? ""); });
 	return <>
 		<ModelOf key={`picker-${row.persona.id}`} entry={row} models={[{ id: "model", name: "Model" }, { id: "other", name: "Other" }]} onSaid={noop} />
-		<Teammate key={row.persona.id} persona={row.persona} session={row.session} jobs={[]} roster={[row]}
+		<Teammate key={row.persona.id} persona={row.persona} jobs={[]} roster={[row]}
 			onSection={() => {}} onOpenInbox={() => {}} onDeleted={noop} />
 		{/* Its computer is on a page of Settings of its own, read as that page opens. */}
 		<SettingsPage key={`computer-${row.persona.id}`} section="computer" persona={row.persona} session={row.session} jobs={[]} roster={[row]} />
@@ -195,14 +195,25 @@ test("a reconnect snapshot discards cached reads and a refused read retries on r
 	expect(text()).toContain("Local effort");
 });
 
-test("a Hotline Agent teammate with no account left keeps the picker, so it can still move to an installed agent", async () => {
+test("a Hotline Agent teammate with no account left keeps the switcher, so it can still move to an installed agent", async () => {
+	const { MenuPageView } = await import("../src/components/MenuPages");
+	const stranded = entry("no-accounts");
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<ModelOf key="no-accounts" entry={entry("no-accounts")} models={[]} onSaid={noop} />);
+		root.render(
+			<MenuPageView page={{ kind: "model" }} entry={stranded} roster={[stranded]} jobs={[]} models={[]} onPage={noop} onBack={noop} onSaid={noop} onProviders={noop}
+				onOpenThread={noop} onOpenTeammateThread={noop} onFollowUp={noop} onGoToCard={noop} onAskLoop={noop} onDeleted={noop} />,
+		);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	await act(async () => container.querySelector<HTMLButtonElement>(".model-change")!.click());
-	expect(container.querySelector('.model-page[aria-label="Change agent"]')?.textContent).toContain("Agents");
+	const tabs = () => [...container.querySelectorAll<HTMLButtonElement>('.agent-strip [role="tab"]')];
+	expect(tabs().find((one) => one.getAttribute("aria-selected") === "true")?.title).toBe("Hotline Agent");
+	expect(container.querySelector(".agent-name")?.textContent).toBe("Hotline Agent");
+	await act(async () => tabs().find((one) => one.title === "Other agents")!.click());
+	const harness = [...container.querySelectorAll<HTMLButtonElement>("button.agent-row")].find((one) => one.textContent?.includes("Local harness"))!;
+	await act(async () => harness.click());
+	const asked = core().sent.filter((frame) => frame["cmd"] === "session.set_backend");
+	expect(asked.map((frame) => frame["params"])).toEqual([{ personaId: "no-accounts", backendId: "harness" }]);
 });
 
 test("a resting harness teammate's strip keeps the pretty name and effort its last live session named, never the model id", async () => {

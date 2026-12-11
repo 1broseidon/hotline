@@ -8,11 +8,50 @@
 //! before the provider's time limit and reconnects a dropped one, carrying the
 //! conversation's transcript across, so the caller sees one session for the
 //! whole call. Dropping every [`RealtimeInput`] closes it.
+//!
+//! # The adapter contract
+//!
+//! A live call is a layer on the teammate's main conversation, and any live
+//! model can sit in front of it. Everything about the front's tools (their
+//! names, descriptions, routes and what the model is told back) is defined
+//! once above this trait, in `front.rs`. An adapter never defines,
+//! special-cases or reinterprets a tool: it translates the neutral list and
+//! the calls and results to and from its wire, and nothing more. What an
+//! adapter must carry, and what the core does when a provider lacks it:
+//!
+//! - **Declare tools**: [`RealtimeConfig::tools`], sent as the provider's
+//!   function list. A provider with no tools of its own says so with
+//!   [`Realtime::delegates`]: the core then gives it instructions that tell
+//!   it to delegate in plain words, in its own client's terms, and a context
+//!   shaped for it (`front_context::Shape`); the adapter reports each
+//!   delegation as [`RealtimeEvent::Delegated`] with the model's text, which
+//!   the core routes to the tool it stands for (GPT-Live).
+//! - **Deliver a tool call**: [`RealtimeEvent::ToolCall`] with the name and
+//!   JSON arguments as the model sent them.
+//! - **Take a tool result**: [`Command::ToolResult`], answering the call or
+//!   delegation by its id; `reply` asks the model to speak after it.
+//! - **Take a mid-session context update**: [`Command::Instructions`]
+//!   replaces the standing prompt without starting a reply. The core sends it
+//!   on every change of the main chat or the call, and opens any renewed or
+//!   reconnected session with the latest. A provider that ignores it still
+//!   gets the context at the next renewal.
+//! - **Take a say-this line**: [`Command::Say`], said as given. A provider
+//!   with no speech channel takes it as a user turn prefixed [`SAY_THIS`].
+//! - **Report the caller's speech**: [`RealtimeEvent::SpeechStarted`] when the
+//!   caller starts and [`RealtimeEvent::Heard`] (empty when no words came)
+//!   when their turn ends. Without them work waits for no transcript and
+//!   barge-in is not cut, so a provider must have them.
+//!
+//! The contract is pinned by `tests/call_threads/call_layer.rs`, which runs
+//! one scripted call against a fake adapter that implements only this, both
+//! with tools and delegating: a new provider passes that test.
 
 mod diagnostics;
+pub mod gemini;
 pub mod live;
 pub mod socket;
 
+pub use gemini::GeminiLive;
 pub use live::GptLive;
 pub use socket::RealtimeSocket;
 
@@ -20,14 +59,36 @@ pub use socket::RealtimeSocket;
 /// has a channel for speech and is handed the line alone.
 pub const SAY_THIS: &str = "Say exactly this to the person, word for word, and add nothing: ";
 
-/// The front's own work tool on the call thread. GPT-Live
-/// has no session tools, and reports each of its hand-offs under this name.
-pub const WORK_ON_IT: &str = "work_on_it";
-
 use super::speech::{SpeechError, SpeechId};
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::mpsc;
+
+/// How long hanging up waits for the provider's side of the close.
+const HANG_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Hangs up a provider's socket in order (RFC 6455 5.5.1 and 7.1.1): our
+/// Close, then whatever the provider still sends, read and dropped, until
+/// its Close or the end of the stream, within [`HANG_UP_WAIT`]. Dropping the
+/// stream as soon as our Close is out leaves unread what the provider sent
+/// meanwhile, and a live voice is always sending; a socket closed with
+/// unread data is reset, not closed. The provider then sees the call drop
+/// rather than end, and on Windows it loses what it had not yet read of
+/// ours, our last events and the Close among them, as the adapter contract
+/// test's fake provider did on Windows CI while unix let it read them first.
+pub(crate) async fn hang_up<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use futures_util::StreamExt;
+    let _ = tokio::time::timeout(HANG_UP_WAIT, async {
+        if socket.close(None).await.is_err() {
+            return;
+        }
+        while let Some(Ok(_)) = socket.next().await {}
+    })
+    .await;
+}
 
 /// The largest microphone frame one push may carry: two seconds of 16 kHz.
 const FRAME_LIMIT: usize = 64 << 10;
@@ -74,6 +135,10 @@ pub enum RealtimeEvent {
         name: String,
         arguments: String,
     },
+    /// A model with no tools of its own ([`Realtime::delegates`]) handed
+    /// something over in `text`; answer with [`RealtimeInput::tool_result`]
+    /// under `call_id`. The core reads it as a call to the front's work route.
+    Delegated { call_id: String, text: String },
     /// One reply is finished: all of its audio has arrived.
     ResponseDone,
     /// The provider refused one request and kept the session as it was. The
@@ -243,10 +308,16 @@ pub trait Realtime: Send + Sync {
     /// Subscription sessions do not incur an additional metered charge.
     fn is_subscription(&self) -> bool;
     /// Whether the model calls no session tools of its own and hands every
-    /// request over as `work_on_it`, for the caller to answer with its
-    /// tools or pass on.
+    /// request over as [`RealtimeEvent::Delegated`], for the core to route
+    /// as the front's work tool.
     fn delegates(&self) -> bool {
         false
+    }
+    /// The rate the model hears at: the desk opens the session at it and
+    /// resamples the person's microphone to it, so a model that hears at
+    /// 16 kHz takes a 16 kHz microphone as it came, not resampled up and down.
+    fn input_rate(&self) -> u32 {
+        24_000
     }
     /// Connects and applies `config`. Fails, without a session, when the
     /// provider is unreachable, refuses the login or rejects the config.

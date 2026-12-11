@@ -187,6 +187,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         }
         SessionUpdate::ToolCall(call) => {
             pen.flush().await;
+            desk_name_shared(live, Some(call.kind), Some(&call.title)).await;
             let searched = searched_web(live, &call.title, call.raw_input.as_ref());
             let line = ToolLine {
                 files: changed_files(call.kind, &call.locations, &call.content),
@@ -221,13 +222,19 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 })
                 .await;
             }
-            launched(pen, &line.kind, call.raw_output.as_ref());
+            launched(
+                pen,
+                &line.kind,
+                call.raw_output.as_ref(),
+                call.raw_input.as_ref(),
+            );
             let finished = finished(call.status, &call.content)
                 .map(|done| with_raw_output(live, done, call.raw_output.as_ref()))
                 .map(|done| with_desk_answer(live, &line.kind, done));
             let files = line.files.clone();
             lock(pen.tools).insert(call.tool_call_id.0.to_string(), line);
             if let Some((ok, output, images)) = finished {
+                desk_step_ended(live, &call.tool_call_id.0, ok).await;
                 if ok && !files.is_empty() {
                     pen.emit(Update::ToolFiles {
                         call_id: call.tool_call_id.0.to_string(),
@@ -246,6 +253,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         }
         SessionUpdate::ToolCallUpdate(update) => {
             let call_id = update.tool_call_id.0.to_string();
+            desk_name_shared(live, update.fields.kind, update.fields.title.as_deref()).await;
             let terminal = Terminal::of(update.meta.as_ref());
             // Output a command in the background wrote is its run's, not the
             // call's, whose result came when it was sent there; it is taken
@@ -311,6 +319,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                         .or_else(|| {
                             own_tool(
                                 &live.backend_id,
+                                fields.kind,
                                 update.meta.as_ref(),
                                 fields.raw_input.as_ref(),
                                 fields
@@ -352,9 +361,14 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 .status
                 .is_some_and(|status| status == acp::ToolCallStatus::Completed)
             {
-                launched(pen, &line.kind, fields.raw_output.as_ref());
+                launched(
+                    pen,
+                    &line.kind,
+                    fields.raw_output.as_ref(),
+                    fields.raw_input.as_ref(),
+                );
             } else {
-                launched(pen, &line.kind, None);
+                launched(pen, &line.kind, None, fields.raw_input.as_ref());
             }
             match fields.status.and_then(|status| finished(status, &content)) {
                 Some((ok, output, images)) => {
@@ -368,6 +382,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                         with_raw_output(live, (ok, output, images), fields.raw_output.as_ref());
                     let (ok, output, images) =
                         with_desk_answer(live, &line.kind, (ok, output, images));
+                    desk_step_ended(live, &call_id, ok).await;
                     // Its result came, and its terminal stays open: the
                     // command was sent to the background and runs on, as a
                     // run of its own started by this call. The call is
@@ -435,8 +450,22 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         // A subagent's own pickers are not the conversation's.
         SessionUpdate::CurrentModeUpdate(_) | SessionUpdate::ConfigOptionUpdate(_)
             if pen.child.is_some() => {}
+        // As the mode the session opened in, through `modes::current`: a
+        // process started in Always approve shows it unless the session
+        // says it does not act, and one that was not is never shown in it.
         SessionUpdate::CurrentModeUpdate(mode) => {
-            lock(&live.session).info.current_mode_id = Some(mode.current_mode_id.0.to_string());
+            let mut session = lock(&live.session);
+            let launched = live
+                .launched_always_approve
+                .load(Ordering::SeqCst)
+                .then_some(super::modes::RUN_EVERYTHING);
+            session.info.current_mode_id = super::modes::current(
+                &live.backend_id,
+                launched,
+                Some(mode.current_mode_id.0.to_string()),
+                &session.info.modes,
+            );
+            drop(session);
             live.publish_info();
         }
         SessionUpdate::ConfigOptionUpdate(update) => {
@@ -489,6 +518,37 @@ pub(super) async fn ask_permission(
         ));
         return;
     }
+    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
+    desk_name_shared(
+        &live,
+        request.tool_call.fields.kind,
+        request.tool_call.fields.title.as_deref(),
+    )
+    .await;
+    if antigravity
+        && lock(&live.desk_approvals).may_answer()
+        && let Some((allow, tool)) = desk_tool_allowed(&request)
+    {
+        lock(&live.desk_approvals).approved(&request.tool_call.tool_call_id.0, &tool);
+        let _ = responder.respond(RequestPermissionResponse::new(
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(allow)),
+        ));
+        return;
+    }
+    // What still asks of a process started in Always approve is what Grok
+    // keeps asking on purpose (its deny and ask rules and hooks, plan-mode
+    // approvals, questions to the person, an organisation's lock), so it is
+    // a card like any other. Its shape is logged, to learn what comes: the
+    // tool's kind, the kinds and count of the options, and the title's
+    // length; never the title or the input, which can carry a command line
+    // and what is in it.
+    if live.launched_always_approve.load(Ordering::SeqCst) {
+        eprintln!(
+            "[acp] {}: {}",
+            live.backend_id,
+            request_shape(&live, &request)
+        );
+    }
     let request_id = new_id();
     let title = describe_request(&live, &request.tool_call);
     let mut options: Vec<CardOption> = request
@@ -502,7 +562,6 @@ pub(super) async fn ask_permission(
                 .and_then(|kind| kind.as_str().map(str::to_string)),
         })
         .collect();
-    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
     // Antigravity's server options, the only ones its answer may name.
     let mut answerable = None;
     if antigravity {
@@ -568,6 +627,71 @@ pub(super) async fn ask_permission(
     });
 }
 
+/// The single approval of an Antigravity request to run one of the desk's own
+/// tools, which the desk gives without a card. `agy acp` (1.5.27, default
+/// mode) asks before every call of a client's MCP tool, titled
+/// `Run mcp_hotline_<tool>`, where the packaged server never asked: a card for
+/// each `post_to_chat` would be the desk asking the person whether a teammate
+/// may use the desk. Each desk tool that reaches past the desk asks the person
+/// itself (`send`'s card, `request_credential`, `ask_cookies`). The request is
+/// known by its kind, title and input ([`super::antigravity::desk_tool`]),
+/// and is answered with the server's single approval, never a standing one;
+/// a request that offers none, or any other, is a card as before. Since the
+/// name can be a person's own server's, each answer is confirmed when its step
+/// ends by the desk's endpoint having answered the call, or the session stops
+/// answering ([`super::antigravity::DeskApprovals`]).
+fn desk_tool_allowed(
+    request: &RequestPermissionRequest,
+) -> Option<(acp::PermissionOptionId, String)> {
+    let fields = &request.tool_call.fields;
+    let tool = super::antigravity::desk_tool(
+        fields.kind,
+        fields.title.as_deref()?,
+        fields.raw_input.as_ref(),
+    )?;
+    request
+        .options
+        .iter()
+        .find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
+        .map(|option| (option.option_id.clone(), tool.to_string()))
+}
+
+/// A request or step of Antigravity's seen: when its title shows another
+/// server sharing the desk's `mcp_hotline_` prefix, approvals stop and the
+/// tape says so once ([`super::antigravity::DeskApprovals::sighted`]).
+async fn desk_name_shared(live: &Live, kind: Option<acp::ToolKind>, title: Option<&str>) {
+    if live.backend_id != super::antigravity::ANTIGRAVITY {
+        return;
+    }
+    let Some(title) = title else {
+        return;
+    };
+    let said = lock(&live.desk_approvals).sighted(kind, title);
+    if let Some(text) = said {
+        live.emit(Update::Notice {
+            level: NoticeLevel::Warn,
+            text,
+        })
+        .await;
+    }
+}
+
+/// A step ended: when it is a desk tool's that ran without a card and the
+/// desk's endpoint never answered it, approvals stop and the tape says so
+/// once ([`super::antigravity::DeskApprovals`]).
+async fn desk_step_ended(live: &Live, call_id: &str, ok: bool) {
+    if live.backend_id != super::antigravity::ANTIGRAVITY {
+        return;
+    }
+    if let Some(text) = live.desk_step_ended(call_id, ok) {
+        live.emit(Update::Notice {
+            level: NoticeLevel::Warn,
+            text,
+        })
+        .await;
+    }
+}
+
 /// What the agent says a call does in its own few words, when its input
 /// carries them: Claude's shell and subagent tools ask the model for a short
 /// `description` of every call.
@@ -590,6 +714,45 @@ fn own_words(input: Option<&Value>) -> Option<String> {
 /// Antigravity's are read in its own shapes ([`super::antigravity`]) and said
 /// as Claude's are: `Run <command>`, `Fetch <address>`, `Write <file>` or
 /// `Edit <file>`, never its own `Run <tool>?`.
+/// A permission request as its shape alone: the tool's kind, the kinds of
+/// its options and how many, and how long its title is. Nothing the agent
+/// wrote is in it.
+pub(super) fn request_shape(live: &Live, request: &RequestPermissionRequest) -> String {
+    let kind = request
+        .tool_call
+        .fields
+        .kind
+        .map(kind_of)
+        .or_else(|| {
+            lock(&live.tools)
+                .get(request.tool_call.tool_call_id.0.as_ref())
+                .map(|line| line.kind.clone())
+        })
+        .filter(|kind| !kind.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let options: Vec<String> = request
+        .options
+        .iter()
+        .map(|option| {
+            serde_json::to_value(option.kind)
+                .ok()
+                .and_then(|kind| kind.as_str().map(str::to_string))
+                .unwrap_or_else(|| "other".to_string())
+        })
+        .collect();
+    let title = request
+        .tool_call
+        .fields
+        .title
+        .as_deref()
+        .map_or(0, |title| title.chars().count());
+    format!(
+        "permission asked in Always approve: tool kind {kind}, {} options [{}], title {title} characters",
+        options.len(),
+        options.join(", ")
+    )
+}
+
 fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
     let tools = lock(&live.tools);
     let known = tools.get(call.tool_call_id.0.as_ref());
@@ -716,9 +879,11 @@ pub(super) fn finished(
 }
 
 /// An Antigravity launch of helpers on the conversation: from now on a step
-/// of a trajectory not the conversation's is a helper's, and a finished
-/// launch's `rawOutput`, its few words, names the helpers it started.
-fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>) {
+/// of a trajectory not the conversation's is a helper's, and the launch's few
+/// words name the helpers it started: a finished launch's `rawOutput` on the
+/// packaged server, the helper's `Role` in its input on `agy acp`
+/// ([`super::antigravity::launch_words`]).
+fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>, input: Option<&Value>) {
     if kind != SUBAGENT_LAUNCH
         || pen.child.is_some()
         || pen.live.backend_id != super::antigravity::ANTIGRAVITY
@@ -727,7 +892,7 @@ fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>) {
     }
     let mut helpers = lock(&pen.live.helpers);
     helpers.launched();
-    if let Some(Value::String(words)) = finished_with {
+    if let Some(words) = super::antigravity::launch_words(finished_with, input) {
         helpers.titled(words);
     }
 }
@@ -894,7 +1059,7 @@ pub(super) fn tool_kind(
     input: Option<&Value>,
     title: &str,
 ) -> String {
-    own_tool(backend_id, meta, input, title).unwrap_or_else(|| kind_of(kind))
+    own_tool(backend_id, Some(kind), meta, input, title).unwrap_or_else(|| kind_of(kind))
 }
 
 /// Whether a kind is one this module gave a call from what the tool behind
@@ -921,11 +1086,14 @@ fn is_own_kind(kind: &str) -> bool {
 ///   call's title with the collaboration input (`senderThreadId`,
 ///   `receiverThreadIds`) and no such `_meta` (2.x). A launch that became a
 ///   subagent session is not shown.
-/// - Antigravity marks an MCP tool's call `_meta.is_mcp_tool_call` as Codex
-///   does, but names it in `_meta.mcp` (`{ tool, server }`), its input only
-///   the tool's arguments (`antigravity-acp-1.5.2-mcp.jsonl`).
+/// - Antigravity's packaged server marks an MCP tool's call
+///   `_meta.is_mcp_tool_call` as Codex does, but names it in `_meta.mcp`
+///   (`{ tool, server }`), its input only the tool's arguments
+///   (`antigravity-acp-1.5.2-mcp.jsonl`). `agy acp` sends no `_meta` and
+///   names the tool only in the call's title ([`super::antigravity::desk_tool`]).
 pub(super) fn own_tool(
     backend_id: &str,
+    kind: Option<acp::ToolKind>,
     meta: Option<&acp::Meta>,
     input: Option<&Value>,
     title: &str,
@@ -943,12 +1111,15 @@ pub(super) fn own_tool(
         Some(name) if name.starts_with(HOTLINE_TOOL_PREFIX) => return Some(name.to_string()),
         _ => {}
     }
-    // Antigravity titles every call that is not a command or an MCP tool
-    // with its tool's own name, and sends a launch's input empty.
-    if backend_id == super::antigravity::ANTIGRAVITY
-        && title.trim() == super::antigravity::LAUNCH_TITLE
-    {
-        return launch();
+    // Antigravity titles every call that is not a command with its tool's
+    // own name: a launch, and on `agy acp` a desk tool too.
+    if backend_id == super::antigravity::ANTIGRAVITY {
+        if super::antigravity::launches(title) {
+            return launch();
+        }
+        if let Some(tool) = super::antigravity::desk_tool(kind, title, input) {
+            return Some(format!("{HOTLINE_TOOL_PREFIX}{tool}"));
+        }
     }
     let collaboration = text(
         meta.and_then(|meta| meta.get("codex"))

@@ -1,29 +1,45 @@
-import { useState } from "react";
 import type { Provider } from "../generated/contract";
-import { CheckIcon } from "../icons";
-import { ProviderRow, connectionMethod, jobsOf } from "./ConnectProvider";
+import { CheckIcon, ChevronRightIcon } from "../icons";
+import { Mark, providerMark } from "../ui/Mark";
+import { connectionMethod, jobsOf } from "./ConnectProvider";
 
 /**
- * The services most people already pay for, by the name the desk lists
- * them under, with the name people call them by. They are cards; the rest
- * of the desk's list waits behind More, so the choice fits without scrolling.
+ * The plans most people already pay for and sign in to, by the name the
+ * desk lists them under, in the order Hotline Agent's card and sheet offer
+ * them, with the line each one's row says. Every other service is
+ * connected with a key, from one list.
  */
-const POPULAR: { name: string; title: string; by?: string }[] = [
-	{ name: "Anthropic", title: "Anthropic", by: "Claude" },
-	{ name: "ChatGPT", title: "ChatGPT", by: "Your plan" },
-	{ name: "OpenRouter", title: "OpenRouter", by: "Every model" },
-	{ name: "xAI", title: "xAI", by: "Grok" },
-	{ name: "Ollama Local", title: "Ollama", by: "On this computer" },
-	{ name: "GitHub Copilot", title: "Copilot", by: "GitHub" },
+const SIGN_INS: readonly { name: string; line: string }[] = [
+	{ name: "ChatGPT", line: "Your ChatGPT plan" },
+	{ name: "xAI", line: "SuperGrok or X Premium+" },
+	{ name: "GitHub Copilot", line: "Your Copilot plan" },
+	{ name: "OpenRouter", line: "Your OpenRouter account" },
 ];
 
+/** The services Hotline Agent signs in to, in that order: the card's pills, the sheet's rows. */
+export function signInServices(providers: Provider[]): Provider[] {
+	return SIGN_INS.flatMap((one) => providers.find((provider) => provider.name === one.name) ?? []);
+}
+
+/** What a sign-in's row says under its name: the plan or account it uses. */
+export function signInLine(provider: Provider): string {
+	return SIGN_INS.find((one) => one.name === provider.name)?.line ?? "";
+}
+
+/** Every other service the desk lists: the ones behind the card's "API key". */
+export function keyServices(providers: Provider[]): Provider[] {
+	const signIns = signInServices(providers);
+	return providers.filter((provider) => !signIns.includes(provider));
+}
+
 /**
- * Choosing the first service to connect, in the welcome: six cards, then
- * "N more services" opening the rest as a list. Settings › Providers lists
- * every service by name instead.
- * A service already connected shows as done on its card and leaves the list.
+ * Choosing a service to connect Hotline Agent with by a key, in the setup
+ * wizard: the services past the sign-ins as the Agent page's rows (a mark,
+ * the name over how it connects, a chevron). One already connected says so
+ * on its row, ticked, and cannot be pressed. Settings › Providers lists every
+ * service by name instead.
  */
-export function ServicePicker({
+export function KeyPicker({
 	providers,
 	connected,
 	disabled = false,
@@ -35,51 +51,58 @@ export function ServicePicker({
 	disabled?: boolean;
 	onPick(provider: Provider): void;
 }) {
-	const [more, setMore] = useState(false);
-	const cards = POPULAR.flatMap((one) => {
-		const provider = providers.find((candidate) => candidate.name === one.name);
-		return provider === undefined ? [] : [{ provider, title: one.title, by: one.by }];
-	});
-	const rest = providers.filter((provider) => !POPULAR.some((one) => one.name === provider.name));
 	return (
-		<>
-			<div className="welcome-services">
-				{cards.map(({ provider, title, by }) => {
-					const done = connected.includes(provider.name);
-					return (
-						<button
-							key={provider.id}
-							type="button"
-							className="welcome-service"
-							data-done={done ? "" : undefined}
-							disabled={disabled || done}
-							onClick={() => onPick(provider)}
-						>
-							<span className="welcome-service-title">
-								{title}
-								{done && <CheckIcon className="text-accent" />}
+		<div className="wz-rows wz-keys">
+			{keyServices(providers).map((provider) => {
+				const done = connected.includes(provider.name);
+				const line = done ? "Connected" : keyLine(provider);
+				return (
+					<button key={provider.id} type="button" className="menu-row agent-row" data-ready="" disabled={disabled || done} onClick={() => onPick(provider)}>
+						<span className="menu-row-icon">
+							<ServiceMark name={provider.name} />
+						</span>
+						<span className="menu-row-words">
+							<span className="menu-row-title">{provider.name}</span>
+							{line !== null && <span className="menu-row-under">{line}</span>}
+						</span>
+						{done ? (
+							<span className="agent-check">
+								<CheckIcon />
 							</span>
-							<span className="welcome-service-text">
-								{done ? "Connected" : [by, jobsOf(provider) ?? provider.credentialKinds.map(connectionMethod).join(" or ")].filter(Boolean).join(" · ")}
-							</span>
-						</button>
-					);
-				})}
-			</div>
-			{rest.length > 0 && (
-				<button type="button" className="control btn-quiet self-center" aria-expanded={more} onClick={() => setMore((was) => !was)}>
-					{more ? "Fewer services" : `${rest.length} more services, like Gemini and Mistral`}
-				</button>
-			)}
-			{more && (
-				<div className="grouped welcome-list">
-					{rest
-						.filter((provider) => !connected.includes(provider.name))
-						.map((provider) => (
-							<ProviderRow key={provider.id} provider={provider} disabled={disabled} onPick={() => onPick(provider)} />
-						))}
-				</div>
-			)}
-		</>
+						) : (
+							<ChevronRightIcon className="wz-chevron" />
+						)}
+					</button>
+				);
+			})}
+		</div>
+	);
+}
+
+/**
+ * What a key service's row says under its name: what it does past chat
+ * ("Chat · Images · Voice"), since every one chats; nothing when chat is
+ * all. A desk too old to say what it does gets how it connects.
+ */
+function keyLine(provider: Provider): string | null {
+	const jobs = jobsOf(provider);
+	if (jobs === undefined) return provider.credentialKinds.map(connectionMethod).join(" or ");
+	return provider.does?.some((job) => job !== "chat") === true ? jobs : null;
+}
+
+/** A service's mark, in a 16 box, as the Agent page draws an agent's: its initial when it has none. */
+export function ServiceMark({ name }: { name: string }) {
+	const mark = providerMark(name);
+	// One with no mark of its own wears its initial, as an agent with none does, so the list keeps one edge.
+	if (mark === null)
+		return (
+			<span className="agent-mark wz-initial" aria-hidden="true">
+				{name.charAt(0).toUpperCase()}
+			</span>
+		);
+	return (
+		<span className="agent-mark">
+			<Mark id={mark} size={16} />
+		</span>
 	);
 }

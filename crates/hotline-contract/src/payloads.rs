@@ -651,6 +651,16 @@ pub struct FileChunk {
     pub next: Option<i64>,
 }
 
+/// The face `avatar.preview` answers: the desk's own drawing as SVG, the
+/// same one a teammate made with that seed is kept as, before it is turned
+/// into a PNG. DiceBear art only, with no script and no image in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct AvatarPreview {
+    pub svg: String,
+}
+
 /// Selected laptop cookies, transported inside the sealed owner channel.
 /// `source_id` is a stable laptop ID, separating it from server browser imports.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -775,7 +785,7 @@ pub struct VoiceStatus {
 }
 
 /// A voice front as the desk would open it: which one (`grok`, `openai`,
-/// `gpt-live`), its model, the voice calls speak in when a teammate has none
+/// `gpt-live`, `gemini`), its model, the voice calls speak in when a teammate has none
 /// of its own, and every voice it speaks in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -872,10 +882,10 @@ pub struct CapabilityProvider {
 #[ts(export, export_to = "contract.ts")]
 pub struct CapabilityLiveModel {
     /// Which live model, as `voice.front.provider` names it: `grok`,
-    /// `gpt-live` or `openai`.
+    /// `gpt-live`, `openai` or `gemini`.
     pub front: String,
     /// The login or key it runs on, as `voice.front.credential` names it:
-    /// `xai-subscription`, `xai`, `openai-codex` or `openai`.
+    /// `xai-subscription`, `xai`, `openai-codex`, `openai` or `google`.
     pub credential: String,
     pub model_id: String,
     /// Its name for a person ("Grok Voice").

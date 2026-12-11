@@ -540,6 +540,12 @@ struct Live {
     calls: mpsc::Sender<Call>,
 }
 
+/// One count for every channel opened, however it was registered.
+fn next_generation() -> u64 {
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Links {
     fn peers(&self) -> std::sync::MutexGuard<'_, HashMap<String, Peer>> {
         self.peers.lock().unwrap_or_else(PoisonError::into_inner)
@@ -571,8 +577,7 @@ impl Links {
     /// the generation to hand back when it closes, so a channel that closes
     /// late never unregisters the one that replaced it.
     pub fn opened(&self, desk_id: &str, calls: mpsc::Sender<Call>) -> u64 {
-        static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let generation = next_generation();
         {
             let mut peers = self.peers();
             let peer = peers.entry(desk_id.to_string()).or_default();
@@ -580,6 +585,27 @@ impl Links {
             peer.error = None;
         }
         generation
+    }
+
+    /// [`Links::opened`] for a channel running under `ended`, unless the
+    /// link ended first: forgotten (its peer gone) or `ended` cancelled. A
+    /// channel that finished opening just after an unlink must not make its
+    /// peer again, live, after `forget` took it away.
+    pub fn opened_while(
+        &self,
+        desk_id: &str,
+        ended: &CancellationToken,
+        calls: mpsc::Sender<Call>,
+    ) -> Option<u64> {
+        let mut peers = self.peers();
+        let peer = peers.get_mut(desk_id)?;
+        if ended.is_cancelled() || peer.cancel.is_cancelled() {
+            return None;
+        }
+        let generation = next_generation();
+        peer.live = Some(Live { generation, calls });
+        peer.error = None;
+        Some(generation)
     }
 
     /// A channel closed, or a dial failed, with why when there is a reason
@@ -1121,5 +1147,33 @@ mod tests {
         ] {
             assert!(!row.contains(never), "{never} was kept: {row}");
         }
+    }
+
+    /// A channel that finished opening after its link was unlinked is not
+    /// registered: the unlink stays an unlink, with no live peer made again
+    /// for a desk this one no longer links with.
+    #[test]
+    fn a_channel_that_opens_after_its_link_ended_is_not_made_live_again() {
+        let links = Links::default();
+        let dialer = links.dialer("grizzly").unwrap();
+        let (calls, _waiting) = mpsc::channel::<Call>(1);
+        // Opened while linked, it is live.
+        let generation = links
+            .opened_while("grizzly", &dialer, calls.clone())
+            .unwrap();
+        assert!(links.is_open("grizzly"));
+        links.closed("grizzly", Some(generation), None);
+        assert!(!links.is_open("grizzly"));
+        // Unlinked while the next dial was opening: it finishes, and is refused.
+        links.forget("grizzly");
+        assert!(dialer.is_cancelled());
+        assert_eq!(links.opened_while("grizzly", &dialer, calls.clone()), None);
+        assert!(!links.is_open("grizzly"));
+        assert_eq!(links.state("grizzly"), (DeskLinkState::Offline, None));
+        // Linked again, a new dialer opens under its own token, never the old one.
+        let again = links.dialer("grizzly").unwrap();
+        assert_eq!(links.opened_while("grizzly", &dialer, calls.clone()), None);
+        assert!(links.opened_while("grizzly", &again, calls).is_some());
+        assert!(links.is_open("grizzly"));
     }
 }

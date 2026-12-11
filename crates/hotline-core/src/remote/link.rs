@@ -10,10 +10,12 @@
 //! permits its roster, its messages and nothing else.
 //!
 //! The channel is durable by being dialed again: a dial that fails waits
-//! with jittered backoff and tries again, for as long as the link exists.
+//! with jittered backoff and tries again, for as long as the link exists,
+//! every five minutes once the other desk has been away five (`backoff.rs`).
 //! Messages meanwhile wait in each desk's exchange queue. An authenticated
 //! refusal from the other desk means it ended the link, and this side ends
 //! it too.
+use super::backoff::Dialled;
 use super::client::{Client, OpenError};
 use super::server::Seat;
 use super::*;
@@ -324,25 +326,28 @@ impl Remote {
             let Ok(Agents { log, room, .. }) = remote.agents() else {
                 return;
             };
-            let mut tries = 0u32;
-            loop {
-                if !linked::record(log, &desk_id).is_some_and(|record| record.dials) {
-                    return;
+            // Waits out the schedule between dials, or until this computer's
+            // owner session reaches that desk, which says it is back.
+            super::backoff::keep_dialing(&desk_id, &cancel, || {
+                // Each dial borrows what the task owns.
+                let (remote, desk_id, cancel, links) = (&remote, &desk_id, &cancel, &links);
+                async move {
+                if !linked::record(log, desk_id).is_some_and(|record| record.dials) {
+                    return Dialled::Stop;
                 }
                 let opened = tokio::select! {
                     biased;
-                    () = cancel.cancelled() => return,
-                    opened = remote.open_link(&desk_id) => opened,
+                    () = cancel.cancelled() => return Dialled::Stop,
+                    opened = remote.open_link(desk_id) => opened,
                 };
                 match opened {
+                    // Unlinked while this dial was opening: the channel is
+                    // dropped unused, and nothing of the link is made again.
+                    Ok(_) if cancel.is_cancelled() => Dialled::Stop,
                     Ok(channel) => {
                         let opened = tokio::time::Instant::now();
                         session(remote.clone(), channel, desk_id.clone(), cancel.clone()).await;
-                        // A channel that stood a while starts the backoff over;
-                        // one closed at once is a desk refusing, and waits longer.
-                        if opened.elapsed() > STEP_WITHIN {
-                            tries = 0;
-                        }
+                        Dialled::Stood(opened.elapsed())
                     }
                     // Only the pinned desk can say this, and it says it when
                     // its link record is gone: it ended the link.
@@ -350,34 +355,31 @@ impl Remote {
                     // loop goes on, and the next refusal tries again.
                     Err(OpenError::Revoked) => {
                         if cancel.is_cancelled() {
-                            return;
+                            return Dialled::Stop;
                         }
-                        match room.unlinked(&desk_id).await {
-                            Ok(()) => return,
+                        match room.unlinked(desk_id).await {
+                            Ok(()) => Dialled::Stop,
                             Err(error) => {
                                 eprintln!("[link] {desk_id} could not be ended here: {error}");
                                 links.closed(
-                                    &desk_id,
+                                    desk_id,
                                     None,
                                     Some(format!(
                                         "That desk ended the link, and this desk could not end it too: {error}"
                                     )),
                                 );
+                                Dialled::Failed
                             }
                         }
                     }
                     Err(error) => {
-                        links.closed(&desk_id, None, Some(error.to_string()));
+                        links.closed(desk_id, None, Some(error.to_string()));
+                        Dialled::Failed
                     }
                 }
-                let wait = Duration::from_millis((500u64 << tries.min(6)).min(30_000));
-                tries = tries.saturating_add(1);
-                let jitter = 0.8 + (f64::from(Uuid::new_v4().as_bytes()[0]) / 255.0) * 0.4;
-                tokio::select! {
-                    () = cancel.cancelled() => return,
-                    () = tokio::time::sleep(wait.mul_f64(jitter)) => {}
                 }
-            }
+            })
+            .await;
         });
     }
 
@@ -533,7 +535,10 @@ async fn session<S>(
     let mut channel = channel.limited(FRAME_MAX);
     let mut throttled = false;
     let (calls, mut waiting) = mpsc::channel::<Call>(32);
-    let generation = links.opened(&desk_id, calls);
+    // A link ended while this channel was opening is not registered again.
+    let Some(generation) = links.opened_while(&desk_id, &cancel, calls) else {
+        return;
+    };
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;
     let mut published: Option<(Vec<LinkedTeammate>, Option<crate::contract::LinkSide>)> = None;

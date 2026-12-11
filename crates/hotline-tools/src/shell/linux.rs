@@ -177,7 +177,14 @@ fn close_abstract_sockets(process: &mut Command) {
     }
 }
 
+/// Once system bubblewrap is verified in this process, reuse the result;
+/// failures are never cached so installing bwrap takes effect without restart.
+static VERIFIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(super) fn available() -> Result<(), String> {
+    if VERIFIED.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(());
+    }
     let mut process = launcher(None, &[])?;
     process.arg("/bin/true");
     let output = process
@@ -187,7 +194,10 @@ pub(super) fn available() -> Result<(), String> {
         .stderr(Stdio::piped())
         .output();
     match output {
-        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) if output.status.success() => {
+            VERIFIED.store(true, std::sync::atomic::Ordering::Release);
+            Ok(())
+        }
         _ => Err(super::BWRAP_UNUSABLE.to_string()),
     }
 }

@@ -3,7 +3,7 @@ import type { DeviceRole, PairedRelay, RemoteStatus, SealedPairing } from "../ge
 import { allDesks, useDesks, wireFor, type Desk } from "../desks";
 import { declineRelay, forgetRelay, moveDeskToRelay, pairDeskByLink, writeClipboard } from "../native";
 import { Picker } from "../ui/Menu";
-import { Refusal } from "../ui/Refusal";
+import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { wire, type RosterEntry } from "../wire";
 import { ComputerWord, count, hostOf, shortDate } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
@@ -23,22 +23,28 @@ function cancelPairing(id: string) {
  * it after this computer's own addresses, so pairing still happens on the
  * network the phone is standing in. A page under Network.
  */
-function PublicAddressPage({ status, busy, back, where, error, onSave }: { status: RemoteStatus; busy: boolean; back: Back; where: string | undefined; error: string | null; onSave: (url: string | null) => Promise<void> }) {
+function PublicAddressPage({ status, busy, back, where, error, onSave }: { status: RemoteStatus; busy: boolean; back: Back; where: string | undefined; error: Refused | null; onSave: (url: string | null) => Promise<boolean> }) {
 	const saved = status.publicUrl ?? "";
 	const [text, setText] = useState(saved);
 	// A tunnel runs on this computer, so it reaches a listener on all host IPs
 	// through localhost, and one bound to a single address only through it.
 	const target = status.endpoint && (status.host === "all" ? `https://localhost:${new URL(status.endpoint).port}` : status.endpoint);
 	const changed = text.trim() !== saved;
+	// Back to Network only once the desk has it; refused, the page stays with
+	// the address as typed and says so, rather than closing as if it took.
+	const save = (url: string | null) =>
+		void onSave(url).then((taken) => {
+			if (taken) back.onBack();
+		});
 	return (
 		<SettingsPage title="Public address" back={back} meta={saved === "" ? "None" : hostOf(saved)} scope={where}>
 			<form
 				onSubmit={(e) => {
 					e.preventDefault();
-					void onSave(text.trim() || null).then(back.onBack);
+					save(text.trim() || null);
 				}}
 			>
-				<Group title="Address" action={saved ? <TextKey danger disabled={busy} onClick={() => void onSave(null).then(back.onBack)}>Remove</TextKey> : undefined}>
+				<Group title="Address" action={saved ? <TextKey danger disabled={busy} onClick={() => save(null)}>Remove</TextKey> : undefined}>
 					<FormRow wide label="URL" htmlFor="public-address">
 						<input id="public-address" className="field font-mono text-sm" type="url" inputMode="url" spellCheck={false} placeholder="https://desk.example.com" aria-label="Public address" value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
 						<span className="set-hint">{target ? <>Tunnel to <span className="set-mono">{hostOf(target)}</span> · self-signed</> : "Turn on Remote access first"}</span>
@@ -51,7 +57,7 @@ function PublicAddressPage({ status, busy, back, where, error, onSave }: { statu
 					</PrimaryButton>
 				</FormFoot>
 			</form>
-			{error && <Refusal message={error} />}
+			{error && <Refusal {...error} />}
 		</SettingsPage>
 	);
 }
@@ -139,7 +145,7 @@ function AddressRow({ address }: { address: string }) {
 }
 
 /** Pairing another relay from the link `hotline pair --relay --link` prints there: a page under Network. */
-function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; back: Back; where: string | undefined; error: string | null; onAdd(link: string): Promise<boolean> }) {
+function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; back: Back; where: string | undefined; error: Refused | null; onAdd(link: string): Promise<boolean> }) {
 	const [link, setLink] = useState("");
 	const ready = link.trim().startsWith("hotline://pair");
 	return (
@@ -167,7 +173,7 @@ function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; bac
 					</PrimaryButton>
 				</FormFoot>
 			</form>
-			{error && <Refusal message={error} />}
+			{error && <Refusal {...error} />}
 		</SettingsPage>
 	);
 }
@@ -175,7 +181,7 @@ function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; bac
 export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() => void) | undefined } = {}) {
 	const [status, setStatus] = useState<RemoteStatus | null>(null);
 	const [pairing, setPairing] = useState<SealedPairing | null>(null);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<Refused | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [clock, setClock] = useState(Date.now());
 	const [copied, setCopied] = useState(false);
@@ -197,12 +203,13 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 			void wire.command("remote.status", {}).then((next) => {
 				if (active && started === revision.current) setStatus(next);
 			}).catch((e: unknown) => {
-				if (active && started === revision.current) setError(String(e));
+				// A change's own refusal says more than a read that failed after it.
+				if (active && started === revision.current) setError((was) => was ?? refused("Couldn't read remote access", e));
 			}).finally(() => { refreshing = false; });
 		};
 		refresh();
 		void wire.command("remote.relays", {}).then((paired) => { if (active) setRelays(paired); }).catch((e: unknown) => {
-			if (active) setError(String(e));
+			if (active) setError((was) => was ?? refused("Couldn't read relays", e));
 		});
 		const timer = setInterval(() => { setClock(Date.now()); refresh(); }, 2000);
 		return () => { active = false; mounted.current = false; clearInterval(timer); };
@@ -224,7 +231,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 					setLinked(true);
 				}
 			} catch (e) {
-				if (active && started === revision.current) setError(String(e));
+				if (active && started === revision.current) setError(refused("Couldn't check the pairing", e));
 			} finally { polling = false; }
 		};
 		const timer = setInterval(() => void poll(), 2000);
@@ -234,27 +241,45 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 			void cancelPairing(pairing.id);
 		};
 	}, [pairing]);
-	const run = async (action: () => Promise<void>) => {
-		if (pending.current) return;
+	/**
+	 * One change at a time, refused in `words`; answers whether it was made.
+	 * `after` reads again what a step that half happened may have changed
+	 * (a relay paired whose status never came back), so no list stays stale.
+	 */
+	const run = async (words: string, action: () => Promise<void>, after?: () => Promise<void>): Promise<boolean> => {
+		if (pending.current) return false;
 		pending.current = true;
 		revision.current++;
 		setBusy(true);
 		setError(null);
-		try { await action(); } catch (e) { if (mounted.current) setError(String(e)); }
-		finally {
+		try {
+			await action();
+			return true;
+		} catch (e) {
+			if (mounted.current) setError(refused(words, e));
+			await after?.();
+			return false;
+		} finally {
 			revision.current++;
 			pending.current = false;
 			if (mounted.current) setBusy(false);
 		}
 	};
-	const configure = (enabled: boolean, host = status?.host ?? "all") => run(async () => {
+	/** The relays and the status as the desk has them now, each kept as it was when its read fails too. */
+	const reread = async () => {
+		const [paired, next] = await Promise.allSettled([wire.command("remote.relays", {}), wire.command("remote.status", {})]);
+		if (!mounted.current) return;
+		if (paired.status === "fulfilled") setRelays(paired.value);
+		if (next.status === "fulfilled") setStatus(next.value);
+	};
+	const configure = (enabled: boolean, host = status?.host ?? "all") => run("Couldn't change remote access", async () => {
 		setPairing(null);
 		setCopied(false);
 		setStatus(await wire.command("remote.configure", { enabled, host }));
 	});
 	const expiresAt = pairing ? Number(pairing.expiresAt) : 0;
 	const expired = pairing !== null && expiresAt <= clock;
-	const beginPairing = () => run(async () => {
+	const beginPairing = () => run("Couldn't link a phone", async () => {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
 		setPairing(null);
 		const next = await wire.command("remote.pairing", { cancel: false });
@@ -276,32 +301,36 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const relay = status?.relay ?? null;
 	const relayDesk = desks.find((desk) => desk.id === relay?.deskId);
 	const offered = useRelayOffer(relayDesk);
-	const relayThrough = (deskId: string | null) => run(async () => {
+	const relayThrough = (deskId: string | null) => run("Couldn't change the relay", async () => {
 		setStatus(await wire.command("remote.relay", deskId ? { deskId } : {}));
 	});
 	const addRelay = async (link: string) => {
 		let added = false;
-		await run(async () => {
+		await run("Couldn't pair the relay", async () => {
 			const kept = await keepPairedRelay(await pairDeskByLink(link));
 			setRelays(kept.relays);
-			// A desk's link pairs a desk, which the shell keeps as one.
-			if (!kept.status) throw new Error("Paired a desk · see Desks");
+			// A desk's link pairs a desk, which the shell keeps as one: said in
+			// our words, with nothing behind them, and the page stays.
+			if (!kept.status) {
+				setError({ message: "Paired a desk · see Desks" });
+				return;
+			}
 			setStatus(kept.status);
 			added = true;
-		});
+		}, reread);
 		return added;
 	};
-	const forget = (deskId: string) => run(async () => {
+	const forget = (deskId: string) => run("Couldn't forget the relay", async () => {
 		// The core keeps its chosen relay by id, and forgetting the server
 		// does not clear it: stop standing in on it first.
 		if (relay?.deskId === deskId) setStatus(await wire.command("remote.relay", {}));
 		await forgetRelay(deskId);
 		setRelays(await wire.command("remote.relays", {}));
-	});
-	const moveToRelay = (deskId: string) => run(async () => {
+	}, reread);
+	const moveToRelay = (deskId: string) => run("Couldn't move to relay", async () => {
 		await moveDeskToRelay(deskId);
 		setRelays(await wire.command("remote.relays", {}));
-	});
+	}, reread);
 	// The address it was told to listen on is no longer one of this computer's.
 	const hostGone = status?.enabled === true && host !== "all" && !status.addresses.includes(host);
 	// Remote is drawn only for this computer's own desk (a server's says where
@@ -309,15 +338,16 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const where = scope?.computer;
 	const toRemote: Back = { label: "Remote", onBack: () => setPage(null) };
 	const toNetwork: Back = { label: "Network", onBack: () => setPage("network") };
-	const problem = error || status?.error || "";
-	const refusal = problem ? <Refusal message={problem} /> : null;
+	// The listener's own state (`status.error`, "Waiting for …") is the desk's sentence, not a refusal of ours.
+	const problem: Refused | null = error ?? (status?.error ? { message: status.error } : null);
+	const refusal = problem ? <Refusal {...problem} /> : null;
 	const hostWords = host === "all" ? "All host IPs" : hostGone ? `${host} (unavailable)` : host;
 
 	if (page === "public" && status) {
-		return <PublicAddressPage key={status.publicUrl ?? ""} status={status} busy={busy} back={toNetwork} where={where} error={problem || null} onSave={(url) => run(async () => { setStatus(await wire.command("remote.public_url", url ? { url } : {})); })} />;
+		return <PublicAddressPage key={status.publicUrl ?? ""} status={status} busy={busy} back={toNetwork} where={where} error={problem} onSave={(url) => run(url ? "Couldn't save the address" : "Couldn't remove the address", async () => { setStatus(await wire.command("remote.public_url", url ? { url } : {})); })} />;
 	}
 	if (page === "relay") {
-		return <PairRelayPage busy={busy} back={toNetwork} where={where} error={problem || null} onAdd={addRelay} />;
+		return <PairRelayPage busy={busy} back={toNetwork} where={where} error={problem} onAdd={addRelay} />;
 	}
 	if (page === "network") {
 		return (
@@ -398,7 +428,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 					{offered && relayDesk && (
 						<fieldset className="set-callout m-0 min-w-0 border-0" aria-label="Relay only">
 							<Row glyph={<Glyph state="warn" />} title={`Use ${relayDesk.name} as relay?`} detail="Its desk access ends">
-								<TextKey disabled={busy} onClick={() => void run(() => declineRelay(relayDesk.id))}>
+								<TextKey disabled={busy} onClick={() => void run("Couldn't keep as desk", () => declineRelay(relayDesk.id))}>
 									Keep as desk
 								</TextKey>
 								<PrimaryButton disabled={busy} onClick={() => void moveToRelay(relayDesk.id)}>
@@ -445,7 +475,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 									<p className="set-row-detail">
 										Expires in <span className="set-mono">{Math.max(0, Math.ceil((expiresAt - clock) / 1000))}s</span>
 									</p>
-									<TextKey disabled={busy} onClick={() => void run(async () => { await writeClipboard(pairing.link); setCopied(true); })}>
+									<TextKey disabled={busy} onClick={() => void run("Couldn't copy the link", async () => { await writeClipboard(pairing.link); setCopied(true); })}>
 										{copied ? "Copied" : "Copy link"}
 									</TextKey>
 								</div>
@@ -466,7 +496,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 									onCancel={() => setAsking(null)}
 									onAct={() => {
 										setAsking(null);
-										void run(async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); });
+										void run("Couldn't revoke the phone", async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); });
 									}}
 								/>
 							) : (

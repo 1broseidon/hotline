@@ -1,12 +1,13 @@
 //! A Grok Build login's plan, read out of band from the Grok CLI's own ACP
 //! server: `grok agent stdio` started for the purpose, greeted with
-//! `initialize`, asked xAI's extension method `_x.ai/billing` with no
+//! `initialize`, asked xAI's extension method for the login's use with no
 //! parameters, and ended. The CLI reads its own sign-in, so the desk touches
-//! no token on this path; no session is opened, no model is asked, and
-//! `authenticate` is never sent, so no sign-in (and no browser) is started.
+//! no token and no sign-in file on this path; no session is opened, no
+//! model is asked, and `authenticate` is never sent, so no sign-in (and no
+//! browser) is started.
 //!
-//! Grok 1.0.97 answers with the credits payload xAI's billing endpoint gives
-//! ([`super::grok_billing::reading`]) and the plan's name beside it:
+//! Grok 1.x answers `_x.ai/billing` with the credits payload of xAI's billing
+//! endpoint ([`super::grok_billing::reading`]) and the plan's name beside it:
 //!
 //! ```json
 //! {"jsonrpc":"2.0","id":2,"result":{"config":{"creditUsagePercent":3.0,
@@ -16,19 +17,32 @@
 //!  "subscription_tier":"SuperGrok"}}
 //! ```
 //!
-//! An older CLI answers the method with JSON-RPC's -32601. Whatever keeps
-//! this read from giving a reading, the desk reads the endpoint itself
-//! (see [`super::read`]).
+//! Grok Build 2.0 (2.0.15) answers `_x.ai/billing` with -32601 and has
+//! `_x.ai/account/usage` instead, which signed out answers "Authentication
+//! required". Its signed-in answer has not been seen yet: the build names a
+//! plan's use as `usedPercent`, `period` (`weekly` or `monthly`) and
+//! `resetsAtMs`, so those are what [`usage_reading`] looks for, wherever in
+//! the answer they sit; an answer without them (a team's login, an API key,
+//! no billing data) is no reading. So the desk asks `_x.ai/billing` first,
+//! which every 1.x answers as before, and `_x.ai/account/usage` only when
+//! that is unknown.
+//!
+//! A CLI that knows neither answers -32601 to both. Whatever keeps this read
+//! from giving a reading, there is none: the desk reads no sign-in of its
+//! own (see docs/security.md, "A harness login's plan, read out of band").
 
 use super::child::Probe;
-use super::{grok_billing, plan_name};
-use crate::contract::PlanUsage;
+use super::{MONTH_MINUTES, WEEK_MINUTES, grok_billing, plan_name, status_of};
+use crate::contract::{PlanUsage, PlanWindow};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
 
-/// xAI's ACP extension method for the login's billing.
+/// xAI's ACP extension method for the login's billing, in Grok 1.x.
 const BILLING: &str = "_x.ai/billing";
+
+/// xAI's ACP extension method for the login's use, in Grok Build 2.0.
+const ACCOUNT_USAGE: &str = "_x.ai/account/usage";
 
 /// JSON-RPC's "method not found": a CLI from before the method.
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -38,7 +52,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 pub(crate) enum Unread {
     /// It could not be started.
     Unstarted,
-    /// It does not know the billing method (-32601).
+    /// It knows neither method (-32601 to both).
     OlderCli,
     /// It answered a request with an error of another kind.
     Refused,
@@ -60,6 +74,13 @@ impl std::fmt::Display for Unread {
     }
 }
 
+/// Which method answered.
+#[derive(Debug, PartialEq, Eq)]
+enum Answered {
+    Billing,
+    AccountUsage,
+}
+
 /// The login's plan, read by starting `binary` with `args` (the CLI and its
 /// ACP server's arguments, as teammates are started) in `cwd` with `env`.
 pub(crate) async fn read(
@@ -75,12 +96,17 @@ pub(crate) async fn read(
     };
     let asked = tokio::time::timeout(bound, ask(&mut probe)).await;
     probe.end().await;
-    let result = asked.map_err(|_| Unread::TimedOut)??;
-    reading(&result, now).ok_or(Unread::Unreadable)
+    let (method, result) = asked.map_err(|_| Unread::TimedOut)??;
+    match method {
+        Answered::Billing => reading(&result, now),
+        Answered::AccountUsage => usage_reading(&result, now),
+    }
+    .ok_or(Unread::Unreadable)
 }
 
-/// The handshake, then the billing request: its result.
-async fn ask(probe: &mut Probe) -> Result<Value, Unread> {
+/// The handshake, then `_x.ai/billing`, then, only when the CLI does not
+/// know that, `_x.ai/account/usage`: which answered, and its result.
+async fn ask(probe: &mut Probe) -> Result<(Answered, Value), Unread> {
     probe
         .send(&json!({
             "jsonrpc": "2.0",
@@ -101,21 +127,32 @@ async fn ask(probe: &mut Probe) -> Result<Value, Unread> {
         .await
         .ok_or(Unread::Unreadable)?
         .map_err(|_| Unread::Refused)?;
+    match request(probe, 2, BILLING).await? {
+        Ok(result) => return Ok((Answered::Billing, result)),
+        Err(Some(METHOD_NOT_FOUND)) => {}
+        Err(_) => return Err(Unread::Refused),
+    }
+    match request(probe, 3, ACCOUNT_USAGE).await? {
+        Ok(result) => Ok((Answered::AccountUsage, result)),
+        Err(Some(METHOD_NOT_FOUND)) => Err(Unread::OlderCli),
+        Err(_) => Err(Unread::Refused),
+    }
+}
+
+/// One request with no parameters: its result, or its error's code.
+async fn request(
+    probe: &mut Probe,
+    id: i64,
+    method: &str,
+) -> Result<Result<Value, Option<i64>>, Unread> {
     probe
-        .send(&json!({ "jsonrpc": "2.0", "id": 2, "method": BILLING, "params": {} }))
+        .send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": {} }))
         .await
         .map_err(|_| Unread::Unreadable)?;
     probe
-        .answer(|line| answered(line, 2))
+        .answer(|line| answered(line, id))
         .await
-        .ok_or(Unread::Unreadable)?
-        .map_err(|code| {
-            if code == Some(METHOD_NOT_FOUND) {
-                Unread::OlderCli
-            } else {
-                Unread::Refused
-            }
-        })
+        .ok_or(Unread::Unreadable)
 }
 
 /// The answer to request `id`, when this line is it: its result, or its
@@ -140,6 +177,50 @@ pub(crate) fn reading(result: &Value, at: i64) -> Option<PlanUsage> {
         .and_then(Value::as_str)
         .and_then(plan_name);
     Some(plan)
+}
+
+/// The reading `_x.ai/account/usage` gives: the first object in the answer
+/// with a `usedPercent`, its `period` and its `resetsAtMs`. An answer with
+/// no `usedPercent` anywhere is no reading.
+pub(crate) fn usage_reading(result: &Value, at: i64) -> Option<PlanUsage> {
+    let usage = used(result, 0)?;
+    let used = usage
+        .get("usedPercent")
+        .and_then(Value::as_f64)
+        .filter(|used| used.is_finite())?
+        .clamp(0.0, 100.0);
+    let (kind, minutes) = match usage.get("period").and_then(Value::as_str) {
+        Some("weekly") => ("seven_day", Some(WEEK_MINUTES)),
+        Some("monthly") => ("monthly", Some(MONTH_MINUTES)),
+        _ => ("period", None),
+    };
+    Some(PlanUsage {
+        windows: vec![PlanWindow {
+            kind: kind.to_string(),
+            used_percent: Some(used),
+            resets_at: usage.get("resetsAtMs").and_then(Value::as_i64),
+            window_minutes: minutes,
+            label: None,
+            status: status_of(used),
+        }],
+        at,
+        plan: None,
+        banked: None,
+        banked_expires_at: None,
+    })
+}
+
+/// The first object, depth first and at most four deep, with a number
+/// `usedPercent`.
+fn used(value: &Value, depth: usize) -> Option<&Value> {
+    let object = value.as_object()?;
+    if object.get("usedPercent").is_some_and(Value::is_number) {
+        return Some(value);
+    }
+    if depth >= 4 {
+        return None;
+    }
+    object.values().find_map(|inner| used(inner, depth + 1))
 }
 
 #[cfg(all(test, unix))]
@@ -168,11 +249,28 @@ pub(crate) mod tests {
     pub(crate) const NOT_FOUND: &str =
         r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"Method not found"}}"#;
 
+    /// What Grok Build 2.0.15 answers `_x.ai/account/usage` with signed out.
+    pub(crate) const SIGNED_OUT: &str = r#"{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Authentication required","data":"noLogin"}}"#;
+
+    /// A signed-in `_x.ai/account/usage` answer in the shape the 2.0.15
+    /// build names (not yet seen from a signed-in CLI), with invented figures.
+    pub(crate) const USAGE_ANSWER: &str = r#"{"jsonrpc":"2.0","id":3,"result":{"usage":{"type":"planUsage","period":"weekly","usedPercent":31.5,"resetsAtMs":1796409044429,"partialFailure":false},"onDemand":{"type":"noPersonalLimit"}}}"#;
+
     /// A stand-in `grok`: run as `grok agent stdio`, it writes every line it
     /// is sent to `heard` and its process id to `pid`, answers `initialize`,
     /// says something unasked, and answers the billing request with
-    /// `billing` (as given), or never when `billing` is empty.
+    /// `billing` (as given), or never when `billing` is empty. It knows no
+    /// `_x.ai/account/usage`, as Grok 1.x.
     pub(crate) fn fake_grok(folder: &Path, billing: &str) -> PathBuf {
+        fake_grok_with(
+            folder,
+            billing,
+            r#"{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"Method not found"}}"#,
+        )
+    }
+
+    /// The same, answering `_x.ai/account/usage` with `usage` too.
+    pub(crate) fn fake_grok_with(folder: &Path, billing: &str, usage: &str) -> PathBuf {
         let script = folder.join("grok");
         let heard = folder.join("heard");
         let pid = folder.join("pid");
@@ -182,7 +280,7 @@ pub(crate) mod tests {
             format!("printf '%s\\n' '{billing}'")
         };
         let body = format!(
-            "#!/bin/sh\n[ \"$1 $2\" = 'agent stdio' ] || exit 2\necho $$ > '{pid}'\nwhile IFS= read -r line; do\n  printf '%s\\n' \"$line\" >> '{heard}'\n  case \"$line\" in\n    *'\"initialize\"'*) printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{}},\"authMethods\":[]}}}}' '{{\"jsonrpc\":\"2.0\",\"method\":\"_x.ai/mcp/servers_updated\",\"params\":{{}}}}' ;;\n    *'_x.ai/billing'*) {answer} ;;\n  esac\ndone\n",
+            "#!/bin/sh\n[ \"$1 $2\" = 'agent stdio' ] || exit 2\necho $$ > '{pid}'\nwhile IFS= read -r line; do\n  printf '%s\\n' \"$line\" >> '{heard}'\n  case \"$line\" in\n    *'\"initialize\"'*) printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{}},\"authMethods\":[]}}}}' '{{\"jsonrpc\":\"2.0\",\"method\":\"_x.ai/mcp/servers_updated\",\"params\":{{}}}}' ;;\n    *'_x.ai/billing'*) {answer} ;;\n    *'_x.ai/account/usage'*) printf '%s\\n' '{usage}' ;;\n  esac\ndone\n",
             pid = pid.display(),
             heard = heard.display(),
         );
@@ -315,6 +413,90 @@ pub(crate) mod tests {
             .await,
             Err(Unread::Unstarted)
         );
+    }
+
+    #[tokio::test]
+    async fn grok_build_2_is_asked_its_account_usage_once_billing_is_unknown() {
+        let folder = scratch("unified");
+        let grok = fake_grok_with(&folder, NOT_FOUND, USAGE_ANSWER);
+        let plan = read(
+            &grok,
+            &["agent", "stdio"],
+            &[],
+            &folder.join("cwd"),
+            Duration::from_secs(10),
+            7,
+        )
+        .await
+        .expect("a reading");
+        assert_eq!(
+            plan.windows,
+            [PlanWindow {
+                kind: "seven_day".into(),
+                used_percent: Some(31.5),
+                resets_at: Some(1_796_409_044_429),
+                window_minutes: Some(10_080),
+                label: None,
+                status: PlanStatus::Allowed,
+            }]
+        );
+        assert_eq!(plan.plan, None);
+        let said = heard(&folder);
+        let methods: Vec<&str> = said
+            .iter()
+            .map(|line| line["method"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            methods,
+            ["initialize", "_x.ai/billing", "_x.ai/account/usage"]
+        );
+        assert_eq!(said[2]["params"], json!({}));
+        assert!(gone(&folder));
+        // Signed out, as 2.0.15 is until its owner signs in: no reading,
+        // and no sign-in is started.
+        let folder = scratch("signed-out");
+        let grok = fake_grok_with(&folder, NOT_FOUND, SIGNED_OUT);
+        assert_eq!(
+            read(
+                &grok,
+                &["agent", "stdio"],
+                &[],
+                &folder.join("cwd"),
+                Duration::from_secs(10),
+                7
+            )
+            .await,
+            Err(Unread::Refused)
+        );
+        assert!(
+            heard(&folder)
+                .iter()
+                .all(|line| line["method"] != "authenticate")
+        );
+    }
+
+    #[test]
+    fn a_use_without_a_percentage_is_no_reading() {
+        for answer in [
+            json!({ "type": "managedByTeam" }),
+            json!({ "type": "apiKey" }),
+            json!({ "usage": { "type": "noBillingData" } }),
+            json!({ "usage": { "usedPercent": "lots" } }),
+            json!(null),
+        ] {
+            assert_eq!(usage_reading(&answer, 1), None, "{answer}");
+        }
+        let monthly = usage_reading(
+            &json!({ "type": "planUsage", "period": "monthly", "usedPercent": 140.0 }),
+            1,
+        )
+        .unwrap();
+        assert_eq!(monthly.windows[0].kind, "monthly");
+        assert_eq!(monthly.windows[0].used_percent, Some(100.0));
+        assert_eq!(monthly.windows[0].resets_at, None);
+        let unnamed = usage_reading(&json!({ "a": { "usedPercent": 2 } }), 1).unwrap();
+        assert_eq!(unnamed.windows[0].kind, "period");
+        assert_eq!(unnamed.windows[0].window_minutes, None);
     }
 
     #[tokio::test]

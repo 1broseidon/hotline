@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react";
-import { useCommitOnLeave } from "../../commitOnLeave";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { putBackIfRefused, useCommitOnLeave } from "../../commitOnLeave";
 import type { BackendChoice, ConfigChoice } from "../../generated/contract";
 import { DEFAULT_IDLE_HOURS, DEFAULT_KEEP_DAYS, DEFAULT_QUIET_TURNS, useModelsRevision } from "../../room";
 import { Picker } from "../../ui/Menu";
@@ -46,17 +46,18 @@ export function GeneralSection({
 	refusal,
 }: {
 	personName: string;
-	onPersonName(name: string): void;
+	/** Each change answers whether the desk took it, so a typed field can put back what the room still has. */
+	onPersonName(name: string): Promise<boolean>;
 	accent: string;
 	onAccent(accent: Accent): void;
 	idleHours: number;
 	defaultBackendId: string;
 	defaultModelId: string | null;
-	onIdleHours(hours: number): void;
+	onIdleHours(hours: number): Promise<boolean>;
 	keepDays: number;
-	onKeepDays(days: number): void;
+	onKeepDays(days: number): Promise<boolean>;
 	quietTurns: number;
-	onQuietTurns(turns: number): void;
+	onQuietTurns(turns: number): Promise<boolean>;
 	linkPreviews: boolean;
 	onLinkPreviews(on: boolean): void;
 	onBackend(id: string): void;
@@ -69,12 +70,15 @@ export function GeneralSection({
 	refusal?: ReactNode;
 }) {
 	const theme = useTheme();
+	// What the room holds now, for a refusal that lands after later renders.
+	const room = useRef({ personName, idleHours, keepDays, quietTurns });
+	room.current = { personName, idleHours, keepDays, quietTurns };
 	const [name, setName] = useState(personName);
 	useEffect(() => setName(personName), [personName]);
 	const commitName = () => {
 		const next = name.trim();
 		setName(next);
-		if (next !== personName) onPersonName(next);
+		if (next !== personName) putBackIfRefused(onPersonName(next), setName, next, () => room.current.personName);
 	};
 	useCommitOnLeave(commitName);
 	const [hours, setHours] = useState(String(idleHours));
@@ -84,7 +88,7 @@ export function GeneralSection({
 		setDays(raw);
 		const next = Number(raw);
 		if (!Number.isInteger(next) || next < MIN_KEEP_DAYS || next > MAX_KEEP_DAYS) return;
-		if (next !== keepDays) onKeepDays(next);
+		if (next !== keepDays) putBackIfRefused(onKeepDays(next), setDays, raw, () => String(room.current.keepDays));
 	};
 	const [turns, setTurns] = useState(String(quietTurns));
 	useEffect(() => setTurns(String(quietTurns)), [quietTurns]);
@@ -92,7 +96,7 @@ export function GeneralSection({
 		setTurns(raw);
 		const next = Number(raw);
 		if (!Number.isInteger(next) || next < MIN_QUIET_TURNS || next > MAX_QUIET_TURNS) return;
-		if (next !== quietTurns) onQuietTurns(next);
+		if (next !== quietTurns) putBackIfRefused(onQuietTurns(next), setTurns, raw, () => String(room.current.quietTurns));
 	};
 	const [backends, setBackends] = useState<BackendChoice[]>([]);
 	const [models, setModels] = useState<ConfigChoice[]>([]);
@@ -126,7 +130,7 @@ export function GeneralSection({
 		setHours(raw);
 		const next = Number(raw);
 		if (!Number.isInteger(next) || next < MIN_IDLE_HOURS || next > MAX_IDLE_HOURS) return;
-		if (next !== idleHours) onIdleHours(next);
+		if (next !== idleHours) putBackIfRefused(onIdleHours(next), setHours, raw, () => String(room.current.idleHours));
 	};
 
 	// The agent is a list of its own, with what each needs, so it is a page under General.
@@ -151,6 +155,7 @@ export function GeneralSection({
 						<EmptyRow>Reading agents…</EmptyRow>
 					)}
 				</Group>
+				{refusal}
 			</SettingsPage>
 		);
 	}

@@ -148,6 +148,7 @@ impl Room {
                         attachments: Some(attachments),
                         scheduled: None,
                         sources: Vec::new(),
+                        said: None,
                     },
                 )
             })();

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import type { ComputerReleases, ComputerRuntime, RuntimeReport, RuntimeState } from "../../generated/contract";
 import { openLink, pinnedComputerImage } from "../../native";
 import { useCommitOnLeave } from "../../commitOnLeave";
@@ -70,7 +70,8 @@ export function ComputerSection({
 	runtime: string | null;
 	image: string | null;
 	onRuntime(id: string | null): void;
-	onImage(image: string | null): void;
+	/** Answers whether the desk took the image, so the field can put back the room's own. */
+	onImage(image: string | null): Promise<boolean>;
 	scope?: Scope;
 	onBack?: (() => void) | undefined;
 	/** What the desk refused of the last change. */
@@ -78,7 +79,13 @@ export function ComputerSection({
 }) {
 	const [reports, setReports] = useState<RuntimeReport[] | undefined>(undefined);
 	const [releases, setReleases] = useState<ComputerReleases | null>(null);
-	const [draft, setDraft] = useState(image ?? "");
+	const [draft, setShownDraft] = useState(image ?? "");
+	// The field's words as last set, ahead of the render that shows them, for a refusal that lands before it.
+	const typed = useRef(draft);
+	const setDraft = (text: string) => {
+		typed.current = text;
+		setShownDraft(text);
+	};
 	const [shown, setShown] = useState<ComputerRuntime | null>(null);
 	// The Release picker: Newest, a published release, or a custom image
 	// typed in. Custom stays open while the field is being written in, even
@@ -87,8 +94,23 @@ export function ComputerSection({
 	const [checking, setChecking] = useState(false);
 
 	useEffect(() => {
-		setDraft(image ?? "");
+		typed.current = image ?? "";
+		setShownDraft(image ?? "");
 	}, [image]);
+	// The room's image now, for a refusal that lands after later renders.
+	const room = useRef(image);
+	room.current = image;
+	/**
+	 * Sends an image the field already shows. Refused, the picker and the
+	 * field show the room's image again, so neither reads as if it took and
+	 * leaving cannot send it once more; words typed on since are kept.
+	 */
+	const sendImage = (next: string | null, words: string) =>
+		void onImage(next).then((taken) => {
+			if (taken || typed.current !== words) return;
+			setCustom(false);
+			setDraft(room.current ?? "");
+		});
 
 	const checkReleases = async () => {
 		if (checking) return;
@@ -133,12 +155,12 @@ export function ComputerSection({
 		setCustom(false);
 		if (id === "") {
 			setDraft("");
-			if (image !== null) onImage(null);
+			if (image !== null) sendImage(null, "");
 			return;
 		}
 		const next = `${releases?.repository ?? ""}:${id}`;
 		setDraft(next);
-		if (next !== image) onImage(next);
+		if (next !== image) sendImage(next, next);
 	};
 	const checkedWords = (() => {
 		if (releases === null) return "";
@@ -162,7 +184,7 @@ export function ComputerSection({
 		const trimmed = draft.trim();
 		setDraft(trimmed);
 		const next = trimmed === "" ? null : trimmed;
-		if (next !== image) onImage(next);
+		if (next !== image) sendImage(next, trimmed);
 	};
 	// Only a custom image is typed; otherwise the draft is not the person's words.
 	useCommitOnLeave(() => {
@@ -259,6 +281,7 @@ export function ComputerSection({
 						</div>
 					)}
 				</Group>
+				{refusal}
 			</SettingsPage>
 		);
 	}

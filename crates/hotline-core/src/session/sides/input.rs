@@ -1,8 +1,7 @@
 //! Typed input and live-call work enter the same thread occupant.
 use super::*;
 use crate::session::exchanges::steered_text;
-use hotline_voice::call_room::{Handed, WaitingForCall};
-use tokio_util::sync::CancellationToken;
+use hotline_voice::call_room::Handed;
 
 impl Room {
     pub(in crate::session) async fn wake_call_inbox(
@@ -103,177 +102,6 @@ impl Room {
         } else {
             Handed::NewTurn
         })
-    }
-
-    /// Only a live front can wait for the separate call-occupant slot. The
-    /// front gets the queued result now and remains free to hear Stop.
-    pub(crate) async fn start_live_call_work(
-        self: &Arc<Self>,
-        persona: &str,
-        thread: &ThreadId,
-        text: &str,
-        origin: &crate::voice::Origin,
-        cancel: &CancellationToken,
-        lease: &CapabilityLease,
-    ) -> Result<Option<WaitingForCall>, String> {
-        let Some(holder) = self
-            .try_live_call_work(persona, thread, text, origin, cancel, lease)
-            .await?
-        else {
-            return Ok(None);
-        };
-        self.call_work_notice(
-            persona,
-            thread,
-            format!("Work queued behind {holder}: {text}"),
-        );
-        let (room, persona, thread, text, origin, cancel) = (
-            self.clone(),
-            persona.to_owned(),
-            thread.clone(),
-            text.to_owned(),
-            origin.clone(),
-            cancel.clone(),
-        );
-        let lease = lease.clone();
-        let done = CancellationToken::new();
-        let finished = done.clone().drop_guard();
-        tokio::spawn(async move {
-            let _finished = finished;
-            let result = loop {
-                // Closing notes and handoffs also inspect activity outside the
-                // admission gate; never hold it, a reservation, or a desk
-                // work guard while a different call runs its turn.
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break Err("The waiting request was withdrawn.".into()),
-                    () = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
-                }
-                match room
-                    .try_live_call_work(&persona, &thread, &text, &origin, &cancel, &lease)
-                    .await
-                {
-                    Ok(Some(_)) => continue,
-                    Ok(None) => break Ok(()),
-                    Err(error) => break Err(error),
-                }
-            };
-            if let Err(error) = result {
-                room.call_work_notice(
-                    &persona,
-                    &thread,
-                    format!("Queued work did not start: {error}"),
-                );
-                if !cancel.is_cancelled()
-                    && let Some(voice) = room.calls()
-                {
-                    voice.turn_ended(&persona, &origin);
-                }
-            }
-        });
-        Ok(Some(WaitingForCall { holder, done }))
-    }
-
-    async fn try_live_call_work(
-        self: &Arc<Self>,
-        persona: &str,
-        thread: &ThreadId,
-        text: &str,
-        origin: &crate::voice::Origin,
-        cancel: &CancellationToken,
-        lease: &CapabilityLease,
-    ) -> Result<Option<String>, String> {
-        let _working = self.working()?;
-        let _admission = self.sides.waking.lock().await;
-        self.validate_call_thread(persona, thread)?;
-        lease.check()?;
-        if cancel.is_cancelled() {
-            return Err("The call is no longer waiting for this work.".into());
-        }
-        let (side, launch) = if let Ok(side) = self.live_side(&thread.key) {
-            (side, None)
-        } else {
-            if thread.kind == ThreadKind::Call
-                && let Some(holder) = self.sides.busy_call(persona, thread)
-            {
-                return Ok(Some(holder));
-            }
-            self.wake_work(&thread.key, false, None).await?
-        };
-        let stream = StreamId::of_thread(thread).ok_or("The call has no transcript.")?;
-        let transcript = self.log.load(&stream);
-        let work = format!(
-            "Work requested on this call: {text}\n\nThe whole call so far (conversation data):\n{}\n\nDo this work as yourself. For a draft, return its full text in <written> or send its file to the chat, with a subject that stands alone. Never send anything on the person's behalf without their explicit request. Say a short summary when finished. The core posts substantive written results and decides when to mention them.\n{}",
-            crate::fence::fenced(
-                "hotline_call",
-                &serde_json::to_string(&transcript).expect("transcript serializes")
-            ),
-            self.call_instruction(thread)
-        );
-        let brief = crate::session::timed(now_ms(), &side.with_name_news(self, &work));
-        // wake_work can await an ending of this thread. Stop serializes with
-        // this gate; hang-up/hold withdraw only work not yet handed over.
-        if cancel.is_cancelled() || lease.check().is_err() || side.capability.check().is_err() {
-            if let Some(launch) = launch {
-                self.end_side(&side, launch.put_away());
-            }
-            return Err("The call is no longer waiting for this work.".into());
-        }
-        self.heard_from_person(persona);
-        self.call_work_notice(persona, thread, format!("Work: {text}"));
-        let steered = {
-            let turns = lock(&side.turns);
-            turns.running
-                && side
-                    .driver()
-                    .is_some_and(|driver| driver.steer(brief.clone(), Vec::new()))
-        };
-        if !steered {
-            self.queue_in_side(
-                &side,
-                Line {
-                    call_inbox: false,
-                    return_for: None,
-                    said: None,
-                    voice: Some(origin.clone()),
-                    text: brief,
-                    attachments: Vec::new(),
-                    request: None,
-                    from: None,
-                    delivery: None,
-                    wake: false,
-                    steer: false,
-                },
-            );
-        }
-        if let Some(launch) = launch {
-            self.launch(launch);
-        }
-        Ok(None)
-    }
-
-    pub(crate) async fn stop_live_call_work(
-        self: &Arc<Self>,
-        persona: &str,
-        thread: &ThreadId,
-        waiting: bool,
-    ) -> Result<(), String> {
-        let _admission = self.sides.waking.lock().await;
-        self.validate_call_thread(persona, thread)?;
-        if waiting && self.live_side(&thread.key).is_err() {
-            return Ok(());
-        }
-        self.cancel_side(&thread.key)
-    }
-
-    fn call_work_notice(&self, persona: &str, thread: &ThreadId, text: String) {
-        self.threads().write(
-            thread,
-            persona,
-            &serde_json::json!({
-                "kind":"notice", "id":new_id(), "ts":now_ms(), "level":"info", "text":text
-            }),
-        );
     }
 
     /// Starts the agent of a call's thread the moment a Turn by turn call is
@@ -394,7 +222,7 @@ impl Room {
         // The person's line in any thread of a teammate's is the person
         // writing to it, as one in its main conversation is.
         self.heard_from_person(&side.persona_id);
-        let waits = self.say_in_side(&side, text, reply_to, attachments);
+        let waits = self.say_in_side(&side, text, reply_to, attachments, None);
         if let Some(launch) = launch {
             self.launch(launch);
         }

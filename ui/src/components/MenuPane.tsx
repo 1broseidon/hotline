@@ -1,19 +1,28 @@
-import { type CSSProperties, type ReactNode, type Ref, useLayoutEffect, useMemo, useRef } from "react";
+import { type CSSProperties, type ReactNode, type Ref, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { glowOf } from "../bubbles";
 import { openComputer, useComputerViewer } from "../computer";
 import { useActiveDesk } from "../desks";
-import { ChevronRightIcon, ComputerIcon, FolderIcon, GlobeIcon, MenuIcon, PersonIcon, ProgressRing, SearchIcon, SparkleIcon, TranscriptIcon } from "../icons";
+import { ChevronRightIcon, ClockIcon, ComputerIcon, FileIcon, FolderIcon, GlobeIcon, MenuIcon, PersonIcon, ProgressRing, SearchIcon, SparkleIcon, TranscriptIcon } from "../icons";
 import { type MenuThread, useBrowserLine, useFocusReturn, useMenuThreads } from "../menu";
+import { nextRun, nextWhen, paneFit, recentFiles } from "../menuNow";
+import { useRoomJobs } from "../room";
+import type { SharedFile } from "../sharedFiles";
+import { sizeText } from "../sizes";
 import { dmOf, useThread } from "../tape";
+import { useJobs } from "../threadRows";
 import { Band } from "../ui/Band";
 import { Scroll } from "../ui/Scroll";
 import { wire, type RosterEntry } from "../wire";
 import type { ConfigChoice } from "../generated/contract";
+import { HOTLINE } from "../agents";
 import { modelWords } from "./ModelPicker";
 import { PaneEdge } from "./PaneEdge";
 import { useModelChoices } from "./Pickers";
 import { PlanGauge } from "./PlanGauge";
 import { openTeammateBrowser } from "./RemoteBrowser";
+import { openWayOf, SentOpened } from "./SentFile";
+import { reachSummary } from "./teammate/summaries";
+import type { ThreadRef } from "./Transcript";
 
 /** The menu pane's id: the count key says it controls it. */
 export const MENU_ID = "conversation-menu";
@@ -106,9 +115,10 @@ export function MenuKey({
  * the teammate's light. It has no head of its own: the band's pill names
  * the teammate, and its band is room to drag under the key. Under THREADS the
  * conversation and the threads going now as a quiet tree, a line and a dot
- * each and no icons, then All threads; then its rows, and the plan's bar at
- * its foot. The rows are the phone's: its Computer, or its desk Browser for
- * one without a computer, then Search, Files and links, Model and Settings;
+ * each and no icons, then All threads; then its rows, and the Agent row
+ * with the plan's meters at its foot. The rows are the phone's: its
+ * Computer, or its desk Browser for one without a computer, then Search,
+ * Files and links and Settings;
  * a row whose feature the teammate does not have is left out, never drawn
  * dead. A row opens its page in the pane (`page`), which has its own
  * header and Back. Where the window is too narrow to keep it beside the
@@ -127,11 +137,12 @@ export function MenuPane({
 	verbsSlot,
 	onConversation,
 	onThread,
+	onOpenThread,
 	onProcess,
 	onAllThreads,
 	onSearch,
 	onFiles,
-	onModel,
+	onAgent,
 	onSettings,
 	models,
 	onSaid,
@@ -149,13 +160,15 @@ export function MenuPane({
 	verbsSlot?: Ref<HTMLDivElement> | undefined;
 	onConversation(): void;
 	onThread(row: MenuThread): void;
+	/** Opens a thread or a line of the conversation: NEXT's job, and a file under RECENT with no Open of its own. */
+	onOpenThread(open: ThreadRef): void;
 	onProcess(processId: string): void;
 	onAllThreads(): void;
 	onSearch(): void;
 	onFiles(): void;
-	onModel(): void;
+	onAgent(): void;
 	onSettings(): void;
-	/** The room's models, for what the Model row says runs the teammate. */
+	/** The room's models, for what the Agent row says runs the teammate. */
 	models: ConfigChoice[];
 	/** Where a refusal from the desk goes, for the conversation to say. */
 	onSaid(said: string | null): void;
@@ -174,11 +187,12 @@ export function MenuPane({
 						verbsSlot={verbsSlot}
 						onConversation={onConversation}
 						onThread={onThread}
+						onOpenThread={onOpenThread}
 						onProcess={onProcess}
 						onAllThreads={onAllThreads}
 						onSearch={onSearch}
 						onFiles={onFiles}
-						onModel={onModel}
+						onAgent={onAgent}
 						onSettings={onSettings}
 						models={models}
 						onSaid={onSaid}
@@ -196,11 +210,12 @@ function MenuRoot({
 	verbsSlot,
 	onConversation,
 	onThread,
+	onOpenThread,
 	onProcess,
 	onAllThreads,
 	onSearch,
 	onFiles,
-	onModel,
+	onAgent,
 	onSettings,
 	models,
 	onSaid,
@@ -211,11 +226,12 @@ function MenuRoot({
 	verbsSlot?: Ref<HTMLDivElement> | undefined;
 	onConversation(): void;
 	onThread(row: MenuThread): void;
+	onOpenThread(open: ThreadRef): void;
 	onProcess(processId: string): void;
 	onAllThreads(): void;
 	onSearch(): void;
 	onFiles(): void;
-	onModel(): void;
+	onAgent(): void;
 	onSettings(): void;
 	models: ConfigChoice[];
 	onSaid(said: string | null): void;
@@ -230,22 +246,83 @@ function MenuRoot({
 		}
 		return undefined;
 	}, [events]);
+	// NEXT and RECENT: its soonest job that will fire, and the last files it sent here.
+	const scheduled = useJobs(persona.id);
+	const roomJobs = useRoomJobs();
+	const next = useMemo(() => nextRun(scheduled, roomJobs, persona.backgroundWork), [scheduled, roomJobs, persona.backgroundWork]);
+	const recent = useMemo(() => recentFiles(events), [events]);
+	const [opened, setOpened] = useState<SharedFile | null>(null);
 	// The computer is looked for again when a turn moves or its setup ends, not only at the slow tick.
 	const screen = useComputerViewer(persona.id, persona.computer?.enabled ?? false, `${session.state}|${pulling === null}`);
 	// A teammate with a computer has its Computer row; one without, its desk browser's, while it has one this run (the phone's rule).
 	const browser = useBrowserLine(persona.computer?.enabled === true ? undefined : session.browser);
 	const remote = useActiveDesk()?.kind === "remote";
-	// What runs the teammate, said once, on the Model row: "Opus 5.5 · High".
-	const modelLine = modelWords(useModelChoices({ entry, models, onSaid }).choices).line;
+	// What runs the teammate, said once, on the Agent row: "Claude Code · Opus 5.5".
+	const choices = useModelChoices({ entry, models, onSaid }).choices;
+	const agentName = persona.backendId === HOTLINE ? "Hotline Agent" : (choices.agents?.find((agent) => agent.id === persona.backendId)?.name ?? persona.backendId);
+	const agentLine = `${agentName} · ${modelWords(choices).model}`;
 	const fresh = entry.asidesNew ?? 0;
+	const goal = persona.goal.trim();
+	const reach = reachSummary(persona);
+	const { overflow, whole, scroller, pinned } = usePaneFit();
+	// The pages: pinned over Agent, or at the end of the column when the pane is too short to pin them (paneFit).
+	const pages = (
+		<ul className="menu-rows">
+			{pulling !== null ? (
+				<li>
+					<MenuRow
+						icon={<ProgressRing value={pulling.total > 0 ? pulling.done / pulling.total : null} />}
+						title="Computer"
+						under={pulling.total > 0 ? `Setting up · ${Math.round((pulling.done / pulling.total) * 100)}%` : "Setting up"}
+					/>
+				</li>
+			) : (
+				screen !== undefined && (
+					<li>
+						<MenuRow icon={<ComputerIcon />} title="Computer" onPress={() => void openComputer(persona.id, persona.name, screen)} />
+					</li>
+				)
+			)}
+			{browser !== null && (
+				<li>
+					<MenuRow
+						icon={<GlobeIcon />}
+						title="Browser"
+						under={browser.under}
+						tone={browser.tone}
+						onPress={() => {
+							onSaid(null);
+							openTeammateBrowser(persona.id, persona.name, remote).catch((reason: unknown) => onSaid(String(reason)));
+						}}
+					/>
+				</li>
+			)}
+			<li>
+				<MenuRow icon={<SearchIcon />} title="Search" onPress={onSearch} />
+			</li>
+			<li>
+				<MenuRow icon={<FolderIcon />} title="Files and links" onPress={onFiles} />
+			</li>
+			<li>
+				<MenuRow icon={<PersonIcon />} title="Settings" onPress={onSettings} />
+			</li>
+		</ul>
+	);
 	return (
 		<>
-			{/* No head: the band's pill names the teammate (owner, 2026-11-30); the band is room to drag, under the menu's key. */}
+			{/* The teammate's name heads the pane on the close key's line, as a page's title does; no face, which the rail and the band's pill show (owner, 2026-12-09). */}
 			<Band>
-				<span />
+				<h2 className="menu-profile-name">{persona.name}</h2>
 			</Band>
-			<Scroll className="menu-scroll">
+			{/* What is live scrolls (layout D, owner's pick 2026-12-09): the teammate, its threads, its next run and its last files. */}
+			<Scroll className={overflow ? "menu-scroll menu-scroll-over" : "menu-scroll"} scrollerRef={scroller}>
 				<nav className="menu-body" aria-label={`${persona.name}'s menu`}>
+					{(goal !== "" || reach !== undefined) && (
+						<div className="menu-profile">
+							{goal !== "" && <GoalLine key={persona.id} goal={goal} />}
+							{reach !== undefined && <p className="menu-profile-reach">{reach}</p>}
+						</div>
+					)}
 					<h3 className="menu-label">Threads</h3>
 					<ul className="menu-tree">
 						<li>
@@ -269,61 +346,162 @@ function MenuRoot({
 						</li>
 					</ul>
 					<div ref={verbsSlot} className="menu-verbs" />
-					<hr className="menu-rule" />
-					<ul className="menu-rows">
-						{pulling !== null ? (
-							<li>
-								<MenuRow
-									icon={<ProgressRing value={pulling.total > 0 ? pulling.done / pulling.total : null} />}
-									title="Computer"
-									under={pulling.total > 0 ? `Setting up · ${Math.round((pulling.done / pulling.total) * 100)}%` : "Setting up"}
-								/>
-							</li>
-						) : (
-							screen !== undefined && (
+					{next !== null && (
+						<>
+							<h3 className="menu-label">Next</h3>
+							<ul className="menu-rows">
 								<li>
-									<MenuRow icon={<ComputerIcon />} title="Computer" onPress={() => void openComputer(persona.id, persona.name, screen)} />
+									<MenuRow
+										icon={<ClockIcon />}
+										title={next.name}
+										under={nextWhen(next.nextAt)}
+										onPress={() => onOpenThread({ thread: { kind: "job", key: next.id }, title: next.name })}
+									/>
 								</li>
-							)
-						)}
-						{browser !== null && (
-							<li>
-								<MenuRow
-									icon={<GlobeIcon />}
-									title="Browser"
-									under={browser.under}
-									tone={browser.tone}
-									onPress={() => {
-										onSaid(null);
-										openTeammateBrowser(persona.id, persona.name, remote).catch((reason: unknown) => onSaid(String(reason)));
-									}}
-								/>
-							</li>
-						)}
-						<li>
-							<MenuRow icon={<SearchIcon />} title="Search" onPress={onSearch} />
-						</li>
-						<li>
-							<MenuRow icon={<FolderIcon />} title="Files and links" onPress={onFiles} />
-						</li>
-						<li>
-							<MenuRow icon={<PersonIcon />} title="Settings" onPress={onSettings} />
-						</li>
-					</ul>
+							</ul>
+						</>
+					)}
+					{recent.length > 0 && (
+						<>
+							<h3 className="menu-label">Recent</h3>
+							<ul className="menu-rows">
+								{recent.map((file) => (
+									<li key={`${file.eventId}/${file.index}`}>
+										<MenuRow
+											icon={<FileIcon />}
+											title={file.file.name}
+											value={file.file.size !== undefined ? sizeText(file.file.size) : undefined}
+											onPress={() => {
+												onSaid(null);
+												// As Files and links opens it: as its message's key does, or that message when it has none.
+												if (openWayOf(file.file, false) !== null) setOpened(file);
+												else onOpenThread({ thread: dmOf(persona.id), title: persona.name, eventId: file.eventId });
+											}}
+										/>
+									</li>
+								))}
+							</ul>
+						</>
+					)}
+					{whole && <div className="menu-pages-scrolling">{pages}</div>}
 				</nav>
 			</Scroll>
-			{/* What runs the teammate and how much of it is left are one subject: the Model row is the
-			    last thing in the menu, always in the same place whether or not the plan has a reading, with the
-			    plan's meters just above it (owner, 2026-12-01). */}
-			<div className="menu-foot">
+			{/* The fixed controls: the pages, then what runs the teammate and how much of it is left, one subject: the
+			    Agent row heads it with the plan's Weekly usage row straight under it, folded each time the menu or
+			    another teammate opens (owner, 2026-12-09). Over the pages, a hairline says the live part scrolls. */}
+			<div className="menu-foot" data-whole={whole || undefined}>
+				{!whole && (
+					<div ref={pinned} className="menu-pages" data-overflow={overflow || undefined}>
+						{pages}
+					</div>
+				)}
+				<hr className="menu-rule" />
+				<MenuRow icon={<SparkleIcon />} title="Agent" under={agentLine} chevron onPress={onAgent} />
 				<PlanGauge
+					key={persona.id}
 					plan={session.planUsage}
 					onOpen={() => void wire.command("plan.refresh", { personaId: persona.id }).catch(() => {})}
 				/>
-				<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
 			</div>
+			{opened !== null && (
+				<SentOpened
+					key={`${opened.eventId}/${opened.index}`}
+					personaId={persona.id}
+					item={{ eventId: opened.eventId, index: opened.index, file: opened.file }}
+					mine={false}
+					onClose={() => setOpened(null)}
+					onRefused={onSaid}
+				/>
+			)}
 		</>
 	);
+}
+
+/**
+ * Whether the menu's live part overflows its scrollport, and whether the pane
+ * scrolls whole (`paneFit`), kept as the scrollport, the column and the foot
+ * change size: a short window, the plan's dials opening. Before the pane is
+ * laid out (no height yet) it holds what it had.
+ */
+/**
+ * The teammate's goal under its name: two lines, and when it runs past
+ * them, one press shows the rest and another folds it again (owner,
+ * 2026-12-09). A goal that fits is plain words, with nothing to press.
+ */
+function GoalLine({ goal }: { goal: string }) {
+	const words = useRef<HTMLDivElement>(null);
+	const [open, setOpen] = useState(false);
+	const [cut, setCut] = useState(false);
+	// Measured folded, and on the one element whether or not it is a key: a
+	// button does not clamp its lines in WebKit, so words that became a
+	// button measured whole, became words again, and the pane never settled.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the goal's length changes the measure.
+	useLayoutEffect(() => {
+		const el = words.current;
+		if (el === null || open) return;
+		const measure = () => {
+			const now = el.scrollHeight > el.clientHeight + 1;
+			setCut((was) => (was === now ? was : now));
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
+	}, [goal, open]);
+	if (!cut && !open)
+		return (
+			<div ref={words} className="menu-profile-goal">
+				{goal}
+			</div>
+		);
+	const flip = () => setOpen(!open);
+	return (
+		// biome-ignore lint/a11y/useSemanticElements: a button does not clamp its lines in WebKit; these words do, and are the key.
+		<div
+			ref={words}
+			role="button"
+			tabIndex={0}
+			className="menu-profile-goal"
+			data-key=""
+			data-open={open || undefined}
+			aria-expanded={open}
+			title={open ? "Show less" : "Show all"}
+			onClick={flip}
+			onKeyDown={(event) => {
+				if (event.key !== "Enter" && event.key !== " ") return;
+				event.preventDefault();
+				flip();
+			}}
+		>
+			{goal}
+		</div>
+	);
+}
+
+function usePaneFit() {
+	const scroller = useRef<HTMLDivElement>(null);
+	const pinned = useRef<HTMLDivElement>(null);
+	// What pinning the pages takes from the scrollport, as tall as they last stood pinned.
+	const pinnedHeight = useRef(0);
+	const [fit, setFit] = useState({ overflow: false, whole: false });
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (el === null) return;
+		const check = () => {
+			if (el.clientHeight === 0) return;
+			if (!fit.whole && pinned.current !== null) pinnedHeight.current = pinned.current.offsetHeight;
+			const next = paneFit({ scrollport: el.clientHeight, content: el.scrollHeight, pinned: pinnedHeight.current, whole: fit.whole });
+			setFit((was) => (was.overflow === next.overflow && was.whole === next.whole ? was : next));
+		};
+		check();
+		if (typeof ResizeObserver === "undefined") return;
+		const sized = new ResizeObserver(check);
+		sized.observe(el);
+		if (el.firstElementChild !== null) sized.observe(el.firstElementChild);
+		return () => sized.disconnect();
+	}, [fit.whole]);
+	return { ...fit, scroller, pinned };
 }
 
 /**
@@ -334,7 +512,8 @@ function MenuRoot({
  * (a computer being set up). On a page whose other rows are switches and
  * pickers (a teammate's Settings) a row that opens a page carries a
  * chevron, which is how it reads apart from them; the menu's own rows all
- * open pages, so they need none.
+ * open pages, so they need none, but for the Agent row at its foot, which
+ * stands apart from them over the plan.
  */
 export function MenuRow({
 	icon,
@@ -346,11 +525,14 @@ export function MenuRow({
 	live = false,
 	current = false,
 	chevron = false,
+	value,
 	onPress,
 }: {
 	icon?: ReactNode;
 	title: string;
 	under?: string | undefined;
+	/** A figure at the row's end, on the right content edge: a file's size. */
+	value?: string | undefined;
 	tone?: "needs" | "lit" | undefined;
 	kid?: boolean;
 	quiet?: boolean;
@@ -371,10 +553,11 @@ export function MenuRow({
 				)}
 			</span>
 			{live && <span aria-hidden="true" className="menu-row-live" />}
+			{value !== undefined && <span className="menu-row-value">{value}</span>}
 			{chevron && <ChevronRightIcon className="model-page-chevron" />}
 		</>
 	);
-	const label = [title, live ? "working" : "", under ?? ""].filter((part) => part !== "").join(", ");
+	const label = [title, live ? "working" : "", under ?? "", value ?? ""].filter((part) => part !== "").join(", ");
 	return onPress === undefined ? (
 		<div className="menu-row" data-kid={kid || undefined} role="status" aria-label={label}>
 			{inner}

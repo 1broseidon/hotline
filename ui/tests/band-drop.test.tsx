@@ -114,3 +114,31 @@ test("on macOS, where the window draws its own controls at the other corner, not
 	const bands = await mount("macos");
 	for (const band of Object.values(bands)) expect(band.hasAttribute("data-dropped")).toBe(false);
 });
+
+test("the lead prompt on the window's top line starts clear of the lead: past the traffic lights and the rail's key, beside the faces-only rail", async () => {
+	(window as { __hotlineDesk?: unknown }).__hotlineDesk = { platform: "macos" };
+	shape = spyOn(await import("../src/native"), "watchWindowShape").mockImplementation(() => () => {});
+	const { FlushChrome } = await import("../src/ui/Titlebar");
+	const { LeadPrompt } = await import("../src/components/LeadPrompt");
+	const entry = (id: string, createdAt: number) => ({ persona: { id, name: id, createdAt } }) as unknown as import("../src/wire").RosterEntry;
+	await act(async () =>
+		root.render(
+			<>
+				<FlushChrome rail={{ open: true, onToggle() {} }} width={68} search={null} />
+				<LeadPrompt deskId="d" roster={[entry("Ada", 1), entry("Fig", 2)]} deskCalling={false} onLead={() => {}} />
+			</>,
+		),
+	);
+	const prompt = container.querySelector<HTMLElement>('[aria-label="Pick a team lead"]')!;
+	// The faces-only rail is 68px; the lead (lights, then the rail's key) reaches 108px.
+	const key = container.querySelector<HTMLElement>(".chrome-lead > button")!;
+	key.getBoundingClientRect = () => ({ left: 80, right: 108, top: 6, bottom: 34, width: 28, height: 28, x: 80, y: 6, toJSON() {} }) as DOMRect;
+	prompt.getBoundingClientRect = () => ({ left: 68, right: 640, top: 0, bottom: 40, width: 572, height: 40, x: 68, y: 0, toJSON() {} }) as DOMRect;
+	await act(async () => {
+		window.dispatchEvent(new window.Event("resize"));
+		await new Promise((resolve) => setTimeout(resolve, 60));
+	});
+	expect(prompt.style.getPropertyValue("--lead-room")).toBe("40px");
+	expect(prompt.className).toContain("pl-[calc(1rem+var(--lead-room,0px))]");
+	expect(prompt.className).toContain("pr-[calc(1rem+var(--controls-room,0px))]");
+});

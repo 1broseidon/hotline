@@ -12,13 +12,22 @@ impl ChildAgent {
         persona: &Persona,
         launch: &registry::Launch,
     ) -> Result<DriverInfo, String> {
+        let readable = self.teammate.desk_readable();
+        *lock(&self.live.start_notices) = super::antigravity::environment_notice(
+            &self.backend_id,
+            launch,
+            readable.iter().map(|(name, _)| name.as_str()),
+            |name| std::env::var_os(name).is_some(),
+        )
+        .into_iter()
+        .collect();
         let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)
             .envs(launch.env.iter().cloned())
             // The readable variables its desk shell is granted: a harness
             // runs as the person, so it is never handed a protected key.
-            .envs(self.teammate.desk_readable())
+            .envs(readable)
             .current_dir(&persona.cwd)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -67,8 +76,8 @@ impl ChildAgent {
         self.kill_child();
         lock(&self.live.connection).take();
         registry::mark_started(&self.root, launch, false);
-        let name = registry::known(&self.root, &self.backend_id)
-            .map_or_else(|| self.backend_id.clone(), |backend| backend.name);
+        let name = registry::name_of(&self.root, &self.backend_id)
+            .unwrap_or_else(|| self.backend_id.clone());
         let sentence = format!(
             "{name} didn't start within {} ({}). Check that the command runs in a terminal.{}",
             spoken(bound),
@@ -176,8 +185,7 @@ impl ChildAgent {
             // the name it is listed under, and anything else by the title it
             // reports before its name: an adapter's name is its npm package,
             // `@agentclientprotocol/claude-agent-acp`.
-            session.info.agent_name = registry::known(&self.root, &self.backend_id)
-                .map(|backend| backend.name)
+            session.info.agent_name = registry::name_of(&self.root, &self.backend_id)
                 .or_else(|| {
                     initialized.agent_info.as_ref().map(|info| {
                         info.title
@@ -271,6 +279,9 @@ impl ChildAgent {
         } else {
             Vec::new()
         };
+        // Grok Build started to approve everything is asked to in the session
+        // it opens, too (`modes::session_meta`).
+        let meta = super::modes::session_meta(&self.backend_id, lock(&self.launch).as_ref());
         let previous = persona
             .session_checkpoints
             .iter()
@@ -290,7 +301,8 @@ impl ChildAgent {
                     .send_request(
                         ResumeSessionRequest::new(id.clone(), cwd.clone())
                             .additional_directories(folders.clone())
-                            .mcp_servers(self.declared_servers()),
+                            .mcp_servers(self.declared_servers())
+                            .meta(meta.clone()),
                     )
                     .block_task()
                     .await;
@@ -314,7 +326,8 @@ impl ChildAgent {
                     .send_request(
                         LoadSessionRequest::new(id.clone(), cwd.clone())
                             .additional_directories(folders.clone())
-                            .mcp_servers(self.declared_servers()),
+                            .mcp_servers(self.declared_servers())
+                            .meta(meta.clone()),
                     )
                     .block_task()
                     .await;
@@ -338,7 +351,8 @@ impl ChildAgent {
             .send_request(
                 NewSessionRequest::new(cwd)
                     .additional_directories(folders)
-                    .mcp_servers(self.declared_servers()),
+                    .mcp_servers(self.declared_servers())
+                    .meta(meta),
             )
             .block_task()
             .await
@@ -424,6 +438,10 @@ impl ChildAgent {
                 continue;
             }
             if mcp::unsupported(server).is_some() && !is_oauth_server(server) {
+                continue;
+            }
+            // Never a second server by the desk's own name, OAuth or not.
+            if hotline_room::mcp_servers::reserved_name(&server.name) {
                 continue;
             }
             declared.push(match &server.transport {
@@ -564,15 +582,15 @@ impl ChildAgent {
         {
             config.current_id = Some(launched.to_string());
         }
-        // A mode the launch says, which the session cannot: Cursor's Run
-        // Everything is its Agent mode started with --force. A session
-        // reopened in another of its modes says that one.
-        if let Some(launched) =
-            super::modes::launched_in(&self.backend_id, lock(&self.launch).as_ref())
-            && disposition.current_mode_id.as_deref() == Some(super::modes::CURSOR_AGENT)
-        {
-            disposition.current_mode_id = Some(launched.to_string());
-        }
+        // A mode the launch says, which the session cannot: Grok Build's
+        // Always approve is the agent started with its flag. A session
+        // reopened in a mode that does not act says that one.
+        disposition.current_mode_id = super::modes::current(
+            &self.backend_id,
+            super::modes::launched_in(&self.backend_id, lock(&self.launch).as_ref()),
+            disposition.current_mode_id.take(),
+            &disposition.modes,
+        );
         *lock(&self.live.record) = super::briefing::record(&self.root, &self.backend_id, &id.0);
         let mut session = lock(&self.live.session);
         session.id = Some(id.clone());
@@ -611,8 +629,8 @@ impl ChildAgent {
             let session = lock(&self.live.session);
             let info = &session.info;
             // A mode the agent is launched in is not one its session is
-            // asked for (Cursor's Run Everything is its Agent, started with
-            // --force); a session launched in one is already in it.
+            // asked for (Grok Build's Always approve is a launch flag); a
+            // session launched in one is already in it.
             let mode = persona
                 .mode_id
                 .clone()
@@ -623,8 +641,16 @@ impl ChildAgent {
                 .as_deref()
                 .map(|id| super::catalog::listed_as(id, &info.models).to_string())
                 .filter(|id| *id != info.current_model_id);
-            let offered = |id: &String, list: &[crate::contract::ConfigChoice], what: &str| {
-                let offered = list.is_empty() || list.iter().any(|one| one.id == *id);
+            // An agent that lists no models may still take one by id; one
+            // that lists no modes has none, and is sent no mode id: an id
+            // the session did not list is dropped and the agent's own
+            // default stands, never a mode it did not offer.
+            let offered = |id: &String,
+                           list: &[crate::contract::ConfigChoice],
+                           what: &str,
+                           none_is_any: bool| {
+                let offered =
+                    (none_is_any && list.is_empty()) || list.iter().any(|one| one.id == *id);
                 if !offered {
                     eprintln!(
                         "[acp] {}'s {what} {id} is not one {} offers now; it opens on the agent's own",
@@ -634,8 +660,8 @@ impl ChildAgent {
                 offered
             };
             (
-                mode.filter(|id| offered(id, &info.modes, "mode")),
-                model.filter(|id| offered(id, &info.models, "model")),
+                mode.filter(|id| offered(id, &info.modes, "mode", false)),
+                model.filter(|id| offered(id, &info.models, "model", true)),
             )
         };
         if let Some(mode) = mode {

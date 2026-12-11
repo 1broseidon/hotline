@@ -445,6 +445,25 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
     let mut lou = persona("lou");
     lou.goal = "Keep the runners green".into();
     enrol(&log, &lou);
+    // Linked with grizzly: a desk with no link record is published nobody.
+    linked::save(
+        &log,
+        &Record {
+            desk_id: GRIZZLY.into(),
+            name: "grizzly".into(),
+            dials: true,
+            key: None,
+            teammates: Vec::new(),
+            paused: false,
+            called: None,
+            whole: false,
+            asked_at: None,
+            declined_at: None,
+            asking: false,
+            ask_open: false,
+        },
+    )
+    .unwrap();
     let room = Room::with_agents(log, Arc::new(DeskKeys), Fake::new(answers()));
     let stream = StreamId::Tape("lou".into());
     let working_on = |room: &Room| {
@@ -506,3 +525,17 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
 mod comms;
 mod files;
 mod inbox;
+
+/// Security review L4: a channel that outlives its link for a moment (an
+/// unlink between the record's check and the channel's token) is shown
+/// nobody, though comms were on.
+#[tokio::test]
+async fn a_desk_with_no_link_record_is_published_nobody() {
+    let (laptop, grizzly) = pair("roster-unlinked");
+    assert_ne!(grizzly.federation_roster_entries(LAPTOP), Vec::new());
+    assert_ne!(laptop.federation_roster_entries(GRIZZLY), Vec::new());
+    linked::remove(&grizzly.log, LAPTOP).unwrap();
+    assert_eq!(grizzly.federation_roster_entries(LAPTOP), Vec::new());
+    // Nor any desk it never linked with.
+    assert_eq!(laptop.federation_roster_entries("never-linked"), Vec::new());
+}

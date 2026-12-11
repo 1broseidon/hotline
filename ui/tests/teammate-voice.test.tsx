@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
-import type { Persona, SessionInfo } from "../src/generated/contract";
+import type { Persona } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
@@ -13,10 +13,6 @@ const persona: Persona = {
 	id: "ada", name: "Ada", goal: "", backendId: "hotline", cwd: "/work/ada",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
 	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
-};
-const session: SessionInfo = {
-	personaId: "ada", state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],
-	capabilities: { activeInput: false, loadSession: false, resume: false, fork: false, mcpHttp: false, image: false, additionalDirectories: false },
 };
 
 class NoResize {
@@ -77,10 +73,10 @@ afterEach(async () => {
 	await teardown();
 });
 
-async function mount(who: Persona, info: SessionInfo) {
+async function mount(who: Persona) {
 	await act(async () => {
 		root.render(
-			<Teammate persona={who} session={info} jobs={[]} roster={[]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />,
+			<Teammate persona={who} jobs={[]} roster={[]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />,
 		);
 	});
 }
@@ -98,7 +94,7 @@ describe("a teammate's voice", () => {
 			capabilities: ["voiceFront"],
 			front: { providerId: "gpt-live", modelId: "gpt-live-1-codex", voice: "cove", voices: ["cove", "maple"] },
 		};
-		await mount(persona, session);
+		await mount(persona);
 		expect(voiceButton().title).toBe("The desk's · Cove");
 		await act(async () => voiceButton().click());
 		expect(document.body.textContent).toContain("Maple");
@@ -107,16 +103,16 @@ describe("a teammate's voice", () => {
 
 	test("an own voice for the front reads as picked, one for Turn by turn as the desk's", async () => {
 		status = { ...turnByTurn, front: { providerId: "grok", modelId: "grok-voice-latest", voice: "eve", voices: ["eve", "rex"] } };
-		await mount({ ...persona, voice: { providerId: "grok", modelId: "grok-voice-latest", voice: "rex" } }, session);
+		await mount({ ...persona, voice: { providerId: "grok", modelId: "grok-voice-latest", voice: "rex" } });
 		expect(voiceButton().title).toBe("Rex");
 		await act(async () => root.unmount());
 		root = (await import("react-dom/client")).createRoot(container);
-		await mount({ ...persona, voice: { providerId: "openai", modelId: "gpt-4o-mini-tts", voice: "nova" } }, session);
+		await mount({ ...persona, voice: { providerId: "openai", modelId: "gpt-4o-mini-tts", voice: "nova" } });
 		expect(voiceButton().title).toBe("The desk's · Eve");
 	});
 
 	test("is Turn by turn's when the desk runs no live model", async () => {
-		await mount(persona, session);
+		await mount(persona);
 		expect(voiceButton().title).toBe("The desk's · Marin");
 	});
 });

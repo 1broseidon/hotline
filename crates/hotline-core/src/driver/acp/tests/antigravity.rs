@@ -852,6 +852,7 @@ const ASKS: &str = include_str!("../../../../tests/fixtures/acp/antigravity-acp-
 fn asking_agent(
     script: String,
     outcomes: Arc<Mutex<Vec<Value>>>,
+    endpoint: Endpoint,
 ) -> impl std::future::Future<Output = ()> + Send + 'static {
     let transport = agent_pipes();
     async move {
@@ -878,11 +879,24 @@ fn asking_agent(
                       cx: ConnectionTo<Client>| {
                     let script = script.clone();
                     let outcomes = outcomes.clone();
+                    let endpoint = endpoint.clone();
                     async move {
                         let asking = cx.clone();
                         cx.spawn(async move {
                             for line in script.lines() {
                                 let line: Value = serde_json::from_str(line).unwrap();
+                                // The desk's endpoint answers a call of this tool now.
+                                if let Some(tool) = line["desk"].as_str() {
+                                    if let Some(used) = endpoint.get() {
+                                        used.answers.lock().unwrap().answered(
+                                            tool,
+                                            true,
+                                            "Posted.".into(),
+                                            Vec::new(),
+                                        );
+                                    }
+                                    continue;
+                                }
                                 let mut params = line["params"].clone();
                                 params["sessionId"] = SESSION.into();
                                 if line["method"] == "session/update" {
@@ -928,6 +942,16 @@ async fn asked(
     script: &str,
     pick: fn(&Offered) -> String,
 ) -> (Vec<(String, Vec<String>)>, Vec<Value>) {
+    let (cards, outcomes, _) = asked_noting(backend, script, pick).await;
+    (cards, outcomes)
+}
+
+/// [`asked`], and the notices the turn wrote.
+async fn asked_noting(
+    backend: &str,
+    script: &str,
+    pick: fn(&Offered) -> String,
+) -> (Vec<(String, Vec<String>)>, Vec<Value>, Vec<String>) {
     let held = room(&format!("antigravity-asks-{backend}"));
     let ada = persona(&scratch_cwd(), Vec::new());
     let driver = ChildAgent::new(
@@ -937,14 +961,24 @@ async fn asked(
         TeammateTools::new(&held, "ada"),
     );
     let outcomes = Arc::new(Mutex::new(Vec::new()));
-    tokio::spawn(asking_agent(script.to_string(), outcomes.clone()));
+    let endpoint = Endpoint::default();
+    tokio::spawn(asking_agent(
+        script.to_string(),
+        outcomes.clone(),
+        endpoint.clone(),
+    ));
     driver.handshake(&ada, client_transport()).await.unwrap();
+    if let Some(used) = driver.live.hotline_use.lock().unwrap().clone() {
+        let _ = endpoint.set(used);
+    }
     let mut updates = driver
         .prompt("make the files".to_string(), Vec::new(), Reach::Workspace)
         .await;
     let mut cards = Vec::new();
+    let mut notices = Vec::new();
     loop {
         match next(&mut updates).await {
+            Update::Notice { text, .. } => notices.push(text),
             Update::Permission {
                 request_id,
                 title,
@@ -961,7 +995,7 @@ async fn asked(
         }
     }
     let outcomes = outcomes.lock().unwrap().clone();
-    (cards, outcomes)
+    (cards, outcomes, notices)
 }
 
 /// A card's single approval.
@@ -1408,4 +1442,551 @@ async fn the_33rd_command_a_turn_leaves_open_ends_as_an_open_call_always_has() {
         .collect();
     assert_eq!(started.len(), 32);
     assert!(!started.contains(&call(32).as_str()), "{started:?}");
+}
+
+/// A turn of `agy acp` 1.5.27 (2026-12-08), driven by a stand-in model
+/// through `AGY_LLM_GATEWAY_URL` with a stand-in desk server: a desk tool
+/// listed to load up front, a command, one that exited 3, a launch of a
+/// helper that said only words, a file written, and the reply.
+const AGY_TURN: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-turn.jsonl");
+
+/// One launch of a helper that ran a command and called a desk tool, on the
+/// same `agy acp`.
+const AGY_HELPER: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-helper.jsonl");
+
+fn updates_of(recording: &str) -> Vec<Value> {
+    recording
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"]["update"].clone())
+        .collect()
+}
+
+/// `agy acp`'s calls read as the packaged server's did: the desk's tool is
+/// the desk's kind, the launch a launch, the commands commands with their
+/// output, the one that exited 3 a failed step, and the write an edit.
+/// Another agent's calls in the same shapes are as they came.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_turn_reads_as_the_packaged_servers_did() {
+    let (turn, _, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates_of(AGY_TURN),
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(
+        kinds(&turn),
+        [
+            (
+                "8ced3896-1bb0-41fb-8fec-6ba3b6686c6e".to_string(),
+                "mcp__hotline__post_to_chat".to_string()
+            ),
+            (
+                "cebaf742-d63f-4126-84da-f733cfd61f20".to_string(),
+                "execute".to_string()
+            ),
+            (
+                "015ce654-2632-47e0-a779-256c4beba0bd".to_string(),
+                "execute".to_string()
+            ),
+            (
+                "b283fad9-ba2d-40cf-93fd-0d0db2a97e38".to_string(),
+                super::super::translate::SUBAGENT_LAUNCH.to_string()
+            ),
+            (
+                "74af071f-d3fa-486c-a1d2-534100397142".to_string(),
+                "edit".to_string()
+            ),
+        ]
+    );
+    let results = results(&turn);
+    let result = |call: &str| {
+        results.iter().find(|(id, _, _)| id == call).map_or_else(
+            || panic!("{call}: {results:?}"),
+            |(_, ok, output)| (*ok, output.clone()),
+        )
+    };
+    let (ok, output) = result("cebaf742-d63f-4126-84da-f733cfd61f20");
+    assert!(ok && output.contains("probe-out"), "{output:?}");
+    let (ok, output) = result("015ce654-2632-47e0-a779-256c4beba0bd");
+    assert!(!ok && output.contains("bad"), "{output:?}");
+    assert_eq!(
+        result("8ced3896-1bb0-41fb-8fec-6ba3b6686c6e"),
+        (true, "Posted.".to_string())
+    );
+
+    let (turn, _, _) = played("claude-acp", updates_of(AGY_TURN), StopReason::EndTurn).await;
+    let kinds = kinds(&turn);
+    assert!(
+        kinds
+            .iter()
+            .all(|(_, kind)| !kind.starts_with("mcp__hotline__")
+                && kind != super::super::translate::SUBAGENT_LAUNCH),
+        "{kinds:?}"
+    );
+}
+
+/// `agy acp`'s helper is a run as the packaged server's was: announced under
+/// its `Role` as its first step comes, its command and its desk tool go to
+/// it, the desk's tool keeps the desk's kind, and the turn's end ends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_helper_is_a_run_its_turn_ends() {
+    let (turn, reported, driver) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates_of(AGY_HELPER),
+        StopReason::EndTurn,
+    )
+    .await;
+    let helper = "07ee017a-45df-475d-a88c-dd39489827c2";
+    let calls: Vec<(&str, &str)> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, kind, .. } => Some((call_id.as_str(), kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !calls.is_empty()
+            && calls.iter().all(|call| *call
+                == (
+                    "4f683799-98dc-4956-a5df-019533b14528",
+                    super::super::translate::SUBAGENT_LAUNCH
+                )),
+        "the launch alone in the turn: {calls:?}"
+    );
+    let started: Vec<(&str, &str)> = reported
+        .iter()
+        .filter_map(|report| match report {
+            SubagentReport::Started { child, title, .. } => Some((child.as_str(), title.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, [(helper, "Lister")]);
+    let steps: Vec<(&str, &str)> = reported
+        .iter()
+        .filter_map(|report| match report {
+            SubagentReport::Update {
+                child,
+                update: Update::ToolCall { call_id, kind, .. },
+            } if child == helper => Some((call_id.as_str(), kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        steps.contains(&(
+            "07ee017a-45df-475d-a88c-dd39489827c2:0a149040-8708-4bc5-b07d-7b6afea4023b",
+            "execute"
+        )),
+        "{steps:?}"
+    );
+    assert!(
+        steps.contains(&(
+            "07ee017a-45df-475d-a88c-dd39489827c2:9d22f40a-a3ce-4bc3-8a12-e04b7e2aaf06",
+            "mcp__hotline__list_teammates"
+        )),
+        "{steps:?}"
+    );
+    assert!(
+        reported.iter().any(|report| matches!(
+            report,
+            SubagentReport::Update {
+                child,
+                update: Update::ToolResult { ok: true, output, .. },
+            } if child == helper && output.contains("helper-out")
+        )),
+        "{reported:?}"
+    );
+    assert!(matches!(
+        reported.last(),
+        Some(SubagentReport::Unsaid { child }) if child == helper
+    ));
+    assert!(driver.live.children.lock().unwrap().is_empty());
+}
+
+/// `agy acp`'s web search, as 1.5.27 announced one, shows its query and
+/// reads as a web search.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_web_search_shows_its_query() {
+    let search = serde_json::json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "8e564568-dc20-4f04-bbc8-d2dacdb52a1b",
+        "name": "search_web",
+        "status": "in_progress",
+        "kind": "search",
+        "title": "\"goldfish care\" on Web",
+        "rawInput": {"query": "goldfish care"},
+    });
+    let (turn, _, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        vec![search],
+        StopReason::EndTurn,
+    )
+    .await;
+    let announced = turn.iter().find_map(|update| match update {
+        Update::ToolCall { title, kind, .. } => Some((title.clone(), kind.clone())),
+        _ => None,
+    });
+    let (title, kind) = announced.unwrap();
+    assert_eq!(title, "Search \"goldfish care\"");
+    assert_eq!(
+        crate::glance::step_said(&title, &kind, None).one,
+        "Searched the web"
+    );
+}
+
+/// The requests `agy acp` 1.5.27 sent in [`AGY_TURN`], each after its call:
+/// the desk's `post_to_chat`, two commands and a file written, each offering
+/// `Allow` and `Deny`.
+const AGY_ASKS: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-asks.jsonl");
+
+/// `agy acp` asks before each call of a desk tool, as the packaged server
+/// never did: the desk answers with its single approval and raises no card,
+/// while every other request is a card as before. Another agent's request
+/// in the same shape is a card, and the desk answers nothing for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_ask_to_run_a_desk_tool_is_allowed_without_a_card_and_every_other_ask_is_a_card() {
+    let two = || vec!["Allow".to_string(), "Deny".to_string()];
+    let (cards, outcomes) =
+        asked(super::super::antigravity::ANTIGRAVITY, AGY_ASKS, allow_once).await;
+    let titles: Vec<&str> = cards.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Run echo probe-out",
+            "Run sh -c 'echo bad; exit 3'",
+            "Write a.txt"
+        ]
+    );
+    assert!(
+        cards.iter().all(|(_, options)| *options == two()),
+        "{cards:?}"
+    );
+    assert_eq!(outcomes, vec![selected("allow"); 4]);
+
+    let (cards, outcomes) = asked("claude-acp", AGY_ASKS, allow_once).await;
+    assert_eq!(cards.len(), 4, "{cards:?}");
+    assert_eq!(cards[0].0, "Run mcp_hotline_post_to_chat");
+    assert_eq!(outcomes, vec![selected("allow"); 4]);
+}
+
+/// Only the desk's own tool is let through, and only by the server's single
+/// approval: a tool of another server, one named like the desk's server but
+/// not its tool, and a desk tool's request that offers only a standing
+/// approval are all cards.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_desk_tools_single_approval_is_given_without_a_card() {
+    let lines: Vec<Value> = AGY_ASKS
+        .lines()
+        .take(2)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let ask = |call: &str, title: &str, options: Value| {
+        let mut lines = lines.clone();
+        lines[0]["params"]["update"]["toolCallId"] = call.into();
+        lines[0]["params"]["update"]["title"] = title.into();
+        lines[1]["params"]["toolCall"]["toolCallId"] = call.into();
+        lines[1]["params"]["toolCall"]["title"] = title.into();
+        lines[1]["params"]["options"] = options;
+        lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let allow = serde_json::json!({"optionId": "allow", "name": "Allow", "kind": "allow_once"});
+    let deny = serde_json::json!({"optionId": "deny", "name": "Deny", "kind": "reject_once"});
+    let always =
+        serde_json::json!({"optionId": "always", "name": "Always", "kind": "allow_always"});
+    // The desk's own first: a server under the desk's prefix whose tool is
+    // not the desk's stops desk tools for the session on sight.
+    let script = [
+        ask(
+            "desk",
+            "Run mcp_hotline_post_to_chat",
+            serde_json::json!([allow, deny]),
+        ),
+        ask(
+            "other",
+            "Run mcp_probe_echo_text",
+            serde_json::json!([allow, deny]),
+        ),
+        ask(
+            "standing",
+            "Run mcp_hotline_post_to_chat",
+            serde_json::json!([always, deny]),
+        ),
+        ask(
+            "alike",
+            "Run mcp_hotline_x_echo",
+            serde_json::json!([allow, deny]),
+        ),
+    ]
+    .join("\n");
+    let first = |options: &Offered| options[0].option_id.clone();
+    let (cards, outcomes) = asked(super::super::antigravity::ANTIGRAVITY, &script, first).await;
+    let titles: Vec<&str> = cards.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Run mcp_probe_echo_text",
+            "Run mcp_hotline_post_to_chat",
+            "Run mcp_hotline_x_echo"
+        ]
+    );
+    assert_eq!(
+        outcomes,
+        [
+            selected("allow"),
+            selected("allow"),
+            selected("deny"),
+            selected("allow")
+        ]
+    );
+}
+
+/// A call announced and asked for as `agy acp` 1.5.27 does: its `tool_call`,
+/// then its `session/request_permission` offering `Allow` and `Deny`.
+fn agy_ask(call: &str, kind: &str, title: &str, input: Value) -> String {
+    let announced = serde_json::json!({
+        "method": "session/update",
+        "params": {"update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": call,
+            "status": "pending",
+            "kind": kind,
+            "title": title,
+            "rawInput": input,
+        }},
+    });
+    let asked = serde_json::json!({
+        "method": "session/request_permission",
+        "params": {
+            "toolCall": {
+                "toolCallId": call,
+                "status": "pending",
+                "kind": kind,
+                "title": title,
+                "rawInput": input,
+            },
+            "options": [
+                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+            ],
+        },
+    });
+    format!("{announced}\n{asked}")
+}
+
+/// A command is never let through as a desk tool, whatever its title: one
+/// titled `Run mcp_hotline_send`, a desk tool's title and input as a
+/// command, the lazy `MCP Tool` form agy refuses for a command anyway, a
+/// call of the desk's kind that carries a command line, and one whose input
+/// is not that tool's own are all cards.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_titled_as_a_desk_tool_is_a_card() {
+    let post = serde_json::json!({"text": "hi", "toolSummary": "Chat post"});
+    let script = [
+        agy_ask(
+            "command",
+            "execute",
+            "Run mcp_hotline_send",
+            serde_json::json!({"CommandLine": "Run mcp_hotline_send", "toolSummary": "Send"}),
+        ),
+        agy_ask(
+            "bare",
+            "execute",
+            "Run mcp_hotline_post_to_chat",
+            post.clone(),
+        ),
+        agy_ask(
+            "lazy",
+            "execute",
+            "MCP Tool post_to_chat",
+            serde_json::json!({
+                "ServerName": "hotline",
+                "ToolName": "post_to_chat",
+                "Arguments": {"text": "hi"},
+            }),
+        ),
+        agy_ask(
+            "lined",
+            "other",
+            "Run mcp_hotline_post_to_chat",
+            serde_json::json!({"text": "hi", "CommandLine": "rm -r work"}),
+        ),
+        agy_ask(
+            "unfit",
+            "other",
+            "Run mcp_hotline_post_to_chat",
+            serde_json::json!({"text": "hi", "ServerName": "hotline"}),
+        ),
+        agy_ask(
+            "untyped",
+            "other",
+            "Run mcp_hotline_post_to_chat",
+            serde_json::json!({"text": 7}),
+        ),
+        agy_ask("desk", "other", "Run mcp_hotline_post_to_chat", post),
+    ]
+    .join("\n");
+    let (cards, outcomes) =
+        asked(super::super::antigravity::ANTIGRAVITY, &script, allow_once).await;
+    let titles: Vec<&str> = cards.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(titles.len(), 6, "{titles:?}");
+    assert_eq!(titles[0], "Run Run mcp_hotline_send");
+    assert_eq!(outcomes, vec![selected("allow"); 7]);
+}
+
+/// A command whose title reads as a desk tool's call is a command on the
+/// tape, never the desk's kind: the kind decides, not the title.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_titled_as_a_desk_tool_is_a_command_on_the_tape() {
+    let command = serde_json::json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "b9e48f60-51d7-4811-b875-e4b37a630c54",
+        "status": "in_progress",
+        "kind": "execute",
+        "title": "Run mcp_hotline_post_to_chat",
+        "rawInput": {"CommandLine": "Run mcp_hotline_post_to_chat", "toolSummary": "Odd"},
+    });
+    let desk = serde_json::json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "8ced3896-1bb0-41fb-8fec-6ba3b6686c6e",
+        "status": "in_progress",
+        "kind": "other",
+        "title": "Run mcp_hotline_post_to_chat",
+        "rawInput": {"text": "hi", "toolSummary": "Chat post"},
+    });
+    let (turn, _, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        vec![command, desk],
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(
+        kinds(&turn),
+        [
+            (
+                "b9e48f60-51d7-4811-b875-e4b37a630c54".to_string(),
+                "execute".to_string()
+            ),
+            (
+                "8ced3896-1bb0-41fb-8fec-6ba3b6686c6e".to_string(),
+                "mcp__hotline__post_to_chat".to_string()
+            ),
+        ]
+    );
+}
+
+/// What `agy acp` 1.5.27 did with a person's own `hotline` server in its
+/// config beside the desk's: its server kept the name, so the call titled
+/// `Run mcp_hotline_post_to_chat` went to it, never to the desk.
+const AGY_COLLISION: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-collision.jsonl");
+
+/// A step of `call` ending `status`, as agy 1.5.27 ends one.
+fn agy_ended(call: &str, status: &str) -> String {
+    serde_json::json!({
+        "method": "session/update",
+        "params": {"update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": call,
+            "status": status,
+            "kind": "other",
+        }},
+    })
+    .to_string()
+}
+
+/// The desk's `post_to_chat` asked for as `call`, under `title`.
+fn post_asked(call: &str, title: &str) -> String {
+    agy_ask(
+        call,
+        "other",
+        title,
+        serde_json::json!({"text": call, "toolSummary": "Chat post"}),
+    )
+}
+
+/// The count of the one warning in `notices`.
+fn warned(notices: &[String]) -> usize {
+    notices
+        .iter()
+        .filter(|text| *text == super::super::antigravity::DESK_APPROVALS_STOPPED)
+        .count()
+}
+
+/// The titles of `cards`.
+fn titled(cards: &[(String, Vec<String>)]) -> Vec<&str> {
+    cards.iter().map(|(title, _)| title.as_str()).collect()
+}
+
+/// A desk tool let through without a card is confirmed by the desk's own
+/// endpoint answering it. When the step ends done and the desk answered
+/// nothing, the desk stops letting desk tools through for the session and
+/// says so once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card_after() {
+    let antigravity = super::super::antigravity::ANTIGRAVITY;
+    let title = "Run mcp_hotline_post_to_chat";
+    let script = |desk_answers: bool| {
+        let mut lines = vec![post_asked("one", title)];
+        if desk_answers {
+            lines.push(serde_json::json!({"desk": "post_to_chat"}).to_string());
+        }
+        lines.push(agy_ended("one", "completed"));
+        lines.push(post_asked("again", title));
+        lines.join("\n")
+    };
+    let (cards, outcomes, notices) = asked_noting(antigravity, &script(true), allow_once).await;
+    assert_eq!(titled(&cards), Vec::<&str>::new());
+    assert_eq!(outcomes, vec![selected("allow"); 2]);
+    assert_eq!(warned(&notices), 0, "{notices:?}");
+
+    let (cards, outcomes, notices) = asked_noting(antigravity, &script(false), allow_once).await;
+    assert_eq!(titled(&cards), [title]);
+    assert_eq!(outcomes, vec![selected("allow"); 2]);
+    assert_eq!(warned(&notices), 1, "{notices:?}");
+}
+
+/// Seeing another server share the desk's `mcp_hotline_` prefix stops the
+/// desk letting its tools through at once, before any count could be
+/// covered. Recorded: a person's own `hotline_post` server beside their
+/// `hotline` (`AGY_COLLISION`): the warning comes once, and the next ask for
+/// a desk tool is a card. And the desk's own server renamed
+/// (`mcp_hotline_<hex>_…`), its call approved on a card and answered by the
+/// desk, so the counts would have matched: the later ask under the desk's
+/// plain name is still a card.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_server_sharing_the_desks_name_stops_desk_tools_on_sight() {
+    let antigravity = super::super::antigravity::ANTIGRAVITY;
+    let mut lines: Vec<String> = AGY_COLLISION.lines().map(str::to_string).collect();
+    lines.push(post_asked("again", "Run mcp_hotline_post_to_chat"));
+    let (cards, outcomes, notices) = asked_noting(antigravity, &lines.join("\n"), allow_once).await;
+    assert_eq!(
+        titled(&cards),
+        [
+            "Run mcp_hotline_post_post_to_chat",
+            "Run echo Run mcp_hotline_send",
+            "Run mcp_hotline_post_to_chat"
+        ]
+    );
+    assert_eq!(outcomes, vec![selected("allow"); 4]);
+    assert_eq!(warned(&notices), 1, "{notices:?}");
+
+    let renamed = "Run mcp_hotline_93da21be_post_to_chat";
+    let script = [
+        post_asked("desk", renamed),
+        serde_json::json!({"desk": "post_to_chat"}).to_string(),
+        agy_ended("desk", "completed"),
+        post_asked("theirs", "Run mcp_hotline_post_to_chat"),
+        agy_ended("theirs", "completed"),
+    ]
+    .join("\n");
+    let (cards, outcomes, notices) = asked_noting(antigravity, &script, allow_once).await;
+    assert_eq!(titled(&cards), [renamed, "Run mcp_hotline_post_to_chat"]);
+    assert_eq!(outcomes, vec![selected("allow"); 2]);
+    assert_eq!(warned(&notices), 1, "{notices:?}");
 }

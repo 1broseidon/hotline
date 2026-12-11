@@ -94,7 +94,9 @@ fn the_leads_front_is_shown_send_as_a_titled_job_and_nothing_else() {
         "{said}"
     );
     assert!(said.contains("the person's words unchanged as the message"));
-    assert!(said.contains("a question, a note or a check for a colleague goes through work_on_it"));
+    assert!(
+        said.contains("a question, a note or a check for a colleague goes through tell_teammate")
+    );
     for general in ["reply_to", "quick", "`answer`", "nothing`"] {
         assert!(!said.contains(general), "{general}: {said}");
     }

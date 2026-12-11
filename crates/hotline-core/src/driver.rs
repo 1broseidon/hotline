@@ -307,6 +307,24 @@ pub trait Driver: Send + Sync {
     fn startup_failure(&self) -> Option<String> {
         None
     }
+    /// The warnings the session's start writes on the tape once each, about
+    /// how the agent was started (names only, never a value).
+    fn start_notices(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The quiet lines the session's start writes on the tape once each,
+    /// such as a newer version of the agent being available.
+    fn start_infos(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A mode the teammate's record names that the last start did not
+    /// launch the agent in, because the agent's own settings bar it (Grok
+    /// Build's Always approve under `disable_bypass_permissions_mode`).
+    fn barred_mode(&self) -> Option<String> {
+        None
+    }
 
     /// Brings the agent up for this teammate. Everything a driver needs that
     /// is not on the persona — a preamble, the conversation so far — it was
@@ -363,6 +381,12 @@ pub trait Driver: Send + Sync {
     /// The commands the agent's turns left running, for the room to show the
     /// person and let them read and stop. Only Hotline Agent leaves any.
     fn processes(&self) -> Option<Arc<crate::session::jobs::Processes>> {
+        None
+    }
+
+    /// The mode the agent's process was started in, when it was started in
+    /// one (Grok Build's Always approve, a flag on its command line).
+    fn launched_mode(&self) -> Option<String> {
         None
     }
 

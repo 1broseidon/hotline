@@ -59,7 +59,8 @@ export function ComputerRows({
 	personaId: string;
 	computer: PersonaComputer | undefined;
 	disabled: boolean;
-	onChange(computer: PersonaComputer): void;
+	/** Sends the change, answering whether the desk took it, so a field can put back what it drew. */
+	onChange(computer: PersonaComputer): Promise<boolean>;
 }) {
 	const current: PersonaComputer = computer ?? { enabled: false };
 	const enabled = current.enabled;
@@ -134,14 +135,25 @@ export function ComputerRows({
 		};
 	}, [personaId, enabled]);
 
+	// A field or slider draws its change before the desk answers. Refused,
+	// it goes back to what the computer still has: the record did not move,
+	// so its effect above never fires to put it back. The page says why.
+	const send = (next: PersonaComputer, revert: () => void) => {
+		void onChange(next).then((saved) => {
+			if (!saved) revert();
+		});
+	};
+
 	// A slider saves where it is let go, and only when it moved.
 	const commitMemory = () => {
 		if (memory === memoryMb(current.memory)) return;
-		onChange({ ...current, memory: memorySpelling(memory) });
+		const was = current.memory;
+		send({ ...current, memory: memorySpelling(memory) }, () => setMemory(memoryMb(was)));
 	};
 	const commitCpus = () => {
 		if (cpus === (current.cpus ?? null)) return;
-		onChange(cpus === null ? without(current, "cpus") : { ...current, cpus });
+		const was = current.cpus ?? null;
+		send(cpus === null ? without(current, "cpus") : { ...current, cpus }, () => setCpus(was));
 	};
 
 	// One step past the most CPUs the machine has is no cap at all.
@@ -151,26 +163,30 @@ export function ComputerRows({
 		const trimmed = draft.trim();
 		setDraft(trimmed);
 		if (trimmed === (current[key] ?? "")) return;
-		onChange(trimmed === "" ? without(current, key) : { ...current, [key]: trimmed });
+		const was = current[key] ?? "";
+		send(trimmed === "" ? without(current, key) : { ...current, [key]: trimmed }, () => setDraft(was));
 	};
 
 	const commitPids = () => {
 		const trimmed = pids.trim();
+		const was = current.pids === undefined ? "" : String(current.pids);
 		if (trimmed === "") {
 			setPids("");
-			if (current.pids !== undefined) onChange(without(current, "pids"));
+			if (current.pids !== undefined) send(without(current, "pids"), () => setPids(was));
 			return;
 		}
 		const count = Number(trimmed);
 		if (!Number.isInteger(count) || count < 0) {
-			setPids(current.pids === undefined ? "" : String(current.pids));
+			setPids(was);
 			return;
 		}
 		setPids(String(count));
-		if (count !== current.pids) onChange({ ...current, pids: count });
+		if (count !== current.pids) send({ ...current, pids: count }, () => setPids(was));
 	};
 
-	const setMounts = (next: ComputerMount[]) => onChange(next.length === 0 ? without(current, "mounts") : { ...current, mounts: next });
+	const setMounts = (next: ComputerMount[]) => {
+		void onChange(next.length === 0 ? without(current, "mounts") : { ...current, mounts: next });
+	};
 
 	const act = async (cmd: "computer.start" | "computer.stop" | "computer.remove" | "computer.update" | "computer.restart") => {
 		if (acting) return;
@@ -258,7 +274,7 @@ export function ComputerRows({
 	return (
 		<>
 			<div className="grouped">
-				<SwitchRow title="A computer of its own" about={COMPUTER_ABOUT} checked={current.enabled} disabled={disabled} onChange={(on) => onChange({ ...current, enabled: on })} />
+				<SwitchRow title="A computer of its own" about={COMPUTER_ABOUT} checked={current.enabled} disabled={disabled} onChange={(on) => void onChange({ ...current, enabled: on })} />
 				{desktop && (
 					<>
 						{/* A stopped desktop is one row: what it is, what Remove does, and Remove. */}

@@ -416,8 +416,31 @@ fn the_phone_seat_creates_a_teammate_narrowly_but_not_with_persona_create() {
             effort_id: None,
             computer: None,
             background_work: None,
+            face_seed: None,
         }
     }));
+}
+
+/// A face preview is part of making a teammate with `persona.create`, so
+/// it is asked from exactly the seats that may: the desk and an owner, never
+/// the phone, whose narrow create draws no face of its choosing.
+#[test]
+fn a_face_preview_is_for_the_seats_that_may_create_a_teammate() {
+    let preview = Command::AvatarPreview {
+        seed: "3fbb7d63-0a3e-4c6a-9c0e-8f6f8e8e6b39".to_string(),
+    };
+    let create = Command::PersonaCreate {
+        draft: serde_json::from_value(json!({ "name": "Ada", "faceSeed": "3fbb7d63" })).unwrap(),
+    };
+    for seat in [Seat::Desk, Seat::Owner, Seat::Phone, Seat::Link] {
+        assert_eq!(
+            seat.permits(&preview),
+            seat.permits(&create),
+            "{seat:?} previews a face only where it may create a teammate"
+        );
+    }
+    assert!(!Seat::Phone.permits(&preview));
+    assert!(Seat::Owner.permits(&preview));
 }
 
 /// Sharing cookies reads the person's own machine, so it is the desk's
@@ -898,6 +921,7 @@ async fn auth_wire_allows_only_desktop_and_disconnect_revokes_its_owner() {
         call_owner: "desk".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
+        backend_auth: Arc::default(),
         pairing: Arc::default(),
         uploads: Arc::default(),
         threads2: Arc::default(),
@@ -981,6 +1005,100 @@ async fn auth_wire_allows_only_desktop_and_disconnect_revokes_its_owner() {
         .await
         .unwrap();
     assert_eq!(log.load(&StreamId::Tape("ada".into())), [] as [Value; 0]);
+}
+
+/// An agent's sign-in from the switcher is the desk's own: both phones are
+/// told to sign in there, another desktop cannot drive this one's attempt,
+/// and the attempt ends with the socket that started it.
+#[tokio::test]
+async fn an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket() {
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("backend-auth-wire", quiet.clone());
+    let room = crate::wire::Agents {
+        log: log.clone(),
+        room: quiet.clone(),
+        parts: Parts::default(),
+    };
+    let (tx, mut frames) = mpsc::unbounded_channel();
+    let outbox = Outbox {
+        call_owner: "phone".into(),
+        pairing_cancel: tokio_util::sync::CancellationToken::new(),
+        auth_attempts: Arc::default(),
+        backend_auth: Arc::default(),
+        pairing: Arc::default(),
+        uploads: Arc::default(),
+        threads2: Arc::default(),
+        roster_options: Arc::default(),
+        lean: Arc::default(),
+        sender: Outgoing::Desk(tx),
+        cancel: tokio_util::sync::CancellationToken::new(),
+        max: usize::MAX,
+    };
+    let commands = [
+        (
+            "backend.auth.start",
+            json!({"backendId":"codex-acp","cols":64,"rows":24,"command":"ignored","args":["ignored"],"env":{"X":"ignored"}}),
+        ),
+        (
+            "backend.auth.poll",
+            json!({"backendId":"codex-acp","id":"fixture-sign-in"}),
+        ),
+        (
+            "backend.auth.input",
+            json!({"backendId":"codex-acp","id":"fixture-sign-in","input":"fixture input"}),
+        ),
+        (
+            "backend.auth.cancel",
+            json!({"backendId":"codex-acp","id":"fixture-sign-in"}),
+        ),
+    ];
+    for seat in [Seat::Phone, Seat::Owner] {
+        for (cmd, params) in &commands {
+            let frame = json!({"id":1,"cmd":cmd,"params":params});
+            answer(&frame, seat, &room, &outbox, &mut HashMap::new(), None).await;
+            let response: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+            assert_eq!(response["code"], FORBIDDEN, "{seat:?} {cmd}: {response}");
+            assert_eq!(response["error"], "Sign in at the desk.", "{seat:?} {cmd}");
+        }
+    }
+    assert!(
+        quiet.backend_auth_owner.lock().unwrap().is_none(),
+        "no phone reached the sign-in"
+    );
+    let mut socket = desk(port).await;
+    for (index, (cmd, params)) in commands.iter().enumerate() {
+        let id = index as i64 + 1;
+        ask(&mut socket, json!({"id":id,"cmd":cmd,"params":params})).await;
+        let response = heard_where(&mut socket, |frame| frame["id"] == id).await;
+        assert_eq!(response["ok"], true, "{cmd}: {response}");
+        if index == 0 {
+            assert_eq!(response["result"]["id"], "fixture-sign-in");
+        }
+        if index == 1 {
+            assert_eq!(response["result"]["output"], "ephemeral login output");
+            assert_eq!(response["result"]["method"], "terminal");
+        }
+    }
+    // Another desktop that knows the id has no authority over it.
+    let mut other = desk(port).await;
+    for (index, (cmd, params)) in commands.iter().enumerate().skip(1) {
+        let id = index as i64 + 10;
+        ask(&mut other, json!({"id":id,"cmd":cmd,"params":params})).await;
+        let response = answered(&mut other, id).await;
+        assert_eq!(response["ok"], false, "{response}");
+        assert!(
+            response["error"]
+                .as_str()
+                .unwrap()
+                .contains("another desktop")
+        );
+    }
+    let owner = quiet.backend_auth_owner.lock().unwrap().clone().unwrap();
+    assert!(!owner.is_cancelled());
+    socket.close(None).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), owner.cancelled())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

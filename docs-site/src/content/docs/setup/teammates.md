@@ -12,7 +12,7 @@ Hotline's own agent, running inside Hotline on an AI service you
 to the teammate's folders, Hotline's own tools (asking you for help,
 messaging a colleague, scheduling itself, searching the web, drawing), any
 MCP servers you grant, and helpers it can send off. Pick its model and
-reasoning effort on the **Model** page of the conversation's menu.
+reasoning effort from the **Agent** row of the conversation's menu.
 
 ## A coding tool you already have
 
@@ -23,11 +23,11 @@ modes:
 | --- | --- |
 | Claude Code | the `claude` CLI, and `npx` |
 | Codex | the `codex` CLI, and `npx` |
-| Cursor | `cursor-agent` |
+| Google Antigravity | `agy` 1.5.26 or newer; without it, the registry's own release |
+| Grok Build | `grok` (Grok Build 2.0), or the older `cursor-agent` or `grok` 1.x |
+| Muse Code | the `muse` CLI, Muse Code 1.4.16 or newer |
 | opencode | `opencode` |
 | Gemini CLI | `gemini` |
-| Grok Build | `grok` |
-| Muse Code | the `muse` CLI, and `npx` |
 
 Hotline also reads the [Agent Client Protocol](https://agentclientprotocol.com)
 registry of published agents once a day, so other agents that speak it show
@@ -36,7 +36,8 @@ missing, usually a CLI that is not installed, or installed for another
 account or outside the `PATH` Hotline sees.
 
 Hotline does not install the CLIs above for you. `npx` fetches the small
-adapter that Claude Code, Codex and Muse Code speak through. An agent the
+adapter that Claude Code and Codex speak through; the others above speak
+to Hotline themselves. An agent the
 registry publishes as a ready-made download is fetched the first time it
 starts, checked against its published checksum when there is one, and kept
 in the data directory.
@@ -45,20 +46,80 @@ Claude Code signs in with its own account, through Claude Code itself.
 Hotline runs the `claude` CLI you installed and never asks for or holds your
 Claude login.
 
-The **Model** row of the conversation's menu shows the model and effort the
-tool advertises. On the teammate's **Settings** page, **Permissions** says
+The agent's page shows the model and effort the tool advertises. On the teammate's **Settings** page, **Permissions** says
 **Managed by** the tool and
 offers the modes it advertises; Hotline passes them on rather than inventing
 its own. File reads and writes the tool asks Hotline to do stay inside the
 teammate's folders. A tool's own shell is not confined by Hotline: choosing
 one trusts its permission model.
 
-A message you send while a Claude Code, Codex or Muse Code teammate is
-working reaches the task it is on. Other tools read it when they finish the
-turn.
+A message you send while a Claude Code or Codex teammate is working
+reaches the task it is on. Other tools read it when they finish the turn.
+
+### Muse Code
+
+Hotline runs the Muse Code you use in your terminal, as `muse acp`, with
+your own Muse login. That needs Muse Code 1.4.16 or newer, where `muse acp`
+is on by default; `muse --version` says which you have. Signed out, its
+row's **Sign in** runs Muse's own login: approve the code it shows in your
+browser. `muse login` in a terminal does the same.
+
+The agent registry also publishes Muse Code as a download. Hotline does not
+list that one: Muse Code is always your own `muse`.
+
+### Grok Build
+
+Cursor's agent CLI and xAI's Grok CLI are now one tool, Grok Build 2.0, and
+Hotline has one Grok Build agent for it. It runs whichever of them this
+machine has, newest first. On an older Cursor or Grok CLI, **Settings →
+Updates** offers a switch to Grok Build 2.0 on the Grok Build row; nothing
+changes until you press **Switch**. With both older CLIs installed, a
+teammate that came from Cursor keeps the Cursor one and every other
+teammate keeps Grok.
+
+Teammates that ran on Cursor move to Grok Build when Hotline updates, with
+their model, effort and permission mode. A teammate that was in Run
+Everything says once that it is now in Always approve. If Grok Build does
+not offer the model or effort, the teammate uses Grok Build's default and
+its chat says so once. Each starts a new Grok Build session; its chat history stays.
+
+Grok Build's **Always approve** permission mode (Cursor's **Run
+Everything**) lets it run its tools without asking. What Grok Build still
+asks in that mode, such as its own ask rules or a question for you, comes
+as a permission card as usual. If your Grok settings forbid the mode
+(`disable_bypass_permissions_mode` in `requirements.toml`), picking it says
+"Blocked by Grok Build settings", and a teammate already in it starts
+asking and says so once. If Grok Build is set to approve
+everything in its own settings, the teammate's chat says so once while it
+stays that way.
 
 **Settings → General → New teammates → Thinks with** sets which driver a
 new teammate gets, and **Model** which model, when that is Hotline Agent.
+
+## Switching agents
+
+The **Agent** row at the foot of the conversation's menu names the agent a
+teammate runs on and its model, and opens that agent's page: its effort,
+fast mode where the model has one, its models, and the plan it reports.
+Back from there is the list of agents: Hotline Agent, Claude Code, Codex,
+Google Antigravity, Grok Build and Muse Code, those ready first, then those
+that need setting up, each with the one key that does it (**Sign in**,
+**Set up**, or **Connect** for Hotline Agent without an account). **Sign in** runs the
+agent's own login right on its row, in your browser or in a small terminal
+over the window (with **Open** and the address's host when it shows a
+sign-in link), and leaves the teammate where it is; signed in, the agent
+moves to Ready the next time the list opens. **Set up** opens these docs,
+for every agent: Hotline installs no agent itself. Signing in happens at the
+desk, not from the phone. Press a
+ready agent to move the teammate there; a teammate in the middle of a turn
+finishes it first. Every other agent the registry lists is under **Other agents**: they
+are less tested and may break.
+
+If the new agent does not start, the teammate goes back to the agent, model
+and effort it was on and starts there again. The conversation gets one quiet
+line, and the agent's row says why (**Didn't start**, **Needs sign-in**)
+with the key that fixes it. A message sent while a switch is under way waits
+for it to land or go back.
 
 ## The teammate pane
 

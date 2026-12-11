@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCommitOnLeave } from "../../commitOnLeave";
 import { openLink } from "../../native";
 import type { BudgetKind, CapabilityOptions, CatalogModel, Credential, Provider } from "../../generated/contract";
 import { useModelsRevision, useRawSetting } from "../../room";
 import type { MenuEntry } from "../../ui/Menu";
-import { Refusal } from "../../ui/Refusal";
+import { Refusal, refused, type Refused } from "../../ui/Refusal";
 import { Segmented } from "../../ui/Segmented";
 import { wire } from "../../wire";
 import { accountName, nextAccountLabel } from "../../accounts";
@@ -42,7 +42,9 @@ export function ProvidersSection({
 	onBack?: (() => void) | undefined;
 	scope?: Scope;
 }) {
-	const [refusal, setRefusal] = useState<string | null>(null);
+	const [refusal, setRefusal] = useState<Refused | null>(null);
+	// A new account the desk would not give its own name: said on its page when it opens.
+	const [unnamed, setUnnamed] = useState<Refused | null>(null);
 	const [held, setHeld] = useState<Credential[] | null>(null);
 	const [providers, setProviders] = useState<Provider[]>([]);
 	/* Adding: the list of providers, then the provider chosen, and the
@@ -75,9 +77,9 @@ export function ProvidersSection({
 		wire
 			.command("credential.list", {})
 			.then(setHeld)
-			.catch((error: Error) => {
+			.catch((error: unknown) => {
 				setHeld([]);
-				setRefusal(error.message);
+				setRefusal(refused("Couldn't list accounts", error));
 			});
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: read once, on open; reload reads only setters.
@@ -86,7 +88,7 @@ export function ProvidersSection({
 		wire
 			.command("providers.list", {})
 			.then(setProviders)
-			.catch((error: Error) => setRefusal(error.message));
+			.catch((error: unknown) => setRefusal(refused("Couldn't list providers", error)));
 	}, []);
 
 	/* Connected: one row per credential, live ones first. A revoked login
@@ -106,20 +108,22 @@ export function ProvidersSection({
 
 	const begin = (provider: Provider, replacing: Credential | undefined = undefined, from: "add" | "account" = "add") => {
 		setRefusal(null);
+		setUnnamed(null);
 		setAdding({ provider, replacing, from });
 	};
 
 	// Keep the existing connection usable until its replacement has succeeded.
-	const accept = async (made: Credential) => {
+	const accept = async (made: Credential, notNamed: Refused | undefined) => {
 		const previous = adding?.replacing?.id ?? null;
 		setAdding(null);
 		setChoosing(false);
 		try {
 			if (previous !== null && previous !== made.id) await wire.command("credential.delete", { id: previous });
 			setHeld((known) => [...(known ?? []).filter((one) => one.id !== previous && one.id !== made.id), made]);
+			setUnnamed(notNamed ?? null);
 			setOpen(made.id);
 		} catch (error) {
-			setRefusal(error instanceof Error ? error.message : String(error));
+			setRefusal(refused("Couldn't remove the old account", error));
 			await reload();
 		}
 	};
@@ -149,10 +153,10 @@ export function ProvidersSection({
 					provider={adding.provider}
 					replacing={adding.replacing}
 					label={adding.replacing === undefined ? nextAccountLabel(adding.provider.name, accounts.get(adding.provider.id) ?? 0) : undefined}
-					onConnected={(made) => void accept(made)}
+					onConnected={(made, notNamed) => void accept(made, notNamed)}
 					onCancel={cancel}
 				/>
-				{refusal !== null && <Refusal message={refusal} />}
+				{refusal !== null && <Refusal {...refusal} />}
 			</SettingsPage>
 		);
 	}
@@ -182,16 +186,22 @@ export function ProvidersSection({
 				credential={opened.credential}
 				name={titleOf(opened)}
 				where={where}
+				note={unnamed}
 				onRenamed={(renamed) => setHeld((known) => (known ?? []).map((one) => (one.id === renamed.id ? renamed : one)))}
+				onLeftRefused={setRefusal}
 				discover={opened.provider?.modelDiscovery ?? false}
 				enabledModels={enabledModels}
-				onBack={() => setOpen(null)}
+				onBack={() => {
+					setUnnamed(null);
+					setOpen(null);
+				}}
 				onSignIn={() => {
 					const provider = opened.credential.custom ? providers.find((one) => one.id === "openai-compatible") : opened.provider;
 					if (provider) begin(provider, opened.credential.custom && opened.credential.revoked ? undefined : opened.credential, "account");
 				}}
 				onRemoved={() => {
 					setHeld((known) => (known ?? []).filter((one) => one.id !== opened.credential.id));
+					setUnnamed(null);
 					setOpen(null);
 				}}
 			/>
@@ -251,7 +261,7 @@ export function ProvidersSection({
 					<BudgetRows spending={capabilities.spending} onOpen={setBudget} />
 				</Group>
 			)}
-			{refusal !== null && <Refusal message={refusal} />}
+			{refusal !== null && <Refusal {...refusal} />}
 		</SettingsPage>
 	);
 }
@@ -271,19 +281,31 @@ function howOf(credential: Credential): string {
 
 /**
  * The account's own name, which the model picker shows once its provider has
- * another account. Saved when the field is left or Enter is pressed.
+ * another account. Saved when the field is left or Enter is pressed. A
+ * rename refused after its page has closed is said where the person went
+ * (`onLeftRefused`, the list), since the page that would say it is gone; the
+ * list still shows the name the desk kept.
  */
 function AccountName({
 	credential,
 	onRenamed,
 	onRefused,
+	onLeftRefused,
 }: {
 	credential: Credential;
 	onRenamed(credential: Credential): void;
-	onRefused(message: string | null): void;
+	onRefused(refusal: Refused | null): void;
+	onLeftRefused(refusal: Refused): void;
 }) {
 	const [draft, setDraft] = useState(credential.label);
 	useEffect(() => setDraft(credential.label), [credential.label]);
+	const here = useRef(true);
+	useEffect(() => {
+		here.current = true;
+		return () => {
+			here.current = false;
+		};
+	}, []);
 	const save = () => {
 		const label = draft.trim();
 		if (label === credential.label) return;
@@ -292,8 +314,10 @@ function AccountName({
 			return;
 		}
 		onRefused(null);
-		void wire.command("credential.rename", { id: credential.id, label }).then(onRenamed, (error: Error) => {
-			onRefused(error.message);
+		void wire.command("credential.rename", { id: credential.id, label }).then(onRenamed, (error: unknown) => {
+			const refusal = refused("Couldn't rename the account", error);
+			if (here.current) onRefused(refusal);
+			else onLeftRefused(refusal);
 			setDraft(credential.label);
 		});
 	};
@@ -336,18 +360,24 @@ function modelsShownText(enabled: string[] | undefined): string {
 function ProviderPage({
 	credential,
 	name,
+	note,
 	discover,
 	enabledModels,
 	onBack,
 	onSignIn,
 	onRemoved,
 	onRenamed,
+	onLeftRefused,
 	where,
 }: {
 	credential: Credential;
 	name: string;
+	/** What went wrong just before the page opened, said on it at first: a new account the desk would not name. */
+	note: Refused | null;
 	where: string | undefined;
 	onRenamed(credential: Credential): void;
+	/** A rename refused after the page has closed. */
+	onLeftRefused(refusal: Refused): void;
 	discover: boolean;
 	enabledModels: Record<string, string[]>;
 	onBack(): void;
@@ -358,7 +388,7 @@ function ProviderPage({
 	const oauth = credential.credentialKind === "oauth";
 	const local = credential.credentialKind === "local";
 	const custom = credential.custom;
-	const [refusal, setRefusal] = useState<string | null>(null);
+	const [refusal, setRefusal] = useState<Refused | null>(note);
 	const [catalog, setCatalog] = useState<CatalogModel[] | null>(null);
 	const [manualId, setManualId] = useState("");
 	const [notice, setNotice] = useState<string | null>(null);
@@ -395,28 +425,31 @@ function ProviderPage({
 		wire
 			.command("models.catalog", { providerId })
 			.then((list) => applyCatalog(list))
-			.catch((error: Error) => {
-				setRefusal(error.message);
+			.catch((error: unknown) => {
+				setRefusal(refused("Couldn't read the models", error));
 				setCatalog(null);
 			});
 	}, [providerId, credential.revoked]);
 
-	const run = async (work: () => Promise<void>) => {
-		if (busy) return;
+	/** One change at a time; answers whether it was made, so a control drawn ahead of it can put itself back. */
+	const run = async (words: string, work: () => Promise<void>): Promise<boolean> => {
+		if (busy) return false;
 		setBusy(true);
 		setRefusal(null);
 		setNotice(null);
 		try {
 			await work();
+			return true;
 		} catch (error) {
-			setRefusal(error instanceof Error ? error.message : String(error));
+			setRefusal(refused(words, error));
+			return false;
 		} finally {
 			setBusy(false);
 		}
 	};
 
 	const refresh = () =>
-		run(async () => {
+		run("Couldn't refresh the list", async () => {
 			applyCatalog(await wire.command("credential.refresh_models", { providerId }), true);
 			setNotice("Model list refreshed");
 		});
@@ -428,7 +461,7 @@ function ProviderPage({
 	};
 
 	const addManualModel = () =>
-		run(async () => {
+		run("Couldn't add the model", async () => {
 			const id = manualId.trim();
 			if (!id || catalog === null) return;
 			const list = await setManualModels([...new Set([...catalog.filter((model) => model.manual).map((model) => model.id), id])]);
@@ -438,28 +471,40 @@ function ProviderPage({
 		});
 
 	const removeManualModel = (id: string) =>
-		run(async () => {
+		run("Couldn't remove the model", async () => {
 			if (catalog === null) return;
 			await setManualModels(catalog.filter((model) => model.manual && model.id !== id).map((model) => model.id));
 			setRemoving(null);
 		});
 
-	/* Every change is written at once: no filter for every model, else the ones switched on. */
-	const write = (nextSome: boolean, nextOn: Set<string>) =>
-		run(async () => {
+	/*
+	 * Every change is written at once: no filter for every model, else the
+	 * ones switched on. The picker and the switches move before the desk
+	 * answers; refused, they go back to what they were, which is what the
+	 * desk still has, so none reads as if it took.
+	 */
+	const write = (nextSome: boolean, nextOn: Set<string>) => {
+		const was = { some, on, picked };
+		void run("Couldn't save the models", async () => {
 			if (catalog === null) return;
 			const next: Record<string, string[]> = { ...enabledModels };
 			if (!nextSome) delete next[providerId];
 			else next[providerId] = [...nextOn];
 			await wire.command("settings.update", { patch: { enabledModels: next } });
+		}).then((taken) => {
+			if (taken) return;
+			setSome(was.some);
+			setOn(was.on);
+			setPicked(was.picked);
 		});
+	};
 
 	const choose = (nextSome: boolean) => {
 		const nextOn = nextSome && !picked ? new Set<string>() : on;
 		setSome(nextSome);
 		setOn(nextOn);
 		if (nextSome) setPicked(true);
-		void write(nextSome, nextOn);
+		write(nextSome, nextOn);
 	};
 
 	const flipAll = (ids: string[], value: boolean) => {
@@ -469,13 +514,13 @@ function ProviderPage({
 			else next.delete(id);
 		}
 		setOn(next);
-		void write(true, next);
+		write(true, next);
 	};
 
 	const flip = (id: string, value: boolean) => flipAll([id], value);
 
 	const remove = () =>
-		run(async () => {
+		run(oauth ? "Couldn't sign out" : "Couldn't remove it", async () => {
 			await wire.command("credential.delete", { id: credential.id });
 			onRemoved();
 		});
@@ -521,7 +566,7 @@ function ProviderPage({
 						</PrimaryButton>
 					</FormFoot>
 				</form>
-				{refusal !== null && <Refusal message={refusal} />}
+				{refusal !== null && <Refusal {...refusal} />}
 			</SettingsPage>
 		);
 	}
@@ -585,13 +630,13 @@ function ProviderPage({
 						</TextKey>
 					)}
 				</Row>
-				<AccountName credential={credential} onRenamed={onRenamed} onRefused={setRefusal} />
+				<AccountName credential={credential} onRenamed={onRenamed} onRefused={setRefusal} onLeftRefused={onLeftRefused} />
 				{oauth && providerId === "github-copilot" && (
 					<OpenRow
 						external
 						title="Revoke at GitHub"
 						detail="Access stays after sign out"
-						onOpen={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(String(error)))}
+						onOpen={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(refused("Couldn't open GitHub", error)))}
 					/>
 				)}
 			</Group>
@@ -630,7 +675,7 @@ function ProviderPage({
 				</Group>
 			)}
 			{credential.revoked && notice !== null && <Footnote>{notice}</Footnote>}
-			{refusal !== null && <Refusal message={refusal} />}
+			{refusal !== null && <Refusal {...refusal} />}
 			<RemoveFoot
 				label={oauth ? "Sign out" : custom ? "Remove" : local ? "Disconnect" : "Remove key"}
 				question={oauth ? `Sign out of ${name}?` : `Remove ${name}?`}

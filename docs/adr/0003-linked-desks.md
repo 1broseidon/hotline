@@ -69,7 +69,12 @@ by id. A laptop behind NAT never has to be reached.
 
 It stays up by being dialled again: a closed or failed channel is redialled
 with jittered backoff from half a second to thirty, for as long as the link
-exists, including after the laptop restarts. Each side publishes its roster
+exists, including after the laptop restarts. A desk still away after five
+minutes is dialled every five from then on (amended 2026-12-08: a desk
+switched off for good was dialled every thirty seconds forever), so one that
+comes back reconnects by itself within minutes. Unlinking while a dial is
+opening drops that dial; a channel that finishes opening after the unlink is
+not registered. Each side publishes its roster
 when it changes (looked at every two seconds) and pings every 25; three
 quiet pings close it. A refusal of the laptop's key, under grizzly's pinned
 identity, is grizzly saying the link has ended, and the laptop ends it too.

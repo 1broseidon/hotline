@@ -653,6 +653,83 @@ async fn a_link_this_desk_could_not_end_is_dialed_until_it_can() {
     .await;
 }
 
+/// Unlinked while a dial to the other desk is still opening: the dial is
+/// dropped, the unlink comes back at once, and nothing dials that desk again
+/// or brings the link back.
+#[tokio::test]
+async fn unlinking_while_a_dial_is_opening_ends_the_dial_and_the_link_stays_ended() {
+    use tokio::io::AsyncReadExt;
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    laptop.remote.link(&grizzly_id).await.unwrap();
+    until("connected", || knows(&laptop, "Lou")).await;
+
+    // Grizzly is now reached at an address that takes the connection and
+    // never answers: the laptop's next dial hangs there, opening.
+    let hangs = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut moved = paired(&laptop);
+    moved.url = format!("https://{}", hangs.local_addr().unwrap());
+    fs::write(
+        laptop.root.path().join("desks.json"),
+        serde_json::to_vec(&vec![moved]).unwrap(),
+    )
+    .unwrap();
+    let (dials, mut dialed) = tokio::sync::mpsc::unbounded_channel();
+    let (ended, mut dropped) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut first, _) = hangs.accept().await.unwrap();
+        dials.send(()).unwrap();
+        let held = tokio::spawn(async move {
+            // Read until the laptop lets go of it.
+            let mut buffer = [0u8; 1024];
+            while first.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+            let _ = ended.send(());
+        });
+        // Any later dial, the unlink's goodbye among them, is refused at once.
+        while let Ok((later, _)) = hangs.accept().await {
+            drop(later);
+            if dials.send(()).is_err() {
+                break;
+            }
+        }
+        held.abort();
+    });
+    grizzly.remote.configure(false, network::ALL).await.unwrap();
+    until("offline", || state(&laptop) == Some(DeskLinkState::Offline)).await;
+    tokio::time::timeout(ANSWER, dialed.recv())
+        .await
+        .expect("the laptop dials grizzly again")
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut dropped)
+            .await
+            .is_err(),
+        "the dial is still opening"
+    );
+
+    // Unlinked now: it does not wait on the dial, which is let go.
+    tokio::time::timeout(Duration::from_secs(5), laptop.remote.unlink(&grizzly_id))
+        .await
+        .expect("the unlink comes back without waiting on the dial")
+        .unwrap();
+    tokio::time::timeout(ANSWER, &mut dropped)
+        .await
+        .expect("the opening dial was let go")
+        .unwrap();
+    assert!(laptop.remote.desk_links().unwrap().is_empty());
+    assert!(!laptop.room.links().is_open(&grizzly_id));
+
+    // Nothing dials it again, however long it is given: the unlink's one
+    // goodbye was the last.
+    while dialed.try_recv().is_ok() {}
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(dialed.try_recv().is_err(), "a dial after the unlink");
+    assert!(laptop.remote.desk_links().unwrap().is_empty());
+    assert!(!laptop.room.links().is_open(&grizzly_id));
+}
+
 #[test]
 fn a_desk_too_old_to_link_is_named_as_one_to_update() {
     // What a desk from before links answers `desks.link_accept` with.

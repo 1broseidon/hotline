@@ -217,6 +217,8 @@ describe("task-437 in the conversation", () => {
 					FakeCore.listDelivered = true;
 				}, 0);
 			} else if (frame["cmd"] === "aside.list") reply({ id, ok: true, result: [] });
+			// The Agent page's strip: Hotline Agent and one more to look at.
+			else if (frame["cmd"] === "backends.list") reply({ id, ok: true, result: [{ id: "hotline", name: "Hotline Agent", description: "" }, { id: "codex-acp", name: "Codex", description: "" }] });
 			else reply({ id, ok: false, error: "Not in this test." });
 		}
 		close() {
@@ -325,6 +327,33 @@ describe("task-437 in the conversation", () => {
 		expect(container.querySelector(".conversation")).not.toBeNull();
 	});
 
+	test("the Agent row opens the one Agent page on the agent in use; looking at another agent stays on it, and Back is the menu, by key or by Escape", async () => {
+		await openNell();
+		await press(key());
+		const agentRow = [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu .menu-foot button.menu-row")].find((row) => row.textContent?.startsWith("Agent"));
+		await press(agentRow);
+		const page = () => container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label");
+		const back = () => container.querySelector("#conversation-menu .menu-back");
+		expect(page()).toBe("Agent");
+		expect(container.querySelector("#conversation-menu .agent-name")?.textContent).toBe("Hotline Agent");
+		expect(container.querySelector("#conversation-menu .state-line")?.textContent).toBe("In use");
+		expect(back()?.getAttribute("aria-label")).toBe("Back to the menu");
+		expect(container.querySelector("#conversation-menu .model-change")).toBeNull();
+		// Another mark is looked at in place: the same page, Back still the menu.
+		const tabs = [...container.querySelectorAll<HTMLButtonElement>('#conversation-menu .agent-strip [role="tab"]')];
+		expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+		await press(tabs.find((one) => one.getAttribute("aria-selected") !== "true"));
+		expect(container.querySelector("#conversation-menu .agent-name")?.textContent).toBe("Codex");
+		expect(page()).toBe("Agent");
+		expect(back()?.getAttribute("aria-label")).toBe("Back to the menu");
+		await press(back());
+		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
+		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
+		await press(agentRow && [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu .menu-foot button.menu-row")].find((row) => row.textContent?.startsWith("Agent")));
+		await pressEscape();
+		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
+	});
+
 	test("the key stays in place as the menu opens and closes: one element in the corner, over no band, its lines an X while open", async () => {
 		await openNell();
 		const closed = key()!;
@@ -408,10 +437,16 @@ describe("task-437 in the conversation", () => {
 		await act(async () => root!.render(<App />));
 		await settle();
 		await act(async () => container.querySelector<HTMLButtonElement>('[data-teammate-row][aria-label^="Nell"]')!.click());
-		await until(() => container.querySelector("button.composer-work") !== null, "the working slot");
-		const slot = () => container.querySelector<HTMLButtonElement>("button.composer-work")!;
+		await until(() => container.querySelector(".status-row button.status-pill-key") !== null, "the working slot");
+		const slot = () => container.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		expect(slot().textContent).toBe("");
 		expect(slot().getAttribute("aria-expanded")).toBe("false");
+		// The pill stands in its row over the box; Stop stays in the box, and the box keeps one row.
+		const composer = container.querySelector(".composer")!;
+		expect(slot().closest(".status-row")?.nextElementSibling?.contains(composer)).toBe(true);
+		expect(composer.querySelector('[aria-label="Interrupt"]')).not.toBeNull();
+		expect(composer.querySelector(".glyph")).toBeNull();
+		expect(container.querySelector(".status-pill-stop")).toBeNull();
 		await press(slot());
 		await until(() => container.querySelector('#conversation-menu [aria-label="Nell\'s work"]') !== null, "the path in the menu");
 		expect(slot().getAttribute("aria-expanded")).toBe("true");
@@ -452,7 +487,7 @@ describe("task-437 in the conversation", () => {
 		// Open on the menu's root, it goes to Settings.
 		await press(container.querySelector("#conversation-menu .menu-back"));
 		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
-		expect(container.querySelector('#conversation-menu [aria-label="This week: 42%"]')).not.toBeNull();
+		expect(container.querySelector('#conversation-menu [aria-label="Week 42%"]')).not.toBeNull();
 		await press(pill());
 		expect(settings()).toBe("Nell's settings");
 		// Open on another page, it goes to Settings.

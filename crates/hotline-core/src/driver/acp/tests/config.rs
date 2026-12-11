@@ -400,6 +400,14 @@ fn offered_configs(model: &str, effort: &str) -> Vec<acp::SessionConfigOption> {
 fn agent_that_records_settings(
     asked: Arc<Mutex<Vec<String>>>,
 ) -> impl std::future::Future<Output = ()> + Send + 'static {
+    agent_recording(asked, true)
+}
+
+/// [`agent_that_records_settings`], listing its modes or none.
+fn agent_recording(
+    asked: Arc<Mutex<Vec<String>>>,
+    lists_modes: bool,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
     let transport = agent_pipes();
     async move {
         let configs = Arc::new(Mutex::new(("opus".to_string(), "medium".to_string())));
@@ -423,20 +431,19 @@ fn agent_that_records_settings(
                     let configs = configs.clone();
                     async move {
                         let (model, effort) = configs.lock().unwrap().clone();
-                        responder.respond(
-                            NewSessionResponse::new(SessionId::new("recorded"))
-                                .modes(SessionModeState::new(
-                                    acp::SessionModeId::new("default"),
-                                    vec![
-                                        SessionMode::new(
-                                            acp::SessionModeId::new("default"),
-                                            "Default",
-                                        ),
-                                        SessionMode::new(acp::SessionModeId::new("plan"), "Plan"),
-                                    ],
-                                ))
-                                .config_options(offered_configs(&model, &effort)),
-                        )
+                        let opened = NewSessionResponse::new(SessionId::new("recorded"))
+                            .config_options(offered_configs(&model, &effort));
+                        responder.respond(if lists_modes {
+                            opened.modes(SessionModeState::new(
+                                acp::SessionModeId::new("default"),
+                                vec![
+                                    SessionMode::new(acp::SessionModeId::new("default"), "Default"),
+                                    SessionMode::new(acp::SessionModeId::new("plan"), "Plan"),
+                                ],
+                            ))
+                        } else {
+                            opened
+                        })
                     }
                 },
                 agent_client_protocol::on_receive_request!(),
@@ -504,6 +511,95 @@ fn agent_that_records_settings(
             eprintln!("the recording agent ended: {error}");
         }
     }
+}
+
+/// An agent that lists no modes has none: it is sent no mode id, whatever
+/// the record holds, and its own default stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_lists_no_modes_is_sent_no_mode_id() {
+    let held = room("no-modes-room");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let root = scratch("no-modes");
+    let driver = ChildAgent::new(
+        root.clone(),
+        "claude-acp".to_string(),
+        "you are Ada".to_string(),
+        TeammateTools::new(&held, "no-modes"),
+    );
+    tokio::spawn(agent_recording(asked.clone(), false));
+    let mut ada = persona(&scratch_cwd(), Vec::new());
+    ada.id = "no-modes".to_string();
+    ada.backend_id = "claude-acp".to_string();
+    ada.mode_id = Some("bypassPermissions".to_string());
+    let started = driver.handshake(&ada, client_transport()).await.unwrap();
+    assert!(
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|one| !one.starts_with("mode = ")),
+        "{:?}",
+        asked.lock().unwrap()
+    );
+    assert_eq!(started.current_mode_id, None);
+}
+
+/// Grok Build's Always approve is Hotline's own mode, not one the session
+/// lists: a teammate in it whose session lists no modes is still started
+/// with the flag, is shown in Always approve (beside Ask first, its way
+/// back), and is sent no mode id, since a launch mode is never asked of a
+/// session.
+#[tokio::test(flavor = "multi_thread")]
+async fn grok_build_in_always_approve_with_no_listed_modes_starts_with_the_flag_and_is_sent_no_mode_id()
+ {
+    use crate::driver::acp::modes::{self, ASK_FIRST, RUN_EVERYTHING};
+    let held = room("grok-always-room");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let driver = ChildAgent::new(
+        scratch("grok-always"),
+        "grok-build".to_string(),
+        "you are Ada".to_string(),
+        TeammateTools::new(&held, "grok-always"),
+    );
+    tokio::spawn(agent_recording(asked.clone(), false));
+    let mut ada = persona(&scratch_cwd(), Vec::new());
+    ada.id = "grok-always".to_string();
+    ada.backend_id = "grok-build".to_string();
+    ada.mode_id = Some(RUN_EVERYTHING.to_string());
+    let launch = modes::launch_for(
+        "grok-build",
+        ada.mode_id.as_deref(),
+        crate::driver::acp::registry::Launch {
+            command: "grok".into(),
+            args: vec!["agent".into(), "stdio".into()],
+            env: Vec::new(),
+        },
+    );
+    assert_eq!(launch.args, ["agent", "--always-approve", "stdio"]);
+    *lock(&driver.launch) = Some(launch);
+    let started = driver.handshake(&ada, client_transport()).await.unwrap();
+    assert_eq!(started.current_mode_id.as_deref(), Some(RUN_EVERYTHING));
+    assert_eq!(
+        started
+            .modes
+            .iter()
+            .map(|mode| mode.id.as_str())
+            .collect::<Vec<_>>(),
+        [ASK_FIRST, RUN_EVERYTHING]
+    );
+    assert_eq!(
+        crate::driver::Driver::launched_mode(&driver).as_deref(),
+        Some(RUN_EVERYTHING)
+    );
+    assert!(
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|one| !one.starts_with("mode = ")),
+        "{:?}",
+        asked.lock().unwrap()
+    );
 }
 
 /// What a teammate chose while it was not running is put on the session

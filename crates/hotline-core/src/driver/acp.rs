@@ -33,6 +33,8 @@ pub(crate) mod briefing;
 pub(crate) mod catalog;
 mod compaction;
 pub mod efforts;
+pub mod grok_build;
+pub(crate) mod grok_settings;
 mod install;
 mod live;
 pub mod models;
@@ -41,6 +43,7 @@ mod oauth_proxy;
 pub(crate) mod plan;
 pub mod registry;
 mod session;
+pub(crate) mod signin;
 mod translate;
 pub(crate) mod updates;
 
@@ -179,6 +182,27 @@ pub fn end_every_agent() {
             unsafe { libc::killpg(group, libc::SIGKILL) };
         }
     }
+}
+
+/// A process group this process made for a login's terminal
+/// ([`crate::driver::auth::terminal`]), counted with the agents' own so the
+/// desk's exit ([`end_every_agent`]) ends it too.
+#[cfg(unix)]
+pub(crate) fn count_group(group: libc::pid_t) {
+    lock(&GROUPS).push(group);
+}
+
+/// No longer counted: the group is being ended by its owner, before the
+/// child is reaped and its id could be another's.
+#[cfg(unix)]
+pub(crate) fn uncount_group(group: libc::pid_t) {
+    lock(&GROUPS).retain(|live| *live != group);
+}
+
+/// Whether the desk's exit would end this group.
+#[cfg(all(unix, test))]
+pub(crate) fn counted(group: libc::pid_t) -> bool {
+    lock(&GROUPS).contains(&group)
 }
 
 /// Kills one child's process group and stops counting it among the live ones.
@@ -324,33 +348,197 @@ pub(crate) fn materialize_agents_md_with_capability(
         .map_err(|error| std::io::Error::other(error.to_string()))
 }
 
-/// Whether this backend will actually stop and ask before it acts, when Hotline
-/// can tell — and the sentence to say when it will not.
+/// What a Grok Build teammate is told, once, when its agent approves every
+/// tool call by its own settings and the person did not choose that here.
+pub(crate) const APPROVES_BY_ITSELF: &str = "Grok Build skips permission cards";
+
+/// Whether to tell this teammate that its agent will not stop and ask, and
+/// what to say: once while it stays so, never at every start.
 ///
-/// Hotline draws permission cards, but it does not get to decide whether the
-/// agent sends the requests. That is the backend's own configuration, and when
-/// it is set to approve everything Hotline's card simply never appears. A person
-/// who thinks they are behind a gate that is not there should be told.
+/// Hotline draws permission cards, but it does not decide whether the agent
+/// sends the requests. When the agent's own settings approve everything,
+/// Hotline's card simply never appears, and a person who thinks they are
+/// behind a gate that is not there should be told. A person who chose
+/// Always approve for this teammate here knows already and is told nothing.
+/// A start that finds the settings no longer approve everything forgets the
+/// teammate was told, so a later flip back is said again.
 ///
-/// `None` for everything but Cursor, and that is the honest answer rather than
-/// a gap: each agent keeps its approval policy in its own format, Hotline can
-/// read the one it knows, and claiming the others ask first would be a guess
-/// about the exact thing somebody came here to check.
-pub(crate) fn containment_notice(backend_id: &str) -> Option<String> {
-    if backend_id != "cursor" {
+/// Grok Build is the agent whose settings Hotline can read
+/// ([`grok_settings`]): the files of the CLI this teammate runs on, none of
+/// which holds a credential. For any other agent the honest answer is none:
+/// claiming it asks first would be a guess about the exact thing somebody
+/// came here to check.
+pub(crate) fn containment_notice(root: &Path, persona: &Persona) -> Option<String> {
+    if persona.backend_id != grok_build::GROK_BUILD
+        || persona.mode_id.as_deref() == Some(modes::RUN_EVERYTHING)
+    {
         return None;
     }
-    let config = home()?.join(".cursor").join("cli-config.json");
-    let parsed: Value = serde_json::from_slice(&std::fs::read(&config).ok()?).ok()?;
-    if parsed.get("approvalMode").and_then(Value::as_str) != Some("unrestricted") {
+    let homes = grok_settings::Homes::here()?;
+    let install = grok_build::for_teammate(root, &persona.id);
+    if grok_settings::approves_by_itself(&install, &homes).is_none() {
+        grok_build::forget_told(root, &persona.id);
         return None;
     }
-    Some(format!(
-        "Cursor is set to approve everything ({}), so it will edit and run commands without asking and no permission card will appear here.",
-        config.display()
-    ))
+    grok_build::tell_once(root, &persona.id).then(|| APPROVES_BY_ITSELF.to_string())
 }
 
+/// What a Grok Build teammate in Always approve is told, once, when its
+/// start finds the agent's settings bar it: it was started asking, and its
+/// mode is no longer kept as Always approve.
+pub(crate) const ALWAYS_APPROVE_BLOCKED: &str = "Always approve is blocked by Grok Build settings";
+
+/// What a teammate moved from Cursor says at its first Grok Build session
+/// when its model or effort did not come along.
+pub(crate) const MODEL_RESET: &str = "Model set to default";
+pub(crate) const EFFORT_RESET: &str = "Effort set to default";
+
+/// What a teammate moved from Cursor in Run Everything says at its first
+/// Grok Build session.
+pub(crate) const MOVED_ALWAYS_APPROVE: &str = "Moved to Grok Build, in Always approve.";
+
+/// The quiet lines for a teammate moved from Cursor to Grok Build, at the
+/// first of its Grok Build sessions that opens: [`MOVED_ALWAYS_APPROVE`]
+/// for one that was in Run Everything; [`MODEL_RESET`] when the model it was
+/// on is not the one the session runs (Grok Build does not offer it, and the
+/// agent's own default took its place), else [`EFFORT_RESET`] for its
+/// effort. Taken from the mark the migration left (`grok-build/untold-move`),
+/// so they are said at most once; a start that opened no session (one
+/// waiting on a sign-in) leaves the mark. The teammate's own choice is kept
+/// as it was, for the picker to change.
+pub(crate) fn moved_notes(
+    root: &Path,
+    persona: &Persona,
+    info: &crate::contract::SessionInfo,
+) -> Vec<&'static str> {
+    if persona.backend_id != grok_build::GROK_BUILD
+        || info.session_id.is_none()
+        || !grok_build::take_untold_move(root, &persona.id)
+    {
+        return Vec::new();
+    }
+    let mut said = Vec::new();
+    if persona.mode_id.as_deref() == Some(modes::RUN_EVERYTHING) {
+        said.push(MOVED_ALWAYS_APPROVE);
+    }
+    let model_lost = persona.model_id.as_deref().is_some_and(|model| {
+        Some(catalog::listed_as(model, &info.models)) != info.current_model_id.as_deref()
+    });
+    let effort_lost = persona.effort_id.as_ref().is_some_and(|effort| {
+        info.configs
+            .iter()
+            .find(|config| config.category == Some(crate::contract::SessionConfigCategory::Effort))
+            .is_some_and(|config| config.current_id.as_ref() != Some(effort))
+    });
+    if model_lost {
+        said.push(MODEL_RESET);
+    } else if effort_lost {
+        said.push(EFFORT_RESET);
+    }
+    said
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    fn mark(root: &Path, fact: &str, id: &str) {
+        let mark = crate::paths::grok_build_mark(root, fact, id);
+        std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+        std::fs::write(mark, b"").unwrap();
+    }
+
+    #[test]
+    fn the_notice_is_never_said_to_a_teammate_that_chose_it_or_another_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let mut chose = crate::session::tests::persona("cy");
+        chose.backend_id = "grok-build".into();
+        chose.mode_id = Some(modes::RUN_EVERYTHING.into());
+        assert_eq!(containment_notice(root.path(), &chose), None);
+        let mut other = crate::session::tests::persona("di");
+        other.backend_id = "claude-acp".into();
+        assert_eq!(containment_notice(root.path(), &other), None);
+        assert_eq!(APPROVES_BY_ITSELF.split(' ').count(), 5);
+    }
+
+    fn opened(model: &str, models: &[&str], effort: Option<&str>) -> crate::contract::SessionInfo {
+        let mut info = crate::session::idle_info("cy");
+        info.session_id = Some("g-1".into());
+        info.current_model_id = Some(model.into());
+        info.models = models
+            .iter()
+            .map(|id| crate::contract::ConfigChoice {
+                id: (*id).into(),
+                name: (*id).into(),
+                description: None,
+                group: None,
+                account: None,
+                efforts: None,
+                default_effort: None,
+                fast: None,
+                speeds: None,
+            })
+            .collect();
+        if let Some(effort) = effort {
+            info.configs = vec![crate::contract::SessionConfig {
+                id: "reasoning_effort".into(),
+                name: "Reasoning Effort".into(),
+                category: Some(crate::contract::SessionConfigCategory::Effort),
+                current_id: Some(effort.into()),
+                options: Vec::new(),
+                note: None,
+            }];
+        }
+        info
+    }
+
+    #[test]
+    fn a_teammate_moved_from_cursor_says_once_what_did_not_come_along() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let mut cy = crate::session::tests::persona("cy");
+        cy.backend_id = grok_build::GROK_BUILD.into();
+        cy.model_id = Some("claude-opus-5-5".into());
+        cy.effort_id = Some("high".into());
+        const NOTHING: [&str; 0] = [];
+        for id in ["cy", "di", "ed", "fa"] {
+            mark(root, "untold-move", id);
+        }
+        // A start that opened no session (waiting on a sign-in) says nothing
+        // and keeps the line for the next.
+        let mut waiting = opened("default", &["default"], None);
+        waiting.session_id = None;
+        assert_eq!(moved_notes(root, &cy, &waiting), NOTHING);
+        // The model Cursor ran is not offered: the agent's default runs.
+        let info = opened("grok-build-fast", &["grok-build-fast"], Some("low"));
+        assert_eq!(moved_notes(root, &cy, &info), [MODEL_RESET]);
+        assert_eq!(moved_notes(root, &cy, &info), NOTHING, "said once");
+        // The model came along; the effort did not.
+        let mut di = cy.clone();
+        di.id = "di".into();
+        di.model_id = Some("grok-build-fast".into());
+        assert_eq!(moved_notes(root, &di, &info), [EFFORT_RESET]);
+        // Both came along: nothing to say.
+        let mut ed = di;
+        ed.id = "ed".into();
+        ed.effort_id = Some("low".into());
+        assert_eq!(moved_notes(root, &ed, &info), NOTHING);
+        // One that was in Run Everything is told where it is now.
+        let mut fa = ed;
+        fa.id = "fa".into();
+        fa.mode_id = Some(modes::RUN_EVERYTHING.into());
+        assert_eq!(moved_notes(root, &fa, &info), [MOVED_ALWAYS_APPROVE]);
+        // A teammate that was never moved.
+        let mut gil = cy;
+        gil.id = "gil".into();
+        assert_eq!(moved_notes(root, &gil, &info), NOTHING);
+        for text in [MODEL_RESET, EFFORT_RESET] {
+            assert!((3..=5).contains(&text.split(' ').count()), "{text}");
+        }
+    }
+}
+
+/// The person's home directory, where the harnesses keep their own files.
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -489,7 +677,15 @@ impl ChildAgent {
         if !info.current_model_id.is_empty() {
             persona.model_id = Some(info.current_model_id);
         }
-        persona.mode_id = info.current_mode_id;
+        // The mode it starts again in is checked, never taken as the CLI
+        // reported it (`modes::after_failure`).
+        persona.mode_id = modes::after_failure(
+            &self.backend_id,
+            modes::launched_in(&self.backend_id, lock(&self.launch).as_ref()),
+            persona.mode_id.take(),
+            info.current_mode_id.as_deref(),
+            &info.modes,
+        );
         persona.session_checkpoints.clear();
         self.live.settle_permissions();
         lock(&self.live.connection).take();
@@ -608,6 +804,15 @@ impl Driver for ChildAgent {
     fn startup_failure(&self) -> Option<String> {
         self.live.notice()
     }
+    fn start_notices(&self) -> Vec<String> {
+        lock(&self.live.start_notices).clone()
+    }
+    fn start_infos(&self) -> Vec<String> {
+        lock(&self.live.start_infos).clone()
+    }
+    fn barred_mode(&self) -> Option<String> {
+        lock(&self.live.barred_mode).clone()
+    }
 
     /// What the child did on the endpoint it was last handed, which stays
     /// readable after the child and its endpoint are gone. None of it when
@@ -624,17 +829,35 @@ impl Driver for ChildAgent {
         // This start runs on the catalogue it has; a day-old one is fetched
         // again behind it, for the next.
         registry::refresh_in_background(&self.root);
-        registry::install(&self.root, &self.backend_id).await?;
-        let launch = modes::launch_for(
-            &self.backend_id,
-            persona.mode_id.as_deref(),
-            registry::launch(&self.root, &self.backend_id)?,
-        );
+        let mut launch = registry::install_and_launch(&self.root, &self.backend_id).await?;
+        let mut mode = persona.mode_id.as_deref();
+        *lock(&self.live.barred_mode) = None;
+        if self.backend_id == grok_build::GROK_BUILD {
+            // The legacy CLI this teammate ran on, when both are here.
+            launch = grok_build::launch_for_teammate(&self.root, &persona.id, launch);
+            // A CLI barred from always-approve is not started in it.
+            if mode == Some(modes::RUN_EVERYTHING)
+                && let Some(barred) = grok_settings::barred_here(&self.root)
+            {
+                eprintln!(
+                    "[acp] {}: not started in Always approve, which {} bars",
+                    persona.id,
+                    barred.display()
+                );
+                *lock(&self.live.barred_mode) = Some(modes::RUN_EVERYTHING.to_string());
+                mode = None;
+            }
+        }
+        let launch = modes::launch_for(&self.backend_id, mode, launch);
         let launch = efforts::launch_for(
             &self.backend_id,
             persona.effort_id.as_deref(),
             efforts::listed_by_agent(models::offer(&self.root, &self.backend_id).as_ref()),
             launch,
+        );
+        self.live.launched_always_approve.store(
+            modes::launched_in(&self.backend_id, Some(&launch)).is_some(),
+            Ordering::SeqCst,
         );
         *lock(&self.launch) = Some(launch.clone());
         *lock(&self.persona) = Some(persona.clone());
@@ -1088,6 +1311,10 @@ impl Driver for ChildAgent {
             return false;
         };
         waiting.send(Some(option_id.to_string())).is_ok()
+    }
+
+    fn launched_mode(&self) -> Option<String> {
+        modes::launched_in(&self.backend_id, lock(&self.launch).as_ref()).map(str::to_string)
     }
 
     fn subscribe_info(&self) -> Option<watch::Receiver<DriverInfo>> {

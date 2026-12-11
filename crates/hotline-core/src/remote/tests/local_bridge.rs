@@ -518,3 +518,86 @@ async fn a_subscription_asked_for_while_the_desk_is_unreachable_opens_when_it_re
     drop(bridge);
     h.remote.configure(false, network::ALL).await.unwrap();
 }
+
+/// Owner, 2026-12-08: a window on a desk that could not be reached was told
+/// "unreachable" in answer to its hello, took that for a core too old to talk
+/// to, and opened another socket at once. Each socket was a new session
+/// dialling from the start of its schedule, and each said Connecting, then
+/// Unreachable: a new list for the window a few times a second, for as long
+/// as the desk was gone. The hello now waits for the desk, the one session
+/// keeps its schedule, and the desk is said unreachable once.
+#[tokio::test]
+async fn a_windows_hello_while_the_desk_is_away_waits_for_it_and_the_desk_is_said_unreachable_once()
+{
+    let h = Harness::new().await;
+    let client = client::Client::new(Arc::new(MemoryStore::default()));
+    let payload = h.remote.pairing_v2(DeviceRole::Owner).unwrap().payload;
+    let desk = client.pair(&payload, "Hello while away").await.unwrap();
+    h.remote.configure(false, network::ALL).await.unwrap();
+    let mut bridge = bridge::Bridge::with_client(&desk, client).await.unwrap();
+    let (mut window, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws?token={}",
+        bridge.origin.replace("http:", "ws:"),
+        bridge.token
+    ))
+    .await
+    .unwrap();
+    let hello = json!({"id":1,"cmd":"client.hello","params":{"capabilities":["threads2"]}});
+    window.send(Message::text(hello.to_string())).await.unwrap();
+    tokio::time::timeout(
+        ANSWER,
+        bridge.state.wait_for(|s| *s == client::State::Unreachable),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    bridge.state.borrow_and_update();
+
+    // Dialled again at a half, one and two seconds: the hello is not
+    // answered, and the shell hears nothing new about the desk.
+    let (seen, _) = read_until(&mut window, Duration::from_secs(4), |_| false).await;
+    assert!(
+        !seen.iter().any(|f| f["id"] == 1),
+        "the hello waits for the desk: {seen:?}"
+    );
+    assert!(!bridge.state.has_changed().unwrap());
+    assert_eq!(*bridge.state.borrow(), client::State::Unreachable);
+
+    // A command is still told at once that the desk is away.
+    window
+        .send(Message::text(json!({"id":2,"cmd":"ping"}).to_string()))
+        .await
+        .unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter().any(|f| f["id"] == 2)
+    })
+    .await;
+    assert!(reached, "{seen:?}");
+    assert!(
+        seen.iter()
+            .find(|f| f["id"] == 2)
+            .and_then(|f| f["error"].as_str())
+            .is_some_and(|e| e.contains("unreachable")),
+        "{seen:?}"
+    );
+
+    // The desk returns: the window's own hello is answered, once.
+    h.remote.configure(true, network::ALL).await.unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter().any(|f| f["id"] == 1)
+    })
+    .await;
+    assert!(reached, "the returned desk answered the hello: {seen:?}");
+    assert!(seen.iter().any(|f| f["type"] == "hello"), "{seen:?}");
+    let answer = seen.iter().find(|f| f["id"] == 1).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(*bridge.state.borrow(), client::State::Open);
+    let (seen, _) = read_until(&mut window, Duration::from_millis(500), |_| false).await;
+    assert!(
+        !seen.iter().any(|f| f["id"] == 1),
+        "answered once: {seen:?}"
+    );
+    drop(window);
+    drop(bridge);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}

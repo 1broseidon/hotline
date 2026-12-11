@@ -34,9 +34,12 @@ export function JobPane({
 	working,
 	onChanged,
 	onBack,
+	said = null,
 }: {
 	open: ThreadRef;
 	row: ThreadSummary | undefined;
+	/** What the window's menu or rail was refused with, said here as the conversation would. */
+	said?: string | null;
 	/** The job, as the schedules view says; none once it is deleted. */
 	job: ScheduleEntry | undefined;
 	teammate: { id: string; name: string };
@@ -50,9 +53,10 @@ export function JobPane({
 	// A job ends on the schedules view before the list is read again.
 	const ended = job?.endedAt !== undefined || row?.state === "closed";
 	const [refused, setRefused] = useState<string | null>(null);
+	const refuse = (error: unknown) => setRefused(error instanceof Error ? error.message : String(error));
 	const act = (what: () => Promise<unknown>) => {
 		setRefused(null);
-		void what().then(onChanged, (error: unknown) => setRefused(error instanceof Error ? error.message : String(error)));
+		void what().then(onChanged, refuse);
 	};
 	return (
 		<JobPage
@@ -68,8 +72,8 @@ export function JobPane({
 			onEnd={() => act(close)}
 			onRemove={() => act(() => wire.command("schedule.cancel", { id: id.key }).then(onBack))}
 			onBack={onBack}
-			refused={refused}
-			composer={!powersOf("job", ended ? "closed" : "live").say ? null : <ThreadComposer thread={id} name={teammate.name} working={working} prompt={prompt} interrupt={interrupt} />}
+			refused={refused ?? said}
+			composer={!powersOf("job", ended ? "closed" : "live").say ? null : <ThreadComposer thread={id} name={teammate.name} working={working} prompt={prompt} interrupt={interrupt} onRefused={refuse} />}
 		/>
 	);
 }

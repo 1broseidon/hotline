@@ -203,6 +203,7 @@ impl Dispatcher for Fake {
         &self,
         words: &str,
         written: &str,
+        _: &[String],
         instruction: &str,
         _: Arc<Budget>,
     ) -> Result<String, String> {

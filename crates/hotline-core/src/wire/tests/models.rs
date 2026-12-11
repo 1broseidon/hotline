@@ -193,6 +193,7 @@ async fn session_set_model_accepts_an_arbitrary_id_on_an_acp_teammate() {
         effort_id: None,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     ask(
         &mut socket,
@@ -320,6 +321,7 @@ async fn session_set_config_refuses_an_effort_the_model_does_not_list() {
         effort_id: None,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     ask(
         &mut socket,
@@ -396,8 +398,52 @@ async fn session_set_backend_moves_an_idle_teammate_and_withdraws_the_agents_old
     );
 }
 
+/// A mode is not carried across a change of agent, there or back: the
+/// teammate arrives on each agent in its default, so Always approve needs a
+/// new press every time it arrives, even back on the agent it was picked on.
+#[tokio::test]
+async fn a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it_picked_one() {
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("set-backend-mode", quiet.clone());
+    let mut socket = desk(port).await;
+    let ada = create(&mut socket, 1, "Ada").await;
+    let id = ada["id"].as_str().unwrap().to_string();
+    assert_eq!(set_backend(&mut socket, 2, &id, "codex").await["ok"], true);
+    ask(
+        &mut socket,
+        json!({
+            "id": 3,
+            "cmd": "session.set_mode",
+            "params": { "personaId": id, "modeId": "bypassPermissions" },
+        }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 3).await["ok"], true);
+    assert_eq!(
+        room::roster(&log)[0].mode_id.as_deref(),
+        Some("bypassPermissions")
+    );
+    assert_eq!(
+        set_backend(&mut socket, 4, &id, "hotline").await["ok"],
+        true
+    );
+    assert_eq!(
+        room::roster(&log)[0].mode_id,
+        None,
+        "the new agent's default"
+    );
+    assert_eq!(set_backend(&mut socket, 5, &id, "codex").await["ok"], true);
+    assert_eq!(
+        room::roster(&log)[0].mode_id,
+        None,
+        "and back, its default again"
+    );
+}
+
 /// A teammate mid-turn keeps its turn: the record changes now, and the
-/// session restarts on the new agent only once the teammate is idle.
+/// switch is handed to the room marked as waiting for the turn. The room
+/// lands it when the turn ends, or before the next line
+/// (`session::tests::switching`); nothing here polls for the turn's end.
 #[tokio::test]
 async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
     let quiet = Arc::new(Quiet::new());
@@ -412,18 +458,11 @@ async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
     let moved = set_backend(&mut socket, 2, &id, "codex").await;
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(room::roster(&log)[0].backend_id, "codex");
-    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(quiet.switches(), vec![("codex".to_string(), true)]);
     assert!(
         quiet.reattached().is_empty(),
         "a turn in progress is not restarted"
     );
-
-    quiet.set_info(idle(&id));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while quiet.reattached().is_empty() && std::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert_eq!(quiet.reattached(), vec![id]);
 }
 
 /// Moving a teammate to another agent suspends the person's Always for a
@@ -486,9 +525,13 @@ async fn session_set_backend_refuses_an_agent_that_is_not_ready_or_not_there() {
     let mut socket = desk(port).await;
     let ada = create(&mut socket, 1, "Ada").await;
     let id = ada["id"].as_str().unwrap().to_string();
+    // `cursor` is Grok Build's old id, and refused as Grok Build.
     let not_ready = set_backend(&mut socket, 2, &id, "cursor").await;
     assert_eq!(not_ready["ok"], false);
-    assert_eq!(not_ready["error"], "Cursor is not ready: Not signed in.");
+    assert_eq!(
+        not_ready["error"],
+        "Grok Build is not ready: Not signed in."
+    );
     let missing = set_backend(&mut socket, 3, &id, "no-such-agent").await;
     assert_eq!(missing["ok"], false);
     assert_eq!(room::roster(&log)[0].backend_id, "hotline");
@@ -544,6 +587,7 @@ async fn create_on(socket: &mut Socket, ask_id: i64, name: &str, backend_id: &st
         effort_id: None,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     ask(
         socket,
@@ -1380,11 +1424,12 @@ async fn codex_fast_works_from_an_on_off_switch() {
     assert_eq!(kept().as_deref(), Some("off"));
 }
 
-/// Cursor's Run Everything is a launch, not a session mode: a live Cursor
-/// teammate moving into it is kept in it and started again, never asked to
-/// set it on its session; moving back out starts it again too.
+/// Grok Build's Always approve is a launch, not a session mode: a live Grok
+/// Build teammate (here made by the old `cursor` id, which is Grok Build's)
+/// moving into it is kept in it and started again, never asked to set it on
+/// its session; moving back out starts it again too.
 #[tokio::test]
-async fn a_live_cursor_teammate_moving_into_run_everything_is_started_again() {
+async fn a_live_grok_build_teammate_moving_into_always_approve_is_started_again() {
     use crate::driver::acp::modes::RUN_EVERYTHING;
     let mode = |id: &str| ConfigChoice {
         id: id.to_string(),
@@ -1437,6 +1482,100 @@ async fn a_live_cursor_teammate_moving_into_run_everything_is_started_again() {
     assert_eq!(quiet.reattached(), [bob.to_string(), bob.to_string()]);
     let kept = room::roster(&log).into_iter().next().unwrap();
     assert_eq!(kept.mode_id.as_deref(), Some("plan"));
+}
+
+/// Where Grok Build's own settings bar always-approve, a pick of Always
+/// approve is refused and nothing is kept or restarted; and no patch sets a
+/// mode around the picker's checks.
+#[tokio::test]
+async fn always_approve_barred_by_grok_build_settings_is_refused_and_no_patch_sets_a_mode() {
+    use crate::driver::acp::modes::RUN_EVERYTHING;
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("grok-barred", quiet.clone());
+    crate::driver::acp::grok_settings::bar_for_tests(log.root());
+    let mut socket = desk(port).await;
+    let bob = create_on(&mut socket, 1, "Bob", "grok-build").await;
+    let bob = bob["id"].as_str().unwrap();
+    let refused = command(
+        &mut socket,
+        2,
+        "session.set_mode",
+        json!({ "personaId": bob, "modeId": RUN_EVERYTHING }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"].as_str(),
+        Some(crate::wire::commands::persona::ALWAYS_APPROVE_BARRED)
+    );
+    let refused = command(
+        &mut socket,
+        3,
+        "persona.update",
+        json!({ "id": bob, "patch": { "modeId": RUN_EVERYTHING } }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"].as_str(),
+        Some(crate::wire::commands::persona::USE_MODE_PICKER)
+    );
+    let kept = room::roster(&log).into_iter().next().unwrap();
+    assert_eq!(kept.mode_id, None);
+    assert_eq!(quiet.reattached(), Vec::<String>::new());
+}
+
+/// Started in Always approve, a Grok Build session can report another mode
+/// (`plan`) while its process keeps the flag. A pick of any mode but Always
+/// approve then starts it again, kept in that mode, so the new process has
+/// no flag.
+#[tokio::test]
+async fn a_grok_build_teammate_started_in_always_approve_picking_agent_is_started_again() {
+    use crate::driver::acp::modes::RUN_EVERYTHING;
+    let mode = |id: &str| ConfigChoice {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: None,
+        group: None,
+        account: None,
+        efforts: None,
+        default_effort: None,
+        fast: None,
+        speeds: None,
+    };
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("grok-plan-to-agent", quiet.clone());
+    let mut socket = desk(port).await;
+    let bob = create_on(&mut socket, 1, "Bob", "grok-build").await;
+    let bob = bob["id"].as_str().unwrap();
+    let mut live = idle(bob);
+    live.state = SessionState::Ready;
+    live.session_id = Some("s-1".to_string());
+    live.modes = vec![mode("agent"), mode("plan"), mode(RUN_EVERYTHING)];
+    // The CLI went into plan by itself; the process still has the flag.
+    live.current_mode_id = Some("plan".to_string());
+    quiet.set_info(live);
+    quiet.launch_in(bob, Some(RUN_EVERYTHING));
+
+    command(
+        &mut socket,
+        2,
+        "session.set_mode",
+        json!({ "personaId": bob, "modeId": "agent" }),
+    )
+    .await;
+    assert_eq!(quiet.reattached(), [bob.to_string()]);
+    let kept = room::roster(&log).into_iter().next().unwrap();
+    assert_eq!(kept.mode_id.as_deref(), Some("agent"));
+    // The restart's launch for that mode carries no flag.
+    let launch = crate::driver::acp::modes::launch_for(
+        "grok-build",
+        kept.mode_id.as_deref(),
+        crate::driver::acp::registry::Launch {
+            command: "/bin/grok".into(),
+            args: vec!["agent".into(), "stdio".into()],
+            env: Vec::new(),
+        },
+    );
+    assert_eq!(launch.args, ["agent", "stdio"]);
 }
 
 /// Muse's effort is a launch setting, not one of its session's: at rest a

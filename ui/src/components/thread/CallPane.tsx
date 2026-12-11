@@ -54,6 +54,7 @@ export function CallPane({
 	onChanged,
 	onOpen,
 	onBack,
+	said = null,
 }: {
 	open: ThreadRef;
 	row: ThreadSummary | undefined;
@@ -63,6 +64,8 @@ export function CallPane({
 	onChanged(): void;
 	onOpen(open: ThreadRef): void;
 	onBack(): void;
+	/** What the window's menu or rail was refused with, said here as the conversation would. */
+	said?: string | null;
 }) {
 	const id = open.thread;
 	const { events, streaming, more, earlier, prompt, interrupt } = useThread(id);
@@ -113,9 +116,9 @@ export function CallPane({
 			{...(live && !here ? { onCall: () => void startCall(undefined, { personaId: teammate.id, name: teammate.name, thread: id }).catch(refuse) } : {})}
 			onOpenThread={onOpen}
 			onBack={onBack}
-			refused={refused}
+			refused={refused ?? said}
 			open={powersOf("call", state).say}
-			composer={powersOf("call", state).say ? <ThreadComposer thread={id} name={teammate.name} working={working} prompt={prompt} interrupt={interrupt} /> : null}
+			composer={powersOf("call", state).say ? <ThreadComposer thread={id} name={teammate.name} working={working} prompt={prompt} interrupt={interrupt} onRefused={refuse} /> : null}
 		/>
 	);
 }

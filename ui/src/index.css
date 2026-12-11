@@ -23,6 +23,18 @@
  * type scale is six sizes with fixed leading so rows line up across panes.
  * ------------------------------------------------------------------------- */
 
+/* The angle the reconnecting pill's arc stands at (index.css .name-pill[data-reconnecting]). */
+@property --pill-arc {
+	syntax: "<angle>";
+	inherits: false;
+	initial-value: 0deg;
+}
+@keyframes pill-arc {
+	to {
+		--pill-arc: 360deg;
+	}
+}
+
 @layer base {
 	html,
 	body,
@@ -67,7 +79,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .status-pill-key, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -1014,39 +1026,6 @@
 	.mark-none {
 		visibility: hidden;
 	}
-	/* The agent and its account, at the head of the Model page and the plan's card. */
-	.model-head {
-		display: flex;
-		min-width: 0;
-		align-items: baseline;
-		gap: 6px;
-		padding: 7px 8px 5px 6px;
-	}
-	.model-head .mark {
-		align-self: center;
-		margin-right: 2px;
-	}
-	.model-head-name {
-		flex-shrink: 0;
-		max-width: 60%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-md);
-		font-weight: 500;
-		color: var(--ink);
-	}
-	.model-head-kind {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		color: var(--ink-3);
-	}
-	.model-head-kind::before {
-		content: "· ";
-	}
 	.menu-heading .mark {
 		margin-right: 6px;
 		vertical-align: -2px;
@@ -1444,104 +1423,175 @@
 	.said-name + .said-name {
 		margin-left: 12px;
 	}
-	/* A thread's teammate at work: the composer's activity row as a pill of
-	 * its own, floating at the foot of the thread under the last line, the
-	 * mark in its colour, its words, and Stop. It is not a message; it is in
-	 * the room while the reply is on its way and gone when it lands. */
+	/* A thread's teammate at work: its status pill (StatusPill.tsx) floats at
+	 * the foot of the thread under the last line. It is not a message; it is
+	 * in the room while the reply is on its way and gone when it lands. */
 	.ambient {
 		position: absolute;
 		inset: auto 0 0 0;
 		z-index: 0;
 		pointer-events: none;
-		/* It rises from the thread's foot, never from below it. */
-		clip-path: inset(-160px -80px 0 -80px);
 	}
-	.ambient-card {
-		display: flex;
-		width: fit-content;
-		max-width: 100%;
-		height: 32px;
-		align-items: center;
-		gap: 6px;
+	.ambient .status-pill {
 		margin: 0 0 12px;
-		padding: 0 4px 0 6px;
-		border-radius: 16px;
-		background: color-mix(in oklab, var(--pop) 88%, transparent);
-		-webkit-backdrop-filter: blur(14px);
-		backdrop-filter: blur(14px);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line),
-			0 6px 18px oklch(0% 0 0 / 0.22);
 		pointer-events: auto;
-		/* The transcript makes room first (its 200ms padding ease), then the
-		 * card rises into it, slow out of sleep; the glyph's first blink
-		 * (WAKE_BLINK) lands as it surfaces. */
-		animation: wake 650ms 200ms cubic-bezier(0.33, 1, 0.68, 1) both;
 	}
 	/* A thread with no composer under it, a subagent's run beside the
-	 * conversation, has the card stand where a composer would: centred on
+	 * conversation, has the pill stand where a composer would: centred on
 	 * the conversation's composer row (pb-4 under a 40px pill), not 8px
 	 * under it. */
-	.dock-page:not(:has(.composer)) .ambient-card {
+	.dock-page:not(:has(.composer)) .ambient .status-pill {
 		margin-bottom: 20px;
 	}
 	.dock-page:not(:has(.composer)) .tape-column.pb-14 {
 		padding-bottom: 64px;
 	}
-	/* Settle, then sink: 300 + 480ms, SLEEP_MS in components/transcript/hooks.ts. */
-	.ambient-card[data-sleeping] {
-		pointer-events: none;
-		animation: sleep 480ms 300ms cubic-bezier(0.5, 0, 0.75, 0) both;
+
+	/* ---- status pill (StatusPill.tsx) ------------------------------------
+	 * What the teammate is doing, said in the chat (owner, 2026-12-09): the
+	 * mark and the line beside it, in the name pill's shape (30px high, round
+	 * ends, the raised plane edged with a hairline), on the bubbles' edge. The
+	 * conversation opens its row above the message box (.status-row) when
+	 * work starts and closes it when the teammate is truly idle again, eased,
+	 * while the conversation stays pinned to its foot so the bubbles glide.
+	 * Word changes and handoffs keep the row open (StatusRow in
+	 * StatusPill.tsx). The pill fades in, and fades out as the mark goes back
+	 * to sleep. The mark is the only thing in it that moves. A line too long
+	 * for the pill ends in an ellipsis where a bubble would stop. */
+	/* Closed: an 18px gap between the last line and the message box. Open: its
+	 * top tucks 8px into the conversation's foot room, so the pill sits as
+	 * near the last line as a reply's own time line does. */
+	.status-row {
+		height: 0;
+		margin: -6px 0 0;
+		overflow: clip;
+		overflow-clip-margin: 3px;
+		transition:
+			height 150ms var(--ease-out),
+			margin 150ms var(--ease-out);
 	}
-	.ambient-mark {
+	.status-row[data-open] {
+		height: 34px;
+		margin: -8px 0 10px;
+	}
+	.status-pill {
+		display: flex;
+		width: fit-content;
+		min-width: 0;
+		max-width: 78%;
+		height: 34px;
+		align-items: center;
+		border-radius: 17px;
+		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 var(--hairline) var(--line);
+		animation: status-in var(--dur-press) var(--ease-out) both;
+	}
+	/* Settle, then fade: 300 + 480ms, inside SLEEP_MS in components/transcript/hooks.ts. */
+	.status-pill[data-sleeping] {
+		pointer-events: none;
+		animation: status-out 480ms 300ms var(--ease-out) both;
+	}
+	@keyframes status-in {
+		from {
+			opacity: 0;
+		}
+	}
+	@keyframes status-out {
+		to {
+			opacity: 0;
+		}
+	}
+	.status-pill-key {
 		display: flex;
 		min-width: 0;
-		flex: 1;
+		height: 100%;
 		align-items: center;
 		gap: 8px;
-		height: 26px;
-		padding: 0 10px 0 4px;
-		border-radius: 13px;
-		color: var(--ink-2);
+		padding: 0 16px 0 12px;
+		border-radius: inherit;
+		font-size: var(--text-md);
+		line-height: 18px;
+		color: var(--ink);
 		transition: background var(--dur-press) var(--ease-out);
 	}
-	.ambient-mark:hover {
+	.status-pill-key:hover,
+	.status-pill-key[aria-expanded="true"] {
 		background: var(--fill-hover);
 	}
-	.ambient-card .glyph {
+	.status-pill .glyph {
 		width: 22px;
 		height: 15.7px;
 		color: var(--accent);
 	}
-	.ambient-stop {
+	/* The mark's cuts are painted in the ground it stands on: the pill's. */
+	.status-pill .glyph .g-pupils,
+	.status-pill .glyph .g-micdot {
+		fill: var(--raised);
+	}
+	.status-pill .glyph .g-boom {
+		stroke: var(--raised);
+	}
+	.status-pill-word {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* The mark alone, no words of the teammate's own: even room either side. */
+	.status-pill-key[data-bare] {
+		padding: 0 12px;
+	}
+	/* Waiting on helpers, the turn read as done: the mark rests, the words step back. */
+	.status-pill[data-resting] .status-pill-word {
+		color: var(--ink-2);
+	}
+	/* Something needs the person: the amber the card is, and the stare. */
+	.status-pill[data-blocked] .status-pill-key {
+		font-weight: 600;
+		color: var(--warn-ink);
+	}
+	.status-pill[data-blocked] .glyph {
+		color: var(--warn);
+	}
+	.status-pill-chevron {
 		flex-shrink: 0;
-		height: var(--key);
-		padding: 0 11px;
-		border-radius: calc(var(--key) / 2);
+		width: 14px;
+		height: 14px;
+		margin-left: -3px;
+		color: var(--ink-3);
+		transition: transform var(--dur-press) var(--ease-out);
+	}
+	/* The card opens below the pill, in the message box: down to open, up to fold. */
+	.status-pill-key[aria-expanded="true"] .status-pill-chevron {
+		transform: rotate(180deg);
+	}
+	/* A thread with no message box keeps Stop at the pill's end. */
+	.status-pill:has(.status-pill-stop) .status-pill-key {
+		padding-right: 8px;
+	}
+	.status-pill-stop {
+		flex-shrink: 0;
+		height: 24px;
+		margin-right: 3px;
+		padding: 0 10px;
+		border-radius: 12px;
 		background: var(--fill-active);
 		font-size: var(--text-sm);
 		font-weight: 500;
 		color: var(--ink);
 		transition: background var(--dur-press) var(--ease-out);
 	}
-	.ambient-stop:hover {
+	.status-pill-stop:hover {
 		background: var(--line-strong);
 	}
+	/* ---- end status pill ------------------------------------------------- */
 
 	@keyframes wake {
 		from {
 			transform: translateY(calc(100% + 10px));
 		}
-	}
-	@keyframes sleep {
-		to {
-			transform: translateY(calc(100% + 10px));
-		}
-	}
-	.ambient-word {
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
 	}
 	.glyph {
 		display: block;
@@ -2515,21 +2565,14 @@
 	.composer-attach {
 		color: var(--ink-3);
 	}
-	/* While a turn runs the composer is two rows, as on the phone: what you
-	 * write on top, and under it the plus, what the teammate is doing (a
-	 * press grows its steps up inside the pill), Stop and the voice keys.
-	 * The steps, open, are the pill's first row. */
-	.composer[data-work] {
+	/* A card waiting on the person, or the peek while the teammate works,
+	 * opened from the status pill: the pill's first row, at its full width,
+	 * over the one row you write in. */
+	.composer[data-rows] {
 		flex-wrap: wrap;
 		row-gap: 2px;
-		align-items: center;
 	}
-	.composer[data-work] > .composer-body {
-		order: -1;
-		flex-basis: 100%;
-		padding: 2px 8px 0;
-	}
-	.composer[data-work] > .work-dock {
+	.composer[data-rows] > .work-dock {
 		position: static;
 		order: -2;
 		flex-basis: 100%;
@@ -2540,7 +2583,7 @@
 	}
 	/* A card waiting on the person, opened in the composer to answer there:
 	 * the pill's first row, the card at its full width, a tall one scrolling. */
-	.composer[data-work] > .composer-ask {
+	.composer[data-rows] > .composer-ask {
 		order: -2;
 		flex-basis: 100%;
 		max-height: min(55vh, 520px);
@@ -2579,7 +2622,7 @@
 	.composer-ask-next:hover {
 		background: var(--fill-hover);
 	}
-	.composer[data-work] .work-float.work-docked {
+	.composer[data-rows] .work-float.work-docked {
 		width: 100%;
 		padding-bottom: 0;
 		border-radius: 0;
@@ -2588,57 +2631,6 @@
 		backdrop-filter: none;
 		box-shadow: none;
 		animation: none;
-	}
-	.composer-work {
-		display: flex;
-		min-width: 0;
-		flex: 1;
-		height: 30px;
-		align-items: center;
-		gap: 8px;
-		margin: 0 4px;
-		padding: 0 10px 0 8px;
-		border-radius: 15px;
-		color: var(--ink-2);
-		font-size: var(--text-sm);
-		transition: background var(--dur-press) var(--ease-out), opacity var(--dur-open) var(--ease-out);
-	}
-	.composer-work:hover,
-	.composer-work[aria-expanded="true"] {
-		background: var(--fill-hover);
-	}
-	.composer-work .glyph {
-		width: 22px;
-		height: 15.7px;
-		color: var(--accent);
-	}
-	.composer-work[data-blocked] .glyph {
-		color: var(--warn);
-	}
-	.composer-work[data-blocked] {
-		color: var(--warn-ink);
-	}
-	.composer-work[data-sleeping] {
-		opacity: 0.5;
-	}
-	/* The teammate's own words for what it is on: new words come in from
-	 * the mark's side rather than change in place. */
-	.composer-work-word {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		animation: said-in var(--dur-move) var(--ease-out);
-	}
-	@keyframes said-in {
-		from {
-			opacity: 0;
-			transform: translateX(-4px);
-		}
-		to {
-			opacity: 1;
-			transform: none;
-		}
 	}
 	/* A site's icon, and a few of them overlapping: the pages read. */
 	/* A site's icon sits on a light tile, as browsers show them, so a dark
@@ -2674,16 +2666,6 @@
 	/* The live line of the peek is what is happening now: it reads in full ink. */
 	.work-window .step[data-live] .step-title {
 		color: var(--ink);
-	}
-	.composer-work-chevron {
-		margin-left: auto;
-		flex-shrink: 0;
-		color: var(--ink-3);
-		transform: rotate(180deg);
-		transition: transform var(--dur-press) var(--ease-out);
-	}
-	.composer-work[aria-expanded="true"] .composer-work-chevron {
-		transform: none;
 	}
 	.composer-attach:hover {
 		background: var(--fill-hover);
@@ -2867,8 +2849,11 @@
 		padding: 0;
 	}
 
-	/* The welcome: the whole window, one centred column, a page at a time. */
+	/* The welcome: the whole window, one centred column, a page at a time.
+	 * EmptyRoom keeps the first look (welcome-hero and the rest); the setup
+	 * wizard is the wz- parts under it. */
 	.welcome {
+		position: relative;
 		display: flex;
 		min-height: 0;
 		flex: 1;
@@ -2911,14 +2896,6 @@
 		filter: drop-shadow(0 10px 32px var(--accent-soft));
 		margin-bottom: 8px;
 	}
-	.welcome-title {
-		margin: 0;
-		font-size: 40px;
-		line-height: 1.1;
-		font-weight: 700;
-		letter-spacing: -0.025em;
-		color: var(--ink);
-	}
 	.welcome-heading {
 		margin: 0;
 		font-size: 28px;
@@ -2935,13 +2912,6 @@
 		line-height: 1.5;
 		color: var(--ink-2);
 	}
-	.welcome-note {
-		margin: 0;
-		text-align: center;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-3);
-	}
 	.welcome-actions {
 		display: flex;
 		flex-direction: column;
@@ -2955,236 +2925,707 @@
 		font-size: 15px;
 		font-weight: 600;
 	}
-	.welcome-nav {
+
+	/* The setup wizard (Welcome.tsx): three quiet steps, each one job and one
+	 * lit key, in a 440 column that narrows to the window less 48 and fits
+	 * 860 tall without scrolling. The type stops at 20, 600; the agents are
+	 * the Agent page's rows (.wz-rows shares the menu pane's row rules). */
+	.wz-stage {
+		display: flex;
+		width: min(440px, calc(100% - 48px));
+		flex-direction: column;
+		gap: 24px;
+		margin: auto;
+		padding: 40px 0;
+		animation: welcome-in 360ms var(--ease-out);
+	}
+	.wz-stage[hidden] {
+		display: none;
+	}
+	.wz-head {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		text-align: center;
+	}
+	.wz-step {
+		margin-bottom: 6px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		letter-spacing: 0.08em;
+		color: var(--ink-3);
+	}
+	.wz-title,
+	.wz-heading {
+		margin: 0;
+		font-size: var(--text-xl);
+		line-height: var(--text-xl--line-height);
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--ink);
+	}
+	.wz-heading:focus {
+		outline: none;
+	}
+	.wz-lead {
+		margin: 0;
+		font-size: var(--text-read);
+		line-height: var(--text-read--line-height);
+		color: var(--ink-2);
+	}
+	.wz-cta {
+		height: 38px;
+		min-width: 132px;
+		padding: 0 20px;
+		border-radius: 999px;
+		font-weight: 600;
+	}
+	/* Disabled, the primary greys: never a dim accent, its words muted to
+	 * read as waiting in either theme. */
+	.wz-cta:disabled {
+		background: transparent;
+		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		color: color-mix(in oklab, var(--ink) 40%, transparent);
+		opacity: 1;
+	}
+	.wz-nav {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding-top: 4px;
+		padding-right: 8px;
 	}
-	.welcome-next {
-		height: 38px;
-		min-width: 132px;
-		border-radius: 999px;
-		font-weight: 600;
+	/* Back's words on the rows' text edge. */
+	.wz-nav > .btn-quiet:first-child {
+		margin-left: -2px;
 	}
-	.welcome-progress {
-		display: flex;
-		justify-content: center;
-		gap: 6px;
-		margin: 0;
-		padding: 0;
-		list-style: none;
+	.wz-nav[data-flush] {
+		padding-right: 0;
 	}
-	.welcome-progress li {
+	.wz-nav[data-flush] > .btn-quiet:first-child {
+		margin-left: -10px;
+	}
+	/* A server of the person's own: the quieter way in, at the window's foot. */
+	.wz-aside {
+		position: absolute;
+		right: 0;
+		bottom: 20px;
+		left: 0;
 		display: flex;
 		align-items: center;
-		gap: 7px;
-		padding: 4px 10px 4px 5px;
-		border-radius: 999px;
-		color: var(--ink-3);
+		justify-content: center;
+		gap: 8px;
+		margin: 0;
 		font-size: var(--text-sm);
+		color: var(--ink-3);
 	}
-	.welcome-progress li[data-state="now"] {
-		background: var(--fill-selected);
-		color: var(--ink);
+
+	/* The greeting (Hello.tsx): the team shows up. Six faces on the back
+	 * half of a ring round the mark, over a ground that fills the pane behind
+	 * the stage. Every colour is named here for both palettes. Motion is
+	 * transform only and never starts from nothing, so a window held at its
+	 * first frame still reads; under Reduce motion everything stands still. */
+	.welcome:has(> .wz-ground) {
+		background: var(--canvas);
 	}
-	.welcome-progress li[data-state="done"] {
-		color: var(--ink-2);
+	.wz-ground {
+		--ground:
+			radial-gradient(38% 34% at 50% 36%, oklch(78.7% 0.128 163 / 0.17), transparent 72%),
+			radial-gradient(60% 50% at 50% 112%, oklch(55% 0.08 235 / 0.2), transparent 70%),
+			linear-gradient(180deg, oklch(18% 0.014 195), oklch(14.5% 0.008 240));
+		--dot: oklch(100% 0 0 / 0.07);
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		border-radius: inherit;
+		pointer-events: none;
+		background: var(--ground);
 	}
-	.welcome-progress-dot {
-		display: inline-grid;
-		width: 20px;
-		height: 20px;
-		place-items: center;
-		border-radius: 50%;
-		background: var(--fill-active);
-		font-size: var(--text-xs);
-		font-weight: 600;
+	:root[data-theme="light"] .wz-ground {
+		--ground:
+			radial-gradient(34% 30% at 50% 38%, oklch(88% 0.1 163 / 0.55), transparent 72%),
+			radial-gradient(85% 62% at 50% 22%, oklch(90% 0.085 165 / 0.75), transparent 78%),
+			radial-gradient(70% 50% at 50% 115%, oklch(88% 0.055 240 / 0.8), transparent 70%),
+			linear-gradient(180deg, oklch(94.5% 0.03 170), oklch(97% 0.012 195) 55%, oklch(94% 0.016 238));
+		--dot: oklch(32% 0.04 200 / 0.14);
 	}
-	.welcome-progress li[data-state="now"] .welcome-progress-dot {
-		background: var(--ink);
-		color: var(--well);
+	.wz-ground::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		background: radial-gradient(circle, var(--dot) 0.9px, transparent 1.4px) 50% 50% / 22px 22px;
+		mask-image: radial-gradient(60% 52% at 50% 34%, #000, transparent 80%);
 	}
-	.welcome-progress li[data-state="done"] .welcome-progress-dot {
-		background: var(--accent);
-		color: var(--well);
+	.wz-hello {
+		--mark-top: oklch(86% 0.12 163);
+		--mark-foot: oklch(70% 0.135 166);
+		--mark-glow: oklch(78.7% 0.128 163 / 0.28);
+		--edge: 50%;
+		--drop: oklch(0% 0 0 / 0.55);
+		position: relative;
+		z-index: 1;
+		width: min(560px, calc(100% - 48px));
+		align-items: center;
+		gap: 0;
+		text-align: center;
 	}
-	.welcome-pillars {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 12px;
+	:root[data-theme="light"] .wz-hello {
+		--mark-top: oklch(77% 0.15 163);
+		--mark-foot: oklch(61% 0.14 167);
+		--mark-glow: oklch(55% 0.14 163 / 0.3);
+		--edge: 70%;
+		--drop: oklch(25% 0.04 200 / 0.32);
+	}
+	.wz-hello .wz-title {
+		font-size: 52px;
+		line-height: 1.04;
+		font-weight: 700;
+		letter-spacing: -0.034em;
+		text-wrap: balance;
+	}
+	.wz-hello .wz-lead {
+		margin-top: 14px;
+		font-size: 18px;
+		line-height: 26px;
+		letter-spacing: -0.006em;
+	}
+	.wz-hello .wz-cta {
+		margin-top: 36px;
 	}
 	@container (max-width: 560px) {
-		.welcome-pillars {
-			grid-template-columns: minmax(0, 1fr);
+		.wz-hello .wz-title {
+			font-size: 40px;
+		}
+		.wz-hello .wz-lead {
+			margin-top: 10px;
+			font-size: 16px;
+			line-height: 24px;
 		}
 	}
-	.welcome-pillar {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		padding: 18px;
-		border-radius: 14px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-	}
-	.welcome-pillar-icon {
-		display: inline-grid;
-		width: 38px;
-		height: 38px;
-		place-items: center;
-		margin-bottom: 4px;
-		border-radius: 11px;
-		background: var(--accent-soft);
-		color: var(--accent);
-	}
-	.welcome-pillar-title {
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink);
-	}
-	.welcome-pillar-text {
-		font-size: var(--text-sm);
-		line-height: 1.5;
-		color: var(--ink-2);
-	}
-	.welcome-card {
-		display: flex;
-		align-items: flex-start;
+	/* The one key: one clean pill, crisp white on dark and near-black on
+	 * light, on a neutral shadow, the mint disc inside carrying the arrow. */
+	.wz-key {
+		--key-bg: oklch(97% 0.002 250);
+		--key-bg-hover: oklch(100% 0 0);
+		--key-ink: oklch(17% 0.01 250);
+		--key-chip: var(--accent);
+		--key-chip-ink: var(--on-accent);
+		--key-ring: oklch(97% 0.002 250 / 0.45);
+		--key-shadow:
+			0 1px 2px oklch(0% 0 0 / 0.4),
+			0 10px 24px -10px oklch(0% 0 0 / 0.7);
+		--key-shadow-hover:
+			0 1px 2px oklch(0% 0 0 / 0.4),
+			0 14px 30px -10px oklch(0% 0 0 / 0.8);
+		position: relative;
+		height: 48px;
+		min-width: 0;
 		gap: 12px;
-		padding: 16px 18px;
-		border-radius: var(--radius-group);
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		cursor: default;
-		transition: box-shadow var(--dur-press) var(--ease-out), background-color var(--dur-press) var(--ease-out);
-	}
-	.welcome-card .radio {
-		margin-top: 2px;
-	}
-	.welcome-card:hover:not([data-off]) {
-		background: color-mix(in oklch, var(--raised), var(--ink) 3%);
-	}
-	.welcome-card[data-checked] {
-		background: color-mix(in oklch, var(--raised), var(--accent) 7%);
-		box-shadow: inset 0 0 0 1.5px var(--accent);
-	}
-	.welcome-card[data-off] {
-		opacity: 0.55;
-	}
-	.welcome-card-title {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink);
-	}
-	.welcome-card-text {
-		font-size: var(--text-sm);
-		line-height: 1.5;
-		color: var(--ink-2);
-	}
-	.welcome-badge {
-		padding: 2px 8px;
+		padding: 0 7px 0 22px;
 		border-radius: 999px;
-		background: var(--accent-soft);
-		color: var(--accent-ink);
-		font-size: var(--text-xs);
+		font-size: 16px;
 		font-weight: 600;
+		letter-spacing: -0.01em;
+		background: var(--key-bg);
+		color: var(--key-ink);
+		box-shadow: var(--key-shadow);
+		transition:
+			transform var(--dur-open) var(--ease-out),
+			box-shadow var(--dur-open) var(--ease-out);
 	}
-	.welcome-services {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 10px;
+	:root[data-theme="light"] .wz-key {
+		--key-bg: oklch(19% 0.01 250);
+		--key-bg-hover: oklch(26% 0.012 250);
+		--key-ink: oklch(99% 0 0);
+		--key-chip: oklch(80% 0.14 163);
+		--key-chip-ink: oklch(22% 0.05 165);
+		--key-ring: oklch(19% 0.01 250 / 0.3);
+		--key-shadow:
+			0 1px 2px oklch(20% 0.01 250 / 0.25),
+			0 10px 22px -10px oklch(20% 0.01 250 / 0.45);
+		--key-shadow-hover:
+			0 1px 2px oklch(20% 0.01 250 / 0.25),
+			0 14px 28px -10px oklch(20% 0.01 250 / 0.55);
 	}
-	@container (max-width: 520px) {
-		.welcome-services {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
-	.welcome-service {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 4px;
-		padding: 14px 16px;
-		border-radius: 12px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		text-align: left;
-		transition: box-shadow var(--dur-press) var(--ease-out), background-color var(--dur-press) var(--ease-out);
-	}
-	.welcome-service:hover:not(:disabled) {
-		background: color-mix(in oklch, var(--raised), var(--accent) 6%);
-		box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--accent) 60%, transparent);
-	}
-	.welcome-service[data-done] {
-		background: color-mix(in oklch, var(--raised), var(--accent) 7%);
-	}
-	.welcome-service-title {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink);
-	}
-	.welcome-service-text {
-		font-size: var(--text-xs);
-		color: var(--ink-3);
-	}
-	.welcome-connected {
-		display: flex;
-		align-items: center;
-		gap: 14px;
-		padding: 16px 18px;
-		border-radius: var(--radius-group);
-		background: color-mix(in oklch, var(--raised), var(--accent) 7%);
-		box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--accent) 55%, transparent);
-	}
-	.welcome-connected-tick {
+	.wz-key-arrow {
 		display: inline-grid;
 		width: 34px;
 		height: 34px;
-		flex-shrink: 0;
 		place-items: center;
 		border-radius: 50%;
-		background: var(--accent);
-		color: var(--well);
+		background: var(--key-chip);
+		color: var(--key-chip-ink);
+		transition: transform var(--dur-move) var(--ease-out);
 	}
-	.welcome-panel {
-		padding: 20px;
+	.wz-key:hover {
+		background: var(--key-bg-hover);
+		box-shadow: var(--key-shadow-hover);
+		transform: translateY(-1px);
+	}
+	.wz-key:hover .wz-key-arrow {
+		transform: translateX(3px);
+	}
+	.wz-key:active {
+		box-shadow: var(--key-shadow);
+		transform: translateY(1px) scale(0.985);
+		transition-duration: var(--dur-press);
+	}
+	/* Only once the keyboard is in use (main.tsx sets data-input on a key):
+	 * Start is focused when it comes up, and a ring then would greet
+	 * everyone, keyboard or not. */
+	:root[data-input="keys"] .wz-key:focus-visible {
+		outline: 3px solid var(--key-ring);
+		outline-offset: 3px;
+	}
+	/* The mark's centre 150 down a 440 by 222 box, larger in a wide pane. */
+	.wz-gathering {
+		--k: 1;
+		position: relative;
+		width: calc(440px * var(--k));
+		max-width: 100%;
+		height: calc(222px * var(--k));
+		margin-bottom: 48px;
+	}
+	@container (min-width: 720px) {
+		.wz-gathering {
+			--k: 1.16;
+		}
+	}
+	.wz-live-mark {
+		display: block;
+		height: auto;
+		aspect-ratio: 56 / 28.5;
+		overflow: visible;
+	}
+	.wz-mark-top {
+		stop-color: var(--mark-top);
+	}
+	.wz-mark-foot {
+		stop-color: var(--mark-foot);
+	}
+	.wz-gathering-mark {
+		position: absolute;
+		top: calc(150px * var(--k));
+		width: calc(156px * var(--k));
+		left: 50%;
+		translate: -50% -50%;
+		filter: drop-shadow(0 12px 28px var(--mark-glow));
+	}
+	.wz-member {
+		position: absolute;
+		top: calc((150px + var(--y)) * var(--k));
+		left: calc(50% + var(--x) * var(--k));
+		width: calc(var(--size) * var(--k));
+		height: calc(var(--size) * var(--k));
+		margin: calc(var(--size) * var(--k) / -2) 0 0 calc(var(--size) * var(--k) / -2);
+		animation: wz-gather 1200ms var(--ease-out) var(--late) both;
+	}
+	/* Each arrives from a little nearer the mark, a little smaller, and settles. */
+	@keyframes wz-gather {
+		from {
+			transform: translate(calc(var(--x) * -0.22), calc(var(--y) * -0.22)) scale(0.86);
+		}
+	}
+	.wz-member-float {
+		display: block;
+		width: 100%;
+		height: 100%;
+		animation: wz-float var(--float) var(--ease-in-out) var(--float-at) infinite alternate;
+	}
+	@keyframes wz-float {
+		from {
+			transform: translateY(-2.5px);
+		}
+		to {
+			transform: translateY(2.5px);
+		}
+	}
+	.wz-member-face {
+		display: block;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		border-radius: 50%;
+		background: color-mix(in oklab, var(--bubble-mark) 30%, var(--canvas));
+		box-shadow:
+			0 0 0 1.5px color-mix(in oklab, var(--bubble-mark) var(--edge), transparent),
+			0 12px 24px -10px var(--drop);
+	}
+	.wz-member-face > img {
+		display: block;
+		width: 100%;
+		height: 100%;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.wz-member,
+		.wz-member-float {
+			animation: none;
+		}
+	}
+	.wz-rows {
+		display: flex;
+		flex-direction: column;
+	}
+	/* A label's words on the rows' text edge (the menu pane's own rule sets none, later). */
+	.welcome .wz-rows > .menu-label {
+		padding: 0 8px;
+	}
+	.welcome .wz-rows > .menu-label:first-child {
+		margin-top: 0;
+	}
+	.wz-rows .agent-row[data-plain] .menu-row-title {
+		font-weight: var(--row-title-weight);
+	}
+	.wz-rows .agent-row[data-ready] .menu-row-title {
+		color: var(--ink);
+	}
+	.wz-rows .menu-rule {
+		margin: 8px;
+	}
+	.wz-chevron {
+		flex: none;
+		color: var(--ink-3);
+	}
+	/* Hotline Agent's card in step 1 while nothing is ready (Welcome.tsx
+	 * HotlineCard): a raised surface that stands 8 past the rows' fill
+	 * edges, so its mark sits on the rows' icon axis, its name on their text
+	 * edge and its tick over theirs. Asking for an account it wears a faint
+	 * wash of the accent from its top corner; its pills are the only things
+	 * to press. */
+	.wz-card {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		margin: 0 -8px;
+		/* The hairline is half a pixel on a dense screen: the padding takes it back, so the edges hold. */
+		padding: 12px calc(16px - var(--hairline)) 12px calc(12px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-group);
 		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		box-shadow: var(--top-light);
 	}
-	.welcome-list {
-		border-radius: var(--radius-group);
+	.wz-card[data-asking] {
+		padding-bottom: 16px;
+		border-color: color-mix(in oklab, var(--accent) 24%, var(--line));
+		background:
+			radial-gradient(140% 160% at 0% 0%, var(--accent-soft), transparent 85%),
+			var(--raised);
 	}
-	/* New teammate: who it is in one card, then each choice folded to its default. */
-	.nt-card {
+	/* On white the light palette's softer mint reads at once: it fades sooner. */
+	:root[data-theme="light"] .wz-card[data-asking] {
+		background:
+			radial-gradient(120% 140% at 0% 0%, var(--accent-soft), transparent 70%),
+			var(--raised);
+	}
+	.wz-card-head {
+		display: flex;
+		min-height: 36px;
+		align-items: center;
+		gap: 8px;
+	}
+	/* The mark a size up from a row's, centred on the rows' 16 icon axis, in the accent. */
+	.wz-card-mark {
+		display: flex;
+		width: 24px;
+		flex: none;
+		justify-content: center;
+		color: var(--accent-ink);
+	}
+	/* A ready row's end: Ready in the quiet line's ink, then the tick. */
+	.wz-ready {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 8px;
+	}
+	.wz-ready-word {
+		font-size: var(--row-under-size);
+		line-height: var(--row-under-line);
+		color: var(--ink-3);
+	}
+	.wz-card .menu-row-title {
+		color: var(--ink);
+	}
+	.wz-card[data-checking] .menu-row-title {
+		color: color-mix(in oklab, var(--ink-3) 55%, var(--ink-4));
+	}
+	/* The sign-ins, on the name's edge: a quiet label, then pills that wrap. */
+	.wz-card-ways {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding-left: 32px;
+	}
+	.wz-card-label {
+		margin: 0;
+		font-size: var(--text-sm);
+		line-height: 16px;
+		color: var(--ink-3);
+	}
+	.wz-pills {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.wz-pill {
+		display: inline-flex;
+		height: var(--key);
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		padding: 0 12px 0 8px;
+		border-radius: 999px;
+		background: var(--pop);
+		box-shadow:
+			inset 0 0 0 var(--hairline) var(--line),
+			var(--top-light);
+		font-size: var(--text-md);
+		line-height: 1;
+		font-weight: 500;
+		white-space: nowrap;
+		color: var(--ink);
+		transition:
+			background-color var(--dur-press) var(--ease-out),
+			box-shadow var(--dur-press) var(--ease-out),
+			scale var(--dur-press) var(--ease-out);
+	}
+	.wz-pill[data-quiet] .agent-mark {
+		color: var(--ink-3);
+	}
+	.wz-pill:hover:not(:disabled) {
+		background: var(--pressed);
+		box-shadow:
+			inset 0 0 0 var(--hairline) var(--line-strong),
+			var(--top-light);
+	}
+	.wz-pill:active:not(:disabled) {
+		scale: 0.97;
+	}
+	.wz-pill:disabled {
+		opacity: 0.4;
+		cursor: not-allowed;
+	}
+	:root:not([data-input="pointer"]) .wz-pill:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	/* In the dark the pill stands a step above the card, its edge a crisp
+	 * whole pixel, and lifts again under the pointer, so it reads as a key
+	 * on sight rather than a tag. Light keeps white pills on the wash. */
+	:root:not([data-theme="light"]) .wz-pill {
+		background: var(--pressed);
+		box-shadow:
+			inset 0 0 0 1px var(--line-strong),
+			var(--top-light);
+	}
+	:root:not([data-theme="light"]) .wz-pill:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--pressed) 88%, var(--ink));
+		box-shadow:
+			inset 0 0 0 1px color-mix(in oklab, var(--line-strong) 60%, var(--ink-3)),
+			var(--top-light);
+	}
+	/* The key services: every row a row's full height, a name alone on its middle. */
+	.wz-rows.wz-keys > .menu-row {
+		min-height: 48px;
+	}
+	/* A form's quiet note on the wizard's foot row, beside its key. */
+	.wz-nav-note {
+		min-width: 0;
+		flex: 1;
+		margin-right: 16px;
+		text-align: right;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	/* The one way forward when nothing is ready: Hotline Agent's Connect in the accent. */
+	.set-key[data-lead] {
+		background: var(--accent);
+		box-shadow: none;
+		color: var(--on-accent);
+	}
+	.set-key[data-lead]:hover:not(:disabled) {
+		background: var(--accent-hover);
+		box-shadow: none;
+		color: var(--on-accent);
+	}
+	/* Hotline Agent's account forms (ConnectProvider, flat): Settings' rows in the column. */
+	.wz-connect {
 		display: flex;
 		flex-direction: column;
 		gap: 16px;
-		padding: 18px;
-		border-radius: var(--radius-group);
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 	}
-	.nt-avatar {
-		display: inline-grid;
-		width: 48px;
-		height: 48px;
-		flex-shrink: 0;
-		place-items: center;
-		align-self: flex-end;
-		border-radius: 50%;
-		background: var(--accent-soft);
-		color: var(--accent-ink);
-		font-size: 20px;
-		font-weight: 700;
+	/* The first teammate: its face large and alone, the name, then two quiet rows. */
+	.wz-face {
+		display: flex;
+		justify-content: center;
 	}
+	.wz-face .avatar {
+		box-shadow: 0 0 0 var(--hairline) var(--line), 0 16px 40px -16px var(--accent-soft);
+	}
+	/* A face the desk is drawing for a teammate not yet made (FacePreview):
+	 * its place is an empty circle until the drawing comes, which fades in. */
+	.face-preview {
+		background: none;
+	}
+	.face-preview .avatar-picture {
+		animation: face-arrive 160ms ease-out;
+	}
+	@keyframes face-arrive {
+		from {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.face-preview .avatar-picture {
+			animation: none;
+		}
+	}
+	.wz-fields {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+	}
+	.wz-name .field {
+		height: 32px;
+		padding-right: 36px;
+		font-size: var(--text-lg);
+	}
+	.wz-fields .set-row-title {
+		font-size: var(--text-read);
+	}
+	/* From the plus: Create alone at the column's end, held at the pane's
+	 * foot while the form runs on under it, a hairline above it only then;
+	 * and what More opens, as rows and fields in the same column. */
+	.wz-nav[data-end] {
+		justify-content: flex-end;
+	}
+	.wz-nav.wz-foot {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
+		margin: 0 calc(-1 * var(--set-over, 8px));
+		padding: 12px var(--set-over, 8px);
+		background: var(--canvas);
+		transition: box-shadow var(--dur-press) var(--ease-out);
+	}
+	.wz-nav.wz-foot[data-under] {
+		box-shadow: inset 0 var(--hairline) 0 var(--line);
+	}
+	.wz-foot-end {
+		display: block;
+		height: 0;
+		margin-top: -24px;
+	}
+	/* More: a quiet row of words whose chevron turns, never a filled bar. */
+	:is(button).set-row.wz-fold:not(:disabled):is(:hover, :active) {
+		background: transparent;
+	}
+	.wz-fold .set-slot {
+		color: var(--ink-3);
+		transition: transform var(--dur-press) var(--ease-out);
+	}
+	.wz-fold:hover .set-slot {
+		color: var(--ink);
+	}
+	.wz-fold[aria-expanded="true"] .set-slot {
+		transform: rotate(90deg);
+	}
+	/* The not-ready agent's row, under Runs on: on the rows' text edge, and
+	 * the row after it parted from it as rows are. */
+	.wz-under > .menu-row {
+		margin: 0 calc(-1 * var(--set-over, 8px));
+	}
+	.wz-under + .set-row::before,
+	.wz-more > .wz-block + .set-row::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: var(--set-over);
+		left: var(--set-over);
+		height: var(--hairline);
+		background: var(--set-hair);
+	}
+	.wz-more > .wz-block:first-child {
+		padding-top: 0;
+	}
+	/* Every field of the form reads as Name does: its placeholder at the
+	 * quiet ink, never near the well's own black. */
+	.wz-fields .field::placeholder {
+		color: var(--ink-3);
+		font-family: var(--font-sans);
+	}
+	.wz-more .field {
+		font-size: var(--text-read);
+	}
+	/* A quiet glyph in a door row's icon column (Other agents, Use an API key). */
+	.wz-rows .menu-row[data-quiet] > .menu-row-icon {
+		color: var(--ink-3);
+	}
+	.wz-more {
+		display: flex;
+		flex-direction: column;
+	}
+	.wz-block {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 10px 0;
+	}
+	.wz-block .label {
+		margin: 0;
+	}
+
+	/* The empty conversation's opener (Starters.tsx): the face and one line of
+	 * the window's own on the column's left, three things to say as pills on
+	 * its right, over the message box. */
+	.opener {
+		width: 100%;
+		min-width: 0;
+		max-width: 43rem;
+		margin: 0 auto 12px;
+		padding: 0;
+		border: 0;
+	}
+	.opener-line {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-size: var(--text-read);
+		line-height: var(--text-read--line-height);
+		color: var(--ink-2);
+	}
+	.opener-pills {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 16px;
+	}
+	.opener-pill {
+		display: inline-flex;
+		height: 30px;
+		max-width: 100%;
+		align-items: center;
+		padding: 0 12px;
+		border-radius: 15px;
+		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		font-size: var(--text-md);
+		white-space: nowrap;
+		color: var(--ink-2);
+		transition: background-color var(--dur-press) var(--ease-out), color var(--dur-press) var(--ease-out);
+	}
+	.opener-pill:hover {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.opener-pill:active {
+		background: var(--fill-active);
+	}
+
+	/* The dice beside a new teammate's name (TeammateForm). */
 	.nt-dice {
 		position: absolute;
 		top: 50%;
@@ -3351,13 +3792,6 @@
 	}
 	.swatch[data-on] {
 		border-color: var(--ink-2);
-	}
-	/* The form's own keys: the system's buttons, a step taller as a form's footer is. */
-	.nt-submit,
-	.nt-submit ~ .control,
-	.control:has(~ .nt-submit) {
-		height: 30px;
-		padding: 0 14px;
 	}
 	/* A provider Hotline Agent can run on now, under its row in the agent picker. */
 	.provider-chip {
@@ -4140,7 +4574,7 @@
 		margin: 0 auto;
 		padding: 16px 24px 40px;
 	}
-	/* A column pane's title (Settings, a new teammate, a server) stands on
+	/* A column pane's title (Settings, a server) stands on
 	 * the column's left edge, where its cards start, at every width, rather
 	 * than at the pane's far left. The column is 560px centred in the pane
 	 * and set 24px in; the band's row is set 8px in and the title 4px more,
@@ -4152,6 +4586,11 @@
 	}
 	.band-row > .btn-icon + .pane-title {
 		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) - 14px));
+	}
+	/* A pane whose form is its own narrower column (a new teammate) keeps
+	 * its title at the band's head, as every width shows it at 520. */
+	.band-row > .pane-title[data-flush] {
+		margin-left: 0;
 	}
 	/* The right-hand pane: side threads and Settings. Its slot is as wide as
 	 * you dragged it, and its edge sits in the gutter beside it, as the
@@ -4282,6 +4721,36 @@
 	}
 	.name-pill:not(:has(.name-pill-face)) {
 		padding-left: 12px;
+	}
+	/* The desk is reconnecting, past the grace (calm.ts): the pill keeps its name and words,
+	 * and a short amber arc goes slowly round its edge, a lap every five seconds. Still with
+	 * reduced motion: a faint amber ring. Nothing flips in or out (owner, 2026-12-08). */
+	.name-pill[data-reconnecting] {
+		position: relative;
+	}
+	.name-pill[data-reconnecting]::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		padding: 1.5px;
+		border-radius: inherit;
+		background: conic-gradient(
+			from var(--pill-arc),
+			transparent 0deg 250deg,
+			color-mix(in oklab, var(--warn) 70%, transparent) 320deg,
+			transparent 360deg
+		);
+		mask:
+			linear-gradient(#000 0 0) content-box exclude,
+			linear-gradient(#000 0 0);
+		pointer-events: none;
+		animation: pill-arc 5s linear infinite;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.name-pill[data-reconnecting]::after {
+			animation: none;
+			background: color-mix(in oklab, var(--warn) 45%, transparent);
+		}
 	}
 	.name-pill-face {
 		position: relative;
@@ -4505,7 +4974,8 @@
 	 * title is 500 where it opens something or names one, 400 for a plain
 	 * setting; its second line is the small size. 600 is the page title's
 	 * and the Settings name's alone. */
-	.menu-pane {
+	.menu-pane,
+	.wz-rows {
 		--row-title-size: var(--text-md);
 		--row-title-line: 18px;
 		--row-title-weight: 500;
@@ -4579,7 +5049,7 @@
 	 * are only its own two (after the threads, before the verbs). One with
 	 * the page's status mark in the icon column has its words on the text
 	 * edge, as a row with an icon does. */
-	.menu-pane :is(.menu-label, h3.label, h4.label, .team-results-head, .spine-rule) {
+	:is(.menu-pane, .wz-rows) :is(.menu-label, h3.label, h4.label, .team-results-head, .spine-rule) {
 		display: flex;
 		min-width: 0;
 		align-items: center;
@@ -4630,7 +5100,7 @@
 	 * the right content edge. A row's fill reaches the fill edges; rows in a
 	 * group touch. A title is the reading size: 500 for a row that opens
 	 * something or names one, 400 for a plain setting. */
-	.menu-pane :is(.menu-row, .group-row, .model-page-row) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row, .group-row, .model-page-row) {
 		position: relative;
 		display: flex;
 		width: 100%;
@@ -4646,16 +5116,16 @@
 		color: var(--ink);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.menu-pane :is(.menu-row:has(.menu-row-under), .group-row:has(.group-row-title):has(.group-row-detail)) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row:has(.menu-row-under), .group-row:has(.group-row-title):has(.group-row-detail)) {
 		min-height: 48px;
 	}
 	.menu-pane .group-row + .group-row {
 		border-top: 0;
 	}
-	.menu-pane :is(button.menu-row, button.model-page-row, .group-row-choice):hover:not(:disabled, [aria-disabled="true"]) {
+	:is(.menu-pane, .wz-rows) :is(button.menu-row, button.model-page-row, .group-row-choice):hover:not(:disabled, [aria-disabled="true"]) {
 		background: var(--fill-hover);
 	}
-	.menu-pane :is(button.menu-row, button.model-page-row):active:not(:disabled) {
+	:is(.menu-pane, .wz-rows) :is(button.menu-row, button.model-page-row):active:not(:disabled) {
 		background: var(--fill-active);
 	}
 	/* The thread on screen is filled; a picked model is its tick alone. */
@@ -4669,7 +5139,7 @@
 	 * corners, so it never reads as the page on screen, which is filled too.
 	 * Only once the keys are in use (main.tsx): a row the window focuses
 	 * after a click shows nothing. */
-	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row, .model-page-row, .group-row-choice, .list-row, .list-fold, .hit, .menu-verbs > .control):focus-visible {
+	:root:not([data-input="pointer"]) :is(.menu-pane, .wz-rows) :is(.menu-row, .model-page-row, .group-row-choice, .list-row, .list-fold, .hit, .menu-verbs > .control):focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: -2px;
 	}
@@ -4684,7 +5154,6 @@
 	.model-page-check {
 		color: var(--accent-ink);
 	}
-	.model-change .model-page-check,
 	.model-add .model-page-check {
 		color: var(--ink-2);
 	}
@@ -4702,12 +5171,12 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.menu-pane :is(.menu-row-title, .group-row-title, .model-page-name, .menu-verbs > .control) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row-title, .group-row-title, .model-page-name, .menu-verbs > .control) {
 		font-size: var(--row-title-size);
 		line-height: var(--row-title-line);
 		font-weight: var(--row-name-weight);
 	}
-	.menu-pane :is(.menu-row-title, .menu-verbs > .control) {
+	:is(.menu-pane, .wz-rows) :is(.menu-row-title, .menu-verbs > .control) {
 		font-weight: var(--row-title-weight);
 	}
 	.menu-pane .menu-row[data-kid] .menu-row-title {
@@ -4716,7 +5185,7 @@
 	.model-page-name {
 		flex: 1;
 	}
-	.menu-pane .menu-row-under {
+	:is(.menu-pane, .wz-rows) .menu-row-under {
 		font-size: var(--row-under-size);
 		line-height: var(--row-under-line);
 		color: var(--ink-3);
@@ -4733,22 +5202,7 @@
 	.menu-row-under[data-tone="lit"] {
 		color: var(--accent-ink);
 	}
-	.model-page-row[aria-disabled="true"] {
-		color: var(--ink-3);
-	}
 	/* The right slot: a value, a value with its picker's chevron, a chevron. */
-	.menu-pane :is(.model-page-hint, .model-page-signin) {
-		min-width: 0;
-		max-width: 50%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		color: var(--ink-2);
-	}
-	.model-page-signin {
-		color: var(--accent-ink);
-	}
 	.model-page-chevron {
 		flex: none;
 		color: var(--ink-3);
@@ -4883,6 +5337,80 @@
 	}
 	.menu-verbs > .control[data-danger] {
 		color: var(--danger);
+	}
+	/* ---------------------------------------------------------- profile
+	 * The teammate heads the menu's column (layout D): its name, its goal
+	 * and how far it reaches, each a step quieter (the goal at
+	 * 72% of the ink, the reach at 45%), all on the content edge, 9 under
+	 * the last line as a row keeps under its words, before the THREADS
+	 * label's 20. */
+	.menu-profile {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		align-items: flex-start;
+		padding: 0 8px 9px;
+	}
+	.menu-pane :is(.menu-profile-name, .menu-profile-goal, .menu-profile-reach) {
+		max-width: 100%;
+		margin: 0;
+		overflow: hidden;
+	}
+	.menu-pane :is(.menu-profile-name, .menu-profile-reach) {
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* On the close key's line, on the content edge the goal keeps under it:
+	 * the row's own 8 and the name's 8, whatever a dock's band pads. */
+	.menu-pane .band .band-row:has(> .menu-profile-name) {
+		padding-left: 8px;
+	}
+	.menu-pane .band .menu-profile-name {
+		min-width: 0;
+		flex: 1;
+		margin-left: 8px;
+	}
+	.menu-pane .menu-profile-name {
+		font-size: var(--text-lg);
+		line-height: var(--text-lg--line-height);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.menu-pane .menu-profile-goal {
+		display: -webkit-box;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: color-mix(in oklab, var(--ink) 72%, transparent);
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+	}
+	/* A goal past two lines is a key: one press shows it whole, another folds it. */
+	.menu-pane .menu-profile-goal[data-key] {
+		cursor: pointer;
+		border-radius: 4px;
+	}
+	.menu-pane .menu-profile-goal[data-key]:hover {
+		color: var(--ink);
+	}
+	.menu-pane .menu-profile-goal[data-open] {
+		display: block;
+		-webkit-line-clamp: unset;
+	}
+	.menu-pane .menu-profile-reach {
+		margin-top: 4px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: color-mix(in oklab, var(--ink) 45%, transparent);
+	}
+	/* A row's figure (a file's size under RECENT), in the plan's figures, on the right content edge. */
+	.menu-pane .menu-row-value {
+		flex: none;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
 	}
 	/* The menu's two hairlines, between the content edges. */
 	.menu-rule {
@@ -5049,8 +5577,8 @@
 		margin-top: -6px;
 		appearance: none;
 		border-radius: 50%;
-		background: var(--knob);
-		box-shadow: var(--knob-shadow);
+		/* The handle is ink in both themes: a white one is lost on a light pane. */
+		background: var(--ink);
 	}
 	.menu-slider:disabled {
 		cursor: default;
@@ -5082,65 +5610,618 @@
 	}
 
 	/* ------------------------------------------------------------------ foot
-	 * The plan's meters between the content edges, the Model row under them
-	 * on the rows' edges. */
+	 * The Agent row on the rows' edges, the plan's meters under it between
+	 * the content edges. */
 	.menu-foot {
 		flex-shrink: 0;
-		padding: 8px var(--over) 12px;
+		padding: 0 var(--over) 12px;
+	}
+	/* Layout D (owner's pick, 2026-12-09): the pages pinned over Agent, 8 under
+	 * the last of them the hairline, 8 over Agent, as the hairline under the
+	 * tree stands 8 from the rows each side. While the live part over them
+	 * overflows, a boundary hairline between the content edges stands 8 under
+	 * the scroller's fade and 8 over the first page, so a row cut at the fade
+	 * has gone before the line and reads as scrolling, not as run into it. */
+	.menu-pages {
+		position: relative;
+		padding-top: 9px;
+	}
+	.menu-pages[data-overflow] {
+		padding-top: 17px;
+	}
+	.menu-pages[data-overflow]::before {
+		content: "";
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		left: 8px;
+		border-top: var(--hairline) solid var(--line);
+	}
+	/* Too short to pin them, the pages end the column, a label's 20 under
+	 * RECENT, and the foot's own hairline, 8 under the fade, is the boundary. */
+	.menu-pages-scrolling {
+		padding-top: 20px;
+	}
+	/* While the live part overflows, its fade is 18 and solid for its last 4,
+	 * so a row cut at the boundary has gone before the hairline and reads as
+	 * scrolling, while a label near the cut stays readable; the column keeps
+	 * the same 18 under its last row, clear of the fade when scrolled to it. */
+	.menu-scroll-over .scroller::after {
+		height: 18px;
+		margin-top: -18px;
+		background: linear-gradient(to top, var(--canvas) 4px, transparent);
+	}
+	.menu-scroll-over .menu-body {
+		padding-bottom: 18px;
 	}
 	.menu-foot:empty {
 		display: none;
 	}
-	.menu-foot > .plan-foot + .menu-row {
-		margin-top: 8px;
+	/* With the plan's row last, the foot stands 18 under it: the row is 36
+	 * tall, so its middle is 36 from the window's foot, on the message box's
+	 * middle line, where the Agent row's is when it stands alone (48 tall
+	 * over the foot's 12) (owner, 2026-12-09). */
+	.menu-foot:has(> .plan-foot) {
+		padding-bottom: 18px;
+	}
+	/* The Agent row first, its plan straight under it. */
+	.menu-foot > .menu-row + .plan-foot {
+		margin-top: 0;
 	}
 
 	/* ------------------------------------------------------------- the pages
-	 * The Model page: the agent a row of its own, its mark in the icon
-	 * column, its plan the quiet value at the right; the effort, then the
-	 * models, which scroll under them; Change agent pinned at its foot. */
+	 * The Agent page: the strip and the agent looked at, its state line, the
+	 * effort, then the models, which scroll under them. */
 	.model-page-fixed {
 		flex-shrink: 0;
 		padding-bottom: 0;
 	}
-	.model-page-fixed + .menu-scroll .model-page-body {
+	.model-page-fixed:not([hidden]) + .menu-scroll .model-page-body {
 		padding-top: 0;
 	}
-	.menu-pane .model-page-body > .model-head {
-		min-height: 36px;
-		align-items: center;
-		gap: 12px;
+	/* The page's state line, in the instrument face, on the content edge. */
+	.menu-pane .state-line {
+		margin: 0;
 		padding: 0 8px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
 	}
-	.menu-pane .model-head .mark {
-		margin: 0 1px;
-	}
-	.menu-pane .model-head-name {
-		max-width: none;
-		min-width: 0;
-		flex: 1;
-		font-size: var(--row-title-size);
-		line-height: var(--row-title-line);
+	/* A model and Fast name a thing: the title's weight, which the rows' type above would make 400.
+	 * The models not in use in the explaining ink; Fast's bolt grey until it is on. */
+	.menu-pane .model-page-row:is([data-model], .model-fast) .model-page-name {
 		font-weight: var(--row-title-weight);
 	}
-	.menu-pane .model-head-kind {
-		flex: none;
-		max-width: 50%;
+	.menu-pane .model-page-row[data-model]:not([data-on]) .model-page-name {
 		color: var(--ink-2);
 	}
-	.menu-pane .model-head-kind::before {
-		content: none;
+	.model-fast .model-page-check {
+		color: var(--ink-3);
 	}
-	.model-change .model-page-name {
-		flex: 1 0 auto;
-		overflow: visible;
+	.model-fast[data-on] .model-page-check {
+		color: var(--accent-ink);
 	}
-	.model-change-marks {
+	.menu-pane .model-fast {
+		min-height: 48px;
+	}
+	.menu-pane .effort-slider + .model-fast {
+		margin-top: 12px;
+	}
+	/* ------------------------------------------------------------ the agents
+	 * The Agent page's strip: one round 40 mark per first-class agent and a
+	 * last for the rest, bare at rest with a quiet disc under the pointer.
+	 * The one looked at is filled and ringed; the agent in use carries the
+	 * accent dot; one not ready yet is dimmed until it is looked at. A
+	 * hairline under it; no label over it. Where the pane is too narrow for
+	 * every mark at 40 (seven at its narrowest, 300), each is drawn a little
+	 * smaller, all alike and still round, the gaps and the 18 glyphs as they
+	 * are, so the strip never wraps or scrolls; `--tabs` is how many it
+	 * holds (AgentSwitcher.tsx). */
+	.agent-strip {
+		container-type: inline-size;
 		display: flex;
+		gap: 6px;
+		padding: 2px 8px 12px;
+		margin-bottom: 14px;
+		box-shadow: 0 var(--hairline) 0 var(--line);
+	}
+	.agent-tab {
+		--tab: min(40px, (100cqi - (var(--tabs, 7) - 1) * 6px) / var(--tabs, 7));
+		position: relative;
+		display: flex;
+		width: var(--tab);
+		height: var(--tab);
 		flex: none;
 		align-items: center;
-		gap: 8px;
+		justify-content: center;
+		border-radius: 50%;
 		color: var(--ink-2);
+		background: transparent;
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.agent-tab:hover {
+		background: var(--fill-hover);
+	}
+	.agent-tab[aria-selected="true"] {
+		background: var(--pop);
+		color: var(--ink);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 1px var(--ink-3);
+	}
+	.agent-tab[data-dim] > :not(.agent-tab-dot) {
+		opacity: 0.55;
+	}
+	:root:not([data-input="pointer"]) .agent-tab:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.agent-tab-dot {
+		position: absolute;
+		right: 1px;
+		bottom: 1px;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--accent);
+		box-shadow: 0 0 0 2px var(--well);
+	}
+	.agent-tab-more {
+		margin-top: -4px;
+		font-size: 15px;
+		letter-spacing: 1px;
+	}
+	/* The agent looked at, over its state line. */
+	.menu-pane .agent-name {
+		margin: 0;
+		padding: 0 8px 2px;
+		font-size: var(--text-lg);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.menu-pane .state-line[data-tone="moving"] {
+		color: color-mix(in oklab, var(--ink-2) 50%, var(--ink-3));
+	}
+	.menu-pane .state-line[data-tone="danger"] {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--danger);
+	}
+	/* The one key an agent that needs something has, on its own under the
+	 * state line, flush left on the content edge. */
+	.agent-need-key {
+		padding: 16px 8px 0;
+	}
+	.agent-key {
+		height: 36px;
+		padding: 0 18px;
+		border-radius: 10px;
+	}
+	/* The other agents: their list starts as the models would, under the state line. */
+	.menu-pane .model-page-after > .agent-others:not([hidden]) {
+		display: flex;
+		flex-direction: column;
+		padding-top: 16px;
+	}
+	/* Under the agent in use, the list's label keeps the models' rhythm. */
+	.menu-pane .model-page-after > .agent-others > .menu-label:first-child {
+		margin-top: 20px;
+	}
+
+	/* The other agents' rows: a mark in the icon column and nothing else
+	 * there; their names in the explaining ink; at the right one thing: the
+	 * tick while the teammate moves there, a quiet key, or nothing. */
+	.agent-mark {
+		display: flex;
+		width: 16px;
+		height: 16px;
+		align-items: center;
+		justify-content: center;
+		color: var(--ink-2);
+	}
+	:is(.menu-pane, .wz-rows) .agent-row .menu-row-title {
+		color: var(--ink-2);
+	}
+	:is(.menu-pane, .wz-rows) .agent-row[data-in-use] .menu-row-title {
+		color: var(--ink);
+	}
+	:is(.menu-pane, .wz-rows) .agent-row[data-plain] .menu-row-title {
+		font-weight: var(--row-name-weight);
+	}
+	.agent-check {
+		display: flex;
+		flex: none;
+		color: var(--accent-ink);
+	}
+	/* A row still being checked cannot be pressed, so it does not read like
+	 * its pressable peers: its name a step under theirs (about 55% in the
+	 * dark, between the annotating and furniture inks). */
+	:is(.menu-pane, .wz-rows) .agent-row[data-checking] .menu-row-title {
+		color: color-mix(in oklab, var(--ink-3) 55%, var(--ink-4));
+	}
+	/* Signed in on its row while the page is open: a quiet tick, not the
+	 * accent one the agent in use carries. */
+	.agent-signed {
+		display: flex;
+		flex: none;
+		color: var(--ink-3);
+	}
+	/* A switch on its way (Starting, After this turn), between the two quiet inks. */
+	:is(.menu-pane, .wz-rows) .menu-row-under[data-tone="moving"] {
+		color: color-mix(in oklab, var(--ink-2) 50%, var(--ink-3));
+	}
+	:is(.menu-pane, .wz-rows) .menu-row-under[data-tone="danger"] {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--danger);
+	}
+	.menu-row-under[data-tone="danger"] > svg {
+		width: 12px;
+		height: 12px;
+		flex: none;
+	}
+	.menu-row-under[data-tone="danger"] > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.set-key-out {
+		margin-left: 4px;
+		color: var(--ink-3);
+	}
+	.menu-pane .agent-fold .model-page-name {
+		font-weight: var(--row-name-weight);
+		color: var(--ink-3);
+	}
+	.agent-fold-count {
+		flex: none;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
+	}
+	.agent-fold[aria-expanded="true"] .model-page-chevron {
+		rotate: 180deg;
+	}
+	/* A terminal login, in a sheet over the window (as a server's files
+	 * are): at most 640 wide, 16 from the window's edges, the terminal sized
+	 * to fit it (agents.ts signInTerminal), so nothing scrolls sideways. */
+	.signin-sheet-scrim,
+	.wz-others-scrim {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		display: grid;
+		place-items: center;
+		background: color-mix(in oklab, black 35%, transparent);
+	}
+	.signin-sheet,
+	.wz-others {
+		display: flex;
+		width: fit-content;
+		min-width: min(360px, calc(100% - 32px));
+		max-width: min(640px, calc(100% - 32px));
+		max-height: calc(100% - 64px);
+		flex-direction: column;
+		gap: 12px;
+		padding: 12px 20px 16px;
+		border-radius: var(--radius-card);
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			var(--shadow-float);
+		animation: pop-in var(--dur-open) var(--ease-out) both;
+	}
+	.signin-sheet-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-right: -8px;
+	}
+	.signin-sheet-title {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-lg);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.signin-sheet-well {
+		overflow: hidden;
+		padding: 10px;
+		border-radius: var(--radius-control);
+		background: #151515;
+	}
+	.signin-sheet-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.signin-sheet-note {
+		flex: none;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	/* A long host is cut with an ellipsis, never pushed into the note; its
+	 * whole address is the key's tooltip. */
+	.signin-sheet-open {
+		min-width: 0;
+		flex-shrink: 1;
+	}
+	.signin-sheet-open > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	/* The setup wizard's other agents (Welcome.tsx OthersSheet), on the
+	 * sign-in sheet's scrim and card: 640 wide, its head and foot held while
+	 * the names scroll between them. The names are a list to read, three to a
+	 * line (two in a narrow window), each on a row's text edge and type, with
+	 * no fill, pointer or key: nothing in the grid is pressed. Its entrance is
+	 * motion only, never opacity, so a window whose animations are paused
+	 * still shows it whole. */
+	.wz-others-scrim[hidden] {
+		display: none;
+	}
+	.wz-others {
+		width: min(720px, calc(100% - 32px));
+		min-width: 0;
+		max-width: none;
+		gap: 0;
+		padding: 20px 16px 16px;
+		outline: none;
+		animation: wz-others-in var(--dur-open) var(--ease-out);
+	}
+	@keyframes wz-others-in {
+		from {
+			transform: translateY(6px);
+		}
+		to {
+			transform: none;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.wz-others {
+			animation: none;
+		}
+	}
+	.wz-others-head {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 0 8px 8px;
+	}
+	.wz-others-title {
+		margin: 0;
+		font-size: var(--text-lg);
+		line-height: var(--text-lg--line-height);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.wz-others-lead {
+		margin: 0;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.wz-others-scroll,
+	.wz-others-scroll > .scroller {
+		flex: 1 1 auto;
+	}
+	.wz-others-scroll > .scroller::before {
+		background: linear-gradient(to bottom, var(--pop), transparent);
+	}
+	/* While names run on below, a short fade, solid for its last 6, so no
+	 * cut line of them meets the foot's hairline; none once at the end. */
+	.wz-others-scroll > .scroller::after {
+		display: none;
+	}
+	.wz-others[data-under] .wz-others-scroll > .scroller::after {
+		display: block;
+		height: 14px;
+		margin-top: -14px;
+		background: linear-gradient(to top, var(--pop) 6px, transparent);
+	}
+	.wz-others-body {
+		padding: 8px 0 12px;
+	}
+	.wz-others-body.wz-rows > .menu-label {
+		padding: 0 8px;
+	}
+	.wz-others-body.wz-rows > .menu-label:first-child {
+		margin-top: 0;
+	}
+	.wz-others-grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		column-gap: 24px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	@media (max-width: 600px) {
+		.wz-others-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	/* A cell: mark, name, an (i) right after the name where it has one,
+	 * and the site's arrow on the cell's right edge, so the arrows of a
+	 * column stand in one line. The name gives way first. */
+	.wz-other {
+		display: flex;
+		min-width: 0;
+		height: 32px;
+		align-items: center;
+		gap: 12px;
+		padding: 0 4px 0 8px;
+		cursor: default;
+	}
+	.wz-other-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--row-title-size);
+		line-height: var(--row-title-line);
+		color: var(--ink);
+	}
+	/* One that runs the person's own install, absent here: a touch quieter, its (i) saying why. */
+	.wz-other[data-missing] .wz-other-name {
+		color: var(--ink-2);
+	}
+	/* An agent with no mark of its own wears its initial (TeammateForm.tsx WizardMark), so the names keep one edge. */
+	.wz-other > .agent-mark {
+		flex: none;
+	}
+	/* A brand's own colours would outshout its quieter name; an initial is quiet already. */
+	.wz-other[data-missing] > .agent-mark:not(.wz-initial) {
+		opacity: 0.65;
+	}
+	.wz-initial {
+		border-radius: 50%;
+		background: var(--fill-active);
+		font-size: 10px;
+		line-height: 16px;
+		font-weight: 600;
+		color: var(--ink-2);
+	}
+	.wz-info {
+		display: flex;
+		width: 20px;
+		height: 20px;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		margin-left: -8px;
+		border-radius: 50%;
+		color: var(--ink-3);
+		transition:
+			color var(--dur-press) var(--ease-out),
+			background-color var(--dur-press) var(--ease-out);
+	}
+	.wz-info > svg {
+		width: 14px;
+		height: 14px;
+	}
+	.wz-info:hover,
+	.wz-info:focus-visible {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	/* The window's own tip, beneath the (i) or above it, centred on it. */
+	.wz-info-tip {
+		translate: -50% 0;
+		white-space: nowrap;
+		/* On the sheet's own pop plane: a hairline keeps its edge. */
+		box-shadow:
+			0 0 0 var(--hairline) var(--line),
+			var(--shadow-float);
+	}
+	.wz-info-tip[data-above] {
+		translate: -50% -100%;
+	}
+	/* Dark: the sheet and the pill are near one plane, so the pill takes a
+	 * whole pixel of edge and a deeper fall. */
+	:root:not([data-theme="light"]) .wz-info-tip {
+		box-shadow:
+			0 0 0 1px var(--line-strong),
+			0 2px 4px oklch(0% 0 0 / 0.35),
+			0 16px 36px -8px oklch(0% 0 0 / 0.7);
+	}
+	/* The site's arrow: faint at rest, a step up while the pointer is on its
+	 * cell, full on its own small round, which alone takes a fill. The cell
+	 * never fills: it is not a key. */
+	.wz-other-site {
+		display: flex;
+		width: 20px;
+		height: 20px;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		margin-left: auto;
+		font-size: var(--text-sm);
+		line-height: 1;
+		color: color-mix(in oklab, var(--ink-4) 70%, transparent);
+		cursor: pointer;
+		border-radius: 6px;
+		transition:
+			color var(--dur-press) var(--ease-out),
+			background-color var(--dur-press) var(--ease-out);
+	}
+	/* Light ink is near black, so its rest is set from it: about a quarter. */
+	:root[data-theme="light"] .wz-other-site {
+		color: color-mix(in oklab, var(--ink) 28%, transparent);
+	}
+	.wz-other:hover .wz-other-site {
+		color: var(--ink-3);
+	}
+	.wz-other .wz-other-site:hover,
+	.wz-other .wz-other-site:focus-visible {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	/* Reached by the keyboard, the arrow and the (i) ring, as rows do (.menu-row). */
+	:root:not([data-input="pointer"]) .wz-others :is(.wz-other-site, .wz-info):focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.wz-info,
+		.wz-other-site {
+			transition: none;
+		}
+	}
+	.wz-others-foot {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 12px;
+		margin: 0 8px;
+		padding-top: 12px;
+	}
+	.wz-others[data-under] .wz-others-foot {
+		box-shadow: inset 0 var(--hairline) 0 var(--line);
+	}
+	/* The docs link on the names' text edge, Done at the right. */
+	.wz-others-docs {
+		gap: 0;
+		margin-right: auto;
+		margin-left: -10px;
+	}
+	.wz-others-foot .wz-cta {
+		height: 32px;
+		min-width: 96px;
+		padding: 0 16px;
+	}
+	/* Hotline Agent's connect sheet (Welcome.tsx ConnectSheet): the other
+	 * agents' card, narrower, and held from the top rather than centred, so
+	 * its head stays where it is as its pages change height. Each page's one
+	 * way out is on the foot's left, Back's words on the rows' text edge; a
+	 * service's form sits on the head's edge. */
+	.wz-others-scrim[data-top] {
+		place-items: start center;
+		padding: clamp(24px, 12vh, 96px) 0 24px;
+	}
+	.wz-connect-sheet {
+		width: min(500px, calc(100% - 32px));
+		max-height: 100%;
+	}
+	.wz-sheet-exit {
+		margin-right: auto;
+		margin-left: -10px;
+	}
+	.wz-sheet-form {
+		padding: 8px 8px 0;
+	}
+	.wz-sheet-form .wz-others-foot {
+		margin: 0;
 	}
 	.model-sizes .segmented {
 		flex: none;
@@ -5303,77 +6384,211 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
-	/* The plan at the menu's foot (PlanGauge): small meters side by side,
-	 * two to a row, each a name with its share and a thin bar under them.
-	 * One quiet line under them says when the week resets. */
-	.plan-meters {
+	/* ---------------------------------------------------- plan dials (begin)
+	 * The plan at the menu's foot (PlanGauge, owner's pick 2026-12-09): a row
+	 * per pool, a dial drawn as the band's gauge was (the week outside, the
+	 * 5 hours inside a step softer, a faint track, flat-ended arcs from
+	 * twelve o'clock, amber near a limit), its shares as words beside it and
+	 * when it resets under them. On the pane's grid with the Agent row over
+	 * it: its words on the text edge (44), the dial (26) in the icon column,
+	 * centred on the icon's line (24), 7 short of the words. Rows 12 apart
+	 * and 12 under the Agent row, on a 4px rhythm; every line is always there,
+	 * so a row keeps its height and only an arc moves. */
+	/* Folded, the block is the Weekly usage row alone, a menu row on the
+	 * rows' grid touching the Agent row; open, the dials grow above it, 12
+	 * from the Agent row and 12 from the row, which stays where it is. */
+	.plan-peek-body {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px 16px;
-		padding: 0 8px;
+		grid-template-rows: 0fr;
+		transition: grid-template-rows 150ms var(--ease-out);
 	}
-	/* One meter alone runs the foot's width. */
-	.plan-meters > :only-child {
-		grid-column: 1 / -1;
+	.plan-foot[data-open] .plan-peek-body {
+		grid-template-rows: 1fr;
 	}
-	.plan-meter {
-		display: grid;
-		gap: 6px;
-		min-width: 0;
-		padding: 4px 0;
-		text-align: left;
+	@media (prefers-reduced-motion: reduce) {
+		.plan-peek-body {
+			transition: none;
+		}
 	}
-	.plan-meter-line {
-		display: flex;
-		min-width: 0;
-		justify-content: space-between;
-		gap: 8px;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-3);
-	}
-	.plan-meter-name {
-		min-width: 0;
+	.plan-peek-inner {
+		min-height: 0;
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		transition: color var(--dur-press) var(--ease-out);
 	}
-	.plan-meter-share {
+	.plan-pools {
+		display: grid;
+		gap: 12px;
+		/* From the foot's fill edge (8): the dial's column starts 3 in, so the dial (26) is centred on 24. */
+		padding: 12px 0 12px 3px;
+	}
+	/* The row's ring: the main week's alone, in the icon column on the icon's line. */
+	.plan-peek .plan-peek-ring {
+		width: 20px;
+		height: 20px;
+	}
+	.plan-peek-share {
+		display: inline-flex;
 		flex: none;
+		align-items: center;
+		gap: 4px;
 		font-family: var(--font-mono);
-		/* The figure shares its name's line: the same 12px, in the instrument face. */
 		font-size: var(--text-sm);
 		font-variant-numeric: tabular-nums;
 		color: var(--ink-2);
 	}
-	.plan-meter[data-near="true"] .plan-meter-name,
-	.plan-meter[data-near="true"] .plan-meter-share {
+	.plan-peek-share[data-state] {
 		color: var(--warn-ink);
 	}
-	.plan-meter[data-near="true"] .plan-bar-fill {
-		background: var(--warn);
+	.plan-peek-share[data-state="reached"] {
+		font-family: inherit;
+		font-weight: 600;
 	}
-	.plan-told {
-		padding: 6px 8px 0;
+	/* Open, the row is the dials' handle: its words and ring step down to
+	 * the quieter inks and its share fades in place (its space held, nothing
+	 * moves), as the dials carry the numbers. Trouble stays: a share that is
+	 * amber and an amber ring keep their ink. */
+	.plan-peek .menu-row-title {
+		transition: color 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek .menu-row-title {
+		color: var(--ink-2);
+	}
+	.plan-peek .plan-peek-share {
+		transition: opacity 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek-share:not([data-state]) {
+		opacity: 0;
+	}
+	.plan-peek-ring .plan-dial-arc {
+		transition:
+			stroke-dasharray 400ms var(--ease-out),
+			stroke 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek-ring g:not([data-state]) > .plan-dial-arc {
+		stroke: var(--ink-3);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.plan-peek :is(.menu-row-title, .plan-peek-share, .plan-dial-arc) {
+			transition: none;
+		}
+	}
+	/* It opens upward: the chevron points up folded, down open. */
+	.plan-peek-chevron {
+		rotate: 180deg;
+		transition: rotate 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek-chevron {
+		rotate: 0deg;
+	}
+	.menu-pane .plan-peek-trouble {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--warn-ink);
+	}
+	.plan-pool {
+		display: grid;
+		grid-template-columns: 26px minmax(0, 1fr);
+		grid-template-areas: "dial words";
+		align-items: center;
+		column-gap: 7px;
+		min-width: 0;
+	}
+	.plan-dial {
+		grid-area: dial;
+		width: 26px;
+		height: 26px;
+	}
+	.plan-pool-words {
+		grid-area: words;
+		display: grid;
+		min-width: 0;
+	}
+	.plan-dial-track,
+	.plan-dial-arc {
+		fill: none;
+	}
+	.plan-dial-track {
+		stroke: var(--line-strong);
+	}
+	:root[data-theme="light"] .plan-dial-track {
+		stroke: color-mix(in oklab, var(--line-strong) 70%, transparent);
+	}
+	/* Flat ends from twelve, so a small share is drawn as small as it is; the inner ring a step softer than the outer. */
+	.plan-dial-arc {
+		stroke: color-mix(in oklab, var(--ink) 88%, transparent);
+		stroke-linecap: butt;
+		transition: stroke-dasharray 400ms var(--ease-out);
+	}
+	.plan-dial [data-at="inner"] > .plan-dial-arc {
+		stroke: color-mix(in oklab, var(--ink) 60%, transparent);
+	}
+	.plan-dial [data-state] > .plan-dial-arc {
+		stroke: var(--warn);
+	}
+	.plan-pool-name {
+		overflow: hidden;
 		font-size: var(--text-xs);
-		line-height: var(--text-xs--line-height);
+		line-height: 16px;
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink-2);
+	}
+	/* The 5 hours and the week on fixed columns, so the week starts at one x in every row. */
+	.plan-pool-figures {
+		display: grid;
+		grid-template-columns: 64px auto;
+		justify-content: start;
+		font-size: var(--text-sm);
+		line-height: 20px;
+	}
+	.plan-pool-figures[data-slots="one"] {
+		grid-template-columns: auto;
+	}
+	.plan-pool-figure {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		white-space: nowrap;
+	}
+	.plan-pool-period {
 		color: var(--ink-3);
 	}
-	.plan-bar-track {
-		position: relative;
-		height: 4px;
-		min-width: 0;
+	/* A pool named in the 5 hours' column (Fable's week): its name as the pool names are, at the figures' size. */
+	.plan-pool-slot-name {
 		overflow: hidden;
-		border-radius: 2px;
-		background: var(--fill-active);
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink-2);
 	}
-	.plan-bar-fill {
-		position: absolute;
-		inset: 0 auto 0 0;
-		border-radius: 2px;
-		background: var(--accent);
+	.plan-pool-share {
+		font-family: var(--font-mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink);
 	}
+	.plan-pool-figure[data-state] :is(.plan-pool-period, .plan-pool-share) {
+		color: var(--warn-ink);
+	}
+	.plan-pool-figure[data-state="reached"] .plan-pool-share {
+		font-family: inherit;
+		font-weight: 600;
+	}
+	.plan-pool-mark {
+		width: 11px;
+		height: 11px;
+		flex: none;
+		color: var(--warn-ink);
+	}
+	.plan-pool-told {
+		overflow: hidden;
+		font-size: var(--text-xs);
+		line-height: 16px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink-3);
+	}
+	/* ------------------------------------------------------ plan dials (end) */
 	/* The count key at the band's right, in the pill's shape: the running
 	 * threads, the menu's mark, and an amber mark on its corner while a
 	 * thread waits on the person. */
@@ -5501,28 +6716,8 @@
 			min-width: var(--lead-room, 0px);
 		}
 	}
-	/* On a call the conversation's band is the call card's top row, 5px in
-	 * from the pane (lower under the window's lead: `--chrome-drop`), and
-	 * the key stands at its right, 10px in from the card's edge, as it
-	 * stood in that row; as the card settles back into the band, so does it. */
-	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head) > .menu-key {
-		top: calc(10px + var(--chrome-drop, 0px));
-		right: 15px;
-	}
-	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head[data-face]) > .menu-key {
-		/* The card's top row is 36px there, the key centred on it. */
-		top: calc(8px + var(--chrome-drop, 0px));
-	}
-	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head > .call-bar[data-folding]) > .menu-key {
-		top: 5px;
-		right: 8px;
-	}
-	.menu-key-host:not([data-menu-open]) .conversation .call-head > .band .band-row {
-		padding-right: calc(10px + var(--menu-key-room, 0px));
-	}
-	.menu-key-host:not([data-menu-open]) .conversation .call-head:has(> .call-bar[data-folding]) > .band .band-row {
-		padding-right: calc(8px + var(--menu-key-room, 0px));
-	}
+	/* On a call the key stays where it rests, on the band's line: the call's
+	 * line hangs under the band (ConversationBand), never over the key. */
 	/* Open, its lines fold into an X: the first and last turn to meet on the
 	 * middle one, which fades, and the last grows to the first's length.
 	 * The count folds away, gap and all, and the amber mark fades, the menu
@@ -6173,19 +7368,6 @@
 			0 0 0 var(--hairline) var(--line);
 		animation: wake 420ms cubic-bezier(0.33, 1, 0.68, 1) both;
 	}
-	.conversation:has(.ambient-card:not([data-sleeping])) .work-dock {
-		bottom: calc(100% + 36px);
-	}
-	.conversation:has(.ambient-card:not([data-sleeping])) .work-float.work-docked {
-		padding-bottom: 0;
-		border-radius: 14px 14px 0 0;
-		box-shadow: 0 0 0 var(--hairline) var(--line);
-		animation: none;
-	}
-	.conversation:has(.work-docked) .ambient-card {
-		border-top-left-radius: 0;
-		border-top-right-radius: 0;
-	}
 	/* A window onto the work, never a list that grows: always four lines
 	 * (24px each, and its 8px top and bottom), each step one plain line,
 	 * scrolling under a soft fade at either edge. A line is pressed to read it
@@ -6668,12 +7850,14 @@
 		font-weight: 600;
 	}
 	/* A markdown file opened as a document: a reading column, its headings and
-	 * rules as written. */
+	 * rules as written. A word longer than the column (a file's name, a path)
+	 * breaks to the next line rather than run past the column's edge. */
 	.md-doc {
 		max-width: 72ch;
 		margin: 0 auto;
 		font-size: var(--text-md);
 		line-height: 1.6;
+		overflow-wrap: break-word;
 	}
 	.md-doc h1,
 	.md-doc h2,
@@ -6717,9 +7901,8 @@
 	.beat,
 	.shape-bar > span,
 	.trail-step[data-status="in_progress"] .trail-said,
-	.ambient-card,
-	.ambient-card[data-sleeping],
-	.composer-work-word,
+	.status-pill,
+	.status-pill[data-sleeping],
 	.menu,
 	.rail-tip,
 	.search-panel,
@@ -6785,14 +7968,14 @@
 }
 /* The conversation's first line starts under the floating band, and what
  * scrolls past thins out under its keys rather than at a hard edge. */
-.conversation:not(:has(.call-head)) .tape-column {
+.conversation:not(:has(.call-strip)) .tape-column {
 	padding-top: 64px;
 }
 /* Solid under the band's 40px line, so nothing reads under the pill and the
  * keys, then fading to nothing over the next 24px: what scrolls goes under
  * the band rather than touching it. The pane's own colour, under the
  * teammate's light, which lies over it (.conversation[data-glow]::before). */
-.conversation:not(:has(.call-head)) .scroller::before {
+.conversation:not(:has(.call-strip)) .scroller::before {
 	height: 64px;
 	margin-bottom: -64px;
 	background: linear-gradient(to bottom, var(--canvas) 0, var(--canvas) 40px, transparent);
@@ -6868,78 +8051,258 @@
 		font-size: var(--text-sm);
 		color: var(--ink-2);
 	}
-	/* The call strip (Call.tsx CallBar). Under a conversation's band the two
-	 * become one card (`.call-head`) floating 5px in from the pane, raised a
-	 * step off the canvas with a soft shadow beneath, lifting out of the band
-	 * as a call starts and settling back into it when one ends. Inside, one
-	 * margin holds all round: 10px from the card's edge to the face on the
-	 * left, to the band's keys and the call's keys on the right, and under
-	 * the call's row. Under the called teammate's own band the status is the
-	 * name's second line, on the name's left edge (38px: the margin, the
-	 * 20px face and its 8px gap). Atop a pane with no band it is a card of
-	 * its own with the same margin. */
-	.call-head {
+	/* The call's line (Call.tsx CallBar, owner 2026-12-08): one 40px line
+	 * under the conversation's band, a hairline under it, no box and no
+	 * shadow, a layer on the chat rather than a card over it. Its words stand
+	 * on the conversation's text edge, as "From the call" does (the column:
+	 * 46rem, 24px in), its mark hung in the gutter 14px left of them, as
+	 * Settings hangs its glyphs, and its keys end on the column's right edge.
+	 * What was said opens under the line and pushes the conversation down. */
+	.call-strip {
 		position: relative;
 		z-index: 1;
-		display: flex;
 		flex-shrink: 0;
-		flex-direction: column;
-		/* Under the window's lead or controls it drops below the top bar (Titlebar.tsx). */
-		margin: calc(5px + var(--chrome-drop, 0px)) 5px 0;
-		border-radius: calc(var(--radius-pane) - 5px);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line),
-			0 14px 28px -18px oklch(0% 0 0 / 0.6);
-		animation: call-head-lift var(--dur-open) var(--ease-out) both;
-		transition:
-			margin var(--dur-open) var(--ease-out),
-			border-radius var(--dur-open) var(--ease-out),
-			background var(--dur-open) var(--ease-out),
-			box-shadow var(--dur-open) var(--ease-out);
+		border-bottom: var(--hairline) solid var(--line);
+		animation: call-strip-open var(--dur-open) var(--ease-out) both;
 	}
-	/* As the strip folds away the card settles back into the resting band. */
-	.call-head:has(> .call-bar[data-folding]) {
-		margin: 0;
-		border-radius: 0;
-		background: var(--canvas);
-		box-shadow: none;
+	.call-strip[data-folding] {
+		overflow: hidden;
+		animation: call-strip-fold var(--dur-open) var(--ease-out) both;
 	}
-	@keyframes call-head-lift {
+	@keyframes call-strip-open {
 		from {
-			margin: var(--chrome-drop, 0px) 0 0;
-			border-radius: 0;
-			background: var(--canvas);
-			box-shadow: none;
+			opacity: 0;
 		}
 	}
-	.call-head > .band .band-row {
-		padding: 0 10px;
+	@keyframes call-strip-fold {
+		to {
+			opacity: 0;
+		}
 	}
-	.call-head:has(> .call-bar[data-folding]) > .band .band-row {
-		padding: 0 8px;
-	}
-	.band-row {
-		transition: padding var(--dur-open) var(--ease-out);
-	}
-	.call-bar {
-		--level: 0;
+	.call-strip-row {
+		position: relative;
 		display: flex;
-		height: 46px;
-		flex-shrink: 0;
+		width: 100%;
+		max-width: 46rem;
+		height: 40px;
 		align-items: center;
+		gap: 10px;
+		margin: 0 auto;
+		padding: 0 24px;
+	}
+	/* Narrow, the gaps give 2px each before a waiting name gives way (callStrip.ts). */
+	.call-strip-row[data-tight] {
 		gap: 8px;
-		padding: 0 10px 10px;
+	}
+	/* The call's mark, in Settings' glyph grammar (settings.css .set-glyph) at
+	 * 6px: live is the accent, held a ring, ended on trouble a red cross.
+	 * What is under way breathes, as a running thread's mark does. */
+	.call-glyph {
+		position: absolute;
+		top: calc(50% - 3px);
+		left: calc(24px - 14px - 3px);
+		box-sizing: border-box;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.call-glyph[data-state="off"] {
+		border: 1.5px solid var(--ink-3);
+		background: transparent;
+	}
+	.call-glyph[data-state="broken"] {
+		border-radius: 0;
+		background: transparent;
+	}
+	.call-glyph[data-state="broken"]::before,
+	.call-glyph[data-state="broken"]::after {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: -1px;
+		width: 8px;
+		height: 1.5px;
+		border-radius: 1px;
+		background: var(--danger);
+		transform: translateY(-50%) rotate(45deg);
+	}
+	.call-glyph[data-state="broken"]::after {
+		transform: translateY(-50%) rotate(-45deg);
+	}
+	.call-glyph[data-breath] {
+		animation: beat var(--dur-breath) steps(6, jump-none) infinite;
+	}
+	/* What the call is doing, then Working and its clock, parted by small
+	 * dots: the state in ink, Working and the clock a step and two down, the
+	 * dots quieter still, so the line reads in one glance. */
+	.call-bar-status {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 7px;
 		overflow: hidden;
-		animation: call-bar-open var(--dur-open) var(--ease-out) both;
+	}
+	.call-strip .call-bar-status {
+		flex: none;
+		overflow: visible;
+		white-space: nowrap;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+	}
+	.call-bar-dot {
+		width: 3px;
+		height: 3px;
+		flex-shrink: 0;
+		border-radius: 50%;
+		background: var(--ink-4);
+	}
+	.call-strip .call-bar-dot {
+		background: color-mix(in oklch, var(--ink) 47%, transparent);
+	}
+	.call-bar-clock {
+		color: var(--ink-3);
+		font-variant-numeric: tabular-nums;
+	}
+	.call-strip .call-bar-clock {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		letter-spacing: 0.02em;
+		color: color-mix(in oklch, var(--ink) 72%, transparent);
+	}
+	.call-strip-working {
+		color: color-mix(in oklch, var(--ink) 79%, transparent);
+	}
+	.call-strip-word {
+		font-weight: 500;
+		color: var(--ink);
+	}
+	.call-strip-word[aria-disabled="true"] {
+		cursor: default;
+	}
+	.call-bar-name {
+		color: var(--ink);
+		font-weight: 500;
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	button.call-bar-name:hover {
+		color: var(--accent-ink);
+	}
+	/* The voice on the line, after the clock. */
+	.call-voice {
+		display: block;
+		flex: none;
+		width: 64px;
+		height: 11px;
+	}
+	.call-voice path {
+		fill: none;
+		stroke: var(--accent);
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	.call-voice[data-still] path {
+		stroke: var(--ink-4);
+	}
+	/* On the right, in one group that never moves the keys: whoever needs
+	 * you, Cut in while the teammate speaks, then the call's keys. */
+	.call-strip-right {
+		display: flex;
+		min-width: 0;
+		flex: none;
+		align-items: center;
+		gap: inherit;
+		margin-left: auto;
+	}
+	.call-strip-row[data-squeeze] .call-strip-right {
+		flex: 0 1 auto;
+	}
+	.call-keys {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+	}
+	/* Someone waiting on the person, and Cut in: pills of the keys' quiet
+	 * surface, 32 tall. A waiting one carries an amber dot and its words in
+	 * the warning ink; the name gives way first, "needs you" never does. */
+	.call-needs,
+	.call-cut {
+		display: inline-flex;
+		height: 32px;
+		flex: none;
+		align-items: center;
+		border-radius: 16px;
+		background: var(--raised);
+		box-shadow: var(--top-light);
+		font-size: var(--text-md);
+		font-weight: 500;
+		white-space: nowrap;
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.call-needs:hover,
+	.call-cut:hover {
+		background: var(--pop);
+	}
+	.call-needs {
+		min-width: 0;
+		padding: 0 12px 0 11px;
+		color: var(--warn-ink);
+	}
+	.call-strip-row[data-squeeze] .call-needs {
+		flex: 0 1 auto;
+	}
+	.call-needs::before {
+		content: "";
+		width: 6px;
+		height: 6px;
+		flex: none;
+		margin-right: 7px;
+		border-radius: 50%;
+		background: var(--warn);
+	}
+	.call-needs-who {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.call-needs-words {
+		flex: none;
+		padding-left: 0.28em;
+	}
+	.call-cut {
+		padding: 0 14px;
+		color: var(--ink);
+	}
+	/* What was said, under the line, on the conversation's edges, under a
+	 * quiet label set as "From the call" is (.said-name). */
+	.call-said {
+		max-width: 46rem;
+		margin: 0 auto;
+		padding: 0 24px 12px;
+		animation: call-transcript-open var(--dur-open) var(--ease-out) both;
+	}
+	.call-said-label {
+		margin: 2px 0 6px;
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 500;
+		color: var(--ink-3);
+	}
+	.call-said > .call-transcript {
+		max-height: 200px;
+		padding: 0;
+		border-top: none;
+		animation: none;
 	}
 	.call-live-failure {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-		padding: 0 10px 10px;
+		max-width: 46rem;
+		margin: 0 auto;
+		padding: 0 24px 10px;
 		font-size: 13px;
 	}
 	.call-live-failure p {
@@ -6953,134 +8316,9 @@
 	.desk-call .call-live-failure {
 		padding: 0;
 	}
-	.call-bar[data-bare] {
-		padding-left: 38px;
-	}
-	.call-bar-alone {
-		height: 52px;
-		margin-bottom: 8px;
-		padding-bottom: 0;
-		border-radius: var(--radius-pane);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
-	}
-	.call-bar[data-folding] {
-		animation: call-bar-fold var(--dur-open) var(--ease-out) both;
-	}
-	.call-bar[data-phase="ended"]:not([data-folding]) {
-		overflow: visible;
-	}
-	@keyframes call-bar-open {
-		from {
-			height: 0;
-			padding-bottom: 0;
-			opacity: 0;
-		}
-	}
-	@keyframes call-bar-fold {
-		to {
-			height: 0;
-			padding-bottom: 0;
-			opacity: 0;
-		}
-	}
-	/* What the call is doing, then its clock: the band's type a step down,
-	 * parted by small dots rather than the instrument face's middots. */
-	.call-bar-status {
-		display: flex;
-		min-width: 0;
-		align-items: center;
-		gap: 7px;
-		overflow: hidden;
-	}
-	.call-bar-status:has(.call-trouble) {
-		overflow: visible;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-2);
-	}
-	.call-bar-dot {
-		width: 3px;
-		height: 3px;
-		flex-shrink: 0;
-		border-radius: 50%;
-		background: var(--ink-4);
-	}
-	.call-bar-clock {
-		color: var(--ink-3);
-		font-variant-numeric: tabular-nums;
-	}
-	.call-bar[data-phase="hearing"] .call-bar-status > [aria-live],
-	.call-bar[data-phase="speaking"] .call-bar-status > [aria-live] {
-		color: var(--ink);
-	}
-	/* On a call to the teammate whose conversation this is, the card leads
-	 * with its face at the card's full height less the margin (10 + 56 + 10:
-	 * a 36px name row over a 40px row for the call's keys), the name with the
-	 * call's status beside it to its right, the keys under them. The face
-	 * rings green while the line is live and swells with `--level`; dim while
-	 * held or ending. */
-	.call-head[data-face] {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		grid-template-rows: 36px auto;
-	}
-	.call-head[data-face] > .band {
-		grid-column: 2;
-		height: 36px;
-	}
-	.call-head[data-face] > .band .band-row {
-		padding-left: 12px;
-	}
-	.call-head[data-face] > .call-bar {
-		grid-column: 2;
-		height: 40px;
-		padding: 0 10px 8px 12px;
-	}
-	.call-face {
-		--level: 0;
-		grid-row: 1 / span 2;
-		align-self: center;
-		display: grid;
-		place-items: center;
-		margin: 10px 0 10px 10px;
-		border-radius: 50%;
-		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 calc(2px + var(--level) * 6px) color-mix(in oklch, var(--accent) 28%, transparent);
-		animation: call-face-grow var(--dur-open) var(--ease-out) both;
-	}
-	.call-face[data-phase="connecting"] {
-		animation:
-			call-face-grow var(--dur-open) var(--ease-out) both,
-			call-breathe 1200ms var(--ease-out) infinite;
-	}
-	.call-face[data-phase="held"],
-	.call-face[data-phase="ended"] {
-		box-shadow: 0 0 0 2px var(--ink-4);
-	}
-	.call-head:has(> .call-bar[data-folding]) > .call-face {
-		animation: call-face-shrink var(--dur-open) var(--ease-out) both;
-	}
-	@keyframes call-face-grow {
-		from {
-			opacity: 0;
-			transform: scale(0.36);
-		}
-	}
-	@keyframes call-face-shrink {
-		to {
-			opacity: 0;
-			transform: scale(0.36);
-		}
-	}
-	/* What was said on the call, opened under the card's rows from its
-	 * transcript key: the card grows down to hold it, across its whole width,
-	 * and scrolls on its own. Your words sit right in a quiet fill, what was
-	 * said back sits left in plain type, as the conversation does. */
+	/* What was said on the call: your words sit right in a quiet fill, what
+	 * was said back sits left in plain type, as the conversation does. It
+	 * scrolls on its own. */
 	.call-transcript {
 		display: flex;
 		max-height: 240px;
@@ -7094,21 +8332,6 @@
 		line-height: var(--text-sm--line-height);
 		border-top: var(--hairline) solid var(--line);
 		animation: call-transcript-open var(--dur-open) var(--ease-out) both;
-	}
-	.call-head[data-face] > .call-transcript {
-		grid-column: 1 / -1;
-	}
-	.call-head:has(> .call-bar[data-folding]) > .call-transcript {
-		display: none;
-	}
-	.call-transcript-alone {
-		margin-bottom: 8px;
-		border-top: none;
-		border-radius: var(--radius-pane);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
 	}
 	@keyframes call-transcript-open {
 		from {
@@ -7133,117 +8356,10 @@
 		align-self: center;
 		color: var(--ink-3);
 	}
-	/* The voice on the line, centred along the bottom of the call card (of
-	 * the strip, when it stands alone), on the keys' row. */
-	.call-voice {
-		position: absolute;
-		bottom: 14px;
-		left: 50%;
-		width: 120px;
-		height: 20px;
-		transform: translateX(-50%);
-		pointer-events: none;
-	}
-	.call-voice path {
-		fill: none;
-		stroke: var(--accent);
-		stroke-width: 2;
-		stroke-linecap: round;
-	}
-	.call-voice[data-still] path {
-		stroke: var(--ink-4);
-	}
-	/* On the call's row, measured from the card's top, so a transcript
-	 * opened under it does not carry the bars down with it. */
-	.call-head .call-voice {
-		top: 48px;
-		bottom: auto;
-	}
-	.call-head[data-face] .call-voice {
-		top: 52px;
-	}
-	/* The bars stand at the card's middle, which in a narrow card is under
-	 * its keys (three of 36px, 8px apart, 10px in: 134px from the right).
-	 * There they stand in the middle of what the keys, and the face where
-	 * there is one, leave, and are no wider than it. */
-	.call-head {
-		container: call-head / inline-size;
-	}
-	@container call-head (max-width: 430px) {
-		.call-voice {
-			left: calc((100% - 142px) / 2);
-			width: min(120px, calc(100% - 142px - 24px));
-		}
-		.call-head[data-face] .call-voice {
-			left: calc(86px + (100% - 86px - 142px) / 2);
-			width: min(120px, calc(100% - 86px - 142px - 16px));
-		}
-	}
-	/* Where what is left is too little to read as a voice (under about
-	 * 48px), there are no bars: the face's ring still swells with it. */
-	@container call-head (max-width: 292px) {
-		.call-head[data-face] .call-voice {
-			display: none;
-		}
-	}
-	@container call-head (max-width: 214px) {
-		.call-voice {
-			display: none;
-		}
-	}
-	.call-bar-alone {
-		position: relative;
-	}
-	.call-bar-alone .call-voice {
-		bottom: 16px;
-	}
-	/* Beside the name, the status sits on its line in the band's quieter type.
-	.band-row > .call-bar-status {
-		margin-left: 2px;
-	}
-	.call-bar-mark {
-		display: grid;
-		flex-shrink: 0;
-		place-items: center;
-		border-radius: 50%;
-		box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 calc(1.5px + var(--level) * 4px) color-mix(in oklch, var(--accent) 30%, transparent);
-	}
-	.call-bar[data-phase="connecting"] .call-bar-mark {
-		animation: call-breathe 1200ms var(--ease-out) infinite;
-	}
-	.call-bar[data-phase="held"] .call-bar-mark,
-	.call-bar[data-phase="ended"] .call-bar-mark {
-		box-shadow: 0 0 0 1.5px var(--ink-4);
-		opacity: 0.7;
-	}
-	.call-bar-mark[aria-disabled="false"] {
-		cursor: pointer;
-	}
-	.call-bar-name {
-		color: var(--ink);
-		font-weight: 600;
-		transition: color var(--dur-press) var(--ease-out);
-	}
-	.call-bar-name:hover {
-		color: var(--accent-ink);
-	}
 	@keyframes call-breathe {
 		50% {
 			opacity: 0.6;
 		}
-	}
-	.call-card {
-		display: flex;
-		flex-shrink: 0;
-		align-items: center;
-		padding: 2px 10px;
-		border-radius: var(--radius-control);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--accent);
-		font-size: var(--text-sm);
-		text-align: left;
 	}
 	/* A call's trouble in two or three words, its info key opening the whole
 	 * sentence on the menus' surface beside it. */
@@ -7256,6 +8372,13 @@
 		color: var(--ink-2);
 		font-size: var(--text-sm);
 		white-space: nowrap;
+	}
+	/* Ended on trouble, its words lead the line where the call's state stood. */
+	.call-strip .call-trouble {
+		flex: none;
+		color: var(--ink);
+		font-size: var(--text-md);
+		font-weight: 500;
 	}
 	.call-trouble-info {
 		display: grid;
@@ -7288,34 +8411,65 @@
 		color: var(--ink-2);
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
+		font-weight: 400;
 		white-space: normal;
 	}
-	/* On the raised card the call's keys are filled a step lighter, with no
-	 * outline: hold in the pop fill, hang-up in red. */
-	.call-bar .call-button,
+	/* The call's keys: 32px rounds. On the line, What was said and Hold on
+	 * the quiet raised surface, no edge; pressed (what was said open, on
+	 * hold) a step brighter with the glyph in the accent, as a quiet select's
+	 * chosen row is. Hang up red, Call again the accent. */
+	.call-strip .call-button,
 	.desk-call .call-button {
 		width: 32px;
 		height: 32px;
+	}
+	.call-strip .call-button {
+		box-shadow: var(--top-light);
+	}
+	.call-strip .call-button:hover:not(:disabled) {
+		background: var(--pop);
+		color: var(--ink);
+	}
+	.call-strip .call-button[aria-pressed="true"] {
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 32px var(--fill-active);
+		color: var(--accent);
+	}
+	.call-strip .call-button-end,
+	.call-strip .call-button-end:hover:not(:disabled) {
+		background: var(--hang-up);
+		box-shadow: none;
+		color: white;
+	}
+	.call-strip .call-button-start,
+	.call-strip .call-button-start:hover:not(:disabled) {
+		background: var(--accent);
+		box-shadow: none;
+		color: var(--on-accent);
+	}
+	.call-strip .call-button-plain,
+	.call-strip .call-button-plain:hover:not(:disabled) {
+		background: none;
+		box-shadow: none;
+	}
+	.desk-call .call-button {
 		background: var(--pop);
 		box-shadow: var(--top-light);
 	}
-	.call-bar .call-button:hover:not(:disabled),
 	.desk-call .call-button:hover:not(:disabled) {
 		filter: brightness(1.15);
 	}
-	.call-bar .call-button-end,
-	.call-bar .call-button-end:hover:not(:disabled),
 	.desk-call .call-button-end,
 	.desk-call .call-button-end:hover:not(:disabled) {
 		background: var(--hang-up);
 	}
-	.call-bar .call-button-start,
-	.call-bar .call-button-start:hover:not(:disabled),
 	.desk-call .call-button-start,
 	.desk-call .call-button-start:hover:not(:disabled) {
 		background: var(--accent);
 	}
-	.call-button[aria-pressed="true"] {
+	.desk-call .call-button[aria-pressed="true"] {
 		color: var(--ink);
 		background: var(--fill-active);
 	}
@@ -7400,10 +8554,8 @@
 		font-weight: 600;
 	}
 	.desk-call .call-voice {
-		position: static;
 		width: 72px;
 		height: 20px;
-		transform: none;
 	}
 	.desk-call-keys {
 		display: flex;
@@ -7459,15 +8611,12 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.desk-call-mark,
-		.call-bar-mark,
-		.call-face,
-		.call-face[data-phase],
-		.call-head {
+		.call-glyph[data-breath] {
 			animation: none;
 			transition: none;
 		}
-		/* Still folds, at once, so the strip still closes when it ends. */
-		.call-bar,
+		/* Still folds, at once, so the line still closes when it ends. */
+		.call-strip,
 		.desk-call {
 			animation-duration: 1ms;
 		}
@@ -7957,5 +9106,233 @@
 		font-size: var(--text-xs);
 		line-height: var(--text-xs--line-height);
 		color: var(--ink-3);
+	}
+}
+
+/* ==========================================================================
+ * The new teammate form's two choices (TeammatePickers.tsx), the wizard's
+ * step 2 and the plus alike: Runs on, the Agent page's circles; Helps with,
+ * chips over the goal's own words; and the Other agents sheet as a picker.
+ * One block, apart from step 1's.
+ * ========================================================================== */
+@layer components {
+	.wz-runs,
+	.wz-helps {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+	}
+	.wz-helps > .label {
+		margin-bottom: 8px;
+	}
+	/* Runs on's label with the choice in words at its right, muted, on one
+	 * line; from the plus, "· Its own permissions" goes when the row is too
+	 * narrow for it (its tooltip keeps it). */
+	.wz-runs-head {
+		container-type: inline-size;
+		display: flex;
+		min-width: 0;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 8px;
+	}
+	.wz-runs-head > .label {
+		flex: none;
+		margin: 0;
+	}
+	.wz-runs-name {
+		min-width: 0;
+		margin: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	@container (max-width: 380px) {
+		.wz-runs-own {
+			display: none;
+		}
+	}
+	/* The circles start on the name field's left edge, the side pane's size
+	 * and gap; a row too narrow draws each a little smaller, all alike, as the
+	 * strip does (`--tabs`). */
+	.wz-circles {
+		container-type: inline-size;
+		display: flex;
+		gap: 6px;
+	}
+	.wz-circle-group {
+		display: flex;
+		gap: 6px;
+	}
+	.wz-circle {
+		/* Whole pixels, so the ring and the mark centred in it land on the same grid. */
+		--tab: round(down, min(40px, (100cqi - (var(--tabs, 8) - 1) * 6px - 9px) / var(--tabs, 8)), 1px);
+		/* The ring is the circle's own border, there from the start and clear until
+		 * chosen: an inset shadow leaves a sliver of the fill outside it in WebKit,
+		 * which reads as a second ring. */
+		border: 1.5px solid transparent;
+		color: var(--ink-2);
+	}
+	/* "…" is more, not a fourth agent: a hairline and a little more room before it. */
+	.wz-circle-more {
+		margin-left: 9px;
+	}
+	.wz-circle-more::before {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: -8px;
+		width: 1px;
+		height: 18px;
+		translate: 0 -50%;
+		background: var(--line-strong);
+		pointer-events: none;
+	}
+	/* The one chosen: filled, as the strip's looked-at mark is, and one ring
+	 * a step firmer, drawn once on its own edge, so the choice reads at a
+	 * glance. Focus does not add a second: after a key press the focused one
+	 * takes the accent ring in its place (below). */
+	.wz-circle[aria-checked="true"] {
+		border-color: var(--ink-2);
+		background: var(--pop);
+		color: var(--ink);
+		box-shadow: none;
+	}
+	/* Not the strip's outline (.agent-tab), which would sit over the ring as a second. */
+	:root:not([data-input="pointer"]) .agent-tab.wz-circle:focus-visible {
+		outline: none;
+	}
+	:root[data-input="keys"] .wz-circle:focus-visible {
+		border-color: var(--accent);
+		box-shadow: none;
+	}
+	.wz-circle[data-dim] > * {
+		opacity: 0.5;
+	}
+	/* An agent with no mark of its own wears its initial, the mark's size. */
+	.agent-tab-initial {
+		display: flex;
+		width: 18px;
+		height: 18px;
+		align-items: center;
+		justify-content: center;
+		border-radius: 50%;
+		background: var(--fill-active);
+		font-size: 11px;
+		line-height: 1;
+		font-weight: 600;
+		color: var(--ink-2);
+	}
+
+	/* Helps with: quiet chips, the chosen one filled and ringed as a circle is. */
+	.wz-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.wz-chip {
+		display: inline-flex;
+		height: 28px;
+		flex: none;
+		align-items: center;
+		padding: 0 12px;
+		border: 1px solid var(--line-strong);
+		border-radius: 999px;
+		font-size: var(--text-md);
+		line-height: 1;
+		white-space: nowrap;
+		color: var(--ink-2);
+		transition:
+			background-color var(--dur-press) var(--ease-out),
+			color var(--dur-press) var(--ease-out);
+	}
+	.wz-chip:hover:not(:disabled) {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.wz-chip[aria-checked="true"] {
+		border-color: var(--ink-2);
+		background: var(--pop);
+		color: var(--ink);
+		box-shadow: none;
+	}
+	.wz-chip:disabled {
+		opacity: 0.5;
+	}
+	/* As a circle: one ring, the accent's in place of the chip's own after a key press. */
+	:root[data-input="keys"] .wz-chip:focus-visible {
+		border-color: var(--accent);
+		box-shadow: none;
+	}
+	/* The goal's words, every preset in one place so the place holds the
+	 * longest at any width; the chosen one shows. Custom's box fills the same
+	 * place, its words where the preset's were, so a switch never moves what
+	 * is under. */
+	.wz-goal {
+		--goal-pad-y: 6px;
+		--goal-pad-x: 8px;
+		--goal-room: 22px;
+		display: grid;
+		margin-top: 10px;
+	}
+	.wz-goal > * {
+		grid-area: 1 / 1;
+		min-width: 0;
+	}
+	.wz-goal-words {
+		margin: 0;
+		padding: var(--goal-pad-y) var(--goal-pad-x) var(--goal-room);
+		font-size: var(--text-md);
+		line-height: 20px;
+		color: var(--ink-3);
+		visibility: hidden;
+	}
+	.wz-goal-words[data-shown] {
+		visibility: visible;
+	}
+	.wz-goal .wz-goal-field {
+		height: 100%;
+		min-height: 0;
+		resize: none;
+		padding: var(--goal-pad-y) var(--goal-pad-x);
+		font-size: var(--text-md);
+		line-height: 20px;
+	}
+
+	/* The Other agents sheet as a picker: each cell is the key, filled under
+	 * the pointer, the one chosen ticked at its right; one that cannot be
+	 * chosen here keeps the list's quiet look and its (i). */
+	.wz-pick-cell {
+		min-width: 0;
+	}
+	.wz-other.wz-pick {
+		width: 100%;
+		border-radius: var(--radius-control);
+		text-align: left;
+		cursor: default;
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.wz-other.wz-pick:hover {
+		background: var(--fill-hover);
+	}
+	.wz-other.wz-pick:active {
+		background: var(--fill-active);
+	}
+	:root:not([data-input="pointer"]) .wz-other.wz-pick:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.wz-pick-check {
+		flex: none;
+		margin-left: auto;
+		color: var(--accent-ink);
+	}
+	.wz-others-foot .wz-picks-cancel {
+		height: 32px;
+		padding: 0 16px;
 	}
 }

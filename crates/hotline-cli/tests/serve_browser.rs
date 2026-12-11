@@ -45,7 +45,7 @@ fn install_fixture(root: &Path) {
     let archive = "https://example.invalid/acp-fixture.tar.gz";
     let platform = format!("linux-{}", std::env::consts::ARCH);
     let catalogue = json!({
-        "format": 2,
+        "format": 3,
         "fetchedAt": chrono::Utc::now().timestamp_millis(),
         "agents": [{
             "id": "acp-fixture",

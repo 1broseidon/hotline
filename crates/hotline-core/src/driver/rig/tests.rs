@@ -1333,6 +1333,7 @@ fn test_persona(id: &str) -> crate::contract::Persona {
         secrets: None,
         secret_grants: None,
         voice: None,
+        face_seed: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
         created_at: 1,
@@ -1407,6 +1408,76 @@ async fn a_computer_server_writes_its_eight_tools_on_the_ledger_under_origin_com
 
     drop(connected);
     served.abort();
+}
+
+/// Starting Hotline Agent reads provider auth, model choices, efforts, and
+/// tiers once per start instead of re-reading them when building DriverInfo.
+#[tokio::test]
+async fn in_process_start_reads_keys_choices_efforts_and_tiers_once() {
+    use crate::log::Log;
+    use crate::mcp::server::TeammateTools;
+    use crate::session::{ProviderAuth, ProviderKeys, Room};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct CountingKeys {
+        auth: AtomicUsize,
+        choices: AtomicUsize,
+        efforts: AtomicUsize,
+        tiers: AtomicUsize,
+    }
+
+    impl ProviderKeys for CountingKeys {
+        fn provider_auth(&self) -> HashMap<String, ProviderAuth> {
+            self.auth.fetch_add(1, Ordering::SeqCst);
+            HashMap::from([(
+                "openai".to_string(),
+                ProviderAuth::ApiKey("test-key".to_string()),
+            )])
+        }
+
+        fn model_choices(&self) -> Option<Vec<ConfigChoice>> {
+            self.choices.fetch_add(1, Ordering::SeqCst);
+            Some(vec![choice("openai/gpt-5")])
+        }
+
+        fn efforts(&self, _model_id: &str) -> Vec<String> {
+            self.efforts.fetch_add(1, Ordering::SeqCst);
+            vec!["low".into(), "medium".into(), "high".into()]
+        }
+
+        fn tiers(&self, _model_id: &str) -> Vec<String> {
+            self.tiers.fetch_add(1, Ordering::SeqCst);
+            vec!["priority".into()]
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path());
+    let keys = Arc::new(CountingKeys::default());
+    let room = Room::new(log, keys.clone());
+    let tools = TeammateTools::new(&room, "ada");
+    let driver = InProcess::new(
+        keys.clone(),
+        "test".to_string(),
+        Vec::new(),
+        root.path().to_path_buf(),
+        tools,
+    );
+    let mut persona = test_persona("ada");
+    persona.cwd = root.path().to_string_lossy().into_owned();
+    persona.model_id = Some("openai/gpt-5".to_string());
+    let info = Driver::start(&driver, &persona).await.unwrap();
+    assert_eq!(info.current_model_id, "openai/gpt-5");
+    assert_eq!(info.models.len(), 1);
+    assert_eq!(keys.auth.load(Ordering::SeqCst), 1, "provider_auth calls");
+    assert_eq!(
+        keys.choices.load(Ordering::SeqCst),
+        1,
+        "model_choices calls"
+    );
+    assert_eq!(keys.efforts.load(Ordering::SeqCst), 1, "efforts calls");
+    assert_eq!(keys.tiers.load(Ordering::SeqCst), 1, "tiers calls");
 }
 
 mod pins;

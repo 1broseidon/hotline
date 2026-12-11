@@ -7,7 +7,7 @@ import { wire } from "../wire";
 import { ViewerBar } from "../ui/Viewer";
 import { SourceIcon } from "../icons";
 import { parseDelimited } from "../delimited";
-import { count, MarkdownDocument } from "./Markdown";
+import { count, DocumentTable, MarkdownDocument } from "./Markdown";
 import { SheetKey } from "./Sheet";
 
 /** The most of a markdown or table file read whole to render it; past it, it reads as text a page at a time. */
@@ -193,7 +193,7 @@ function ValuesTable({ rows }: { rows: string[][] }) {
 	const [head = [], ...body] = rows;
 	return (
 		<article className="md md-doc">
-			<div className="md-table">
+			<DocumentTable>
 				<table>
 					<thead>
 						<tr>
@@ -211,7 +211,7 @@ function ValuesTable({ rows }: { rows: string[][] }) {
 						))}
 					</tbody>
 				</table>
-			</div>
+			</DocumentTable>
 		</article>
 	);
 }

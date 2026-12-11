@@ -93,7 +93,7 @@ fn config() -> RealtimeConfig {
         instructions: "You are the front.".into(),
         voice: "eve".into(),
         tools: vec![RealtimeTool {
-            name: "work_on_it".into(),
+            name: "tell_teammate".into(),
             description: "Give the teammate the caller's words.".into(),
             parameters: json!({"type": "object", "properties": {"words": {"type": "string"}}}),
         }],
@@ -150,7 +150,7 @@ async fn a_session_applies_its_config_and_carries_audio_tools_and_barge_in() {
             })
         );
         assert_eq!(session["tools"][0]["type"], "function");
-        assert_eq!(session["tools"][0]["name"], "work_on_it");
+        assert_eq!(session["tools"][0]["name"], "tell_teammate");
         assert_eq!(session["tools"][0]["parameters"]["type"], "object");
 
         let append = receive(&mut socket).await;
@@ -202,7 +202,7 @@ async fn a_session_applies_its_config_and_carries_audio_tools_and_barge_in() {
         send(&mut socket, json!({"type": "response.created"})).await;
         send(
             &mut socket,
-            json!({"type": "response.function_call_arguments.done", "call_id": "c1", "name": "work_on_it", "arguments": "{\"words\":\"Fix the build.\"}"}),
+            json!({"type": "response.function_call_arguments.done", "call_id": "c1", "name": "tell_teammate", "arguments": "{\"words\":\"Fix the build.\"}"}),
         )
         .await;
         // The result arrives mid-reply: the next reply waits for this one.
@@ -250,7 +250,7 @@ async fn a_session_applies_its_config_and_carries_audio_tools_and_barge_in() {
         next(&mut session).await,
         RealtimeEvent::ToolCall {
             call_id: "c1".into(),
-            name: "work_on_it".into(),
+            name: "tell_teammate".into(),
             arguments: "{\"words\":\"Fix the build.\"}".into(),
         }
     );
@@ -589,7 +589,7 @@ async fn gpt_realtime_asks_for_its_model_and_puts_voice_turns_and_transcription_
             OPENAI_TRANSCRIBE
         );
         assert!(session.get("voice").is_none() && session.get("turn_detection").is_none());
-        assert_eq!(session["tools"][0]["name"], "work_on_it");
+        assert_eq!(session["tools"][0]["name"], "tell_teammate");
 
         // The same events as Grok's carry the call.
         send(
@@ -813,3 +813,35 @@ async fn instructions_refresh_without_starting_speech_and_survive_reconnect() {
 }
 
 mod barge;
+mod contract;
+
+/// G1's kin on Grok and GPT Realtime: a transcript that failed ends the
+/// caller's turn with no words, as an empty one does, so the core neither
+/// waits on it for good nor admits what waited on an earlier turn's words.
+#[tokio::test]
+async fn a_failed_transcript_ends_the_turn_with_no_words() {
+    let (listener, url) = listen().await;
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = accept(&listener).await;
+        handshake(&mut socket).await;
+        send(
+            &mut socket,
+            json!({"type": "input_audio_buffer.speech_started"}),
+        )
+        .await;
+        send(
+            &mut socket,
+            json!({"type": "conversation.item.input_audio_transcription.failed", "item_id": "i1", "error": {"message": "no speech"}}),
+        )
+        .await;
+        closed(&mut socket).await;
+    });
+    let mut session = voice(&url).open(config()).await.unwrap();
+    assert_eq!(next(&mut session).await, RealtimeEvent::SpeechStarted);
+    assert_eq!(
+        next(&mut session).await,
+        RealtimeEvent::Heard(String::new())
+    );
+    session.close().await;
+    finish(server).await;
+}

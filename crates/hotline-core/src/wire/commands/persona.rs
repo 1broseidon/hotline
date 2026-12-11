@@ -8,7 +8,9 @@ use crate::contract::{
     FolderGrant, McpPolicy, Persona, PersonaComputer, PersonaDraft, PolicyMode, Reach, SessionInfo,
 };
 use crate::driver::HOTLINE_BACKEND_ID;
+use crate::driver::acp::registry::canonical;
 use crate::log::{Log, StreamId};
+use crate::session::avatar::face;
 use crate::session::consent;
 use crate::wire::RoomHandle;
 use crate::{paths, room};
@@ -60,7 +62,8 @@ pub(crate) fn drafted_persona(
     draft: PersonaDraft,
 ) -> Result<Persona, String> {
     let stamped = now();
-    let backend_id = given(draft.backend_id).unwrap_or_else(|| default_backend_id(log));
+    let backend_id =
+        canonical(&given(draft.backend_id).unwrap_or_else(|| default_backend_id(log))).to_string();
     // A Hotline Agent draft that leaves the model blank takes the room's
     // standing choice, so the teammate starts on what Settings named
     // rather than whichever model happens to lead the catalogue.
@@ -76,6 +79,16 @@ pub(crate) fn drafted_persona(
             .into_owned()
     }))?;
     let folders = checked_folders(draft.folders, &cwd, log.root())?;
+    let face_seed = draft
+        .face_seed
+        .map(|seed| face::checked_seed(&seed).map(str::to_string))
+        .transpose()?;
+    // A teammate drawn from a face seed answers in the bubble that face
+    // wears, which is written down only where its id would give another.
+    let bubble = face_seed.as_deref().and_then(|seed| {
+        let worn = face::own_bubble(seed).name;
+        (worn != face::own_bubble(&id).name).then(|| worn.to_string())
+    });
     let persona = Persona {
         cwd_identity,
         node: None,
@@ -84,7 +97,8 @@ pub(crate) fn drafted_persona(
         goal: given(draft.goal).unwrap_or_default(),
         avatar: None,
         team: given(draft.team),
-        bubble: None,
+        bubble,
+        face_seed,
         backend_id,
         cwd,
         // The workspace is the wall unless the draft asked for the machine,
@@ -167,13 +181,9 @@ pub(super) async fn mobile_persona_create(
     if name.is_empty() {
         return Err("A teammate needs a name.".to_string());
     }
-    let backend_id = given(backend_id).unwrap_or_else(|| default_backend_id(log));
-    match room
-        .backends()
-        .await
-        .into_iter()
-        .find(|backend| backend.id == backend_id)
-    {
+    let backend_id =
+        canonical(&given(backend_id).unwrap_or_else(|| default_backend_id(log))).to_string();
+    match room.backend(&backend_id).await {
         None => return Err(format!("There is no harness {backend_id} on this desk.")),
         Some(backend) if backend.unavailable.is_some() => {
             return Err(format!(
@@ -196,6 +206,7 @@ pub(super) async fn mobile_persona_create(
         effort_id,
         computer: None,
         background_work: None,
+        face_seed: None,
     };
     build_persona(log, id, draft)
 }
@@ -356,6 +367,13 @@ fn validate_computer_memory(memory: &str, capacity: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// What a pick of Always approve is refused with when Grok Build's
+/// `requirements.toml` bars it.
+pub(crate) const ALWAYS_APPROVE_BARRED: &str = "Blocked by Grok Build settings";
+
+/// What a `persona.update` that names a mode is refused with.
+pub(crate) const USE_MODE_PICKER: &str = "Use the mode picker";
+
 /// Switches a harness teammate's mode and keeps it, so the teammate comes
 /// back in it after a restart. A resting teammate's choice is kept unchecked
 /// and put on its next session when the harness offers it then; the answer
@@ -372,15 +390,27 @@ pub(super) async fn set_mode(
     }
     let offered = room.info(persona_id);
     let resting = offered.modes.is_empty();
-    // A mode the agent is launched in (Cursor's Run Everything): a live
-    // teammate moving into it or out of it starts its session again, in it.
     let backend_id = living(log, persona_id)?.backend_id;
+    // Grok Build's Always approve, where its settings bar it, is refused
+    // before anything is kept.
+    if mode_id == crate::driver::acp::modes::RUN_EVERYTHING
+        && backend_id == crate::driver::acp::grok_build::GROK_BUILD
+        && crate::driver::acp::grok_settings::barred_here(log.root()).is_some()
+    {
+        return Err(ALWAYS_APPROVE_BARRED.to_string());
+    }
+    // A mode the agent is launched in (Grok Build's Always approve): a live
+    // teammate moving into it or out of it starts its session again, in it,
+    // and so does one started in it picking any other mode, whatever its
+    // session reports meanwhile, so the process never keeps the flag while
+    // the picker shows another mode.
     let relaunch = !resting
-        && [Some(mode_id), offered.current_mode_id.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|mode| crate::driver::acp::modes::relaunches(&backend_id, mode))
-        && offered.current_mode_id.as_deref() != Some(mode_id);
+        && crate::driver::acp::modes::relaunch_for(
+            &backend_id,
+            room.launched_mode(persona_id).as_deref(),
+            offered.current_mode_id.as_deref(),
+            mode_id,
+        );
     if relaunch {
         if !offered.modes.iter().any(|mode| mode.id == mode_id) {
             return Err(format!("{mode_id} is not a mode this teammate offers."));
@@ -389,6 +419,7 @@ pub(super) async fn set_mode(
             let gate = room.policy_update_lock();
             let _held = gate.lock().await;
             update_persona(log, room, persona_id, &json!({ "modeId": mode_id }))?;
+            crate::session::switch::mode_chosen(log.root(), persona_id, &backend_id, mode_id);
         }
         room.reattach(persona_id).await?;
         return Ok(room.info(persona_id));
@@ -406,6 +437,9 @@ pub(super) async fn set_mode(
     if living(log, persona_id)?.mode_id.as_deref() != Some(mode_id) {
         update_persona(log, room, persona_id, &json!({ "modeId": mode_id }))?;
     }
+    // The person's own pick, kept apart from the record's mode, which other
+    // writers set too: only this one is put back when a switch goes back.
+    crate::session::switch::mode_chosen(log.root(), persona_id, &backend_id, mode_id);
     if resting {
         return Ok(crate::wire::roster::offered_info(log, room, persona_id));
     }
@@ -423,6 +457,13 @@ pub(super) async fn apply_persona_update(
     id: &str,
     patch: &Value,
 ) -> Result<Value, String> {
+    // A mode is the picker's alone (`session.set_mode`): it is checked
+    // against what the agent offers and its settings, starts the agent again
+    // for a launch mode, and is marked as the person's own pick. A patch
+    // would skip all of that.
+    if patch.get("modeId").is_some() {
+        return Err(USE_MODE_PICKER.to_string());
+    }
     let held = room.policy_update_lock().lock_owned().await;
     apply_persona_update_locked(log, room, id, patch, held).await
 }
@@ -536,7 +577,7 @@ pub(super) struct Updated {
 /// a folder change's remake. Secrets are held in the container's memory and
 /// in the environment of the jobs it started, and a stop ends both; the
 /// next start hands it the set granted then.
-pub(super) fn computer_taken(previous: &Persona, updated: &Persona) -> Option<Taken> {
+pub(crate) fn computer_taken(previous: &Persona, updated: &Persona) -> Option<Taken> {
     let on = |persona: &Persona| {
         persona
             .computer
@@ -627,8 +668,10 @@ pub(super) fn update_persona(
         return Err("Who may hand a teammate work is no longer set here: the person allows it on its card, and revokes it under Permissions › Collaboration.".into());
     }
     // Which directory the workspace is, is the desk's to read when the
-    // person sets it, never a client's to say.
+    // person sets it, never a client's to say; and what a face is seeded
+    // from is the draft's, checked once when the teammate is made.
     changes.remove("cwdIdentity");
+    changes.remove("faceSeed");
     // A client from before secrets were the teammate's own ticks them on
     // the computer; that tick is the teammate's grant.
     if let Some(names) = changes

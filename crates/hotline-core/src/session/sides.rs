@@ -70,7 +70,7 @@ use crate::contract::{
 use crate::contract::{End, ThreadId, ThreadKind};
 use crate::driver::{CapabilityLease, Driver};
 use crate::log::StreamId;
-use crate::thread::{AgentBinding, Link, Opener, ThreadState};
+use crate::thread::{AgentBinding, Link, Opener, SIDE_IDLE_MS, ThreadState};
 pub(super) use brief::{OpenedBy, work_preamble};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -158,6 +158,19 @@ pub(super) struct LiveSide {
     /// call that ends with it still here puts the link back and lets the
     /// agent go ([`Room::let_go_of_unused_call`]).
     warm: Mutex<Option<Link>>,
+    /// Set for a helper a live call started, until its result is posted to
+    /// the main chat or the person stops it ([`Room::post_home`]).
+    pub(super) home: Mutex<bool>,
+    /// Set for a helper a live call started, for as long as this agent runs:
+    /// a stop said on a call reaches only these and the main conversation's
+    /// turn, never a thread the person opened at the desk or a colleague
+    /// handed over ([`Room::stop_from_call`]). Unlike `home`, posting the
+    /// result does not clear it.
+    pub(super) from_call: std::sync::atomic::AtomicBool,
+    /// The helpers and background commands the agent's harness reports still
+    /// running, by title: they run inside the agent, so letting go of it ends
+    /// them ([`LiveSide::work_out`]).
+    helpers: Mutex<Vec<String>>,
 }
 
 /// How far a thread has gone from open to ended, which only moves forward and
@@ -272,6 +285,58 @@ impl LiveSide {
     /// still starting. Nothing parks the thread meanwhile.
     pub(super) fn working(&self) -> bool {
         lock(&self.turns).running
+    }
+
+    /// Whether work the agent sent off between its turns still runs: helpers
+    /// or background commands its harness reported, or the processes Hotline
+    /// Agent's turns left. They live and die with the agent.
+    pub(super) fn work_out(&self) -> bool {
+        !self.running_work().is_empty()
+    }
+
+    /// Whether the work the agent sent off still holds the thread at `now`:
+    /// it runs, and the thread's last turn was less than [`SIDE_IDLE_MS`]
+    /// ago. Within that a thread with any is not parked, evicted or swept;
+    /// past it, a dev server or a `tail -f` left up does not hold one of the
+    /// teammate's places for good, and the thread parks as an idle one does,
+    /// saying what that ended ([`Room::park_if_idle`]).
+    pub(super) fn holds_work_out(&self, now: i64) -> bool {
+        now - self.last_used() < SIDE_IDLE_MS && self.work_out()
+    }
+
+    /// What of [`LiveSide::work_out`] runs, each by its title or command as
+    /// one short line ([`helper_name`]).
+    pub(super) fn running_work(&self) -> Vec<String> {
+        let mut running: Vec<String> = lock(&self.helpers)
+            .iter()
+            .map(|title| helper_name(title))
+            .collect();
+        if let Some(processes) = self.driver().and_then(|driver| driver.processes()) {
+            running.extend(
+                processes
+                    .running()
+                    .into_iter()
+                    .map(|job| helper_name(&job.command.or(job.title).unwrap_or_default())),
+            );
+        }
+        running
+    }
+
+    /// Takes in what the harness reports still running.
+    pub(super) fn helpers_running(&self, titles: Vec<String>) {
+        *lock(&self.helpers) = titles;
+    }
+
+    /// Whether letting go of the agent now would cut work short: a turn is in
+    /// flight or claimed, or work it sent off still holds it
+    /// ([`LiveSide::holds_work_out`]).
+    pub(super) fn busy(&self) -> bool {
+        self.busy_at(now_ms())
+    }
+
+    /// [`LiveSide::busy`] as of `now`, as the sweep reads it.
+    pub(super) fn busy_at(&self, now: i64) -> bool {
+        self.working() || self.holds_work_out(now)
     }
 
     /// Whether a turn runs, as the person is shown it: one is in flight, or
@@ -579,6 +644,7 @@ impl Occupant for LiveSide {
             drop(turns);
         }
         room.remember_session(side, &driven);
+        room.post_home(side, &driven, cut);
         // A card the turn left open is a button nobody is behind.
         if driven.asked {
             room.threads()
@@ -723,7 +789,7 @@ impl Sides {
             // its link says it is parked.
             let idlest = live
                 .iter()
-                .filter(|side| !side.closed.is_set() && !side.working())
+                .filter(|side| !side.closed.is_set() && !side.busy())
                 .min_by_key(|side| (*lock(&side.last_used), side.started))
                 .cloned()
                 .ok_or_else(|| {
@@ -738,21 +804,6 @@ impl Sides {
         }
         *inner.starting.entry(reservation).or_default() += 1;
         Ok(Place::Granted)
-    }
-
-    /// Other call starts and input share `waking`. An idle holder can be
-    /// parked by `reserve`; a busy or ending one keeps its place until then.
-    fn busy_call(&self, persona: &str, requested: &ThreadId) -> Option<String> {
-        lock(&self.inner)
-            .live
-            .values()
-            .find(|side| {
-                side.persona_id == persona
-                    && side.thread.kind == ThreadKind::Call
-                    && side.thread != *requested
-                    && (side.closed.is_set() || side.working())
-            })
-            .map(|side| side.call_slot_name())
     }
 
     /// Whether a thread could be opened for this teammate now: a place is free,
@@ -771,7 +822,7 @@ impl Sides {
             .get(&format!("side:{persona_id}"))
             .copied()
             .unwrap_or(0);
-        live.len() + starting < MAX_LIVE || live.iter().any(|side| !side.working())
+        live.len() + starting < MAX_LIVE || live.iter().any(|side| !side.busy())
     }
 
     fn release(&self, persona_id: &str) {
@@ -863,6 +914,21 @@ pub(super) fn cut(text: &str, max: usize) -> String {
     .trim_end_matches([',', ';', ':', '.', '—', '-', ' ']);
     format!("{}…", if words.is_empty() { &kept } else { words })
 }
+
+/// A helper's title or a command, as Hotline names it to an agent or in a
+/// note: one line, without quotes or backticks, and short. A background
+/// command's title is the command itself, which may be long, run over lines
+/// or be copied from anywhere.
+pub(super) fn helper_name(title: &str) -> String {
+    let plain: String = title
+        .chars()
+        .filter(|c| !matches!(c, '"' | '`' | '\u{201c}' | '\u{201d}'))
+        .collect();
+    cut(&plain, HELPER_NAME_CHARS)
+}
+
+/// The longest a helper's name is when Hotline says it.
+const HELPER_NAME_CHARS: usize = 80;
 
 /// What a thread is brought up from: a task that has never run, or a thread
 /// that ran before and is being reopened. What it said before, and the session
@@ -985,7 +1051,7 @@ impl Room {
         )?;
         if !text.is_empty() {
             self.heard_from_person(persona_id);
-            self.say_in_side(&live, text, None, None);
+            self.say_in_side(&live, text, None, None, None);
         }
         self.launch(launch);
         Ok(self.side_summary(&live))
@@ -1111,6 +1177,9 @@ impl Room {
             saved: Mutex::new(kept),
             indexed: Mutex::new(None),
             warm: Mutex::new(None),
+            home: Mutex::new(false),
+            from_call: std::sync::atomic::AtomicBool::new(false),
+            helpers: Mutex::new(Vec::new()),
         });
         {
             // Publication and revocation share this lock, so a stop or policy
@@ -1648,12 +1717,15 @@ impl Room {
 
     /// The person's line, written to the thread and handed to its agent.
     /// Answers whether it waits behind the turn in flight.
+    /// `told` is for the agent alone, after the person's words: what a
+    /// helper is told of where its result goes.
     fn say_in_side(
         self: &Arc<Self>,
         side: &Arc<LiveSide>,
         text: &str,
         reply_to: Option<String>,
         attachments: Option<Vec<Attachment>>,
+        told: Option<&str>,
     ) -> bool {
         let ts = now_ms();
         let client = crate::wire::commands::prompt_client();
@@ -1678,6 +1750,10 @@ impl Room {
             },
         );
         let said = side.with_name_news(self, text);
+        let said = match told {
+            Some(told) => format!("{said}\n\n{told}"),
+            None => said,
+        };
         let voice = self.attached_voice(&side.thread);
         let interruption = voice
             .as_ref()
@@ -1994,6 +2070,7 @@ pub(super) fn waiting_on(events: &[Value]) -> bool {
 mod activity;
 mod brief;
 mod ending;
+mod helpers;
 mod input;
 mod listing;
 

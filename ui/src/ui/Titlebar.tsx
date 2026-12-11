@@ -125,8 +125,7 @@ const LIGHTS_RIGHT = 76;
  * traffic lights, with the search beside it while the rail is closed, and
  * whatever pane's band runs under it is measured and makes room for it
  * (`--lead-room`), so the faces-only rail and a closed rail keep their titles
- * clear. A call's card that would stand under it drops below the top bar
- * instead (`--chrome-drop`), keeping the pane's whole width. Where the shell
+ * clear. A call's card hangs under the band, below the top bar. Where the shell
  * draws no frame (Linux, Windows) it is the same window: the panes run to the
  * top there too, so the conversation's glow reaches the window's edge and its
  * name stands on the window's top line, and the window's three controls stand
@@ -175,7 +174,8 @@ export function FlushChrome({
 				const leadRight = Math.max(lights, ...keys.map((key) => key.getBoundingClientRect().right));
 				// macOS draws its window's controls in the lead's corner, not here.
 				const controlsLeft = controls.current?.getBoundingClientRect().left ?? Number.POSITIVE_INFINITY;
-				for (const band of document.querySelectorAll<HTMLElement>("#root .band")) {
+				// The lead prompt (LeadPrompt.tsx) stands on the top line too, above the band.
+				for (const band of document.querySelectorAll<HTMLElement>("#root .band, #root [data-top-line]")) {
 					sized.observe(band);
 					const box = band.getBoundingClientRect();
 					const top = box.top < 40;
@@ -188,17 +188,6 @@ export function FlushChrome({
 					// ran under each other. Its row stands on the line below instead, the
 					// top line left to the key and the controls, as the menu's own is.
 					band.toggleAttribute("data-dropped", under && band.closest(".menu-pane") !== null && !band.classList.contains("band-float") && bandHolds(band));
-				}
-				// A call's card moves when it drops, so it is measured by the pane it
-				// stands at the top of, which does not.
-				for (const card of document.querySelectorAll<HTMLElement>("#root .call-head")) {
-					if (card.parentElement === null) continue;
-					sized.observe(card.parentElement);
-					const pane = card.parentElement.getBoundingClientRect();
-					const under = pane.top < 40 && (pane.left < leadRight || pane.right > controlsLeft);
-					card.style.setProperty("--chrome-drop", under ? "40px" : "0px");
-					// The menu's key stands at the right of the card's band, so it drops with it.
-					card.closest<HTMLElement>(".menu-key-host")?.style.setProperty("--chrome-drop", under ? "40px" : "0px");
 				}
 			}, 16);
 		};

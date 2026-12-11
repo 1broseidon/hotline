@@ -13,8 +13,9 @@
 //!
 //! `front` is the call's model, Settings › Calls › Model. A live model hears,
 //! talks and uses tools in one stream: Grok Voice (`grok`) on an xAI login
-//! or key, GPT Realtime (`openai`) on an OpenAI key, or GPT-Live
-//! (`gpt-live`) on a ChatGPT login, with the voice picked for each kept
+//! or key, GPT Realtime (`openai`) on an OpenAI key, GPT-Live (`gpt-live`)
+//! on a ChatGPT login, or Gemini Live (`gemini`) on a Google API key, with
+//! the voice picked for each kept
 //! under its provider. Without `front`, calls are fronted by Grok Voice on
 //! the first connected xAI login or key. `{"provider": "turn-by-turn"}`,
 //! Turn by turn in Settings, runs the transcribe, answer and speak
@@ -62,11 +63,50 @@ pub enum FrontProvider {
     OpenAi,
     /// GPT-Live on a ChatGPT login.
     GptLive,
+    /// Gemini Live on a Google API key.
+    Gemini,
 }
+
+/// The prebuilt voices of Gemini's native audio, the desk's Google voice
+/// first: the 30 that Gemini speech and the Live API document
+/// (https://aistudio.google.com/docs/speech-generation#voices). Gemini Live
+/// and the desk's Gemini speech speak in the same ones.
+pub const GEMINI_VOICES: &[&str] = &[
+    "Sulafat",
+    "Zephyr",
+    "Puck",
+    "Charon",
+    "Kore",
+    "Fenrir",
+    "Leda",
+    "Orus",
+    "Aoede",
+    "Callirrhoe",
+    "Autonoe",
+    "Enceladus",
+    "Iapetus",
+    "Umbriel",
+    "Algieba",
+    "Despina",
+    "Erinome",
+    "Algenib",
+    "Rasalgethi",
+    "Laomedeia",
+    "Achernar",
+    "Alnilam",
+    "Schedar",
+    "Gacrux",
+    "Pulcherrima",
+    "Achird",
+    "Zubenelgenubi",
+    "Vindemiatrix",
+    "Sadachbia",
+    "Sadaltager",
+];
 
 impl FrontProvider {
     /// Every live model, in the order Settings lists them.
-    pub const ALL: [FrontProvider; 3] = [Self::Grok, Self::GptLive, Self::OpenAi];
+    pub const ALL: [FrontProvider; 4] = [Self::Grok, Self::GptLive, Self::OpenAi, Self::Gemini];
 
     /// Its name for a person.
     pub fn name(self) -> &'static str {
@@ -74,6 +114,7 @@ impl FrontProvider {
             Self::Grok => "Grok Voice",
             Self::OpenAi => "GPT Realtime",
             Self::GptLive => "GPT-Live",
+            Self::Gemini => "Gemini Live",
         }
     }
 
@@ -83,6 +124,7 @@ impl FrontProvider {
             Self::Grok => "grok",
             Self::OpenAi => "openai",
             Self::GptLive => "gpt-live",
+            Self::Gemini => "gemini",
         }
     }
 
@@ -102,6 +144,7 @@ impl FrontProvider {
             Self::GptLive => &[
                 "cove", "juniper", "maple", "spruce", "ember", "vale", "breeze", "sol",
             ],
+            Self::Gemini => GEMINI_VOICES,
         }
     }
 
@@ -116,7 +159,8 @@ impl FrontProvider {
 
 /// The owner's voice front: who fronts calls, the login or key it uses
 /// (`xai` or `xai-subscription` for Grok, `openai` for GPT Realtime,
-/// `openai-codex` for GPT-Live; `None` lets the desk choose), and the voice
+/// `openai-codex` for GPT-Live, `google` for Gemini Live; `None` lets the
+/// desk choose), and the voice
 /// picked for that provider.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontChoice {
@@ -267,6 +311,7 @@ fn front(voice: &Map<String, Value>) -> Option<FrontChoice> {
         None | Some("grok") => FrontProvider::Grok,
         Some("openai") => FrontProvider::OpenAi,
         Some("gpt-live") => FrontProvider::GptLive,
+        Some("gemini") => FrontProvider::Gemini,
         // Turn by turn, under its own name or the one earlier desks wrote,
         // and any model this build cannot run.
         Some(_) => return None,
@@ -508,6 +553,17 @@ mod tests {
                 voice: Some("maple".into())
             })
         );
+        assert_eq!(
+            VoiceSettings::from_room(&room(json!({"front": {
+                "provider": "gemini", "credential": "google", "voices": {"gemini": " Kore "},
+            }})))
+            .front,
+            Some(FrontChoice {
+                provider: FrontProvider::Gemini,
+                credential: Some("google".into()),
+                voice: Some("Kore".into())
+            })
+        );
         for turn_by_turn in [
             json!({"provider": "turn-by-turn", "voices": {"grok": "ara"}}),
             json!({"provider": "gemini-live"}),
@@ -548,6 +604,13 @@ mod tests {
         assert_eq!(FrontProvider::Grok.voice_or_default(Some("rex")), "rex");
         assert_eq!(FrontProvider::Grok.voice_or_default(Some("marin")), "eve");
         assert_eq!(FrontProvider::GptLive.voice_or_default(None), "cove");
+        assert_eq!(FrontProvider::Gemini.voice_or_default(None), "Sulafat");
+        assert_eq!(FrontProvider::Gemini.voice_or_default(Some("Puck")), "Puck");
+        assert_eq!(
+            FrontProvider::Gemini.voice_or_default(Some("eve")),
+            "Sulafat"
+        );
+        assert_eq!(FrontProvider::Gemini.name(), "Gemini Live");
         assert_eq!(
             FrontProvider::OpenAi.voice_or_default(Some("cedar")),
             "cedar"

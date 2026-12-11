@@ -101,6 +101,7 @@ mod secrets;
 mod send_trace;
 mod sides;
 mod start;
+pub(crate) mod switch;
 pub(crate) use sides::{newest_line, preview_line};
 pub(crate) mod browser;
 mod browser_passkeys;
@@ -536,6 +537,7 @@ pub fn idle_info(persona_id: &str) -> SessionInfo {
         processes: Vec::new(),
         plan_usage: None,
         browser: None,
+        agent_switch: None,
     }
 }
 
@@ -590,6 +592,11 @@ struct Session {
     /// before it read it is the one case a read tick would lie about.
     unread: Mutex<Vec<String>>,
     voice_origin: Mutex<Option<crate::voice::Origin>>,
+    /// On a turn said on a live call, its latest reply (event id and whole
+    /// text), said on the call once the turn ends or waits on its helpers:
+    /// the front already acknowledged the request, so what the turn says on
+    /// its way is not said again ([`Room::say_live_reply`]).
+    live_reply: Mutex<Option<(String, String)>>,
     dispatched_deliveries: Mutex<std::collections::HashSet<String>>,
     /// The turn's latest reply, which goes to the phone when the turn ends:
     /// a chatty turn is one notification, not one per bubble.
@@ -837,6 +844,11 @@ pub struct Room {
     /// finding nothing running and leaving it stopped; the person's stop
     /// takes the mark away (`session/start.rs`).
     restarts_owed: Mutex<HashSet<String>>,
+    /// Each teammate's move to another agent on its way, or the last one
+    /// that did not land (`session/switch.rs`), and the tokens that tell a
+    /// later switch from an earlier one. The running desk's alone.
+    agent_switches: Mutex<HashMap<String, switch::Switch>>,
+    switch_tokens: std::sync::atomic::AtomicU64,
     info_changes: broadcast::Sender<SessionInfo>,
     /// Teammates whose picture is being drawn right now. Not session state:
     /// a picture is drawn whether or not a session is running, and nothing
@@ -1156,6 +1168,8 @@ impl Room {
             resting: Mutex::new(HashMap::new()),
             starts: Mutex::new(HashMap::new()),
             restarts_owed: Mutex::new(HashSet::new()),
+            agent_switches: Mutex::new(HashMap::new()),
+            switch_tokens: std::sync::atomic::AtomicU64::new(0),
             computer_links: ComputerLinks::default(),
             info_changes: broadcast::channel(BROADCAST_DEPTH).0,
             drawing: Mutex::new(HashSet::new()),
@@ -1346,6 +1360,13 @@ impl Room {
         self.session(persona_id)?.driver.auth_cancel(id)
     }
 
+    /// The mode the teammate's running process was started in, when it was
+    /// started in one ([`crate::driver::Driver::launched_mode`]).
+    pub fn launched_mode(&self, persona_id: &str) -> Option<String> {
+        let session = lock(&self.sessions).get(persona_id).cloned()?;
+        session.driver.launched_mode()
+    }
+
     /// What the teammate's session is doing. A teammate with no session is
     /// idle, which is a state and not an absence.
     pub fn info(&self, persona_id: &str) -> SessionInfo {
@@ -1363,6 +1384,7 @@ impl Room {
             info.processes.extend(processes.listed());
         }
         info.browser = self.browser_view(persona_id);
+        info.agent_switch = self.agent_switch_view(persona_id);
         info
     }
 
@@ -1584,6 +1606,38 @@ impl Room {
         let mut reply = reply.clone();
         reply["spoken"] = Value::from(spoken);
         self.write_value(persona_id, &reply);
+        true
+    }
+
+    /// A result posted quiet as `event_id` to be said on a live call that
+    /// was not said there: the post is made loud and pushed, as one posted
+    /// with no call is ([`Room::post`]). Once: a post already loud is left as
+    /// it is, so the call dropping it and the post finding the call gone do
+    /// not push it twice. Says whether the post was found.
+    pub(crate) fn posted_unsaid(&self, persona_id: &str, event_id: &str) -> bool {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _one = lock(&ONE_AT_A_TIME);
+        let tape = self.tape(persona_id);
+        let Some(post) = tape
+            .iter()
+            .rev()
+            .find(|event| event["id"] == event_id && event["kind"] == "agent")
+        else {
+            return false;
+        };
+        if post["silent"] != true {
+            return true;
+        }
+        let mut post = post.clone();
+        if let Some(fields) = post.as_object_mut() {
+            fields.remove("silent");
+        }
+        self.write_value(persona_id, &post);
+        let name = self
+            .persona(persona_id)
+            .map_or_else(|_| "Hotline".to_string(), |persona| persona.name);
+        self.push
+            .notify(&name, &crate::sent::message_text(&post), persona_id, None);
         true
     }
 

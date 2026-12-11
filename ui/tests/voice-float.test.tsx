@@ -29,63 +29,69 @@ afterEach(async () => {
 });
 
 describe("the call strip's identity", () => {
-	test("a direct call names its chosen teammate and reads their PNG on the call's pinned transport", async () => {
+	test("a direct call names its chosen teammate in words, with no face to fetch", async () => {
 		const reads: Record<string, unknown>[] = [];
 		const call = new Call({
-			command: async (cmd, params) => {
-				expect(cmd).toBe("avatar.read");
+			command: async (_cmd, params) => {
 				reads.push(params);
-				return { mimeType: "image/png", data: "AA==" };
+				return null;
 			},
 			subscribe: () => () => {},
 		}, () => "Mack", undefined, undefined, { deskId: "desk-a", target: { personaId: "mack", name: "Mack", avatarHash: "mack-call-face" } });
+		let opened = "";
 		await act(async () => {
-			root.render(<CallBar call={call} names={() => "Someone on another desk"} roster={[]} onOpenTeammate={() => {}} />);
+			root.render(<CallBar call={call} names={() => "Someone on another desk"} roster={[]} onOpenTeammate={(id) => (opened = id)} />);
 		});
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-		expect(container.querySelector("aside")?.getAttribute("aria-label")).toBe("Call with Mack");
+		expect(container.querySelector("section")?.getAttribute("aria-label")).toBe("Call with Mack");
 		expect(container.querySelector(".call-bar-status")?.textContent).toBe("MackCalling");
-		expect(container.querySelector(".avatar-picture")).not.toBeNull();
-		expect(reads).toEqual([{ personaId: "mack", hash: "mack-call-face", offset: 0 }]);
+		expect(container.querySelector(".avatar")).toBeNull();
+		expect(reads).toEqual([]);
+		// The name opens their conversation.
+		await act(async () => container.querySelector<HTMLButtonElement>("button.call-bar-name")?.click());
+		expect(opened).toBe("mack");
 	});
 
 	test("a desk call keeps the desk identity instead of borrowing the selected teammate", async () => {
 		const call = new Call({ command: async () => null, subscribe: () => () => {} });
 		await act(async () => root.render(<CallBar call={call} names={() => "Mack"} roster={[]} onOpenTeammate={() => {}} />));
-		expect(container.querySelector("aside")?.getAttribute("aria-label")).toBe("Call with the desk");
+		expect(container.querySelector("section")?.getAttribute("aria-label")).toBe("Call with the desk");
 		expect(container.querySelector(".avatar")).toBeNull();
-		expect(container.querySelector(".call-bar-mark svg")).not.toBeNull();
+		expect(container.querySelector(".call-bar-name")?.textContent).toBe("Desk");
+		expect(container.querySelector("button.call-bar-name")).toBeNull();
 		expect(container.textContent).not.toContain("Mack");
 	});
 
-	test("under the teammate's own band it leaves the face to the band, and atop another pane it is a card of its own", async () => {
+	test("under the teammate's own band it leaves the name to the band, and atop another pane it says it", async () => {
 		const call = new Call({ command: async () => null, subscribe: () => () => {} }, () => "Mack", undefined, undefined, { target: { personaId: "mack", name: "Mack" } });
 		await act(async () => root.render(<CallBar call={call} names={() => "Mack"} roster={[]} onOpenTeammate={() => {}} bare />));
-		// The face and the status are the band's there: the strip holds the keys.
-		expect(container.querySelector(".call-bar-mark")).toBeNull();
-		expect(container.querySelector(".call-bar-status")).toBeNull();
+		expect(container.querySelector(".call-bar-name")).toBeNull();
+		expect(container.querySelector(".call-bar-status")?.textContent).toBe("Calling");
 		expect(container.querySelector('[aria-label="Hang up"]')).not.toBeNull();
-		await act(async () => root.render(<CallBar call={call} names={() => "Mack"} roster={[]} onOpenTeammate={() => {}} alone />));
-		expect(container.querySelector(".call-bar-mark .avatar")).not.toBeNull();
-		expect(container.querySelector("aside")?.className).toContain("call-bar-alone");
-		// Dialling, the voice has nothing to show yet.
+		await act(async () => root.render(<CallBar call={call} names={() => "Mack"} roster={[]} onOpenTeammate={() => {}} />));
+		expect(container.querySelector(".call-bar-name")?.textContent).toBe("Mack");
+		// Dialling, the voice and the clock have nothing to show yet.
 		expect(container.querySelector(".call-voice")).toBeNull();
+		expect(container.querySelector(".call-bar-clock")).toBeNull();
 		// Live, it holds and hangs up, and does not fold.
 		expect(container.querySelector('[aria-label="Hang up"]')).not.toBeNull();
-		expect(container.querySelector("aside")?.hasAttribute("data-folding")).toBe(false);
+		expect(container.querySelector("section")?.hasAttribute("data-folding")).toBe(false);
 	});
 
-	test("its transcript key opens what was said under it, and closes it again", async () => {
+	test("its transcript key opens what was said under it, labelled, and closes it again", async () => {
 		const call = new Call({ command: async () => null, subscribe: () => () => {} }, () => "Mack", undefined, undefined, { target: { personaId: "mack", name: "Mack" } });
 		await act(async () => root.render(<CallBar call={call} names={() => "Mack"} roster={[]} onOpenTeammate={() => {}} bare />));
 		const key = container.querySelector<HTMLButtonElement>('[aria-label="What was said"]');
 		expect(key?.getAttribute("aria-pressed")).toBe("false");
+		expect(key?.title).toBe("What was said");
 		expect(container.querySelector(".call-transcript")).toBeNull();
 		await act(async () => key?.click());
 		expect(key?.getAttribute("aria-pressed")).toBe("true");
+		expect(key?.title).toBe("Hide what was said");
+		expect(container.querySelector(".call-said-label")?.textContent).toBe("What was said");
 		expect(container.querySelector(".call-transcript")?.textContent).toBe("Nothing said yet.");
 		await act(async () => key?.click());
-		expect(container.querySelector(".call-transcript")).toBeNull();
+		expect(container.querySelector(".call-said")).toBeNull();
 	});
 });
 

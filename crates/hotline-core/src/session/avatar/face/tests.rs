@@ -41,6 +41,7 @@ fn persona(id: &str, bubble: Option<&str>) -> Persona {
         secrets: None,
         secret_grants: None,
         voice: None,
+        face_seed: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
         created_at: 1,
@@ -653,4 +654,23 @@ fn pixelbots_eyes_shut_are_one_row() {
     assert_eq!(shut.len(), open.len() - 2, "{open:?} {shut:?}");
     assert_eq!(shut[0], open[2], "the eyes' bottom row is the one left");
     assert_eq!(shut[1..], open[3..], "the mouth is as it was");
+}
+
+/// A preview is the seeded face, byte for byte once it is a picture, for a
+/// teammate whose face seed it is and whose bubble is the seed's own; and
+/// only a plain seed of at most 64 characters is drawn.
+#[test]
+fn a_preview_draws_what_setup_keeps_for_its_seed() {
+    let seed = "3fbb7d63-0a3e-4c6a-9c0e-8f6f8e8e6b39";
+    let mut bea = persona("bea", Some(own_bubble(seed).name));
+    bea.face_seed = Some(seed.into());
+    let previewed = preview(seed).unwrap();
+    let seeded = seeded(&bea).unwrap();
+    assert_eq!(picture(&previewed).unwrap(), seeded.png);
+    assert_eq!(seeded.recipe.seed, seed);
+
+    assert!(checked_seed(&"a".repeat(64)).is_ok());
+    for bad in ["", &"a".repeat(65), "a b", "a/b", "a.b", "é", "a\n"] {
+        assert!(preview(bad).is_err(), "{bad:?}");
+    }
 }

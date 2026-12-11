@@ -239,7 +239,11 @@ impl Room {
         } else {
             SessionState::Ready
         };
-        if let Some(text) = driver.startup_failure() {
+        // A switch finding out whether the agent starts says its failure on the
+        // switcher's row and in one quiet line, and goes back (`session/switch.rs`).
+        if let Some(text) = driver.startup_failure()
+            && !self.switch_probing(&persona.id, &persona.backend_id)
+        {
             self.write(
                 &persona.id,
                 &TranscriptEvent::Notice {
@@ -287,6 +291,7 @@ impl Room {
             told_name: Mutex::new(agent.told_name.clone()),
             unread: Mutex::new(Vec::new()),
             voice_origin: Mutex::new(None),
+            live_reply: Mutex::new(None),
             dispatched_deliveries: Mutex::new(HashSet::default()),
             glance: Mutex::new(None),
             pending_checkpoint: Mutex::new(
@@ -334,7 +339,10 @@ impl Room {
         // Hotline draws the permission cards but does not decide whether the
         // agent sends the requests, and somebody who believes they are behind
         // a gate that is not there should be told.
-        if let Some(text) = acp::containment_notice(&persona.backend_id) {
+        let notices = acp::containment_notice(self.log.root(), &persona)
+            .into_iter()
+            .chain(session.driver.start_notices());
+        for text in notices {
             self.write(
                 &persona.id,
                 &TranscriptEvent::Notice {
@@ -345,8 +353,82 @@ impl Room {
                 },
             );
         }
+        // A newer version of the agent, and the like: said quietly, once.
+        for text in session.driver.start_infos() {
+            self.write(
+                &persona.id,
+                &TranscriptEvent::Notice {
+                    id: new_id(),
+                    ts: now_ms(),
+                    level: NoticeLevel::Info,
+                    text,
+                },
+            );
+        }
+        // A mode the agent's own settings bar was not launched; the record
+        // stops naming it, so the picker and the next start agree with the
+        // process, and the person is told once.
+        let barred = session.driver.barred_mode();
+        if let Some(barred) = &barred {
+            self.forget_barred_mode(&persona.id, &persona.backend_id, barred)
+                .await;
+        }
+        // A teammate moved from Cursor says where it is now, and what of
+        // its model and effort Grok Build did not take: once, quietly.
+        for text in acp::moved_notes(self.log.root(), &persona, &info)
+            .into_iter()
+            // Not in Always approve after all: the line above said why.
+            .filter(|text| barred.is_none() || *text != acp::MOVED_ALWAYS_APPROVE)
+        {
+            self.write(
+                &persona.id,
+                &TranscriptEvent::Notice {
+                    id: new_id(),
+                    ts: now_ms(),
+                    level: NoticeLevel::Info,
+                    text: text.to_string(),
+                },
+            );
+        }
         send_trace::step("started");
         Ok(info)
+    }
+
+    /// The record no longer names a mode the agent's settings barred at its
+    /// start, nor is it kept as the person's pick to restore; said once on
+    /// the conversation. A record that moved on meanwhile is left alone.
+    async fn forget_barred_mode(&self, persona_id: &str, backend_id: &str, barred: &str) {
+        let forgot = {
+            let gate = self.policy_update_lock();
+            let _held = gate.lock().await;
+            match self.persona(persona_id) {
+                Ok(mut now)
+                    if now.backend_id == backend_id && now.mode_id.as_deref() == Some(barred) =>
+                {
+                    now.mode_id = None;
+                    now.updated_at = chrono::Utc::now().timestamp_millis();
+                    room::append_persona(&self.log, &now)
+                        .inspect_err(|error| {
+                            eprintln!("{persona_id}'s barred mode was not cleared: {error}");
+                        })
+                        .is_ok()
+                }
+                _ => false,
+            }
+        };
+        if !forgot {
+            return;
+        }
+        super::switch::mode_unchosen(self.log.root(), persona_id, backend_id, barred);
+        self.write(
+            persona_id,
+            &TranscriptEvent::Notice {
+                id: new_id(),
+                ts: now_ms(),
+                level: NoticeLevel::Info,
+                text: acp::ALWAYS_APPROVE_BLOCKED.to_string(),
+            },
+        );
     }
 
     /// Revokes a teammate's current generation before its replacement policy

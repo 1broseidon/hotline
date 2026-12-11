@@ -278,7 +278,11 @@ pub(crate) async fn run(
         Command::AgentAuthStart { .. }
         | Command::AgentAuthPoll { .. }
         | Command::AgentAuthInput { .. }
-        | Command::AgentAuthCancel { .. } => {
+        | Command::AgentAuthCancel { .. }
+        | Command::BackendAuthStart { .. }
+        | Command::BackendAuthPoll { .. }
+        | Command::BackendAuthInput { .. }
+        | Command::BackendAuthCancel { .. } => {
             Err("Sign-in requires its owning desktop connection.".into())
         }
         Command::MobilePrompt { .. }
@@ -549,9 +553,15 @@ pub(crate) async fn run(
             persona_id,
             backend_id,
             model_id,
-        } => set_backend(log, room, &persona_id, &backend_id, model_id.as_deref())
-            .await
-            .map(|info| json!(info)),
+        } => set_backend(
+            log,
+            room,
+            &persona_id,
+            crate::driver::acp::registry::canonical(&backend_id),
+            model_id.as_deref(),
+        )
+        .await
+        .map(|info| json!(info)),
 
         Command::SessionSetMode {
             persona_id,
@@ -692,6 +702,15 @@ pub(crate) async fn run(
             room.generate_avatar(&persona_id)
                 .await
                 .map(|()| Value::Null)
+        }
+        // Drawn off the reactor: a seed is at most 64 plain characters and
+        // one style's SVG, so its cost is bounded, and nothing is written.
+        Command::AvatarPreview { seed } => {
+            off_the_reactor(move || {
+                crate::session::avatar::face::preview(&seed)
+                    .map(|svg| json!(crate::contract::AvatarPreview { svg }))
+            })
+            .await
         }
         Command::ChapterList { persona_id } => {
             let log = log.clone();

@@ -55,6 +55,7 @@ pub use call::CallRequest;
 use call_room::CallRoom;
 use dispatcher::{Dispatcher, ProviderDispatcher};
 use duplex::Front;
+pub use front::{BRIEF_RULE, briefed};
 use hotline_contract::{
     BudgetKind, SpeechModel, VoiceBudget, VoiceEndReason, VoiceEvent, VoiceFront, VoiceInputMode,
     VoiceModel, VoiceState, VoiceStatus,
@@ -68,10 +69,10 @@ use settings::VoiceSettings;
 use speech::local::{self, Installs};
 use speech::{Clip, Speech, SpeechId, SpeechOutput, SpeechSet};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use synthesis::{begin_answer, calling};
+use synthesis::{begin_answer, begin_posted, calling};
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -534,8 +535,6 @@ pub struct Call {
     events: broadcast::Sender<VoiceEvent>,
     work: mpsc::Sender<Work>,
     pub cancel: CancellationToken,
-    admission: CancellationToken,
-    waiting_for_call: Option<call_room::WaitingForCall>,
     pub speech: CancellationToken,
     pub deliveries: CancellationToken,
     pub utterance_pending: bool,
@@ -666,17 +665,12 @@ impl Call {
 
     /// What the desk routes a turn on a call with a local front by
     /// ([`routing::route`]). Work is running when the call waits on a turn
-    /// of the teammate's ([`Call::answering`], which `work_on_it` and its
-    /// steering set) or has work queued behind another call: what
-    /// [`Calls::stop_work`] ends. `card` is read by the caller before the
+    /// of the teammate's ([`Call::answering`], which `tell_teammate` and its
+    /// steering set): what [`Calls::stop_work`] ends. `card` is read by the caller before the
     /// person's words could settle it.
     fn route_facts(&self, card: bool) -> routing::Facts {
         routing::Facts {
-            working: self.answering.is_some()
-                || self
-                    .waiting_for_call
-                    .as_ref()
-                    .is_some_and(|wait| !wait.done.is_cancelled()),
+            working: self.answering.is_some(),
             card,
             asked: self.teammate_asked.is_some() && self.teammate_asked == self.last_line,
         }
@@ -697,6 +691,18 @@ impl Call {
     /// overrun note go on covering it.
     pub fn wait_for_turn(&mut self, seq: u32) {
         self.answering = Some(seq);
+    }
+
+    /// Whether this is a live call to `persona` that says a result posted
+    /// now: up, with a front, not held, its transport and its voice
+    /// connected, as a card is carried ([`Calls::carries_cards`]).
+    fn takes_posted(&self, persona: &str) -> bool {
+        self.state != VoiceState::Ended
+            && self.state != VoiceState::Held
+            && self.front.is_some()
+            && !self.reconnecting
+            && !self.dropped()
+            && self.target.as_deref() == Some(persona)
     }
 
     /// Whether the phone's transport is down and the call waits for it.
@@ -756,16 +762,6 @@ impl Call {
             listening: self.listening_while_thinking(),
         }
     }
-    fn withdraw_call_admission(&mut self) -> bool {
-        let waiting = self
-            .waiting_for_call
-            .take()
-            .is_some_and(|wait| !wait.done.is_cancelled());
-        self.admission.cancel();
-        self.admission = self.cancel.child_token();
-        waiting
-    }
-
     pub fn state(&mut self, state: VoiceState, reason: Option<VoiceEndReason>) {
         // Ended is terminal, whoever writes the state.
         if self.state == VoiceState::Ended {
@@ -780,9 +776,6 @@ impl Call {
             } else {
                 "ended"
             });
-            if self.withdraw_call_admission() {
-                self.answering = None;
-            }
         }
         self.state = state;
         self.reason = reason;
@@ -856,6 +849,9 @@ enum Work {
         event: String,
         chunks: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
         speech: CancellationToken,
+        /// For a result posted to the main chat and queued to be said here
+        /// ([`Calls::say_posted`]): what pushes it if it is dropped unsaid.
+        posted: Option<Posted>,
     },
     /// The teammate's session finished the turn of this utterance.
     TurnOver(u32),
@@ -893,6 +889,48 @@ impl Work {
             | Work::Delivery(_, speech)
             | Work::Notice(_, speech) => Some(speech),
             Work::TurnOver(_) => None,
+        }
+    }
+}
+
+/// A result [`Calls::say_posted`] queued to be said on a call: once it is
+/// said whole it is done; dropped before that, however (the call ended or
+/// was held before its turn, or was cut off mid-way), it is made loud in the
+/// chat and pushed, as a result posted with no call is.
+struct Posted {
+    room: Arc<dyn CallRoom>,
+    persona: String,
+    event: String,
+    said: AtomicBool,
+}
+
+impl Posted {
+    /// The whole result was handed to the call's voice.
+    fn said(&self) {
+        self.said.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Posted {
+    fn drop(&mut self) {
+        if self.said.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(room) = self.room.upgrade() else {
+            return;
+        };
+        let (persona, event) = (
+            std::mem::take(&mut self.persona),
+            std::mem::take(&mut self.event),
+        );
+        eprintln!("[voice] result {event} was not said on the call: pushed instead");
+        // Dropped where the calls' lock may be held; the room writes and
+        // pushes off it.
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move { room.voice_unsaid(&persona, &event) });
+            }
+            Err(_) => room.voice_unsaid(&persona, &event),
         }
     }
 }
@@ -1368,10 +1406,11 @@ impl Calls {
         }
     }
 
-    /// The call to `persona` going on now, as the origin of a turn its
-    /// session takes by itself: a reply it makes is said on the call, after
-    /// the last line the person said there. None before the person has said
-    /// anything, when there is nothing for the reply to follow.
+    /// The live call to `persona` going on now, as the origin of a turn its
+    /// main conversation takes by itself: a reply it makes is said on the
+    /// call, after the last line the person handed it there. It holds from
+    /// the start of the call, before any work: a call is a layer on the main
+    /// conversation, and what that conversation says meanwhile is said on it.
     pub fn on_call(&self, persona: &str) -> Option<Origin> {
         let calls = lock(&self.calls);
         let call = calls.iter().rev().find(|call| {
@@ -1381,10 +1420,54 @@ impl Calls {
         })?;
         Some(Origin {
             call_id: call.id.clone(),
-            seq: call.seq?,
+            seq: call.seq.unwrap_or(0),
             direct: true,
             front: call.front.is_some(),
         })
+    }
+
+    /// Says `text`, a result the teammate's work posts to the main chat as
+    /// `event`, on the live call to `persona`, once. True when the call took
+    /// it: the post is then quiet, as the person hears it here. False with no
+    /// live call or one on hold, and the post wakes the person instead. It is
+    /// not an answer to any line of theirs, so an interruption of the
+    /// conversation's turn does not drop it.
+    ///
+    /// The post is written quiet before this is asked, so a result the call
+    /// takes and then never says (a hang-up or a hold before its turn, a
+    /// transport that went) is made loud and pushed then, once
+    /// ([`CallRoom::voice_unsaid`]): said or pushed, never neither.
+    pub fn say_posted(&self, persona: &str, event: &str, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        let mut calls = lock(&self.calls);
+        let Some(call) = calls
+            .iter_mut()
+            .rev()
+            .find(|call| call.takes_posted(persona))
+        else {
+            return false;
+        };
+        if call.spoken_events.iter().any(|id| id == event) {
+            return true;
+        }
+        let posted = Posted {
+            room: self.room.clone(),
+            persona: persona.into(),
+            event: event.into(),
+            said: AtomicBool::new(false),
+        };
+        begin_posted(call, event, posted).is_some_and(|said| said.send(text.into()).is_ok())
+    }
+
+    /// Whether a live call to `persona` would say a result posted now
+    /// ([`Self::say_posted`]): one that is up, not held, and whose voice is
+    /// connected. The post is written quiet only then.
+    pub fn takes_posted(&self, persona: &str) -> bool {
+        lock(&self.calls)
+            .iter()
+            .any(|call| call.takes_posted(persona))
     }
 
     /// The teammate's session finished a turn said on a call to it, left it

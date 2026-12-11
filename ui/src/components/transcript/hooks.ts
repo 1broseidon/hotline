@@ -36,13 +36,13 @@ export function useSteady(activity: Activity | null): Activity | null {
 }
 
 /**
- * The mark wakes and goes back to sleep behind the composer: it rises from
- * behind it when a turn starts (the CSS does that on mount) and, once the
- * turn and any landing are over, it holds RESTING for SLEEP_MS — the handset
- * settles on the cradle, then the toad sinks back down out of sight. A turn
+ * The mark wakes and goes back to sleep in its status pill: the pill fades in
+ * when a turn starts (the CSS does that on mount) and, once the turn and any
+ * landing are over, it holds RESTING for SLEEP_MS — the handset settles on
+ * the cradle, then the pill fades out. A turn
  * that starts again while it is sinking takes the mark back up. Worked out
  * during render, like the landing, so there is no frame without a mark.
- * SLEEP_MS is the settle and the sink in index.css's `.ambient-mark[data-sleeping]`.
+ * SLEEP_MS is the settle and the fade in index.css's `.status-pill[data-sleeping]`.
  */
 const SLEEP_MS = 800;
 

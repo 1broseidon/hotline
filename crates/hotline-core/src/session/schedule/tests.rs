@@ -52,6 +52,7 @@ fn grant_log(background_work: bool) -> Log {
         secrets: None,
         secret_grants: None,
         voice: None,
+        face_seed: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
         created_at: 1,

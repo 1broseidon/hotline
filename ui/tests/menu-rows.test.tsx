@@ -180,8 +180,8 @@ describe("the rows and their pages", () => {
 		await act(async () =>
 			root.render(
 				<MenuPane entry={entry} roster={[entry]} current={null} width={300} onWidth={() => {}} overlay={false}
-					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}}
-					onSearch={() => picked.push("search")} onFiles={() => picked.push("files")} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+					onConversation={() => {}} onThread={() => {}} onOpenThread={() => {}} onProcess={() => {}} onAllThreads={() => {}}
+					onSearch={() => picked.push("search")} onFiles={() => picked.push("files")} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 			),
 		);
 		await settle();

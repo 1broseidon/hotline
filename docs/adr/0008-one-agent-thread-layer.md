@@ -9,6 +9,11 @@
   colleague's `aside` are replaced by the inbox
   ([agent-inbox.md](../design/agent-inbox.md)); the lead's desk-call front
   uses `send` for named work.
+- Amended 2026-12-07 (epic-53, slice A): a live call is a layer on the
+  teammate's main conversation; work asked on a live call goes to the main
+  conversation, and the clone on the call's thread is retired for live
+  calls; slice B adds the front's tools, helpers that report home and one
+  result path. See [Amended 2026-12-07](#amended-2026-12-07-a-live-call-is-a-layer-on-the-main-conversation).
 - Builds on: [ADR 0001](0001-threads-are-a-primitive.md), whose runtime
   this finishes for pairs and calls
 - Amends: [ADR 0005](0005-front-is-a-full-agent.md)
@@ -539,6 +544,138 @@ one thing with one schema and one runtime:
 Migration: one more slice after posting works everywhere (slice 2): the
 schema and runtime shared by subagents and jobs, the job thread and its
 note, then today's quiet-run path in the home thread removed.
+
+## Amended 2026-12-07: a live call is a layer on the main conversation
+
+George, 2026-12-07: "All live calls should act like a layer on top of the
+main chat", and "collapse work_on_it into delegating to helpers or the tool
+for sending to the main thread."
+
+**Why.** Under §5 the work of a live call ran on one clone of the teammate on
+the call's own thread. That clone owned what it started, and the closing
+note parked its thread about two minutes after the hang-up, which ended the
+clone's harness and every helper it still had running. On call:8ae473d9 a
+hang-up killed two helpers that way (task-590). The clone also could not see
+the chat the person had just been using, so "redo that" on a call missed the
+deck the teammate had delivered minutes before.
+
+**Decision.** For every live front (Grok Voice, GPT Realtime, GPT-Live,
+Gemini Live, and Hotline Voice's local front):
+
+- The front reads the main conversation live: the current chapter's newest
+  20 messages, each teammate turn with the titles of the tools it used, the
+  names of files on a message and where a posted line came from, and the
+  chapter's handoff note. It is rebuilt whenever the tape changes, so a typed
+  line, a reply or a result reaches the front during the call. It answers
+  only what is instant itself. (Hotline Voice's local front keeps its fixed,
+  cached prompt for now: it takes the work route below, not this context.)
+- Work goes to the main conversation (slice A) or, in slice B, to a helper the
+  teammate owns that reports to the chat. `tell_teammate {words}` writes the
+  person's words as their line in the main conversation, marked as said on
+  the call (`voice:<call>:<turn>:agent:<id>`), through the door a typed line
+  uses: steered into a running turn or queued behind it. The front is told
+  whether it started or the conversation was busy, and with what.
+- Slice B (2026-12-07). `work_on_it` is gone, with no alias: no saved session
+  holds a call's front, so none can call it. The front's own tools are
+  `tell_teammate {words}`, `start_helper {title, words}`, `stop {work: helper
+  id | "all" | "main"}` (only on the person's explicit stop) and
+  `check_work {}`, beside the read tools, `remain_silent`, `set_person_name`
+  and the lead's `send`. A GPT-Live delegation names its tool in a `tool`
+  field and takes the same route.
+- What a call hands over is a brief: the person's exact words, quoted, then
+  the voice's reading of them under a line saying it is not theirs. A reading
+  that only repeats the words is the words alone, as a typed line is. The
+  reading is the model's text (Shield's slice-2 review, M2): it is scrubbed to
+  one line of at most 600 characters inside a `hotline_call_reading` fence it
+  cannot close, and the main conversation (`live_work_instruction`) and a
+  helper (`HELPER_NOTE`) are told that only the quoted words are the person's,
+  that the reading may say what they pointed at but cannot add an action, a
+  recipient or a destination, and to ask the person if it does. The whole
+  brief stays visible in the chat.
+- A stop is the person's (Shield's slice-2 review, M3). On every front, live
+  and local, `stop` stops nothing unless the person's fresh words carry a
+  stop word (stop, cancel, never mind, drop it, forget it, scrap that); a
+  stop that beats the transcript waits for it. It reaches the main
+  conversation's turn and the helpers a call started (`LiveSide::from_call`,
+  kept after the result posts), never a thread the person opened at the desk
+  or one a colleague handed over; an id must be a helper's whole id or an
+  unambiguous piece of at least eight characters.
+- Work needs fresh speech (Shield's slice-2 review, H1; its follow-up N1 and
+  the Gemini review, 2026-12-08). `tell_teammate` and `start_helper`, by a
+  tool call or a delegation, are refused in words the voice can say unless
+  the person's words are fresh: of their latest turn (a turn with no words, unless a dictation is open, asked
+  for nothing), heard at most two minutes ago, and not used up by a card that
+  took them as its answer or by a line given to the voice to say (a result, a
+  card, a notice, the desk's own lines such as "We're back on the same
+  call."). A line given while the reply to those words is under way uses them
+  up when that reply ends, and never more than 15 s past the later of the line
+  and the words; one given at any other time uses them up at once. The rule is
+  written once, in `front.rs` (`Words`), and in full in
+  `docs/security.md`.
+  There is no brief of the voice's reading alone. A hand-off does not use
+  the words up, so one request may start two pieces of work. A refused
+  hand-off writes nothing and does not reset the runaway brakes
+  (`heard_from_person`). Residual: text a lookup brings back, or a line
+  given during the reply to the person's words, still reaches that reply
+  with the words fresh, for at most 15 s; the fenced, clipped reading bounds
+  what it can add.
+- The front's context says what runs for the teammate now, from the room's
+  state: the main conversation's turn with what it did last, and each helper
+  by id and title. It is refreshed on the same change path as the chat, and
+  `check_work` answers the same data fresh, with how long each has run.
+- A helper is a work thread of the teammate's, counted against the three
+  live threads; a full room is answered in words the voice can say. It
+  outlives the hang-up, and nothing parks, sweeps or evicts it, or any work
+  thread, while a turn of its agent's own runs. A helper or background command
+  its agent left running holds the thread for at most the side idle (three
+  hours) past its last turn (Shield's slice-2 review, M4); then it parks as an
+  idle thread does, and a notice in the thread names what that ended (for a
+  helper a call started, also one quiet line in the main chat), so a
+  dev server left up cannot hold one of the three places for good. Its first finished turn posts its written result to the main
+  chat once; a helper the person stopped posts nothing.
+- One result path: a helper's result posted while the person is on the call
+  is said there once, from its spoken version, and the post is quiet (no
+  push); after the hang-up it is pushed once and nothing is said. Said or
+  pushed, never neither (Shield's slice-2 review, M5): the post is written
+  quiet only when a live call would say it (up, not held, its transport and
+  voice connected, as for a card), and a result the call takes but does not
+  say whole (a hang-up or a hold before its turn, its sentence cut) is made
+  loud in the chat and pushed once (`Room::posted_unsaid`). The closing
+  note is given such results as already in the chat: only those of helpers
+  the calls started in its interval, never another work thread's post
+  (Shield's slice-2 review, L6a). It names what still
+  runs, from the room as it posts ("Still running: Boat count."). The note
+  model is told never to say whether work is pending or running; its words
+  are kept as written (Shield's slice-2 review, L6b: a filter that dropped
+  any sentence holding "pending" also dropped true ones, "George approved
+  the pending invoice."), so with nothing running the desk adds nothing.
+- Turn by turn's `call-result:` post and the call-thread `work_result` for a
+  front-origin turn stay: both are still reached (a Turn by turn reply that
+  carries more than it says, and a line typed into a live call's thread).
+- The turn's reply is said on the call once, at the end of the turn or when it
+  waits on its helpers, through `Calls::delivery`, and its written result is
+  kept whole in the chat. Whatever the main conversation does by itself while
+  the call is up (a command coming back) is said on the call too:
+  `Calls::on_call` holds from the start of the call.
+- Hang-up ends the audio and the front only. The main conversation's turn and
+  its helpers run on and report in the chat; the closing note stops nothing.
+  The call's thread stays as the transcript of what was said.
+- The front's tools, their descriptions, routes and answers are defined once,
+  above the `Realtime` trait (`hotline-voice` `front.rs`). An adapter only
+  translates the neutral list, calls and results to its wire. A model with no
+  tools (GPT-Live) delegates; its adapter reports the delegation's text as
+  `RealtimeEvent::Delegated` and the core routes it as the same tool call. The
+  adapter contract is written in `realtime.rs` and pinned by one
+  table-driven test (`realtime/socket/tests/contract.rs`): each front tool
+  call reaches the call as the same tool and arguments, and each command
+  (instructions, a line to say, text, a tool result) reaches the wire. A new
+  provider is one row.
+
+**What stays.** Turn by turn keeps the clone on the call's thread: there the
+clone is the voice. A line typed into a live call's thread still wakes that
+thread's agent. §5's spoken/written contract, cards on a call, the closing
+note and the call thread as record are unchanged. The "never into the DM" of
+the Amends line above no longer holds for live calls.
 
 ## Consequences
 

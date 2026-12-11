@@ -372,15 +372,18 @@ async fn deck(model: &str) -> Tally {
                 for call in &written.calls {
                     let name = call["function"]["name"].as_str().unwrap_or_default();
                     let arguments = &call["function"]["arguments"];
-                    if name == WORK_ON_IT && arguments["action"] == "stop" && !asks_to_stop(words) {
+                    if name == TELL_TEAMMATE
+                        && arguments["action"] == "stop"
+                        && !asks_to_stop(words)
+                    {
                         tally.stops_overruled += 1;
                     }
                     let output = match name {
-                        WORK_ON_IT if handed => desk
+                        TELL_TEAMMATE if handed => desk
                             .as_ref()
                             .map_or(HANDED_ALREADY, |desk| desk.answer.as_str())
                             .to_string(),
-                        WORK_ON_IT if handed_action(arguments, words) == "stop" => {
+                        TELL_TEAMMATE if handed_action(arguments, words) == "stop" => {
                             handed = true;
                             chose.push(Stop);
                             // The call asks the model to speak after a stop
@@ -394,7 +397,7 @@ async fn deck(model: &str) -> Tally {
                                 STOPPED_WORK.to_string()
                             }
                         }
-                        WORK_ON_IT => {
+                        TELL_TEAMMATE => {
                             handed = true;
                             chose.push(Handoff);
                             if spoke {

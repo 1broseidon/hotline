@@ -17,7 +17,7 @@
 //!   is followed to the real
 //!   command first. Anything else is updated by the CLI's own updater when it
 //!   has one (`claude update`, `codex update`, `cursor-agent update`,
-//!   `opencode upgrade`), and compared with the npm package it is published
+//!   `grok update`, `opencode upgrade`), and compared with the npm package it is published
 //!   as when there is one. Codex's own updater is not run for a package
 //!   under `node_modules` whose npm was not found beside it: it would run
 //!   whichever npm, bun or pnpm is first on PATH.
@@ -29,6 +29,11 @@
 //!   into npm's cache now, so that start does not wait on the download.
 //! - A fetched release is behind when the catalogue names one not on disk
 //!   while an older one is; an update downloads it ([`registry::install`]).
+//!
+//! - Grok Build: a legacy Grok CLI (1.x) or a legacy Cursor CLI is offered
+//!   Grok Build 2.0 as its update, by its own switch (`grok update --channel
+//!   unified`, `cursor-agent update --channel grok`), run only when the
+//!   person presses Update ([`super::grok_build::switch_for`]).
 //!
 //! An update that ran cleanly and left a part at the version it had is said
 //! to have changed nothing, not to have updated.
@@ -101,6 +106,7 @@ const OWN_UPDATERS: &[(&str, &[&str])] = &[
     ("claude", &["update"]),
     ("codex", &["update"]),
     ("cursor-agent", &["update"]),
+    ("grok", &["update"]),
     ("opencode", &["upgrade"]),
 ];
 
@@ -142,6 +148,15 @@ pub(crate) trait World: Send + Sync {
     ) -> Result<String, String>;
     async fn refresh_catalogue(&self, root: &Path);
     async fn fetch_release(&self, root: &Path, backend_id: &str) -> Result<(), String>;
+    /// What `program --version` says, asked as Antigravity's `agy` is
+    /// asked: told not to update itself, bounded.
+    async fn version_of(&self, program: &Path) -> Option<String> {
+        let program = program.to_path_buf();
+        tokio::task::spawn_blocking(move || registry::ask_version(&program))
+            .await
+            .ok()
+            .flatten()
+    }
     /// Whether a running program's file cannot be replaced here: Windows.
     fn locks_running_programs(&self) -> bool;
     /// `command` in winget's packages folder, for a CLI winget installed
@@ -263,6 +278,14 @@ pub(crate) struct Harness {
     pub package: Option<Package>,
     /// A release fetched from the registry.
     pub release: Option<Release>,
+    /// The program it runs directly, by path, when it is not a CLI Hotline
+    /// knows by name: the person's own Antigravity `agy`.
+    pub program: Option<Program>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Program {
+    pub path: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,8 +322,16 @@ pub(crate) fn harnesses(root: &Path, used: &[String]) -> Vec<Harness> {
                         command: PathBuf::from(&launch.command),
                         dir: archive.dir.clone(),
                     });
+            let program = backend
+                .launch
+                .as_ref()
+                .and_then(|launch| super::plan::agy_usage::sessions_agy(launch))
+                .map(|path| Program {
+                    path: path.to_path_buf(),
+                });
             Harness {
                 cli: registry::cli_of(&backend.id).map(str::to_string),
+                program,
                 id: backend.id,
                 name: backend.name,
                 package,
@@ -380,6 +411,10 @@ pub(crate) struct Part {
     pub behind: bool,
     /// What brings it up to date, when Hotline can.
     pub step: Option<Step>,
+    /// What its step switches it to, when that is another program with its
+    /// own sign-in rather than a newer version of this one: a legacy Grok
+    /// or Cursor CLI's switch to Grok Build 2.0.
+    pub switch_to: Option<String>,
 }
 
 impl Part {
@@ -572,6 +607,7 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
         latest: None,
         behind: false,
         step: None,
+        switch_to: None,
     };
     let Some(found) = world
         .which(command)
@@ -588,11 +624,27 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
     {
         real = world.real_path(Path::new(said.trim()));
     }
-    part.installed = world
+    let said = world
         .run(&found, &args(&["--version"]), CHECK_TIMEOUT)
         .await
-        .ok()
-        .and_then(|said| version_in(&said));
+        .ok();
+    part.installed = said.as_deref().and_then(version_in);
+    // A legacy Grok or Cursor CLI: what it is offered is the switch to Grok
+    // Build 2.0, another program with its own sign-in, by its own updater,
+    // offered as a switch and never run unasked. It has no newer version of
+    // its own to name.
+    if let Some(switch) = said
+        .as_deref()
+        .and_then(|said| super::grok_build::switch_for(command, said))
+    {
+        part.switch_to = Some(super::grok_build::SWITCH_TO.to_string());
+        part.behind = true;
+        part.step = Some(Step::Run {
+            program: found,
+            args: switch,
+        });
+        return part;
+    }
     let method = method_for(world, command, &found, &real);
     part.latest = match &method {
         Method::Npm { npm, package } => npm_latest(world, npm, package).await,
@@ -728,6 +780,7 @@ pub(crate) fn package_part(world: &dyn World, root: &Path, package: &Package) ->
             program: npm,
             args: vec!["cache".into(), "add".into(), package.spec.clone()],
         }),
+        switch_to: None,
     }
 }
 
@@ -749,6 +802,21 @@ pub(crate) fn release_part(world: &dyn World, release: &Release) -> Part {
         latest: None,
         behind,
         step: behind.then_some(Step::FetchRelease),
+        switch_to: None,
+    }
+}
+
+/// The part of a harness run on a program by path: its version. The
+/// person's own program updates itself, so no newer one is looked for and
+/// it has no step.
+pub(crate) async fn program_part(world: &dyn World, program: &Program) -> Part {
+    Part {
+        kind: Kind::Cli,
+        installed: world.version_of(&program.path).await,
+        latest: None,
+        behind: false,
+        step: None,
+        switch_to: None,
     }
 }
 
@@ -757,6 +825,9 @@ pub(crate) async fn parts_of(world: &dyn World, root: &Path, harness: &Harness) 
     let mut parts = Vec::new();
     if let Some(cli) = &harness.cli {
         parts.push(cli_part(world, cli).await);
+    }
+    if let Some(program) = &harness.program {
+        parts.push(program_part(world, program).await);
     }
     if let Some(package) = &harness.package {
         parts.push(package_part(world, root, package));
@@ -778,6 +849,8 @@ pub(crate) struct Folded {
     pub version: Option<String>,
     pub latest: Option<String>,
     pub can_update: bool,
+    /// What Update switches the harness to, when it is a switch.
+    pub switch_to: Option<String>,
 }
 
 pub(crate) fn fold(parts: &[Part]) -> Folded {
@@ -811,11 +884,16 @@ pub(crate) fn fold(parts: &[Part]) -> Folded {
             .any(|part| !part.known() && part.step.is_some()),
         _ => false,
     };
+    let switch_to = parts
+        .iter()
+        .find(|part| part.behind && part.switch_to.is_some())
+        .and_then(|part| part.switch_to.clone());
     Folded {
         state,
         version,
         latest,
         can_update,
+        switch_to,
     }
 }
 
@@ -1138,6 +1216,7 @@ fn row(harness: &Harness, entry: &Entry) -> HarnessUpdate {
         latest: folded.latest,
         can_update,
         detail,
+        switch_to: folded.switch_to,
     }
 }
 
@@ -1158,6 +1237,7 @@ pub(crate) fn harness_for_tests(id: &str, cli: Option<&str>, package: Option<&st
             runner: "npx".into(),
         }),
         release: None,
+        program: None,
     }
 }
 

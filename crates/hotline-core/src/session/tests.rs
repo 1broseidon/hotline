@@ -44,6 +44,7 @@ mod runs;
 mod scheduled;
 mod sent_files;
 mod subagents;
+mod switching;
 mod turns;
 mod voice;
 mod warm_calls;
@@ -112,6 +113,24 @@ pub(crate) struct Scripted {
     start_gate: Option<Arc<Semaphore>>,
     /// Why every start is refused, for a harness that cannot come up.
     start_error: Mutex<Option<String>>,
+    /// Agents whose start is refused, by backend id, with why: one agent
+    /// that cannot come up among others that can.
+    refused_backends: Mutex<HashMap<String, String>>,
+    /// Agents that come up signed out, by backend id, with the failure
+    /// notice they start with, and the agent the last start was for.
+    signed_out: Mutex<HashMap<String, String>>,
+    last_started: Mutex<String>,
+    /// The mode each agent's process takes as a launch flag, by backend id
+    /// (Grok Build's Always approve), and the one the last start took.
+    launch_modes: Mutex<HashMap<String, String>>,
+    launched: Mutex<Option<String>>,
+    /// The mode each agent's own settings bar, by backend id, and the one
+    /// the last start was barred from.
+    bars: Mutex<HashMap<String, String>>,
+    barred: Mutex<Option<String>>,
+    /// Each line handed over, by its words, with the agent the last start
+    /// was for: which agent heard it.
+    prompted_on: Arc<Mutex<Vec<(String, String)>>>,
     /// What reading a login's plan answers, how often it was read, and
     /// which logins, in order. The room reads it through [`Fake`].
     pub(super) plan: Arc<Mutex<Option<crate::contract::PlanUsage>>>,
@@ -172,6 +191,14 @@ impl Scripted {
             notes: Arc::default(),
             start_gate: None,
             start_error: Mutex::new(None),
+            refused_backends: Mutex::new(HashMap::new()),
+            signed_out: Mutex::new(HashMap::new()),
+            last_started: Mutex::new(String::new()),
+            launch_modes: Mutex::new(HashMap::new()),
+            launched: Mutex::new(None),
+            bars: Mutex::new(HashMap::new()),
+            barred: Mutex::new(None),
+            prompted_on: Arc::default(),
             plan: Arc::new(Mutex::new(None)),
             plan_reads: Arc::default(),
             plan_logins: Arc::default(),
@@ -315,14 +342,43 @@ impl Driver for Scripted {
         lock(&self.routes).push(parent.session.clone());
     }
 
-    async fn start(&self, _persona: &Persona) -> Result<DriverInfo, String> {
+    async fn start(&self, persona: &Persona) -> Result<DriverInfo, String> {
         if let Some(gate) = &self.start_gate {
             gate.acquire().await.expect("the gate closed").forget();
         }
         if let Some(reason) = lock(&self.start_error).clone() {
             return Err(reason);
         }
+        if let Some(reason) = lock(&self.refused_backends)
+            .get(&persona.backend_id)
+            .cloned()
+        {
+            return Err(reason);
+        }
+        lock(&self.last_started).clone_from(&persona.backend_id);
+        let barred = persona
+            .mode_id
+            .clone()
+            .filter(|mode| lock(&self.bars).get(&persona.backend_id) == Some(mode));
+        *lock(&self.launched) = persona.mode_id.clone().filter(|mode| {
+            barred.is_none() && lock(&self.launch_modes).get(&persona.backend_id) == Some(mode)
+        });
+        *lock(&self.barred) = barred;
         Ok(self.reported())
+    }
+
+    fn launched_mode(&self) -> Option<String> {
+        lock(&self.launched).clone()
+    }
+
+    fn barred_mode(&self) -> Option<String> {
+        lock(&self.barred).clone()
+    }
+
+    fn startup_failure(&self) -> Option<String> {
+        lock(&self.signed_out)
+            .get(&*lock(&self.last_started))
+            .cloned()
     }
 
     fn current_info(&self) -> Option<DriverInfo> {
@@ -359,6 +415,7 @@ impl Driver for Scripted {
         reach: Reach,
     ) -> mpsc::Receiver<Update> {
         lock(&self.heard).push(text.clone());
+        lock(&self.prompted_on).push((lock(&self.last_started).clone(), words_of(&text)));
         lock(&self.prompts).push(words_of(&text));
         lock(&self.attachments).push(attachments);
         lock(&self.reaches).push(reach);
@@ -558,6 +615,28 @@ impl Fake {
         *lock(&self.driver.start_error) = Some(reason.to_string());
     }
 
+    /// From now on a start on `backend_id` is refused; the others come up.
+    pub(crate) fn refuse_backend(&self, backend_id: &str, reason: &str) {
+        lock(&self.driver.refused_backends).insert(backend_id.to_string(), reason.to_string());
+    }
+
+    /// From now on a teammate in `mode_id` on `backend_id` has its process
+    /// started in it, as Grok Build's Always approve is a launch flag.
+    pub(crate) fn launch_in_mode(&self, backend_id: &str, mode_id: &str) {
+        lock(&self.driver.launch_modes).insert(backend_id.to_string(), mode_id.to_string());
+    }
+
+    /// From now on `backend_id`'s own settings bar `mode_id`: a start in it
+    /// is launched without it.
+    pub(crate) fn bar_mode(&self, backend_id: &str, mode_id: &str) {
+        lock(&self.driver.bars).insert(backend_id.to_string(), mode_id.to_string());
+    }
+
+    /// From now on `backend_id` comes up signed out, starting with this notice.
+    pub(crate) fn sign_out_backend(&self, backend_id: &str, notice: &str) {
+        lock(&self.driver.signed_out).insert(backend_id.to_string(), notice.to_string());
+    }
+
     pub(crate) fn allow_starts(&self) {
         *lock(&self.driver.start_error) = None;
     }
@@ -599,6 +678,11 @@ impl Fake {
     /// the thread index it opened with.
     pub(super) fn prompts(&self) -> Vec<String> {
         lock(&self.driver.prompts).clone()
+    }
+
+    /// Every line handed over, by its words, with the agent that heard it.
+    pub(super) fn prompts_on(&self) -> Vec<(String, String)> {
+        lock(&self.driver.prompted_on).clone()
     }
 
     /// The same lines whole: the thread index and its asides, then the words.
@@ -765,6 +849,7 @@ pub(crate) fn persona(id: &str) -> Persona {
         secrets: None,
         secret_grants: None,
         voice: None,
+        face_seed: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
         created_at: 1_700_000_000_000,

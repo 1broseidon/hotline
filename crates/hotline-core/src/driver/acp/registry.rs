@@ -15,6 +15,7 @@
 //! process, started how", and the built-in agent has no child process, no
 //! binary to find and nothing to download.
 
+use super::grok_build::{self, CURSOR, GROK_BUILD};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,10 +30,16 @@ use std::time::{Duration, Instant};
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
 /// What this build keeps of each catalogue entry. A cache written by a build
-/// that kept less (before binary distributions, say) is refetched rather than
-/// trusted for the rest of its day, because the missing fields cannot be
-/// told apart from an agent that published none.
-const CATALOGUE_FORMAT: u32 = 2;
+/// that kept less (before binary distributions, or before each agent's site,
+/// say) is refetched rather than trusted for the rest of its day, because the
+/// missing fields cannot be told apart from an agent that published none.
+/// Until the refetch lands, the old cache still reads: the fields it lacks
+/// are absent.
+const CATALOGUE_FORMAT: u32 = 3;
+
+/// The longest site address Hotline offers as a link. A real one is far
+/// shorter; a longer one is refused rather than cut.
+const MAX_LINK_BYTES: usize = 300;
 
 /// How long a fetched catalogue is used before Hotline asks again.
 const CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
@@ -135,6 +142,9 @@ pub struct Backend {
     /// missing when it cannot. A missing login is not missing: that shows up
     /// when the session starts, and is not a reason to grey out the row.
     pub unavailable: Option<String>,
+    /// The agent's own site, else its repository: an `https` address only
+    /// ([`site_link`]), offered as a link the person can open.
+    pub link: Option<String>,
 }
 
 /// An agent whose own binary speaks ACP. Finding it on PATH is both the
@@ -145,6 +155,8 @@ struct Native {
     description: &'static str,
     command: &'static str,
     args: &'static [&'static str],
+    /// The agent's official site or repository.
+    link: &'static str,
 }
 
 /// An agent reached through an adapter: it does not speak ACP itself, so an
@@ -164,22 +176,53 @@ struct Adapted {
     description: &'static str,
     package: &'static str,
     client: &'static str,
+    /// The agent's official site or repository (the client's, not the adapter's).
+    link: &'static str,
+}
+
+/// Muse Code's id: the person's own `muse`, as a native agent.
+const MUSE: &str = "muse-acp";
+
+/// Ids that name an agent Hotline lists under another id, `(alias, agent)`:
+/// read as that agent everywhere, listed nowhere, and their catalogue
+/// entries never offered. `cursor` was the Cursor CLI's backend through 0.51
+/// and is Grok Build's now ([`grok_build`]). `muse-code` is the catalogue's
+/// own entry for Meta's Muse Code, a download of its release; Hotline runs
+/// Muse Code as the person's own `muse`, with their login, under `muse-acp`.
+/// `opencode-v2` is the catalogue's second, legacy id for opencode, a download
+/// of its release; Hotline runs opencode as the person's own CLI.
+pub const ALIASES: &[(&str, &str)] = &[
+    (CURSOR, GROK_BUILD),
+    ("muse-code", MUSE),
+    ("opencode-v2", "opencode"),
+];
+
+/// The id a stored or sent backend id stands for: an alias is the agent it
+/// names, any other id itself.
+pub fn canonical(backend_id: &str) -> &str {
+    ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == backend_id)
+        .map_or(backend_id, |(_, agent)| *agent)
+}
+
+/// Whether this id is an alias rather than an agent of its own.
+pub fn is_alias(backend_id: &str) -> bool {
+    ALIASES.iter().any(|(alias, _)| *alias == backend_id)
 }
 
 const NATIVE: &[Native] = &[
+    // Cursor's CLI and xAI's Grok CLI, merged into one in Grok Build 2.0. Which
+    // program runs it is read off the machine (`grok_build::here`); `cursor`
+    // is an alias of this row, never a row of its own.
     Native {
-        id: "cursor",
-        name: "Cursor",
-        description: "Cursor's agent CLI, signed in with your Cursor account.",
-        command: "cursor-agent",
-        args: &["acp"],
-    },
-    Native {
-        id: "grok-build",
+        id: GROK_BUILD,
         name: "Grok Build",
-        description: "xAI's Grok CLI, signed in with your Grok account.",
+        description: "The Grok Build CLI, signed in with your Grok Build account.",
         command: "grok",
         args: &["agent", "stdio"],
+        // The registry's own `website` for `grok-build`.
+        link: "https://x.ai/cli",
     },
     Native {
         id: "opencode",
@@ -187,16 +230,20 @@ const NATIVE: &[Native] = &[
         description: "The opencode CLI, with the providers you set up in opencode.",
         command: "opencode",
         args: &["acp"],
+        link: "https://opencode.ai/",
     },
     // Meta's own CLI speaks ACP itself (`muse acp`, on by default since Muse
     // 1.4.16). It ran through BrokkAi's npm adapter until 0.50; the id is
-    // that adapter's, kept so a teammate already on Muse stays on it.
+    // that adapter's, kept so a teammate already on Muse stays on it. The
+    // catalogue's own `muse-code` is an alias of this row (`ALIASES`).
     Native {
-        id: "muse-acp",
+        id: MUSE,
         name: "Muse Code",
         description: "Meta's Muse Code CLI, with your Muse Code login.",
         command: "muse",
         args: &["acp"],
+        // The registry's own `website` for `muse-code`.
+        link: "https://dev.meta.ai/docs/muse-code",
     },
     Native {
         id: "gemini",
@@ -204,6 +251,7 @@ const NATIVE: &[Native] = &[
         description: "Google's Gemini CLI, with its own sign-in.",
         command: "gemini",
         args: &["--acp"],
+        link: "https://github.com/google-gemini/gemini-cli",
     },
 ];
 
@@ -214,6 +262,8 @@ const ADAPTED: &[Adapted] = &[
         description: "Anthropic's Claude Code CLI, with your Claude Code login or ANTHROPIC_API_KEY.",
         package: "@agentclientprotocol/claude-agent-acp@0.78.0",
         client: "claude",
+        // The registry lists only the adapter's repository: this is Claude Code's own.
+        link: "https://github.com/anthropics/claude-code",
     },
     Adapted {
         id: "codex-acp",
@@ -221,6 +271,8 @@ const ADAPTED: &[Adapted] = &[
         description: "OpenAI's Codex CLI, with your Codex login or OPENAI_API_KEY.",
         package: "@agentclientprotocol/codex-acp@1.12.0",
         client: "codex",
+        // The registry lists only the adapter's repository: this is Codex's own.
+        link: "https://github.com/openai/codex",
     },
 ];
 
@@ -280,97 +332,180 @@ fn refresh_in_background_from(root: &Path, url: &str) -> Option<tokio::task::Joi
     ))
 }
 
+#[cfg(test)]
+thread_local! {
+    static CACHED_BACKENDS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_cached_backends_calls() -> usize {
+    CACHED_BACKENDS_CALLS.with(|calls| calls.replace(0))
+}
+
+fn native_backend(native: &Native, machine: &mut Option<Machine>) -> Backend {
+    let (command, found, args) = if native.id == GROK_BUILD {
+        let install = grok_build::here();
+        (
+            install.command(),
+            install.path().map(Path::to_path_buf),
+            install.args(),
+        )
+    } else {
+        (native.command, which(native.command), native.args)
+    };
+    let unavailable = found
+        .is_none()
+        .then(|| machine.get_or_insert_with(Machine::here).missing(command));
+    Backend {
+        id: native.id.to_string(),
+        name: native.name.to_string(),
+        description: native.description.to_string(),
+        launch: Some(Launch {
+            command: found.as_deref().map_or_else(
+                || command.to_string(),
+                |found| found.to_string_lossy().into_owned(),
+            ),
+            args: args.iter().map(|arg| (*arg).to_string()).collect(),
+            env: Vec::new(),
+        }),
+        archive: None,
+        unavailable,
+        link: site_link(native.link),
+    }
+}
+
+fn agy_backend() -> Option<Backend> {
+    let agy = agy()?;
+    Some(Backend {
+        id: ANTIGRAVITY.to_string(),
+        name: ANTIGRAVITY_NAME.to_string(),
+        description: "Google's Antigravity CLI (agy), with its own Google sign-in.".to_string(),
+        launch: Some(Launch {
+            command: agy.to_string_lossy().into_owned(),
+            args: vec!["acp".to_string()],
+            env: Vec::new(),
+        }),
+        archive: None,
+        unavailable: None,
+        link: site_link(ANTIGRAVITY_LINK),
+    })
+}
+
+fn adapted_backend(
+    root: &Path,
+    catalogue: &Catalogue,
+    adapted: &Adapted,
+    machine: &mut Option<Machine>,
+) -> Backend {
+    // Hotline's pin is a floor: the oldest version of this package Hotline
+    // will run. The catalogue may move a hand-taught adapter to the same
+    // package at that version or newer, started with no arguments, and
+    // nothing else. An entry naming another package would run it against
+    // the person's Claude or Codex login; an older version could
+    // bring back a fixed bug; arguments could switch the adapter's own
+    // safeguards off. Any of those keeps Hotline's own pin instead.
+    let published = catalogue
+        .agents
+        .iter()
+        .find(|agent| agent.id == adapted.id)
+        .filter(|agent| {
+            agent
+                .distribution
+                .as_ref()
+                .and_then(|distribution| distribution.npx.as_ref())
+                .is_some_and(|runner| {
+                    runner.args.is_empty() && at_or_above(&runner.package, adapted.package)
+                })
+        })
+        .and_then(|agent| match start_for(root, agent)? {
+            Start::Run(launch) => Some(launch),
+            Start::Fetch(..) => None,
+        });
+    let launch = published.unwrap_or_else(|| npx(adapted.package, &[]));
+    let unavailable = missing_command_from(
+        adapted.client,
+        &launch.command,
+        &which,
+        &winget_program,
+        &mut |cmd| machine.get_or_insert_with(Machine::here).missing(cmd),
+    );
+    Backend {
+        id: adapted.id.to_string(),
+        name: adapted.name.to_string(),
+        description: adapted.description.to_string(),
+        unavailable,
+        launch: Some(launch),
+        archive: None,
+        link: site_link(adapted.link),
+    }
+}
+
+fn catalogue_backend(root: &Path, agent: &Published, machine: &mut Option<Machine>) -> Backend {
+    let (launch, archive, unavailable) = match start_for(root, agent) {
+        None => (
+            None,
+            None,
+            Some("is not published for this computer".to_string()),
+        ),
+        Some(Start::Run(launch)) => {
+            let missing = which(&launch.command).is_none().then(|| {
+                machine
+                    .get_or_insert_with(Machine::here)
+                    .missing(&launch.command)
+            });
+            (Some(launch), None, missing)
+        }
+        // Downloadable is available: the first start fetches it.
+        Some(Start::Fetch(launch, archive)) => (Some(launch), Some(archive), None),
+    };
+    Backend {
+        id: agent.id.clone(),
+        name: agent.name.clone().unwrap_or_else(|| agent.id.clone()),
+        description: agent.description.clone().unwrap_or_default(),
+        launch,
+        archive,
+        unavailable,
+        link: agent
+            .website
+            .as_deref()
+            .and_then(site_link)
+            .or_else(|| agent.repository.as_deref().and_then(site_link)),
+    }
+}
+
 /// The same listing without touching the network, which is what starting a
 /// session reads.
 pub fn cached_backends(root: &Path) -> Vec<Backend> {
+    #[cfg(test)]
+    CACHED_BACKENDS_CALLS.with(|calls| calls.set(calls.get() + 1));
     let catalogue = read_catalogue(root).unwrap_or_default();
-    let machine = Machine::here();
+    let mut machine: Option<Machine> = None;
     let mut backends: Vec<Backend> = Vec::new();
 
     for native in NATIVE {
-        let found = which(native.command);
-        backends.push(Backend {
-            id: native.id.to_string(),
-            name: native.name.to_string(),
-            description: native.description.to_string(),
-            launch: Some(Launch {
-                command: found.as_deref().map_or_else(
-                    || native.command.to_string(),
-                    |found| found.to_string_lossy().into_owned(),
-                ),
-                args: native.args.iter().map(|arg| (*arg).to_string()).collect(),
-                env: Vec::new(),
-            }),
-            archive: None,
-            unavailable: found.is_none().then(|| machine.missing(native.command)),
-        });
+        backends.push(native_backend(native, &mut machine));
+    }
+
+    // Google Antigravity runs on the person's own `agy` when it is new
+    // enough, under the registry's id so a teammate already on it stays on
+    // it; otherwise on the registry's release, as before.
+    if let Some(backend) = agy_backend() {
+        backends.push(backend);
     }
 
     for adapted in ADAPTED {
-        // Hotline's pin is a floor: the oldest version of this package Hotline
-        // will run. The catalogue may move a hand-taught adapter to the same
-        // package at that version or newer, started with no arguments, and
-        // nothing else. An entry naming another package would run it against
-        // the person's Claude or Codex login; an older version could
-        // bring back a fixed bug; arguments could switch the adapter's own
-        // safeguards off. Any of those keeps Hotline's own pin instead.
-        let published = catalogue
-            .agents
-            .iter()
-            .find(|agent| agent.id == adapted.id)
-            .filter(|agent| {
-                agent
-                    .distribution
-                    .as_ref()
-                    .and_then(|distribution| distribution.npx.as_ref())
-                    .is_some_and(|runner| {
-                        runner.args.is_empty() && at_or_above(&runner.package, adapted.package)
-                    })
-            })
-            .and_then(|agent| match start_for(root, agent)? {
-                Start::Run(launch) => Some(launch),
-                Start::Fetch(..) => None,
-            });
-        let launch = published.unwrap_or_else(|| npx(adapted.package, &[]));
-        backends.push(Backend {
-            id: adapted.id.to_string(),
-            name: adapted.name.to_string(),
-            description: adapted.description.to_string(),
-            unavailable: adapter_missing(&machine, adapted.client, &launch.command),
-            launch: Some(launch),
-            archive: None,
-        });
+        backends.push(adapted_backend(root, &catalogue, adapted, &mut machine));
     }
 
     let mut listed: Vec<Backend> = catalogue
         .agents
         .iter()
         .filter(|agent| !backends.iter().any(|known| known.id == agent.id))
-        .map(|agent| {
-            let (launch, archive, unavailable) = match start_for(root, agent) {
-                None => (
-                    None,
-                    None,
-                    Some("is not published for this computer".to_string()),
-                ),
-                Some(Start::Run(launch)) => {
-                    let missing = which(&launch.command)
-                        .is_none()
-                        .then(|| machine.missing(&launch.command));
-                    (Some(launch), None, missing)
-                }
-                // Downloadable is available: the first start fetches it.
-                Some(Start::Fetch(launch, archive)) => (Some(launch), Some(archive), None),
-            };
-            Backend {
-                id: agent.id.clone(),
-                name: agent.name.clone().unwrap_or_else(|| agent.id.clone()),
-                description: agent.description.clone().unwrap_or_default(),
-                launch,
-                archive,
-                unavailable,
-            }
-        })
+        // An alias's own catalogue entry (Cursor's CLI, Meta's Muse Code, each
+        // as a download) would put a second, signed-out Grok Build or Muse
+        // Code in front of the person.
+        .filter(|agent| !is_alias(&agent.id))
+        .map(|agent| catalogue_backend(root, agent, &mut machine))
         .collect();
     listed.sort_by(|a, b| a.name.cmp(&b.name));
     backends.append(&mut listed);
@@ -379,9 +514,26 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
 
 /// The backend with this id, or `None` when nothing on this machine knows it.
 pub fn known(root: &Path, backend_id: &str) -> Option<Backend> {
-    cached_backends(root)
-        .into_iter()
-        .find(|backend| backend.id == backend_id)
+    let backend_id = canonical(backend_id);
+    let mut machine: Option<Machine> = None;
+    if let Some(native) = NATIVE.iter().find(|native| native.id == backend_id) {
+        return Some(native_backend(native, &mut machine));
+    }
+    if backend_id == ANTIGRAVITY
+        && let Some(backend) = agy_backend()
+    {
+        return Some(backend);
+    }
+    if let Some(adapted) = ADAPTED.iter().find(|adapted| adapted.id == backend_id) {
+        let catalogue = read_catalogue(root).unwrap_or_default();
+        return Some(adapted_backend(root, &catalogue, adapted, &mut machine));
+    }
+    let catalogue = read_catalogue(root)?;
+    let agent = catalogue
+        .agents
+        .iter()
+        .find(|agent| agent.id == backend_id)?;
+    Some(catalogue_backend(root, agent, &mut machine))
 }
 
 /// The name a person knows this backend by, without asking the machine
@@ -389,11 +541,15 @@ pub fn known(root: &Path, backend_id: &str) -> Option<Backend> {
 /// a teammate runs, not whether this desk could start it. `None` for an id
 /// neither this build nor the cached catalogue knows.
 pub fn name_of(root: &Path, backend_id: &str) -> Option<String> {
+    let backend_id = canonical(backend_id);
     if let Some(native) = NATIVE.iter().find(|native| native.id == backend_id) {
         return Some(native.name.to_string());
     }
     if let Some(adapted) = ADAPTED.iter().find(|adapted| adapted.id == backend_id) {
         return Some(adapted.name.to_string());
+    }
+    if backend_id == ANTIGRAVITY {
+        return Some(ANTIGRAVITY_NAME.to_string());
     }
     let agent = read_catalogue(root)?
         .agents
@@ -402,10 +558,166 @@ pub fn name_of(root: &Path, backend_id: &str) -> Option<String> {
     Some(agent.name.unwrap_or(agent.id))
 }
 
+// -- Google Antigravity's own CLI ---------------------------------------------
+
+/// Google Antigravity's id: the ACP registry's, which teammates set up on its
+/// packaged server already carry.
+const ANTIGRAVITY: &str = super::antigravity::ANTIGRAVITY;
+
+/// The name Antigravity is listed under, however it is started.
+const ANTIGRAVITY_NAME: &str = "Google Antigravity";
+
+/// Google Antigravity's site: the registry's own `website` for its entry.
+const ANTIGRAVITY_LINK: &str = "https://antigravity.google/docs/ide/extensions";
+
+/// The oldest `agy` whose own ACP server (`agy acp`) runs Antigravity
+/// teammates: 1.5.26, the first whose `agy acp` takes an MCP server over
+/// HTTP in its default mode (before, only with `--process-per-session`, its
+/// own changelog says), which is how the desk's tools reach a teammate. And
+/// 1.5.22 to 1.5.25 saved a client's MCP servers' environment variables,
+/// HTTP headers and tokens into saved conversations and forks (fixed in
+/// 1.5.26, its changelog says), where Hotline sends the desk's bearer and
+/// granted servers' tokens in `session/new`. It also says the login's quota
+/// (`agy usage`, from 1.5.22; 1.5.21 answers `unexpected argument`), so
+/// sessions and the plan's limits come from one program and one sign-in. An
+/// older `agy`, or none, leaves Antigravity on the registry's packaged server
+/// as before.
+pub(crate) const AGY_FLOOR: &str = "1.5.26";
+
+/// How long `agy --version` has to answer: it takes about 50 ms.
+const AGY_VERSION_BOUND: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(3)
+};
+
+/// The version each `agy` looked at said, by where it is and its size and
+/// time when asked, so it is asked again only once the file changes (an
+/// update in place).
+type AgyVersions = Vec<(
+    PathBuf,
+    Option<(std::time::SystemTime, u64)>,
+    Option<String>,
+)>;
+static AGY_VERSIONS: Mutex<AgyVersions> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// Where a test says `agy` is: nowhere unless it says so, whatever is
+    /// installed on the machine running it.
+    static AGY_FOR_TESTS: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Has this thread's listings find `agy` at `paths` and nowhere else.
+#[cfg(test)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "used only by tests that run on unix")
+)]
+pub(crate) fn agy_for_tests(paths: Vec<PathBuf>) {
+    AGY_FOR_TESTS.with(|found| *found.borrow_mut() = paths);
+}
+
+/// Where `agy` is looked for: on the desk's PATH, then where its own
+/// installer puts it (`~/.local/bin/agy`, `%LOCALAPPDATA%\agy\bin\agy.exe`),
+/// which a served desk's PATH often leaves out.
+fn agy_candidates() -> Vec<PathBuf> {
+    #[cfg(test)]
+    {
+        AGY_FOR_TESTS.with(|found| found.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        let mut found: Vec<PathBuf> = which("agy").into_iter().collect();
+        let installed = if cfg!(windows) {
+            std::env::var_os("LOCALAPPDATA")
+                .map(|local| PathBuf::from(local).join("agy").join("bin").join("agy.exe"))
+        } else {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".local").join("bin").join("agy"))
+        };
+        if let Some(installed) = installed.filter(|path| path.is_file())
+            && !found.contains(&installed)
+        {
+            found.push(installed);
+        }
+        found
+    }
+}
+
+/// The `agy` Antigravity teammates run on here: the person's own, the first
+/// found at [`AGY_FLOOR`] or newer, as an absolute path. None leaves them on
+/// the registry's packaged server.
+pub(crate) fn agy() -> Option<PathBuf> {
+    agy_candidates()
+        .into_iter()
+        .filter_map(|path| std::path::absolute(path).ok())
+        .find(|path| {
+            agy_version(path).is_some_and(|version| {
+                super::updates::version_in(&version).is_some()
+                    && !super::updates::newer(AGY_FLOOR, &version)
+            })
+        })
+}
+
+/// The version `agy --version` says, asked once per file.
+fn agy_version(path: &Path) -> Option<String> {
+    let stamp = std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    {
+        let seen = AGY_VERSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, version)) = seen
+            .iter()
+            .find(|(seen, at, _)| seen == path && *at == stamp && stamp.is_some())
+        {
+            return version.clone();
+        }
+    }
+    let version = ask_version(path);
+    let mut seen = AGY_VERSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    seen.retain(|(seen, _, _)| seen != path);
+    seen.push((path.to_path_buf(), stamp, version.clone()));
+    version
+}
+
+/// The most `agy --version` may say: one line.
+const AGY_VERSION_MOST: usize = 4 * 1024;
+
+/// What `path --version` says, told not to update itself, with no stdin,
+/// run as the usage probe runs a CLI ([`super::plan::child::Run`]): its group
+/// killed when it has not answered in [`AGY_VERSION_BOUND`] or says more than
+/// [`AGY_VERSION_MOST`]. It runs on a thread and a runtime of its own, so a
+/// caller already inside one (the catalogue is read from both) is not held.
+pub(crate) fn ask_version(path: &Path) -> Option<String> {
+    let ask = || -> Option<String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        let cwd = std::env::temp_dir();
+        let run = super::plan::child::Run {
+            args: &["--version"],
+            env: &[],
+            extra: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
+            remove: &[],
+            cwd: &cwd,
+            bound: AGY_VERSION_BOUND,
+            most: AGY_VERSION_MOST,
+            keep_stderr: false,
+        };
+        let ran = runtime.block_on(run.run(path)).ok()?;
+        super::updates::version_in(&String::from_utf8_lossy(&ran.stdout))
+    };
+    std::thread::scope(|scope| scope.spawn(ask).join().ok().flatten())
+}
+
 /// An agent people know by name: a native CLI or one Hotline adapts. These
 /// are looked at for their models (and their sign-in) before any teammate
 /// runs on them; the catalogue's many others only once one has.
 pub fn named(backend_id: &str) -> bool {
+    let backend_id = canonical(backend_id);
     NATIVE.iter().any(|native| native.id == backend_id)
         || ADAPTED.iter().any(|adapted| adapted.id == backend_id)
 }
@@ -414,6 +726,10 @@ pub fn named(backend_id: &str) -> bool {
 /// own command, or the client an adapter translates for. `None` for an agent
 /// that is only an adapter, a runner package or a fetched release.
 pub(crate) fn cli_of(backend_id: &str) -> Option<&'static str> {
+    let backend_id = canonical(backend_id);
+    if backend_id == GROK_BUILD {
+        return Some(grok_build::here().command());
+    }
     NATIVE
         .iter()
         .find(|native| native.id == backend_id)
@@ -447,12 +763,18 @@ pub fn launch(root: &Path, backend_id: &str) -> Result<Launch, String> {
             "Backend \"{backend_id}\" is not an agent this machine knows. Install its CLI, or pick a different agent."
         ));
     };
-    match (backend.unavailable, backend.launch) {
-        (Some(reason), _) => Err(cannot_start(&backend.name, &reason)),
+    launch_of(&backend)
+}
+
+/// [`launch`] for a backend the caller has already resolved.
+pub(crate) fn launch_of(backend: &Backend) -> Result<Launch, String> {
+    match (&backend.unavailable, &backend.launch) {
+        (Some(reason), _) => Err(cannot_start(&backend.name, reason)),
         (None, None) => Err(format!("{} has no launch command.", backend.name)),
         // Already absolute, inside Hotline's own folder; `install` puts it there.
-        (None, Some(launch)) if backend.archive.is_some() => Ok(launch),
-        (None, Some(mut launch)) => {
+        (None, Some(launch)) if backend.archive.is_some() => Ok(launch.clone()),
+        (None, Some(launch)) => {
+            let mut launch = launch.clone();
             // Capture the executable once; terminal auth must not resolve a new
             // PATH after initialize (its advertised environment can change PATH).
             let binary = which(&launch.command).ok_or("The harness executable is unavailable.")?;
@@ -474,6 +796,19 @@ pub fn for_a_look(root: &Path, backend_id: &str, launch: Launch) -> Launch {
     let Some(archive) = known(root, backend_id).and_then(|backend| backend.archive) else {
         return launch;
     };
+    let started = read_started(root);
+    for_a_look_of(Some(&archive), &started, launch)
+}
+
+/// [`for_a_look`] with the archive and started-launch list already read.
+pub(crate) fn for_a_look_of(
+    archive: Option<&Archive>,
+    started: &[String],
+    launch: Launch,
+) -> Launch {
+    let Some(archive) = archive else {
+        return launch;
+    };
     if Path::new(&launch.command).is_file() {
         return launch;
     }
@@ -493,7 +828,7 @@ pub fn for_a_look(root: &Path, backend_id: &str, launch: Launch) -> Launch {
                 command: command.to_string_lossy().into_owned(),
                 ..launch.clone()
             };
-            let answered = command.is_file() && started_before(root, &earlier);
+            let answered = command.is_file() && started.contains(&earlier.line());
             answered.then_some((release.metadata().ok()?.modified().ok()?, earlier))
         })
         .collect();
@@ -513,13 +848,29 @@ pub async fn install(root: &Path, backend_id: &str) -> Result<(), String> {
     let Some(backend) = known(root, backend_id) else {
         return Ok(());
     };
-    let (Some(archive), Some(launch)) = (backend.archive, backend.launch) else {
+    install_backend(&backend).await
+}
+
+/// Resolves `backend_id` once, downloads its archive if needed, and returns its
+/// launch command.
+pub(crate) async fn install_and_launch(root: &Path, backend_id: &str) -> Result<Launch, String> {
+    let Some(backend) = known(root, backend_id) else {
+        return Err(format!(
+            "Backend \"{backend_id}\" is not an agent this machine knows. Install its CLI, or pick a different agent."
+        ));
+    };
+    install_backend(&backend).await?;
+    launch_of(&backend)
+}
+
+async fn install_backend(backend: &Backend) -> Result<(), String> {
+    let (Some(archive), Some(launch)) = (&backend.archive, &backend.launch) else {
         return Ok(());
     };
     if Path::new(&launch.command).is_file() {
         return Ok(());
     }
-    super::install::fetch(&archive, Path::new(&launch.command))
+    super::install::fetch(archive, Path::new(&launch.command))
         .await
         .map_err(|error| format!("Could not install {}: {error}", backend.name))
 }
@@ -537,6 +888,50 @@ struct Published {
     description: Option<String>,
     #[serde(default)]
     distribution: Option<Distribution>,
+    /// Its site and its repository, as published: shown only through
+    /// [`site_link`]. Anything but a string reads as absent, so one badly
+    /// published address never costs the agent its entry.
+    #[serde(
+        default,
+        deserialize_with = "text_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    website: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "text_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    repository: Option<String>,
+}
+
+fn text_or_none<'de, D: serde::Deserializer<'de>>(fields: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(fields)? {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    })
+}
+
+/// An agent's site as a link the person may press, or `None`. The address
+/// comes from the network and opens in their browser, so only what
+/// [`https`] would download from passes (https to a named host, no user or
+/// password), at most [`MAX_LINK_BYTES`] long; it is handed on as the URL
+/// parser writes it, so what is shown is what opens.
+fn site_link(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.len() > MAX_LINK_BYTES || !https(raw) {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok()?;
+    // A named site, never an address or a bare name: `https://127.0.0.1/`,
+    // `https://2130706433/` and `https://router/` would open the person's
+    // own machine or network.
+    if !matches!(parsed.host(), Some(url::Host::Domain(name)) if name.contains('.') && !name.ends_with('.'))
+    {
+        return None;
+    }
+    let link = String::from(parsed);
+    (link.len() <= MAX_LINK_BYTES).then_some(link)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -701,12 +1096,14 @@ fn folder_for(url: &str) -> String {
 /// A client winget installed counts though its link is not on PATH: the
 /// adapter starts its own copy of the CLI, not the one installed, so a
 /// missing link keeps nothing from running.
+#[cfg(test)]
 fn adapter_missing(machine: &Machine, client: &str, launcher: &str) -> Option<String> {
     missing_from(machine, client, launcher, &which, &winget_program)
 }
 
 /// [`adapter_missing`], with where a command is looked for on PATH and in
 /// winget's packages handed in.
+#[cfg(test)]
 fn missing_from(
     machine: &Machine,
     client: &str,
@@ -714,12 +1111,22 @@ fn missing_from(
     on_path: &dyn Fn(&str) -> Option<PathBuf>,
     in_winget: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Option<String> {
+    missing_command_from(client, launcher, on_path, in_winget, &mut |cmd| {
+        machine.missing(cmd)
+    })
+}
+
+fn missing_command_from(
+    client: &str,
+    launcher: &str,
+    on_path: &dyn Fn(&str) -> Option<PathBuf>,
+    in_winget: &dyn Fn(&str) -> Option<PathBuf>,
+    explain: &mut dyn FnMut(&str) -> String,
+) -> Option<String> {
     if on_path(client).is_none() && in_winget(client).is_none() {
-        return Some(machine.missing(client));
+        return Some(explain(client));
     }
-    on_path(launcher)
-        .is_none()
-        .then(|| machine.missing(launcher))
+    on_path(launcher).is_none().then(|| explain(launcher))
 }
 
 fn npx(package: &str, extra: &[String]) -> Launch {
@@ -826,7 +1233,12 @@ fn fresh(catalogue: &Catalogue, now: i64) -> bool {
 
 fn read_catalogue(root: &Path) -> Option<Catalogue> {
     let bytes = std::fs::read(paths::acp_registry_path(root)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let mut catalogue: Catalogue = serde_json::from_slice(&bytes).ok()?;
+    let mut seen = std::collections::HashSet::with_capacity(catalogue.agents.len());
+    catalogue
+        .agents
+        .retain(|agent| seen.insert(agent.id.clone()));
+    Some(catalogue)
 }
 
 /// Fetches the catalogue when the cached copy is a day old, and says nothing
@@ -1104,8 +1516,15 @@ pub(crate) fn which(command: &str) -> Option<PathBuf> {
     } else {
         vec![String::new()]
     };
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    which_in(command, &std::env::var_os("PATH")?, &extensions)
+}
+
+/// [`which`] over the directories of `path`: only absolute ones, so an empty
+/// or relative entry (`::`, `.`, `bin`) never finds a program in whatever
+/// folder the desk happens to run from.
+fn which_in(command: &str, path: &std::ffi::OsStr, extensions: &[String]) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|directory| directory.is_absolute())
         .flat_map(|directory| {
             extensions
                 .iter()
@@ -1178,6 +1597,23 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// A relative or empty PATH entry never finds a program in the folder the
+    /// desk runs from; an absolute one after it still does. The test runs in
+    /// the crate's folder, where `src/lib.rs` is.
+    #[test]
+    fn a_relative_path_entry_finds_nothing() {
+        let root = scratch("which");
+        std::fs::write(root.join("lib.rs"), "").unwrap();
+        let none = [String::new()];
+        assert!(Path::new("src/lib.rs").is_file());
+        assert_eq!(which_in("lib.rs", "src".as_ref(), &none), None);
+        assert_eq!(which_in("lib.rs", "./src".as_ref(), &none), None);
+        let path =
+            std::env::join_paths([PathBuf::from("src"), PathBuf::new(), root.clone()]).unwrap();
+        assert_eq!(which_in("lib.rs", &path, &none), Some(root.join("lib.rs")));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// A catalogue that cannot be fetched is not asked for again on every
@@ -1482,13 +1918,15 @@ mod tests {
                 .iter()
                 .find(|backend| backend.id == native.id)
                 .unwrap_or_else(|| panic!("{} is missing", native.id));
+            // Grok Build's arguments are those of the CLI found on the machine.
+            let args: &[&str] = if native.id == GROK_BUILD {
+                grok_build::here().args()
+            } else {
+                native.args
+            };
             assert_eq!(
                 found.launch.as_ref().unwrap().args,
-                native
-                    .args
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
+                args.iter().map(ToString::to_string).collect::<Vec<_>>()
             );
         }
         let claude = backends
@@ -1500,6 +1938,37 @@ mod tests {
             claude.launch.as_ref().unwrap().args[1]
                 .starts_with("@agentclientprotocol/claude-agent-acp@")
         );
+    }
+
+    /// Cursor is an alias of Grok Build: one row, whatever the catalogue
+    /// lists, and the old id still finds it by name and by row.
+    #[test]
+    fn cursor_is_grok_build_and_never_a_row_of_its_own() {
+        let root = scratch("alias");
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {
+                    "id": "cursor",
+                    "name": "Cursor",
+                    "description": "Cursor's agent.",
+                    "distribution": {"binary": {}}
+                }
+            ]),
+        );
+        let backends = cached_backends(&root);
+        assert!(backends.iter().all(|backend| backend.id != "cursor"));
+        assert_eq!(
+            backends
+                .iter()
+                .filter(|backend| backend.name == "Grok Build")
+                .count(),
+            1
+        );
+        assert_eq!(known(&root, "cursor").unwrap().id, GROK_BUILD);
+        assert_eq!(name_of(&root, "cursor").as_deref(), Some("Grok Build"));
+        assert!(named("cursor"));
+        assert_eq!(cli_of("cursor"), cli_of(GROK_BUILD));
     }
 
     /// A catalogue entry Hotline was not taught is listed, and the version it
@@ -1706,6 +2175,75 @@ mod tests {
         assert_eq!(launch.args, ["acp"]);
         assert_eq!(muse.archive, None);
         assert!(!ADAPTED.iter().any(|adapted| adapted.client == "muse"));
+    }
+
+    /// The catalogue's own Muse Code (`muse-code`, Meta's release as a
+    /// download) is an alias of Hotline's: one Muse Code is listed, the
+    /// person's own `muse`, and the catalogue's id reads as it, never as the
+    /// download.
+    #[test]
+    fn the_catalogues_muse_code_is_ours_and_never_a_row_of_its_own() {
+        let root = scratch("muse-alias");
+        let target = serde_json::json!({
+            "archive": "https://example.com/muse.tar.gz",
+            "cmd": "./muse"
+        });
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "muse-acp", "name": "Muse Code", "distribution": {"npx": {"package": "@brokkai/muse-acp@99.0.0"}}},
+                {
+                    "id": "muse-code",
+                    "name": "Muse Code",
+                    "description": "Meta's coding agent.",
+                    "distribution": {
+                        "binary": {
+                            "darwin-aarch64": target,
+                            "darwin-x86_64": target,
+                            "linux-x86_64": target,
+                            "linux-aarch64": target,
+                            "windows-x86_64": target
+                        }
+                    }
+                }
+            ]),
+        );
+        let backends = cached_backends(&root);
+        let muses: Vec<&Backend> = backends
+            .iter()
+            .filter(|backend| backend.name == "Muse Code")
+            .collect();
+        assert_eq!(muses.len(), 1, "{muses:?}");
+        assert_eq!(muses[0].id, MUSE);
+        assert!(backends.iter().all(|backend| backend.id != "muse-code"));
+
+        let read = known(&root, "muse-code").unwrap();
+        assert_eq!(read.id, MUSE);
+        assert_eq!(read.archive, None);
+        assert_eq!(read.launch.unwrap().args, ["acp"]);
+        assert_eq!(name_of(&root, "muse-code").as_deref(), Some("Muse Code"));
+        assert!(named("muse-code"));
+        assert_eq!(cli_of("muse-code"), Some("muse"));
+        assert_eq!(canonical("muse-code"), MUSE);
+    }
+
+    /// Each alias names an agent listed under its own id, and no other id
+    /// is read as anything but itself.
+    #[test]
+    fn an_alias_reads_as_its_agent_and_nothing_else_does() {
+        assert_eq!(canonical("cursor"), GROK_BUILD);
+        assert_eq!(canonical("muse-code"), MUSE);
+        for id in [GROK_BUILD, MUSE, "claude-acp", "no-such-agent"] {
+            assert_eq!(canonical(id), id);
+            assert!(!is_alias(id));
+        }
+        assert!(is_alias("cursor") && is_alias("muse-code"));
+        assert!(is_alias("opencode-v2"));
+        assert_eq!(canonical("opencode-v2"), "opencode");
+        for (alias, agent) in ALIASES {
+            assert!(NATIVE.iter().any(|native| native.id == *agent), "{alias}");
+            assert!(!is_alias(agent));
+        }
     }
 
     /// A catalogue entry under a hand-taught adapter's id moves it to the
@@ -2238,6 +2776,482 @@ broken:x:not-a-number:1:::/bin/sh
                 "claude is installed for agent, but the desk runs as hotline. Run the desk as agent (see docs/serve.md), or install claude for hotline."
             ),
             "Claude Code cannot start: claude is installed for agent, but the desk runs as hotline. Run the desk as agent (see docs/serve.md), or install claude for hotline."
+        );
+    }
+
+    /// A stand-in `agy` at `path` that says `version` to `--version`, and
+    /// notes each time it is asked in `asked` beside it.
+    #[cfg(unix)]
+    fn fake_agy(path: &Path, version: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let asked = path.with_extension("asked");
+        std::fs::write(
+            path,
+            format!(
+                "#!/bin/sh\necho \"$* update=${{AGY_CLI_DISABLE_AUTO_UPDATE-unset}}\" >> '{}'\n[ \"$1\" = --version ] && printf '%s\\n' '{version}'\n",
+                asked.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn antigravity_catalogue(root: &Path) {
+        let here = platform().unwrap();
+        write_catalogue(
+            root,
+            serde_json::json!([{
+                "id": "antigravity-acp",
+                "name": "Google Antigravity",
+                "distribution": {"binary": {(here.as_str()): {
+                    "archive": "https://example.com/agy-acp-server.zip",
+                    "cmd": "./agy_acp_server.par"
+                }}}
+            }]),
+        );
+    }
+
+    /// With an `agy` at 1.5.26 or newer, Antigravity runs as `agy acp` under
+    /// the registry's id, with nothing to fetch, whether or not the catalogue
+    /// lists its packaged server; with none, or an older one (1.5.25 takes
+    /// no MCP server over HTTP, so no desk tools), or one that says no
+    /// version, the packaged server is offered as before.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_runs_on_a_new_enough_agy_and_otherwise_on_the_registrys_server() {
+        let root = scratch("agy-gate");
+        antigravity_catalogue(&root);
+
+        for (version, own) in [
+            ("1.5.26", true),
+            ("1.5.27", true),
+            ("2.0.0", true),
+            ("1.5.25", false),
+            ("1.5.22", false),
+            ("1.5.21", false),
+            ("1.4.9", false),
+            ("not a version", false),
+        ] {
+            // A file of its own each, so no version is another's.
+            let agy = root.join(format!("bin-{version}")).join("agy");
+            fake_agy(&agy, version);
+            agy_for_tests(vec![agy.clone()]);
+            let backend = known(&root, "antigravity-acp").unwrap();
+            assert_eq!(backend.unavailable, None, "{version}");
+            assert_eq!(backend.name, "Google Antigravity", "{version}");
+            let started = launch(&root, "antigravity-acp").unwrap();
+            if own {
+                assert_eq!(backend.archive, None, "{version}");
+                assert_eq!(Path::new(&started.command), agy, "{version}");
+                assert_eq!(started.args, ["acp"], "{version}");
+                assert!(started.env.is_empty(), "{version}");
+            } else {
+                assert!(backend.archive.is_some(), "{version}");
+                assert!(started.command.ends_with("agy_acp_server.par"), "{version}");
+            }
+        }
+
+        // No agy at all: the packaged server.
+        agy_for_tests(Vec::new());
+        assert!(known(&root, "antigravity-acp").unwrap().archive.is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Antigravity on `agy` is offered with no catalogue at all, listed once,
+    /// and named as it always was.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_on_agy_needs_no_catalogue_and_is_listed_once() {
+        let root = scratch("agy-alone");
+        let agy = root.join("bin").join("agy");
+        fake_agy(&agy, "1.5.27");
+        agy_for_tests(vec![agy.clone()]);
+        let backends = cached_backends(&root);
+        let listed: Vec<&Backend> = backends
+            .iter()
+            .filter(|backend| backend.id == "antigravity-acp")
+            .collect();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].launch.as_ref().unwrap().command,
+            agy.to_string_lossy()
+        );
+        assert_eq!(
+            name_of(&root, "antigravity-acp").as_deref(),
+            Some("Google Antigravity")
+        );
+        // Listed by the catalogue too: still once, and the person's agy.
+        antigravity_catalogue(&root);
+        let backends = cached_backends(&root);
+        assert_eq!(
+            backends
+                .iter()
+                .filter(|backend| backend.id == "antigravity-acp")
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The first `agy` found that is new enough runs Antigravity: an older
+    /// one first on PATH is passed over for a newer one where agy installs
+    /// itself.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_new_enough_agy_is_the_one_run() {
+        let root = scratch("agy-order");
+        let old = root.join("path").join("agy");
+        let new = root.join("home").join(".local").join("bin").join("agy");
+        fake_agy(&old, "1.5.10");
+        fake_agy(&new, "1.5.27");
+        agy_for_tests(vec![old.clone(), new.clone()]);
+        assert_eq!(agy(), Some(new.clone()));
+        agy_for_tests(vec![new.clone(), old]);
+        assert_eq!(agy(), Some(new));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Antigravity runs on the person's own `agy` when it is new enough,
+    /// else on the registry's packaged server. A copy an earlier build of
+    /// Hotline left in its data folder (`managed-agents/agy/<version>/agy`)
+    /// is never run, however new.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_runs_on_the_persons_agy_else_the_packaged_server_never_a_left_copy() {
+        let root = scratch("agy-discovery");
+        antigravity_catalogue(&root);
+        let launch = |root: &Path| {
+            cached_backends(root)
+                .into_iter()
+                .find(|backend| backend.id == "antigravity-acp")
+                .and_then(|backend| backend.launch)
+                .unwrap()
+        };
+        let left = root
+            .join("managed-agents")
+            .join("agy")
+            .join("1.5.27")
+            .join("agy");
+        fake_agy(&left, "1.5.27");
+        agy_for_tests(Vec::new());
+        let packaged = launch(&root);
+        assert_ne!(packaged.args, ["acp"], "a left copy is not run");
+        assert_ne!(packaged.command, left.to_string_lossy());
+
+        let older_own = root.join("path").join("agy");
+        fake_agy(&older_own, "1.5.21");
+        agy_for_tests(vec![older_own]);
+        assert_ne!(launch(&root).args, ["acp"], "an older own agy is not run");
+
+        let own = root.join("home").join(".local").join("bin").join("agy");
+        fake_agy(&own, "1.5.26");
+        agy_for_tests(vec![own.clone()]);
+        let on_own = launch(&root);
+        assert_eq!(on_own.command, own.to_string_lossy());
+        assert_eq!(on_own.args, ["acp"]);
+        assert!(on_own.env.is_empty(), "the person's own agy updates itself");
+        assert!(
+            !left.with_extension("asked").exists(),
+            "a left copy is not even asked its version"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `agy --version` is asked once per file, told not to update itself, and
+    /// again once the file changes; one that does not answer in time is no
+    /// version.
+    #[cfg(unix)]
+    #[test]
+    fn agys_version_is_asked_once_per_file_and_a_slow_one_is_none() {
+        let root = scratch("agy-version");
+        let agy_path = root.join("agy");
+        fake_agy(&agy_path, "1.5.22");
+        let asked = || {
+            std::fs::read_to_string(agy_path.with_extension("asked"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        assert_eq!(agy_version(&agy_path).as_deref(), Some("1.5.22"));
+        assert_eq!(agy_version(&agy_path).as_deref(), Some("1.5.22"));
+        assert_eq!(asked(), 1);
+        let said = std::fs::read_to_string(agy_path.with_extension("asked")).unwrap();
+        assert_eq!(said.trim(), "--version update=true");
+        // Updated in place: a different file, asked again.
+        fake_agy(&agy_path, "1.5.27.1");
+        assert_eq!(agy_version(&agy_path).as_deref(), Some("1.5.27.1"));
+        assert_eq!(asked(), 2);
+
+        let slow = root.join("slow-agy");
+        std::fs::write(&slow, "#!/bin/sh\nsleep 30\necho 9.9.9\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        assert_eq!(agy_version(&slow), None);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(root);
+    }
+    /// Looking up a single backend resolves only that entry instead of scanning
+    /// every backend in the catalogue, and matches the full listing entry for entry.
+    #[test]
+    fn catalogue_with_repeated_id_keeps_first_in_both_listing_and_known() {
+        let root = tempfile::tempdir().unwrap();
+        let path = paths::acp_registry_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let first_target = serde_json::json!({
+            "archive": "https://example.com/first.tar.gz",
+            "cmd": "./first"
+        });
+        let second_target = serde_json::json!({
+            "archive": "https://example.com/second.tar.gz",
+            "cmd": "./second"
+        });
+        let platforms = |target: &serde_json::Value| {
+            serde_json::json!({
+                "darwin-aarch64": target,
+                "darwin-x86_64": target,
+                "linux-x86_64": target,
+                "linux-aarch64": target,
+                "windows-x86_64": target
+            })
+        };
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": CATALOGUE_FORMAT,
+                "fetchedAt": now_ms(),
+                "agents": [
+                    {
+                        "id": "dup-agent",
+                        "name": "Zebra First",
+                        "distribution": { "binary": platforms(&first_target) }
+                    },
+                    {
+                        "id": "dup-agent",
+                        "name": "Alpha Second",
+                        "distribution": { "binary": platforms(&second_target) }
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let listed: Vec<Backend> = cached_backends(root.path())
+            .into_iter()
+            .filter(|backend| backend.id == "dup-agent")
+            .collect();
+        assert_eq!(
+            listed.len(),
+            1,
+            "repeated catalogue ids must collapse to one row"
+        );
+        assert_eq!(listed[0].name, "Zebra First");
+        assert_eq!(known(root.path(), "dup-agent").as_ref(), Some(&listed[0]));
+    }
+
+    #[test]
+    fn known_resolves_one_backend_without_scanning_all_backends() {
+        let root = tempfile::tempdir().unwrap();
+        let path = paths::acp_registry_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let target = serde_json::json!({
+            "archive": "https://example.com/agent.tar.gz",
+            "cmd": "./agent"
+        });
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": CATALOGUE_FORMAT,
+                "fetchedAt": now_ms(),
+                "agents": [{
+                    "id": "catalogue-agent-0",
+                    "name": "Catalogue Agent 0",
+                    "distribution": {
+                        "binary": {
+                            "darwin-aarch64": target,
+                            "darwin-x86_64": target,
+                            "linux-x86_64": target,
+                            "linux-aarch64": target,
+                            "windows-x86_64": target
+                        }
+                    }
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let all = cached_backends(root.path());
+        let _ = take_cached_backends_calls();
+        for id in [
+            "grok-build",
+            "cursor",
+            "muse-acp",
+            "muse-code",
+            "gemini",
+            "claude-acp",
+            "codex-acp",
+            "antigravity",
+            "catalogue-agent-0",
+            "no-such-agent",
+        ] {
+            let expected = all
+                .iter()
+                .find(|backend| backend.id == canonical(id))
+                .cloned();
+            assert_eq!(known(root.path(), id), expected, "mismatch for {id}");
+        }
+        assert_eq!(
+            take_cached_backends_calls(),
+            0,
+            "known() must not scan all backends"
+        );
+    }
+
+    /// An agent's site comes from the network and opens in the person's
+    /// browser: only an https address to a named host, with no user or
+    /// password in it and of a sane length, is ever a link.
+    #[test]
+    fn only_a_plain_https_site_is_a_link() {
+        assert_eq!(
+            site_link("https://opencode.ai").as_deref(),
+            Some("https://opencode.ai/")
+        );
+        assert_eq!(
+            site_link("  https://x.ai/cli ").as_deref(),
+            Some("https://x.ai/cli")
+        );
+        for refused in [
+            "http://example.com/",
+            "javascript:alert(1)",
+            "JavaScript://example.com/%0Aalert(1)",
+            "file:///etc/passwd",
+            "data:text/html,hi",
+            "ftp://example.com/",
+            "https://user:secret@example.com/",
+            "https://user@example.com/",
+            "https://",
+            "https://127.0.0.1/",
+            "https://[::1]/",
+            "https://localhost/",
+            "https://192.168.1.1:8443/admin",
+            "https://2130706433/",
+            "https://0x7f.1/",
+            "https://router/",
+            "//example.com/",
+            "/relative/path",
+            "not a url",
+            "",
+        ] {
+            assert_eq!(site_link(refused), None, "{refused}");
+        }
+        let fits = format!("https://example.com/{}", "a".repeat(MAX_LINK_BYTES - 20));
+        assert_eq!(fits.len(), MAX_LINK_BYTES);
+        assert_eq!(site_link(&fits), Some(fits.clone()));
+        assert_eq!(site_link(&format!("{fits}a")), None, "over-long");
+    }
+
+    /// A catalogue agent links its site, else its repository; an address that
+    /// is not a link is passed over, and one published as anything but text
+    /// reads as absent without costing the agent its entry.
+    #[test]
+    fn a_catalogue_agent_links_its_site_else_its_repository() {
+        let root = scratch("catalogue-links");
+        let npx = |id: &str| serde_json::json!({"npx": {"package": format!("{id}@1.0.0")}});
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "site", "distribution": npx("site"), "website": "https://site.example/", "repository": "https://github.com/x/site"},
+                {"id": "repo", "distribution": npx("repo"), "repository": "https://github.com/x/repo"},
+                {"id": "bad-site", "distribution": npx("bad-site"), "website": "javascript:alert(1)", "repository": "https://github.com/x/bad-site"},
+                {"id": "plain", "distribution": npx("plain"), "website": "http://plain.example/"},
+                {"id": "odd", "distribution": npx("odd"), "website": 42, "repository": {"url": "https://github.com/x/odd"}},
+                {"id": "bare", "distribution": npx("bare")},
+            ]),
+        );
+        let listed = cached_backends(&root);
+        let link = |id: &str| {
+            listed
+                .iter()
+                .find(|backend| backend.id == id)
+                .unwrap_or_else(|| panic!("{id} is listed"))
+                .link
+                .clone()
+        };
+        assert_eq!(link("site").as_deref(), Some("https://site.example/"));
+        assert_eq!(link("repo").as_deref(), Some("https://github.com/x/repo"));
+        assert_eq!(
+            link("bad-site").as_deref(),
+            Some("https://github.com/x/bad-site")
+        );
+        assert_eq!(link("plain"), None);
+        assert_eq!(link("odd"), None);
+        assert_eq!(link("bare"), None);
+        assert_eq!(known(&root, "site").unwrap().link, link("site"));
+    }
+
+    /// Every agent Hotline was taught by hand links its own official page,
+    /// and each of those passes the same rule as the catalogue's.
+    #[test]
+    fn every_hand_taught_agent_links_its_own_site() {
+        for link in NATIVE
+            .iter()
+            .map(|native| native.link)
+            .chain(ADAPTED.iter().map(|adapted| adapted.link))
+            .chain([ANTIGRAVITY_LINK])
+        {
+            assert_eq!(site_link(link).as_deref(), Some(link), "{link}");
+        }
+        let root = scratch("hand-taught-links");
+        for backend in cached_backends(&root) {
+            let taught = NATIVE.iter().any(|native| native.id == backend.id)
+                || ADAPTED.iter().any(|adapted| adapted.id == backend.id);
+            if taught {
+                assert!(backend.link.is_some(), "{}", backend.id);
+            }
+        }
+    }
+
+    /// A cache written before sites were kept still reads, its agents with
+    /// no link, and is refetched rather than kept for its day: the refetch
+    /// brings the links, and the cache on disk keeps them.
+    #[tokio::test]
+    async fn a_cache_from_before_links_reads_and_gains_them_on_the_next_refresh() {
+        let root = scratch("old-cache-links");
+        let path = paths::acp_registry_path(&root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": 2,
+                "fetchedAt": now_ms(),
+                "agents": [{"id": "amp", "name": "Amp", "distribution": {"npx": {"package": "amp@1.0.0"}}}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let amp = || {
+            cached_backends(&root)
+                .into_iter()
+                .find(|backend| backend.id == "amp")
+                .expect("amp is listed")
+        };
+        assert_eq!(amp().link, None);
+        assert!(!fresh(&read_catalogue(&root).unwrap(), now_ms()));
+
+        let body = r#"{"agents": [{"id": "amp", "name": "Amp", "website": "https://ampcode.com", "repository": "https://github.com/x/amp", "distribution": {"npx": {"package": "amp@1.0.0"}}}]}"#;
+        refresh_catalogue(&root, &endpoint(200, body, None).await).await;
+        assert_eq!(amp().link.as_deref(), Some("https://ampcode.com/"));
+        assert!(fresh(&read_catalogue(&root).unwrap(), now_ms()));
+        let cached: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(cached["agents"][0]["website"], "https://ampcode.com");
+        assert_eq!(
+            cached["agents"][0]["repository"],
+            "https://github.com/x/amp"
         );
     }
 }

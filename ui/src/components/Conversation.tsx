@@ -1,9 +1,8 @@
-import { type ReactNode, type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Persona, TranscriptEvent } from "../generated/contract";
+import { type ReactNode, type ComponentProps, memo, useCallback, useEffect, useMemo, useState } from "react";
+import type { Attachment, TranscriptEvent } from "../generated/contract";
 import { type Activity, awaitingSubagents, isWorking, shownState } from "../activity";
 import { openComputer, useComputerViewer } from "../computer";
 import { WarningIcon } from "../icons";
-import { type Call as CallSession, useCall, useCallSnapshot } from "../voice/call";
 import { carry } from "../serverFiles";
 import { sends, unlanded, useReturned, useSends } from "../sends";
 import { dmOf, notUpdating, useThread } from "../tape";
@@ -11,16 +10,15 @@ import { useAsides, withAsides } from "../asides";
 import { inboxWork, itemsOf, useInbox } from "../inbox";
 import { usePeople } from "../avatars";
 import { glowOf } from "../bubbles";
-import { Avatar } from "../ui/Avatar";
 import { Band } from "../ui/Band";
 import { wire, type RosterEntry } from "../wire";
 import { useBackgroundRosters } from "../deskWatch";
 import { useActiveDesk } from "../desks";
 import { BrowserPip } from "./BrowserPip";
-import { CallStatus } from "./Call";
 import { Composer, isDown } from "./Composer";
 import { PillRow } from "./NamePill";
 import { Starters, untouched } from "./Starters";
+import { StatusRow } from "./StatusPill";
 import { useNeedsYou } from "./NeedsYou";
 import { reactionQuote, Transcript, type ReactTarget, type ReplyTarget, type ThreadRef } from "./Transcript";
 
@@ -134,7 +132,7 @@ export function Conversation({
 	/* A refusal the core handed up: a chapter that would not open, a message
 	 * that would not send. The band is the one place with room for a sentence. */
 	const [refused, setRefused] = useState<string | null>(null);
-	/* The mark at work, carried in the composer's bottom row rather than on a card of its own. */
+	/* The mark at work, carried in the status pill above the message box (StatusPill.tsx). */
 	const [mark, setMark] = useState<{ activity: Activity; sleeping: boolean } | null>(null);
 	/* A teammate that is not running is started on the way, and the words
 	 * wait for it: a start that is refused is the reason shown, where a send
@@ -216,7 +214,11 @@ export function Conversation({
 		[personaId, startThen],
 	);
 	// The composer's Interrupt and Esc redirect the turn; they are never the person's Stop of a colleague's answer.
-	const cancel = useCallback(() => void wire.command("session.cancel", { personaId, interrupt: true }), [personaId]);
+	// A refused stop is said as a refused send is: the turn goes on, and it must not look stopped.
+	const cancel = useCallback(
+		() => void wire.command("session.cancel", { personaId, interrupt: true }).catch((error: unknown) => setRefused(error instanceof Error ? error.message : String(error))),
+		[personaId],
+	);
 	/* The first conversation, before a word: what the starter card reads.
 	 * A line on its way (`saying`) already ends it. */
 	const fresh = loaded && !saying && untouched(events, olderOnDesk);
@@ -279,13 +281,20 @@ export function Conversation({
 	 * reopened is a standing fact rather than an event, so it stays on the
 	 * greyed menu item, read at the moment somebody goes looking for it. */
 
+	/* What the status pill says: what waits on the person first, else the mark at work. A
+	 * press opens the running turn's path in the pane, the same press as the line under a
+	 * reply, or folds the card. The card, or the peek while the teammate works, opens as the
+	 * message box's first row; with nothing at work the peek stands on the box's top. */
+	const status =
+		needs.work ?? (mark !== null ? { ...mark, open: workOpen === null, onToggle: () => onOpenWork(null) } : undefined);
+	const above = needs.above ?? (dock !== undefined ? <div className="work-dock">{dock}</div> : null);
 	/* A conversation the desk would not open is not live, whatever it shows. */
 	const notice = session.error !== undefined && session.error !== "" ? session.error : (said ?? refused ?? convSends.notice ?? notUpdating(unwatched));
 	return (
 		<section className="conversation pane" data-glow={glowOf(persona.bubble, persona.id)} aria-label={`Conversation with ${persona.name}`}>
 			{/* The band floats over the conversation, which scrolls under its keys, and a refusal hangs under it. */}
 			<div className={callBar === undefined ? "float-head" : "contents"}>
-				<ConversationBand {...{ entry, roster, callBar, pill }} />
+				<ConversationBand {...{ callBar, pill }} />
 				{notice !== null && (
 					<p role="status" className="flex shrink-0 items-center gap-2 bg-danger-soft px-4 py-1.5 text-sm text-ink">
 						<WarningIcon className="shrink-0 text-danger" />
@@ -321,6 +330,8 @@ export function Conversation({
 					onOpenWork={onOpenWork}
 					workOpen={workOpen}
 					onProviders={onProviders}
+					// Blank while the tape loads too, so a new conversation never shows another face before its opener.
+					opener={fresh || !loaded}
 				/>
 				<BrowserPip personaId={personaId} name={persona.name} view={session.browser} />
 				{fresh && (
@@ -328,24 +339,9 @@ export function Conversation({
 						<Starters persona={persona} onPick={(text) => setRefill({ text, attachments: [], nonce: Date.now() })} />
 					</div>
 				)}
+				<StatusRow status={status} />
 				<Composer
-					{...(needs.above !== null
-						? { above: needs.above }
-						: dock !== undefined
-							? { above: <div className="work-dock">{dock}</div> }
-							: {})}
-					{...(needs.work !== undefined
-						? { work: needs.work }
-						: mark !== null
-							? {
-									work: {
-										...mark,
-										// The running turn's path, in the pane: the same press as the line under a reply.
-										open: workOpen === null,
-										onToggle: () => onOpenWork(null),
-									},
-								}
-							: {})}
+					{...(above !== null && (status === undefined || status.open) ? { above, aboveInside: status !== undefined } : {})}
 					onDraftChange={setDraftHasContent}
 					personaId={personaId}
 					name={persona.name}
@@ -372,50 +368,23 @@ export function Conversation({
  * The conversation's band, floating over it (owner, 2026-11-29): the pill
  * centred over the column, the teammate's face and name and what must not be
  * missed, in the phone's shape, with the count key that opens the
- * conversation's menu standing over its right end (MenuKey). On a call to
- * this teammate the call's card stands there in their place, its face
- * leading it, and the key stands at the right of the band under it. It
- * follows room state, independently of streamed body changes.
+ * conversation's menu standing over its right end (MenuKey). On a call the
+ * band keeps the window's top line, the pill and the key on it as at rest,
+ * and the call's line hangs under it (owner 2026-12-08: "up and out of the
+ * talking box"). It follows room state, independently of streamed body
+ * changes.
  */
-const ConversationBand = memo(function ConversationBand({
-	entry, roster, callBar, pill,
-}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "pill">) {
-	const { persona } = entry;
-	// The call on the line, when it is to this teammate: its face then leads the call card.
-	const liveCall = useCall();
-	const ourCall = callBar !== undefined && liveCall !== null && liveCall.target?.personaId === persona.id ? liveCall : null;
-	if (ourCall === null && callBar === undefined)
-		return (
-			<Band floating>
-				<PillRow pill={pill} />
-			</Band>
-		);
+export const ConversationBand = memo(function ConversationBand({ callBar, pill }: Pick<ComponentProps<typeof Conversation>, "callBar" | "pill">) {
+	const band = (
+		<Band floating>
+			<PillRow pill={pill} />
+		</Band>
+	);
+	if (callBar === undefined) return band;
 	return (
-			<div className="call-head" data-face={ourCall !== null ? "" : undefined}>
-				{/* On a call to this teammate its face grows to the card's full height, ringed. */}
-				{ourCall !== null && <CallFace call={ourCall} persona={persona} />}
-				<Band>
-					{ourCall !== null ? <CallStatus call={ourCall} roster={roster} /> : pill}
-				</Band>
-				{callBar}
-			</div>
+		<>
+			{band}
+			{callBar}
+		</>
 	);
 });
-
-/**
- * On a call to this teammate its face fills the call card's height beside
- * the name and the call's row, ringed green while the line is live and
- * swelling with the voice (dim while held or ending), so nothing else on the
- * card needs to show who it is. The level is set straight from the call,
- * sixty times a second, without re-rendering.
- */
-function CallFace({ call, persona }: { call: CallSession; persona: Persona }) {
-	const phase = useCallSnapshot(call).phase;
-	const ring = useRef<HTMLSpanElement>(null);
-	useEffect(() => call.watchLevel((level) => ring.current?.style.setProperty("--level", level.toFixed(3))), [call]);
-	return (
-		<span ref={ring} className="call-face" data-phase={phase}>
-			<Avatar id={persona.id} name={persona.name} size={56} hash={persona.avatar?.hash} />
-		</span>
-	);
-}

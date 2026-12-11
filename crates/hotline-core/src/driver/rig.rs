@@ -369,35 +369,49 @@ impl InProcess {
             *lock(&self.tier) = None;
             return Ok(self.info(&keys));
         }
-        let Some(tier) =
-            tier_of(value).filter(|tier| self.keys.tiers(&model).iter().any(|one| one == tier))
-        else {
+        let tiers = self.keys.tiers(&model);
+        let Some(tier) = tier_of(value).filter(|tier| tiers.iter().any(|one| one == tier)) else {
             let label = models::label_of(&model).unwrap_or(model);
             return Err(format!("{value} is not a speed {label} offers."));
         };
         *lock(&self.tier) = Some(tier.to_string());
-        Ok(self.info(&keys))
+        let levels = self.keys.efforts(&model);
+        let choices = self.choices(&keys);
+        Ok(self.info_with(model, levels, tiers, choices))
     }
 
     fn info(&self, keys: &HashMap<String, ProviderAuth>) -> DriverInfo {
         let model = lock(&self.model).clone();
+        let levels = self.keys.efforts(&model);
+        let tiers = self.keys.tiers(&model);
+        let choices = self.choices(keys);
+        self.info_with(model, levels, tiers, choices)
+    }
+
+    fn info_with(
+        &self,
+        model: String,
+        levels: Vec<String>,
+        tiers: Vec<String>,
+        choices: Vec<ConfigChoice>,
+    ) -> DriverInfo {
         let effort = lock(&self.effort).clone();
         let tier = lock(&self.tier).clone();
         let metadata = self.keys.model_metadata();
-        let mut configs = effort_config(self.keys.efforts(&model), effort.as_deref());
-        configs.extend(speed_config(&self.keys.tiers(&model), tier.as_deref()));
+        let mut configs = effort_config(levels, effort.as_deref());
+        configs.extend(speed_config(&tiers, tier.as_deref()));
         DriverInfo {
             agent_name: AGENT_NAME.to_string(),
             capabilities: crate::contract::SessionCapabilities {
                 active_input: true,
                 ..Default::default()
             },
-            models: self.choices(keys),
+            models: choices,
             model_label: metadata
                 .get(&*models::base_id(&model))
                 .map(|model| model.name.clone())
                 .or_else(|| models::label_of(&model)),
-            current_model_id: model.clone(),
+            current_model_id: model,
             configs,
             ..DriverInfo::default()
         }
@@ -485,7 +499,7 @@ impl Driver for InProcess {
             );
         }
         *lock(&self.mcp) = Some(connected);
-        Ok(self.info(&keys))
+        Ok(self.info_with(model, levels, tiers, choices))
     }
 
     async fn prompt(
@@ -587,8 +601,8 @@ impl Driver for InProcess {
         *lock(&self.model) = model_id.to_string();
         // A model switch keeps the effort only when the new model lists it;
         // otherwise the new model's blank default stands.
+        let levels = self.keys.efforts(model_id);
         {
-            let levels = self.keys.efforts(model_id);
             let mut effort = lock(&self.effort);
             if !effort
                 .as_ref()
@@ -598,8 +612,8 @@ impl Driver for InProcess {
             }
         }
         // And the tier, only when the new model's listing gives it.
+        let tiers = self.keys.tiers(model_id);
         {
-            let tiers = self.keys.tiers(model_id);
             let mut tier = lock(&self.tier);
             if tier
                 .as_ref()
@@ -608,7 +622,8 @@ impl Driver for InProcess {
                 *tier = None;
             }
         }
-        Ok(self.info(&keys))
+        let choices = self.choices(&keys);
+        Ok(self.info_with(model_id.to_string(), levels, tiers, choices))
     }
 
     async fn set_config(&self, config_id: &str, value: &str) -> Result<DriverInfo, String> {
@@ -623,14 +638,18 @@ impl Driver for InProcess {
         let levels = self.keys.efforts(&model);
         if value.is_empty() {
             *lock(&self.effort) = models::default_effort(&levels);
-            return Ok(self.info(&keys));
+            let tiers = self.keys.tiers(&model);
+            let choices = self.choices(&keys);
+            return Ok(self.info_with(model, levels, tiers, choices));
         }
         if !levels.iter().any(|id| id == value) {
             let label = models::label_of(&model).unwrap_or(model);
             return Err(format!("{value} is not an effort {label} offers."));
         }
         *lock(&self.effort) = Some(value.to_string());
-        Ok(self.info(&keys))
+        let tiers = self.keys.tiers(&model);
+        let choices = self.choices(&keys);
+        Ok(self.info_with(model, levels, tiers, choices))
     }
 }
 

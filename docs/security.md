@@ -2841,18 +2841,26 @@ it lets a colleague use another's tools.
   advertised on the local network for its two minutes as
   `_hotline._tcp.local.`, through `mdns-sd` (pinned 0.22.1, default
   features off, `remote/found/mdns.rs`). The advertisement says six things
-  and nothing else: `v`, `kind`, the desk's name, its Noise key, `c` (a
+  and nothing else: `v`, `kind`, the desk's name (plain, 40 characters,
+  so it fits a TXT entry), its Noise key, `c` (a
   SHA-256 commitment to a 32-byte nonce `nb` made with the window) and the
   generation. Never the secret, `nb`, the desk id, the relay or public
   address. It is on only the listener's private addresses (10/8,
   172.16/12, 192.168/16, fc00::/7) and only the interfaces holding them;
-  none, no advertisement. It ends with a goodbye when any claim takes the
+  none, no advertisement. Discovery runs on one network, the interface
+  holding the default route's address (`network::addresses` puts it
+  first), its private addresses only: advertised on, looked on, a found
+  claim's peer and a row's addresses all held to it, never a bridge to a
+  teammate's computer, a VPN or a tunnel; no default route, nothing
+  advertised and an empty look (`found::home`). It ends with a goodbye when any claim takes the
   window, or it is cancelled, replaced, expires or Remote stops. Add a
   desk's Link desks page looks (`desks.discover`, `Seat::Desk` only, on a
   desktop app's own Remote; capability `deskDiscovery`): one daemon, two
   queries in its first two seconds, then only listening, for at most two
   minutes or until the page closes, a row is pressed or another look
-  starts; no retry. Whatever it hears is hostile: a row needs `v` 1, kind
+  starts, it holds eight rows, or its library keeps more than 256 cached
+  PTR, SRV, TXT and address records or cannot say how many (`get_metrics`,
+  read each time it reads); no retry. An ended look keeps its rows. Whatever it hears is hostile: a row needs `v` 1, kind
   desk, a 32-byte key and commitment, a key not this desk's, a generation
   at the floor, and at least one address that passes
   `client::dial_back_at` and is private, inside a subnet of one of this
@@ -2864,8 +2872,10 @@ it lets a colleague use another's tools.
   desk takes it only on a window advertised now, as a link claim, that
   arrived on its own listener from a private address on one of its
   subnets: the peer address comes from the accepted TCP connection
-  (`admission::Permit::peer`), and a claim the relay carried has none, so
-  it is refused (`found`), with no nonce, and the window stays open. Its
+  (`admission::Permit::peer`), and a claim the relay carried has none.
+  A found claim refused for any of these is answered as a closed window
+  is, with nothing (no nonce, and no word that a window is open), and the
+  window stays open. Its
   answer reveals `nb` once: a window whose found claim was answered never
   takes another claim, even when the answer could not be sent. The six
   digits are SHA-256("hotline/found-code/1" ‖ A's key ‖ B's key ‖ `na` ‖

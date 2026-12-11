@@ -592,18 +592,18 @@
 		display: block;
 		width: 100%;
 		min-height: 28px;
-		padding: 5px 8px;
-		border: 0;
+		/* The ring is a border, and the padding gives its width back, so the text stands where it did. */
+		padding: calc(5px - var(--hairline)) calc(8px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--well);
 		color: var(--ink);
 		font-size: var(--text-md);
 		line-height: 18px;
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		transition: box-shadow var(--dur-press) var(--ease-out);
+		transition: border-color var(--dur-press) var(--ease-out);
 	}
 	.field:focus {
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		border-color: var(--line-strong);
 	}
 	.field:disabled {
 		opacity: 0.5;
@@ -885,6 +885,15 @@
 		background: var(--on-accent);
 		transform: translateX(10px);
 	}
+	/* On a 1x screen a knob of 13 at 1.5 snaps a pixel to one side of its track; 12 at 2 is centred. */
+	@media not (min-resolution: 2dppx) {
+		.switch::after {
+			top: 2px;
+			left: 2px;
+			width: 12px;
+			height: 12px;
+		}
+	}
 	.switch:disabled {
 		opacity: 0.5;
 	}
@@ -893,10 +902,11 @@
 	.segmented {
 		display: inline-flex;
 		height: var(--key);
-		padding: 2px;
+		/* The ring is a border; the padding gives its width back, so the segments stand where they did. */
+		padding: calc(2px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--well);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 	}
 	.segment {
 		display: inline-flex;
@@ -942,18 +952,17 @@
 		font-size: var(--text-sm);
 		font-weight: 500;
 		color: var(--ink-3);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		border: var(--hairline) solid var(--line);
 	}
 	.day-toggle[aria-pressed="true"] {
 		background: var(--pop);
 		color: var(--ink);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line-strong);
+		border-color: var(--line-strong);
+		box-shadow: var(--top-light);
 	}
 	/* The keyboard's place, as a field shows it: a brighter edge. */
 	.day-toggle:focus-visible {
-		box-shadow: inset 0 0 0 var(--hairline) var(--ink-3);
+		border-color: var(--ink-3);
 	}
 
 	/* ---------------------------------------------------------------- menu
@@ -1953,10 +1962,12 @@
 		min-width: 0;
 		flex-direction: column;
 		gap: 6px;
-		padding: 10px 12px 11px;
+		padding: calc(10px - var(--hairline)) calc(12px - var(--hairline)) calc(11px - var(--hairline));
+		border: var(--hairline) solid var(--line);
+		border-top-color: color-mix(in srgb, var(--line), white var(--top-lit));
 		border-radius: var(--radius-card);
 		background: var(--raised);
-		box-shadow: var(--top-light), inset 0 0 0 var(--hairline) var(--line);
+		box-shadow: var(--top-light-in);
 		transition: background var(--dur-press) var(--ease-out);
 	}
 	.source-card:hover {
@@ -2284,10 +2295,10 @@
 		margin: 0 !important;
 		max-height: 320px;
 		overflow: auto;
-		padding: 7px 9px;
+		padding: calc(7px - var(--hairline)) calc(9px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--well);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
 		line-height: 1.5;
@@ -2655,8 +2666,9 @@
 		flex-shrink: 0;
 		align-items: center;
 	}
+	/* 1.5 at 2x, a whole pixel at 1x, where half a pixel of it drew on one side only. */
 	.favicons > .favicon {
-		box-shadow: 0 0 0 1.5px var(--canvas);
+		box-shadow: 0 0 0 calc(2px - var(--hairline)) var(--canvas);
 	}
 	.favicons > .favicon + .favicon {
 		margin-left: -2px;
@@ -2979,10 +2991,12 @@
 		line-height: var(--text-read--line-height);
 		color: var(--ink-2);
 	}
+	/* Its ring is a border, clear until it is disabled, so the key keeps its size in both states. */
 	.wz-cta {
 		height: 38px;
 		min-width: 132px;
-		padding: 0 20px;
+		padding: 0 calc(20px - var(--hairline));
+		border: var(--hairline) solid transparent;
 		border-radius: 999px;
 		font-weight: 600;
 	}
@@ -2990,7 +3004,8 @@
 	 * read as waiting in either theme. */
 	.wz-cta:disabled {
 		background: transparent;
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		border-color: var(--line);
+		box-shadow: none;
 		color: color-mix(in oklab, var(--ink) 40%, transparent);
 		opacity: 1;
 	}
@@ -3126,7 +3141,7 @@
 		height: 48px;
 		min-width: 0;
 		gap: 12px;
-		padding: 0 7px 0 22px;
+		padding: 0 calc(7px - var(--hairline)) 0 calc(22px - var(--hairline));
 		border-radius: 999px;
 		font-size: 16px;
 		font-weight: 600;
@@ -3253,7 +3268,7 @@
 		border-radius: 50%;
 		background: color-mix(in oklab, var(--bubble-mark) 30%, var(--canvas));
 		box-shadow:
-			0 0 0 1.5px color-mix(in oklab, var(--bubble-mark) var(--edge), transparent),
+			0 0 0 calc(2px - var(--hairline)) color-mix(in oklab, var(--bubble-mark) var(--edge), transparent),
 			0 12px 24px -10px var(--drop);
 	}
 	.wz-member-face > img {
@@ -3378,12 +3393,12 @@
 		flex: none;
 		align-items: center;
 		gap: 6px;
-		padding: 0 12px 0 8px;
+		padding: 0 calc(12px - var(--hairline)) 0 calc(8px - var(--hairline));
+		border: var(--hairline) solid var(--line);
+		border-top-color: color-mix(in srgb, var(--line), white var(--top-lit));
 		border-radius: 999px;
 		background: var(--pop);
-		box-shadow:
-			inset 0 0 0 var(--hairline) var(--line),
-			var(--top-light);
+		box-shadow: var(--top-light-in);
 		font-size: var(--text-md);
 		line-height: 1;
 		font-weight: 500;
@@ -3391,7 +3406,7 @@
 		color: var(--ink);
 		transition:
 			background-color var(--dur-press) var(--ease-out),
-			box-shadow var(--dur-press) var(--ease-out),
+			border-color var(--dur-press) var(--ease-out),
 			scale var(--dur-press) var(--ease-out);
 	}
 	.wz-pill[data-quiet] .agent-mark {
@@ -3399,9 +3414,8 @@
 	}
 	.wz-pill:hover:not(:disabled) {
 		background: var(--pressed);
-		box-shadow:
-			inset 0 0 0 var(--hairline) var(--line-strong),
-			var(--top-light);
+		border-color: var(--line-strong);
+		border-top-color: color-mix(in srgb, var(--line-strong), white var(--top-lit));
 	}
 	.wz-pill:active:not(:disabled) {
 		scale: 0.97;
@@ -3418,16 +3432,17 @@
 	 * whole pixel, and lifts again under the pointer, so it reads as a key
 	 * on sight rather than a tag. Light keeps white pills on the wash. */
 	:root:not([data-theme="light"]) .wz-pill {
+		padding: 0 11px 0 7px;
+		border-width: 1px;
+		border-color: var(--line-strong);
+		border-top-color: color-mix(in srgb, var(--line-strong), white var(--top-lit));
 		background: var(--pressed);
-		box-shadow:
-			inset 0 0 0 1px var(--line-strong),
-			var(--top-light);
+		box-shadow: none;
 	}
 	:root:not([data-theme="light"]) .wz-pill:hover:not(:disabled) {
 		background: color-mix(in oklab, var(--pressed) 88%, var(--ink));
-		box-shadow:
-			inset 0 0 0 1px color-mix(in oklab, var(--line-strong) 60%, var(--ink-3)),
-			var(--top-light);
+		border-color: color-mix(in oklab, var(--line-strong) 60%, var(--ink-3));
+		border-top-color: color-mix(in srgb, color-mix(in oklab, var(--line-strong) 60%, var(--ink-3)), white var(--top-lit));
 	}
 	/* The key services: every row a row's full height, a name alone on its middle. */
 	.wz-rows.wz-keys > .menu-row {
@@ -3445,13 +3460,13 @@
 	}
 	/* The one way forward when nothing is ready: Hotline Agent's Connect in the accent. */
 	.set-key[data-lead] {
+		border-color: transparent;
 		background: var(--accent);
-		box-shadow: none;
 		color: var(--on-accent);
 	}
 	.set-key[data-lead]:hover:not(:disabled) {
+		border-color: transparent;
 		background: var(--accent-hover);
-		box-shadow: none;
 		color: var(--on-accent);
 	}
 	/* Hotline Agent's account forms (ConnectProvider, flat): Settings' rows in the column. */
@@ -3589,6 +3604,8 @@
 		min-width: 0;
 		max-width: 43rem;
 		margin: 0 auto 12px;
+		/* Centred on a whole pixel, as every centred column is: an odd leftover put its rings on a half. */
+		margin-left: round(down, calc((100% - min(100%, 43rem)) / 2), 1px);
 		padding: 0;
 		border: 0;
 	}
@@ -3613,9 +3630,9 @@
 		height: 30px;
 		max-width: 100%;
 		align-items: center;
-		padding: 0 12px;
+		padding: 0 calc(12px - var(--hairline));
+		border: var(--hairline) solid var(--line-strong);
 		border-radius: 15px;
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
 		font-size: var(--text-md);
 		white-space: nowrap;
 		color: var(--ink-2);
@@ -3652,10 +3669,10 @@
 	}
 	.nt-chip {
 		height: 24px;
-		padding: 0 10px;
+		padding: 0 calc(10px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: 999px;
 		background: var(--fill-hover);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		color: var(--ink-2);
 		font-size: var(--text-sm);
 		transition: background-color var(--dur-press) var(--ease-out);
@@ -3665,7 +3682,7 @@
 	}
 	.nt-chip[data-on] {
 		background: var(--accent-soft);
-		box-shadow: inset 0 0 0 var(--hairline) color-mix(in oklch, var(--accent) 60%, transparent);
+		border-color: color-mix(in oklch, var(--accent) 60%, transparent);
 		color: var(--accent-ink);
 	}
 	.nt-folds {
@@ -3784,15 +3801,15 @@
 		content: "";
 		position: absolute;
 		inset: 2px;
+		border: var(--hairline) solid var(--line);
 		border-radius: 50%;
 		background: var(--swatch-mark);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 	}
 	.swatch[data-bubble] {
 		--swatch-mark: var(--bubble-mark);
 	}
 	.swatch:hover::before {
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		border-color: var(--line-strong);
 	}
 	.swatch[data-on] {
 		border-color: var(--ink-2);
@@ -3992,8 +4009,8 @@
 		height: 28px;
 		flex: none;
 		place-items: center;
+		border: var(--hairline) solid var(--line-strong);
 		border-radius: 50%;
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
 		color: var(--ink-2);
 	}
 	.rail-add:hover {
@@ -4576,6 +4593,8 @@
 		width: 100%;
 		max-width: 560px;
 		margin: 0 auto;
+		/* Centred on a whole pixel: an odd leftover put every field and key in it on a half. */
+		margin-left: round(down, calc((100% - min(100%, 560px)) / 2), 1px);
 		padding: 16px 24px 40px;
 	}
 	/* A column pane's title (Settings, a server) stands on
@@ -4586,10 +4605,10 @@
 	 * there is one, stays at the band's head and the title keeps its room
 	 * after it (26px: the key, less its -4px pull, and the row's 4px gap). */
 	.band-row > .pane-title {
-		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) + 12px));
+		margin-left: max(0px, calc(max(0px, round(down, (100% - 544px) / 2, 1px)) + 12px));
 	}
 	.band-row > .btn-icon + .pane-title {
-		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) - 14px));
+		margin-left: max(0px, calc(max(0px, round(down, (100% - 544px) / 2, 1px)) - 14px));
 	}
 	/* A pane whose form is its own narrower column (a new teammate) keeps
 	 * its title at the band's head, as every width shows it at 520. */
@@ -4659,7 +4678,7 @@
 	 * every width: the gutter for the marks stands outside the column, and a
 	 * row's fill reaches past it only as far as the pane leaves room. */
 	.thread-place {
-		--px: max(4px, calc((100% - 46rem) / 2 + 4px));
+		--px: max(4px, calc(round(down, (100% - 46rem) / 2, 1px) + 4px));
 		--over: min(8px, var(--px));
 		position: relative;
 		isolation: isolate;
@@ -4681,10 +4700,11 @@
 	 * phone's solid pill (its raised fill and hairline), with the window's
 	 * light along the top and a soft lift off what is under it. */
 	.lifted {
+		border: var(--hairline) solid var(--line);
+		border-top-color: color-mix(in srgb, var(--line), white var(--top-lit));
 		background: var(--raised);
 		box-shadow:
-			var(--top-light),
-			inset 0 0 0 var(--hairline) var(--line),
+			var(--top-light-in),
 			0 2px 10px oklch(0% 0 0 / 0.28);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
@@ -4715,16 +4735,16 @@
 		height: 30px;
 		align-items: center;
 		gap: 7px;
-		padding: 0 13px 0 5px;
+		/* Less the ring (a border, .lifted), so the face and words stand where they did. */
+		padding: 0 calc(13px - var(--hairline)) 0 calc(5px - var(--hairline));
 		border-radius: 15px;
 		color: var(--ink);
 		text-align: left;
-		box-shadow:
-			var(--top-light),
-			inset 0 0 0 var(--hairline) var(--line);
+		/* Lit along the top (.lifted), without its drop. */
+		box-shadow: var(--top-light-in);
 	}
 	.name-pill:not(:has(.name-pill-face)) {
-		padding-left: 12px;
+		padding-left: calc(12px - var(--hairline));
 	}
 	/* The desk is reconnecting, past the grace (calm.ts): the pill keeps its name and words,
 	 * and a short amber arc goes slowly round its edge, a lap every five seconds. Still with
@@ -4735,8 +4755,10 @@
 	.name-pill[data-reconnecting]::after {
 		content: "";
 		position: absolute;
-		inset: 0;
-		padding: 1.5px;
+		/* Over the pill's ring, which is its border. 1.5 at 2x, a whole pixel at 1x: a half
+		 * pixel of ring drew thicker on one side. */
+		inset: calc(-1 * var(--hairline));
+		padding: calc(2px - var(--hairline));
 		border-radius: inherit;
 		background: conic-gradient(
 			from var(--pill-arc),
@@ -4810,7 +4832,7 @@
 		min-width: 0;
 		max-width: 100%;
 		gap: 6px;
-		padding-left: 2px;
+		padding-left: calc(2px - var(--hairline));
 		/* The last resort in a window too narrow for it: cut, never printed over itself. */
 		overflow: hidden;
 	}
@@ -5740,6 +5762,8 @@
 		flex: none;
 		align-items: center;
 		justify-content: center;
+		/* The chosen one's ring is this border, clear until then, so no tab changes size. */
+		border: 1px solid transparent;
 		border-radius: 50%;
 		color: var(--ink-2);
 		background: transparent;
@@ -5749,11 +5773,10 @@
 		background: var(--fill-hover);
 	}
 	.agent-tab[aria-selected="true"] {
+		border-color: var(--ink-3);
+		border-top-color: color-mix(in srgb, var(--ink-3), white var(--top-lit));
 		background: var(--pop);
 		color: var(--ink);
-		box-shadow:
-			var(--top-light),
-			inset 0 0 0 1px var(--ink-3);
 	}
 	.agent-tab[data-dim] > :not(.agent-tab-dot) {
 		opacity: 0.55;
@@ -5764,8 +5787,9 @@
 	}
 	.agent-tab-dot {
 		position: absolute;
-		right: 1px;
-		bottom: 1px;
+		/* From the tab's edge, inside its 1px border: where it stood when the ring was a shadow. */
+		right: 0;
+		bottom: 0;
 		width: 9px;
 		height: 9px;
 		border-radius: 50%;
@@ -6202,7 +6226,7 @@
 	.wz-others-foot .wz-cta {
 		height: 32px;
 		min-width: 96px;
-		padding: 0 16px;
+		padding: 0 calc(16px - var(--hairline));
 	}
 	/* Hotline Agent's connect sheet (Welcome.tsx ConnectSheet): the other
 	 * agents' card, narrower, and held from the top rather than centred, so
@@ -6624,8 +6648,13 @@
 	 * nothing running there is no line, and none while the menu is open,
 	 * where the count has folded away and the key is the way to close it. */
 	.menu-key:has(> .menu-key-count):not([aria-expanded="true"]) {
-		padding: 0 9px;
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		padding: 0 calc(9px - var(--hairline));
+		border: var(--hairline) solid var(--line-strong);
+	}
+	/* The corner mark stands from the key's edge, not inside that line. */
+	.menu-key:has(> .menu-key-count):not([aria-expanded="true"]) > .menu-key-mark {
+		top: calc(3px - var(--hairline));
+		right: calc(3px - var(--hairline));
 	}
 	/* The window's own tooltip (tooltips.ts), where the toolkit's is not fit
 	 * to show: small, in the pop plane, beside the element it names. */
@@ -6841,10 +6870,10 @@
 	}
 	.pair-line-said {
 		min-width: 0;
-		padding: 8px 12px;
+		padding: calc(8px - var(--hairline)) calc(12px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-card);
 		background: var(--fill-code);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		font-size: var(--text-read);
 		line-height: var(--text-read--line-height);
 		color: var(--ink-2);
@@ -6900,10 +6929,10 @@
 	}
 	.pane-terminal {
 		margin: 0 0 0 var(--gutter);
-		padding: 10px 12px;
+		padding: calc(10px - var(--hairline)) calc(12px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-card);
 		background: var(--terminal);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		font-family: var(--font-mono);
 		font-size: var(--text-sm);
 		line-height: 1.6;
@@ -7380,8 +7409,9 @@
 		flex: none;
 		height: calc(4 * 24px + 16px);
 		margin: 0 4px 6px;
+		padding: 8px 4px;
+		border: 0;
 		background: transparent;
-		box-shadow: none;
 		-webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
 		mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
 	}
@@ -7464,19 +7494,19 @@
 		margin: 0;
 		padding: 0 var(--px) 24px;
 		overscroll-behavior: none;
+		border: 0;
 		border-radius: 0;
 		background: transparent;
-		box-shadow: none;
 	}
 	.work-window {
 		min-height: 0;
 		flex: 1;
 		overflow-y: auto;
 		margin: 0 8px 8px;
-		padding: 8px 4px;
+		padding: calc(8px - var(--hairline)) calc(4px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-card);
 		background: color-mix(in oklab, var(--well) 55%, transparent);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 	}
 	.work-window .step {
 		align-items: flex-start;
@@ -7656,14 +7686,14 @@
 		height: 30px;
 		align-items: center;
 		gap: 8px;
-		padding: 0 10px;
+		padding: 0 calc(10px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--well);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 		color: var(--ink-3);
 	}
 	.search-field:focus-within {
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		border-color: var(--line-strong);
 	}
 	.search-field input {
 		min-width: 0;
@@ -7725,16 +7755,16 @@
 		width: 360px;
 		max-width: 86%;
 		margin-top: 4px;
-		padding: 11px 11px 11px 13px;
+		padding: 10px 10px 10px 12px;
+		border: 1px solid var(--line);
 		border-radius: var(--radius-group);
 		background: var(--raised);
-		box-shadow: inset 0 0 0 1px var(--line);
 		color: var(--ink);
 		text-decoration: none;
-		transition: box-shadow var(--dur-press) var(--ease-out);
+		transition: border-color var(--dur-press) var(--ease-out);
 	}
 	.link-card:hover {
-		box-shadow: inset 0 0 0 1px var(--line-strong);
+		border-color: var(--line-strong);
 	}
 	.link-card-pictured {
 		grid-template-columns: minmax(0, 1fr) 92px;
@@ -7859,6 +7889,7 @@
 	.md-doc {
 		max-width: 72ch;
 		margin: 0 auto;
+		margin-left: round(down, calc((100% - min(100%, 72ch)) / 2), 1px);
 		font-size: var(--text-md);
 		line-height: 1.6;
 		overflow-wrap: break-word;
@@ -8092,6 +8123,7 @@
 		align-items: center;
 		gap: 10px;
 		margin: 0 auto;
+		margin-left: round(down, calc((100% - min(100%, 46rem)) / 2), 1px);
 		padding: 0 24px;
 	}
 	/* Narrow, the gaps give 2px each before a waiting name gives way (callStrip.ts). */
@@ -8283,6 +8315,7 @@
 	.call-said {
 		max-width: 46rem;
 		margin: 0 auto;
+		margin-left: round(down, calc((100% - min(100%, 46rem)) / 2), 1px);
 		padding: 0 24px 12px;
 		animation: call-transcript-open var(--dur-open) var(--ease-out) both;
 	}
@@ -8306,6 +8339,7 @@
 		gap: 8px;
 		max-width: 46rem;
 		margin: 0 auto;
+		margin-left: round(down, calc((100% - min(100%, 46rem)) / 2), 1px);
 		padding: 0 24px 10px;
 		font-size: 13px;
 	}
@@ -9302,7 +9336,8 @@
 		height: 100%;
 		min-height: 0;
 		resize: none;
-		padding: var(--goal-pad-y) var(--goal-pad-x);
+		/* Less the field's ring, so its words stand where the sizing copy's do. */
+		padding: calc(var(--goal-pad-y) - var(--hairline)) calc(var(--goal-pad-x) - var(--hairline));
 		font-size: var(--text-md);
 		line-height: 20px;
 	}
@@ -9338,5 +9373,20 @@
 	.wz-others-foot .wz-picks-cancel {
 		height: 32px;
 		padding: 0 16px;
+	}
+}
+
+/* The conversation's columns are centred by `mx-auto` in their markup (Transcript, StatusPill,
+ * Composer): centred on a whole pixel here instead, in the utilities' own layer so it wins. An
+ * odd leftover put every bubble, pill and ring in the column on a half pixel, and a 1x screen
+ * drew them there. */
+@layer utilities {
+	.tape-column.mx-auto,
+	.ambient > .mx-auto {
+		margin-left: round(down, calc((100% - min(100%, 46rem)) / 2), 1px);
+	}
+	.status-row > .mx-auto,
+	.mx-auto:has(> .composer) {
+		margin-left: round(down, calc((100% - min(100%, 43rem)) / 2), 1px);
 	}
 }

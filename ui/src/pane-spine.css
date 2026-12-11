@@ -706,14 +706,14 @@
 	.inbox-bubble {
 		max-width: 86%;
 		margin-top: 6px;
-		padding: 7px 12px;
+		padding: calc(7px - var(--hairline)) calc(12px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-bubble);
 		font-size: var(--text-read);
 		line-height: 20px;
 		color: var(--ink);
 		overflow-wrap: anywhere;
 		background: var(--fill-code);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 	}
 	.inbox-who + .inbox-bubble {
 		margin-top: 0;
@@ -722,14 +722,15 @@
 		box-sizing: border-box;
 		width: 100%;
 		margin-top: 6px;
-		padding: 10px 14px;
+		padding: calc(10px - var(--hairline)) calc(14px - var(--hairline));
+		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-card);
 		background: var(--fill-code);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
 	}
 	.inbox-msg[data-side="right"] :is(.inbox-bubble, .inbox-letter) {
+		border-top-color: color-mix(in srgb, var(--line), white var(--top-lit));
 		background: var(--raised);
-		box-shadow: var(--top-light), inset 0 0 0 var(--hairline) var(--line);
+		box-shadow: var(--top-light-in);
 	}
 	.inbox-letter-head {
 		display: flex;

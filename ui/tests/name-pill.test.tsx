@@ -157,9 +157,11 @@ describe("the floating band", () => {
 		expect(rule(".band-float")).toContain("height: 40px;");
 		expect(rule(".name-pill")).toContain("height: 30px;");
 		expect(rule(".name-pill")).toContain("border-radius: 15px;");
-		expect(rule(".name-pill")).toContain("padding: 0 13px 0 5px;");
+		// Its ring is a border (.lifted), its width given back out of the padding: the face and words stand 13 and 5 in.
+		expect(rule(".name-pill")).toContain("padding: 0 calc(13px - var(--hairline)) 0 calc(5px - var(--hairline));");
+		expect(lifted).toContain("border: var(--hairline) solid var(--line);");
 		// Counting running threads, the key has a faint line round it; at rest and open it has none.
-		expect(rule('.menu-key:has(> .menu-key-count):not([aria-expanded="true"])')).toContain("box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);");
+		expect(rule('.menu-key:has(> .menu-key-count):not([aria-expanded="true"])')).toContain("border: var(--hairline) solid var(--line-strong);");
 		expect(rule(".menu-key")).not.toContain("box-shadow");
 		// The menu's key is the pill's height, centred on the same line.
 		expect(rule(".menu-key")).toContain("height: 30px;");

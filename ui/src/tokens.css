@@ -33,8 +33,13 @@
 	--pressed: oklch(28% 0.008 250); /* a pop surface under the pointer or the finger */
 
 	/* A raised surface catches the light along its top edge. One pixel, four
-	 * percent: felt, not seen. */
-	--top-light: inset 0 1px 0 oklch(100% 0 0 / 0.04);
+	 * percent: felt, not seen. Where the surface's ring is a border, the light
+	 * lies on the border's top (border-top-color: color-mix(in srgb, <ring>,
+	 * white var(--top-lit))) and --top-light-in lights what is left of the
+	 * pixel under it (the half pixel under a 2x hairline, nothing at 1x). */
+	--top-lit: 4%;
+	--top-light: inset 0 1px 0 oklch(100% 0 0 / var(--top-lit));
+	--top-light-in: inset 0 calc(1px - var(--hairline)) 0 oklch(100% 0 0 / var(--top-lit));
 
 	/* ---------------------------------------------------------------- ink
 	 * Four voices. ink says it; ink-2 explains; ink-3 annotates; ink-4 is
@@ -190,7 +195,9 @@
 	--raised: oklch(96.5% 0.004 250);
 	--pop: oklch(100% 0 0);
 	--pressed: oklch(95% 0.005 250);
-	--top-light: inset 0 1px 0 oklch(100% 0 0 / 0.6);
+	--top-lit: 60%;
+	--top-light: inset 0 1px 0 oklch(100% 0 0 / var(--top-lit));
+	--top-light-in: inset 0 calc(1px - var(--hairline)) 0 oklch(100% 0 0 / var(--top-lit));
 
 	/* The ladder is set by contrast, not by eye: ink-3 holds 4.5:1 (WCAG AA)
 	 * on the well, the darkest plane its captions sit on, and ink-4 holds

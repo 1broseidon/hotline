@@ -99,9 +99,24 @@ pub async fn pair(payload: &PairingPayload, device_name: &str) -> Result<Paired,
     Ok(invited(payload, device_name).await?.paired)
 }
 
-/// [`pair`], with the code a desktop invitation shows.
+/// [`pair`], with the code a desktop invitation shows: the window's own
+/// claim. A desk's invitation from under the version floor (task-606) is
+/// refused before it is spent, so the older desk keeps no grant for it; a
+/// relay's is claimed as before.
 pub async fn invited(payload: &PairingPayload, device_name: &str) -> Result<Invited, String> {
+    refuse_under_floor(payload)?;
     Client::default().claim(payload, device_name).await
+}
+
+/// Refuses the invitation of a desk under the version floor, which a window
+/// from 0.53 on neither opens nor pairs with. A relay's is not a desk's.
+pub fn refuse_under_floor(payload: &PairingPayload) -> Result<(), String> {
+    if payload.role != crate::contract::DeviceRole::Relay
+        && !super::floor::current(payload.generation.map(u64::from))
+    {
+        return Err(super::floor::UPDATE_THAT_DESK.into());
+    }
+    Ok(())
 }
 
 impl Client {
@@ -339,18 +354,50 @@ impl Client {
     /// Opens `desk`'s link door as this computer's own desk, `desk_id`, with
     /// that desk's identity key (ADR 0003). The other desk's link record
     /// trusts that key, not this device's: a link is between two desks.
+    ///
+    /// Answers the channel and the generation the other desk said (task-606,
+    /// version floor). A desk from 0.53 on lets a dial in with its
+    /// generation as the handshake's answer, sealed by its pinned key, and
+    /// this desk says its own as the channel's first frame; a desk before
+    /// lets it in with an empty answer, so none. A desk of this one's
+    /// `generation` under the floor dials as 0.52 did, and takes any answer
+    /// but an empty one as a refusal.
     pub(super) async fn link(
         &self,
         desk: &PairedDesk,
         private: &[u8; 32],
         desk_id: &str,
-    ) -> Result<Connection, OpenError> {
+        generation: u32,
+    ) -> Result<(Connection, Option<u64>), OpenError> {
         let identity = Identity {
             private: *private,
             desk: decode_key(&desk.desk_key)?,
         };
         let payload = json!({"purpose":"link","deskId":desk_id}).to_string();
-        sealed_as(desk, &identity, "v2/link", &payload).await
+        let addresses = [
+            Some(desk.url.as_str()),
+            desk.public.as_deref(),
+            desk.relay.as_deref(),
+        ];
+        let (mut channel, response, _) =
+            handshake_first(addresses, "v2/link", &identity, &payload).await?;
+        refused(&response)?;
+        if response.is_empty() {
+            return Ok((channel, None));
+        }
+        let said = (generation >= super::floor::FLOOR)
+            .then(|| serde_json::from_slice::<Value>(&response).ok())
+            .flatten()
+            .as_ref()
+            .and_then(super::floor::said)
+            .ok_or("The desk refused this session.")?;
+        // Said before anything else crosses: the other desk lets the
+        // channel stand only once it has heard it.
+        channel
+            .send(Message::text(json!({"generation": generation}).to_string()))
+            .await
+            .map_err(|_| OpenError::Unreachable("The desk disconnected.".into()))?;
+        Ok((channel, Some(said)))
     }
 
     /// Claims a desk invitation as this computer's own desk, `desk_id`,
@@ -436,6 +483,15 @@ async fn sealed_as(
         desk.relay.as_deref(),
     ];
     let (channel, response, _) = handshake_first(addresses, path, identity, payload).await?;
+    refused(&response)?;
+    if !response.is_empty() {
+        return Err("The desk refused this session.".into());
+    }
+    Ok(channel)
+}
+
+/// The refusals a desk's answer to a sealed handshake names.
+fn refused(response: &[u8]) -> Result<(), OpenError> {
     // handshake() returns this payload only after Noise verifies the
     // pinned responder. Network/TLS/unauthenticated failures cannot revoke.
     if response == sealed::DEVICE_REJECTED {
@@ -449,10 +505,7 @@ async fn sealed_as(
     if response == sealed::ROLE_REFUSED {
         return Err(OpenError::NotPermitted);
     }
-    if !response.is_empty() {
-        return Err("The desk refused this session.".into());
-    }
-    Ok(channel)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -823,6 +876,8 @@ fn relay_endpoint(raw: &str) -> Option<String> {
 struct Hello {
     /// None means no valid discovery; Some(None) explicitly clears a relay.
     relay: Option<Option<String>>,
+    /// The generation the desk said, if it said one.
+    generation: Option<u64>,
 }
 
 fn hello_relay(text: &str, desk_id: &str) -> Option<Hello> {
@@ -849,7 +904,10 @@ fn hello_relay(text: &str, desk_id: &str) -> Option<Hello> {
                 .filter_map(Value::as_str)
                 .find_map(relay_endpoint)
         });
-    Some(Hello { relay })
+    Some(Hello {
+        relay,
+        generation: super::floor::said(&hello),
+    })
 }
 
 /// A WebSocket to `base`/`path` over TLS that accepts any certificate: the
@@ -997,6 +1055,10 @@ pub enum State {
     Open,
     Unreachable,
     Revoked,
+    /// The desk said, in its sealed hello, that it is under the version
+    /// floor (task-606): it is kept, opened for nothing, and looked at
+    /// again every few minutes, so it opens once it is updated.
+    Outdated,
 }
 
 /// A stamp is assigned when the pinned hello is authenticated, before any
@@ -1161,11 +1223,25 @@ impl Client {
                 }
                 other => other,
             };
+            let mut outdated = false;
             if let Ok(mut socket) = opened {
                 let hello = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
-                if let Ok(Some(Ok(Message::Text(text)))) = hello
-                    && let Some(hello) = hello_relay(&text, &desk.desk_id)
+                let hello = match hello {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        hello_relay(&text, &desk.desk_id).map(|hello| (text, hello))
+                    }
+                    _ => None,
+                };
+                // A desk under the version floor (task-606), as its sealed
+                // hello says: not opened for the window, and kept.
+                if let Some((_, said)) = &hello
+                    && !super::floor::current(said.generation)
                 {
+                    outdated = true;
+                    let _ = socket.close().await;
+                    state.send_replace(State::Outdated);
+                }
+                if !outdated && let Some((text, hello)) = hello {
                     // This frame has passed the pinned Noise handshake and
                     // record authentication. Keep it for this session's next
                     // reconnect as well as for the shell's persistent registry.
@@ -1252,12 +1328,21 @@ impl Client {
                     backoff.closed_after(stood_from.elapsed());
                 }
             }
-            state.send_if_modified(|now| {
-                let moved = *now != State::Unreachable;
-                *now = State::Unreachable;
-                moved
-            });
-            let sleep = tokio::time::sleep(backoff.failed());
+            if !outdated {
+                state.send_if_modified(|now| {
+                    let moved = *now != State::Unreachable;
+                    *now = State::Unreachable;
+                    moved
+                });
+            }
+            // A desk under the floor is looked at again on the slow schedule
+            // only: it is there, and dialling it fast would change nothing.
+            let wait = if outdated {
+                super::backoff::Backoff::outdated()
+            } else {
+                backoff.failed()
+            };
+            let sleep = tokio::time::sleep(wait);
             tokio::pin!(sleep);
             loop {
                 tokio::select! {
@@ -1278,7 +1363,10 @@ impl Client {
                                     // Answered by the desk when it returns.
                                     hello_frame = Some((id, frame));
                                     awaited = true;
-                                } else if incoming.send(json!({"id":id,"ok":false,"error":"The desk is unreachable. Try again when it reconnects."}).to_string()).await.is_err() { return; }
+                                } else {
+                                    let error = if outdated { super::floor::UPDATE_THAT_DESK } else { "The desk is unreachable. Try again when it reconnects." };
+                                    if incoming.send(json!({"id":id,"ok":false,"error":error}).to_string()).await.is_err() { return; }
+                                }
                             }
                         }
                     }

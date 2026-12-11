@@ -77,6 +77,7 @@ export function App() {
 	// What the window shows of it: nothing for a blip (calm.ts).
 	const calm = useCalm(`wire:${desk?.id ?? ""}`, windowUp(connection, desk));
 	const unpaired = desk?.kind === "remote" && desk.state === "revoked";
+	const behind = desk?.kind === "remote" && desk.state === "outdated";
 	// A desk on another computer goes by its short name when it is away; this computer's has none to say.
 	const linkNames = useLinkNames();
 	const awayName = desk?.kind === "remote" ? deskTagName(desk, linkNames) : "";
@@ -802,7 +803,7 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm, unpaired, awayName)} reconnecting={!unpaired && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm, unpaired, awayName, behind)} reconnecting={!unpaired && !behind && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (

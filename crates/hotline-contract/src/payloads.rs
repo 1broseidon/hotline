@@ -523,6 +523,10 @@ pub enum DeskLinkState {
     /// Not open: the other desk is away, or this one is still reaching it.
     /// Messages wait in the exchange queue meanwhile.
     Offline,
+    /// Kept, and not open: the other desk is on 0.52 or older, which a desk
+    /// on 0.53 does not link with. It opens again by itself once that desk
+    /// is updated. Messages wait in the exchange queue meanwhile.
+    Outdated,
 }
 
 /// One desk's side of a link's "Allow cross-desk communications" switch, as

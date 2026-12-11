@@ -7,6 +7,7 @@ pub mod bridge;
 mod browser_screen;
 mod channel;
 pub mod client;
+pub mod floor;
 mod link;
 mod network;
 mod relay;
@@ -228,6 +229,13 @@ pub struct Remote {
     /// How many of the person's seats drive each teammate's browser through
     /// its live screen now (`browser_screen`).
     browser_drivers: Mutex<std::collections::HashMap<String, usize>>,
+    /// The generation this desk says it is ([`floor::GENERATION`]). Only a
+    /// test lowers it, to stand a desk from before 0.53 on the same wire.
+    generation: std::sync::atomic::AtomicU32,
+    /// Each dial of a linked desk's door, and each found under the version
+    /// floor, in order, for the tests of how soon it dials again.
+    #[cfg(test)]
+    link_dials: Mutex<Vec<&'static str>>,
 }
 /// What a phone's prompt answers: `{"state":"accepted"}`, `{"state":"unknown"}`
 /// or why it was refused.
@@ -390,6 +398,11 @@ impl Phone {
     /// What the server runs, for an owner's hello.
     pub(crate) fn serves(&self) -> Vec<&'static str> {
         self.remote.serves()
+    }
+    /// The generation this desk's hello says, if it says one: none from a
+    /// desk under the floor, as from a desk before 0.53.
+    pub(crate) fn generation(&self) -> Option<u32> {
+        self.remote.floored().then(|| self.remote.generation())
     }
     /// Narrows this device's own owner grant to a relay grant.
     pub(crate) fn become_relay(&self) -> Result<Value, String> {
@@ -736,7 +749,28 @@ impl Remote {
             taken: Mutex::default(),
             browser_drivers: Mutex::default(),
             agents,
+            generation: std::sync::atomic::AtomicU32::new(floor::GENERATION),
+            #[cfg(test)]
+            link_dials: Mutex::default(),
         }))
+    }
+    /// The generation this desk says it is.
+    pub(crate) fn generation(&self) -> u32 {
+        self.generation.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Whether this desk keeps the version floor: every desk from 0.53 on.
+    /// A test's stand-in for an older desk does not.
+    fn floored(&self) -> bool {
+        self.generation() >= floor::FLOOR
+    }
+    /// Makes this desk speak as one of `generation` on the wire, as far as
+    /// the version floor reads it: under the floor it says no generation
+    /// anywhere, its link door answers a dial as 0.52's did, and it neither
+    /// checks nor refuses anyone's.
+    #[cfg(test)]
+    pub(crate) fn speak_as(&self, generation: u32) {
+        self.generation
+            .store(generation, std::sync::atomic::Ordering::Relaxed);
     }
     fn save(&self, saved: &Saved) -> Result<(), String> {
         atomic_write(

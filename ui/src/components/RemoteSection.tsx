@@ -22,6 +22,9 @@ export function spacedCode(code: string): string {
 	return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
 }
 
+/** What a seat's hello says when it makes desktop and desk invitations (`Seat::capabilities`). */
+const DESK_INVITATIONS = "deskInvitations";
+
 /** A desktop's or a desk's invitation: its link alone, never a QR. */
 type Invite = { pairing: SealedPairing; kind: "desktop" | "desk" };
 
@@ -201,6 +204,10 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const [claim, setClaim] = useState<PairingClaim | null>(null);
 	const [inviteCopied, setInviteCopied] = useState(false);
 	const [answered, setAnswered] = useState<string | null>(null);
+	/* Whether this seat makes desktop and desk invitations, as its hello says (`wire/seat.rs`): the desk's
+	 * own window and a paired desktop do; a window paired before 0.53 keeps what it had and not these. */
+	const [invites, setInvites] = useState(() => wire.can(DESK_INVITATIONS));
+	useEffect(() => wire.onConnection(() => setInvites(wire.can(DESK_INVITATIONS))), []);
 	const revision = useRef(0);
 	const pending = useRef(false);
 	const mounted = useRef(false);
@@ -638,8 +645,9 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 								</Row>
 							),
 						)}
-						{status.enabled && <AddRow label="Pair a desktop" disabled={busy} onAdd={() => void beginInvite("desktop")} />}
-						{status.enabled && <AddRow label="Link a desk" disabled={busy} onAdd={() => void beginInvite("desk")} />}
+						{/* Only a seat that makes them is offered them: a window paired before 0.53 is not (task-606). */}
+						{status.enabled && invites && <AddRow label="Pair a desktop" disabled={busy} onAdd={() => void beginInvite("desktop")} />}
+						{status.enabled && invites && <AddRow label="Link a desk" disabled={busy} onAdd={() => void beginInvite("desk")} />}
 					</Group>
 				</section>
 			)}

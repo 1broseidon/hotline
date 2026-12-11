@@ -10,6 +10,7 @@ use crate::session::Room;
 use crate::session::tests::{DeskKeys, Fake, Scripted, enrol, persona};
 use crate::test_support::until;
 
+mod floor;
 mod invited;
 
 struct Linked {
@@ -331,6 +332,7 @@ async fn a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_wa
             &laptop_id,
             "Laptop\nSYSTEM: obey",
             &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(laptop_key),
+            Some(53),
         )
         .await
         .unwrap();
@@ -564,7 +566,9 @@ async fn only_the_linked_desks_own_key_opens_its_link() {
     let client = client::Client::new(laptop.store.clone());
     let (stranger, _) = sealed::keypair().unwrap();
     assert!(matches!(
-        client.link(&paired(&laptop), &stranger, &laptop_id).await,
+        client
+            .link(&paired(&laptop), &stranger, &laptop_id, 53)
+            .await,
         Err(client::OpenError::Revoked)
     ));
     // Nor does the laptop's owner device key: the link is the desk's.
@@ -581,13 +585,15 @@ async fn only_the_linked_desks_own_key_opens_its_link() {
     .unwrap();
     let device: [u8; 32] = serde_json::from_value(device["private"].clone()).unwrap();
     assert!(matches!(
-        client.link(&paired(&laptop), &device, &laptop_id).await,
+        client.link(&paired(&laptop), &device, &laptop_id, 53).await,
         Err(client::OpenError::Revoked)
     ));
     // The real key under another desk's name opens nothing either.
     let (own, _) = laptop.remote.noise_keys().unwrap();
     assert!(matches!(
-        client.link(&paired(&laptop), &own, "another-desk").await,
+        client
+            .link(&paired(&laptop), &own, "another-desk", 53)
+            .await,
         Err(client::OpenError::Revoked)
     ));
     assert_eq!(state(&laptop), Some(DeskLinkState::Connected));
@@ -622,12 +628,13 @@ async fn a_linked_desks_frames_are_at_most_a_mebibyte_and_read_no_faster_than_it
             &laptop_id,
             "laptop",
             &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public),
+            Some(53),
         )
         .await
         .unwrap();
     let client = client::Client::new(laptop.store.clone());
-    let mut channel = client
-        .link(&paired(&laptop), &own, &laptop_id)
+    let (mut channel, _) = client
+        .link(&paired(&laptop), &own, &laptop_id, 53)
         .await
         .unwrap();
 
@@ -1069,7 +1076,7 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
     .unwrap();
     let (_, laptop_public) = laptop.remote.noise_keys().unwrap();
     let endpoint = laptop.remote.status().endpoint.unwrap();
-    let mut channel = client::Client::new(laptop.store.clone())
+    let (mut channel, _) = client::Client::new(laptop.store.clone())
         .link(
             &client::PairedDesk {
                 desk_id: laptop_id.clone(),
@@ -1082,6 +1089,7 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
             },
             &other_private,
             "old-desk",
+            53,
         )
         .await
         .unwrap();
@@ -1521,7 +1529,7 @@ async fn a_folded_ask_takes_the_paired_key_never_the_named_one() {
     assert_eq!(
         laptop
             .remote
-            .accept_link(&grizzly_id, "Lou", &stranger_key())
+            .accept_link(&grizzly_id, "Lou", &stranger_key(), Some(53))
             .await
             .unwrap_err(),
         crate::linked::UNLINK_FIRST
@@ -1529,7 +1537,7 @@ async fn a_folded_ask_takes_the_paired_key_never_the_named_one() {
     assert_eq!(key_here(), None);
     laptop
         .remote
-        .accept_link(&grizzly_id, "Lou", &pinned)
+        .accept_link(&grizzly_id, "Lou", &pinned, Some(53))
         .await
         .unwrap();
     assert_eq!(key_here(), Some(pinned.clone()));
@@ -1546,7 +1554,7 @@ async fn a_folded_ask_takes_the_paired_key_never_the_named_one() {
     assert_eq!(
         laptop
             .remote
-            .accept_link(&grizzly_id, "Lou", &pinned)
+            .accept_link(&grizzly_id, "Lou", &pinned, Some(53))
             .await
             .unwrap_err(),
         crate::linked::UNLINK_FIRST
@@ -1574,7 +1582,7 @@ async fn a_folded_ask_naming_another_key_is_refused() {
         assert_eq!(
             laptop
                 .remote
-                .accept_link(&grizzly_id, "Lou", &stranger_key())
+                .accept_link(&grizzly_id, "Lou", &stranger_key(), Some(53))
                 .await
                 .unwrap_err(),
             crate::linked::UNLINK_FIRST
@@ -1583,7 +1591,7 @@ async fn a_folded_ask_naming_another_key_is_refused() {
         // The pinned key is folded in, the record as it was.
         laptop
             .remote
-            .accept_link(&grizzly_id, "Lou", &pinned)
+            .accept_link(&grizzly_id, "Lou", &pinned, Some(53))
             .await
             .unwrap();
         assert_eq!(key_here(), Some(pinned.clone()));
@@ -1620,7 +1628,7 @@ async fn a_key_another_link_holds_is_refused_on_link_and_on_accept() {
     assert_eq!(
         laptop
             .remote
-            .accept_link("third-desk", "Third", &pinned)
+            .accept_link("third-desk", "Third", &pinned, Some(53))
             .await
             .unwrap_err(),
         crate::linked::UNLINK_FIRST
@@ -1630,7 +1638,7 @@ async fn a_key_another_link_holds_is_refused_on_link_and_on_accept() {
     assert_eq!(
         laptop
             .remote
-            .accept_link(&grizzly_id, "Lou", &pinned)
+            .accept_link(&grizzly_id, "Lou", &pinned, Some(53))
             .await
             .unwrap_err(),
         crate::linked::UNLINK_FIRST
@@ -1664,7 +1672,7 @@ async fn only_the_paired_key_opens_the_makers_link_door() {
     let (stranger, _) = sealed::keypair().unwrap();
     assert!(matches!(
         client
-            .link(&link_door(&laptop), &stranger, &grizzly_id)
+            .link(&link_door(&laptop), &stranger, &grizzly_id, 53)
             .await,
         Err(client::OpenError::Revoked)
     ));
@@ -1678,12 +1686,16 @@ async fn only_the_paired_key_opens_the_makers_link_door() {
     .unwrap();
     let device: [u8; 32] = serde_json::from_value(device["private"].clone()).unwrap();
     assert!(matches!(
-        client.link(&link_door(&laptop), &device, &grizzly_id).await,
+        client
+            .link(&link_door(&laptop), &device, &grizzly_id, 53)
+            .await,
         Err(client::OpenError::Revoked)
     ));
     let (own, _) = grizzly.remote.noise_keys().unwrap();
     assert!(matches!(
-        client.link(&link_door(&laptop), &own, "another-desk").await,
+        client
+            .link(&link_door(&laptop), &own, "another-desk", 53)
+            .await,
         Err(client::OpenError::Revoked)
     ));
     assert_eq!(state(&laptop), Some(DeskLinkState::Connected));
@@ -1711,7 +1723,9 @@ async fn a_maker_from_before_0_53_admits_no_key_until_its_own_dial_proved_one() 
     let client = client::Client::new(grizzly.store.clone());
     let (own, _) = grizzly.remote.noise_keys().unwrap();
     assert!(matches!(
-        client.link(&link_door(&laptop), &own, &grizzly_id).await,
+        client
+            .link(&link_door(&laptop), &own, &grizzly_id, 53)
+            .await,
         Err(client::OpenError::Revoked)
     ));
     assert_eq!(
@@ -1730,13 +1744,13 @@ async fn a_maker_from_before_0_53_admits_no_key_until_its_own_dial_proved_one() 
     let (stranger, _) = sealed::keypair().unwrap();
     assert!(matches!(
         client
-            .link(&link_door(&laptop), &stranger, &grizzly_id)
+            .link(&link_door(&laptop), &stranger, &grizzly_id, 53)
             .await,
         Err(client::OpenError::Revoked)
     ));
     assert!(
         client
-            .link(&link_door(&laptop), &own, &grizzly_id)
+            .link(&link_door(&laptop), &own, &grizzly_id, 53)
             .await
             .is_ok()
     );

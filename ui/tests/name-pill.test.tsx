@@ -50,6 +50,16 @@ describe("what the pill says under the name", () => {
 		expect(conversationLine("closed", entry(), "away", true, "grizzly")).toEqual({ text: "Unpaired", tone: "danger" });
 	});
 
+	/* The version floor (task-606): a desk on 0.52 or older is kept and not opened; the pill says what
+	 * to do in at most five words, naming the desk as the rail does, and says it whatever the wire. */
+	test("a desk on 0.52 or older says to update it, by its short name when the window knows one", () => {
+		for (const calm of ["up", "starting", "reconnecting", "away"] as const) {
+			expect(conversationLine("connecting", entry(), calm, false, "grizzly", true)).toEqual({ text: "Update grizzly first", tone: "needs" });
+			expect(conversationLine("connecting", entry(), calm, false, "", true)).toEqual({ text: "Update that desk first", tone: "needs" });
+		}
+		for (const line of ["Update grizzly first", "Update that desk first"]) expect(line.split(" ").length).toBeLessThanOrEqual(5);
+	});
+
 	test("a thread's standing in a word, under its title", () => {
 		expect(["live", "closed", "parked", "working", "running", "earlier"].map(standingOf)).toEqual(["Open", "Ended", "Parked", "Working", "Running", "Earlier"]);
 	});

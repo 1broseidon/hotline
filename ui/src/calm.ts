@@ -2,7 +2,7 @@ import { useEffect, useReducer } from "react";
 import type { Connection } from "./wire";
 
 /** What `windowUp` reads of the desk on screen (desks.ts `Desk`). */
-type DeskState = { kind: "local" | "remote"; state?: "connecting" | "open" | "unreachable" | "revoked" | undefined };
+type DeskState = { kind: "local" | "remote"; state?: "connecting" | "open" | "unreachable" | "revoked" | "outdated" | undefined };
 
 /**
  * Whether the window reaches the desk on screen. For a remote desk the

@@ -1618,6 +1618,18 @@ phone's hello also carries `deskKind` (`"desktop"` or `"server"`),
 ADR 0006); a companion's does not. All are absent from an older desk. A
 relay-only server has no hello: it has no wire.
 
+Every seat's hello from 0.53 on carries `generation`, `53`, the desk's wire
+generation (task-606, version floor). A desk or window on 0.53 opens no
+desk-to-desk connection with a desk whose hello says none or less: it closes
+the socket, lists the desk as `outdated`, answers its commands "Update that
+desk first." and dials it again only on the slow schedule. A window or phone
+older than 0.53 reads past the field. The desk seat's and an owner's hello
+add `deskLinks` (the `desks.*` link controls), and the desk seat's and a
+desktop owner's add `deskInvitations` (desktop and desk invitations,
+`remote.confirm`, `desks.link_with`); an owner grant from before kinds keeps
+every command it had in 0.52 and says no `deskInvitations`, as it is refused
+those ("Desk only, or pair again.").
+
 ### Pushes
 
 A phone that registered a token with `mobile.push_register` hears each
@@ -1841,7 +1853,7 @@ Remote controls require an owner or local desk seat, used by the window and CLI:
 | `remote.devices` | `{}` | `RemoteDevice[]` with roles and public keys, never secrets; asked by a phone, its own grant has `current: true` |
 | `remote.revoke` | `{deviceId}` | `RemoteStatus` after immediate revocation |
 | `remote.public_url` | `{url?}` | `RemoteStatus`; keeps an https origin for a tunnel or proxy, or clears it with none or blank; a served desk refuses |
-| `remote.pairing` | `{role?}` | `SealedPairing` with id, QR, URI and expiry; owner by default |
+| `remote.pairing` | `{role?, kind?}` | `SealedPairing` with id, QR, URI and expiry; owner by default. Opened with no `kind` by any seat but the desk's own, an owner's or companion's invitation is a phone's (`kind: "phone"`, on its link and its grant); only the desk's own seat makes one with no kind, the one a window from before 0.53 claims |
 | `remote.pairing` | `{id}` | paired device, or explicit JSON `null` while waiting |
 | `remote.pairing` | `{id, cancel: true}` | none; ends only the matching invitation |
 | `remote.relays` | `{}` | `PairedRelay[]`: the servers this desktop is paired with only as a relay, each with the `serves` it last said; `remote.relay` chooses one as it does a desk |
@@ -1908,9 +1920,9 @@ Across a link). A linked desk's requests and asides are still refused at
 
 | cmd | params | result |
 | --- | --- | --- |
-| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name` (the person's name for it, else its own cut to a host name's first label, or whole when another link's would read the same), `ownName` when `name` is not its own, whether this desk `dials` it, its `state` (`connected` or `offline`), the `error` it last gave, its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not (`off` while either side of the switch is), `takesMessages`, this desk's side of "Allow cross-desk communications", `thisDeskId`, this desk's own id, which the other desk files the link under, `theirSide` (`on`, `off`, `asked`, `declined`) as the other desk last said it, absent for an older desk or one not heard from, `asking` while this desk's ask for the other side waits to go or be answered, and `asked` while the other desk's ask waits on the person here |
+| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name` (the person's name for it, else its own cut to a host name's first label, or whole when another link's would read the same), `ownName` when `name` is not its own, whether this desk `dials` it, its `state` (`connected`, `offline`, or `outdated` for a desk under the version floor), the `error` it last gave, its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not (`off` while either side of the switch is), `takesMessages`, this desk's side of "Allow cross-desk communications", `thisDeskId`, this desk's own id, which the other desk files the link under, `theirSide` (`on`, `off`, `asked`, `declined`) as the other desk last said it, absent for an older desk or one not heard from, `asking` while this desk's ask for the other side waits to go or be answered, and `asked` while the other desk's ask waits on the person here |
 | `desks.link` | `{deskId}` | `DeskLink`; links with a desk this computer is paired with as an owner (its `desks.json`), asking that desk's `desks.link_accept` over the owner seat, then dials it from then on. A desk already linked answers as it is |
-| `desks.link_accept` | `{deskId, name, key}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a key another link here holds ("Unlink that desk first."). Asked for a desk this one made a link with already, it is folded into that link (its key taken if it had none; refused under another key), never stored twice |
+| `desks.link_accept` | `{deskId, name, key, generation?}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a key another link here holds ("Unlink that desk first."), and on 0.53 for an asking desk that says no `generation` of 53 or more ("Update this desk first."). Asked for a desk this one made a link with already, it is folded into that link (its key taken if it had none; refused under another key), never stored twice |
 | `desks.unlink` | `{deskId}` | none; tells the other desk if it can, then ends the link here whatever it says |
 | `desks.take_messages` | `{deskId, on, quiet?}` | none; this desk's side of "Allow cross-desk communications". Off sends that desk nothing over the link and refuses everything from it at the door (an item with its `paused` code), takes its teammates' cards down here, keeps what is held and every Always, and closes what this desk had not yet delivered there; on again, they apply, and the desk asks the other to turn its side on, unless `quiet` or that side is on already. On, not `quiet`, is refused in words while the other desk says `declined` (its day after a no, which turned this side back off). Owner or local desk seat only, as the other `desks.*` commands; the phone seat and a linked desk are refused. A window with an owner seat on both desks sets each side on its own desk, `quiet` |
 | `desks.answer_comms` | `{deskId, allow}` | none; the person's answer to that desk's ask (`asked`): Allow turns this side on, Deny keeps it off and answers that desk's asks `declined` for a day. Refused when no ask is open. Owner or local desk seat only; the phone seat and a linked desk are refused. The open ask is `askedAt` on the link's `desk_link` record on the room stream, which the window reads for its Needs you line |
@@ -1928,6 +1940,15 @@ record, gets the authenticated `{"error":"device_not_authorized"}`, which
 the desk that made the link takes as the link having ended (the desk that
 was linked with, dialling back, only stops dialling back). The channel then
 takes an authenticated admission seat named `link:<deskId>`.
+
+From 0.53 (task-606, version floor) the desk answers an admitted key
+`{"generation":53}` instead of the empty message 2, and the dialling desk's
+first frame is `{"generation":<its own>}`, before any roster. A 0.53 desk
+that gets an empty message 2, or no such first frame, has met a desk under
+the floor: it closes the channel and keeps the link, shown `outdated` ("Update
+that desk first."), dialling it again only on the slow schedule. A 0.52 desk
+reads the non-empty answer as "The desk refused this session.", keeps its
+link and backs off, so the two never open a channel until both are on 0.53.
 
 Either desk dials (0.53, task-607): the desk that made the link at the
 address it is paired with the other at, and the other desk back at the

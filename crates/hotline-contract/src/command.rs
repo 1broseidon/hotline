@@ -261,6 +261,12 @@ pub enum Command {
         desk_id: String,
         name: String,
         key: String,
+        /// The asking desk's generation (task-606, version floor): 53 from
+        /// 0.53 on, absent from any desk before. A desk on 0.53 refuses an
+        /// ask that says none, with words the older desk's person reads.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        generation: Option<u32>,
     },
     /// Ends a link on both desks: now here, and on the other desk as soon as
     /// it hears. Messages waiting for it fail with a sentence.

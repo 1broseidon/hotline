@@ -83,6 +83,10 @@ pub(super) enum Dialled {
     /// There was nothing to dial, and something changed that may give it
     /// somewhere: it looks again at once, keeping its place in the schedule.
     Waited,
+    /// The other desk answered, and is under the version floor (task-606):
+    /// it is dialled again only on the slow schedule, never the fast one,
+    /// so it is heard of once it is updated.
+    Outdated,
 }
 
 /// Dials `desk_id` with `dial` for as long as it says to go on, waiting out
@@ -100,7 +104,9 @@ pub(super) async fn keep_dialing<F>(
     loop {
         // Taken before the dial, so a reach while it is in flight counts.
         let mut reach = Reach::watch();
-        match dial().await {
+        let dialled = dial().await;
+        let outdated = matches!(dialled, Dialled::Outdated);
+        match dialled {
             Dialled::Stop => return,
             // One that stood a while starts the backoff over; one closed at
             // once is a desk refusing, and waits longer. A reach while it
@@ -113,14 +119,19 @@ pub(super) async fn keep_dialing<F>(
                 backoff.closed_after_standing(open_for, SETTLE_AFTER);
                 reach = Reach::watch();
             }
-            Dialled::Failed => {}
+            Dialled::Failed | Dialled::Outdated => {}
             // Never the schedule over: the other desk says nowhere, then
             // somewhere, as often as it likes.
             Dialled::Waited => continue,
         }
+        let wait = if outdated {
+            Backoff::outdated()
+        } else {
+            backoff.failed()
+        };
         tokio::select! {
             () = cancel.cancelled() => return,
-            () = tokio::time::sleep(backoff.failed()) => {}
+            () = tokio::time::sleep(wait) => {}
             () = reach.reached(desk_id) => {}
         }
     }
@@ -134,6 +145,13 @@ pub(super) struct Backoff {
 }
 
 impl Backoff {
+    /// How long to wait before looking at a desk under the version floor
+    /// again: the slow wait, jittered, whatever the schedule.
+    pub(super) fn outdated() -> Duration {
+        let roll = f64::from(uuid::Uuid::new_v4().as_bytes()[0]) / 255.0;
+        SLOW.mul_f64(0.8 + 0.4 * roll)
+    }
+
     /// A dial failed now: how long to wait before the next, at a random
     /// point of the jitter.
     pub(super) fn failed(&mut self) -> Duration {
@@ -347,6 +365,39 @@ mod tests {
             assert!(
                 dials <= 40,
                 "{dials} dial-backs in an hour, channels open {open:?} of every {every:?}"
+            );
+        }
+    }
+
+    /// The version floor (task-606): a linked desk that answers every dial
+    /// as one on 0.52 or older is dialled no faster than every four minutes,
+    /// from its first answer on: never on the fast schedule.
+    #[tokio::test(start_paused = true)]
+    async fn a_desk_under_the_floor_is_dialled_only_on_the_slow_schedule() {
+        use std::sync::{Arc, Mutex};
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let start = Instant::now();
+        let dials: Arc<Mutex<Vec<Duration>>> = Arc::default();
+        let dialer = tokio::spawn({
+            let (cancel, dials) = (cancel.clone(), dials.clone());
+            async move {
+                keep_dialing("an-older-desk", &cancel, || {
+                    dials.lock().unwrap().push(start.elapsed());
+                    async { Dialled::Outdated }
+                })
+                .await;
+            }
+        });
+        tokio::time::sleep(Duration::from_hours(1)).await;
+        cancel.cancel();
+        dialer.await.unwrap();
+        let dials = dials.lock().unwrap();
+        assert!(dials.len() <= 16, "{} dials in an hour", dials.len());
+        assert!(dials.len() >= 10, "{} dials in an hour", dials.len());
+        for pair in dials.windows(2) {
+            assert!(
+                pair[1].saturating_sub(pair[0]) >= SLOW.mul_f64(0.8),
+                "{dials:?}"
             );
         }
     }

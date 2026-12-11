@@ -18,10 +18,12 @@ pub(super) const PRIVATE_REASON: &str = "Not available on this desk. Its owner c
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seat {
     Desk,
-    /// An authenticated owner has the local desk command set, but for the
-    /// desk-only set ([`desk_only`]). This one's grant has no kind: it was
-    /// paired before kinds (0.53), and may be a phone or a computer, so it
-    /// is told to pair again to do the desk-only set.
+    /// An authenticated owner whose grant has no kind: it was paired before
+    /// kinds (0.53), and may be a phone or a computer. It keeps exactly what
+    /// an owner could do in 0.52 (task-606, version floor), which is the
+    /// local desk command set but for what is new in 0.53 ([`new_in_053`]):
+    /// a desktop or desk invitation, its confirmation, and linking by one.
+    /// For those it is told to pair again.
     Owner,
     /// An owner whose grant came from a phone invitation: the owner set but
     /// for the desk-only set.
@@ -59,6 +61,32 @@ impl Seat {
         matches!(self, Self::Owner | Self::PhoneOwner | Self::DesktopOwner)
     }
 
+    /// The invitation `command` makes on this seat (security review R1 of
+    /// task-606): one any remote seat opens with no kind, for a device rather
+    /// than a relay, is a phone's, and is stamped so on its window and its
+    /// grant. Only the desk's own seat (`hotline pair --link` or `--json`)
+    /// makes a grant with no kind, the one a window from before 0.53 claims
+    /// and is seated by as [`Seat::Owner`]; were a remote seat to make one,
+    /// a phone owner could mint itself that wider seat.
+    pub(super) fn invitation(self, command: Command) -> Command {
+        match command {
+            Command::RemotePairing {
+                role,
+                kind: None,
+                id: None,
+                cancel: false,
+            } if self.is_remote() && role != Some(crate::contract::DeviceRole::Relay) => {
+                Command::RemotePairing {
+                    role,
+                    kind: Some(PairKind::Phone),
+                    id: None,
+                    cancel: false,
+                }
+            }
+            command => command,
+        }
+    }
+
     pub fn permits(self, command: &Command) -> bool {
         match self {
             // The federation commands speak for a linked desk, which only
@@ -76,7 +104,13 @@ impl Seat {
             // that could make a desktop invitation could mint itself a
             // desktop grant, and the kind would mean nothing. A desktop has
             // no phone's pushes.
-            Seat::Owner | Seat::PhoneOwner => owner_command(command) && !desk_only(command),
+            //
+            // A grant from before kinds keeps what it had in 0.52, links and
+            // the outside-source card's answer included, and is given
+            // nothing new: the owner's ruling, so no pairing loses anything
+            // by the update (task-606, version floor).
+            Seat::Owner => owner_command(command) && !new_in_053(command),
+            Seat::PhoneOwner => owner_command(command) && !desk_only(command),
             Seat::DesktopOwner => {
                 owner_command(command) && !matches!(command, Command::MobilePushRegister { .. })
             }
@@ -230,17 +264,14 @@ impl Seat {
         if agent_sign_in(command) {
             return SIGN_IN_AT_THE_DESK;
         }
-        if answers_desk_only_card(command)
-            && matches!(self, Seat::Phone | Seat::Owner | Seat::PhoneOwner)
-        {
+        if answers_desk_only_card(command) && matches!(self, Seat::Phone | Seat::PhoneOwner) {
             return DESK_ONLY;
         }
-        if desk_only(command) {
-            match self {
-                Seat::Owner => return PAIR_AGAIN,
-                Seat::PhoneOwner => return AT_A_DESK,
-                _ => {}
-            }
+        if self == Seat::Owner && new_in_053(command) {
+            return PAIR_AGAIN;
+        }
+        if self == Seat::PhoneOwner && desk_only(command) {
+            return AT_A_DESK;
         }
         if self != Seat::Phone {
             return "That seat may not run this command.";
@@ -255,14 +286,25 @@ impl Seat {
     }
 
     /// What this seat's hello says it can do: the phone's list;
-    /// `agentSwitch` (`session.set_backend`) for the desk and the owner; and
+    /// `agentSwitch` (`session.set_backend`) for the desk and the owner;
     /// `personaAccess`, `personaComputer`, `browserDrive` (taking a
     /// teammate's desk browser over and driving it) and `browserVisitAnyway`
-    /// (`browser.visit_anyway` on one taken over) for the owner alone.
+    /// (`browser.visit_anyway` on one taken over) for the owner alone; and
+    /// for the window to offer only what it keeps (task-606), `deskLinks`
+    /// (the link commands of 0.52: linking over this seat and every switch
+    /// of a link) where the seat has them, and `deskInvitations` (a desktop
+    /// or desk invitation, its confirmation, linking by one) where it has
+    /// those.
     pub(super) fn capabilities(self) -> Vec<&'static str> {
         let mut capabilities = PHONE_CAPABILITIES.to_vec();
         if self == Seat::Desk || self.is_owner() {
             capabilities.push("agentSwitch");
+        }
+        if matches!(self, Seat::Desk | Seat::Owner | Seat::DesktopOwner) {
+            capabilities.push(DESK_LINKS);
+        }
+        if matches!(self, Seat::Desk | Seat::DesktopOwner) {
+            capabilities.push(DESK_INVITATIONS);
         }
         if self.is_owner() {
             capabilities.push("personaAccess");
@@ -351,14 +393,36 @@ pub(super) const DESK_ONLY: &str =
 /// What an owner phone is told when it asks for the desk-only set.
 pub(super) const AT_A_DESK: &str = "Do this at a desk.";
 
-/// What an owner paired before kinds (0.53) is told when it asks for the
-/// desk-only set: a computer pairs again with a desktop invitation.
+/// What an owner paired before kinds (0.53) is told when it asks for what
+/// is new in 0.53: a computer pairs again with a desktop invitation.
 pub(super) const PAIR_AGAIN: &str = "Desk only, or pair again.";
+
+/// The capability of a seat that has the link commands of 0.52.
+pub(super) const DESK_LINKS: &str = "deskLinks";
+/// The capability of a seat that makes desktop and desk invitations.
+pub(super) const DESK_INVITATIONS: &str = "deskInvitations";
 
 /// An owner's command set, before the desk-only set: the desk's, but for
 /// what only a linked desk sends, a backup and an agent's sign-in.
 fn owner_command(command: &Command) -> bool {
     !federation_command(command) && !backup_command(command) && !agent_sign_in(command)
+}
+
+/// What of the desk-only set is new in 0.53, which an owner paired before
+/// kinds was never given: making a desktop or desk invitation, confirming a
+/// claim of one, and linking by one. Everything else in the desk-only set
+/// (linking over an owner seat, unlinking, a link's switches and name, and
+/// the outside-source card's answer) an owner had in 0.52, and keeps
+/// (task-606, version floor).
+pub(super) fn new_in_053(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::RemotePairing {
+            kind: Some(PairKind::Desktop | PairKind::Desk),
+            ..
+        } | Command::RemoteConfirm { .. }
+            | Command::DesksLinkWith { .. }
+    )
 }
 
 /// The desk-only set (A.3): what changes who reaches this desk, or how it

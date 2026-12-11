@@ -147,6 +147,12 @@ where
     if let Some(public) = phone.public_endpoint() {
         hello["publicEndpoint"] = json!(public);
     }
+    // Which generation this desk is (task-606, version floor), to every
+    // seat: a window from 0.53 on opens no desk that says none. An older
+    // window or phone reads past it.
+    if let Some(generation) = phone.generation() {
+        hello["generation"] = json!(generation);
+    }
     // What kind of desk this is, how new, and what it runs: the owner's to know.
     if role == crate::remote::WireRole::Owner {
         hello["deskKind"] = json!(phone.desk_kind());
@@ -797,6 +803,7 @@ async fn answered(
                     },
                     _,
                 ) => {
+                    let command = seat.invitation(command);
                     let result = commands::run(command, log, room, parts).await;
                     if let Ok(value) = &result
                         && let Some(id) = value.get("id").and_then(Value::as_str)

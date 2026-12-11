@@ -29,13 +29,15 @@ export type PillLine = { text: string; tone?: "needs" | "danger" | undefined } |
  * word; a teammate at rest or stopped says nothing, since whether a session
  * is up is plumbing the window never reports.
  */
-export function conversationLine(connection: Connection, entry: RosterEntry, calm: Calm, unpaired = false, deskName = ""): PillLine {
+export function conversationLine(connection: Connection, entry: RosterEntry, calm: Calm, unpaired = false, deskName = "", behind = false): PillLine {
 	// The desk's state is read calmly (calm.ts, `windowUp`): a drop or a connect in progress
 	// says nothing, reconnecting is the pill's slow amber ring and no words, and only a desk
 	// away says so, by the short name the rail calls it when the window knows one (task-608).
 	// A desk that no longer pairs with this computer says so at once.
 	if (connection === "outdated") return { text: "Needs a newer Hotline", tone: "danger" };
 	if (unpaired) return { text: "Unpaired", tone: "danger" };
+	// A desk on 0.52 or older, which this window does not open (task-606, version floor).
+	if (behind) return { text: deskName === "" ? "Update that desk first" : `Update ${deskName} first`, tone: "needs" };
 	if (calm === "away") return { text: deskName === "" ? "Can't reach desk" : `Can't reach ${deskName}`, tone: "needs" };
 	const state = shownState(entry.session);
 	if (state === "starting") return { text: "Starting…" };

@@ -82,8 +82,16 @@ afterEach(async () => {
 	await teardown();
 });
 
-/** The window on this computer's desk and grizzly, a server it holds a seat on; `owner` says whether that seat is an owner's. */
-async function window(here: DeskLink, grizzlySide: boolean, owner: boolean) {
+/**
+ * What a seat on grizzly says it can do in its hello (`Seat::capabilities`): an owner paired before 0.53
+ * keeps the link commands and is offered no invitation; an owner phone has neither; a companion nothing.
+ */
+const OWNER_SEAT = ["agentSwitch", "deskLinks"];
+const PHONE_OWNER_SEAT = ["agentSwitch"];
+
+/** The window on this computer's desk and grizzly, a server it holds a seat on; `owner` says whether that seat is an owner's, or what its hello granted. */
+async function window(here: DeskLink, grizzlySide: boolean, owner: boolean | readonly string[]) {
+	const granted = owner === true ? OWNER_SEAT : owner === false ? [] : owner;
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
 	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { state: "open" as const } : {}) });
 	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
@@ -104,7 +112,7 @@ async function window(here: DeskLink, grizzlySide: boolean, owner: boolean) {
 		if (cmd === "desks.links") return [link({ deskId: "this-desk", name: "laptop", thisDeskId: "grizzly", takesMessages: theirs })];
 		return null;
 	}) as typeof server.command);
-	const can = spyOn(server, "can").mockImplementation((name: string) => owner && name === "agentSwitch");
+	const can = spyOn(server, "can").mockImplementation((name: string) => granted.includes(name));
 	restores.push(() => local.mockRestore(), () => remote.mockRestore(), () => can.mockRestore());
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
@@ -149,6 +157,18 @@ test("with only a companion's seat on the other desk, the switch is this side, a
 	const sets = asked.filter((one) => one.cmd === "desks.take_messages");
 	expect(sets).toEqual([{ desk: "local", cmd: "desks.take_messages", params: { deskId: "grizzly", on: true } }]);
 	expect(asked.some((one) => one.desk === "grizzly" && one.cmd === "desks.take_messages")).toBe(false);
+	await act(async () => root.unmount());
+});
+
+/* A seat whose hello grants `agentSwitch` without the link commands (an owner phone's grant) would be
+ * refused `desks.take_messages` there: the switch is this side alone, as a companion's (task-606). */
+test("with an owner seat that lacks the link commands, the switch is this side and asks nothing there", async () => {
+	const { container, root, act } = await window(link({ takesMessages: false }), false, PHONE_OWNER_SEAT);
+	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly"]');
+	expect(box()).not.toBeNull();
+	await act(async () => box()!.click());
+	await settle(act);
+	expect(asked.some((one) => one.desk === "grizzly")).toBe(false);
 	await act(async () => root.unmount());
 });
 

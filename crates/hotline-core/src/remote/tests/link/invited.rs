@@ -379,7 +379,7 @@ async fn either_side_dials_and_only_the_recorded_key_is_let_in() {
         };
         assert!(matches!(
             client::Client::new(to.store.clone())
-                .link(&there, &stranger, from_id)
+                .link(&there, &stranger, from_id, 53)
                 .await,
             Err(client::OpenError::Revoked)
         ));
@@ -412,7 +412,7 @@ async fn unconfirmed_link_dials_nothing_and_lists_no_teammates() {
     };
     assert!(matches!(
         client::Client::new(laptop.store.clone())
-            .link(&there, &private, &laptop.remote.status_desktop_id())
+            .link(&there, &private, &laptop.remote.status_desktop_id(), 53)
             .await,
         Err(client::OpenError::Unconfirmed)
     ));

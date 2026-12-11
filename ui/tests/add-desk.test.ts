@@ -31,7 +31,7 @@ const status = { enabled: true, host: "all", endpoint: null, endpoints: [], addr
 type Call = { cmd: string; params: Record<string, unknown> };
 let relays: (typeof muskox)[];
 let chosen: string | null;
-let paired: { id: string; relay: boolean; code?: string };
+let paired: { id: string; relay: boolean; code?: string; refused?: string };
 let closed: number;
 
 /** A core that answers every command at once: the local one holds this computer's relays, a server's says nothing of them. */
@@ -77,6 +77,8 @@ beforeEach(async () => {
 	(dom as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
 		invoke: async (cmd: string) => {
 			if (cmd !== "desk_pair_link") throw new Error(`Unexpected shell command ${cmd}`);
+			// The shell refuses before the invitation is spent, as for a desk on 0.52 or older.
+			if (paired.refused !== undefined) throw paired.refused;
 			// The shell keeps a relay in relays.json; a desk joins the list it sends.
 			if (paired.relay) relays = [...relays, muskox];
 			else replaceDesks([...allDesks(), grizzly]);
@@ -185,6 +187,18 @@ describe("Add a desk", () => {
 		await click("Done");
 		expect(activeDeskId()).toBe("grizzly");
 		expect(closed).toBe(1);
+	});
+
+	/* The version floor (task-606): the shell refuses an invitation from a desk on 0.52 or older before it
+	 * is spent, in a few plain words; nothing is added and the window stays where it was. */
+	test("an older desk's invitation is refused in a few words, and nothing is added", async () => {
+		paired = { id: "grizzly", relay: false, refused: "Update that desk first." };
+		await pairFrom([local], "hotline://pair?p=old");
+		expect(container.querySelector(".refusal-message")?.textContent).toBe("Update that desk first.");
+		expect(container.textContent).not.toMatch(/the server/i);
+		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
+		expect(activeDeskId()).toBe("local");
+		expect(closed).toBe(0);
 	});
 
 	test("linking is the default and asks this computer's desk, which shows the code", async () => {

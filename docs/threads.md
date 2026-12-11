@@ -867,7 +867,12 @@ above: no question is answered in a main conversation or a thread of its
 own, no thread continues by name, a handed-over thread leaves its opener no
 notes (the item's receipts say where it stands), Loop in… is an item, and
 nothing of it crosses a link: `send` refuses a linked teammate and a linked
-desk's messages and asides are refused at the door.
+desk's messages and asides are refused at the door. (Amended 2026-12-11,
+task-609: since 0.51 `send` does reach a linked teammate, files included,
+with answers and results coming back as items, an item held while that desk
+is asleep, and the person there asked once before it is let in;
+[agent-inbox.md § Across a link](design/agent-inbox.md#across-a-link-051).
+A request or an aside a linked desk sends is still refused at the door.)
 
 ## Today
 

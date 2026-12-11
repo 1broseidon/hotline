@@ -22,6 +22,28 @@ fn the_send_description_says_a_quick_line_and_a_hand_off() {
     assert_eq!(send.input_schema["required"], serde_json::json!(["to"]));
 }
 
+/// Since 0.51 `send` reaches a teammate on a linked desk (`inbox/across.rs`):
+/// `list_teammates` says so, with what comes back, the wait while that desk
+/// sleeps and the person's one ask there, and never that the inbox does
+/// not reach them (task-609).
+#[test]
+fn list_teammates_says_send_reaches_a_linked_desk() {
+    let tools = listing(descriptors()).tools;
+    let list = tools
+        .iter()
+        .find(|tool| tool.name == LIST_TEAMMATES)
+        .unwrap();
+    let said = list.description.as_deref().unwrap();
+    for words in [
+        "Teammates on desks linked with this one are listed too, each with its desk's name in `desk`;",
+        "`send` reaches them as well, files included, and their answers and results come back to your inbox.",
+        "An item for a desk that is asleep goes when it wakes, and the person there may be asked once before it is let in.",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(!said.contains("does not reach"), "{said}");
+}
+
 /// A `send` waiting on the person's first-contact card ends when the agent
 /// cancels the call, as an ACP agent does when its turn is stopped or
 /// interrupted: rmcp's client sends the cancellation when the call is

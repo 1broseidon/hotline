@@ -43,6 +43,7 @@ fn relink(laptop: &Room, grizzly: &Room) {
                 asking: false,
                 unconfirmed: None,
                 ask_open: false,
+                found: false,
                 endpoints: None,
             },
         )

@@ -1,0 +1,253 @@
+//! Discovery on the real network, through `mdns-sd` (pinned, default
+//! features off). One daemon per advertisement and per look, each with its
+//! own thread and its own two sockets on UDP 5353, and none otherwise.
+//!
+//! The daemon starts joined on every interface, loopback included; the
+//! first commands it runs, queued before anything else, turn every
+//! interface off and only the addresses asked for back on, so it neither
+//! sends on nor reads from any other (it drops a packet from an interface
+//! it has not enabled). A look's daemon asks with the crate's own schedule
+//! (a query at once, another a second later); at [`Looking::stop_asking`]
+//! its browse is replaced by a cache-only one, which clears the query
+//! schedule and keeps listening for announcements, so it asks nothing more.
+//! Whatever fails (no permission, the port held, no interface) is no
+//! advertisement or an empty look.
+use super::{Advertisement, Advertising, Heard, Looking, Network, SERVICE, Subnet};
+use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceEvent, ServiceInfo};
+use std::net::IpAddr;
+use std::time::Duration;
+
+/// The records' time to live, in seconds: longer than an invitation and a
+/// look, so nobody's cache asks again while either lasts. The goodbye ends
+/// them sooner.
+const TTL: u32 = 300;
+
+pub(crate) struct Mdns;
+
+impl Network for Mdns {
+    fn subnets(&self) -> Vec<Subnet> {
+        if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|interface| match interface.addr {
+                if_addrs::IfAddr::V4(address) => Subnet {
+                    ip: IpAddr::V4(address.ip),
+                    prefix: address.prefixlen,
+                },
+                if_addrs::IfAddr::V6(address) => Subnet {
+                    ip: IpAddr::V6(address.ip),
+                    prefix: address.prefixlen,
+                },
+            })
+            .collect()
+    }
+
+    fn advertise(&self, ad: &Advertisement) -> Option<Box<dyn Advertising>> {
+        let daemon = only_on(&ad.addresses)?;
+        let host = format!("{}.local.", ad.instance.to_ascii_lowercase());
+        let mut info = ServiceInfo::new(
+            SERVICE,
+            &ad.instance,
+            &host,
+            ad.addresses.as_slice(),
+            ad.port,
+            ad.txt.as_slice(),
+        )
+        .ok()?;
+        info.set_interfaces(ad.addresses.iter().map(|ip| IfKind::Addr(*ip)).collect());
+        if info.set_host_ttl(TTL).is_err() || info.set_other_ttl(TTL).is_err() {
+            return None;
+        }
+        let fullname = info.get_fullname().to_owned();
+        if daemon.register(info).is_err() {
+            let _ = daemon.shutdown();
+            return None;
+        }
+        Some(Box::new(Advertised { daemon, fullname }))
+    }
+
+    fn look(&self, on: &[IpAddr]) -> Option<Box<dyn Looking>> {
+        let daemon = only_on(on)?;
+        let Ok(events) = daemon.browse(SERVICE) else {
+            let _ = daemon.shutdown();
+            return None;
+        };
+        Some(Box::new(Look { daemon, events }))
+    }
+}
+
+/// A daemon running on the interfaces holding `addresses` and no other.
+fn only_on(addresses: &[IpAddr]) -> Option<ServiceDaemon> {
+    if addresses.is_empty() {
+        return None;
+    }
+    let daemon = ServiceDaemon::new().ok()?;
+    let allowed = addresses.to_vec();
+    let chosen = daemon.disable_interface(IfKind::All).and_then(|()| {
+        daemon.enable_interface(IfKind::Predicate(IfPredicate::new(move |interface| {
+            allowed.contains(&interface.ip())
+        })))
+    });
+    if chosen.is_err() {
+        let _ = daemon.shutdown();
+        return None;
+    }
+    Some(daemon)
+}
+
+/// Ends `daemon`: its thread exits and its sockets close. A daemon whose
+/// thread is already gone has nothing left to end.
+fn end(daemon: &ServiceDaemon) {
+    if let Ok(status) = daemon.shutdown() {
+        let _ = status.recv_timeout(Duration::from_secs(1));
+    }
+}
+
+struct Advertised {
+    daemon: ServiceDaemon,
+    fullname: String,
+}
+impl Advertising for Advertised {}
+impl Drop for Advertised {
+    /// The goodbye goes before the daemon ends: commands run in order. The
+    /// drop waits for neither, as it may run under the Remote's lock.
+    fn drop(&mut self) {
+        let _ = self.daemon.unregister(&self.fullname);
+        let _ = self.daemon.shutdown();
+    }
+}
+
+struct Look {
+    daemon: ServiceDaemon,
+    events: mdns_sd::Receiver<ServiceEvent>,
+}
+impl Looking for Look {
+    fn heard(&mut self) -> Vec<Heard> {
+        let mut heard = Vec::new();
+        while let Ok(event) = self.events.try_recv() {
+            if let ServiceEvent::ServiceResolved(service) = event {
+                heard.push(Heard {
+                    port: service.get_port(),
+                    addresses: service
+                        .get_addresses()
+                        .iter()
+                        .map(mdns_sd::ScopedIp::to_ip_addr)
+                        .collect(),
+                    txt: service
+                        .get_properties()
+                        .iter()
+                        .map(|property| (property.key().to_owned(), property.val_str().to_owned()))
+                        .collect(),
+                });
+            }
+        }
+        heard
+    }
+
+    fn stop_asking(&mut self) {
+        // A cache-only browse of the same type takes the place of the
+        // asking one: its schedule of queries is cleared, and announcements
+        // still reach the new receiver.
+        if let Ok(events) = self.daemon.browse_cache(SERVICE) {
+            self.events = events;
+        }
+    }
+}
+impl Drop for Look {
+    fn drop(&mut self) {
+        end(&self.daemon);
+    }
+}
+
+/// One real-socket check, by hand (`--ignored`): this test binary run again
+/// as a second process advertises, and this one's look hears it, on this
+/// computer's own private addresses. On macOS the Local Network prompt may
+/// block it; denied, the look is empty and the test says so.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AS_ADVERTISER: &str = "HOTLINE_MDNS_SMOKE_KEY";
+    /// Set, both processes run on loopback alone: what a computer whose
+    /// Local Network permission is not given can still check.
+    const ON_LOOPBACK: &str = "HOTLINE_MDNS_SMOKE_LOOPBACK";
+
+    fn private_addresses() -> Vec<IpAddr> {
+        if std::env::var(ON_LOOPBACK).is_ok() {
+            return vec![IpAddr::from([127, 0, 0, 1])];
+        }
+        Mdns.subnets()
+            .into_iter()
+            .map(|subnet| subnet.ip)
+            .filter(|ip| super::super::private(*ip))
+            .collect()
+    }
+
+    /// The second process: advertises for eight seconds, under the key it
+    /// is given, then ends with a goodbye. Run alone, it does nothing.
+    #[test]
+    #[ignore = "a helper of the real-socket check"]
+    fn advertiser() {
+        let Ok(key) = std::env::var(AS_ADVERTISER) else {
+            return;
+        };
+        let ad = Advertisement {
+            instance: "Hotline-5m0ke7e5".into(),
+            port: 48788,
+            addresses: private_addresses(),
+            txt: vec![
+                ("v", "1".into()),
+                ("kind", "desk".into()),
+                ("name", "Smoke".into()),
+                ("key", key),
+                ("c", "c".repeat(43)),
+                ("gen", "53".into()),
+            ],
+        };
+        let advertising = Mdns.advertise(&ad).expect("advertised");
+        std::thread::sleep(Duration::from_secs(8));
+        drop(advertising);
+    }
+
+    #[test]
+    #[ignore = "opens UDP 5353 on this computer's network"]
+    fn a_real_look_hears_a_real_advertisement_from_another_process() {
+        let on = private_addresses();
+        assert!(!on.is_empty(), "no private address on this computer");
+        let key = format!("{:0>43}", std::process::id());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "remote::found::mdns::tests::advertiser",
+            ])
+            .env(AS_ADVERTISER, &key)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut look = Mdns.look(&on).expect("a look");
+        let started = std::time::Instant::now();
+        let mut heard = None;
+        let mut asking = true;
+        while heard.is_none() && started.elapsed() < Duration::from_secs(5) {
+            if asking && started.elapsed() >= super::super::ASKING {
+                look.stop_asking();
+                asking = false;
+            }
+            heard = look.heard().into_iter().find(|heard| {
+                heard
+                    .txt
+                    .iter()
+                    .any(|(name, value)| name == "key" && *value == key)
+            });
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let took = started.elapsed();
+        drop(look);
+        let _ = child.wait();
+        let heard = heard.expect("heard the other process within five seconds");
+        eprintln!("heard in {took:?}: {heard:?}");
+        assert_eq!(heard.port, 48788);
+        assert!(heard.addresses.iter().all(|ip| on.contains(ip)));
+    }
+}

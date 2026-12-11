@@ -108,7 +108,7 @@ async fn link_invitation_refuses_a_device_claim_and_makes_no_grant() {
     // key opens no device door.
     let (reply, _) = claim(&pairing, &private, link_fields()).await;
     assert!(reply["deskId"].is_string(), "{reply}");
-    h.remote.confirm(&pairing.id, true).unwrap();
+    h.remote.confirm(&pairing.id, true, None).unwrap();
     assert!(h.remote.devices().is_empty());
     assert_eq!(crate::linked::records(&h.desk.log).len(), 1);
     assert_eq!(door(&h, &private).await, sealed::DEVICE_REJECTED);
@@ -146,7 +146,7 @@ async fn kind_on_the_grant_is_the_windows_not_the_claims() {
         .unwrap();
     let (desktop, desktop_public) = sealed::keypair().unwrap();
     claim(&pairing, &desktop, json!({"kind": "desktop"})).await;
-    h.remote.confirm(&pairing.id, true).unwrap();
+    h.remote.confirm(&pairing.id, true, None).unwrap();
     assert_eq!(kind_of(&h, &desktop_public), Some(PairKind::Desktop));
     // A companion window with a kind keeps its role: the kind names the
     // seat of an owner only.
@@ -413,7 +413,7 @@ async fn pairing_again_with_a_desktop_invitation_sets_the_kind_in_place() {
         .pairing_as(DeviceRole::Owner, Some(PairKind::Desktop))
         .unwrap();
     claim(&pairing, &private, json!({"kind": "desktop"})).await;
-    h.remote.confirm(&pairing.id, true).unwrap();
+    h.remote.confirm(&pairing.id, true, None).unwrap();
     // One device for the one key: the old pairing is gone, the new one a desktop's.
     let devices = h.remote.devices();
     assert_eq!(devices.len(), 1, "{:?}", devices.len());
@@ -476,7 +476,7 @@ async fn unconfirmed_grant_opens_no_door() {
     let saved: Value =
         serde_json::from_slice(&fs::read(h.root.path().join("remote.json")).unwrap()).unwrap();
     assert_eq!(saved["grants"], json!([]), "a 0.52 reader sees no grant");
-    h.remote.confirm(&pairing.id, true).unwrap();
+    h.remote.confirm(&pairing.id, true, None).unwrap();
     assert_eq!(door(&h, &private).await, Vec::<u8>::new(), "seated");
     assert_eq!(h.remote.devices().len(), 1);
 }
@@ -492,8 +492,8 @@ async fn both_desks_show_the_same_code() {
     let (private, _) = sealed::keypair().unwrap();
     let (_, code) = claim(&pairing, &private, json!({"kind": "desktop"})).await;
     let shown = h.remote.pairing_claim(&pairing.id).unwrap().unwrap();
-    assert_eq!(shown.code, code);
-    assert_eq!(shown.code.len(), 6);
+    assert_eq!(shown.code.as_deref(), Some(code.as_str()));
+    assert_eq!(code.len(), 6);
     assert_eq!(shown.name, "Studio");
     assert_eq!(shown.kind, PairKind::Desktop);
     // As the wire's poll answers it.
@@ -513,7 +513,7 @@ async fn both_desks_show_the_same_code() {
     );
     assert_eq!(
         h.remote.pairing_claim(&pairing.id).unwrap().unwrap().code,
-        code
+        Some(code)
     );
 }
 
@@ -573,7 +573,7 @@ async fn no_deletes_it() {
         .pairing_as(DeviceRole::Owner, Some(PairKind::Desktop))
         .unwrap();
     claim(&pairing, &again, json!({"kind": "desktop"})).await;
-    h.remote.confirm(&pairing.id, false).unwrap();
+    h.remote.confirm(&pairing.id, false, None).unwrap();
     assert_eq!(ids(&h), kept);
     assert_eq!(door(&h, &again).await, Vec::<u8>::new(), "seated");
     // A new one: no leaves nothing at all.
@@ -583,11 +583,11 @@ async fn no_deletes_it() {
         .unwrap();
     let (new, _) = sealed::keypair().unwrap();
     claim(&pairing, &new, json!({"kind": "desktop"})).await;
-    h.remote.confirm(&pairing.id, false).unwrap();
+    h.remote.confirm(&pairing.id, false, None).unwrap();
     assert_eq!(ids(&h), kept);
     assert_eq!(door(&h, &new).await, sealed::DEVICE_REJECTED);
     // The invitation is done either way.
-    assert!(h.remote.confirm(&pairing.id, true).is_err());
+    assert!(h.remote.confirm(&pairing.id, true, None).is_err());
     assert!(!h.remote.pairing_open());
 }
 
@@ -607,7 +607,7 @@ async fn unanswered_is_deleted_after_five_minutes() {
     // Past them it is gone, as a no.
     h.remote.sweep_unconfirmed(now() + 5 * 60_000 + 1);
     assert!(h.remote.pairing_claim(&pairing.id).is_err());
-    assert!(h.remote.confirm(&pairing.id, true).is_err());
+    assert!(h.remote.confirm(&pairing.id, true, None).is_err());
     assert_eq!(door(&h, &private).await, sealed::DEVICE_REJECTED);
     assert!(h.remote.devices().is_empty());
     let saved: Value =

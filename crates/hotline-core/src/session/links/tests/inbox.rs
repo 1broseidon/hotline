@@ -168,6 +168,7 @@ async fn an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_
             asking: false,
             unconfirmed: None,
             ask_open: false,
+            found: false,
             endpoints: None,
         },
     )

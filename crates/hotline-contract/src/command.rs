@@ -235,9 +235,48 @@ pub enum Command {
     },
     /// The person's answer to who claimed a desktop or desk invitation `id`,
     /// once both computers show the same code: yes lets the pairing or the
-    /// link in, no deletes it. Desk-only.
+    /// link in, no deletes it. Desk-only. A claim from a desk that found
+    /// this one on the network is let in only with `code`, the six digits
+    /// that desk shows, typed here; a wrong one deletes the claim.
     #[serde(rename = "remote.confirm")]
-    RemoteConfirm { id: String, yes: bool },
+    RemoteConfirm {
+        id: String,
+        yes: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        code: Option<String>,
+    },
+    /// Looks for desks on this computer's network offering a link (task-606,
+    /// discovery). With no `id` it starts a look, replacing any other: it
+    /// asks for two seconds and listens for at most two minutes. With `id`
+    /// it answers what that look heard; with `stop` too it ends it. The
+    /// look also ends when the socket that started it closes. The local
+    /// desk's own window only, on a desktop app.
+    #[serde(rename = "desks.discover")]
+    DesksDiscover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        stop: bool,
+    },
+    /// Claims a link with `desk`, a row `desks.discover` answered, checked
+    /// again here. Answers a `LinkInvited` whose code the person types on
+    /// that desk; nothing opens until `desks.link_settle` says yes. The
+    /// local desk's own window only.
+    #[serde(rename = "desks.link_found")]
+    DesksLinkFound { desk: FoundDesk },
+    /// A link claimed from a found desk: with no `yes`, whether that desk
+    /// took the code (a `FoundLink`); yes once it has, to open the link; no
+    /// to delete it. The local desk's own window only.
+    #[serde(rename = "desks.link_settle")]
+    DesksLinkSettle {
+        desk_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        yes: Option<bool>,
+    },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]

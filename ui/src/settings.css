@@ -1097,6 +1097,23 @@
 	.set-search-row {
 		min-height: 44px;
 	}
+	/* A found claim's card (task-606, discovery): the code typed here, then Deny and Confirm,
+	 * all three as tall as the primary, so their rings share a top and a bottom. */
+	.set-found {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.set-found > .set-key {
+		height: var(--key);
+	}
+	.set-found-code {
+		width: 84px;
+		height: var(--key);
+		font-family: var(--font-mono);
+		font-variant-numeric: tabular-nums;
+		text-align: center;
+	}
 }
 
 @layer components {

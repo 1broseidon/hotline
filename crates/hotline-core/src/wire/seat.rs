@@ -88,6 +88,12 @@ impl Seat {
     }
 
     pub fn permits(self, command: &Command) -> bool {
+        // Discovery is the local desk's own (task-606): it looks on this
+        // computer's network, and a found link is settled by the person at
+        // it. No seat from another computer runs it, owner or not.
+        if local_desk_only(command) && self != Seat::Desk {
+            return false;
+        }
         match self {
             // The federation commands speak for a linked desk, which only
             // the link's own authenticated channel can name.
@@ -258,6 +264,9 @@ impl Seat {
     /// Why this seat may not run `command`, in words its person reads: for a
     /// card only the desk answers, where to answer it.
     pub(super) fn refusal(self, command: &Command) -> &'static str {
+        if local_desk_only(command) {
+            return ON_THAT_COMPUTER;
+        }
         if backup_command(command) {
             return BACKUP_AT_THE_DESK;
         }
@@ -332,6 +341,16 @@ impl Seat {
 
     pub(super) fn capabilities_for(self, parts: &Parts) -> Vec<&'static str> {
         let mut capabilities = self.capabilities();
+        // Looking for desks on the network: the local desk's own window, on
+        // a desktop app (never a served desk or a relay-only server).
+        if self == Seat::Desk
+            && parts
+                .remote
+                .upgrade()
+                .is_some_and(|remote| remote.discovers())
+        {
+            capabilities.push(DESK_DISCOVERY);
+        }
         if (self.is_owner() || self == Seat::Desk)
             && let Some(voice) = &parts.voice
         {
@@ -401,6 +420,21 @@ pub(super) const PAIR_AGAIN: &str = "Desk only, or pair again.";
 pub(super) const DESK_LINKS: &str = "deskLinks";
 /// The capability of a seat that makes desktop and desk invitations.
 pub(super) const DESK_INVITATIONS: &str = "deskInvitations";
+/// The capability of the seat that looks for desks on its network.
+pub(super) const DESK_DISCOVERY: &str = "deskDiscovery";
+
+/// What a seat away from the desk is told of discovery.
+pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";
+
+/// Discovery's commands (task-606): the local desk's own seat alone.
+pub(super) fn local_desk_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::DesksDiscover { .. }
+            | Command::DesksLinkFound { .. }
+            | Command::DesksLinkSettle { .. }
+    )
+}
 
 /// An owner's command set, before the desk-only set: the desk's, but for
 /// what only a linked desk sends, a backup and an agent's sign-in.

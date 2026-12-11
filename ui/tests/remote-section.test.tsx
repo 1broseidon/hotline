@@ -261,6 +261,67 @@ describe("Remote settings over the wire", () => {
 		expect(text()).toContain("Nothing was added");
 	});
 
+	/* Discovery (task-606, D.4): a claim from a desk that found this one never carries its code here.
+	 * The person types the code that desk shows; there is no yes without it, and a wrong one ends the claim. */
+	test("a_found_claims_card_has_a_code_field_and_no_yes", async () => {
+		const claim = { name: "Grizzly", kind: "desk", found: true };
+		let answer: (params: Record<string, unknown>) => unknown = () => null;
+		respond = ({ cmd, params }) => {
+			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
+			if (cmd === "remote.confirm") return answer(params);
+			return enabled;
+		};
+		await mount();
+		await click("Link a desk");
+		await tick();
+		expect(text()).toContain("Grizzly wants to link");
+		expect(text()).toContain("Type its code here");
+		expect(text()).not.toContain("Same code there?");
+		const field = container.querySelector<HTMLInputElement>("#found-code");
+		expect(field).not.toBeNull();
+		// No yes until six digits are typed.
+		expect(button("Confirm").disabled).toBe(true);
+		const type = async (value: string) => {
+			await settle(() => {
+				const set = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!;
+				set.call(field, value);
+				field!.dispatchEvent(new dom.Event("input", { bubbles: true }) as unknown as Event);
+			});
+		};
+		await type("48291");
+		expect(button("Confirm").disabled).toBe(true);
+		await type("482 913");
+		expect(button("Confirm").disabled).toBe(false);
+		// A wrong code: the desk deletes the claim; the card goes and says so.
+		answer = () => { throw new Error("That code doesn't match"); };
+		await click("Confirm");
+		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true, code: "482913" } }]);
+		expect(text()).toContain("That code doesn't match");
+		expect(text()).not.toContain("Grizzly wants to link");
+		expect(container.querySelector("#found-code")).toBeNull();
+	});
+
+	test("a found claim confirmed with its code links the desks", async () => {
+		const claim = { name: "Grizzly", kind: "desk", found: true };
+		respond = ({ cmd, params }) => {
+			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
+			if (cmd === "remote.confirm") return null;
+			return enabled;
+		};
+		await mount();
+		await click("Link a desk");
+		await tick();
+		const field = container.querySelector<HTMLInputElement>("#found-code")!;
+		await settle(() => {
+			const set = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!;
+			set.call(field, "000417");
+			field.dispatchEvent(new dom.Event("input", { bubbles: true }) as unknown as Event);
+		});
+		await click("Confirm");
+		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true, code: "000417" } }]);
+		expect(text()).toContain("Desks linked");
+	});
+
 	test("an old phone needs re-pairing and its stored access can still be revoked", async () => {
 		const oldPhone = { ...owner, name: "Old phone", publicKey: undefined };
 		respond = ({ cmd }) => cmd === "remote.status" ? { ...enabled, devices: [oldPhone] } : enabled;

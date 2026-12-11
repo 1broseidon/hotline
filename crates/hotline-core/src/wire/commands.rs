@@ -255,9 +255,16 @@ pub(crate) async fn run(
             id,
             cancel,
         } => remote(parts)?.pairing(role, kind, id, cancel),
-        Command::RemoteConfirm { id, yes } => {
-            remote(parts)?.confirm(&id, yes)?;
+        Command::RemoteConfirm { id, yes, code } => {
+            remote(parts)?.confirm(&id, yes, code.as_deref())?;
             Ok(Value::Null)
+        }
+        // A look ends with the socket that started it, so only a live desk
+        // connection starts one (`wire/socket.rs`).
+        Command::DesksDiscover { .. } => Err("Looking needs a live desk connection.".into()),
+        Command::DesksLinkFound { desk } => Ok(json!(remote(parts)?.link_found(desk).await?)),
+        Command::DesksLinkSettle { desk_id, yes } => {
+            remote(parts)?.link_settle(&desk_id, yes).await
         }
         Command::DesksLinkWith { link } => Ok(json!(remote(parts)?.link_with(&link).await?)),
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),

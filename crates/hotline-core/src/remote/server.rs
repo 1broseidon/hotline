@@ -406,7 +406,13 @@ pub(super) async fn sealed_session<S>(
         // taken back, whether the send fails or this future is dropped first.
         let mut unanswered = None;
         let (phone, answer) = if matches!(purpose, Purpose::Pair) {
-            let claimed = remote.claim_v2(&public, &payload[..size]).ok()?;
+            // Where a direct connection came from, as the listener accepted
+            // it; a socket the relay carried has no peer here (discovery).
+            let peer = match &seat {
+                Seat::Direct(slot) => slot.peer(),
+                Seat::Relayed { .. } => None,
+            };
+            let claimed = remote.claim_v2(&public, &payload[..size], peer).ok()?;
             let answer = match claimed {
                 super::v2::Claimed::Granted(role, undo) => {
                     unanswered = Some(Unanswered {
@@ -422,15 +428,21 @@ pub(super) async fn sealed_session<S>(
                 }
                 // A desk invitation's claim makes a link, not a device:
                 // its answer is this desk's id and name, as a link ask's is.
-                super::v2::Claimed::Linked(undo) => {
+                // A found claim's answer adds the nonce that opens the
+                // advertisement's commitment (discovery, D.3).
+                super::v2::Claimed::Linked(undo, found) => {
                     unanswered = Some(Unanswered {
                         remote: remote.clone(),
                         undo: Some(undo),
                     });
-                    json!({
+                    let mut answer = json!({
                         "deskId": remote.status_desktop_id(),
                         "name": desktop_name(),
-                    })
+                    });
+                    if let Some(found) = found {
+                        answer["found"] = found;
+                    }
+                    answer
                 }
                 super::v2::Claimed::Refused(invitation) => json!({"refused": invitation}),
             };

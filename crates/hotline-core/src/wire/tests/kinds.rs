@@ -20,6 +20,7 @@ fn desk_only() -> Vec<Command> {
         Command::RemoteConfirm {
             id: "invitation".into(),
             yes: true,
+            code: None,
         },
         Command::DesksLink {
             desk_id: "grizzly".into(),
@@ -213,6 +214,7 @@ fn owner_phone_cannot_make_a_desktop_or_link_invitation() {
     let confirm = Command::RemoteConfirm {
         id: "invitation".into(),
         yes: true,
+        code: None,
     };
     assert!(!Seat::PhoneOwner.permits(&confirm));
 }

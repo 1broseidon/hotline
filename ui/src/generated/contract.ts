@@ -791,7 +791,7 @@ silenceMs?: number, } } | { "cmd": "voice.listen", "params": { callId: string, i
  * before it ended the turn, in milliseconds: diagnostics for the
  * desk's turn timing line. Older clients omit it.
  */
-silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
+silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
 /**
  * The asking desk's generation (task-606, version floor): 53 from
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
@@ -1245,6 +1245,12 @@ thread: string, kind: ThreadKind, request?: string, };
 export type DeltaKind = "text" | "thought";
 
 /**
+ * One look for desks on the network (`desks.discover`): what it has heard
+ * so far, and whether it still listens.
+ */
+export type DeskDiscovery = { id: string, desks: Array<FoundDesk>, listening: boolean, };
+
+/**
  * One linked desk, for `desks.links`.
  */
 export type DeskLink = { deskId: string, 
@@ -1364,6 +1370,41 @@ writable: boolean,
  * client.
  */
 identity?: string, };
+
+/**
+ * A desk heard on this computer's network offering a link (task-606,
+ * discovery), as `desks.discover` answers it and `desks.link_found` takes
+ * it back. Anything on the network can say anything, so the desk checks a
+ * row again when the window hands it back, as it would a pasted link.
+ */
+export type FoundDesk = { 
+/**
+ * What it calls itself, as plain text of at most 40 characters.
+ */
+name: string, 
+/**
+ * Its Noise public key, base64url: what the claim is sealed to.
+ */
+key: string, 
+/**
+ * Its commitment to the nonce its answer reveals, base64url.
+ */
+commit: string, 
+/**
+ * At most two `https://<address>:<port>` of its own listener, each on
+ * a private network this computer is on.
+ */
+at: Array<string>, 
+/**
+ * The generation it said, at or above the floor.
+ */
+generation: number, };
+
+/**
+ * A link this desk claimed from a found desk, while it waits on the person
+ * here (`desks.link_settle`): whether that desk took the code.
+ */
+export type FoundLink = { taken: boolean, };
 
 /**
  * A search hit that names whose conversation it came from.
@@ -2200,9 +2241,17 @@ public?: string, };
  */
 export type PairingClaim = { name: string, kind: PairKind, 
 /**
- * Six digits from the claim's sealed handshake, the same on both.
+ * Six digits from the claim's sealed handshake, the same on both. Never
+ * said for a claim from a desk that found this one on the network
+ * (`found`): the person types the code that desk shows instead, so no
+ * window and no seat can read it off this desk.
  */
-code: string, };
+code?: string, 
+/**
+ * The claim came from a desk that found this desk's invitation on the
+ * network (task-606, discovery): `remote.confirm`'s yes needs `code`.
+ */
+found?: boolean, };
 
 /**
  * The link and SSH formats carry the same short-lived capability as the QR.

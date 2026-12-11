@@ -916,6 +916,67 @@ async fn an_invitation_this_build_makes_loses_no_address_to_the_check() {
     assert_eq!(target.url, served_url);
 }
 
+/// R3: on the desk that made the invitation, which did not make the link
+/// and holds where to dial the other, a channel counts on the slow rule
+/// (only one that stood long starts the schedule over); on the desk that
+/// claimed it, on the usual one.
+#[tokio::test]
+async fn the_inviting_desk_dials_back_on_the_slow_rule() {
+    use crate::remote::backoff::Dialled;
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let inviting = record(&grizzly, &laptop).unwrap();
+    assert!(inviting.endpoints.is_some() && inviting.key.is_some());
+    let open_for = std::time::Duration::from_secs(30);
+    assert!(matches!(
+        crate::remote::link::stood(&inviting, open_for),
+        Dialled::StoodBack(_)
+    ));
+    let claiming = record(&laptop, &grizzly).unwrap();
+    assert!(matches!(
+        crate::remote::link::stood(&claiming, open_for),
+        Dialled::Stood(_)
+    ));
+}
+
+/// R3: both desks of an invitation link dial it at once, as after a sleep:
+/// both desks keep the same one channel.
+#[tokio::test]
+async fn two_desks_dialling_an_invited_link_at_once_keep_one_channel() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let (laptop_id, grizzly_id) = (
+        laptop.remote.status_desktop_id(),
+        grizzly.remote.status_desktop_id(),
+    );
+    assert!(record(&grizzly, &laptop).unwrap().endpoints.is_some());
+    crate::linked::Links::forget(&laptop.room.links(), &grizzly_id);
+    crate::linked::Links::forget(&grizzly.room.links(), &laptop_id);
+    until("closed", || {
+        !laptop.room.links().is_open(&grizzly_id) && !grizzly.room.links().is_open(&laptop_id)
+    })
+    .await;
+    laptop.remote.dial_link(grizzly_id.clone());
+    grizzly.remote.dial_link(laptop_id.clone());
+    until("connected, one channel the same on both desks", || {
+        knows(&laptop, "Lou")
+            && knows(&grizzly, "Clementine")
+            && matches!(
+                (
+                    laptop.room.links().dialled_here(&grizzly_id),
+                    grizzly.room.links().dialled_here(&laptop_id),
+                ),
+                (Some(here), Some(there)) if here != there
+            )
+    })
+    .await;
+    for desk in [&laptop, &grizzly] {
+        assert_eq!(crate::linked::records(&desk.log).len(), 1);
+    }
+}
+
 /// R4: the desk that made the invitation dials the link back and is
 /// refused (the claiming desk ended it unheard): it forgets every address
 /// it was told, in this run and on the record, and keeps the link, only

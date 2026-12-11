@@ -642,14 +642,7 @@ impl Remote {
                 let Some(record) = linked::record(log, desk_id) else {
                     return Dialled::Stop;
                 };
-                // How a channel that stood counts: on the desk that dials
-                // back, the other desk opens and closes channels at will, so
-                // only one that stood long starts the schedule over (R2).
-                let stood = |open_for| if record.dials {
-                    Dialled::Stood(open_for)
-                } else {
-                    Dialled::StoodBack(open_for)
-                };
+                let stood = |open_for| stood(&record, open_for);
                 // Open already, whoever dialled it: nothing to dial until it closes.
                 if links.is_open(desk_id) {
                     let since = tokio::time::Instant::now();
@@ -774,6 +767,20 @@ impl Remote {
                     && record.key.as_deref() == Some(public.as_str())
             })
         })
+    }
+}
+
+/// How a channel of the link `record` keeps that stood `open_for` counts:
+/// on the desk that did not make the link — the desk that dials back, an
+/// inviting desk included (task-606 review R3) — the other desk opens and
+/// closes channels at will, so only one that stood long starts the
+/// schedule over (R2). Keyed on who made the link, never on whether the
+/// record holds addresses.
+pub(super) fn stood(record: &Record, open_for: Duration) -> Dialled {
+    if record.dials {
+        Dialled::Stood(open_for)
+    } else {
+        Dialled::StoodBack(open_for)
     }
 }
 

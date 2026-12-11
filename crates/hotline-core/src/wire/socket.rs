@@ -803,6 +803,7 @@ async fn answered(
                     },
                     _,
                 ) => {
+                    let command = seat.invitation(command);
                     let result = commands::run(command, log, room, parts).await;
                     if let Ok(value) = &result
                         && let Some(id) = value.get("id").and_then(Value::as_str)

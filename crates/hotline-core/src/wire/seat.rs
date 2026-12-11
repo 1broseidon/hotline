@@ -61,6 +61,32 @@ impl Seat {
         matches!(self, Self::Owner | Self::PhoneOwner | Self::DesktopOwner)
     }
 
+    /// The invitation `command` makes on this seat (security review R1 of
+    /// task-606): one any remote seat opens with no kind, for a device rather
+    /// than a relay, is a phone's, and is stamped so on its window and its
+    /// grant. Only the desk's own seat (`hotline pair --link` or `--json`)
+    /// makes a grant with no kind, the one a window from before 0.53 claims
+    /// and is seated by as [`Seat::Owner`]; were a remote seat to make one,
+    /// a phone owner could mint itself that wider seat.
+    pub(super) fn invitation(self, command: Command) -> Command {
+        match command {
+            Command::RemotePairing {
+                role,
+                kind: None,
+                id: None,
+                cancel: false,
+            } if self.is_remote() && role != Some(crate::contract::DeviceRole::Relay) => {
+                Command::RemotePairing {
+                    role,
+                    kind: Some(PairKind::Phone),
+                    id: None,
+                    cancel: false,
+                }
+            }
+            command => command,
+        }
+    }
+
     pub fn permits(self, command: &Command) -> bool {
         match self {
             // The federation commands speak for a linked desk, which only

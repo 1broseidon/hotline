@@ -267,3 +267,88 @@ fn link_seat_is_unchanged() {
     assert!(Seat::Link.permits(&Command::Ping {}));
     assert!(!Seat::Link.permits(&phone_invitation()));
 }
+
+/// Security review R1 (task-606): an invitation any remote seat opens with no
+/// kind, for an owner or a companion, is a phone's on its window, its link and
+/// the grant it makes; only the desk's own seat makes one with no kind.
+#[tokio::test]
+async fn a_remote_seats_invitation_with_no_kind_is_a_phones() {
+    use crate::credentials::MemoryStore;
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let desk = Arc::new(crate::desk::Desk::open_with_store(root.path(), store.clone()).unwrap());
+    let room: Arc<dyn RoomHandle> = desk.clone();
+    let agents = crate::wire::Agents {
+        log: desk.log.clone(),
+        room: room.clone(),
+        parts: desk.parts(),
+    };
+    let remote = crate::remote::Remote::open_with_store(root.path(), agents, store).unwrap();
+    let parts = Parts {
+        remote: Arc::downgrade(&remote),
+        ..desk.parts()
+    };
+    let asked = |seat, params: Value| {
+        let (room, log, parts) = (room.clone(), desk.log.clone(), parts.clone());
+        async move {
+            remote_control_answer(
+                seat,
+                &room,
+                &log,
+                &parts,
+                json!({"id": 1, "cmd": "remote.pairing", "params": params}),
+            )
+            .await
+        }
+    };
+    let enabled = remote_control_answer(
+        Seat::Desk,
+        &room,
+        &desk.log,
+        &parts,
+        json!({"id":1,"cmd":"remote.configure","params":{"enabled":true,"host":"all"}}),
+    )
+    .await;
+    assert_eq!(enabled["ok"], true, "{enabled}");
+    let kind_of = |answer: &Value| {
+        let link = answer["result"]["link"].as_str().unwrap();
+        crate::contract::PairingPayload::from_link(link)
+            .unwrap()
+            .kind
+    };
+    for seat in [Seat::Owner, Seat::PhoneOwner, Seat::DesktopOwner] {
+        for params in [
+            json!({}),
+            json!({"role": "owner"}),
+            json!({"role": "companion"}),
+            json!({"kind": "phone"}),
+        ] {
+            let answer = asked(seat, params.clone()).await;
+            assert_eq!(answer["ok"], true, "{seat:?} {params}: {answer}");
+            assert_eq!(
+                answer["result"]["payload"]["kind"], "phone",
+                "{seat:?} {params}"
+            );
+            assert_eq!(kind_of(&answer), Some(PairKind::Phone), "{seat:?} {params}");
+            // Still a phone's QR: a phone reads it as it always has.
+            assert!(
+                answer["result"]["url"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("hotline://pair?v=2"),
+                "{seat:?} {params}"
+            );
+        }
+    }
+    // The desk's own seat keeps the invitation with no kind that a window
+    // from before 0.53 pastes; a phone's it names stays a phone's.
+    for (params, kind) in [
+        (json!({}), None),
+        (json!({"role": "owner"}), None),
+        (json!({"kind": "phone"}), Some(PairKind::Phone)),
+    ] {
+        let answer = asked(Seat::Desk, params.clone()).await;
+        assert_eq!(answer["ok"], true, "{params}: {answer}");
+        assert_eq!(kind_of(&answer), kind, "{params}");
+    }
+}

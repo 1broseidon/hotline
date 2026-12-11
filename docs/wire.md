@@ -1853,7 +1853,7 @@ Remote controls require an owner or local desk seat, used by the window and CLI:
 | `remote.devices` | `{}` | `RemoteDevice[]` with roles and public keys, never secrets; asked by a phone, its own grant has `current: true` |
 | `remote.revoke` | `{deviceId}` | `RemoteStatus` after immediate revocation |
 | `remote.public_url` | `{url?}` | `RemoteStatus`; keeps an https origin for a tunnel or proxy, or clears it with none or blank; a served desk refuses |
-| `remote.pairing` | `{role?}` | `SealedPairing` with id, QR, URI and expiry; owner by default |
+| `remote.pairing` | `{role?, kind?}` | `SealedPairing` with id, QR, URI and expiry; owner by default. Opened with no `kind` by any seat but the desk's own, an owner's or companion's invitation is a phone's (`kind: "phone"`, on its link and its grant); only the desk's own seat makes one with no kind, the one a window from before 0.53 claims |
 | `remote.pairing` | `{id}` | paired device, or explicit JSON `null` while waiting |
 | `remote.pairing` | `{id, cancel: true}` | none; ends only the matching invitation |
 | `remote.relays` | `{}` | `PairedRelay[]`: the servers this desktop is paired with only as a relay, each with the `serves` it last said; `remote.relay` chooses one as it does a desk |

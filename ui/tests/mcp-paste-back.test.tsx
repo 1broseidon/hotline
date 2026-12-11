@@ -9,7 +9,7 @@ Object.assign(globalThis, {
 	localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
 });
 const { wire } = await import("../src/wire");
-const { replaceDesks, setActiveDesk } = await import("../src/desks");
+const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
 const { McpOAuthControls } = await import("../src/components/Settings");
 Reflect.deleteProperty(globalThis, "localStorage");
 
@@ -159,9 +159,19 @@ describe("The sign-in return", () => {
 	let shell: Shell[];
 	let began: "ready" | "taken";
 	let returned: (outcome: unknown) => void;
+	/** What reached the server desk's own wire, rather than the open desk's. */
+	let onTheServer: Call[];
 
 	beforeEach(() => {
 		shell = [];
+		onTheServer = [];
+		replaceDesks([local, remote]);
+		const serverWire = spyOn(wireFor(remote.id), "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
+			const call = { cmd, params };
+			onTheServer.push(call);
+			return answer(call);
+		}) as typeof wire.command);
+		restores.push(() => serverWire.mockRestore());
 		began = "ready";
 		let current: unknown = { serverId: "linear", status: "signed_out" };
 		answer = ({ cmd }) => {
@@ -208,7 +218,8 @@ describe("The sign-in return", () => {
 		expect(field()).toBeNull();
 
 		await comeBack({ outcome: "caught", callbackUrl: CALLBACK });
-		expect(callbacks()).toEqual([{ cmd: "mcp.auth_callback", params: { loginId: "login-1", callbackUrl: CALLBACK } }]);
+		expect(onTheServer).toEqual([{ cmd: "mcp.auth_callback", params: { loginId: "login-1", callbackUrl: CALLBACK } }]);
+		expect(callbacks()).toEqual([]);
 		expect(text()).toContain("Signed in");
 		expect(text()).not.toContain("secret-code");
 		expect(text()).not.toContain("Did not come back?");
@@ -232,6 +243,19 @@ describe("The sign-in return", () => {
 		expect(field()).not.toBeNull();
 		expect(text()).not.toContain("Did not come back?");
 		expect(callbacks()).toEqual([]);
+	});
+
+	test("a_caught_return_goes_to_the_desk_that_started_it_even_if_another_is_active", async () => {
+		await signIn("server");
+		// The person opens a teammate on this computer's desk while the browser is out.
+		await act(async () => {
+			setActiveDesk(local.id);
+		});
+		await comeBack({ outcome: "caught", callbackUrl: CALLBACK });
+		expect(onTheServer).toEqual([{ cmd: "mcp.auth_callback", params: { loginId: "login-1", callbackUrl: CALLBACK } }]);
+		// The open desk's wire carried no part of it.
+		expect(callbacks()).toEqual([]);
+		expect(calls.some(({ params }) => JSON.stringify(params).includes("secret-code"))).toBe(false);
 	});
 
 	test("taken_shows_the_notice_and_the_paste_prompt", async () => {

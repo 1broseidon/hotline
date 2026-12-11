@@ -10,7 +10,7 @@ import { wire } from "../../wire";
 import { McpPasteBack } from "../McpPasteBack";
 import { namesSaid } from "../teammate/Always";
 import { onServer } from "../../serverFiles";
-import { activeDeskId } from "../../desks";
+import { activeDeskId, wireFor } from "../../desks";
 import { beginReturn, cancelReturn, waitForReturn } from "../../signinReturn";
 import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
@@ -489,8 +489,11 @@ export function McpOAuthControls({ server }: { server: Extract<McpServer, { type
 		if (status?.status !== "pending") stopListening();
 	}, [status?.status]);
 
-	/** Hands a caught return to the desk, as a paste would be. */
-	const handOn = async (loginId: string) => {
+	/**
+	 * Hands a caught return to the desk that started the sign-in, as a paste
+	 * would be: on that desk's own wire, whichever desk is open by then.
+	 */
+	const handOn = async (deskId: string, loginId: string) => {
 		const callbackUrl = await waitForReturn(loginId);
 		// A return for a sign-in this page has since stopped or replaced is handed to no one.
 		const current = listeningFor.current === loginId;
@@ -500,7 +503,7 @@ export function McpOAuthControls({ server }: { server: Extract<McpServer, { type
 			return;
 		}
 		try {
-			setStatus(await wire.command("mcp.auth_callback", { loginId, callbackUrl }));
+			setStatus(await wireFor(deskId).command("mcp.auth_callback", { loginId, callbackUrl }));
 		} catch (error) {
 			setCaughtRefused(error instanceof Error ? error.message : String(error));
 			setReturning((now) => (now?.loginId === loginId ? { ...now, way: "ended" } : now));
@@ -519,7 +522,7 @@ export function McpOAuthControls({ server }: { server: Extract<McpServer, { type
 		setReturning({ loginId, port: portOf(next.redirectUri), way: began === "ready" ? "listening" : began === "taken" ? "taken" : "ended" });
 		if (began === "ready") {
 			listeningFor.current = loginId;
-			void handOn(loginId);
+			void handOn(deskId, loginId);
 		}
 	};
 

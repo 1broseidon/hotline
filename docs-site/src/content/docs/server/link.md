@@ -16,6 +16,11 @@ linked**. The desktop keeps the link up by itself, through sleep and
 restarts, and a message sent while the server is away waits and goes when it
 is back.
 
+Both desks need Hotline 0.53 or newer. A desktop on 0.53 does not add, open
+or link a desk on 0.52 or older: the row says **Needs update**, the link and
+its addresses are kept, and it comes back by itself once that desk is
+updated. A phone or a desktop on 0.52 still opens a desk on 0.53.
+
 From then on, each desk's teammates see the other desk's in their list of
 teammates, with the desk's name beside them, and message them by name. If two
 teammates share a name, a teammate says which it means, as **Lou on

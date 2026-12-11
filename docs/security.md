@@ -2834,6 +2834,38 @@ it lets a colleague use another's tools.
   stolen invitation first, claimed before the person's own, and it yields a
   link (`Seat::Link`: a roster and inbox items behind the first-contact
   card), never an owner seat.
+- **Version floor (0.53, task-606):** a desk on 0.53 says its generation,
+  53, and makes no desk-to-desk connection with a desk that does not say 53
+  or more. Refused, on 0.53: a link either way over the owner seat (asked,
+  `desks.link_accept` without `generation` is answered "Update this desk
+  first."; asking, a desk whose owner hello says none gets "Update that desk
+  first."), a link channel either way at `/v2/link`, claiming a desktop or
+  desk invitation from an older desk (refused before the invitation is
+  spent), and opening an older desk from a window, whether it was paired
+  before or is being paired now (`pair-over-SSH` no longer falls back to a
+  phone's invitation). A link record or a paired desk under the floor is
+  kept, addresses and all, shown as needing an update, dialled again only on
+  the slow schedule (five minutes, or at once when this computer's owner
+  seat reaches it), and comes back by itself once the desk says 53. Not
+  refused: an older window or phone opening a desk on 0.53 (a grant without
+  a kind keeps every command it had in 0.52 and is refused only what is new
+  in 0.53: desktop and desk invitations, `remote.confirm` and
+  `desks.link_with`), relay pairings and standing in on a relay. An older
+  desk dialling `/v2/link` gets the handshake's answer `{"generation":53}`,
+  which 0.52 reads as a refused session: it keeps its link and backs off.
+  `device_not_authorized` would have made it delete the link, and
+  `role_not_permitted` would have shown relay words. Authenticated: the
+  generation in an owner hello, in `desks.link_accept` and in a link
+  channel's first frame travel inside the Noise channel, and the link
+  door's answer is Noise message 2 under the key the dialler pinned, so a
+  desk that answers with nothing is, authenticated, a desk under the floor.
+  Not authenticated: the `generation` in a pairing link, read only to
+  refuse before the invitation is spent; the desk's sealed hello says it
+  again. The floor is a compatibility rule, not a defence: a desk holding a
+  key can say any generation, and nothing an older desk could do is
+  unlocked by saying 53. It does not close the downgrade residual above.
+  Tests: `remote/tests/link/floor.rs`, `remote/tests/floor.rs`,
+  `remote/tests/kinds.rs`, `wire/tests/kinds.rs`, `remote/backoff.rs`.
 
 ## Allow cross-desk communications (0.51)
 

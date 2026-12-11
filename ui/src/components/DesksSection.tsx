@@ -212,7 +212,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 				 * pointer was a new one, so a press on it never landed (owner, 2026-12-08). */}
 				{ordered.map((desk) => <Fragment key={desk.id}>{rowsOf(desk)}</Fragment>)}
 				{elsewhere.map((link) => <Fragment key={`link:${link.deskId}`}>{elsewhereRows(link)}</Fragment>)}
-				<AddRow label="Add desk" onAdd={onAddDesk} />
+				<AddRow label="Add a desk" onAdd={onAddDesk} />
 			</Group>
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>

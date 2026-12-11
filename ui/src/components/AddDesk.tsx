@@ -106,6 +106,14 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 		else back.onBack();
 	};
 
+	// What came of the last press, under the field it was about and above the keys.
+	const said = (
+		<>
+			{addedRelay !== null && <Footnote tone="accent">{addedRelay}</Footnote>}
+			{refusal !== null && <Refusal message={refusal} />}
+		</>
+	);
+
 	/* One form in every step, so the page's elements stay what they were as
 	 * it moves on: Enter does the step's one thing, as its primary key does. */
 	return (
@@ -121,21 +129,21 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 			>
 				{code !== null ? (
 					<Group title="Code">
-						<Row title={<span className="set-code selectable">{spacedCode(code.code)}</span>} detail="Confirm on the other computer" />
+						<Row title={<span className="set-code selectable">{spacedCode(code.code)}</span>} detail="Confirm on the other desk" />
 					</Group>
 				) : (
 					<>
-						<Group title="What to add">
-							<div role="radiogroup" aria-label="What to add" className="contents">
+						<Group title="How to connect">
+							<div role="radiogroup" aria-label="How to connect" className="contents">
 								<Choice name="add-desk-route" checked={route === "linked"} title="Link desks" detail="Teammates message across desks" onChoose={() => setRoute("linked")} />
-								<Choice name="add-desk-route" checked={route === "open"} title="Open that desk here" detail="Use another desk's team" onChoose={() => setRoute("open")} />
+								<Choice name="add-desk-route" checked={route === "open"} title="Open a desk here" detail="Use another desk's team" onChoose={() => setRoute("open")} />
 							</div>
 						</Group>
 						{route === "open" && (
 							<Group title="How to pair">
 								<div role="radiogroup" aria-label="How to pair" className="contents">
 									<Choice name="add-desk-way" checked={way === "link"} title="Paste a link" detail="Servers and desktop apps" onChoose={() => setWay("link")} />
-									<Choice name="add-desk-way" checked={way === "ssh"} title="Pair over SSH" detail={<>Servers only, over <span className="set-mono">ssh</span></>} onChoose={() => setWay("ssh")} />
+									<Choice name="add-desk-way" checked={way === "ssh"} title="Pair over SSH" detail="Servers with SSH access" onChoose={() => setWay("ssh")} />
 								</div>
 							</Group>
 						)}
@@ -154,31 +162,37 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 									/>
 									<span className="set-hint">Needs passwordless SSH access</span>
 								</FormRow>
-								{addedRelay !== null && <Footnote tone="accent">{addedRelay}</Footnote>}
+								{said}
 							</Group>
 						) : (
 							<Group title="On the other desk">
-								{route === "linked" ? (
-									<Row title="Settings › Remote › Link a desk" />
-								) : (
-									<>
-										<Row mono title="hotline pair --desktop --link" detail="On a server" />
-										<Row title="Settings › Remote › Pair a desktop" detail="On a desktop app" />
-									</>
-								)}
+								{/* Where the other desk makes the link, as Pair a relay says it: quiet lines
+								 * under the field they fill, the command in the instrument face. */}
 								<FormRow wide label="Link" htmlFor={route === "linked" ? "desk-invitation" : "desk-link"}>
-									<textarea
+									<input
 										id={route === "linked" ? "desk-invitation" : "desk-link"}
-										className="field h-20 font-mono text-sm"
+										className="field font-mono text-sm"
 										placeholder="hotline://pair?p=…"
 										value={link}
 										spellCheck={false}
+										autoComplete="off"
 										disabled={busy}
 										onChange={(event) => setLink(event.target.value)}
 									/>
-									{route === "open" && <span className="set-hint">Works once, for two minutes</span>}
+									{route === "linked" ? (
+										<span className="set-hint selectable">From Settings › Remote › Link a desk</span>
+									) : (
+										<>
+											<span className="set-hint selectable">
+												On a server: <span className="set-mono">hotline pair --desktop --link</span>
+											</span>
+											<span className="set-hint selectable">On a desktop app: Settings › Remote › Pair a desktop</span>
+										</>
+									)}
+									{/* Both invitations, a link's and a desktop's, run out two minutes after they are made (remote/v2.rs). */}
+									<span className="set-hint">Works once, for two minutes</span>
 								</FormRow>
-								{addedRelay !== null && <Footnote tone="accent">{addedRelay}</Footnote>}
+								{said}
 							</Group>
 						)}
 					</>
@@ -190,7 +204,6 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 					</PrimaryButton>
 				</FormFoot>
 			</form>
-			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>
 	);
 }

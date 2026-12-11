@@ -569,3 +569,102 @@ async fn two_desktops_link_through_a_shared_relay() {
         }
     }
 }
+// ---------------------------------------------------------------------------
+// Shield's review of task-606 (R1-R4): one desk id, one key; where an
+// invitation link dials; its pacing; a refused dial back
+// ---------------------------------------------------------------------------
+
+/// R4: the desk that made the invitation dials the link back and is
+/// refused (the claiming desk ended it unheard): it forgets every address
+/// it was told, in this run and on the record, and keeps the link, only
+/// waiting from then on, as any desk that dials back does.
+#[tokio::test]
+async fn a_refused_dial_from_the_inviting_desk_forgets_the_addresses_and_keeps_the_link() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let (laptop_id, grizzly_id) = (
+        laptop.remote.status_desktop_id(),
+        grizzly.remote.status_desktop_id(),
+    );
+    assert!(record(&grizzly, &laptop).unwrap().endpoints.is_some());
+    crate::linked::Links::forget(&laptop.room.links(), &grizzly_id);
+    crate::linked::Links::forget(&grizzly.room.links(), &laptop_id);
+    crate::linked::remove(&laptop.log, &grizzly_id).unwrap();
+    until("closed", || {
+        !laptop.room.links().is_open(&grizzly_id) && !grizzly.room.links().is_open(&laptop_id)
+    })
+    .await;
+    grizzly.remote.dial_link(laptop_id.clone());
+    until("refused, and grizzly forgot where", || {
+        grizzly.room.links().endpoints(&laptop_id) == Some(None)
+            && record(&grizzly, &laptop).is_some_and(|record| record.endpoints.is_none())
+    })
+    .await;
+    let rows = grizzly.remote.desk_links().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].desk_id, laptop_id);
+    assert!(!rows[0].dials, "the waiting side");
+    assert_eq!(record(&grizzly, &laptop).unwrap().key, Some(key(&laptop)));
+}
+
+/// R4: the desk that claimed the invitation says where it can be dialled
+/// in its roster, as any desk that made a link does, judged by the
+/// invitation's own address since it has no pairing; the inviting desk,
+/// which knew nowhere, dials it there once it cannot be reached itself.
+#[tokio::test]
+async fn the_inviting_desk_dials_again_once_the_claiming_desk_says_where_it_is() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    linked(&laptop, &grizzly).await;
+    let (laptop_id, grizzly_id) = (
+        laptop.remote.status_desktop_id(),
+        grizzly.remote.status_desktop_id(),
+    );
+    let afresh = || async {
+        crate::linked::Links::forget(&laptop.room.links(), &grizzly_id);
+        crate::linked::Links::forget(&grizzly.room.links(), &laptop_id);
+        until("closed", || {
+            !laptop.room.links().is_open(&grizzly_id) && !grizzly.room.links().is_open(&laptop_id)
+        })
+        .await;
+    };
+    // Grizzly knows nowhere to dial the laptop.
+    crate::linked::update(&grizzly.log, &laptop_id, |record| {
+        record.endpoints.take().is_some()
+    })
+    .unwrap();
+    afresh().await;
+    grizzly.remote.dial_link(laptop_id.clone());
+    laptop.remote.dial_link(grizzly_id.clone());
+    let laptop_at = laptop.remote.status().endpoint.unwrap();
+    until("the laptop said where it is", || {
+        grizzly
+            .room
+            .links()
+            .endpoints(&laptop_id)
+            .flatten()
+            .is_some_and(|reach| reach.url.as_deref() == Some(laptop_at.as_str()))
+            && record(&grizzly, &laptop).is_some_and(|record| record.endpoints.is_some())
+    })
+    .await;
+    // The laptop cannot reach grizzly any more: grizzly dials it.
+    crate::linked::update(&laptop.log, &grizzly_id, |record| {
+        record.endpoints = Some(LinkReach {
+            url: Some("https://127.0.0.1:9".into()),
+            public: None,
+            relay: None,
+        });
+        true
+    })
+    .unwrap();
+    afresh().await;
+    grizzly.remote.dial_link(laptop_id.clone());
+    laptop.remote.dial_link(grizzly_id.clone());
+    until("linked again, grizzly's dial", || {
+        knows(&laptop, "Lou")
+            && knows(&grizzly, "Clementine")
+            && grizzly.room.links().dialled_here(&laptop_id) == Some(true)
+    })
+    .await;
+}

@@ -395,8 +395,12 @@ impl Remote {
         }
     }
 
-    /// Keeps dialing a link once the person confirmed it here.
+    /// Keeps dialing a link once the person confirmed it here: a dialler
+    /// already waiting on it, with nowhere it could dial, looks again.
     pub(super) fn dial_link(self: &Arc<Self>, desk_id: String) {
+        if let Ok(links) = self.link_registry() {
+            links.touch(&desk_id);
+        }
         self.dial(desk_id);
     }
 
@@ -982,15 +986,17 @@ async fn session<S>(
         return;
     };
     // The desk that made the link says where it can be dialled back, to a
-    // desk that said it dials back: the address it is paired with that desk
-    // at says which network they share.
+    // desk that said it dials back: the address it reaches that desk at —
+    // where it is paired with it, or, for a link it made by invitation, the
+    // invitation's own address — says which network they share.
     let near = linked::record(log, &desk_id)
         .filter(|record| record.dials)
-        .map(|_| {
+        .map(|record| {
             relay::paired(&remote.root)
                 .into_iter()
                 .find(|desk| desk.desk_id == desk_id)
                 .map(|desk| desk.url)
+                .or_else(|| remote.endpoints_of(&record).and_then(|reach| reach.url))
         });
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;

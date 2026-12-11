@@ -68,6 +68,7 @@ fn desk_with(
             declined_at: None,
             asking: false,
             ask_open: false,
+            endpoints: None,
         },
     )
     .unwrap();
@@ -461,6 +462,7 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
             declined_at: None,
             asking: false,
             ask_open: false,
+            endpoints: None,
         },
     )
     .unwrap();
@@ -538,4 +540,98 @@ async fn a_desk_with_no_link_record_is_published_nobody() {
     assert_eq!(grizzly.federation_roster_entries(LAPTOP), Vec::new());
     // Nor any desk it never linked with.
     assert_eq!(laptop.federation_roster_entries("never-linked"), Vec::new());
+}
+
+/// task-613: a desk linked with two others, a corner of a ring. A roster
+/// that names another desk's teammate (a `deskId/personaId`) or this desk's
+/// own is cut to the sender's own; each teammate is listed once, keyed by
+/// its desk; what this desk publishes to either is its own teammates alone;
+/// a hand-off addressed past this desk is refused at its door, never passed
+/// on; and the same hand-off sent twice is kept once.
+#[tokio::test]
+async fn a_desk_linked_with_two_lists_each_teammate_once_and_passes_nothing_between_them() {
+    use crate::contract::LinkedDelivery;
+    let hub = desk("ring-corner", ("ada", "Ada"), ("bee-desk", "bee"), false);
+    linked::save(
+        &hub.log,
+        &Record {
+            desk_id: "cee-desk".into(),
+            name: "cee".into(),
+            dials: true,
+            key: Some("cee-key".into()),
+            teammates: Vec::new(),
+            paused: false,
+            called: None,
+            whole: false,
+            asked_at: None,
+            declined_at: None,
+            asking: false,
+            ask_open: false,
+            endpoints: None,
+        },
+    )
+    .unwrap();
+    let row = |id: &str, name: &str| LinkedTeammate {
+        persona_id: id.into(),
+        name: name.into(),
+        state: "idle".into(),
+        ..Default::default()
+    };
+    let features: Vec<String> = linked::FEATURES.iter().map(ToString::to_string).collect();
+    hub.federation_roster(
+        "bee-desk",
+        vec![
+            row("bob", "Bob"),
+            row("cee-desk/cleo", "Cleo"),
+            row("ring-corner/ada", "Ada"),
+        ],
+        features.clone(),
+        None,
+    )
+    .unwrap();
+    hub.federation_roster("cee-desk", vec![row("cleo", "Cleo")], features, None)
+        .unwrap();
+    let listed = list(&hub, "ada").await;
+    let mut ids: Vec<&str> = listed
+        .iter()
+        .map(|row| row["personaId"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["bee-desk/bob", "cee-desk/cleo"]);
+    for other in ["bee-desk", "cee-desk"] {
+        let published: Vec<String> = hub
+            .federation_roster_entries(other)
+            .into_iter()
+            .map(|row| row.persona_id)
+            .collect();
+        assert_eq!(published, ["ada"], "to {other}");
+    }
+
+    let item = |to: &str| -> LinkedDelivery {
+        serde_json::from_value(json!({"kind": "item", "id": "bee-item-1",
+            "fromPersonaId": "bob", "to": to, "title": "Hand off", "body": "Take it.",
+            "wants": "work"}))
+        .unwrap()
+    };
+    let refused = hub
+        .federation_deliver("bee-desk", item("cee-desk/cleo"))
+        .await
+        .unwrap();
+    assert_eq!(refused["delivery"], "refused", "{refused}");
+    assert!(
+        crate::paths::linked_inboxes(hub.log.root()).is_empty(),
+        "nothing is kept here for another desk"
+    );
+    for _ in 0..2 {
+        let landed = hub
+            .federation_deliver("bee-desk", item("ada"))
+            .await
+            .unwrap();
+        assert_ne!(landed["delivery"], "refused", "{landed}");
+    }
+    let kept = crate::store::inbox::of(&hub.log, "ada")
+        .into_iter()
+        .filter(|item| item.title == "Hand off")
+        .count();
+    assert_eq!(kept, 1);
 }

@@ -236,6 +236,7 @@ fn what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out() {
             teammates: Vec::new(),
             features: Vec::new(),
             comms: None,
+            reach: None,
         }
     );
     assert_eq!(
@@ -325,6 +326,7 @@ fn an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask() {
         teammates: Vec::new(),
         features: vec!["asides".into(), "inbox".into(), "comms".into()],
         comms: Some(LinkSide::Off),
+        reach: None,
     })
     .unwrap();
     assert_eq!(roster["params"]["comms"], "off");
@@ -353,6 +355,42 @@ fn an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask() {
     let answer: CommsAnswer = serde_json::from_value(json!({})).unwrap();
     assert_eq!(answer.side, None, "an empty answer is not now");
     assert!(serde_json::from_value::<CommsAnswer>(json!({"side": "on", "note": "x"})).is_err());
+}
+
+/// task-607: where the desk that made a link can be dialled back rides the
+/// roster as `reach`, absent from a desk older than `dialback` and from every
+/// roster that says nothing of it; an empty one says nowhere, and a field
+/// this build does not know is refused rather than half read.
+#[test]
+fn a_roster_says_where_its_desk_is_dialled_back_only_when_it_says_so() {
+    let older: Command = serde_json::from_value(json!({"cmd": "federation.roster",
+        "params": {"teammates": [], "features": ["asides", "inbox", "comms"], "comms": "on"}}))
+    .unwrap();
+    assert!(matches!(
+        older,
+        Command::FederationRoster { reach: None, .. }
+    ));
+    let reach = LinkReach {
+        url: Some("https://192.168.1.5:8788".into()),
+        public: None,
+        relay: Some("https://relay.example/base/relay/laptop/".into()),
+    };
+    let sent = serde_json::to_value(Command::FederationRoster {
+        teammates: Vec::new(),
+        features: vec!["dialback".into()],
+        comms: None,
+        reach: Some(reach.clone()),
+    })
+    .unwrap();
+    assert_eq!(
+        sent["params"]["reach"],
+        json!({"url": "https://192.168.1.5:8788", "relay": "https://relay.example/base/relay/laptop/"})
+    );
+    let read: Command = serde_json::from_value(sent).unwrap();
+    assert!(matches!(read, Command::FederationRoster { reach: Some(said), .. } if said == reach));
+    let nowhere: LinkReach = serde_json::from_value(json!({})).unwrap();
+    assert!(!nowhere.any());
+    assert!(serde_json::from_value::<LinkReach>(json!({"url": "https://a", "via": "x"})).is_err());
 }
 
 /// A 0.50.2 desk linked with this build cannot read an item or a receipt,

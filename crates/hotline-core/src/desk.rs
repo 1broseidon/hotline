@@ -517,6 +517,14 @@ impl RoomHandle for Desk {
             .federation_roster(desk_id, teammates, features, comms)
     }
 
+    fn federation_reach(
+        &self,
+        desk_id: &str,
+        reach: crate::contract::LinkReach,
+    ) -> Result<(), String> {
+        self.room.federation_reach(desk_id, reach)
+    }
+
     fn federation_ask_comms(&self, desk_id: &str) -> Result<serde_json::Value, String> {
         self.room.federation_ask_comms(desk_id)
     }

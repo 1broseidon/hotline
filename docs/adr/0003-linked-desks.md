@@ -72,7 +72,11 @@ with jittered backoff from half a second to thirty, for as long as the link
 exists, including after the laptop restarts. A desk still away after five
 minutes is dialled every five from then on (amended 2026-12-08: a desk
 switched off for good was dialled every thirty seconds forever), so one that
-comes back reconnects by itself within minutes. Unlinking while a dial is
+comes back reconnects by itself within minutes. Amended 2026-12-11 (task-607): the
+desk that was linked with dials back too, at the addresses the desk that
+made the link says in its roster (`dialback`), so a dialler asleep does not
+strand the link; neither dials while a channel is open, and two opened at
+once settle on the one the lower desk id dialled. Unlinking while a dial is
 opening drops that dial; a channel that finishes opening after the unlink is
 not registered. Each side publishes its roster
 when it changes (looked at every two seconds) and pings every 25; three
@@ -155,8 +159,10 @@ the standing grants the person gave them, and takes their teammates out of
   answer that it would say to one.
 - If the laptop ends a link while grizzly cannot be reached, grizzly keeps a
   link that is never dialled again, shown as offline, until someone ends it
-  there too. The reverse cannot happen: the dialing desk learns at its next
-  dial.
+  there too: dialling back, a refusal of its key only stops it dialling back,
+  since a laptop too old to know grizzly's key refuses it the same way. The
+  reverse cannot happen: the dialing desk learns at its next dial, and since
+  0.53 grizzly's goodbye dials the laptop back when it can reach it.
 - Stopping an exchange on the sender's desk does not stop work already
   running for it on the other; the answer, when it comes, is dropped. Stopped
   on the recipient's desk, by the person or because a teammate's grants

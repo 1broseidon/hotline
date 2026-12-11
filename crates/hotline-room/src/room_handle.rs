@@ -108,6 +108,15 @@ pub trait RoomHandle: Send + Sync + 'static {
     ) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }
+    /// The desk that made the link with `desk_id` said where it can be
+    /// dialled back (`dialback`); kept on the link's record here.
+    fn federation_reach(
+        &self,
+        _desk_id: &str,
+        _reach: hotline_contract::LinkReach,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// A linked desk asks for this side of its link's switch to be turned on.
     fn federation_ask_comms(&self, _desk_id: &str) -> Result<Value, String> {
         Err(NOT_LINKED.into())

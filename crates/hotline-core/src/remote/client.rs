@@ -1,6 +1,7 @@
 //! A desk is authenticated by its pinned Noise identity, independently of TLS.
 //! Secrets never belong in the shell's desk registry or the loopback window.
 use super::{PairingPayload, channel::Channel, sealed};
+use crate::contract::LinkReach;
 pub use crate::contract::PairedRelay;
 use crate::credentials::{NativeStore, SecretStore};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -534,6 +535,74 @@ fn decode_key(key: &str) -> Result<[u8; 32], String> {
         .and_then(|k| k.try_into().ok())
         .ok_or("Invalid desk identity key.".into())
 }
+/// What of `reach`, where the linked desk `desk_id` says it can be dialled
+/// back, this desk may dial (security review R1): checked as it arrives and
+/// again before each dial, so a record kept from before cannot pass it. None
+/// when nothing is left. Hints, never identity: the dial is sealed to the
+/// pinned key, and nothing it is answered goes back to the desk that named
+/// the address. Each slot keeps the shape every desk address is held to
+/// ([`endpoint`], at most 512 characters) and never names this desk's own
+/// machine or no machine at all: loopback (kept only when this desk's own
+/// listener is loopback, `loopback`, which only a test rig's is), link-local,
+/// unspecified, multicast or broadcast, or `localhost` by name. Its relay is
+/// that desk's own relay address; its own listener is a bare IP address,
+/// as `near_endpoint` offers it. Nothing is resolved here or at the dial.
+pub(crate) fn dial_back_at(reach: LinkReach, desk_id: &str, loopback: bool) -> Option<LinkReach> {
+    let kept = |raw: Option<String>| -> Option<(String, url::Url)> {
+        let raw = raw?;
+        if raw.len() > 512 || endpoint(&raw, "v2/link").is_err() {
+            return None;
+        }
+        let url = url::Url::parse(&raw).ok()?;
+        let machine = match url.host()? {
+            url::Host::Domain(name) => {
+                let name = name.trim_end_matches('.').to_ascii_lowercase();
+                !(name == "localhost" || name.ends_with(".localhost"))
+            }
+            url::Host::Ipv4(ip) => dialable(ip.into(), loopback),
+            url::Host::Ipv6(ip) => dialable(ip.into(), loopback),
+        };
+        machine.then_some((raw, url))
+    };
+    let url = kept(reach.url).and_then(|(raw, url)| {
+        let bare = matches!(url.host()?, url::Host::Ipv4(_) | url::Host::Ipv6(_))
+            && matches!(url.path(), "" | "/");
+        bare.then_some(raw)
+    });
+    let relay = kept(reach.relay).and_then(|(raw, _)| {
+        let relay = relay_endpoint(&raw)?;
+        (relay.rsplit('/').next() == Some(desk_id)).then_some(relay)
+    });
+    let public = kept(reach.public).map(|(raw, _)| raw);
+    Some(LinkReach { url, public, relay }).filter(LinkReach::any)
+}
+
+/// Whether an address is one machine another desk may be at: never no
+/// machine (unspecified), many (multicast, broadcast), a link-local one, or
+/// this desk's own (loopback, unless `loopback`). An IPv4 address written as
+/// IPv6 is held to the IPv4 rules.
+fn dialable(ip: std::net::IpAddr, loopback: bool) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(ip) => {
+            !(ip.is_unspecified()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                || (ip.is_loopback() && !loopback))
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => dialable(ip.into(), loopback),
+            None => {
+                !(ip.is_unspecified()
+                    || ip.is_multicast()
+                    || ip.segments()[0] & 0xffc0 == 0xfe80
+                    || (ip.is_loopback() && !loopback))
+            }
+        },
+    }
+}
+
 fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
     let mut url = url::Url::parse(base).map_err(|_| "Invalid desk URL.")?;
     if url.scheme() != "https"

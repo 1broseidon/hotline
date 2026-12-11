@@ -2221,6 +2221,7 @@ extend; when a change adds a boundary, it adds a row.
 | Collaboration: only a request up in access, or one to a teammate on another agent from a sender without the whole machine, raises a card, in the approved words with Allow, Always and Deny, and Deny drops the item unseen; between equals or down nothing asks; reach is re-read after discovery; Allow lets one request through and the next asks again; a standing grant survives restart and uses the stable id, and is suspended, saying why, when the receiver moves to another agent; removing it revokes queued work; a dropped wait cannot be answered later | `session/peers/tests.rs` `a_request_up_in_access_asks_the_person_and_deny_drops_it_unseen`, `explicit_whole_machine_hotline_agent_can_collaborate_without_a_card`, `between_equals_or_down_in_access_nothing_asks`, `collaboration_rechecks_reach_after_discovery`, `allow_lets_one_request_through_and_the_next_asks_again`, `permanent_consent_survives_peer_restart_and_uses_stable_sender_id`, `removing_a_permanent_grant_revokes_cached_work_and_requires_consent_again`, `a_dropped_collaboration_wait_is_expired_and_cannot_be_answered_later`, `asking_a_teammate_on_another_agent_asks_the_person_unless_the_sender_has_the_whole_machine`, `always_for_a_teammate_on_another_agent_is_suspended_when_it_moves_to_another` | — |
 | The collaboration card is answered over the real wire before the peer starts; the phone seat can answer for the person — a permission card, a `request_human` card, a passkey card — but a companion can never grant a standing one | `wire/tests/door.rs` `the_wire_answers_a_core_owned_collaboration_card_before_peer_start`; `wire/tests/seats.rs` `the_phone_seat_answers_for_the_person_but_never_grants_a_standing_one`; `wire/tests/capture.rs` `a_companion_cannot_grant_a_saved_key` | — |
 | A linked desk's channel runs a ping and the `federation.*` commands for the desk its key proved, and every other command and subscription is forbidden before it runs; the desk and owner seats cannot speak for a linked desk; only the linked desk's own key opens `/v2/link`, not a stranger's, not the owner device's, not under another desk's id; its frames are at most 1 MiB and read no faster than its budget; a frame racing the link's end never writes its record back | `wire/tests/linked.rs` `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`; `remote/tests/link.rs` `only_the_linked_desks_own_key_opens_its_link`, `a_linked_desks_frames_are_at_most_a_mebibyte_and_read_no_faster_than_its_budget`; `hotline-room/src/linked.rs` `a_record_written_back_as_its_link_ends_stays_ended` | — |
+| Either desk of a link dials it (task-607): the desk that made it admits only the key it is paired with the other under or its own dial proved, never one an ask names; one record per key; the desk linked with keeps where to dial back only from a desk that says `dialback` and did not make the link, as addresses naming one machine other than this one (no loopback but a rig's, link-local, unspecified, multicast, broadcast or `localhost`; its own relay address; its listener a bare IP address; HTTPS without credentials, query or fragment), checked again before each dial; a refused dial back forgets them and keeps the link; nothing the other desk does holds the dial back on the fast schedule | `remote/tests/link.rs` `only_the_paired_key_opens_the_makers_link_door`, `a_maker_from_before_0_53_admits_no_key_until_its_own_dial_proved_one`, `a_folded_ask_takes_the_paired_key_never_the_named_one`, `a_folded_ask_naming_another_key_is_refused`, `a_key_another_link_holds_is_refused_on_link_and_on_accept`, `a_kept_record_with_a_refused_address_is_not_dialled`, `a_refused_dial_back_forgets_the_addresses_and_keeps_the_link`; `wire/tests/linked.rs` `the_desk_that_made_the_link_ignores_reach`, `reach_without_the_dialback_word_is_ignored`, `reach_that_is_not_https_or_carries_credentials_a_query_or_a_fragment_is_dropped`, `reach_naming_loopback_link_local_or_unspecified_is_dropped`, `reach_relay_must_be_that_desks_own_relay_address`, `reach_url_must_be_a_bare_ip_address`, `private_and_tailnet_addresses_are_kept`; `remote/backoff.rs` `a_peer_cycling_reach_and_channels_cannot_hold_dial_back_on_the_fast_schedule` | — |
 | A linked sender reaches a teammate here only by an inbox item (the row above): a request or an aside from a linked desk is refused at the door, runs nothing and waits on no card; only roster-row fields cross of its teammates | `session/links/tests.rs` `a_linked_desks_request_or_aside_is_refused_at_the_door_and_nothing_waits`, `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
 | A colleague sees a teammate's roster state, goal, agent, model and effort, and capabilities as switches, words and granted MCP servers' names; never its workspace path, `mcpPolicy`, a server's address, login header or environment, an ungranted server, `node` or `backendId`; no computer reads `none`; a linked desk's row is cut to the same fields and words | `mcp/server.rs` `a_colleague_sees_a_teammates_goal_agent_model_and_capabilities_and_no_more`, `a_teammate_without_a_computer_or_grants_shows_none_of_them`, `list_teammates_never_carries_a_colleagues_message_text`; `hotline-room/src/linked.rs` `a_published_roster_is_cut_down_to_what_a_roster_row_holds`; `session/links/tests.rs` `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
 | A teammate withdraws only its own `request_human` card: another teammate's id is refused, a withdrawn card stops reading as waiting for the desk and phone seats and delivers nothing, and an answer to it is refused; a card expires at its lifetime, two hours unless `wait_hours` asks for up to a day, and tells the teammate once; a handoff's waiting result is never released by a withdrawal | `wire/tests/asks.rs` `a_withdrawn_card_is_gone_for_the_desk_and_the_phone`, `a_card_past_its_lifetime_expires_and_tells_the_teammate_once`, `a_longer_wait_is_honoured_up_to_a_day`; `session/exchanges/tests.rs` `a_withdrawn_card_lets_a_running_handoff_finish_and_a_waiting_one_keeps_its_card` | — |
@@ -2674,6 +2675,34 @@ it lets a colleague use another's tools.
   seat the person already holds there. Both are owner or local desk commands.
   The grant is the other desk's own Noise key, kept on the dialled desk's
   record; it is not a device grant and an owner pairing does not open it.
+  Since 0.53 (task-607) the desk that made the link keeps the other's key
+  too, the one it paired with it under and its own dials pin, so the other
+  desk can dial it back: each desk's `/v2/link` admits only the key its
+  record names, under the same `Seat::Link`, which may do no more than
+  before. On the desk that made the link that key is only ever one it
+  pinned: the pairing's, or the one its own dial opened under
+  (`trust_back`); an ask folded into its link names that key or is refused.
+  The desk that was linked with also keeps up to three addresses the other
+  said over the link itself, and only under `dialback` (`reach`: its own
+  listener only on a private network the two share, its public address,
+  its relay), written at most every 30 s. They are hints, never identity.
+  A dial back sends a TCP connect, a TLS hello that accepts any
+  certificate, a WebSocket GET to `<address>/v2/link` with no credentials,
+  and one sealed handshake message only the record's key can read; nothing
+  it is answered goes back to the desk that named the address. Each
+  address is checked as it arrives and again before each dial
+  (`client::dial_back_at`): HTTPS without credentials, query or fragment,
+  naming one machine other than this one, so loopback (but a test rig's
+  own loopback listener), link-local, unspecified, multicast and broadcast
+  addresses and `localhost` are dropped; the relay must be that desk's own
+  relay address (`/relay/<its desk id>`), and its listener a bare IP
+  address. Private and tailnet addresses are kept: a laptop on the same LAN
+  or tailnet is what dialling back is for. Nothing is resolved to check
+  it: a name gets only the blind GET above. Pacing: the dial back keeps the
+  0.52 schedule, which nothing the other desk says starts over, and only a
+  channel that stood five minutes does (ten seconds on the desk that made
+  the link, whose target its pairing fixes). One record per desk id and per
+  key: a key another link holds is refused ("Unlink that desk first.").
   A linked teammate reaches a teammate here only by an inbox item (0.51),
   and only as a participant with nothing granted: its first item to each
   receiver raises the person's first-contact card **on this desk**, whatever
@@ -2778,7 +2807,8 @@ it lets a colleague use another's tools.
   fetch holds up only that link's own task, 30 seconds a piece, and the
   item expires at its three days. Ending the link stops all of it. Ending a link from the
   dialing desk while the other cannot be reached leaves the other holding a
-  link that never dials again, shown offline, until it is ended there too.
+  link that never dials again, shown offline, until it is ended there too:
+  a desk dialling back that is refused only stops dialling back.
 
 ## Allow cross-desk communications (0.51)
 

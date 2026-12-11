@@ -10,7 +10,10 @@
 //! itself. Each wait is jittered by a fifth either way, so desks and windows
 //! that lost the same server do not all dial it at the same moment. A
 //! connection that stood ten seconds starts the schedule over when it closes;
-//! one that drops at once keeps its place in it.
+//! one that drops at once keeps its place in it. A linked desk dialled back
+//! where it said opens and closes its channels, and says where, at will, so
+//! on that side only a channel that stood five minutes starts it over, and
+//! nothing it says does (security review R2).
 use std::time::Duration;
 // Tokio's clock, so a test can pause it and walk the schedule at once.
 use tokio::time::Instant;
@@ -71,8 +74,15 @@ pub(super) enum Dialled {
     Stop,
     /// It opened, and closed after standing this long.
     Stood(Duration),
+    /// As [`Self::Stood`], on the desk that dials a linked desk back where
+    /// that desk said: the schedule starts over only after a channel that
+    /// stood [`SETTLE_AFTER`].
+    StoodBack(Duration),
     /// It failed.
     Failed,
+    /// There was nothing to dial, and something changed that may give it
+    /// somewhere: it looks again at once, keeping its place in the schedule.
+    Waited,
 }
 
 /// Dials `desk_id` with `dial` for as long as it says to go on, waiting out
@@ -99,7 +109,14 @@ pub(super) async fn keep_dialing<F>(
                 backoff.closed_after(open_for);
                 reach = Reach::watch();
             }
+            Dialled::StoodBack(open_for) => {
+                backoff.closed_after_standing(open_for, SETTLE_AFTER);
+                reach = Reach::watch();
+            }
             Dialled::Failed => {}
+            // Never the schedule over: the other desk says nowhere, then
+            // somewhere, as often as it likes.
+            Dialled::Waited => continue,
         }
         tokio::select! {
             () = cancel.cancelled() => return,
@@ -151,7 +168,13 @@ impl Backoff {
     /// said hello and dropped at once keeps the schedule where it was, or a
     /// desk doing that would be dialled twice a second for ever.
     pub(super) fn closed_after(&mut self, open_for: Duration) {
-        if open_for > STOOD {
+        self.closed_after_standing(open_for, STOOD);
+    }
+
+    /// [`Self::closed_after`], for a connection that must stand longer than
+    /// `needed` to start the schedule over.
+    pub(super) fn closed_after_standing(&mut self, open_for: Duration, needed: Duration) {
+        if open_for > needed {
             *self = Self::default();
         }
     }
@@ -266,6 +289,66 @@ mod tests {
         }
         assert!(dials <= 26, "{dials} dials in an hour");
         assert!(backoff.settled(tokio::time::Instant::now()));
+    }
+
+    /// Security review R2: a linked desk this one dials back where it said,
+    /// which for an hour opens a channel to this desk, says where it can be
+    /// dialled (somewhere, then nowhere, in turn) and closes the channel
+    /// again, every second; and the same with channels that stand eleven
+    /// seconds of every twelve, past [`STOOD`]. Neither holds the dial back
+    /// on the fast schedule: it is dialled no faster than a desk that never
+    /// answers.
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_cycling_reach_and_channels_cannot_hold_dial_back_on_the_fast_schedule() {
+        use std::sync::{Arc, Mutex};
+        for (every, open) in [
+            (Duration::from_secs(1), Duration::from_millis(500)),
+            (Duration::from_secs(12), Duration::from_secs(11)),
+        ] {
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let start = Instant::now();
+            let dials = Arc::new(Mutex::new(0u32));
+            let dialer = tokio::spawn({
+                let (cancel, dials) = (cancel.clone(), dials.clone());
+                async move {
+                    keep_dialing("a-cycling-desk", &cancel, || {
+                        let dials = dials.clone();
+                        async move {
+                            // Where the peer is in its cycle, as the real
+                            // dialer would find it (`link.rs`, `dial`).
+                            let at = start.elapsed();
+                            let cycle = at.as_nanos() / every.as_nanos();
+                            let into = at.saturating_sub(every * u32::try_from(cycle).unwrap());
+                            let next = start + every * u32::try_from(cycle + 1).unwrap();
+                            // Its channel is open: this side waits for it to close.
+                            if into < open {
+                                let since = Instant::now();
+                                tokio::time::sleep(open.saturating_sub(into)).await;
+                                return Dialled::StoodBack(since.elapsed());
+                            }
+                            // It said nowhere this time: this side waits until
+                            // it says something again.
+                            if cycle.is_multiple_of(2) {
+                                tokio::time::sleep_until(next).await;
+                                return Dialled::Waited;
+                            }
+                            // Somewhere: dialled back there, and it fails.
+                            *dials.lock().unwrap() += 1;
+                            Dialled::Failed
+                        }
+                    })
+                    .await;
+                }
+            });
+            tokio::time::sleep(Duration::from_hours(1)).await;
+            cancel.cancel();
+            dialer.await.unwrap();
+            let dials = *dials.lock().unwrap();
+            assert!(
+                dials <= 40,
+                "{dials} dial-backs in an hour, channels open {open:?} of every {every:?}"
+            );
+        }
     }
 
     /// Security review L5: a link dialer waiting out five minutes dials as

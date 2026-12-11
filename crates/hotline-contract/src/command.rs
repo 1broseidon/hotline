@@ -285,6 +285,9 @@ pub enum Command {
     /// `comms` is the sending desk's side of "Allow cross-desk
     /// communications" (`features` has `comms`); a desk older than the switch
     /// sends none, and an older desk reading it leaves it out.
+    /// `reach` is where the desk that made the link can be dialled back
+    /// (`features` has `dialback`), sent only to a desk that said `dialback`
+    /// itself; absent says nothing, and an empty one says nowhere.
     #[serde(rename = "federation.roster")]
     FederationRoster {
         teammates: Vec<LinkedTeammate>,
@@ -294,6 +297,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         comms: Option<LinkSide>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reach: Option<LinkReach>,
     },
     /// Federation: a message for one of this desk's teammates, or the answer
     /// to one of theirs, for the exchange queue.

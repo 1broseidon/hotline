@@ -7,6 +7,20 @@ use ts_rs::TS;
 
 use super::DeviceRole;
 
+/// What an invitation is for, as the person chose when they made it on the
+/// desk: a phone, a desktop that operates the desk, or another desk to link
+/// with (ADR 0003). The desk keeps the kind its own window chose, never one
+/// a claiming device says: it is a label the person set, not proof of
+/// hardware.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum PairKind {
+    Phone,
+    Desktop,
+    Desk,
+}
+
 #[derive(Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
@@ -16,6 +30,12 @@ pub struct RemoteDevice {
     pub paired_at: i64,
     #[serde(default)]
     pub role: DeviceRole,
+    /// The kind of the invitation this grant was made from: a phone or a
+    /// desktop. Absent on every grant made before kinds (0.53), and never
+    /// guessed: such a grant is not a desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<PairKind>,
     // Older bearer grants remain visible for revocation, but only a public
     // key can authorize a sealed connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,7 +132,37 @@ pub struct PairingPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub public: Option<String>,
+    /// What the invitation is for. Absent, as from a desk before kinds, it
+    /// is a phone's, and a desktop claims it as it always has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<PairKind>,
 }
+
+/// A desktop or desk invitation once it is claimed: who claimed it and the
+/// code both computers show. Until the desk that made the invitation says
+/// yes (`remote.confirm`), what the claim made opens nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct PairingClaim {
+    pub name: String,
+    pub kind: PairKind,
+    /// Six digits from the claim's sealed handshake, the same on both.
+    pub code: String,
+}
+
+/// What `desks.link_with` made: the other desk, and the code both desks
+/// show until that desk confirms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkInvited {
+    pub desk_id: String,
+    pub name: String,
+    pub code: String,
+}
+
 impl PairingPayload {
     pub fn link(&self) -> Result<String, String> {
         Ok(format!(

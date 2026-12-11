@@ -37,6 +37,7 @@ async fn an_unreadable_identity_is_replaced_but_a_locked_store_is_reported() {
             name: "Phone".into(),
             paired_at: now(),
             role: DeviceRole::Owner,
+            kind: None,
             public_key: None,
             current: None,
         },

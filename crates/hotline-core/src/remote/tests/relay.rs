@@ -913,7 +913,7 @@ async fn only_a_served_desk_invites_a_relay() {
 async fn a_relay_only_server_stands_a_desktop_in_and_opens_no_desk_door() {
     let (root, relay, public_url) = served_running(false, true).await;
     // Pairing with no role named makes the only grant this server makes.
-    let invitation = relay.pairing(None, None, false).unwrap();
+    let invitation = relay.pairing(None, None, None, false).unwrap();
     assert_eq!(invitation["payload"]["role"], "relay");
     for role in [DeviceRole::Owner, DeviceRole::Companion] {
         assert!(

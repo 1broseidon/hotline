@@ -140,7 +140,7 @@ where
         // phone paired before the relay was chosen learns of it here.
         "endpoints": phone.endpoints(),
         "mode": "team",
-        "capabilities": Seat::for_phone(role).capabilities_with(&desk.parts, desk.room.as_ref()),
+        "capabilities": Seat::for_device(role, phone.kind()).capabilities_with(&desk.parts, desk.room.as_ref()),
     });
     // Which of those endpoints is public, so a phone can tell it from the
     // VPN or LAN ones without the owner-only `remote.status`.
@@ -158,7 +158,8 @@ where
         () = phone.cancel.cancelled() => return Ok(()),
         result = socket.send(Message::text(hello.to_string())) => result?,
     }
-    seated_inner(socket, Seat::for_phone(role), desk, Some(phone)).await
+    let seat = Seat::for_device(role, phone.kind());
+    seated_inner(socket, seat, desk, Some(phone)).await
 }
 
 pub(super) async fn seated<S>(
@@ -214,7 +215,7 @@ where
         cancel: cancel.clone(),
         max: match seat {
             Seat::Phone | Seat::Link => 1_048_576,
-            Seat::Owner => 32 * 1024 * 1024,
+            Seat::Owner | Seat::PhoneOwner | Seat::DesktopOwner => 32 * 1024 * 1024,
             Seat::Desk => usize::MAX,
         },
     };
@@ -453,6 +454,7 @@ fn independent(frame: &Value) -> bool {
         Ok(Command::LinkPreview { .. }
             | Command::LinkIcon { .. }
             | Command::DesksLink { .. }
+            | Command::DesksLinkWith { .. }
             | Command::DesksUnlink { .. }
             | Command::FileRead { .. }
             | Command::AvatarRead { .. }

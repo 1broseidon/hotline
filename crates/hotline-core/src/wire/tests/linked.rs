@@ -28,6 +28,7 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
             asked_at: None,
             declined_at: None,
             asking: false,
+            unconfirmed: None,
             ask_open: false,
             endpoints: None,
         },
@@ -156,7 +157,10 @@ fn only_the_desk_and_an_owner_may_rename_a_linked_desk() {
         name: "powerhouse".into(),
     };
     assert!(Seat::Desk.permits(&rename));
-    assert!(Seat::Owner.permits(&rename));
+    assert!(Seat::DesktopOwner.permits(&rename));
+    // Since kinds (0.53) a phone's or a kind-less owner grant is not a desk's.
+    assert!(!Seat::Owner.permits(&rename));
+    assert!(!Seat::PhoneOwner.permits(&rename));
     assert!(!Seat::Phone.permits(&rename));
     assert!(!Seat::Link.permits(&rename));
 }
@@ -180,7 +184,9 @@ async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real
     };
     for command in [&set, &answer] {
         assert!(Seat::Desk.permits(command), "{command:?}");
-        assert!(Seat::Owner.permits(command), "{command:?}");
+        assert!(Seat::DesktopOwner.permits(command), "{command:?}");
+        assert!(!Seat::Owner.permits(command), "{command:?}");
+        assert!(!Seat::PhoneOwner.permits(command), "{command:?}");
         assert!(!Seat::Phone.permits(command), "{command:?}");
         assert!(!Seat::Link.permits(command), "{command:?}");
     }
@@ -203,6 +209,7 @@ async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real
             asked_at: Some(1),
             declined_at: None,
             asking: false,
+            unconfirmed: None,
             ask_open: false,
             endpoints: None,
         },
@@ -225,9 +232,9 @@ async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real
         assert_eq!(phone["code"], FORBIDDEN, "phone {cmd}: {phone}");
         let link = federation(&frame, "laptop", &room).await.unwrap();
         assert_eq!(link["code"], FORBIDDEN, "link {cmd}: {link}");
-        // An owner passes the seat: this test desk has no Remote to run it.
+        // A desktop owner passes the seat: this test desk has no Remote to run it.
         let owner =
-            remote_control_answer(Seat::Owner, &room, &desk.log, &desk.parts(), frame).await;
+            remote_control_answer(Seat::DesktopOwner, &room, &desk.log, &desk.parts(), frame).await;
         assert_ne!(owner["code"], FORBIDDEN, "owner {cmd}: {owner}");
     }
     let record = crate::linked::record(&desk.log, "laptop").unwrap();
@@ -263,6 +270,7 @@ async fn a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler() 
             asked_at: None,
             declined_at: None,
             asking: false,
+            unconfirmed: None,
             ask_open: false,
             endpoints: None,
         },
@@ -422,6 +430,7 @@ impl DialledBack {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                unconfirmed: None,
                 ask_open: false,
                 endpoints: None,
             },

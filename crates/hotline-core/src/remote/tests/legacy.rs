@@ -110,6 +110,7 @@ async fn old_grants_do_not_consume_the_sealed_device_limit() {
                     name: "Before 0.33".into(),
                     paired_at: 1,
                     role: DeviceRole::Owner,
+                    kind: None,
                     public_key: None,
                     current: None,
                 },

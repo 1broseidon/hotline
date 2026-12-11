@@ -59,9 +59,18 @@ fn answer(
         Command::RemoteStatus {} => Ok(json!(remote.status())),
         Command::RemoteDevices {} => Ok(json!(remote.devices())),
         Command::RemoteRevoke { device_id } => Ok(json!(remote.revoke(&device_id)?)),
-        Command::RemotePairing { role, id, cancel } => {
+        Command::RemotePairing {
+            role,
+            kind,
+            id,
+            cancel,
+        } => {
+            // A relay-only server pairs relays, which have no kind.
+            if kind.is_some() {
+                return Err(RELAY_ONLY.into());
+            }
             let opening = id.is_none() && !cancel;
-            let result = remote.pairing(role, id, cancel)?;
+            let result = remote.pairing(role, None, id, cancel)?;
             if opening {
                 *invitation = result["id"].as_str().map(str::to_owned);
             }

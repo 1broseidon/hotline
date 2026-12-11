@@ -80,14 +80,21 @@ async fn open_on(
     }
 }
 
-/// The laptop pairs with grizzly as an owner, as the shell would, and keeps
-/// it in the room's registry beside any desk it is paired with already.
+/// The laptop pairs with grizzly as a desktop, as the shell would, grizzly's
+/// person confirms it, and the laptop keeps it in the room's registry.
 async fn connect(laptop: &Linked, grizzly: &Linked) {
-    let invitation = grizzly.remote.pairing_v2(DeviceRole::Owner).unwrap();
-    let paired = client::Client::new(laptop.store.clone())
-        .pair(&invitation.payload, "Laptop")
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desktop))
+        .unwrap();
+    let invited = client::Client::new(laptop.store.clone())
+        .claim(&invitation.payload, "Laptop")
         .await
         .unwrap();
+    grizzly.remote.confirm(&invitation.id, true).unwrap();
+    let client::Paired::Desk(paired) = invited.paired else {
+        panic!("a desktop invitation pairs a desk");
+    };
     let mut desks = crate::remote::relay::paired(laptop.root.path());
     desks.push(paired);
     fs::write(
@@ -1038,6 +1045,7 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
             asked_at: None,
             declined_at: None,
             asking: false,
+            unconfirmed: None,
             ask_open: false,
             endpoints: None,
         },
@@ -1411,6 +1419,7 @@ fn link_record(
         asked_at: None,
         declined_at: None,
         asking: false,
+        unconfirmed: None,
         ask_open: false,
         endpoints,
     }

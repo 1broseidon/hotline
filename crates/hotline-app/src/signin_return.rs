@@ -255,7 +255,7 @@ impl Catcher {
             say(Said::Taken);
             return Ok(Began::Taken);
         };
-        self.listen(listener, expected, window, login_id, LIFETIME);
+        self.listen(listener, expected, window, login_id);
         Ok(Began::Ready)
     }
 
@@ -270,14 +270,7 @@ impl Catcher {
         }
     }
 
-    fn listen(
-        &self,
-        listener: TcpListener,
-        expected: Expected,
-        window: &str,
-        login_id: &str,
-        lifetime: Duration,
-    ) {
+    fn listen(&self, listener: TcpListener, expected: Expected, window: &str, login_id: &str) {
         let held = listening::hold(expected.port);
         say(Said::Bound);
         let stop = CancellationToken::new();
@@ -288,7 +281,6 @@ impl Catcher {
             Arc::new(expected),
             stop.clone(),
             sender,
-            lifetime,
         ));
         *self.lock() = Some(Live {
             login_id: login_id.to_string(),
@@ -332,7 +324,7 @@ impl Catcher {
     }
 }
 
-/// Listens until the one valid return, the end of `lifetime`, `stop`, or
+/// Listens until the one valid return, the end of `LIFETIME`, `stop`, or
 /// too many bad requests, then closes the port before answering the return,
 /// so a second request is refused at connect.
 async fn serve(
@@ -341,9 +333,8 @@ async fn serve(
     expected: Arc<Expected>,
     stop: CancellationToken,
     sender: oneshot::Sender<Outcome>,
-    lifetime: Duration,
 ) {
-    let deadline = Instant::now() + lifetime;
+    let deadline = Instant::now() + LIFETIME;
     let mut readers = JoinSet::new();
     let mut bad = 0;
     let ended = loop {

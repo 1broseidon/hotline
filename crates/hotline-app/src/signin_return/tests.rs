@@ -33,7 +33,7 @@ fn catching(catcher: &Catcher, login: &str, state: &str) -> u16 {
     let port = listener.local_addr().expect("its address").port();
     let redirect = redirect(port);
     let expected = expected(&authorization(&redirect, state), &redirect).expect("Hotline's shape");
-    catcher.listen(listener, expected, "main", login, LIFETIME);
+    catcher.listen(listener, expected, "main", login);
     port
 }
 

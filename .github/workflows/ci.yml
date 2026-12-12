@@ -58,6 +58,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+          no-cache: true
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -96,6 +97,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+          no-cache: true
       - name: Build docs and validate landing-page links and assets
         run: |
           make site
@@ -131,17 +133,20 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+          no-cache: true
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
 
       # grizzly keeps target/ on its own disk; only GitHub's runners need the cache.
-      - uses: Swatinem/rust-cache@v2
+      - id: cache
+        uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
         with:
           # Keep the original job-based namespaces after merging the matrix.
           shared-key: ci-${{ matrix.os }}-${{ matrix.os == 'macos' && 'macos' || 'check' }}
+          cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The cache keeps the speech engine's build-script output and its
@@ -178,10 +183,17 @@ jobs:
       # passes is named as flaky (the next step); the contract crate's tests
       # run under cargo test, which writes contract.ts whole (.config/nextest.toml).
       # A report left by an earlier run on grizzly is removed first.
+      # Hosted runners spend ~50% of test time waiting on async timers, sockets,
+      # and child processes; running 6 workers hides that wait without starving CPU.
       - name: Test on ${{ runner.os }}
         shell: bash
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
         run: |
           rm -f "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          if [ "$RUNNER_ENV" = "github-hosted" ]; then
+            export NEXTEST_TEST_THREADS=6
+          fi
           cargo nextest run --workspace --locked --profile ci
           cargo test -p hotline-contract --locked
           # The disk left once everything is built, so a shrinking margin shows before it runs out.
@@ -203,8 +215,15 @@ jobs:
       - name: Verify native credential storage
         if: runner.os != 'Linux'
         run: >-
-          cargo nextest run --locked -p hotline-support --lib --run-ignored ignored-only
-          --no-tests fail -E 'test(=credentials::tests::native_store_roundtrip)'
+          cargo nextest run --workspace --locked --run-ignored ignored-only
+          --no-tests fail -E 'package(hotline-support) and kind(lib) and test(=credentials::tests::native_store_roundtrip)'
+
+      # Drop stale Cargo build-dir hashes and always-rebuilt speech artifacts
+      # before Swatinem/rust-cache saves this target directory.
+      - name: Prune target before cache save
+        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 scripts/prune_target_cache.py --mode desktop || python scripts/prune_target_cache.py --mode desktop
 
   # The server's browser for real (task-385): `hotline-browser` on the
   # server edition's floor, Ubuntu 22.04, with WebKitGTK, Xvfb and the fonts
@@ -239,16 +258,18 @@ jobs:
             build-essential libssl-dev libdbus-1-dev pkg-config libwebkit2gtk-4.1-dev \
             xvfb fonts-wqy-microhei fonts-noto-color-emoji fonts-liberation2
 
+      # Keep one unified feature graph across hotline-cli and hotline-core so
+      # the binaries and both integration harnesses compile their shared graph once.
       - name: Build the helper, the server and the scripted agent
         run: |
-          cargo build --locked -p hotline-browser -p hotline-cli
-          cargo build --locked -p hotline-core --bin hotline-acp-fixture
+          cargo build --locked -p hotline-browser -p hotline-cli -p hotline-core --bin hotline-browser
+          cargo test --locked -p hotline-cli -p hotline-core --test integration --no-run
 
       - name: Drive a page through the helper
-        run: cargo test --locked -p hotline-core --test integration server_browser -- --ignored --nocapture
+        run: cargo test --locked -p hotline-cli -p hotline-core --test integration server_browser -- --ignored --nocapture
 
       - name: Drive it through hotline serve from the owner's phone
-        run: cargo test --locked -p hotline-cli --test integration serve_browser -- --ignored --nocapture
+        run: cargo test --locked -p hotline-cli -p hotline-core --test integration serve_browser -- --ignored --nocapture
 
   isolation:
     name: Workspace isolation (${{ matrix.runner }})
@@ -269,19 +290,22 @@ jobs:
         shell: bash
         run: python3 scripts/fetch-speech-engine || python scripts/fetch-speech-engine
       - uses: oven-sh/setup-bun@v2
+        if: github.event_name != 'pull_request'
         with:
           bun-version: 1.4.2
+          no-cache: true
       - uses: dtolnay/rust-toolchain@stable
       # The cache Desktop saves on the same system: this job builds the same
       # tests, and a cache of its own held 2 GB more on Linux and 1.8 GB more
       # on macOS, which with the others is past the 10 GB a repository keeps,
       # so GitHub evicted the least recently used and a pull request found
-      # no macOS cache and built for 31 minutes instead of 19. Whichever job
-      # reaches main first saves it; the other finds the key taken.
+      # no macOS cache and built for 31 minutes instead of 19. Desktop is the
+      # sole writer so this job never races to save a duplicate cache.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-${{ matrix.runner == 'macos-26' && 'macos-macos' || 'linux-check' }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: false
+          save-if: false
 
 
       # The cache keeps the speech engine's build-script output and its
@@ -322,29 +346,43 @@ jobs:
           uname -a
           if [ "$(uname)" = Darwin ]; then sw_vers; fi
           for tool in python3 node npm go rustc; do command -v "$tool" || true; done
-      # make check runs these at the versions the Makefile pins.
+      # make check runs all three at the versions the Makefile pins; a pull
+      # request runs only nextest in this job.
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-machete@0.9.2,cargo-deny@0.20.2,cargo-nextest@0.9.152
+          tool: ${{ github.event_name == 'pull_request' && 'cargo-nextest@0.9.152' || 'cargo-machete@0.9.2,cargo-deny@0.20.2,cargo-nextest@0.9.152' }}
       # The whole suite again, in this environment. A pull request already ran
       # every test on the same system in Desktop, so it takes the focused steps
       # below; main, a manual run and anything else that is not a pull request
       # keep the full comparison.
       - name: Compare with the original isolation suite during rollout
         if: github.event_name != 'pull_request'
+        env:
+          NEXTEST_TEST_THREADS: '6'
         run: make check
       - name: Verify tools in the installed runtime environment
-        run: cargo nextest run --locked -p hotline-tools --lib --no-tests fail
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            cargo nextest run --locked -p hotline-tools --lib --no-tests fail
+          else
+            cargo nextest run --workspace --locked --no-tests fail -E 'package(hotline-tools) and kind(lib)'
+          fi
       - name: Verify workspace reach in the desktop harness
         run: >-
-          cargo nextest run --locked -p hotline-core --test integration --run-ignored all
-          --no-tests fail -E 'test(=desk_harness::desk::workspace::workspace_reach_keeps_another_projects_env_out_of_the_tools)'
+          cargo nextest run --workspace --locked --test integration --run-ignored all
+          --no-tests fail -E 'package(hotline-core) and test(=desk_harness::desk::workspace::workspace_reach_keeps_another_projects_env_out_of_the_tools)'
       # The sandbox tests are ignored on Linux unless asked for, since a
       # machine may lack bubblewrap; this runner has it.
       - name: Check the bubblewrap sandbox
         if: runner.os == 'Linux'
+        shell: bash
         run: |
-          cargo test -p hotline-tools --locked -- --ignored shell
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            cargo test -p hotline-tools --locked -- --ignored shell
+          else
+            cargo nextest run --workspace --locked --run-ignored ignored-only --no-tests fail -E 'package(hotline-tools) and test(shell)'
+          fi
 
   release-build:
     name: Unsigned release validation

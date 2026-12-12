@@ -238,23 +238,30 @@ Verify dispatch always selects the full route.
 Isolation runs the original full `make check` beside its focused steps only
 when the run is not a pull request (a push to main or a manual run): a pull
 request already ran every test on that system in Desktop. Its Rust cache is
-Desktop's on the same system. The repository keeps 10 GB of caches and evicts
-the least recently used past that, and two caches for one build were 4 GB of it.
-A change to `Cargo.lock` saves every cache again under a new name and leaves the
-old ones, so after main's Verify the `prune-caches` job (`scripts/prune_caches.py`)
-deletes all but the newest cache of each job and system on main, so a new
-Rust stable retires the old toolchain's caches as well.
-The server browser keeps no cache (it is not the longest job). What is left is
-Windows 2.1 GB, Linux 1.7, macOS 1.3 and the four release builds 4.3, about
-9.4 GB.
-
+Desktop's on the same system, restored read-only (`Desktop` is the sole writer).
+The repository keeps 10 GB of caches and evicts the least recently used past
+that, and two caches for one build were 4 GB of it. External dev dependencies
+and build scripts carry `debug = 0` (Hotline's own crates keep debug info
+locally and line tables in CI), every saving job runs
+`scripts/prune_target_cache.py` before `Swatinem/rust-cache` uploads so stale
+Cargo build-dir hashes and always-rebuilt speech artifacts never accumulate,
+and neither Cargo tool binaries (`cache-bin: false`) nor Bun downloads
+(`no-cache: true`) enter the cache. A change to `Cargo.lock` saves every cache
+again under a new name and leaves the old ones, so after main's Verify the
+`prune-caches` job (`scripts/prune_caches.py`) deletes all but the newest cache
+of each job and system on main, so a new Rust stable retires the old
+toolchain's caches as well. The server browser keeps no cache (it is not the
+longest job). What is left stays around 8.3–8.5 GB across Windows, Linux,
+macOS and the four release builds, leaving ~2 GiB under GitHub's 10 GiB cap.
 
 **Maintenance** can be dispatched for a shell probe, to warm main's four
-release caches, or to validate four unsigned builds. Verify requests validation
-on release branches and build-sensitive PRs, and on substantive pushes to main.
-After selective rollout, publishing-only main changes skip the builds and
-test-only pushes can warm the cache. An exact hit skips a warming build;
-validation always compiles. **Release** owns signing, manifests and publishing.
+release caches, or to validate four unsigned builds. `CARGO_PROFILE_DEV_DEBUG`
+is scoped to `shell-probe` so `release-cache` produces the exact same cache key
+hash that **Release** restores. Verify requests validation on release branches
+and build-sensitive PRs, and on substantive pushes to main. After selective
+rollout, publishing-only main changes skip the builds and test-only pushes can
+warm the cache. An exact hit skips a warming build; validation always compiles.
+**Release** owns signing, manifests and publishing.
 
 ## The Rust tests
 
@@ -264,9 +271,11 @@ It runs each test in a process of its own, so a test that passes only
 beside another (a global, a shared temp path) fails here. A test running
 for 60 seconds is reported `SLOW`, and at 180 it is ended and fails as
 `TIMEOUT` with its name, where a hang used to show only as the CI job's
-time limit. On this Mac, four at a time, the slowest test takes 24
-seconds (`session::avatar::face`'s seeded face, measured 2026-12-01), and
-the whole suite three minutes either way.
+time limit. The SVG face rasteriser crates (`resvg`, `usvg`, `tiny-skia`) build
+optimised in dev alongside the image and audio codecs so `session::avatar::face`
+finishes in a few seconds instead of tens of seconds, and the `ci` profile
+starts the slowest test families first (`priority = 50`) with
+`NEXTEST_TEST_THREADS=6` on hosted runners.
 
 Two things stay on `cargo test`. The contract crate's export tests write
 `ui/src/generated/contract.ts`, and ts-rs starts that file afresh in each

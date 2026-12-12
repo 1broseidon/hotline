@@ -16,7 +16,10 @@ workspace = true
 
 [lib]
 name = "hotline_app_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only shell: src/main.rs and tests/shell_path.rs link the rlib.
+# Dropping Tauri's mobile-scaffold staticlib/cdylib avoids packing an unused
+# 445 MB (release) / 1.36 GB (dev) archive and dylib on every build.
+crate-type = ["rlib"]
 
 # Finder startup mutates PATH and re-executes itself without libtest.
 [[test]]

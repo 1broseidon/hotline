@@ -753,6 +753,18 @@ impl ChildAgent {
             .map_or(Ok(()), CapabilityLease::check)
     }
 
+    /// Whether a start that ended so failed on the child itself: it ran out
+    /// of time or erred once it had reached the child (its process could not
+    /// be spawned, or it had been spoken to). Only such a start of a Codex
+    /// teammate falls back to the adapter's own Codex; one Hotline refused
+    /// first would fail the same on any Codex.
+    fn failed_on_child<T>(
+        &self,
+        started: &Result<Result<T, String>, tokio::time::error::Elapsed>,
+    ) -> bool {
+        !matches!(started, Ok(Ok(_))) && self.live.reached_child.load(Ordering::SeqCst)
+    }
+
     fn kill_child(&self) {
         let task = lock(&self.live.connection_task).take();
         if let Some(task) = task {
@@ -879,10 +891,11 @@ impl Driver for ChildAgent {
             pairing,
             |launch| {
                 *lock(&self.launch) = Some(launch.clone());
+                self.live.reached_child.store(false, Ordering::SeqCst);
                 self.live.spawning();
                 async move { tokio::time::timeout(bound, self.spawn(persona, &launch)).await }
             },
-            |started| !matches!(started, Ok(Ok(_))),
+            |started| self.failed_on_child(started),
             || {
                 if self.check_capability().is_err() {
                     return false;

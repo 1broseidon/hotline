@@ -82,14 +82,7 @@ static INSTALLED: Mutex<Vec<Asked>> = Mutex::new(Vec::new());
 /// When each room last tried to locate each adapter's Codex.
 static LOCATING: Mutex<Vec<(PathBuf, String, Instant)>> = Mutex::new(Vec::new());
 
-/// The launch a Codex teammate's look or sign-in starts with: the adapter
-/// told to run the Codex on PATH when that is newer than its own
-/// ([`paired_launch_for`]).
-pub(crate) async fn launch_for(root: &Path, backend_id: &str, launch: Launch) -> Launch {
-    paired_launch_for(root, backend_id, launch).await.0
-}
-
-/// The launch a Codex teammate's session starts with: the adapter told to
+/// The launch a Codex teammate's session, look or sign-in starts with: the adapter told to
 /// run the Codex on PATH when that is newer than its own, and the pairing
 /// it was told to run, so a start that fails on it can fall back
 /// ([`start_falling_back`]). Any other launch is returned as it came, as is
@@ -120,6 +113,26 @@ pub(crate) async fn paired_launch_for(
 pub(crate) struct Pairing {
     package: String,
     installed: String,
+}
+
+impl Pairing {
+    /// A pairing as [`paired_launch_for`] would make it, for a test.
+    #[cfg(test)]
+    pub(crate) fn for_tests(package: &str, installed: &str) -> Self {
+        Self {
+            package: package.to_string(),
+            installed: installed.to_string(),
+        }
+    }
+
+    /// Whether a start, look or sign-in has failed on this pairing.
+    #[cfg(test)]
+    pub(crate) fn failed_before(&self) -> bool {
+        FAILED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(self)
+    }
 }
 
 /// The pairings a start failed on in this process, which are not tried
@@ -199,18 +212,34 @@ where
 /// without the `CODEX_PATH` Hotline added, which leaves the adapter on its
 /// own Codex.
 fn fall_back(pairing: &Pairing, mut launch: Launch) -> Launch {
-    {
-        let mut failed = FAILED.lock().unwrap_or_else(PoisonError::into_inner);
-        if !failed.contains(pairing) {
-            failed.push(pairing.clone());
-        }
-    }
+    remember_failed(pairing);
     eprintln!(
         "[acp] {} did not start on the installed Codex ({}); starting it on its own Codex",
         pairing.package, pairing.installed
     );
     launch.env.retain(|(name, _)| name != CODEX_PATH);
     launch
+}
+
+/// A look or a sign-in's child failed on `pairing` once spoken to: no start,
+/// look or sign-in after it runs that pairing, and stderr says so once.
+pub(crate) fn failed_outside_a_session(pairing: &Pairing) {
+    if remember_failed(pairing) {
+        eprintln!(
+            "[acp] a look at {} failed on the installed Codex ({}); it runs its own Codex from now",
+            pairing.package, pairing.installed
+        );
+    }
+}
+
+/// Records `pairing` as one that does not start. Whether it was new.
+fn remember_failed(pairing: &Pairing) -> bool {
+    let mut failed = FAILED.lock().unwrap_or_else(PoisonError::into_inner);
+    let new = !failed.contains(pairing);
+    if new {
+        failed.push(pairing.clone());
+    }
+    new
 }
 
 /// The launch with `CODEX_PATH` set to `codex` when `installed` is a newer
@@ -578,7 +607,10 @@ mod tests {
         for backend in ["claude-acp", "gemini", "grok-build", "muse-acp"] {
             let (launch, _) = launch_with(&root, backend, adapter(), Some(&codex), false).await;
             assert_eq!(named(&launch), None, "{backend}");
-            assert_eq!(launch_for(&root, backend, adapter()).await, adapter());
+            assert_eq!(
+                paired_launch_for(&root, backend, adapter()).await,
+                (adapter(), None)
+            );
         }
         // A codex-acp launch that is not the adapter through npx.
         let mut other = adapter();

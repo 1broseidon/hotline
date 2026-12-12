@@ -107,8 +107,18 @@ pub fn start(
             // No look may start, and later write "sign in first", while the
             // login is under way. A look already under way is let finish.
             let _looking = models::Looking::begin(&backend_id);
-            let launch = super::codex_path::launch_for(&root, &backend_id, launch).await;
-            let offer = sign_in(&root, &backend_id, &launch, size, &attempt, &terminal).await?;
+            let (launch, pairing) =
+                super::codex_path::paired_launch_for(&root, &backend_id, launch).await;
+            let offer = sign_in(
+                &root,
+                &backend_id,
+                &launch,
+                pairing.as_ref(),
+                size,
+                &attempt,
+                &terminal,
+            )
+            .await?;
             models::keep_signed_in(&root, &backend_id, offer);
             Ok(())
         };
@@ -155,6 +165,7 @@ async fn sign_in(
     root: &Path,
     backend_id: &str,
     launch: &registry::Launch,
+    pairing: Option<&super::codex_path::Pairing>,
     size: TerminalSize,
     attempt: &Arc<Attempt>,
     terminal: &Mutex<Option<JoinHandle<()>>>,
@@ -185,7 +196,7 @@ async fn sign_in(
     }));
     rx.await
         .map_err(|_| "The sign-in terminal stopped unexpectedly.".to_string())??;
-    match models::look(root, backend_id, launch, CONFIRM_BOUND).await {
+    match models::look(root, backend_id, launch, pairing, CONFIRM_BOUND).await {
         Ok(offer) => Ok(offer),
         Err(Missed::SignIn) => Err("The agent still wants sign-in. You can try again.".into()),
         Err(Missed::Failed(_)) => Err("Signed in, but the agent did not start. Try again.".into()),

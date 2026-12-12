@@ -445,8 +445,8 @@ pub async fn look_if_due(root: &Path, backend_id: &str) -> bool {
     let bound = if before { LOOK_BOUND } else { FIRST_LOOK_BOUND };
     // A look sees the models the agent's sessions will: a Codex adapter
     // runs the Codex its sessions run (`codex_path.rs`).
-    let launch = super::codex_path::launch_for(root, backend_id, launch).await;
-    let looked = look(root, backend_id, &launch, bound).await;
+    let (launch, pairing) = super::codex_path::paired_launch_for(root, backend_id, launch).await;
+    let looked = look(root, backend_id, &launch, pairing.as_ref(), bound).await;
     keep_look(
         root,
         backend_id,
@@ -506,7 +506,29 @@ pub(super) fn plain_id(id: &str) -> bool {
 
 /// One look: spawn, `initialize` offering nothing, `session/new` in the
 /// agent's empty folder with no servers, read its pickers, end.
+///
+/// A look whose child fails once started, on an installed Codex Hotline
+/// paired the adapter with (`pairing`), has that pairing remembered as one
+/// that does not start ([`super::codex_path::failed_outside_a_session`]). A
+/// look folder that cannot be made is Hotline's own failure, and is not.
 pub(super) async fn look(
+    root: &Path,
+    backend_id: &str,
+    launch: &registry::Launch,
+    pairing: Option<&super::codex_path::Pairing>,
+    bound: Duration,
+) -> Result<BackendOffer, Missed> {
+    std::fs::create_dir_all(paths::acp_look_dir(root, backend_id))
+        .map_err(|error| Missed::Failed(error.to_string()))?;
+    let looked = look_at_child(root, backend_id, launch, bound).await;
+    if let (Err(Missed::Failed(_)), Some(pairing)) = (&looked, pairing) {
+        super::codex_path::failed_outside_a_session(pairing);
+    }
+    looked
+}
+
+/// [`look`] from its spawn on: every failure here is the child's.
+async fn look_at_child(
     root: &Path,
     backend_id: &str,
     launch: &registry::Launch,
@@ -1152,6 +1174,47 @@ mod tests {
         assert!(first_look_of(root.path(), "some-agent", Some(launch)));
     }
 
+    /// A look whose child fails once started (here it exits at once,
+    /// before it answers `initialize`) holds that against the pairing it
+    /// ran; a look Hotline could not set up (its folder cannot be made)
+    /// does not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_look_holds_a_failure_against_the_pairing_only_when_its_child_failed() {
+        use super::super::codex_path::Pairing;
+        let exits = registry::Launch {
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), "exit 3".into()],
+            env: Vec::new(),
+        };
+        let root = tempfile::tempdir().unwrap();
+        let pairing = Pairing::for_tests("look-child@1.0.0", "codex-cli 0.177.6");
+        let looked = look(
+            root.path(),
+            "codex-acp",
+            &exits,
+            Some(&pairing),
+            Duration::from_secs(10),
+        )
+        .await;
+        assert!(matches!(looked, Err(Missed::Failed(_))));
+        assert!(pairing.failed_before());
+
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::write(blocked.path().join("cache"), "a file where a folder goes").unwrap();
+        let pairing = Pairing::for_tests("look-hotline@1.0.0", "codex-cli 0.177.6");
+        let looked = look(
+            blocked.path(),
+            "codex-acp",
+            &exits,
+            Some(&pairing),
+            Duration::from_secs(10),
+        )
+        .await;
+        assert!(matches!(looked, Err(Missed::Failed(_))));
+        assert!(!pairing.failed_before());
+    }
+
     /// An agent that never answers is ended with everything it started when
     /// the look runs out of time, not left running until the desk quits.
     #[cfg(unix)]
@@ -1167,7 +1230,14 @@ mod tests {
             ],
             env: Vec::new(),
         };
-        let looked = look(root.path(), "hangs", &launch, Duration::from_millis(400)).await;
+        let looked = look(
+            root.path(),
+            "hangs",
+            &launch,
+            None,
+            Duration::from_millis(400),
+        )
+        .await;
         assert!(matches!(looked, Err(Missed::Failed(_))));
         let pid: i32 = std::fs::read_to_string(&pidfile)
             .unwrap()

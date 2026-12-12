@@ -107,6 +107,12 @@ pub(super) struct Live {
     /// Where this connection is in its life; see [`Lifecycle`].
     pub(super) state: Mutex<Lifecycle>,
     pub(super) cancelled: AtomicBool,
+    /// Whether the start under way has reached the child: its process could
+    /// not be spawned, or the first request was written to it. A start that
+    /// fails before this failed on Hotline's side (a workspace or capability
+    /// check), as it would on any Codex, so it never falls back
+    /// (`codex_path::start_falling_back`). Cleared as each start begins.
+    pub(super) reached_child: AtomicBool,
     /// Whether the agent takes a line into a running turn. Offered at
     /// `initialize`, and withdrawn if the agent then refuses the method.
     pub(super) steerable: AtomicBool,

@@ -38,9 +38,10 @@ impl ChildAgent {
 
         #[cfg(windows)]
         crate::process_windows::prepare(&mut command);
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("Could not start {}: {error}", launch.command))?;
+        let mut child = command.spawn().map_err(|error| {
+            self.live.reached_child.store(true, Ordering::SeqCst);
+            format!("Could not start {}: {error}", launch.command)
+        })?;
         #[cfg(unix)]
         if let Some(id) = child.id() {
             lock(&GROUPS).push(id as libc::pid_t);
@@ -152,6 +153,8 @@ impl ChildAgent {
         self.prepare_oauth_proxies().await;
         self.check_capability()?;
 
+        // From here a failure is the child's own.
+        self.live.reached_child.store(true, Ordering::SeqCst);
         let initialized = connection
             .send_request(initialize_request())
             .block_task()

@@ -395,10 +395,43 @@ impl Room {
         }
     }
 
+    /// Lists the ChatGPT sign-ins again, behind this read, when a Codex
+    /// catalogue just read names a model their listings lack
+    /// ([`crate::desk::codex_news`]), and draws the teammates at rest on
+    /// Hotline Agent again when that changed a list. A room with no vault,
+    /// a test's, has no sign-ins; a test build lists nothing.
+    fn list_chatgpt_on_codex_news(&self, catalog: &Catalog) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        if !crate::desk::codex_news(self.log.root(), vault, catalog)
+            || cfg!(feature = "test-support")
+        {
+            return;
+        }
+        let vault = Arc::downgrade(vault);
+        let room = lock(&self.me).clone();
+        tokio::spawn(async move {
+            let Some(vault) = vault.upgrade() else {
+                return;
+            };
+            if crate::desk::relist_chatgpt(&vault).await
+                && let Some(room) = room.upgrade()
+            {
+                room.redraw_resting(crate::driver::HOTLINE_BACKEND_ID);
+            }
+        });
+    }
+
     /// A harness's models with their levels, read out of band: kept beside
     /// what its sessions offered, and every teammate on it drawn again, so a
     /// model's effort can be chosen before any session of it has run.
     fn take_catalog(&self, backend_id: &str, catalog: Option<Catalog>) {
+        if backend_id == crate::driver::acp::plan::CODEX
+            && let Some(catalog) = &catalog
+        {
+            self.list_chatgpt_on_codex_news(catalog);
+        }
         if !models::take_catalog(self.log.root(), backend_id, catalog) {
             return;
         }

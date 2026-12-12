@@ -1304,3 +1304,65 @@ async fn antigravity_on_agy_shows_that_agys_version() {
     assert_eq!(folded.latest, None);
     assert!(!folded.can_update);
 }
+
+/// The machine's own runs, `npm view` among them, happen in a folder of
+/// the desk's own and not wherever the desk was started, whose `.npmrc`
+/// `npm` would read. A folder that cannot be made leaves the run where it
+/// was, rather than failing the check. The stand-in `npm` records where it
+/// ran and answers a version: nothing reaches the network.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_machines_runs_happen_in_the_desks_own_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = |name: &str| {
+        let folder = std::env::temp_dir().join(format!(
+            "hotline-core-updates-{name}-{}-{}",
+            std::process::id(),
+            chrono::Local::now()
+                .timestamp_nanos_opt()
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    let bin = scratch("run-bin");
+    let npm = bin.join("npm");
+    let ran_in = bin.join("ran-in");
+    std::fs::write(
+        &npm,
+        format!("#!/bin/sh\npwd -P > '{}'\necho 1.2.3\n", ran_in.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let view = args(&["view", "@openai/codex", "version"]);
+
+    let root = scratch("run-root");
+    let said = System { root: root.clone() }
+        .run(&npm, &view, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(said.trim(), "1.2.3");
+    let ran = std::fs::read_to_string(&ran_in).unwrap();
+    assert_eq!(
+        Path::new(ran.trim_end()),
+        crate::paths::harness_updates_dir(&root)
+            .canonicalize()
+            .unwrap()
+    );
+
+    // A file where the cache folder should be: the folder cannot be made,
+    // and the check still runs.
+    let blocked = scratch("run-blocked");
+    std::fs::write(blocked.join("cache"), "in the way").unwrap();
+    std::fs::remove_file(&ran_in).unwrap();
+    let said = System { root: blocked }
+        .run(&npm, &view, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(said.trim(), "1.2.3");
+    let ran = std::fs::read_to_string(&ran_in).unwrap();
+    assert_eq!(
+        Path::new(ran.trim_end()),
+        std::env::current_dir().unwrap().canonicalize().unwrap()
+    );
+}

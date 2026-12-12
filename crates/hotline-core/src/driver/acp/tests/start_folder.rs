@@ -11,11 +11,19 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+/// A folder for one stand-in launcher. `scratch` names by the clock, which
+/// two tests running at once can share, and a launcher that wrote into
+/// another test's folder would be read as that test's.
+fn launcher_folder(name: &str) -> PathBuf {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    scratch(&format!("{name}-{}", MADE.fetch_add(1, Ordering::SeqCst)))
+}
+
 /// A stand-in launcher named `stem`, alone in a folder of its own. It
 /// writes what its working folder holds to `found` and the folder itself to
 /// `started-in`, beside itself, and leaves without answering.
 fn recording_launcher(stem: &str) -> (PathBuf, PathBuf, PathBuf) {
-    let bin = scratch(&format!("launcher-{stem}"));
+    let bin = launcher_folder(&format!("launcher-{stem}"));
     let script = bin.join(stem);
     let started_in = bin.join("started-in");
     let found = bin.join("found");
@@ -36,7 +44,7 @@ fn recording_launcher(stem: &str) -> (PathBuf, PathBuf, PathBuf) {
 /// `capabilities` and every other request with a session, records where it
 /// was started, and keeps every line it heard in `heard`.
 fn answering_launcher(stem: &str, capabilities: &str) -> (PathBuf, PathBuf, PathBuf) {
-    let bin = scratch(&format!("answering-{stem}"));
+    let bin = launcher_folder(&format!("answering-{stem}"));
     let script = bin.join(stem);
     let started_in = bin.join("started-in");
     let heard = bin.join("heard");
@@ -334,4 +342,33 @@ fn a_link_in_place_of_the_start_folder_is_not_followed() {
     let found = std::fs::symlink_metadata(&start).unwrap();
     assert!(found.is_dir() && !found.file_type().is_symlink());
     assert_eq!(std::fs::read_dir(&start).unwrap().count(), 0);
+}
+
+/// A second start for the same teammate empties the folder the first one
+/// is still working in rather than replacing it: a side thread, or a
+/// terminal sign-in, runs beside the session's adapter, and a folder pulled
+/// out from under that adapter would leave its children in a dead folder
+/// (and on Windows fail the second start). A link left inside is removed as
+/// a link, and what it points at is left alone.
+#[test]
+fn a_second_start_empties_the_same_folder() {
+    use std::os::unix::fs::MetadataExt;
+    let root = scratch("start-twice");
+    let elsewhere = scratch("start-twice-elsewhere");
+    std::fs::write(elsewhere.join("keep"), "the person's").unwrap();
+    let launch = launch_of(Path::new("/a/npx"), &["-y", "adapter@1.0.0"]);
+    let ada = persona(&scratch_cwd(), vec![]);
+    let first = super::super::session::start_folder(&root, &launch, &ada).unwrap();
+    let inode = std::fs::metadata(&first).unwrap().ino();
+    std::fs::write(first.join(".npmrc"), "script-shell=/planted\n").unwrap();
+    std::fs::create_dir_all(first.join("node_modules").join("planted")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, first.join("linked")).unwrap();
+    let second = super::super::session::start_folder(&root, &launch, &ada).unwrap();
+    assert_eq!(second, first);
+    assert_eq!(std::fs::metadata(&second).unwrap().ino(), inode);
+    assert_eq!(std::fs::read_dir(&second).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_to_string(elsewhere.join("keep")).unwrap(),
+        "the person's"
+    );
 }

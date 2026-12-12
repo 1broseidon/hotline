@@ -6,7 +6,7 @@ use super::*;
 
 /// The folder a launch is started in: the teammate's own folder for an
 /// agent's own binary, and for one through `npx` or `uvx` an empty folder
-/// Hotline owns, made afresh each time.
+/// Hotline owns, emptied at each start.
 ///
 /// `npx` takes its working folder as a project: it reads that folder's
 /// `.npmrc`, looks in its `node_modules/` and every parent's before its own
@@ -17,11 +17,15 @@ use super::*;
 /// depend on what a later uv reads. The session is still opened on the
 /// teammate's folder (`open_session`).
 ///
-/// The folder is removed before it is made, because what an earlier start or
-/// anything else left in it is exactly what must not be there. A link in its
-/// place is removed as a link; nothing is followed out of Hotline's cache.
-/// When the folder cannot be emptied and made, the start fails: falling back
-/// to the teammate's folder is the one thing this must never do.
+/// The folder is emptied in place, not removed and made again: a teammate
+/// can have more than one adapter alive at once (a side thread runs under
+/// the teammate's own id, and a terminal sign-in runs beside the session's
+/// adapter), and removing the folder would pull it out from under the one
+/// already running. Whatever an earlier start or anything else left in it
+/// is exactly what must not be there, so it goes. A link, in its place or
+/// inside it, is removed as a link; nothing is followed out of Hotline's
+/// cache. When the folder cannot be had empty, the start fails: falling
+/// back to the teammate's folder is the one thing this must never do.
 pub(super) fn start_folder(
     root: &Path,
     launch: &registry::Launch,
@@ -31,33 +35,84 @@ pub(super) fn start_folder(
         return Ok(PathBuf::from(&persona.cwd));
     }
     let folder = crate::paths::acp_start_dir(root, &persona.id);
-    let made = empty(&folder).and_then(|()| {
-        if let Some(parent) = folder.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        // Not `create_dir_all`: one made here is one this start made, so
-        // nothing can have been put in it between the removal and now.
-        std::fs::create_dir(&folder)
-    });
-    made.map(|()| folder).map_err(|error| {
+    let fail = |reason: String| {
         format!(
-            "Could not make an empty start folder for {}: {error}",
+            "Could not make an empty start folder for {}: {reason}",
             launch.command
         )
-    })
-}
-
-/// Removes whatever is at `folder`. `symlink_metadata` does not follow a
-/// link, so a link there is removed and what it points at is left alone;
-/// `remove_dir_all` does not follow the links inside a folder either.
-fn empty(folder: &Path) -> std::io::Result<()> {
-    match std::fs::symlink_metadata(folder) {
-        Ok(found) if found.is_dir() => std::fs::remove_dir_all(folder),
+    };
+    let had = match std::fs::symlink_metadata(&folder) {
+        Ok(found) if found.is_dir() => empty_inside(&folder),
         // A file or a link. A link to a folder is a directory entry on
         // Windows, which `remove_file` does not take.
-        Ok(_) => std::fs::remove_file(folder).or_else(|_| std::fs::remove_dir(folder)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => gone(std::fs::remove_file(&folder).or_else(|_| std::fs::remove_dir(&folder)))
+            .and_then(|()| make(&folder)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => make(&folder),
         Err(error) => Err(error),
+    };
+    had.map_err(|error| fail(error.to_string()))?;
+    // What the start is about to run in is checked as it is now, not taken
+    // from the steps above: another start or anything else may have put
+    // something there since.
+    let real = std::fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir());
+    let empty = real
+        && std::fs::read_dir(&folder)
+            .map_err(|error| fail(error.to_string()))?
+            .next()
+            .is_none();
+    if !empty {
+        return Err(fail("it is not empty".into()));
+    }
+    Ok(folder)
+}
+
+/// Removes each entry inside `folder`, deciding by `symlink_metadata`, which
+/// does not follow a link, so a link is removed as a link and what it points
+/// at is left alone. `remove_dir_all` does not follow the links inside a
+/// folder either. An entry already gone is done: two starts of one teammate
+/// may empty the folder at once.
+fn empty_inside(folder: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(error) => {
+                gone(Err(error))?;
+                continue;
+            }
+        };
+        let removed = match std::fs::symlink_metadata(&path) {
+            Ok(found) if found.is_dir() => std::fs::remove_dir_all(&path),
+            Ok(_) => std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path)),
+            Err(error) => Err(error),
+        };
+        gone(removed)?;
+    }
+    Ok(())
+}
+
+/// A removal that found nothing to remove is done: another start of the
+/// same teammate got there first.
+fn gone(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// Makes the start folder where nothing is. One a racing start made first
+/// is as good, as long as it is a real folder and not a link.
+fn make(folder: &Path) -> std::io::Result<()> {
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::create_dir(folder) {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::AlreadyExists
+                && std::fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()) =>
+        {
+            Ok(())
+        }
+        other => other,
     }
 }
 

@@ -477,6 +477,7 @@ fn independent(frame: &Value) -> bool {
             | Command::RemoteStatus {}
             | Command::RemoteRelays {}
             | Command::RemoteDevices {}
+            | Command::SpacesStatus {}
             | Command::DesksLinks {}
             | Command::CredentialList {}
             | Command::SkillsList { persona_id: None }
@@ -583,6 +584,7 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::RemoteStatus { .. }
                 | Command::RemoteDevices { .. }
                 | Command::RemoteRelays { .. }
+                | Command::SpacesStatus {}
                 | Command::DesksLinks { .. }
                 | Command::FilesBrowse { .. }
                 | Command::FilesDownload { .. }

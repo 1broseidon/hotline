@@ -10,6 +10,7 @@ import { installDom } from "./dom";
 const boot = installDom();
 const { DesksSection } = await import("../src/components/DesksSection");
 const { RemoteSection } = await import("../src/components/RemoteSection");
+const { RelayFallback } = await import("../src/components/RelayFallback");
 const { replaceDesks, wireFor } = await import("../src/desks");
 await boot.teardown();
 
@@ -37,6 +38,7 @@ let calls: Call[];
 let shell: Call[];
 let relays: (typeof muskox)[];
 let chosen: string | null;
+let linksRelayOnly: boolean;
 /** A command the desktop's core refuses, as one that is away does, and how many more times. */
 let refuse: string | null;
 let refusals: number;
@@ -51,7 +53,7 @@ function remoteDesk(id: string, extra: Partial<Desk> = {}): Desk {
 	return { id, name: id === "grizzly" ? "Grizzly" : id, kind: "remote", origin: `http://127.0.0.1:${id.length + 10}`, token: "t", state: "open", ...extra };
 }
 function statusNow() {
-	const relay = chosen === null ? null : { deskId: chosen, name: chosen === "muskox" ? "Muskox" : "Grizzly", url: `https://relay.example/${chosen}`, error: null };
+	const relay = chosen === null ? null : { deskId: chosen, linksRelayOnly, name: chosen === "muskox" ? "Muskox" : "Grizzly", url: `https://relay.example/${chosen}`, error: null };
 	return { ...status, relay };
 }
 
@@ -65,6 +67,7 @@ beforeEach(async () => {
 	shell = [];
 	relays = [];
 	chosen = null;
+	linksRelayOnly = false;
 	refuse = null;
 	refusals = Number.POSITIVE_INFINITY;
 	(dom as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
@@ -104,6 +107,7 @@ function core(cmd: string, params: Record<string, unknown>) {
 		throw new Error("Hotline is not connected.");
 	}
 	if (cmd === "remote.relays") return relays;
+	if (cmd === "remote.relay" && typeof params["linksRelayOnly"] === "boolean") linksRelayOnly = params["linksRelayOnly"];
 	if (cmd === "remote.relay") chosen = typeof params["deskId"] === "string" ? params["deskId"] : null;
 	if (cmd === "remote.status" || cmd === "remote.relay") return statusNow();
 	if (cmd === "desks.links") return [];
@@ -135,7 +139,7 @@ function offer() { return container.querySelector('[aria-label="Relay only"]'); 
 async function network() { await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("Network"))!.click()); }
 
 /** The server's bridge opens: its hello says what it runs, the window's hello is taken, and the roster answers. */
-async function serverSays(serves: string[] | undefined, roster: unknown[]) {
+async function helloFromServer(serves: string[] | undefined) {
 	const socket = FakeSocket.all.at(-1)!;
 	await settle(() => socket.onopen?.());
 	const hello = socket.sent.find((frame) => frame["cmd"] === "client.hello")!;
@@ -143,16 +147,77 @@ async function serverSays(serves: string[] | undefined, roster: unknown[]) {
 		socket.say(serves === undefined ? { type: "hello" } : { type: "hello", serves });
 		socket.say({ id: hello["id"], ok: true, result: { capabilities: ["threads2"] } });
 	});
+	return socket;
+}
+async function serverSays(serves: string[] | undefined, roster: unknown[]) {
+	const socket = await helloFromServer(serves);
 	const sub = socket.sent.find((frame) => (frame["sub"] as { view?: string } | undefined)?.view === "roster")!;
 	await settle(() => socket.say({ sub: sub["id"], snapshot: roster }));
 	return { socket, sub: sub["id"] as number };
 }
 
+describe("the relay fallback", () => {
+	test("a capable paired desk carries connections without changing its grant", async () => {
+		replaceDesks([local, remoteDesk("grizzly")]);
+		wireFor("grizzly").connect();
+		await mount(<RelayFallback />);
+		await helloFromServer(["agents", "relay"]);
+		const items = await openMenu("Relay to this computer");
+		expect(items.map((item) => item.textContent)).toEqual(["None", "GrizzlyDesk"]);
+		await settle(() => items[1]!.click());
+		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: "grizzly" } });
+		expect(shell).toEqual([]);
+		expect(text()).toContain("Grizzly can now carry connections to this computer");
+	});
+
+	test("a failed switch keeps the old relay and never says to share a new link", async () => {
+		replaceDesks([local]);
+		relays = [muskox];
+		chosen = "grizzly";
+		refuse = "remote.relay";
+		await mount(<RelayFallback inviting />);
+		const items = await openMenu("Relay to this computer");
+		await settle(() => items.find((item) => item.textContent?.includes("Muskox"))!.click());
+		expect(chosen).toBe("grizzly");
+		expect(text()).toContain("Couldn't change the relay");
+		expect(text()).not.toContain("To invite from here");
+		expect(shell).toEqual([]);
+	});
+
+	test("does not offer a desk that only serves agents", async () => {
+		replaceDesks([local, remoteDesk("grizzly")]);
+		relays = [muskox];
+		wireFor("grizzly").connect();
+		await mount(<RelayFallback />);
+		await helloFromServer(["agents"]);
+		const items = await openMenu("Relay to this computer");
+		expect(items.map((item) => item.textContent)).toEqual(["None", "MuskoxServer"]);
+	});
+});
+
 describe("the Relay picker", () => {
+	for (const page of ["fallback", "network"]) {
+		test(`${page}: teammate links can require the selected relay and return to automatic`, async () => {
+			replaceDesks([local]);
+			relays = [muskox];
+			chosen = "muskox";
+			if (page === "fallback") await mount(<RelayFallback />);
+			else { await mount(); await network(); }
+			for (const only of [true, false]) {
+				const choices = await openMenu("Teammate links");
+				await settle(() => choices[only ? 1 : 0]!.click());
+				expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: "muskox", linksRelayOnly: only } });
+				expect(text().includes("Only through Muskox")).toBe(only);
+			}
+			expect(shell).toEqual([]);
+		});
+	}
 	test("lists paired desks and relay servers together, and labels the relays by how this desktop holds them", async () => {
 		replaceDesks([local, remoteDesk("grizzly")]);
 		relays = [muskox];
 		await mount();
+		wireFor("grizzly").connect();
+		await helloFromServer(["agents", "relay"]);
 		await network();
 		const items = await openMenu("Relay");
 		expect(items.map((item) => item.textContent)).toEqual(["None", "Grizzly", "MuskoxRelay"]);

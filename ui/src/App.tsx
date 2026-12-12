@@ -1,3 +1,5 @@
+import { useSpaceNotices } from "./components/SpaceSwitcher";
+import { spaceDesks, switchSpace, useActiveSpace, useSpaces, useSpaceWatch } from "./spaces";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNarrow } from "./narrow";
 import { chordKeys } from "./chords";
@@ -34,10 +36,10 @@ import { useAccent, useModelsRevision, useRoomJobs } from "./room";
 import { applyAccent } from "./accent";
 import { Band } from "./ui/Band";
 import { wire, type Connection, type RosterEntry } from "./wire";
-import { activeDeskId, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "./desks";
+import { activeDeskId, LOCAL_DESK, setActiveDesk, useActiveDesk, wireFor } from "./desks";
 import { deskTagName, useLinkNames } from "./deskLinks";
 import { useCalm, windowUp } from "./calm";
-import { cachedRoster, keepRoster, syncWatches, useBackgroundRosters, useBackgroundUnread } from "./deskWatch";
+import { cachedRoster, keepRoster, stopWatches, syncWatches, useBackgroundRosters, useBackgroundUnread, useLocalRestartRoster } from "./deskWatch";
 import { ServerFiles } from "./components/ServerFiles";
 import { useSaved } from "./useSaved";
 import { openOnDesk, useNavigation } from "./useNavigation";
@@ -60,11 +62,21 @@ const SettingsRail = lazy(() => import("./components/Settings").then((module) =>
  */
 export function DeskRoot() {
 	const desk = useActiveDesk();
-	const desks = useDesks();
+	useSpaceWatch();
+	useSpaceNotices();
+	const spaces = useSpaces();
+	const call = useCall();
+	const active = useActiveSpace();
+	// Do not leave a microphone open to a Space the person has left.
+	useLayoutEffect(() => {
+		if (call?.deskId && !active?.deskIds.includes(call.deskId)) closeCall();
+	}, [call, active]);
+	useEffect(() => chatWindow === null ? stopWatches : undefined, []);
 	// Every desk not on screen is watched for toasts and unread (deskWatch.ts).
 	// A chat in a window of its own leaves that to the main window.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: syncWatches reads desks.ts itself; these are what change it.
-	useEffect(() => (chatWindow === null ? syncWatches() : undefined), [desk?.id, desks]);
+	useLayoutEffect(() => { if (chatWindow === null) syncWatches(); }, [desk?.id, spaces]);
+	if (chatWindow !== null && !desk) return <p className="m-auto text-ink-3">This desk is no longer available.</p>;
 	// Keyed by the endpoint too: a desk paired again has a new bridge, and its
 	// old connection (and everything subscribed on it) is gone.
 	return <App key={desk === null ? "none" : `${desk.id} ${desk.origin} ${desk.token}`} />;
@@ -72,6 +84,8 @@ export function DeskRoot() {
 
 export function App() {
 	const desk = useActiveDesk();
+	const space = useActiveSpace();
+	const multiple = useSpaces().length > 1;
 	const [connection, setConnection] = useState<Connection>("connecting");
 	// What the window shows of it: nothing for a blip (calm.ts).
 	const calm = useCalm(`wire:${desk?.id ?? ""}`, windowUp(connection, desk));
@@ -87,8 +101,8 @@ export function App() {
 	 * not an empty room, and the welcome pane would flash on every open. */
 	const [rosterLoaded, setRosterLoaded] = useState(() => cachedRoster(activeDeskId() ?? "") !== undefined);
 	useEffect(() => {
-		if (rosterLoaded) keepRoster(activeDeskId() ?? "", roster);
-	}, [roster, rosterLoaded]);
+		if (rosterLoaded && desk) keepRoster(desk.id, roster);
+	}, [roster, rosterLoaded, desk]);
 	const [models, setModels] = useState<ConfigChoice[]>([]);
 	/* The accent is the room's, so this desk's choice draws the window. */
 	const accent = useAccent();
@@ -203,11 +217,13 @@ export function App() {
 	/* Updates at the rail's foot, in the main window: Hotline's own and the
 	 * agents' of the desk on screen. A Hotline restart waits on the teammates
 	 * of this computer's desk, which the update stops. */
+	const restartRoster = useLocalRestartRoster();
 	const updates = useRailUpdates(
 		chatWindow === null,
 		desk?.id ?? null,
 		roster,
-		desk?.kind === "local" ? roster : (elsewhere[LOCAL_DESK] ?? []),
+		desk?.kind === "local" ? roster : (restartRoster ?? []),
+		space?.deskIds.includes(LOCAL_DESK) ?? false,
 	);
 
 	useEffect(() => {
@@ -262,8 +278,8 @@ export function App() {
 
 	// Toasts are the main window's: a chat beside it would post each one twice.
 	useEffect(() => {
-		if (chatWindow === null) noticeRoster(roster, { id: activeDeskId() ?? "" });
-	}, [roster]);
+		if (chatWindow === null && desk?.id === activeDeskId()) noticeRoster(roster, { id: desk.id });
+	}, [roster, desk?.id]);
 
 	// The dock's badge is the rail's unread count: the rows in bold, counted,
 	// with those on the desks not on screen.
@@ -303,9 +319,10 @@ export function App() {
 		() =>
 			chatWindow !== null ? undefined : listenToastClicks((payload) => {
 				const { deskId, personaId } = toastTarget(payload);
-				select(personaId, deskId ?? undefined);
+				if (deskId === "space") switchSpace(personaId);
+				else if (deskId !== null || !multiple) select(personaId, deskId ?? undefined);
 			}),
-		[select],
+		[select, multiple],
 	);
 
 	/* The menu lies over the conversation in a window too narrow for both. */
@@ -471,7 +488,7 @@ export function App() {
 		async (personaId: string, name: string, deskId?: string) => {
 			// The desk is the one the teammate was on when asked about, whatever is on screen by the answer.
 			const on = deskId ?? activeDeskId();
-			if (!(await confirmRemove(name))) return;
+			if (!(await confirmRemove(name)) || !spaceDesks().some((desk) => desk.id === on)) return;
 			try {
 				if (on !== activeDeskId() && on !== null) {
 					await wireFor(on).command("persona.delete", { id: personaId });
@@ -532,7 +549,7 @@ export function App() {
 	 * window with nothing in it yet. */
 	/* Another desk's teammates in the window are a room to be in, with its
 	 * rail, whether or not this desk has been set up. */
-	const welcome = empty && setUp !== true && Object.values(elsewhere).every((entries) => entries.length === 0);
+	const welcome = !multiple && empty && setUp !== true && Object.values(elsewhere).every((entries) => entries.length === 0);
 	/* A desk Add a desk paired opens: the window moves to it, in Settings ›
 	 * Desks, where the person was (task-606). A room never set up has no
 	 * settings to come back to, so there it opens on that desk's team, as the
@@ -541,7 +558,8 @@ export function App() {
 		(deskId: string) => {
 			setAddingDesk(false);
 			if (deskId === activeDeskId()) return;
-			openOnDesk(deskId, welcome ? {} : { pane: "settings", section: "desks" });
+			if (welcome) setActiveDesk(deskId);
+			else openOnDesk(deskId, { pane: "settings", section: "desks" });
 		},
 		[setAddingDesk, welcome],
 	);

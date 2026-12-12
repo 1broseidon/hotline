@@ -284,7 +284,7 @@ impl Room {
         thread: &ThreadId,
     ) -> Vec<InboxItem> {
         let now = now_ms();
-        kept::received(&self.log, persona_id)
+        self.received_items(persona_id)
             .into_iter()
             .filter(|item| {
                 fresh_at(item, now)
@@ -545,7 +545,7 @@ impl Room {
         let mut fresh = Vec::new();
         let mut unread = 0;
         let mut later = 0;
-        for item in kept::received(&self.log, persona_id) {
+        for item in self.received_items(persona_id) {
             if item.state == InboxState::Closed || self.inbox_heard_in(&item) != *thread {
                 continue;
             }
@@ -674,7 +674,7 @@ impl Room {
     /// Each item `persona_id` sent whose news is heard in `thread` and that
     /// has moved since its sender was last told.
     fn sent_untold(&self, persona_id: &str, thread: &ThreadId) -> Vec<InboxItem> {
-        let ids = super::kept_ids(&self.log);
+        let ids = self.team_inboxes();
         kept::sent_by(&self.log, persona_id, ids.iter().map(String::as_str))
             .into_iter()
             .filter(|item| {

@@ -2,7 +2,8 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffec
 import { avatarReadOn, type Person } from "../avatars";
 import { type DeskAsk, isTeammateAsk, useDeskAsks, useFullSeats, waitingSources } from "../deskAsks";
 import { deskTagName, useLinkNames } from "../deskLinks";
-import { activeDeskId, useDesks } from "../desks";
+import { activeDeskId } from "../desks";
+import { useSpaceDesks } from "../spaces";
 import type { TranscriptEvent } from "../generated/contract";
 import { type LinkAsk, useLinkAsks } from "../room";
 import { dmOf } from "../tape";
@@ -89,18 +90,19 @@ export function useNeedsYou({
 	/* The conversations to read: those with a card waiting, on desks this window has a
 	 * desk or owner seat on (`useFullSeats` says why not a companion's), and always the
 	 * open one, whose tape the conversation already reads. */
-	const fullSeats = useFullSeats(Object.keys(rosters));
+	const desks = useSpaceDesks();
+	const fullSeats = useFullSeats(desks.map((desk) => desk.id));
 	const openDesk = activeDeskId();
 	const sources = useMemo(
 		() => [
-			...waitingSources(rosters).filter((source) => fullSeats.has(source.deskId)),
+			...waitingSources(rosters).filter((source) => fullSeats.has(source.deskId) && desks.some((desk) => desk.id === source.deskId)),
 			...(openDesk === null ? [] : [{ deskId: openDesk, personaId }]),
 		],
-		[rosters, fullSeats, openDesk, personaId],
+		[rosters, fullSeats, openDesk, personaId, desks],
 	);
 	const teammates = useDeskAsks(sources);
 	/* A linked desk's ask is a desk's own card, read from each full seat's room as it moves. */
-	const fullDesks = useMemo(() => [...fullSeats], [fullSeats]);
+	const fullDesks = useMemo(() => desks.map((desk) => desk.id).filter((id) => fullSeats.has(id)), [desks, fullSeats]);
 	const linkAsks = useLinkAsks(fullDesks);
 	const waiting = useMemo<Waiting[]>(
 		() =>
@@ -157,7 +159,6 @@ export function useNeedsYou({
 	}, []);
 
 	/* Where each ask is, when the window shows more than one desk, and the two faces' pictures. */
-	const desks = useDesks();
 	const linkNames = useLinkNames();
 	const deskTag = (deskId: string) => (desks.length > 1 ? deskTagName(desks.find((one) => one.id === deskId), linkNames) : undefined);
 	const faceOf = (deskId: string, personaId: string): AskFace | undefined => {

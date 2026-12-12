@@ -100,6 +100,76 @@ fn exchanges(room: &Room, a: &str, b: &str) -> i64 {
 // The door
 // ---------------------------------------------------------------------------
 
+#[tokio::test]
+async fn the_old_inbox_stays_put_without_a_confirmed_space() {
+    let (laptop, grizzly) = pair("space-old-inbox");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let channel = Channel::open(&laptop, &grizzly);
+    let answer = deliver(
+        &grizzly,
+        LAPTOP,
+        wire("old", "clementine", "The old project"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(landed(&answer), "in");
+    channel.close(&laptop, &grizzly);
+    let item = lous(&grizzly).remove(0);
+    let list = || tool(&grizzly, "lou", "read_inbox", json!({}));
+    assert!(
+        list()
+            .await
+            .unwrap()
+            .to_string()
+            .contains("The old project")
+    );
+    linked::update(&grizzly.log, LAPTOP, |record| {
+        record.space = None;
+        true
+    })
+    .unwrap();
+    assert!(
+        !list()
+            .await
+            .unwrap()
+            .to_string()
+            .contains("The old project")
+    );
+    assert_eq!(grizzly.inbox_unread("lou"), 0);
+    assert!(
+        tool(
+            &grizzly,
+            "lou",
+            "send",
+            json!({"to":[CLEM_THERE], "message":"Done", "reply_to":item.id})
+        )
+        .await
+        .is_err()
+    );
+    grizzly.inbox_due(now_ms() + 6 * 86_400_000).await;
+    assert_ne!(lous(&grizzly)[0].state, InboxState::Closed);
+    assert_eq!(kept::of(&grizzly.log, CLEM_THERE).len(), 0);
+
+    // As after an old restore: the item is still here but no link is.
+    linked::remove(&grizzly.log, LAPTOP).unwrap();
+    grizzly.recover_inbox();
+    assert_eq!(grizzly.inbox_unread("lou"), 0);
+    assert!(
+        tool(&grizzly, "lou", "read_inbox", json!({"ids":[item.id]}))
+            .await
+            .is_err()
+    );
+    assert!(
+        !list()
+            .await
+            .unwrap()
+            .to_string()
+            .contains("The old project")
+    );
+    grizzly.inbox_due(now_ms() + 6 * 86_400_000).await;
+    assert_ne!(lous(&grizzly)[0].state, InboxState::Closed);
+}
+
 /// 1. An item is refused while the person here has turned off taking items
 /// from that desk, from a sender its roster did not publish, by a desk whose
 /// roster does not say it takes items, and after unlink.
@@ -152,27 +222,7 @@ async fn an_item_is_refused_paused_from_an_unpublished_sender_by_an_older_desk_a
 #[tokio::test]
 async fn an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_names() {
     let (laptop, grizzly) = pair("proven");
-    linked::save(
-        &grizzly.log,
-        &Record {
-            desk_id: "mallory-desk".into(),
-            name: "mallory".into(),
-            dials: false,
-            key: Some("m-key".into()),
-            teammates: Vec::new(),
-            paused: false,
-            called: None,
-            whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
-        },
-    )
-    .unwrap();
+    save_link(&grizzly.log, "mallory-desk", "mallory", false);
     let mut mal = persona("mal");
     mal.name = "Mal".into();
     grizzly
@@ -819,6 +869,15 @@ async fn an_undelivered_item_expires_at_three_days_with_one_notice_and_is_never_
     laptop.forward_to(GRIZZLY);
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(lous(&grizzly).len(), 0, "never delivered after");
+    laptop.unlinked(GRIZZLY).await.unwrap();
+    tool(
+        &laptop,
+        "clementine",
+        "read_inbox",
+        json!({"ids":[notices[0].id]}),
+    )
+    .await
+    .expect("the desk's own closure notice survives unlink");
 }
 
 /// 13. Unlink with items waiting, held, unread and taken: each ends on both

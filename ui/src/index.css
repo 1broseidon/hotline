@@ -79,7 +79,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .status-pill-key, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-space, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .status-pill-key, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -3904,6 +3904,38 @@
 	 * edge square. */
 	.rail {
 		padding-top: 40px;
+	}
+	.rail-space {
+		position: relative;
+		/* Reserve the attention line so a request never moves a teammate under the pointer. */
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		flex: none;
+		min-height: 40px;
+		margin-bottom: 4px;
+		padding: 4px 8px;
+		border-radius: var(--radius-control);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.rail-space:hover, .rail-space[aria-expanded="true"] {
+		background: var(--fill-hover);
+	}
+	.rail-compact .rail-space {
+		min-height: 32px;
+		gap: 2px;
+		padding-inline: 0;
+	}
+	.rail-space-light {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--warn);
 	}
 	/* The rail's slot: as wide as the rail while it is open, nothing while it
 	 * is closed, sliding between the two; a drag of its edge moves it at once. */

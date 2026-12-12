@@ -43,7 +43,7 @@ import type { RosterEntry, Wire } from "../wire";
  * site is the screen, and the person signs in or looks, and gives it back.
  */
 
-type Opened = { personaId: string; name: string; site?: string };
+type Opened = { deskId: string | null; personaId: string; name: string; site?: string };
 let opened: Opened | null = null;
 const listeners = new Set<() => void>();
 
@@ -59,7 +59,7 @@ function subscribe(listener: () => void) {
 
 /** Shows a teammate's browser on the active desk in the window's viewer. */
 export function openRemoteBrowser(personaId: string, name: string): void {
-	setOpened({ personaId, name });
+	setOpened({ deskId: activeDeskId(), personaId, name });
 }
 
 /**
@@ -78,7 +78,7 @@ export async function openTeammateBrowser(personaId: string, name: string, remot
 
 /** Shows one site of a teammate's protected computer's signed-in browser. */
 export function openSiteScreen(personaId: string, name: string, site: string): void {
-	setOpened({ personaId, name, site: site.replace(/^https:\/\//, "").replace(/\/$/, "") });
+	setOpened({ deskId: activeDeskId(), personaId, name, site: site.replace(/^https:\/\//, "").replace(/\/$/, "") });
 }
 
 /** The viewer, over the whole window, while one is open. Mounted once, by the window. */
@@ -88,7 +88,7 @@ export function RemoteBrowser({ roster }: { roster: RosterEntry[] }) {
 	// desk never stays up over another's teammates.
 	useEffect(() => () => setOpened(null), []);
 	const deskId = activeDeskId();
-	if (open === null || deskId === null) return null;
+	if (open === null || deskId === null || open.deskId !== deskId) return null;
 	const entry = roster.find((one) => one.persona.id === open.personaId);
 	if (open.site !== undefined) {
 		return <SiteViewer key={`${open.personaId} ${open.site}`} deskId={deskId} personaId={open.personaId} name={entry?.persona.name ?? open.name} site={open.site} />;

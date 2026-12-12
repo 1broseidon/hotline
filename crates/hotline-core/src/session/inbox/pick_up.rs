@@ -47,7 +47,7 @@
 
 use super::clock;
 use super::heard::{gather_delay, since};
-use super::{Room, kept, lock, now_ms, short};
+use super::{Room, lock, now_ms, short};
 use crate::contract::{InboxItem, InboxState, ThreadId};
 use crate::fence::{fenced, quoted};
 use crate::session::turns::Occupant;
@@ -126,7 +126,7 @@ impl Room {
     /// finished sorting, oldest first: `later`, or shown to it and unsorted.
     pub(in crate::session) fn set_aside(&self, persona_id: &str) -> Vec<InboxItem> {
         let main = ThreadId::dm(persona_id);
-        kept::received(&self.log, persona_id)
+        self.received_items(persona_id)
             .into_iter()
             .filter(|item| {
                 let open = match item.state {

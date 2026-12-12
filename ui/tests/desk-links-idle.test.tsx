@@ -1,3 +1,4 @@
+import { inOneSpace } from "./spaceFixture";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { RosterEntry } from "../src/wire";
 import { installDom } from "./dom";
@@ -40,6 +41,7 @@ beforeEach(async () => {
 	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { state: "open" as const } : {}) });
 	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
 	setActiveDesk(LOCAL_DESK);
+	await inOneSpace();
 	setDeskFilter(null);
 	const own = wireFor(LOCAL_DESK);
 	const command = spyOn(own, "command").mockImplementation((async (cmd: string) => {

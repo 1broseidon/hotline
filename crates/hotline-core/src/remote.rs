@@ -167,6 +167,9 @@ struct Saved {
     /// The paired desk whose relay this one stands in on, when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<String>,
+    /// Applies even with Remote off or the chosen relay gone.
+    #[serde(default)]
+    links_relay_only: bool,
     /// An https origin outside this computer that reaches its listener: a
     /// tunnel, a reverse proxy, a forwarded port. Optional and only advertised.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +201,9 @@ struct Live {
     attempts: u16,
     attempts_since: i64,
     relay: relay::Standing,
+    /// A change in how links may travel ends only those channels and dials,
+    /// never a phone, an owner or the links themselves.
+    link_route: CancellationToken,
 }
 #[derive(Serialize, Deserialize)]
 struct Receipt {
@@ -747,6 +753,7 @@ impl Remote {
                 attempts: 0,
                 attempts_since: now(),
                 relay: relay::Standing::default(),
+                link_route: CancellationToken::new(),
             }),
             server: AsyncMutex::new(None),
             lifecycle: AsyncMutex::new(()),

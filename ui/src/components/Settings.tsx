@@ -33,6 +33,7 @@ import { onServer } from "../serverFiles";
 import { DesksSection } from "./DesksSection";
 import { AddDesk } from "./AddDesk";
 import { type Desk, useActiveDesk, useDesks, wireFor } from "../desks";
+import { useSpaceDesks } from "../spaces";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useRemoteKind } from "../deskWords";
 import { Group, type Scope } from "./settings/Group";
@@ -132,7 +133,7 @@ export function SettingsRail({
 	/** Opens the pane that pairs another desk, from the desk menu's foot. */
 	onAddDesk?: (() => void) | undefined;
 }) {
-	const desks = useDesks();
+	const desks = useSpaceDesks();
 	const here = useActiveDesk();
 	const list = useRef<HTMLDivElement>(null);
 	// Up and down walk the pages, as a list does; Tab leaves the rail.

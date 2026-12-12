@@ -153,7 +153,7 @@ impl Room {
     pub(super) fn reaches_linked(&self, target: &Persona) -> Result<(), String> {
         let (desk_id, _) =
             linked::split(&target.id).ok_or("That teammate is not on a linked desk.")?;
-        let record = linked::record(&self.log, desk_id).ok_or(
+        let record = linked::confirmed_record(&self.log, desk_id).ok_or(
             "That teammate's desk is not linked with this one any more. Nothing was sent.",
         )?;
         if let Some(shut) = self.shut_by(&record) {
@@ -178,7 +178,7 @@ impl Room {
     pub(super) fn going_out(&self, item: &mut InboxItem) -> Result<(), String> {
         let (desk_id, _) =
             linked::split(&item.to).ok_or("That teammate is not on a linked desk.")?;
-        if linked::record(&self.log, desk_id).is_none() {
+        if !linked::confirmed(&self.log, desk_id) {
             return Err(format!(
                 "{}'s desk is not linked with this one any more. Nothing was sent.",
                 self.name_of(&item.to)
@@ -260,7 +260,9 @@ impl Room {
         if self.closing() || self.held_after_restore() {
             return;
         }
-        let Some(record) = linked::record(&self.log, desk_id) else {
+        // A legacy link is not a switch turned off. Do not close waiting
+        // mail, ask to enable communications or retry it on a stale channel.
+        let Some(record) = linked::confirmed_record(&self.log, desk_id) else {
             return;
         };
         if record.paused {
@@ -274,7 +276,7 @@ impl Room {
             return;
         }
         if let Some(shut) = self.comms_shut(desk_id) {
-            if let Some(record) = linked::record(&self.log, desk_id) {
+            if let Some(record) = linked::confirmed_record(&self.log, desk_id) {
                 self.close_unsent(&record, shut);
             }
             return;
@@ -586,7 +588,11 @@ impl Room {
     /// result closed so leaves the item it answered owing that desk
     /// `closed`.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
+        let awaiting_space = self.awaiting_space();
         for id in crate::paths::linked_inboxes(self.log.root()) {
+            if awaiting_space(&id) {
+                continue;
+            }
             for item in kept::of(&self.log, &id) {
                 let due = match item.crossing {
                     Some(InboxCrossing::Waiting) => item.ts + super::expire_after(),
@@ -608,7 +614,7 @@ impl Room {
                     Some(InboxCrossing::Held | InboxCrossing::Fetching)
                 );
                 let desk = linked::split(&id)
-                    .and_then(|(desk, _)| linked::record(&self.log, desk))
+                    .and_then(|(desk, _)| linked::confirmed_record(&self.log, desk))
                     .map_or_else(|| "Its desk".to_string(), |record| record.shown());
                 let expired = self.change_item(&id, &item.id, |kept| {
                     if kept.state == InboxState::Closed || kept.crossing != item.crossing {
@@ -807,7 +813,8 @@ impl Room {
         wire: LinkedItem,
     ) -> Result<Value, String> {
         let refused = |why| Ok(answer(LinkedLanded::Refused, Some(why)));
-        linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        linked::confirmed_record(&self.log, desk_id)
+            .ok_or("This desk is not linked with that one.")?;
         // Held after a restore of a file this desk did not make, an item
         // waits on the desk that sent it, which keeps it and sends it again.
         if self.held_after_restore() {
@@ -819,7 +826,7 @@ impl Room {
         // This side's switch off answers `paused` before anything here is
         // looked at: whether a receiver exists, where an item sent before
         // stands. Off tells that desk nothing but that it is off.
-        if linked::record(&self.log, desk_id).is_none_or(|record| record.paused) {
+        if linked::confirmed_record(&self.log, desk_id).is_none_or(|record| record.paused) {
             return refused(LinkedRefusal::Paused);
         }
         let plain_title = crate::fence::one_line(&wire.title);
@@ -959,8 +966,8 @@ impl Room {
             .into_iter()
             .find(|item| item.id == receipt.id && item.crossing.is_some())
             .ok_or("This desk sent no such item.")?;
-        let desk =
-            linked::record(&self.log, desk_id).map_or_else(String::new, |record| record.shown());
+        let desk = linked::confirmed_record(&self.log, desk_id)
+            .map_or_else(String::new, |record| record.shown());
         // The teammate there by its own name: each sentence names the desk.
         let to = self
             .participant(&item.to)
@@ -1086,6 +1093,8 @@ impl Room {
         let ask = self.links.theirs(desk_id) != Some(LinkSide::On);
         {
             let _door = self.linked_door.lock().await;
+            linked::confirmed_record(&self.log, desk_id)
+                .ok_or("This desk is not linked with that one.")?;
             linked::update(&self.log, desk_id, |record| {
                 let before = record.clone();
                 if on && record.paused {
@@ -1108,7 +1117,7 @@ impl Room {
         } else {
             self.settle_desk_collaboration(desk_id);
             self.stop_fetches(desk_id);
-            if let Some(record) = linked::record(&self.log, desk_id) {
+            if let Some(record) = linked::confirmed_record(&self.log, desk_id) {
                 self.close_unsent(&record, Shut::Here);
             }
         }
@@ -1120,7 +1129,7 @@ impl Room {
 
     /// Whether the person turned off taking items from `desk_id` here.
     pub(in crate::session) fn paused_link(&self, desk_id: &str) -> bool {
-        linked::record(&self.log, desk_id).is_some_and(|record| record.paused)
+        linked::confirmed_record(&self.log, desk_id).is_some_and(|record| record.paused)
     }
 
     /// A teammate here was deleted: every open item linked desks sent it,

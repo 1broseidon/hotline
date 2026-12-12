@@ -341,7 +341,7 @@ export function useLinkAsks(deskIds: readonly string[]): LinkAsk[] {
 			for (const stop of stops) stop();
 		};
 	}, [wanted]);
-	return asks;
+	return asks.every((ask) => deskIds.includes(ask.deskId)) ? asks : NO_ASKS;
 }
 
 /** How far away a fire is, in the smallest unit that still reads. */

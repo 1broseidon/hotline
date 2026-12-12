@@ -1,7 +1,8 @@
+import { spaceDesks } from "./spaces";
 import { useEffect, useState } from "react";
 import { deskAskKey, settleAnswer } from "./answering";
 import type { TranscriptEvent } from "./generated/contract";
-import { allDesks, wireFor } from "./desks";
+import { wireFor } from "./desks";
 import { dmOf, watchThread } from "./tape";
 import type { RosterEntry } from "./wire";
 
@@ -49,7 +50,7 @@ export function useFullSeats(deskIds: readonly string[]): ReadonlySet<string> {
 	const wanted = [...new Set(deskIds)].sort().join("\n");
 	const [full, setFull] = useState<ReadonlySet<string>>(NO_DESKS);
 	useEffect(() => {
-		const ids = wanted === "" ? [] : wanted.split("\n").filter((id) => allDesks().some((desk) => desk.id === id));
+		const ids = wanted === "" ? [] : wanted.split("\n").filter((id) => spaceDesks().some((desk) => desk.id === id));
 		const read = () => {
 			const next = ids.filter((id) => wireFor(id).can(FULL_SEAT));
 			setFull((known) => (known.size === next.length && next.every((id) => known.has(id)) ? known : new Set(next)));
@@ -126,5 +127,5 @@ export function useDeskAsks(sources: readonly AskSource[]): DeskAsk[] {
 			for (const one of watched) one.stop();
 		};
 	}, [wanted]);
-	return asks;
+	return asks.every((ask) => sources.some((source) => source.deskId === ask.deskId && source.personaId === ask.personaId)) ? asks : NONE;
 }

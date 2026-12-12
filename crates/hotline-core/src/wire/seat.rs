@@ -168,7 +168,8 @@ impl Seat {
                     && (phone_thread_command(command)
                         || matches!(
                             command,
-                            Command::MobilePrompt { .. }
+                            Command::SpacesStatus {}
+                    | Command::MobilePrompt { .. }
                     | Command::MobileAttachment { .. }
                     | Command::MobilePushRegister { .. }
                     // A narrow create, confined in core rather than by
@@ -455,6 +456,8 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             kind: Some(PairKind::Desktop | PairKind::Desk),
             ..
         } | Command::RemoteConfirm { .. }
+            | Command::SpacesStatus {}
+            | Command::SpacesRename { .. }
             | Command::DesksLinkWith { .. }
     )
 }
@@ -472,6 +475,7 @@ pub(super) fn desk_only(command: &Command) -> bool {
             ..
         } | Command::RemoteConfirm { .. }
             | Command::DesksLink { .. }
+            | Command::SpacesRename { .. }
             | Command::DesksLinkWith { .. }
             | Command::DesksLinkAccept { .. }
             | Command::DesksUnlink { .. }

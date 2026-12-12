@@ -791,7 +791,16 @@ silenceMs?: number, } } | { "cmd": "voice.listen", "params": { callId: string, i
  * before it ended the turn, in milliseconds: diagnostics for the
  * desk's turn timing line. Older clients omit it.
  */
-silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
+silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, 
+/**
+ * Require teammate links to enter here through that relay. Omitted
+ * keeps the current policy (direct first on a new desk).
+ */
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
+/**
+ * Only optional so a pre-0.53 desk can hear the update refusal.
+ */
+expected?: LinkSpaces, 
 /**
  * The asking desk's generation (task-606, version floor): 53 from
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
@@ -1921,6 +1930,12 @@ relay?: string, };
 export type LinkSide = "on" | "off" | "asked" | "declined";
 
 /**
+ * The two Space IDs as shown to the owner of the initiating desk. Null
+ * explicitly means ungrouped; omitting either side is not consent.
+ */
+export type LinkSpaces = { local: string | null, peer: string | null, };
+
+/**
  * Where a thread stands, in every kind's words: an agent is running it, it is
  * open with none, or it is over (and `end` says how).
  */
@@ -2967,6 +2982,10 @@ export type RemoteRelay = {
  */
 deskId: string, name: string, 
 /**
+ * Teammate links can only enter through this relay, never dial out.
+ */
+linksRelayOnly: boolean, 
+/**
  * Where a visitor reaches this desk, once the relay has said.
  */
 url: string | null, error: string | null, };
@@ -3681,6 +3700,11 @@ export type SlashCommand = { name: string, description?: string, hint?: string, 
  * old sign-ins, deleted, or kept as they are, unrestorable, for now.
  */
 export type SnapshotAnswer = "clean" | "delete" | "keep";
+
+/**
+ * A desk's Space. The display name is not an identity or a grant.
+ */
+export type Space = { id: string, name: string, };
 
 /**
  * A model the desk can turn speech into text with on its own machine, which

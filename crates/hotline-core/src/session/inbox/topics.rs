@@ -114,7 +114,7 @@ impl Room {
             Err(why) => why,
         };
         let named = named.trim();
-        let ids = super::kept_ids(&self.log);
+        let ids = self.team_inboxes();
         let sent = kept::sent_by(&self.log, persona_id, ids.iter().map(String::as_str));
         if let Some(found) = sent.iter().find(|item| item.id == named) {
             return Ok(found.clone());
@@ -144,11 +144,12 @@ impl Room {
         persona_id: &str,
         named: &str,
     ) -> Result<String, String> {
+        let awaiting_space = self.awaiting_space();
         let named = named.trim();
         let roster = crate::room::roster(&self.log);
         let all = kept::everything(&self.log, roster.iter().map(|persona| persona.id.as_str()));
         let party = |item: &InboxItem| {
-            (item.to == persona_id && !item.held)
+            (item.to == persona_id && !item.held && !awaiting_space(&item.from))
                 || (item.from == persona_id && item.notice.is_none())
         };
         let item = all

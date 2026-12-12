@@ -905,3 +905,29 @@ async fn cached_tape_snapshots_follow_revisions_and_compaction() {
     serving.abort();
     let _ = serving.await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_is_a_desk_identity_not_a_matching_name() {
+    let (_a, a) = open("space-a").await;
+    let (_b, b) = open("space-b").await;
+    let mut studio = Client::connect(a, TOKEN).await;
+    let mut work = Client::connect(b, TOKEN).await;
+    let initial = studio.call("spaces.status", json!({})).await;
+    assert_eq!(initial["ok"], true, "{initial}");
+    assert!(initial["result"].is_null());
+    let create = json!({"name":"Personal"});
+    let first = studio.call("spaces.rename", create.clone()).await;
+    let other = work.call("spaces.rename", create).await;
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(other["ok"], true, "{other}");
+    assert_ne!(first["result"]["id"], other["result"]["id"]);
+    let renamed = work.call("spaces.rename", json!({"name":"Work"})).await;
+    assert_eq!(renamed["result"]["id"], other["result"]["id"]);
+    assert_eq!(renamed["result"]["name"], "Work");
+    let invalid = work.call("spaces.rename", json!({"name":" "})).await;
+    assert_eq!(invalid["ok"], false);
+    let read = work.call("spaces.status", json!({})).await;
+    assert_eq!(read["result"], renamed["result"]);
+    let read = studio.call("spaces.status", json!({})).await;
+    assert_eq!(read["result"], first["result"]);
+}

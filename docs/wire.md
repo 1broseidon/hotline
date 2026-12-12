@@ -1860,7 +1860,7 @@ Remote controls require an owner or local desk seat, used by the window and CLI:
 | `remote.pairing` | `{id, cancel: true}` | none; ends only the matching invitation |
 | `remote.confirm` | `{id, yes, code?}` | none; the person's answer to who claimed the desktop or desk invitation `id`, whose poll answers `PairingClaim` (`name`, `kind`, and `code` for a pasted claim). A claim from a desk that found this one on the network says `found: true` and never its `code`: yes needs `code`, the six digits that desk shows, typed here and compared without spaces; without it nothing is spent, and a wrong one deletes the claim at the one try ("That code doesn't match") |
 | `remote.relays` | `{}` | `PairedRelay[]`: the servers this desktop is paired with only as a relay, each with the `serves` it last said; `remote.relay` chooses one as it does a desk |
-| `remote.relay` | `{deskId?}` | `RemoteStatus`; stands in on the named paired relay so visitors reach this desk through it, kept and used whenever Remote is on; with no `deskId`, stops |
+| `remote.relay` | `{deskId?, linksRelayOnly?}` | `RemoteStatus`; stands in on the named paired relay so visitors reach this desk through it, kept and used whenever Remote is on. `linksRelayOnly: true` requires a relay and only accepts teammate links through it, disabling outbound link dials. Omit to preserve policy, false for automatic. Return to automatic before clearing `deskId` |
 | `remote.become_relay` | `{}` | `{role:"relay", deskName, deskId, serves}`; sent by a paired owner device to a served desk that runs a relay. It moves the caller's own grant, from its handshake, from `grants` to `relayGrants` with the same id, key, name and pairing time, then ends the device's sessions as a revocation does, which may cut this answer off. It names no device, and nothing moves a grant back |
 
 The socket creating a sealed invitation owns its disconnect cleanup. A new
@@ -1914,6 +1914,25 @@ reconnect slots, but cannot guarantee availability under sustained connection
 floods or a proxy that refuses traffic. Public deployments still need edge
 traffic controls.
 
+## Spaces
+
+`spaces.status {}` returns `null` for an ungrouped desk, otherwise
+`{id, name}`. A phone can read it. `spaces.rename {name}` creates or
+renames the desk's Space and returns it; the desk-only gate applies. Neither
+command takes a caller-specified ID. Treat a missing or unsupported answer
+as an independent desk, not evidence of common membership.
+
+A link must agree on a Space inside the sealed connection before the first
+roster. The dialler sends `{space: Space | null}` and the listener replies
+in kind. If both are null the lower desk ID chooses and sends `{created:
+Space}`. Otherwise the established ID wins; different IDs fail. Both send
+`{joined: id}` and check the other's answer. Only then can a link bind the
+Space and peer key locally. For owner links, `expected` is the pair of
+Space IDs the person approved (`local` and `peer`, each explicitly null
+for an ungrouped desk). Each end checks its own membership. A stale
+approval cannot authorize switching into another Space. A key-authenticated
+unlink may still end a paused link before agreement.
+
 ## Linked desks
 
 Two desks the person links (ADR 0003) let their teammates see each other
@@ -1924,8 +1943,8 @@ Across a link). A linked desk's requests and asides are still refused at
 | cmd | params | result |
 | --- | --- | --- |
 | `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name` (the person's name for it, else its own cut to a host name's first label, or whole when another link's would read the same), `ownName` when `name` is not its own, whether this desk `dials` it, its `state` (`connected`, `offline`, or `outdated` for a desk under the version floor), the `error` it last gave, its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not (`off` while either side of the switch is), `takesMessages`, this desk's side of "Allow cross-desk communications", `thisDeskId`, this desk's own id, which the other desk files the link under, `theirSide` (`on`, `off`, `asked`, `declined`) as the other desk last said it, absent for an older desk or one not heard from, `asking` while this desk's ask for the other side waits to go or be answered, and `asked` while the other desk's ask waits on the person here |
-| `desks.link` | `{deskId}` | `DeskLink`; links with a desk this computer is paired with as an owner (its `desks.json`), asking that desk's `desks.link_accept` over the owner seat, then dials it from then on. A desk already linked answers as it is |
-| `desks.link_accept` | `{deskId, name, key, generation?}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a key another link here holds ("Unlink that desk first."), and on 0.53 for an asking desk that says no `generation` of 53 or more ("Update this desk first."). Asked for a desk this one made a link with already, it is folded into that link (its key taken if it had none; refused under another key), never stored twice |
+| `desks.link` | `{deskId, expected}` | `DeskLink`; links with a desk this computer is paired with as an owner (its `desks.json`), asking that desk's `desks.link_accept` over the owner seat, then dials it from then on. A desk already linked answers as it is |
+| `desks.link_accept` | `{deskId, name, key, generation?, expected}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a key another link here holds ("Unlink that desk first."), and on 0.53 for an asking desk that says no `generation` of 53 or more ("Update this desk first."). Asked for a desk this one made a link with already, it is folded into that link (its key taken if it had none; refused under another key), never stored twice |
 | `desks.discover` | `{}` | `DeskDiscovery` (`id`, `desks: []`, `listening: true`); starts a look for desk invitations advertised on this computer's network, replacing any other. Two queries in its first two seconds, then it only listens, for two minutes at most, or until this socket closes, `stop`, a row is claimed, another look starts, it holds eight rows or it has heard too much (more than 256 records kept). Only on the default route's interface, its private addresses. No retry; whatever the network refuses (no permission, the port held, no default route or no private address on it) is an empty look, never an error. The local desk's own seat only, on a desktop app's own Remote (the hello's `deskDiscovery`); every other seat is told "Do this on that computer." |
 | `desks.discover` | `{id, stop?}` | `DeskDiscovery`: the `FoundDesk` rows heard so far (`name`, `key`, `commit`, `at`, `generation`; eight distinct keys at most, desks linked here already left out) and whether it still `listening`; with `stop`, ends it. An id that is not the current look answers empty, not listening |
 | `desks.link_found` | `{desk}` | `LinkInvited` (`deskId`, `name`, `code`); claims a link with the found desk, the row checked again here, at its addresses only, once. The answer must open the row's commitment, and a desk that ends the claim unanswered (as it does any found claim it will not take) is not verified either ("Couldn't verify that desk"). The record is kept unconfirmed and marked found: nothing opens until `desks.link_settle`. The code is for the person to type on that desk. Local desk seat only |

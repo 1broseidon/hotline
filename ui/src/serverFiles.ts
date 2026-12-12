@@ -1,11 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
-import { activeDeskId, allDesks } from "./desks";
+import { activeDeskId, allDesks, deskWire, watchDesks } from "./desks";
 import { openDeskName } from "./deskWords";
 import type { Attachment } from "./generated/contract";
 import { openSentFile, pickDirectory, pickFiles, revealPath, saveSentFile } from "./native";
 import { toBase64 } from "./voice/wav";
-import { wire } from "./wire";
+
 
 /**
  * Files, wherever the open desk keeps them (BRO-145).
@@ -40,11 +40,16 @@ export type Browsing =
 	| { mode: "show"; start: string; title: string; highlight?: string; resolve(path: string | null): void };
 
 let browsing: Browsing | null = null;
+let browsingDesk: ReturnType<typeof deskWire> | null = null;
+watchDesks(() => {
+	if (browsing && browsingDesk !== deskWire()) endBrowsing(null);
+});
 const listeners = new Set<() => void>();
 
 function set(next: Browsing | null) {
 	browsing?.resolve(null);
 	browsing = next;
+	browsingDesk = deskWire();
 	for (const listener of listeners) listener();
 }
 
@@ -62,6 +67,7 @@ export function useBrowsing(): Browsing | null {
 export function endBrowsing(path: string | null) {
 	const was = browsing;
 	browsing = null;
+	browsingDesk = null;
 	for (const listener of listeners) listener();
 	was?.resolve(path);
 }
@@ -144,6 +150,7 @@ async function bringDown(name: string, open: boolean, read: (offset: number) => 
 
 /** Saves a copy of any file on the open desk's computer where the person chooses. */
 export function downloadServerFile(path: string): Promise<string | null> {
+	const wire = deskWire();
 	return bringDown(nameOf(path), false, (offset) => wire.command("files.download", { path, offset }));
 }
 
@@ -151,6 +158,7 @@ export function downloadServerFile(path: string): Promise<string | null> {
 export type Sent = { personaId: string; eventId: string; index: number; file: Attachment };
 
 function readSent(sent: Sent) {
+	const wire = deskWire();
 	return (offset: number) =>
 		wire.command("file.read", { personaId: sent.personaId, eventId: sent.eventId, index: sent.index, offset });
 }
@@ -184,17 +192,19 @@ export async function pickAttachments(): Promise<{ path: string; size?: number }
  * another computer, and answers the attachments as that desk will find them. On this
  * computer's desk they are already where the desk can read them.
  */
-export async function carry(attachments: Attachment[], onProgress?: (sent: number, total: number) => void): Promise<Attachment[]> {
+export async function carry(attachments: Attachment[], onProgress?: (sent: number, total: number) => void, wire = deskWire()): Promise<Attachment[]> {
+	if (deskWire() !== wire) throw new Error("The desk changed before the message was sent.");
 	if (attachments.length === 0 || !onServer()) return attachments;
 	const carried: Attachment[] = [];
+	const paths = staged.get(wire);
 	for (const attachment of attachments) {
-		carried.push(staged.has(attachment.path) ? attachment : { ...attachment, path: await upload(attachment, onProgress) });
+		carried.push(paths?.has(attachment.path) ? attachment : { ...attachment, path: await upload(wire, attachment, onProgress) });
 	}
 	return carried;
 }
 
 /** Paths [stage] put on the desk already, which [carry] leaves where they are. */
-const staged = new Set<string>();
+const staged = new WeakMap<ReturnType<typeof deskWire>, Set<string>>();
 
 /** The wire's largest upload chunk. */
 const UPLOAD_CHUNK = 512 * 1024;
@@ -204,7 +214,7 @@ const UPLOAD_CHUNK = 512 * 1024;
  * in the desk's own uploads folder over its wire, which a desk on this
  * computer and one on another computer both keep. Answers where the desk has it.
  */
-export async function stage(name: string, bytes: Uint8Array): Promise<{ path: string; size: number }> {
+export async function stage(name: string, bytes: Uint8Array, wire = deskWire()): Promise<{ path: string; size: number }> {
 	if (bytes.length === 0) throw new Error("There was nothing in it.");
 	const started = await wire.command("files.upload_start", { name });
 	let finished = false;
@@ -217,7 +227,9 @@ export async function stage(name: string, bytes: Uint8Array): Promise<{ path: st
 		}
 		const done = await wire.command("files.upload_finish", { uploadId: started.uploadId });
 		finished = true;
-		staged.add(done.path);
+		const paths = staged.get(wire) ?? new Set<string>();
+		paths.add(done.path);
+		staged.set(wire, paths);
 		return { path: done.path, size: bytes.length };
 	} finally {
 		if (!finished) await wire.command("files.upload_cancel", { uploadId: started.uploadId }).catch(() => {});
@@ -226,7 +238,7 @@ export async function stage(name: string, bytes: Uint8Array): Promise<{ path: st
 
 type LocalChunk = { data: string; size: number; next: number | null };
 
-async function upload(attachment: Attachment, onProgress?: (sent: number, total: number) => void): Promise<string> {
+async function upload(wire: ReturnType<typeof deskWire>, attachment: Attachment, onProgress?: (sent: number, total: number) => void): Promise<string> {
 	const first = await invoke<LocalChunk>("transfer_read", { path: attachment.path, offset: 0 });
 	// A name, not a path: the desk stages it in a private folder of its own.
 	const started = await wire.command("files.upload_start", { name: attachment.name });

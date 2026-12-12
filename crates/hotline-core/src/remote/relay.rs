@@ -618,6 +618,14 @@ impl Remote {
         self: &Arc<Self>,
         desk_id: Option<String>,
     ) -> Result<RemoteStatus, String> {
+        self.route_links(desk_id, None)
+    }
+
+    pub(crate) fn route_links(
+        self: &Arc<Self>,
+        desk_id: Option<String>,
+        links_relay_only: Option<bool>,
+    ) -> Result<RemoteStatus, String> {
         if self.served.is_some() {
             return Err("A served desk is a relay; it does not use one.".into());
         }
@@ -626,12 +634,42 @@ impl Remote {
         {
             return Err("Pair with that desk first.".into());
         }
-        {
-            let mut s = lock(&self.state);
-            s.saved.relay = desk_id;
-            self.save(&s.saved)?;
+        let mut s = lock(&self.state);
+        let mut saved = s.saved.clone();
+        saved.relay = desk_id;
+        saved.links_relay_only = links_relay_only.unwrap_or(saved.links_relay_only);
+        if saved.links_relay_only && saved.relay.is_none() {
+            return Err("Choose a relay for teammate links first.".into());
         }
-        self.stand();
+        let moved = saved.relay != s.saved.relay;
+        let switched = saved.links_relay_only != s.saved.links_relay_only;
+        self.save(&saved)?;
+        // No gap in which a callback from the previous relay can enter as
+        // the new one, or an invitation advertise the previous address.
+        if moved {
+            if let Some(cancel) = s.relay.cancel.take() {
+                cancel.cancel();
+            }
+            s.relay = Standing::default();
+        }
+        s.saved = saved;
+        let mut replaced = None;
+        if switched || (moved && s.saved.links_relay_only) {
+            s.link_route.cancel();
+            s.link_route = CancellationToken::new();
+            if s.sealed_pairing
+                .as_ref()
+                .is_some_and(|window| window.kind == Some(crate::contract::PairKind::Desk))
+            {
+                replaced = s.sealed_pairing.take();
+            }
+        }
+        drop(s);
+        self.end_invitation(replaced);
+        // Changing just the link policy need not restart a working relay.
+        if moved || !switched {
+            self.stand();
+        }
         Ok(self.status())
     }
 
@@ -645,6 +683,7 @@ impl Remote {
                 |desk| desk.name,
             );
         Some(RemoteRelay {
+            links_relay_only: s.saved.links_relay_only,
             desk_id: id.clone(),
             name,
             url: s.relay.url.clone(),

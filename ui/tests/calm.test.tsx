@@ -1,3 +1,4 @@
+import { inOneSpace } from "./spaceFixture";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { RosterEntry } from "../src/wire";
 import { installDom } from "./dom";
@@ -116,6 +117,7 @@ test("a linked desk's teammates stay their colour through flaps and the grace, a
 	];
 	replaceDesks(list("open"));
 	setActiveDesk(LOCAL_DESK);
+	await inOneSpace();
 	const rail = () => (
 		<Rail
 			entries={[entry("clementine")]}

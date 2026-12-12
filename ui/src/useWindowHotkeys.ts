@@ -1,8 +1,9 @@
+import { spaceDesks } from "./spaces";
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { chatWindow } from "./chatWindow";
 import { matchChord } from "./chords";
 import type { OpenWork } from "./components/Work";
-import { activeDeskId, allDesks, deskFilter } from "./desks";
+import { activeDeskId, deskFilter } from "./desks";
 import { type MenuPage, pageBack } from "./menu";
 import type { ThreadRef } from "./components/Transcript";
 import { hotkeyRegistrar, onHotkey, useHotkeys, useRecording, type HotkeyId, type KeyState } from "./hotkeys";
@@ -75,7 +76,7 @@ export function useWindowHotkeys({
 }) {
 	/* ⌃1–9 count along the rail as it is drawn: every desk it lists. */
 	const seatOf = useCallback(
-		(seat: number) => teamOrder(shownTeam(allDesks(), activeDeskId() ?? "", deskFilter(), roster, elsewhere)).all[seat - 1],
+		(seat: number) => teamOrder(shownTeam(spaceDesks(), activeDeskId() ?? "", deskFilter(), roster, elsewhere)).all[seat - 1],
 		[roster, elsewhere],
 	);
 

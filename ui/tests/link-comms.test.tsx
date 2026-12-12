@@ -162,13 +162,13 @@ test("with only a companion's seat on the other desk, the switch is this side, a
 
 /* A seat whose hello grants `agentSwitch` without the link commands (an owner phone's grant) would be
  * refused `desks.take_messages` there: the switch is this side alone, as a companion's (task-606). */
-test("with an owner seat that lacks the link commands, the switch is this side and asks nothing there", async () => {
+test("with an owner seat that lacks the link commands, the switch asks the other desk for no link commands", async () => {
 	const { container, root, act } = await window(link({ takesMessages: false }), false, PHONE_OWNER_SEAT);
 	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly"]');
 	expect(box()).not.toBeNull();
 	await act(async () => box()!.click());
 	await settle(act);
-	expect(asked.some((one) => one.desk === "grizzly")).toBe(false);
+	expect(asked.filter((one) => one.desk === "grizzly" && one.cmd !== "spaces.status")).toEqual([]);
 	await act(async () => root.unmount());
 });
 

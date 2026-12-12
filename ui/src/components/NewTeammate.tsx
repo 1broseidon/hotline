@@ -1,5 +1,6 @@
 import { deskTagName, useLinkNames } from "../deskLinks";
-import { useActiveDesk, useDesks } from "../desks";
+import { useActiveDesk } from "../desks";
+import { useSpaceDesks } from "../spaces";
 import type { ConfigChoice } from "../generated/contract";
 import { Band } from "../ui/Band";
 import { Picker } from "../ui/Menu";
@@ -27,7 +28,7 @@ export function NewTeammate({
 	/** Make it on another desk instead: the pane moves there (BRO-178). */
 	onDesk?: ((deskId: string) => void) | undefined;
 }) {
-	const desks = useDesks();
+	const desks = useSpaceDesks();
 	const here = useActiveDesk();
 	const names = useLinkNames();
 	return (

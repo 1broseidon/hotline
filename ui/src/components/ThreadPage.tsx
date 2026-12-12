@@ -1,3 +1,4 @@
+import { conversationKey } from "../drafts";
 import { startCall } from "../voice/call";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, ThreadId, ThreadSummary } from "../generated/contract";
@@ -21,7 +22,8 @@ import { sideTitle } from "../links";
 import { answerCard, sameThread, useThread } from "../tape";
 import { nameIn, useJobs, useThreadRows } from "../threadRows";
 import { glowOf } from "../bubbles";
-import { wire, type RosterEntry } from "../wire";
+import { deskWire } from "../desks";
+import type { RosterEntry } from "../wire";
 import { workingState } from "../activity";
 import { Composer } from "./Composer";
 import { Transcript, type ThreadRef } from "./Transcript";
@@ -225,21 +227,22 @@ function ThreadView({
 	useFocusOnOpen(root, "textarea, [data-autofocus]");
 
 	// A pair is read where it is open: the other side's lines are then seen.
+	const wire = deskWire();
 	useEffect(() => {
 		if (id.kind !== "pair") return;
 		const eventIds = events.filter((event) => event.kind === "user" || event.kind === "agent").map((event) => event.id);
 		if (eventIds.length > 0) void wire.command("peers.mark_read", { key: id.key, eventIds });
-	}, [id.kind, id.key, events]);
+	}, [id.kind, id.key, events, wire]);
 
 	const refuse = (error: unknown) => setRefused(error instanceof Error ? error.message : String(error));
 	// A refused message goes back to this thread's field, even when the person has gone elsewhere before the refusal came.
-	const conv = `${id.kind}:${id.key}`;
+	const conv = conversationKey(`${id.kind}:${id.key}`);
 	const [refill, setRefill] = useState<Refill | null>(null);
 	const threadSends = useSends(conv);
 	useReturned(conv, (back) => setRefill({ text: back.text, attachments: back.attachments, nonce: back.nonce, merge: true }));
 	const send = (text: string, attachments: Attachment[]) => {
 		setRefused(null);
-		sends.send(conv, { text, attachments }, () => carry(attachments).then((carried) => prompt(text, carried)));
+		sends.send(conv, { text, attachments }, () => carry(attachments, undefined, wire).then((carried) => prompt(text, carried)));
 	};
 	// End thread: closes it, and a handoff into it with it, as the person's decision.
 	const end = () => {

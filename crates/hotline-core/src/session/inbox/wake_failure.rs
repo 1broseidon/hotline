@@ -1,7 +1,7 @@
 //! A prompt offered is not a message read. Only the end of a turn can
 //! confirm that the whole message reached an agent that actually ran.
 
-use super::{Room, clock, kept, moved, now_ms};
+use super::{Room, clock, moved, now_ms};
 use crate::contract::{
     InboxItem, InboxNotice, InboxOutcome, InboxState, InboxWakeFailure,
     InboxWakeFailureState as State, InboxWants, ThreadKind,
@@ -243,7 +243,7 @@ impl Room {
         if self.quiet_held(receiver).is_some() {
             return;
         }
-        for item in kept::received(&self.log, receiver) {
+        for item in self.received_items(receiver) {
             if !super::on_call::is_call_result(&item)
                 && fresh_at(&item, now)
                 && item.offer_again.is_some()

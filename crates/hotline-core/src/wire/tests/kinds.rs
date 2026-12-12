@@ -3,8 +3,21 @@
 //! grant from before kinds keeps what an owner had in 0.52 and is told to
 //! pair again only for what is new in 0.53 (task-606, version floor).
 use super::*;
-use crate::contract::{HumanAnswer, PairKind};
+use crate::contract::{HumanAnswer, LinkSpaces, PairKind};
 use crate::remote::WireRole;
+
+#[test]
+fn paired_phones_can_group_their_desks_but_never_change_membership() {
+    for seat in [Seat::Phone, Seat::PhoneOwner] {
+        assert!(seat.permits(&Command::SpacesStatus {}));
+        assert!(!seat.permits(&Command::SpacesRename {
+            name: "Work".into()
+        }));
+    }
+    for seat in [Seat::Owner, Seat::Link] {
+        assert!(!seat.permits(&Command::SpacesStatus {}));
+    }
+}
 
 /// Every command of the desk-only set, once each.
 fn desk_only() -> Vec<Command> {
@@ -15,6 +28,9 @@ fn desk_only() -> Vec<Command> {
         cancel: false,
     };
     vec![
+        Command::SpacesRename {
+            name: "Work".into(),
+        },
         pairing(PairKind::Desktop),
         pairing(PairKind::Desk),
         Command::RemoteConfirm {
@@ -23,12 +39,20 @@ fn desk_only() -> Vec<Command> {
             code: None,
         },
         Command::DesksLink {
+            expected: LinkSpaces {
+                local: None,
+                peer: None,
+            },
             desk_id: "grizzly".into(),
         },
         Command::DesksLinkWith {
             link: "hotline://pair?p=x".into(),
         },
         Command::DesksLinkAccept {
+            expected: Some(LinkSpaces {
+                local: None,
+                peer: None,
+            }),
             desk_id: "grizzly".into(),
             name: "Grizzly".into(),
             key: "key".into(),
@@ -81,6 +105,10 @@ fn owner_phone_is_refused_every_desk_only_command() {
         assert!(!phone.permits(&command), "{command:?}");
     }
     let link = Command::DesksLink {
+        expected: LinkSpaces {
+            local: None,
+            peer: None,
+        },
         desk_id: "grizzly".into(),
     };
     assert_eq!(phone.refusal(&link), "Do this at a desk.");
@@ -127,6 +155,7 @@ fn desk_only_in_052() -> Vec<(Command, bool)> {
                 command,
                 Command::RemotePairing { kind: Some(_), .. }
                     | Command::RemoteConfirm { .. }
+                    | Command::SpacesRename { .. }
                     | Command::DesksLinkWith { .. }
             );
             (command, !new)
@@ -143,9 +172,9 @@ fn a_grant_from_before_kinds_keeps_each_052_command_and_is_refused_each_new_one(
     let before_kinds = Seat::for_device(WireRole::Owner, None);
     assert_eq!(before_kinds, Seat::Owner);
     let table = desk_only_in_052();
-    // Seven of the desk-only set were 0.52's, four are new.
+    // Seven of the desk-only set were 0.52's, five are new.
     assert_eq!(table.iter().filter(|(_, old)| *old).count(), 7);
-    assert_eq!(table.iter().filter(|(_, old)| !*old).count(), 4);
+    assert_eq!(table.iter().filter(|(_, old)| !*old).count(), 5);
     for (command, in_052) in &table {
         let kept = *in_052 && owner_in_052(command);
         assert_eq!(before_kinds.permits(command), kept, "{command:?}");

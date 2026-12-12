@@ -9,7 +9,7 @@ import { installDom } from "./dom";
 const boot = installDom();
 const { createRoot } = await import("react-dom/client");
 const { RemoteSection } = await import("../src/components/RemoteSection");
-const { replaceDesks } = await import("../src/desks");
+const { replaceDesks, wireFor } = await import("../src/desks");
 const { wire } = await import("../src/wire");
 await boot.teardown();
 
@@ -171,7 +171,7 @@ describe("Remote settings over the wire", () => {
 	});
 
 	test("a paired server is offered as a relay, and the choice is the desk's", async () => {
-		const server = { id: "server-desk", name: "Grizzly", kind: "remote" as const, origin: "http://127.0.0.1:1", token: "t" };
+		const server = { id: "server-desk", name: "Grizzly", kind: "remote" as const, state: "open" as const, origin: "http://127.0.0.1:1", token: "t" };
 		await settle(() => replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "http://127.0.0.1:2", token: "t" }]));
 		await mount();
 		await network();
@@ -179,6 +179,10 @@ describe("Remote settings over the wire", () => {
 		await unmount();
 		root = createRoot(container);
 		await settle(() => replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "http://127.0.0.1:2", token: "t" }, server]));
+		const line = wireFor(server.id);
+		const connection = spyOn(line, "onConnection").mockImplementation((read) => { read("open"); return () => {}; });
+		const serves = spyOn(line, "serves").mockReturnValue(["relay"]);
+		restores.push(() => connection.mockRestore(), () => serves.mockRestore());
 		const relayUrl = "https://grizzly.example/relay/this-desk";
 		respond = ({ cmd, params }) => cmd === "remote.relay"
 			? { ...enabled, relay: { deskId: params["deskId"], name: "Grizzly", url: relayUrl, error: null } }

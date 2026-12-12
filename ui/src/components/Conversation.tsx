@@ -11,9 +11,10 @@ import { inboxWork, itemsOf, useInbox } from "../inbox";
 import { usePeople } from "../avatars";
 import { glowOf } from "../bubbles";
 import { Band } from "../ui/Band";
-import { wire, type RosterEntry } from "../wire";
+import { conversationKey } from "../drafts";
+import type { RosterEntry } from "../wire";
 import { useBackgroundRosters } from "../deskWatch";
-import { useActiveDesk } from "../desks";
+import { deskWire, useActiveDesk } from "../desks";
 import { BrowserPip } from "./BrowserPip";
 import { Composer, isDown } from "./Composer";
 import { PillRow } from "./NamePill";
@@ -125,7 +126,9 @@ export function Conversation({
 	/* What was said, from the moment it was said. The core writes the line
 	 * only once a session is up, and starting one is a second or two in which
 	 * a composer that has already emptied looks like it did nothing. */
-	const convSends = useSends(personaId);
+	const wire = deskWire();
+	const conv = conversationKey(personaId);
+	const convSends = useSends(conv);
 	const saying = convSends.lines.length > 0;
 	const [refill, setRefill] = useState<Refill | null>(null);
 	const [draftHasContent, setDraftHasContent] = useState(false);
@@ -144,8 +147,8 @@ export function Conversation({
 	const down = isDown(session.state);
 	const startThen = useCallback(
 		<T,>(then: () => Promise<T>): Promise<T> =>
-			(down ? sends.once(`start:${personaId}`, () => wire.command("session.start", { personaId })) : Promise.resolve()).then(then),
-		[personaId, down],
+			(down ? sends.once(`start:${conv}`, () => wire.command("session.start", { personaId })) : Promise.resolve()).then(then),
+		[personaId, down, conv, wire],
 	);
 	const send = useCallback(
 		(text: string, attachments: Attachment[]) => {
@@ -153,23 +156,23 @@ export function Conversation({
 			const about = following;
 			setReplying(null);
 			setFollowing(null);
-			sends.send(personaId, { text, attachments, ...(answered ? { reply: answered } : {}), ...(about ? { about } : {}) }, () =>
+			sends.send(conv, { text, attachments, ...(answered ? { reply: answered } : {}), ...(about ? { about } : {}) }, () =>
 				// On a desk on a server, what is attached goes up first.
-				startThen(() => carry(attachments)).then((carried) =>
+				startThen(() => carry(attachments, undefined, wire)).then((carried) =>
 					wire.command("session.prompt", promptOf(personaId, text, { reply: answered, about }, carried)),
 				),
 			);
 		},
-		[personaId, replying, following, startThen, setReplying],
+		[personaId, replying, following, startThen, setReplying, conv, wire],
 	);
 	/* Words a refused send gives back, from this conversation or from a
 	 * visit to another teammate that ended before the refusal came. */
-	useReturned(personaId, (back) => {
+	useReturned(conv, (back) => {
 		setRefill({ text: back.text, attachments: back.attachments, nonce: back.nonce, merge: true });
 		if (back.reply !== undefined) setReplying(back.reply);
 		if (back.about !== undefined) setFollowing(back.about);
 	});
-	useEffect(() => sends.landed(personaId, events), [personaId, events]);
+	useEffect(() => sends.landed(conv, events), [conv, events]);
 	/* What the teammate's threads and colleagues told it, drawn as quiet lines
 	 * at their times; the core never writes them into this conversation. */
 	const asides = useAsides(personaId, entry);
@@ -211,13 +214,13 @@ export function Conversation({
 				.then(() => setRefused(null))
 				.catch((error: unknown) => setRefused(error instanceof Error ? error.message : String(error)));
 		},
-		[personaId, startThen],
+		[personaId, startThen, wire],
 	);
 	// The composer's Interrupt and Esc redirect the turn; they are never the person's Stop of a colleague's answer.
 	// A refused stop is said as a refused send is: the turn goes on, and it must not look stopped.
 	const cancel = useCallback(
 		() => void wire.command("session.cancel", { personaId, interrupt: true }).catch((error: unknown) => setRefused(error instanceof Error ? error.message : String(error))),
-		[personaId],
+		[personaId, wire],
 	);
 	/* The first conversation, before a word: what the starter card reads.
 	 * A line on its way (`saying`) already ends it. */

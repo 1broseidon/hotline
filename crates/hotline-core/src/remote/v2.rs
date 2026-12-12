@@ -344,10 +344,23 @@ impl Remote {
         let mut s = lock(&self.state);
         let endpoint = s.endpoints.first().ok_or("Enable remote access first.")?;
         let relay = s.relay.url.clone();
-        // A served desk's only address is already its public one.
-        let public_address = self
-            .public_endpoint_of(&s)
-            .filter(|address| address != endpoint);
+        // An invitation has one required address. In relay-only mode the
+        // relay fills it too, so no direct endpoint leaves in either slot.
+        let (endpoint, public_address) = if kind == Some(PairKind::Desk) && s.saved.links_relay_only
+        {
+            let at = relay
+                .as_ref()
+                .filter(|url| client::relay_desk_id(url).as_ref() == Some(&s.saved.desktop_id))
+                .ok_or("Wait for the chosen relay to connect before inviting a desk.")?;
+            (at, None)
+        } else {
+            // A served desk's only address is already its public one.
+            (
+                endpoint,
+                self.public_endpoint_of(&s)
+                    .filter(|address| address != endpoint),
+            )
+        };
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).map_err(message)?;
         let secret = URL_SAFE_NO_PAD.encode(secret);
@@ -425,13 +438,17 @@ impl Remote {
             advert: None,
         });
         drop(s);
+        self.end_invitation(replaced);
+        Ok(pairing)
+    }
+
+    pub(super) fn end_invitation(&self, replaced: Option<Window>) {
         if let Some(Window {
             claim: Some(claim), ..
         }) = replaced
         {
             self.refuse_pending(claim);
         }
-        Ok(pairing)
     }
 
     /// The kind the window `id` was made for, while it is open.
@@ -753,11 +770,22 @@ impl Remote {
     /// A claim of the open window under the key `public` its handshake
     /// proved. `peer` is where a direct connection came from, as this
     /// desk's listener accepted it; none for one the relay carried.
+    #[cfg(test)]
     pub(super) fn claim_v2(
         &self,
         public: &[u8],
         payload: &[u8],
         peer: Option<IpAddr>,
+    ) -> Result<Claimed, String> {
+        self.claim_from(public, payload, peer, None)
+    }
+
+    pub(super) fn claim_from(
+        &self,
+        public: &[u8],
+        payload: &[u8],
+        peer: Option<IpAddr>,
+        visit: Option<&CancellationToken>,
     ) -> Result<Claimed, String> {
         let claim: Claim = serde_json::from_slice(payload).map_err(|_| "Invalid pairing claim.")?;
         if public.len() != 32
@@ -800,6 +828,7 @@ impl Remote {
         Self::throttle(&mut s)?;
         let window = s.sealed_pairing.as_ref().ok_or("Pairing is closed.")?;
         if s.endpoints.is_empty()
+            || (window.kind == Some(PairKind::Desk) && !s.allows_link(visit))
             || window.expires_at <= now()
             || window.result.is_some()
             || window.claim.is_some()
@@ -1011,6 +1040,13 @@ impl Remote {
             return Ok(Claimed::Refused("linked"));
         }
         let kept = records.iter().find(|record| record.desk_id == desk_id);
+        if kept.is_some_and(|record| {
+            record
+                .space_error(crate::spaces::current(log).as_ref())
+                .is_some()
+        }) {
+            return Ok(Claimed::Refused("linked"));
+        }
         if kept.is_none() && records.len() >= LINKS_MAX {
             return Ok(Claimed::Refused("full"));
         }
@@ -1027,6 +1063,7 @@ impl Remote {
             asked_at: None,
             declined_at: None,
             asking: false,
+            space: Some(linked::SpaceBinding::invited(log)?),
             unconfirmed: Some(now()),
             ask_open: false,
             found: false,

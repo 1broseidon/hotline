@@ -5,7 +5,7 @@ import { ArrowDownIcon, ArrowUpIcon, CloseIcon, FileIcon, FolderIcon, PlusIcon }
 import { type Browsing, childOf, downloadServerFile, endBrowsing, parentOf, useBrowsing } from "../serverFiles";
 import { sizeText } from "../sizes";
 import { Refusal } from "../ui/Refusal";
-import { wire } from "../wire";
+import { deskWire } from "../desks";
 
 type Listing = { path: string; parent: string | null; entries: { name: string; path: string; directory: boolean; size: number }[] };
 
@@ -22,6 +22,7 @@ export function ServerFiles() {
 }
 
 function Browser({ browsing }: { browsing: Browsing }) {
+	const wire = deskWire();
 	const [listing, setListing] = useState<Listing | null>(null);
 	const [typed, setTyped] = useState(browsing.start);
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -38,7 +39,7 @@ function Browser({ browsing }: { browsing: Browsing }) {
 			},
 			(error: unknown) => setRefusal(error instanceof Error ? error.message : String(error)),
 		);
-	}, []);
+	}, [wire]);
 
 	// A file opens on its folder. A folder that is not there yet (a working
 	// directory made on first run) opens at the nearest one that is, and says so.
@@ -70,7 +71,7 @@ function Browser({ browsing }: { browsing: Browsing }) {
 		return () => {
 			gone = true;
 		};
-	}, [browsing.start]);
+	}, [browsing.start, wire]);
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {

@@ -102,7 +102,11 @@ async fn a_053_desk_makes_no_link_over_the_owner_seat_with_an_older_desk_either_
     // laptop asks it nothing.
     grizzly.remote.speak_as(52);
     assert_eq!(
-        laptop.remote.link(&grizzly_id).await.unwrap_err(),
+        laptop
+            .remote
+            .link(&grizzly_id, expected(&laptop, &grizzly))
+            .await
+            .unwrap_err(),
         "Update that desk first."
     );
     // The laptop is a 0.52 desk: its ask says no generation, and grizzly
@@ -110,7 +114,11 @@ async fn a_053_desk_makes_no_link_over_the_owner_seat_with_an_older_desk_either_
     grizzly.remote.speak_as(53);
     laptop.remote.speak_as(52);
     assert_eq!(
-        laptop.remote.link(&grizzly_id).await.unwrap_err(),
+        laptop
+            .remote
+            .link(&grizzly_id, expected(&laptop, &grizzly))
+            .await
+            .unwrap_err(),
         "Update this desk first."
     );
     // Neither made a record.
@@ -118,7 +126,11 @@ async fn a_053_desk_makes_no_link_over_the_owner_seat_with_an_older_desk_either_
     assert!(crate::linked::record(&grizzly.log, &laptop_id).is_none());
     // Both on 0.53, the same seat links them.
     laptop.remote.speak_as(53);
-    laptop.remote.link(&grizzly_id).await.unwrap();
+    laptop
+        .remote
+        .link(&grizzly_id, expected(&laptop, &grizzly))
+        .await
+        .unwrap();
     until("linked", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })
@@ -137,7 +149,11 @@ async fn a_link_to_a_desk_gone_back_to_052_is_kept_and_comes_back_by_itself() {
     connect(&laptop, &grizzly).await;
     let grizzly_id = grizzly.remote.status_desktop_id();
     let laptop_id = laptop.remote.status_desktop_id();
-    laptop.remote.link(&grizzly_id).await.unwrap();
+    laptop
+        .remote
+        .link(&grizzly_id, expected(&laptop, &grizzly))
+        .await
+        .unwrap();
     until("linked, and grizzly told where to dial back", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine") && dials_back(&grizzly, &laptop_id)
     })
@@ -199,7 +215,11 @@ async fn an_older_desk_dialling_a_053_desk_is_refused_in_words_it_knows_and_both
     connect(&laptop, &grizzly).await;
     let grizzly_id = grizzly.remote.status_desktop_id();
     let laptop_id = laptop.remote.status_desktop_id();
-    laptop.remote.link(&grizzly_id).await.unwrap();
+    laptop
+        .remote
+        .link(&grizzly_id, expected(&laptop, &grizzly))
+        .await
+        .unwrap();
     until("linked, and grizzly told where to dial back", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine") && dials_back(&grizzly, &laptop_id)
     })

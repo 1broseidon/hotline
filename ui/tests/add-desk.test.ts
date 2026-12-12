@@ -31,6 +31,7 @@ const status = { enabled: true, host: "all", endpoint: null, endpoints: [], addr
 type Call = { cmd: string; params: Record<string, unknown> };
 let relays: (typeof muskox)[];
 let chosen: string | null;
+let linkFailure: string | undefined;
 let paired: { id: string; relay: boolean; code?: string; refused?: string };
 /** How often the page went back to Desks, and the desks it handed on to open. */
 let back: number;
@@ -55,6 +56,7 @@ class FakeSocket {
 		if (cmd === "client.hello") return answer({ capabilities: ["threads2"] });
 		if (!this.url.startsWith(`${local.origin}/`)) return queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id, ok: false, error: `${cmd} is this computer's` }) }));
 		if (cmd === "remote.relays") return answer(relays);
+		if (cmd === "desks.link_with" && linkFailure) return queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id, ok: false, error: linkFailure }) }));
 		if (cmd === "desks.link_with") return answer({ deskId: "grizzly", name: "Grizzly", code: "123456" });
 		if (cmd === "remote.relay") chosen = typeof params["deskId"] === "string" ? params["deskId"] : null;
 		answer({ ...status, relay: chosen === null ? null : { deskId: chosen, name: chosen, url: "https://relay.example", error: null } });
@@ -75,6 +77,7 @@ beforeEach(async () => {
 	FakeSocket.all = [];
 	relays = [];
 	chosen = null;
+	linkFailure = undefined;
 	back = 0;
 	opened = [];
 	(dom as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
@@ -147,7 +150,7 @@ describe("Add a desk", () => {
 		await act(async () => { root!.render(page()); });
 		expect(container.querySelector("h2")?.textContent).toBe("Add a desk");
 		expect(container.querySelector(".set-back")?.textContent).toBe("Desks");
-		expect(container.textContent).toContain("Link desksTeammates message across desks");
+		expect(container.textContent).toContain("Link desksJoin one Space and share teammate lists");
 		expect(container.textContent).toContain("From Settings › Remote › Link a deskWorks once, for two minutes");
 		await click("Open a desk here");
 		const words = container.textContent ?? "";
@@ -173,7 +176,7 @@ describe("Add a desk", () => {
 	test("a relay link says it added a relay, chooses it when none is chosen, and never lists a desk", async () => {
 		paired = { id: "muskox", relay: true };
 		await pairFrom([local], "hotline://pair?p=relay");
-		expect(said()).toBe("Added Muskox as a relay. Phones also reach this desk through it.");
+		expect(said()).toBe("Added Muskox as a relay. Desks and phones can try it after a direct connection fails.");
 		expect(core(local).calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: "muskox" } });
 		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
 		expect(activeDeskId()).toBe("local");
@@ -186,7 +189,7 @@ describe("Add a desk", () => {
 		replaceDesks([local, grizzly]);
 		setActiveDesk("grizzly");
 		await pairFrom([local, grizzly], "hotline://pair?p=relay");
-		expect(said()).toBe("Added Muskox as a relay. Choose it under Settings › Remote › Relay.");
+		expect(said()).toBe("Added Muskox as a relay. Choose it under Settings › Remote › Network.");
 		expect(chosen).toBe("grizzly");
 		expect(core(local).calls.some((call) => call.cmd === "remote.relay")).toBe(false);
 		expect(core(grizzly).calls.map((call) => call.cmd)).toEqual(["client.hello"]);
@@ -230,6 +233,30 @@ describe("Add a desk", () => {
 		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
 		expect(activeDeskId()).toBe("local");
 		expect(back + opened.length).toBe(0);
+	});
+
+	test("a transport failure offers a relay for a fresh invitation, without claiming the failed one again", async () => {
+		linkFailure = "The desk is unreachable.";
+		relays = [muskox];
+		await linkFrom([local], "hotline://pair?p=desk");
+		expect(container.textContent).toContain("paste a new link here");
+		expect(chosen).toBeNull();
+		await click("None");
+		const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find((entry) => entry.textContent?.includes("Muskox"));
+		expect(item).toBeDefined();
+		await act(async () => item!.click());
+		expect(chosen).toBe("muskox");
+		expect(container.textContent).toContain("Paste that link on the other desk");
+		expect(core(local).calls.filter((call) => call.cmd.startsWith("desks."))).toEqual([{ cmd: "desks.link_with", params: { link: "hotline://pair?p=desk" } }]);
+		expect(opened).toEqual([]);
+	});
+
+	test("an identity failure does not suggest changing the route", async () => {
+		linkFailure = "The desk identity did not match its pinned key.";
+		await linkFrom([local], "hotline://pair?p=desk");
+		expect(said()).toBe(linkFailure);
+		expect(container.textContent).not.toContain("Try a relay");
+		expect(core(local).calls.some((call) => call.cmd.startsWith("remote."))).toBe(false);
 	});
 
 	test("linking is the default and asks this computer's desk, which shows the code", async () => {

@@ -1,5 +1,74 @@
 use super::*;
 
+fn laptop(log: &crate::log::Log) -> crate::linked::Record {
+    let key = String::from("a-key");
+    crate::linked::Record {
+        desk_id: "laptop".into(),
+        name: "laptop".into(),
+        dials: false,
+        key: Some(key.clone()),
+        space: Some(crate::linked::SpaceBinding::Bound {
+            id: crate::spaces::ensure(log).unwrap().id,
+            key,
+        }),
+        teammates: Vec::new(),
+        paused: false,
+        called: None,
+        whole: false,
+        asked_at: None,
+        declined_at: None,
+        asking: false,
+        unconfirmed: None,
+        ask_open: false,
+        found: false,
+        endpoints: None,
+    }
+}
+
+#[tokio::test]
+async fn a_legacy_link_can_unlink_but_cannot_publish_ask_or_deliver() {
+    use crate::credentials::MemoryStore;
+    let root = tempfile::tempdir().unwrap();
+    let desk = Arc::new(
+        crate::desk::Desk::open_with_store(root.path(), Arc::new(MemoryStore::default())).unwrap(),
+    );
+    let room: Arc<dyn RoomHandle> = desk.clone();
+    let legacy = crate::linked::Record {
+        space: None,
+        ..laptop(&desk.log)
+    };
+    crate::linked::save(&desk.log, &legacy).unwrap();
+    let frames = [
+        json!({"cmd":"federation.roster","params":{"teammates":[]}}),
+        json!({"cmd":"federation.ask_comms","params":{}}),
+    ];
+    let deliveries = [
+        json!({"kind":"item","id":"i1","fromPersonaId":"lou","to":"clementine","title":"CI","body":"Done?","wants":"answer"}),
+        json!({"kind":"receipt","id":"i1","fate":"in"}),
+        json!({"kind":"fetch","id":"i1","file":0,"at":0,"len":10}),
+        json!({"kind":"result","requestId":"r","reply":"done","failed":false}),
+    ];
+    for mut frame in frames.into_iter().chain(
+        deliveries
+            .into_iter()
+            .map(|delivery| json!({"cmd":"federation.deliver","params":{"delivery":delivery}})),
+    ) {
+        frame["id"] = json!(1);
+        let answer = federation(&frame, "laptop", &room).await.unwrap();
+        assert_eq!(
+            answer["error"], "This desk is not linked with that one.",
+            "{frame}: {answer}"
+        );
+    }
+    assert_eq!(crate::linked::record(&desk.log, "laptop"), Some(legacy));
+    let unlink = json!({"id":2,"cmd":"federation.unlink","params":{}});
+    assert_eq!(
+        federation(&unlink, "laptop", &room).await.unwrap()["ok"],
+        true
+    );
+    assert!(crate::linked::record(&desk.log, "laptop").is_none());
+}
+
 /// A linked desk's channel is answered under `Seat::Link` (ADR 0003): its
 /// roster, its messages and a ping, and nothing else. Every other command
 /// the contract has is refused before it runs, and so is every subscription;
@@ -14,27 +83,7 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
         crate::desk::Desk::open_with_store(root.path(), Arc::new(MemoryStore::default())).unwrap(),
     );
     let room: Arc<dyn RoomHandle> = desk.clone();
-    crate::linked::save(
-        &desk.log,
-        &crate::linked::Record {
-            desk_id: "laptop".into(),
-            name: "laptop".into(),
-            dials: false,
-            key: Some("a-key".into()),
-            teammates: Vec::new(),
-            paused: false,
-            called: None,
-            whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
-        },
-    )
-    .unwrap();
+    crate::linked::save(&desk.log, &laptop(&desk.log)).unwrap();
 
     // Every command the contract names, whatever it is given, is refused.
     let declared = <Command as ts_rs::TS>::decl(&ts_rs::Config::default());
@@ -62,7 +111,10 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
         ("remote.status", json!({})),
         ("remote.pairing", json!({})),
         ("desks.links", json!({})),
-        ("desks.link", json!({"deskId": "grizzly"})),
+        (
+            "desks.link",
+            json!({"deskId": "grizzly", "expected": {"local":null,"peer":null}}),
+        ),
         ("desks.unlink", json!({"deskId": "laptop"})),
         (
             "desks.rename",
@@ -201,21 +253,9 @@ async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real
     crate::linked::save(
         &desk.log,
         &crate::linked::Record {
-            desk_id: "laptop".into(),
-            name: "laptop".into(),
-            dials: false,
-            key: Some("a-key".into()),
-            teammates: Vec::new(),
             paused: true,
-            called: None,
-            whole: false,
             asked_at: Some(1),
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
+            ..laptop(&desk.log)
         },
     )
     .unwrap();
@@ -263,21 +303,8 @@ async fn a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler() 
     crate::linked::save(
         &desk.log,
         &crate::linked::Record {
-            desk_id: "laptop".into(),
-            name: "laptop".into(),
-            dials: false,
-            key: Some("a-key".into()),
-            teammates: Vec::new(),
             paused: true,
-            called: None,
-            whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
+            ..laptop(&desk.log)
         },
     )
     .unwrap();
@@ -424,21 +451,8 @@ impl DialledBack {
         crate::linked::save(
             &desk.log,
             &crate::linked::Record {
-                desk_id: "laptop".into(),
-                name: "laptop".into(),
                 dials,
-                key: Some("a-key".into()),
-                teammates: Vec::new(),
-                paused: false,
-                called: None,
-                whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
-                unconfirmed: None,
-                ask_open: false,
-                found: false,
-                endpoints: None,
+                ..laptop(&desk.log)
             },
         )
         .unwrap();

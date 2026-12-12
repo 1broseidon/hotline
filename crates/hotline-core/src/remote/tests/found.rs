@@ -904,11 +904,18 @@ async fn a_found_link_is_not_confirmed_by_an_accepted_dial_and_says_nothing_unti
     assert!(!knows(&grizzly, "Clementine"), "the laptop said nothing");
     assert!(!knows(&laptop, "Lou"));
     // Done.
+    assert!(crate::spaces::current(&laptop.log).is_none());
+    assert!(crate::spaces::current(&grizzly.log).is_none());
     laptop.remote.link_settle(&there, Some(true)).await.unwrap();
     until("linked both ways", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })
     .await;
+    assert!(crate::linked::confirmed(&laptop.log, &there));
+    assert_eq!(
+        crate::spaces::current(&laptop.log).unwrap().id,
+        crate::spaces::current(&grizzly.log).unwrap().id
+    );
 }
 
 #[tokio::test]

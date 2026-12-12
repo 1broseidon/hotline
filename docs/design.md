@@ -1514,6 +1514,32 @@ using bounded named tools rather than the wire command table. No new
 `voice-dispatcher` tape is written; each fallback call keeps its own transcript
 ([ADR 0008](adr/0008-one-agent-thread-layer.md#5-voice-under-this-design)).
 
+### Spaces
+
+A Space groups desks into one team. The Studio, mini and server can be
+Personal; a single work laptop can be Work. The window can open both.
+The rail shows the teammates on desks the window can open in the selected
+Space, not everyone it has ever seen. Another Space can ask for attention
+without putting its conversation in this one. The desk still owns its
+teammates, drafts and permissions. The internal room stream stays per desk.
+
+In Settings → Desks, **Create Space** names this desk's own Space. To join
+an existing one instead, leave this desk ungrouped and link it to a member.
+**Open a desk here** is for the person; **Link desks** is for the teams.
+Opening, discovering or relaying never joins desks. A link between two
+ungrouped desks creates Personal. Separate Spaces cannot be merged, even
+with the same name. Rename changes the local label, not the ID. Unlink ends
+one relationship, not membership. Pre-Space links wait for unlink and relink.
+
+No coordinator: if Studio links to mini and server, mini and server still
+need a direct grant to exchange messages. A relay can carry an encrypted
+connection but cannot grant access. Try direct first; if unreachable, set
+a relay on the inviting desk and make a fresh invitation. Under Settings →
+Remote → Network, **Always relay** restricts this desk's teammate links to
+that relay. Invite from here; keep the other end on Automatic so it can
+connect. If the relay goes away, links pause. Phone and owner connections
+are separate.
+
 ### Linked desks
 
 The window can show several desks; linking two of them lets their

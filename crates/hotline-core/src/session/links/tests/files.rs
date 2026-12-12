@@ -1554,27 +1554,7 @@ async fn a_fetch_in_flight_at_an_unlink_lands_nothing_even_after_a_relink() {
     let id = only_item(&grizzly).id;
 
     grizzly.unlinked(LAPTOP).await.unwrap();
-    linked::save(
-        &grizzly.log,
-        &Record {
-            desk_id: LAPTOP.into(),
-            name: "laptop".into(),
-            dials: false,
-            key: Some("a-key".to_string()),
-            teammates: Vec::new(),
-            paused: false,
-            called: None,
-            whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
-        },
-    )
-    .unwrap();
+    save_link(&grizzly.log, LAPTOP, "laptop", false);
     let again = Arc::new(Fetches::default());
     let _relinked = open_watching(&laptop, &grizzly, &again);
     gate.add_permits(10);

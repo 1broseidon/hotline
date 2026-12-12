@@ -219,7 +219,7 @@ async fn grant_from_before_kinds_keeps_what_it_had_and_gets_nothing_new() {
     // gets as far as the desk it names.
     send(
         &mut socket,
-        json!({"id": 1, "cmd": "desks.link", "params": {"deskId": "grizzly"}}),
+        json!({"id": 1, "cmd": "desks.link", "params": {"deskId": "grizzly", "expected": {"local":null,"peer":null}}}),
     )
     .await;
     let linked = read(&mut socket).await;
@@ -339,7 +339,11 @@ async fn an_owner_phone_cannot_mint_a_grant_wider_than_its_own() {
         "{capabilities:?}"
     );
     for (n, cmd, params) in [
-        (1, "desks.link", json!({"deskId": "grizzly"})),
+        (
+            1,
+            "desks.link",
+            json!({"deskId": "grizzly", "expected": {"local":null,"peer":null}}),
+        ),
         (
             2,
             "desks.take_messages",
@@ -387,7 +391,7 @@ async fn the_desks_own_invitation_with_no_kind_still_gives_a_0_52_window_its_0_5
     // 0.52's link controls reach the desk they name: the seat refuses none.
     send(
         &mut socket,
-        json!({"id": 1, "cmd": "desks.link", "params": {"deskId": "grizzly"}}),
+        json!({"id": 1, "cmd": "desks.link", "params": {"deskId": "grizzly", "expected": {"local":null,"peer":null}}}),
     )
     .await;
     let linked = read(&mut socket).await;

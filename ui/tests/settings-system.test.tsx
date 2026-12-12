@@ -1,3 +1,4 @@
+import { inOneSpace } from "./spaceFixture";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Window } from "happy-dom";
@@ -396,10 +397,12 @@ describe("the desk switcher", () => {
 		expect(container.querySelector(".desk-switch")).toBeNull();
 	});
 
-	test("one quiet line with the short name opens every desk, its state, its version or why not, and Add a desk", async () => {
+	test("one quiet line with the short name opens each desk in this Space, its state, its version or why not, and Add a desk", async () => {
 		spyOn(Wire.prototype, "deskVersion").mockImplementation(function (this: { endpoint: { origin: string } }) {
 			return this.endpoint.origin === SERVER.origin ? "0.51.1" : null;
 		});
+		replaceDesks([LOCAL, SERVER, { ...AWAY, state: "open" }]);
+		await inOneSpace();
 		replaceDesks([LOCAL, SERVER, AWAY, GONE]);
 		setActiveDesk(SERVER.id);
 		await mount();
@@ -417,18 +420,18 @@ describe("the desk switcher", () => {
 			{ name: "This Mac", state: "open", aside: "0.51.0" },
 			{ name: "s223265", state: "open", aside: "0.51.1" },
 			{ name: "beastie", state: "unreachable", aside: "can't reach" },
-			{ name: "old-box", state: "revoked", aside: "revoked" },
 			{ name: "Add a desk…", state: null, aside: null },
 		]);
 		await act(async () => items()[2]!.click());
 		expect(opened).toEqual([AWAY.id]);
 		await act(async () => line.click());
-		await act(async () => items()[4]!.click());
+		await act(async () => items()[3]!.click());
 		expect(added).toBe(1);
 	});
 
 	test("it says the same desk on every page, a Mac-scoped one too", async () => {
 		replaceDesks([LOCAL, SERVER]);
+		await inOneSpace();
 		setActiveDesk(SERVER.id);
 		await mount("general");
 		const general = container.querySelector(".desk-switch")?.textContent;

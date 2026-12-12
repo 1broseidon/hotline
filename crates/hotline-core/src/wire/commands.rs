@@ -244,7 +244,12 @@ pub(crate) async fn run(
         }
         Command::RemoteDevices {} => Ok(json!(remote(parts)?.devices())),
         Command::RemoteRevoke { device_id } => Ok(json!(remote(parts)?.revoke(&device_id)?)),
-        Command::RemoteRelay { desk_id } => Ok(json!(remote(parts)?.relay_through(desk_id)?)),
+        Command::RemoteRelay {
+            desk_id,
+            links_relay_only,
+        } => Ok(json!(
+            remote(parts)?.route_links(desk_id, links_relay_only)?
+        )),
         Command::RemoteRelays {} => Ok(json!(remote(parts)?.relay_servers())),
         Command::RemotePublicUrl { url } => {
             Ok(json!(remote(parts)?.set_public_url(url.as_deref())?))
@@ -267,16 +272,21 @@ pub(crate) async fn run(
             remote(parts)?.link_settle(&desk_id, yes).await
         }
         Command::DesksLinkWith { link } => Ok(json!(remote(parts)?.link_with(&link).await?)),
+        Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
+        Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
-        Command::DesksLink { desk_id } => Ok(json!(remote(parts)?.link(&desk_id).await?)),
+        Command::DesksLink { desk_id, expected } => {
+            Ok(json!(remote(parts)?.link(&desk_id, expected).await?))
+        }
         Command::DesksLinkAccept {
             desk_id,
             name,
             key,
             generation,
+            expected,
         } => {
             remote(parts)?
-                .accept_link(&desk_id, &name, &key, generation)
+                .accept_link(&desk_id, &name, &key, generation, expected)
                 .await
         }
         Command::DesksUnlink { desk_id } => {

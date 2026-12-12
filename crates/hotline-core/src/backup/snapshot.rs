@@ -103,9 +103,18 @@ pub(super) fn carried_room(text: &str) -> String {
 }
 
 pub(super) fn desk_record(event: &Value) -> bool {
-    event["kind"]
-        .as_str()
-        .is_some_and(|kind| DESK_KINDS.contains(&kind))
+    // The room folds on id. An archive cannot replace membership by changing the kind.
+    // A linked Always belongs to the link, not the archive. Consent looks
+    // up the direction by record id, even if the fields disagree.
+    let linked_grant = event["kind"] == "collaboration_informed"
+        && ["id", "from", "to"]
+            .iter()
+            .any(|key| event[*key].as_str().is_some_and(|id| id.contains('/')));
+    linked_grant
+        || event["id"] == "desk_space"
+        || event["kind"]
+            .as_str()
+            .is_some_and(|kind| DESK_KINDS.contains(&kind))
 }
 
 /// Tool sources as the room keeps them, with launch arguments and

@@ -50,7 +50,7 @@ impl Room {
 
     /// [`Self::shut_by`] for a desk by its id; none for a desk not linked.
     pub(in crate::session) fn comms_shut(&self, desk_id: &str) -> Option<Shut> {
-        self.shut_by(&linked::record(&self.log, desk_id)?)
+        self.shut_by(&linked::confirmed_record(&self.log, desk_id)?)
     }
 
     /// This desk's side of the switch, as its roster tells `desk_id`: none
@@ -60,7 +60,7 @@ impl Room {
         if self.held_after_restore() {
             return None;
         }
-        Some(linked::record(&self.log, desk_id)?.side(now_ms()))
+        Some(linked::confirmed_record(&self.log, desk_id)?.side(now_ms()))
     }
 
     /// Every delivery this desk sends over a link goes here: an item, a
@@ -71,7 +71,10 @@ impl Room {
         desk_id: &str,
         delivery: &LinkedDelivery,
     ) -> Result<Value, CallError> {
-        if self.comms_shut(desk_id).is_some() {
+        // No authority to send, even if the channel still looks open.
+        // Offline keeps outstanding receipts and results owed.
+        let record = linked::confirmed_record(&self.log, desk_id).ok_or(CallError::Offline)?;
+        if self.shut_by(&record).is_some() {
             return Err(CallError::Off);
         }
         self.links
@@ -91,7 +94,8 @@ impl Room {
     /// that desk's own roster said its side is on; any other ask is answered
     /// with this side as it stands, and changes nothing.
     pub(crate) fn federation_ask_comms(&self, desk_id: &str) -> Result<Value, String> {
-        linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        linked::confirmed_record(&self.log, desk_id)
+            .ok_or("This desk is not linked with that one.")?;
         if self.held_after_restore() {
             return Ok(json!(CommsAnswer { side: None }));
         }
@@ -110,8 +114,8 @@ impl Room {
         if raised {
             self.links.nudge(desk_id);
         }
-        let side =
-            linked::record(&self.log, desk_id).map_or(LinkSide::Off, |record| record.side(now));
+        let side = linked::confirmed_record(&self.log, desk_id)
+            .map_or(LinkSide::Off, |record| record.side(now));
         Ok(json!(CommsAnswer { side: Some(side) }))
     }
 
@@ -119,8 +123,8 @@ impl Room {
     /// turns this side on, Deny keeps it off and answers that desk's asks
     /// with the no for a day. Only an ask still open is answered.
     pub(crate) async fn answer_comms(&self, desk_id: &str, allow: bool) -> Result<(), String> {
-        let record =
-            linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        let record = linked::confirmed_record(&self.log, desk_id)
+            .ok_or("This desk is not linked with that one.")?;
         if record.asked_at.is_none() {
             return Err(format!("{} is not asking now.", record.shown()));
         }

@@ -185,8 +185,24 @@ describe("discovered desks on Add a desk", () => {
 		// Said under the Discovered list, by the desk's name, not under the paste.
 		const said = container.querySelector('[aria-label="Discovered"] .refusal');
 		expect(said?.textContent).toContain("Couldn't verify Grizzly");
+		expect(text()).not.toContain("Try a relay");
 		expect(container.querySelector('[aria-label="Or paste a link"] .refusal')).toBeNull();
 		expect(text()).not.toContain("Type it on");
+	});
+
+	test("when a nearby desk is silent, ask for a fresh link instead of forwarding a discovery claim", async () => {
+		respond = ({ cmd, params }) => {
+			if (cmd === "desks.discover") return { id: "look", desks: [grizzly], listening: params["stop"] !== true };
+			if (cmd === "desks.link_found") throw new Error("The desk did not answer within ten seconds.");
+			throw new Error(`Unexpected command ${cmd}`);
+		};
+		await mount();
+		await tick();
+		await click("Grizzly");
+		expect(text()).toContain("Try a relay");
+		expect(text()).toContain("paste a new link here");
+		expect(sent("desks.link_found")).toEqual([{ desk: grizzly }]);
+		expect(sent("desks.link_with")).toEqual([]);
 	});
 
 	test("done_waits_for_the_other_desk", async () => {

@@ -27,27 +27,7 @@ fn relink(laptop: &Room, grizzly: &Room) {
         (laptop, GRIZZLY, "grizzly", true),
         (grizzly, LAPTOP, "laptop", false),
     ] {
-        linked::save(
-            &room.log,
-            &Record {
-                desk_id: other.into(),
-                name: name.into(),
-                dials,
-                key: (!dials).then(|| "a-key".to_string()),
-                teammates: Vec::new(),
-                paused: false,
-                called: None,
-                whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
-                unconfirmed: None,
-                ask_open: false,
-                found: false,
-                endpoints: None,
-            },
-        )
-        .unwrap();
+        save_link(&room.log, other, name, dials);
     }
 }
 

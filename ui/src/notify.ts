@@ -57,7 +57,7 @@ export function noticeRoster(entries: RosterEntry[], desk: { id: string; name?: 
 		// quiet, its words the path under it, and only its post is for you.
 		if (state === "ready" && !posted && turnFrom.has(key) && turnFrom.get(key) === entry.latest) continue;
 		const title = desk.name === undefined ? entry.persona.name : `${entry.persona.name} · ${desk.name}`;
-		const target = desk.name === undefined ? entry.persona.id : `${desk.id}/${entry.persona.id}`;
+		const target = !desk.id ? entry.persona.id : `${desk.id}/${entry.persona.id}`;
 		void postToast(target, title, lastLine(entry));
 		if (state === "error") void requestAttention();
 	}

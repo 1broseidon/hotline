@@ -152,6 +152,8 @@ describe("Settings › Backup on a desk elsewhere", () => {
 describe("New teammate's desk picker", () => {
 	test("groups another desk under Other desks, by the name the rail calls it", async () => {
 		onGrizzly("desktop");
+		const { inOneSpace } = await import("./spaceFixture");
+		await inOneSpace();
 		await draw(<NewTeammate models={[]} onCreated={() => {}} onClose={() => {}} onDesk={() => {}} />);
 		const picker = container.querySelector<HTMLButtonElement>('button[aria-label="Desk"]')!;
 		expect(picker.textContent).toBe("On grizzly");

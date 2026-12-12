@@ -1,3 +1,4 @@
+import { activeDeskId } from "./desks";
 import type { Attachment } from "./generated/contract";
 
 /**
@@ -7,6 +8,12 @@ import type { Attachment } from "./generated/contract";
  * it comes back, and so does a desk that was quit with words unsent.
  */
 export type Draft = { text: string; attachments: Attachment[] };
+
+/** Unscoped drafts from before Spaces cannot be safely assigned to a desk:
+ * two desks can have the same teammate and the same file paths. */
+export function conversationKey(id: string): string {
+	return JSON.stringify([activeDeskId(), id]);
+}
 
 const KEY = "hotline.draft.";
 const EMPTY: Draft = { text: "", attachments: [] };

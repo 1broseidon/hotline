@@ -1,7 +1,7 @@
 //! The call gets one chance to hear a result. Its chat copy comes from the
 //! inbox, not from anything the call's agent says or leaves unsaid.
 
-use super::{Room, kept, lock, now_ms};
+use super::{Room, lock, now_ms};
 use crate::contract::{InboxItem, InboxWants};
 use crate::log::StreamId;
 use crate::session::post::Post;
@@ -78,7 +78,7 @@ impl Room {
     }
 
     pub(in crate::session) fn post_ended_call_inbox(&self, persona: &str) {
-        for item in kept::received(&self.log, persona) {
+        for item in self.received_items(persona) {
             if is_call_result(&item) {
                 self.post_call_inbox_result(&item);
             }

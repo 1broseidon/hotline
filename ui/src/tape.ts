@@ -196,7 +196,7 @@ export class ThreadStore {
 	private burst: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(
-		private readonly wire: Wire,
+		readonly wire: Wire,
 		readonly id: ThreadId,
 	) {}
 
@@ -222,7 +222,7 @@ export class ThreadStore {
 
 	release() {
 		this.readers--;
-		if (this.readers > 0 || this.linger !== null) return;
+		if (this.readers > 0 || this.linger !== null || this.unsub === null) return;
 		this.linger = setTimeout(() => {
 			this.linger = null;
 			if (this.readers > 0) return;
@@ -299,7 +299,9 @@ export class ThreadStore {
 		return this.paging;
 	};
 
-	private close() {
+	close() {
+		if (this.linger !== null) clearTimeout(this.linger);
+		this.linger = null;
 		this.unsub?.();
 		this.unsub = null;
 		// The lines still waiting are kept for the next visit.
@@ -351,12 +353,24 @@ function visibleThread(previous: ThreadState, held: Held): ThreadState {
 
 const stores = new Map<string, ThreadStore>();
 
+/** The one-minute grace period is for returning within a team. Never
+ * keep a subscription, or a stale permission, from a Space we left. */
+export function retireOtherThreads(wires: ReadonlySet<Wire>) {
+	for (const [key, store] of stores) {
+		if (wires.has(store.wire)) continue;
+		stores.delete(key);
+		store.close();
+	}
+}
+
 /** Two desks can each have a thread with the same id; a thread is one desk's. */
 function storeFor(deskId: string, id: ThreadId): ThreadStore {
 	const key = `${deskId}\u0000${id.kind}\u0000${id.key}`;
 	let store = stores.get(key);
-	if (store === undefined) {
-		store = new ThreadStore(wireFor(deskId), id);
+	const wire = wireFor(deskId);
+	if (store?.wire !== wire) {
+		store?.close();
+		store = new ThreadStore(wire, id);
 	} else {
 		stores.delete(key);
 	}
@@ -412,8 +426,8 @@ export function useThread(id: ThreadId | null): ThreadHandle {
 	const thread = useMemo(() => (kind === undefined || key === undefined ? null : { kind, key }), [kind, key]);
 	const there = useCallback(
 		<T,>(use: (wire: Wire, thread: ThreadId) => Promise<T>): Promise<T> =>
-			thread === null ? Promise.reject(new Error("No thread is open.")) : use(wireFor(deskId), thread),
-		[deskId, thread],
+			thread === null || store === null ? Promise.reject(new Error("No thread is open.")) : use(store.wire, thread),
+		[store, thread],
 	);
 	return useMemo(
 		() => ({

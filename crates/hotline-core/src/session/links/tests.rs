@@ -36,6 +36,38 @@ fn answers() -> Scripted {
     )
 }
 
+/// The pumps stand in for a channel that proved both keys and one Space.
+fn save_link(log: &crate::log::Log, desk_id: &str, name: &str, dials: bool) {
+    let space = crate::spaces::Space {
+        id: "8b9bbde0-d246-40c7-8b68-83ed403a5ed8".into(),
+        name: "Studio".into(),
+    };
+    crate::spaces::join(log, &space).unwrap();
+    let key = format!("{desk_id}-key");
+    linked::save(
+        log,
+        &Record {
+            desk_id: desk_id.into(),
+            name: name.into(),
+            dials,
+            key: Some(key.clone()),
+            space: Some(linked::SpaceBinding::Bound { id: space.id, key }),
+            teammates: Vec::new(),
+            paused: false,
+            called: None,
+            whole: false,
+            asked_at: None,
+            declined_at: None,
+            asking: false,
+            unconfirmed: None,
+            ask_open: false,
+            found: false,
+            endpoints: None,
+        },
+    )
+    .unwrap();
+}
+
 /// A desk with one teammate, linked with the other desk by record.
 fn desk(name: &str, teammate: (&str, &str), other: (&str, &str), dials: bool) -> Arc<Room> {
     desk_with(name, teammate, other, dials, Fake::new(answers()))
@@ -53,27 +85,7 @@ fn desk_with(
     let mut one = persona(teammate.0);
     one.name = teammate.1.to_string();
     enrol(&log, &one);
-    linked::save(
-        &log,
-        &Record {
-            desk_id: other.0.into(),
-            name: other.1.into(),
-            dials,
-            key: (!dials).then(|| "a-key".to_string()),
-            teammates: Vec::new(),
-            paused: false,
-            called: None,
-            whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
-        },
-    )
-    .unwrap();
+    save_link(&log, other.0, other.1, dials);
     Room::with_agents(log, Arc::new(DeskKeys), agents)
 }
 
@@ -449,27 +461,7 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
     lou.goal = "Keep the runners green".into();
     enrol(&log, &lou);
     // Linked with grizzly: a desk with no link record is published nobody.
-    linked::save(
-        &log,
-        &Record {
-            desk_id: GRIZZLY.into(),
-            name: "grizzly".into(),
-            dials: true,
-            key: None,
-            teammates: Vec::new(),
-            paused: false,
-            called: None,
-            whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
-        },
-    )
-    .unwrap();
+    save_link(&log, GRIZZLY, "grizzly", true);
     let room = Room::with_agents(log, Arc::new(DeskKeys), Fake::new(answers()));
     let stream = StreamId::Tape("lou".into());
     let working_on = |room: &Room| {
@@ -556,27 +548,7 @@ async fn a_desk_with_no_link_record_is_published_nobody() {
 async fn a_desk_linked_with_two_lists_each_teammate_once_and_passes_nothing_between_them() {
     use crate::contract::LinkedDelivery;
     let hub = desk("ring-corner", ("ada", "Ada"), ("bee-desk", "bee"), false);
-    linked::save(
-        &hub.log,
-        &Record {
-            desk_id: "cee-desk".into(),
-            name: "cee".into(),
-            dials: true,
-            key: Some("cee-key".into()),
-            teammates: Vec::new(),
-            paused: false,
-            called: None,
-            whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
-            unconfirmed: None,
-            ask_open: false,
-            found: false,
-            endpoints: None,
-        },
-    )
-    .unwrap();
+    save_link(&hub.log, "cee-desk", "cee", true);
     let row = |id: &str, name: &str| LinkedTeammate {
         persona_id: id.into(),
         name: name.into(),

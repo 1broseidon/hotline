@@ -1,15 +1,20 @@
 import { Fragment, type ReactNode, useState } from "react";
 import { forgetDesk } from "../native";
-import { LOCAL_DESK, useDesks, type Desk } from "../desks";
+import { LOCAL_DESK, useDesks, wireFor, type Desk } from "../desks";
 import { type Calm, useCalmAll } from "../calm";
 import { answerComms, linkComms, linkDesk, linkWords, OUTDATED, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
-import type { DeskLink } from "../generated/contract";
+import { refreshSpaces, useSpaces } from "../spaces";
+import type { DeskLink, LinkSpaces } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
 import { ComputerWord, count } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
 import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
+
+type Confirmation =
+	| { deskId: string; action: "forget" | "unlink" }
+	| { deskId: string; action: "link"; expected: LinkSpaces };
 
 /**
  * The desks this window reaches (BRO-145): this computer's, and the desks on
@@ -28,13 +33,16 @@ import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row
  */
 export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; scope?: Scope; onBack?: (() => void) | undefined }) {
 	const desks = useDesks();
+	const spaces = useSpaces();
+	const spaceOf = (id: string) => spaces.find((space) => space.deskIds.includes(id));
+	const home = spaceOf(LOCAL_DESK);
 	const links = useDeskLinks();
 	const owned = useOwnedSides();
 	const [refusal, setRefusal] = useState<string | null>(null);
-	const [confirming, setConfirming] = useState<{ deskId: string; action: "forget" | "unlink" } | null>(null);
+	const [confirming, setConfirming] = useState<Confirmation | null>(null);
 	const [linking, setLinking] = useState<string | null>(null);
 	const [renaming, setRenaming] = useState<string | null>(null);
-	const local = desks.some((desk) => desk.kind === "local");
+	const [editingSpace, setEditingSpace] = useState(false);
 	/* Each desk and link read calmly (calm.ts): a blip changes no word, no dot and no place in
 	 * the list; past the grace it reconnects, and only once it is away does it need the person. */
 	const calms = useCalmAll([
@@ -50,9 +58,15 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 		setLinking(deskId);
 		try {
 			await action();
+			refreshSpaces();
+			setEditingSpace(false);
 			setConfirming(null);
 			setRenaming(null);
 		} catch (error) {
+			if (confirming?.action === "link") {
+				setConfirming(null);
+				refreshSpaces();
+			}
 			setRefusal(error instanceof Error ? error.message : String(error));
 		} finally {
 			setLinking(null);
@@ -86,6 +100,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 			rows
 		);
 	const messages = (link: DeskLink) => {
+		if (spaceProblem(link)) return null;
 		const comms = linkComms(link, owned[link.deskId], ComputerWord());
 		if (comms.asks)
 			return (
@@ -119,36 +134,48 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 
 	const rowsOf = (desk: Desk): ReactNode => {
 		const link = linkOf(desk);
-		const asking = confirming?.deskId === desk.id ? confirming.action : null;
+		const space = spaceOf(desk.id);
+		const canLink = home && space && !home.unverified && !space.unverified && (home.ungrouped || space.ungrouped || home.id === space.id);
+		const expected = canLink ? { local: home.ungrouped ? null : home.id, peer: space.ungrouped ? null : space.id } : null;
+		const asking = confirming?.deskId === desk.id ? confirming : null;
 		const name = desk.kind === "local" ? ComputerWord() : (link?.name ?? desk.name);
 		if (link !== undefined && renaming === desk.id)
 			return (
 				<RenameRow
 					key={desk.id}
-					link={link}
+					initial={link.name}
 					busy={linking === desk.id}
 					onSave={(next) => void act(desk.id, () => renameDesk(desk.id, next))}
 					onCancel={() => setRenaming(null)}
 				/>
 			);
-		if (asking !== null)
+		// A refresh must never retarget an open confirmation, even to an identically named Space.
+		if (asking?.action === "link" && canLink && desk.state === "open" && !link
+			&& asking.expected.local === expected?.local && asking.expected.peer === expected.peer) {
+			const target = home.ungrouped ? (space.ungrouped ? "Personal" : space.name) : home.name;
+			return <ConfirmRow key={desk.id} question={`Link ${name} with ${ComputerWord()} in ${target}?`}
+				detail="The two desks will share their teammate lists. Message permissions still apply."
+				act="Link" busy={linking === desk.id} holdCancel={false} onCancel={() => setConfirming(null)}
+				onAct={() => void act(desk.id, () => linkDesk(desk.id, asking.expected))} />;
+		}
+		if (asking?.action === "forget" || asking?.action === "unlink")
 			return [
 				<ConfirmRow
 					key={desk.id}
-					question={asking === "forget" ? `Forget ${name}?` : `Unlink ${name}?`}
-					detail={asking === "forget" ? "Pair again to reach it" : "Ends it on both desks"}
-					act={asking === "forget" ? "Forget" : "Unlink"}
+					question={asking.action === "forget" ? `Forget ${name}?` : `Unlink ${name}?`}
+					detail={asking.action === "forget" ? "Pair again to reach it" : "Ends it on both desks"}
+					act={asking.action === "forget" ? "Forget" : "Unlink"}
 					busy={linking === desk.id}
 					holdCancel={false}
 					onCancel={() => setConfirming(null)}
-					onAct={() => void act(desk.id, asking === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
+					onAct={() => void act(desk.id, asking.action === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
 				/>,
 				link !== undefined && messages(link),
 			];
 		const actions: MenuEntry[] = [];
 		if (desk.kind === "remote") {
-			if (local && link === undefined && desk.state === "open")
-				actions.push({ kind: "item", id: "link", text: "Link teammates", onSelect: () => void act(desk.id, () => linkDesk(desk.id)) });
+			if (expected && link === undefined && desk.state === "open")
+				actions.push({ kind: "item", id: "link", text: "Link teammates", onSelect: () => setConfirming({ deskId: desk.id, action: "link", expected }) });
 			if (link !== undefined) {
 				actions.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.id) });
 				actions.push({ kind: "item", id: "unlink", text: "Unlink…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "unlink" }) });
@@ -160,7 +187,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 				key={desk.id}
 				glyph={<Glyph state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
 				title={name}
-				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
+				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), space && !space.ungrouped ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
 					.filter(Boolean)
 					.join(" · ")}
 				tip={[link?.ownName, detail(desk, shown(desk)), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
@@ -177,7 +204,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 			renaming === link.deskId ? (
 				<RenameRow
 					key={link.deskId}
-					link={link}
+					initial={link.name}
 					busy={linking === link.deskId}
 					onSave={(name) => void act(link.deskId, () => renameDesk(link.deskId, name))}
 					onCancel={() => setRenaming(null)}
@@ -205,6 +232,21 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	// The desks this window keeps, and the links this computer's own desk keeps: both on this computer.
 	return (
 		<SettingsPage title="Desks" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
+			{home && !home.unverified && (
+				<Group title={`Space on ${ComputerWord()}`}>
+					{editingSpace ? (
+						<RenameRow key={home.id} space initial={home.ungrouped ? "" : home.name} busy={linking === LOCAL_DESK}
+							onCancel={() => { setEditingSpace(false); setRefusal(null); }}
+							onSave={(name) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.rename", { name }); })} />
+					) : (
+						<Row title={home.ungrouped ? "Just this desk" : home.name}
+							detail={home.ungrouped ? "Start a new Space, or link to a desk below to join its Space." : "Renaming here won’t move teammates or rename the Space on other desks."}>
+							<TextKey onClick={() => setEditingSpace(true)}>{home.ungrouped ? "Create Space" : "Rename Space"}</TextKey>
+						</Row>
+					)}
+					{editingSpace && refusal !== null && <Refusal message={refusal} />}
+				</Group>
+			)}
 			<Group title="In this window" count={desks.length + elsewhere.length}>
 				{/* Each desk's rows are keyed by the desk as one unit. Left unkeyed, they were keyed by
 				 * place, and a desk that moved up while it needed the person and back while it
@@ -214,7 +256,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 				{elsewhere.map((link) => <Fragment key={`link:${link.deskId}`}>{elsewhereRows(link)}</Fragment>)}
 				<AddRow label="Add a desk" onAdd={onAddDesk} />
 			</Group>
-			{refusal !== null && <Refusal message={refusal} />}
+			{!editingSpace && refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>
 	);
 
@@ -278,8 +320,14 @@ function stateWords(shown: Shown): string {
  * A link in a word or two, read calmly: a channel that dropped a moment ago is still "Linked",
  * and so is one whose desk's own word already says it is down ("Reconnecting · Linked").
  */
+function spaceProblem(link: DeskLink) {
+	return link.error?.includes("Space") && link.state !== "connected" ? link.error : undefined;
+}
+
 function linkState(link: DeskLink, calm: Calm, desk?: Shown): string {
 	// Said once on the row: a desk too old to open says it already.
+	const problem = spaceProblem(link);
+	if (problem) return problem;
 	if (link.state === "outdated") return desk === "outdated" ? "Linked" : "Linked · needs update";
 	if (link.state === "connected" || calm === "up" || calm === "starting") return "Linked";
 	if (desk === "reconnecting" || desk === "away") return "Linked";
@@ -291,8 +339,8 @@ function linkState(link: DeskLink, calm: Calm, desk?: Shown): string {
  * everywhere. Saved empty, it goes by its own name again. Enter saves, Esc
  * keeps the name it had.
  */
-function RenameRow({ link, busy, onSave, onCancel }: { link: DeskLink; busy: boolean; onSave(name: string): void; onCancel(): void }) {
-	const [name, setName] = useState(link.name);
+function RenameRow({ initial, space = false, busy, onSave, onCancel }: { initial: string; space?: boolean; busy: boolean; onSave(name: string): void; onCancel(): void }) {
+	const [name, setName] = useState(initial);
 	return (
 		<form
 			className="set-row set-rename"
@@ -303,8 +351,8 @@ function RenameRow({ link, busy, onSave, onCancel }: { link: DeskLink; busy: boo
 		>
 			<input
 				className="field min-w-0 flex-1"
-				aria-label={`Name for ${link.name}`}
-				maxLength={40}
+				aria-label={space ? "Space name" : `Name for ${initial}`}
+				maxLength={space ? 48 : 40}
 				autoComplete="off"
 				spellCheck={false}
 				// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Rename, which wants a name typed next.
@@ -317,7 +365,7 @@ function RenameRow({ link, busy, onSave, onCancel }: { link: DeskLink; busy: boo
 			/>
 			<span className="set-end">
 				<TextKey onClick={onCancel}>Cancel</TextKey>
-				<PrimaryButton type="submit" disabled={busy}>
+				<PrimaryButton type="submit" disabled={busy || (space && !name.trim())}>
 					Save
 				</PrimaryButton>
 			</span>

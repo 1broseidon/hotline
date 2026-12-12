@@ -17,6 +17,30 @@ async fn invited(laptop: &Linked, grizzly: &Linked) -> (SealedPairing, LinkInvit
     (invitation, claimed)
 }
 
+#[tokio::test]
+async fn a_pending_invitation_cannot_offer_a_space_joined_after_the_claim() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let (invitation, _) = invited(&laptop, &grizzly).await;
+    let work = crate::spaces::rename(&grizzly.log, "Work").unwrap();
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
+    let record = record(&grizzly, &laptop).unwrap();
+    assert_eq!(record.space_error(Some(&work)), Some(crate::linked::RELINK));
+    assert!(
+        crate::linked::choose_space(
+            &grizzly.log,
+            &record.desk_id,
+            &key(&laptop),
+            None,
+            None,
+            &tokio_util::sync::CancellationToken::new()
+        )
+        .is_err()
+    );
+    assert!(!crate::linked::confirmed(&grizzly.log, &record.desk_id));
+    assert!(crate::spaces::current(&laptop.log).is_none());
+}
+
 /// [`invited`], confirmed at grizzly, and up on both desks.
 async fn linked(laptop: &Linked, grizzly: &Linked) {
     let (invitation, _) = invited(laptop, grizzly).await;
@@ -495,6 +519,205 @@ async fn stand_in(desk: &Linked, relay: &Arc<Remote>) {
             .status()
             .relay
             .is_some_and(|relay| relay.url.is_some())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_automatic_invitation_uses_its_new_relay_despite_a_stale_owner_pairing() {
+    let (_root, relay, _) = super::super::relay::served().await;
+    let home = desk("lou", "Lou").await;
+    let laptop = desk("clementine", "Clementine").await;
+    connect(&laptop, &home).await;
+    let owner = paired(&laptop);
+    let home_id = home.remote.status_desktop_id();
+    unreachable_from(&laptop, &home_id);
+    // Home cannot dial back and mask a broken dial from the laptop.
+    laptop.remote.configure(false, network::ALL).await.unwrap();
+    stand_in(&home, &relay).await;
+    let invitation = home
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    let mut payload = invitation.payload;
+    assert!(payload.relay.is_some());
+    assert_eq!(Some(&payload.url), home.remote.status().endpoint.as_ref());
+    payload.url = paired(&laptop).url;
+    laptop
+        .remote
+        .link_with(&payload.link().unwrap())
+        .await
+        .unwrap();
+    let target = laptop
+        .remote
+        .dial_target(&record(&laptop, &home).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(target.url, payload.url);
+    assert_eq!(target.relay, payload.relay);
+    assert!(paired(&laptop).relay.is_none());
+    home.remote.confirm(&invitation.id, true, None).unwrap();
+    until("the laptop reaches home through the new relay", || {
+        knows(&laptop, "Lou") && knows(&home, "Clementine") && relay.relay.active_visits() == 1
+    })
+    .await;
+
+    // Later the invitation's relay goes away, but the owner pairing has
+    // learned a working address for the same desk.
+    laptop.room.links().forget(&home_id);
+    home.remote.relay_through(None).unwrap();
+    until("the relayed channel closed", || {
+        relay.relay.active_visits() == 0
+            && !home
+                .room
+                .links()
+                .is_open(&laptop.remote.status_desktop_id())
+    })
+    .await;
+    pairs_with(&laptop, &[owner]);
+    laptop.remote.dial_link(home_id);
+    until("the laptop can redial at the updated address", || {
+        knows(&laptop, "Lou") && knows(&home, "Clementine")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn relay_only_links_require_a_live_visit_from_claim_to_roster() {
+    let (_root, relay, _) = super::super::relay::served().await;
+    let home = desk("lou", "Lou").await;
+    let laptop = desk("clementine", "Clementine").await;
+    assert!(home.remote.route_links(None, Some(true)).is_err());
+    stand_in(&home, &relay).await;
+    let server = home.remote.status().relay.unwrap();
+    assert!(!server.links_relay_only);
+    let air = crate::remote::found::fake::Air::new();
+    home.remote.use_network(air.network());
+    let before = home
+        .remote
+        .desk_invitation_here(Some(DeviceRole::Owner))
+        .unwrap();
+    let id = before["id"].as_str().unwrap();
+    assert!(home.remote.advertising(id));
+    home.remote
+        .route_links(Some(server.desk_id), Some(true))
+        .unwrap();
+    assert!(!home.remote.advertising(id));
+    // An older caller cannot inadvertently switch the policy off.
+    assert!(home.remote.relay_through(None).is_err());
+    let invitation = home
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+        .unwrap();
+    home.remote.advertise(&invitation.id);
+    assert!(!home.remote.advertising(&invitation.id));
+    assert_eq!(Some(&invitation.payload.url), server.url.as_ref());
+    assert_eq!(invitation.payload.relay, server.url);
+    assert!(invitation.payload.public.is_none());
+    let reach = home
+        .remote
+        .link_reach(home.remote.status().endpoint.as_deref());
+    assert!(reach.url.is_none() && reach.public.is_none());
+    assert_eq!(reach.relay, server.url);
+
+    // Even the correct secret presented to the listener leaves the window unspent.
+    let mut direct = invitation.payload.clone();
+    direct.url = home.remote.status().endpoint.unwrap();
+    direct.relay = None;
+    assert!(
+        laptop
+            .remote
+            .link_with(&direct.link().unwrap())
+            .await
+            .is_err()
+    );
+    assert!(record(&home, &laptop).is_none());
+    let claim = laptop.remote.link_with(&invitation.link).await.unwrap();
+    home.remote.confirm(&invitation.id, true, None).unwrap();
+    until("only the relay carries the link", || {
+        knows(&home, "Clementine") && knows(&laptop, "Lou") && relay.relay.active_visits() == 1
+    })
+    .await;
+    let kept = record(&home, &laptop).unwrap();
+    assert!(home.remote.dial_target(&kept).unwrap().is_none());
+    assert!(lock(&home.remote.link_dials).is_empty());
+    // The policy is not a filter on a phone or desktop owner invitation.
+    let owner = home
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desktop))
+        .unwrap();
+    assert_eq!(owner.payload.url, direct.url);
+    connect(&laptop, &home).await;
+    let mut target = paired(&laptop);
+    target.relay = None;
+    assert_eq!(target.desk_id, claim.desk_id);
+    // Even with a direct owner pairing, every redial uses the invitation.
+    let redial = laptop
+        .remote
+        .dial_target(&record(&laptop, &home).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(Some(redial.url), server.url);
+    assert!(redial.public.is_none() && redial.relay.is_none());
+    let client = client::Client::new(laptop.store.clone());
+    assert!(client.open(&target, None).await.is_ok());
+    let (private, _) = laptop.remote.noise_keys().unwrap();
+    assert!(matches!(
+        client.link(&target, &private, &kept.desk_id, 53).await,
+        Err(client::OpenError::Unreachable(_))
+    ));
+}
+
+#[tokio::test]
+async fn relay_only_links_close_a_live_dial_and_stay_closed_without_a_relay_after_restart() {
+    let (_root, relay, _) = super::super::relay::served().await;
+    let laptop = desk("clementine", "Clementine").await;
+    let home = desk("lou", "Lou").await;
+    let home_id = home.remote.status_desktop_id();
+    let laptop_id = laptop.remote.status_desktop_id();
+    linked(&laptop, &home).await;
+    stand_in(&laptop, &relay).await;
+    let server = laptop.remote.status().relay.unwrap();
+    laptop
+        .remote
+        .route_links(Some(server.desk_id), Some(true))
+        .unwrap();
+    until("old channel closed", || {
+        !laptop.room.links().is_open(&home_id)
+    })
+    .await;
+    assert!(
+        laptop
+            .remote
+            .link(&home_id, expected(&laptop, &home))
+            .await
+            .is_err_and(|why| why.contains("relay"))
+    );
+    assert!(
+        laptop
+            .remote
+            .link_with("not an invitation")
+            .await
+            .is_err_and(|why| why.contains("relay"))
+    );
+    fs::remove_file(laptop.root.path().join("desks.json")).unwrap();
+    let laptop = sleep_and_wake(laptop, &[&home_id]).await;
+    let status = laptop.remote.status().relay.unwrap();
+    assert!(status.links_relay_only && status.url.is_none());
+    assert!(laptop.remote.desk_invitation_here(None).is_err());
+    assert!(
+        laptop
+            .remote
+            .dial_target(&record(&laptop, &home).unwrap())
+            .unwrap()
+            .is_none()
+    );
+    assert!(laptop.remote.say_goodbye(&home_id).await.is_err());
+    assert!(lock(&laptop.remote.link_dials).is_empty());
+    assert!(crate::linked::record(&home.log, &laptop_id).is_some());
+    laptop.remote.route_links(None, Some(false)).unwrap();
+    until("the kept link can dial directly again", || {
+        knows(&laptop, "Lou")
     })
     .await;
 }
@@ -1070,4 +1293,50 @@ async fn the_inviting_desk_dials_again_once_the_claiming_desk_says_where_it_is()
             && grizzly.room.links().dialled_here(&laptop_id) == Some(true)
     })
     .await;
+}
+
+#[tokio::test]
+async fn an_invitation_adopts_the_grouped_claimants_space_only_after_confirmation() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let here = crate::spaces::rename(&laptop.log, "Studio").unwrap();
+    let (invitation, claimed) = invited(&laptop, &grizzly).await;
+    assert!(crate::spaces::current(&grizzly.log).is_none());
+    assert!(!crate::linked::confirmed(&laptop.log, &claimed.desk_id));
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
+    until("the invitation agrees on the claimant’s Space", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+    let there = crate::spaces::current(&grizzly.log).unwrap();
+    assert_eq!(there.id, here.id);
+    assert_eq!(there.name, "Studio");
+    assert!(crate::linked::confirmed(&laptop.log, &claimed.desk_id));
+}
+
+#[tokio::test]
+async fn even_a_confirmed_invitation_cannot_merge_identically_named_spaces() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let here = crate::spaces::ensure(&laptop.log).unwrap();
+    let there = crate::spaces::ensure(&grizzly.log).unwrap();
+    assert_ne!(there.id, here.id);
+    let (invitation, _) = invited(&laptop, &grizzly).await;
+    grizzly.remote.confirm(&invitation.id, true, None).unwrap();
+    until("both desks explain the different Spaces", || {
+        [&laptop, &grizzly].iter().all(|desk| {
+            desk.remote
+                .desk_links()
+                .unwrap()
+                .first()
+                .is_some_and(|link| {
+                    link.error.as_deref() == Some(crate::linked::DIFFERENT_SPACES)
+                        && link.teammates.is_empty()
+                        && link.state == DeskLinkState::Offline
+                })
+        })
+    })
+    .await;
+    assert_eq!(crate::spaces::current(&laptop.log).unwrap().id, here.id);
+    assert_eq!(crate::spaces::current(&grizzly.log).unwrap().id, there.id);
 }

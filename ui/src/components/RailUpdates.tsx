@@ -48,6 +48,7 @@ export function useRailUpdates(
 	deskId: string | null,
 	roster: readonly RosterEntry[],
 	localRoster: readonly RosterEntry[],
+	showLocalNames = true,
 ): RailUpdatesModel {
 	const [status, setStatus] = useState<UpdateStatus | null>(null);
 	useEffect(() => (on ? watchUpdates(setStatus, () => setStatus(null)) : undefined), [on]);
@@ -64,7 +65,7 @@ export function useRailUpdates(
 		open,
 		setOpen,
 		notNow: () => putAway(rows),
-		restartWaitsOn: workingNames(localRoster),
+		restartWaitsOn: showLocalNames ? workingNames(localRoster) : [],
 	};
 }
 

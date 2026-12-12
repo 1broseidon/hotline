@@ -6,6 +6,17 @@ use ts_rs::TS;
 
 use super::*;
 
+/// The two Space IDs as shown to the owner of the initiating desk. Null
+/// explicitly means ungrouped; omitting either side is not consent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkSpaces {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub local: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub peer: Option<String>,
+}
+
 /// Everything a client may ask the room to do or to answer.
 ///
 /// One enum, so the window's whole API is generated from it and a command the
@@ -201,6 +212,10 @@ pub enum Command {
     RemoteRelay {
         #[serde(default)]
         desk_id: Option<String>,
+        /// Require teammate links to enter here through that relay. Omitted
+        /// keeps the current policy (direct first on a new desk).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        links_relay_only: Option<bool>,
     },
     /// The servers this computer is paired with only as a relay, each with
     /// what it last said it runs. They are chosen with `remote.relay`.
@@ -277,6 +292,12 @@ pub enum Command {
         #[ts(optional)]
         yes: Option<bool>,
     },
+    /// This desk's Space, or null for a private, ungrouped desk.
+    #[serde(rename = "spaces.status")]
+    SpacesStatus {},
+    /// Name the Space on this desk. Naming a private desk starts a new Space.
+    #[serde(rename = "spaces.rename")]
+    SpacesRename { name: String },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]
@@ -285,7 +306,10 @@ pub enum Command {
     /// see and message each other. The other desk records the link over this
     /// computer's owner seat there, and this one dials it from then on.
     #[serde(rename = "desks.link")]
-    DesksLink { desk_id: String },
+    DesksLink {
+        desk_id: String,
+        expected: LinkSpaces,
+    },
     /// Links this desk with the desk that made `link`, a desk invitation
     /// (`remote.pairing` with kind `desk`), with no owner seat on either:
     /// each keeps a link record and nothing else. Answers a `LinkInvited`;
@@ -300,6 +324,10 @@ pub enum Command {
         desk_id: String,
         name: String,
         key: String,
+        /// Only optional so a pre-0.53 desk can hear the update refusal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected: Option<LinkSpaces>,
         /// The asking desk's generation (task-606, version floor): 53 from
         /// 0.53 on, absent from any desk before. A desk on 0.53 refuses an
         /// ask that says none, with words the older desk's person reads.

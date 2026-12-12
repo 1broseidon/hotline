@@ -220,11 +220,12 @@ impl Room {
     /// Closes as `expired` every item open longer than [`expire_after`]
     /// since it arrived, and tells each one's sender with Hotline's notice.
     fn expire_overdue(self: &Arc<Self>, now: i64) {
+        let blocked = self.blocked_mail();
         let after = expire_after();
         for persona in crate::room::roster(&self.log) {
             // Every item, held ones too: one held for its card expires.
             for item in kept::of(&self.log, &persona.id) {
-                if !may_expire(&item) || arrived_at(&item) + after > now {
+                if !may_expire(&item) || arrived_at(&item) + after > now || blocked(&item) {
                     continue;
                 }
                 // One a linked desk sent, let in, whose files never all came:

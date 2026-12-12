@@ -123,7 +123,7 @@ describe("where Open on a teammate's file goes", () => {
 	test("on a server desk an Office file is brought down and opened the way a PDF is", async () => {
 		desks.replaceDesks([{ id: "srv", name: "Build box", kind: "remote", origin: "http://127.0.0.1:1", token: "t" }]);
 		desks.setActiveDesk("srv");
-		const { wire } = await import("../src/wire");
+		const wire = desks.deskWire();
 		const reads: unknown[] = [];
 		spyOn(wire, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
 			reads.push({ cmd, ...params });
@@ -151,7 +151,7 @@ describe("where Open on a teammate's file goes", () => {
 	test("on a desk elsewhere a file coming down fills a ring in its mark's place, Open and Save alike, then the mark is back", async () => {
 		desks.replaceDesks([{ id: "srv", name: "Build box", kind: "remote", origin: "http://127.0.0.1:1", token: "t" }]);
 		desks.setActiveDesk("srv");
-		const { wire } = await import("../src/wire");
+		const wire = desks.deskWire();
 		let release = () => {};
 		spyOn(wire, "command").mockImplementation((async (_cmd: string, params: Record<string, unknown>) => {
 			if (params["offset"] === 0) return { data: btoa("PK\x03\x04"), size: 8, next: 4 };
@@ -260,7 +260,7 @@ describe("a web page a teammate sent", () => {
 	test("on a server desk it is brought down and opened the way a PDF is", async () => {
 		desks.replaceDesks([{ id: "srv", name: "Build box", kind: "remote", origin: "http://127.0.0.1:1", token: "t" }]);
 		desks.setActiveDesk("srv");
-		const { wire } = await import("../src/wire");
+		const wire = desks.deskWire();
 		const reads: unknown[] = [];
 		spyOn(wire, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
 			reads.push({ cmd, ...params });

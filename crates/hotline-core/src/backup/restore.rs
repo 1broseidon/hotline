@@ -172,6 +172,8 @@ fn stage_into(
             .map_err(|error| unwritable(root, &error))?;
     }
 
+    restore_local_inboxes(&incoming).map_err(|error| unwritable(root, &error))?;
+
     // The way back: this desk as it is now, written and read back whole
     // before anything is replaced.
     let safety = super::safety_path(root);
@@ -205,6 +207,51 @@ fn stage_into(
     })
 }
 
+/// A backup has no proof of the link that carried an item. Do not import
+/// that queue, even on its own desk: a later link to the same desk id
+/// must not send old items or treat them as permission to reply. Keep the
+/// original lines in the archive, and local mail byte for byte here.
+fn restore_local_inboxes(incoming: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(crate::paths::inbox_dir(incoming)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type()?.is_file()
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+        {
+            continue;
+        }
+        // Sent streams are named desk@teammate, not a local teammate's id.
+        if entry.file_name().to_string_lossy().contains('@') {
+            fs::remove_file(path)?;
+            continue;
+        }
+        let text = fs::read_to_string(&path)?;
+        let local: String = text
+            .split_inclusive('\n')
+            .filter(|line| {
+                let Ok(event) = serde_json::from_str::<Value>(line.trim()) else {
+                    return true;
+                };
+                event["kind"] != crate::store::inbox::KIND
+                    || !["from", "to"]
+                        .iter()
+                        .any(|key| event[*key].as_str().is_some_and(crate::paths::is_linked))
+            })
+            .collect();
+        if local != text {
+            fs::write(path, local)?;
+        }
+    }
+    Ok(())
+}
+
 /// The archive's room stream as this desk will open it: what a backup
 /// carries of it, read again here because an archive is anybody's file; no
 /// teammate whose id could not name a folder of its own; and, from a file
@@ -220,6 +267,14 @@ fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool) -> S
         let Ok(mut event) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        // A taken item can still have work queued on its exchange pair.
+        if event["kind"] == "exchange_pair"
+            && ["a", "b"]
+                .iter()
+                .any(|key| event[*key].as_str().is_some_and(crate::paths::is_linked))
+        {
+            continue;
+        }
         // A teammate's id names its folders: `..`, `/` or nothing in one
         // would name another's, or one above them.
         if event["kind"] == "persona"
@@ -594,8 +649,8 @@ fn clear_stale_copies(root: &Path) {
 /// desk's wins. Read from the room stream wherever it is now: still in
 /// place, or already moved out by an apply that stopped short.
 ///
-/// For a file this desk did not make, this desk's cookie shares and imports
-/// stay out too: they were the person's word for teammates the restore
+/// For a file this desk did not make, this desk's cookie shares, imports
+/// and linked Always grants stay out too: they were the person's word for teammates the restore
 /// replaces, and the person shares again with the ones it brings. And this
 /// desk's `linkPreviews` and `modelsDev` settings are kept in place of the
 /// file's (which `foreign::kept` leaves out), so a file turns none of the
@@ -627,7 +682,7 @@ fn merge_desk_records(
     for event in crate::log::fold(crate::log::parse_lines(&text)) {
         let shared = matches!(
             event["kind"].as_str(),
-            Some("cookie_lend" | "cookie-imports")
+            Some("cookie_lend" | "cookie-imports" | "collaboration_informed")
         );
         // A file not made here turns none of the desk's own fetching on:
         // link previews and models.dev stay as this desk had them.

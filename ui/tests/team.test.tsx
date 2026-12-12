@@ -1,3 +1,4 @@
+import { inOneSpace } from "./spaceFixture";
 import { expect, test } from "bun:test";
 import type { RosterEntry } from "../src/wire";
 import { shownTeam, teamOrder } from "../src/pins";
@@ -54,8 +55,10 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 		token: `token-${id}`,
 		...(state === undefined ? {} : { state }),
 	});
-	replaceDesks([desk(LOCAL_DESK, "This computer", "local"), desk("grizzly", "grizzly", "remote", "open"), desk("lab", "lab", "remote", "unreachable")]);
+	replaceDesks([desk(LOCAL_DESK, "This computer", "local"), desk("grizzly", "grizzly", "remote", "open"), desk("lab", "lab", "remote", "open")]);
 	setActiveDesk(LOCAL_DESK);
+	await inOneSpace();
+	replaceDesks([desk(LOCAL_DESK, "This computer", "local"), desk("grizzly", "grizzly", "remote", "open"), desk("lab", "lab", "remote", "unreachable")]);
 	// Lab has been out of reach longer than its redial takes to slow down (calm.ts): away, so dimmed.
 	const { observe, AWAY_MS } = await import("../src/calm");
 	observe("desk:lab", false, Date.now() - AWAY_MS);
@@ -120,6 +123,7 @@ test("a teammate of another desk has its picture read from that desk, not the on
 	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id, kind, origin: "http://127.0.0.1:1", token: `token-${id}`, ...(kind === "remote" ? { state: "open" as const } : {}) });
 	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
 	setActiveDesk(LOCAL_DESK);
+	await inOneSpace();
 	forgetAvatars();
 	const asked: string[] = [];
 	const answer = (deskId: string) =>

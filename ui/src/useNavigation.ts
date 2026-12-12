@@ -1,9 +1,10 @@
+import { spaceDesks } from "./spaces";
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
 import type { ThreadRef } from "./components/Transcript";
 import type { MenuPage } from "./menu";
 import type { SettingsSection } from "./components/Settings";
 import { chatWindow } from "./chatWindow";
-import { activeDeskId, allDesks, deskFilter, deskKey, LOCAL_DESK, setActiveDesk } from "./desks";
+import { activeDeskId, deskKey, setActiveDesk } from "./desks";
 
 /** What stands in the conversation's place: a room-wide pane, or nothing. */
 export type Pane = "settings" | "new-teammate" | null;
@@ -13,7 +14,7 @@ export type Pane = "settings" | "new-teammate" | null;
  * the teammate's Settings page is open in its menu. Set by `openOnDesk` just
  * before the window remounts on another desk, and spent by that mount.
  */
-let arriving: { pane: Pane; settings: boolean; section?: SettingsSection } = { pane: null, settings: false };
+let arriving: { deskId?: string; pane: Pane; settings: boolean; section?: SettingsSection } = { pane: null, settings: false };
 
 /**
  * Opens something on another desk: a teammate picked in the rail, its pane,
@@ -22,15 +23,16 @@ let arriving: { pane: Pane; settings: boolean; section?: SettingsSection } = { p
  * the window talks to, and nothing needs switching by hand.
  */
 export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pane; settings?: boolean; section?: SettingsSection }) {
-	if (open.personaId !== undefined && chatWindow !== null) chatSelected = open.personaId;
-	else if (open.personaId !== undefined) {
+	if (chatWindow !== null) return;
+	if (open.pane !== "settings" && !spaceDesks().some((one) => one.id === deskId)) return;
+	if (open.personaId !== undefined) {
 		try {
 			localStorage.setItem(deskKey(SELECTED_KEY, deskId), open.personaId);
 		} catch {
 			// Private mode: the desk opens on whoever it had open.
 		}
 	}
-	arriving = { pane: open.pane ?? null, settings: open.settings ?? false, ...(open.section === undefined ? {} : { section: open.section }) };
+	arriving = { deskId, pane: open.pane ?? null, settings: open.settings ?? false, ...(open.section === undefined ? {} : { section: open.section }) };
 	setActiveDesk(deskId);
 }
 
@@ -40,6 +42,8 @@ export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pa
  * has open beside its conversation.
  */
 export function useNavigation() {
+	const deskId = activeDeskId();
+	const arrival = arriving.deskId === deskId ? arriving : undefined;
 	const [selectedId, setSelectedId] = useState<string | null>(loadSelected);
 	/* What each teammate's screen has open: a thread, and the page open in
 	 * its menu. Like the work card below it belongs to them, so leaving a
@@ -47,7 +51,7 @@ export function useNavigation() {
 	 * teammate's as theirs was. */
 	const [spaces, setSpaces] = useState<Record<string, Space>>(() => {
 		const id = loadSelected();
-		return arriving.settings && id !== null ? { [id]: { ...NO_SPACE, page: { kind: "settings" } } } : {};
+		return arrival?.settings && id !== null ? { [id]: { ...NO_SPACE, page: { kind: "settings" } } } : {};
 	});
 	const selectedRef = useRef(selectedId);
 	selectedRef.current = selectedId;
@@ -70,11 +74,11 @@ export function useNavigation() {
 		(next: SetStateAction<MenuPage | null>) => shapeSpace((was) => ({ page: typeof next === "function" ? next(was.page) : next })),
 		[shapeSpace],
 	);
-	const [pane, setPane] = useState<Pane>(() => arriving.pane);
+	const [pane, setPane] = useState<Pane>(() => arrival?.pane ?? null);
 	useEffect(() => {
 		arriving = { pane: null, settings: false };
 	}, []);
-	const [settingsSection, showSection] = useState<SettingsSection>(() => arriving.section ?? "general");
+	const [settingsSection, showSection] = useState<SettingsSection>(() => arrival?.section ?? "general");
 	/* Add a desk, a page under Settings › Desks (task-606), as Pair a relay is
 	 * under Remote: the settings rail stays, and its way back is to Desks. Like
 	 * Remote's pages it is left behind when another section or the pane is. */
@@ -91,8 +95,8 @@ export function useNavigation() {
 	}, []);
 
 	useEffect(() => {
-		saveSelected(selectedId);
-	}, [selectedId]);
+		saveSelected(selectedId, deskId);
+	}, [selectedId, deskId]);
 
 	/* A teammate on another desk opens there: the window follows it. */
 	const select = useCallback((personaId: string, deskId?: string) => {
@@ -121,17 +125,8 @@ export function useNavigation() {
 		},
 		[pane, closePane],
 	);
-	/* A new teammate is asked which desk it lives on when the window holds
-	 * more than one: the pane opens on the desk the rail is narrowed to, or
-	 * else on this computer's, and its own picker moves it to another. */
-	const newTeammate = useCallback(() => {
-		const wanted = deskFilter() ?? (allDesks().some((one) => one.id === LOCAL_DESK) ? LOCAL_DESK : null);
-		if (pane !== "new-teammate" && wanted !== null && wanted !== activeDeskId()) {
-			openOnDesk(wanted, { pane: "new-teammate" });
-			return;
-		}
-		togglePane("new-teammate");
-	}, [pane, togglePane]);
+	// Start on the desk the person is looking at. The picker only offers its peers.
+	const newTeammate = useCallback(() => togglePane("new-teammate"), [togglePane]);
 
 	return {
 		selectedId,
@@ -172,14 +167,14 @@ function loadSelected(): string | null {
 	}
 }
 
-function saveSelected(id: string | null): void {
+function saveSelected(id: string | null, deskId: string | null): void {
 	if (chatWindow !== null) {
 		chatSelected = id;
 		return;
 	}
 	try {
-		if (id === null) localStorage.removeItem(deskKey(SELECTED_KEY));
-		else localStorage.setItem(deskKey(SELECTED_KEY), id);
+		if (id === null) localStorage.removeItem(deskKey(SELECTED_KEY, deskId));
+		else localStorage.setItem(deskKey(SELECTED_KEY, deskId), id);
 	} catch {
 		// Quota, private mode.
 	}

@@ -4,6 +4,7 @@ import type { FoundDesk } from "../generated/contract";
 import { wire } from "../wire";
 import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
+import { RelayFallback, unreachable } from "./RelayFallback";
 import { keepPairedRelay, spacedCode } from "./RemoteSection";
 import { Refusal, type Refused } from "../ui/Refusal";
 import { Group } from "./settings/Group";
@@ -130,14 +131,21 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 			setTarget("");
 			setAddedRelay(
 				kept.status?.relay?.deskId === deskId
-					? `Added ${kept.relay.name} as a relay. Phones also reach this desk through it.`
-					: `Added ${kept.relay.name} as a relay. Choose it under Settings › Remote › Relay.`,
+					? `Added ${kept.relay.name} as a relay. Desks and phones can try it after a direct connection fails.`
+					: `Added ${kept.relay.name} as a relay. Choose it under Settings › Remote › Network.`,
 			);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 		} finally {
 			setBusy(false);
 		}
+	};
+
+	const chooseRoute = (next: Route) => {
+		setRoute(next);
+		setRefusal(null);
+		setFoundRefused(null);
+		setAddedRelay(null);
 	};
 
 	const done = () => {
@@ -151,6 +159,9 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 		<>
 			{addedRelay !== null && <Footnote tone="accent">{addedRelay}</Footnote>}
 			{refusal !== null && <Refusal message={refusal} />}
+			{route === "open" && way === "link" && unreachable(refusal ?? undefined) && (
+				<Footnote>For another desktop, choose a relay in its Settings › Remote › Network, then make a new desktop invitation there.</Footnote>
+			)}
 		</>
 	);
 
@@ -184,8 +195,8 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 					<>
 						<Group title="How to connect">
 							<div role="radiogroup" aria-label="How to connect" className="contents">
-								<Choice name="add-desk-route" checked={route === "linked"} title="Link desks" detail="Teammates message across desks" onChoose={() => setRoute("linked")} />
-								<Choice name="add-desk-route" checked={route === "open"} title="Open a desk here" detail="Use another desk's team" onChoose={() => setRoute("open")} />
+								<Choice name="add-desk-route" checked={route === "linked"} title="Link desks" detail="Join one Space and share teammate lists" onChoose={() => chooseRoute("linked")} />
+								<Choice name="add-desk-route" checked={route === "open"} title="Open a desk here" detail="Use its team without linking teammates" onChoose={() => chooseRoute("open")} />
 							</div>
 						</Group>
 						{route === "open" && (
@@ -245,6 +256,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 								{said}
 							</Group>
 						)}
+						{route === "linked" && unreachable(refusal ?? foundRefused?.detail) && <RelayFallback inviting />}
 					</>
 				)}
 				<FormFoot>

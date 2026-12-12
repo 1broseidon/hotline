@@ -58,10 +58,13 @@ impl Room {
                 None => sends.push((send, vec![item])),
             }
         }
+        // Keep a send together: dropping just the paused desk's part could
+        // make the rest look finished and wake the sender too early.
+        let awaiting_space = self.awaiting_space();
         sends
             .into_iter()
             .map(|(_, items)| items)
-            .filter(|items| finished(items))
+            .filter(|items| finished(items) && !items.iter().any(|item| awaiting_space(&item.to)))
             .collect()
     }
 

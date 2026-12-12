@@ -1,3 +1,4 @@
+import { inOneSpace } from "./spaceFixture";
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import type { TranscriptEvent } from "../src/generated/contract";
@@ -118,6 +119,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 			{ id: there, name: "grizzly.example.net", kind: "remote", origin: "", token: "g", state: "open" },
 		]);
 		setActiveDesk(here);
+		await inOneSpace();
 		const held: Record<string, Record<string, TranscriptEvent[]>> = { [here]: { goldie: [figAsksGoldie] }, [there]: { huck: [huckRuns, cookieAsk, quillAsksHuck] } };
 		for (const desk of [here, there]) {
 			const connection = wireFor(desk);

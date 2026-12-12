@@ -338,6 +338,15 @@ pub(super) enum Seat {
     },
 }
 impl Seat {
+    /// Only an authenticated callback on this desk's standing relay has
+    /// this token. Neither a path nor a missing peer address proves it.
+    pub(super) fn visit(&self) -> Option<&CancellationToken> {
+        match self {
+            Self::Relayed { cancel, .. } => Some(cancel),
+            Self::Direct(_) => None,
+        }
+    }
+
     pub(super) async fn expired(&self, deadline: tokio::time::Instant) {
         match self {
             Self::Direct(slot) => slot.expired().await,
@@ -412,7 +421,9 @@ pub(super) async fn sealed_session<S>(
                 Seat::Direct(slot) => slot.peer(),
                 Seat::Relayed { .. } => None,
             };
-            let claimed = remote.claim_v2(&public, &payload[..size], peer).ok()?;
+            let claimed = remote
+                .claim_from(&public, &payload[..size], peer, seat.visit())
+                .ok()?;
             let answer = match claimed {
                 super::v2::Claimed::Granted(role, undo) => {
                     unanswered = Some(Unanswered {

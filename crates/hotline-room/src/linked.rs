@@ -31,6 +31,11 @@ use std::sync::{Mutex, PoisonError};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+mod binding;
+pub use binding::{
+    DIFFERENT_SPACES, RELINK, SpaceBinding, bind, choose_space, confirmed, confirmed_record,
+};
+
 /// The room stream's kind for a link. Not `link`: thread markers are.
 const KIND: &str = "desk_link";
 
@@ -87,6 +92,9 @@ pub struct Record {
     /// under, so that desk can dial it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Absent on legacy links. A Noise key alone no longer opens a channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<SpaceBinding>,
     /// Where this desk dials the other one: up to three addresses (its own
     /// listener, its public address, its relay). Hints, never identity: a
     /// dial is the sealed handshake to [`Self::key`]. On the desk that was
@@ -382,6 +390,9 @@ pub fn shown_name(events: &[Value], id: &str) -> Option<String> {
     let record = read(events)
         .into_iter()
         .find(|record| record.desk_id == desk_id)?;
+    if !record.confirmed_in(crate::spaces::read(events).ok()?.as_ref()) {
+        return None;
+    }
     let known = record
         .teammates
         .iter()
@@ -1094,6 +1105,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                space: None,
                 unconfirmed: None,
                 ask_open: false,
                 found: false,
@@ -1145,6 +1157,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                space: None,
                 unconfirmed: None,
                 ask_open: false,
                 found: false,
@@ -1257,6 +1270,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                space: None,
                 unconfirmed: None,
                 ask_open: false,
                 found: false,

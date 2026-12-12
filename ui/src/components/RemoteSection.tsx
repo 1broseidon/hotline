@@ -5,6 +5,7 @@ import { declineRelay, forgetRelay, moveDeskToRelay, pairDeskByLink, writeClipbo
 import { Picker } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { wire, type RosterEntry } from "../wire";
+import { LinkRoute, useRelayDesks } from "./RelayFallback";
 import { ComputerWord, count, hostOf, shortDate } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
@@ -412,7 +413,8 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	// A relay is a server this computer pairs with, as a desk or as a relay
 	// only; the server carries sealed records it cannot read, and phones
 	// still pin this desk.
-	const desks = useDesks().filter((desk) => desk.kind === "remote");
+	const desks = useDesks();
+	const capable = useRelayDesks(desks);
 	const relayOnly = relays.filter((one) => !desks.some((desk) => desk.id === one.deskId));
 	const relay = status?.relay ?? null;
 	const relayDesk = desks.find((desk) => desk.id === relay?.deskId);
@@ -494,15 +496,15 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 					</Group>
 				)}
 				<Group title="Relay servers" count={relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
-					{(desks.length > 0 || relayOnly.length > 0 || relay) && (
+					{(capable.length > 0 || relayOnly.length > 0 || relay) && (
 						<Row title="Relay through" detail={relay?.url ? `Also through ${relay.name}` : "A paired server"}>
 							<Picker
 								updown
 								value={relay?.deskId ?? ""}
 								choices={[
-									{ id: "", name: "None" },
-									...(relay && !desks.some((desk) => desk.id === relay.deskId) && !relayOnly.some((one) => one.deskId === relay.deskId) ? [{ id: relay.deskId, name: relay.name }] : []),
-									...desks.map((desk) => ({ id: desk.id, name: desk.name })),
+									...(relay?.linksRelayOnly ? [] : [{ id: "", name: "None" }]),
+									...(relay && !capable.some((desk) => desk.id === relay.deskId) && !relayOnly.some((one) => one.deskId === relay.deskId) ? [{ id: relay.deskId, name: relay.name }] : []),
+									...capable.map((desk) => ({ id: desk.id, name: desk.name })),
 									// Labelled by this desktop's grant there, which pairing fixed;
 									// what the server runs can change after it and is not kept.
 									...relayOnly.map((one) => ({ id: one.deskId, name: one.name, detail: "Relay" })),
@@ -514,12 +516,15 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 							/>
 						</Row>
 					)}
+					{relay && <LinkRoute relay={relay} busy={busy} onChange={(linksRelayOnly) => void run("Couldn't change the route", async () => {
+						setStatus(await wire.command("remote.relay", { deskId: relay.deskId, linksRelayOnly }));
+					})} />}
 					{relayOnly.map((one) =>
 						asking?.kind === "forget" && asking.id === one.deskId ? (
 							<ConfirmRow key={one.deskId} question={`Forget ${one.name}?`} act="Forget" busy={busy} holdCancel={false} onCancel={() => setAsking(null)} onAct={() => { setAsking(null); void forget(one.deskId); }} />
 						) : (
 							<Row key={one.deskId} title={one.name} detail="Relay only">
-								<TextKey danger disabled={busy} onClick={() => setAsking({ kind: "forget", id: one.deskId })}>
+								<TextKey danger disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onClick={() => setAsking({ kind: "forget", id: one.deskId })}>
 									Forget
 								</TextKey>
 							</Row>

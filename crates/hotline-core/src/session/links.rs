@@ -97,6 +97,28 @@ impl Room {
         self.links.clone()
     }
 
+    /// A qualified id belongs to this team only through a confirmed link.
+    /// In particular an inbox can outlive its desk record after a restore.
+    /// Read the room once per pass through the queue, and not at all for
+    /// local mail. This is a view, not authority to send (`deliver_over`).
+    pub(super) fn awaiting_space(&self) -> impl Fn(&str) -> bool {
+        let confirmed = std::cell::OnceCell::new();
+        move |id| {
+            let Some((desk, _)) = linked::split(id) else {
+                return false;
+            };
+            let desks = confirmed.get_or_init(|| {
+                let space = crate::spaces::current(&self.log);
+                linked::records(&self.log)
+                    .into_iter()
+                    .filter(|record| record.confirmed_in(space.as_ref()))
+                    .map(|record| record.desk_id)
+                    .collect::<std::collections::HashSet<_>>()
+            });
+            !desks.contains(desk)
+        }
+    }
+
     /// Every teammate on every linked desk, live where the link is open and
     /// as last heard of where it is not, each with its desk's record. Where
     /// either side has "Allow cross-desk communications" off, each is the
@@ -104,7 +126,13 @@ impl Room {
     /// out of reach lists its teammates, and offered to nobody.
     fn linked_teammates(&self) -> Vec<(Record, LinkedTeammate)> {
         let mut teammates = Vec::new();
+        // The switch retains cached names. An unconfirmed Space must not
+        // expose even those, or a live roster left over on a closing channel.
+        let space = crate::spaces::current(&self.log);
         for record in linked::records(&self.log) {
+            if !record.confirmed_in(space.as_ref()) {
+                continue;
+            }
             let last_heard = |state: &str, activity: Option<String>| {
                 record
                     .teammates
@@ -161,7 +189,7 @@ impl Room {
     /// between the record going and the channel being told), and is shown
     /// nobody then (security review L4).
     pub(crate) fn federation_roster_entries(&self, desk_id: &str) -> Vec<LinkedTeammate> {
-        let Some(record) = linked::record(&self.log, desk_id) else {
+        let Some(record) = linked::confirmed_record(&self.log, desk_id) else {
             return Vec::new();
         };
         if self.held_after_restore() || self.shut_by(&record).is_some() {
@@ -216,8 +244,8 @@ impl Room {
         features: Vec<String>,
         comms: Option<LinkSide>,
     ) -> Result<(), String> {
-        let record =
-            linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        let record = linked::confirmed_record(&self.log, desk_id)
+            .ok_or("This desk is not linked with that one.")?;
         let features: Vec<String> = features
             .into_iter()
             .filter(|said| linked::FEATURES.contains(&said.as_str()))
@@ -278,8 +306,8 @@ impl Room {
     /// moved, at most every thirty seconds. Endpoints are hints: the dial is sealed to the key the
     /// record already holds, never one a frame names.
     pub(crate) fn federation_reach(&self, desk_id: &str, reach: LinkReach) -> Result<(), String> {
-        let record =
-            linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        let record = linked::confirmed_record(&self.log, desk_id)
+            .ok_or("This desk is not linked with that one.")?;
         // Only what this desk may dial is kept (review R1); `dial_target`
         // holds what was kept to the same before each dial.
         let reach = crate::remote::client::dial_back_at(reach, desk_id, self.links.loopback());
@@ -323,7 +351,7 @@ impl Room {
         let Some((desk_id, persona_id)) = linked::split(id) else {
             return self.persona(id);
         };
-        let record = linked::record(&self.log, desk_id)
+        let record = linked::confirmed_record(&self.log, desk_id)
             .ok_or("That teammate's desk is not linked with this one any more.")?;
         let name = self
             .links
@@ -421,7 +449,8 @@ impl Room {
         desk_id: &str,
         delivery: LinkedDelivery,
     ) -> Result<Value, String> {
-        linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        let record = linked::confirmed_record(&self.log, desk_id)
+            .ok_or("This desk is not linked with that one.")?;
         // Held after a restore of a file this desk did not make, nothing a
         // linked desk sends moves a restored item, wakes a teammate or takes
         // a restored file's bytes off the desk: an item is answered `later`
@@ -431,7 +460,7 @@ impl Room {
         }
         // This side's switch off takes nothing from that desk: an item meets
         // its `paused` code at the item's door, which an older desk reads.
-        if self.paused_link(desk_id) && !matches!(delivery, LinkedDelivery::Item(_)) {
+        if record.paused && !matches!(delivery, LinkedDelivery::Item(_)) {
             return Err(linked::COMMS_OFF.to_string());
         }
         match delivery {

@@ -23,6 +23,7 @@ import type {
 	Credential,
 	DeskDiscovery,
 	DeskLink,
+	Space,
 	EffortChoices,
 	FileChunk,
 	FoundLink,
@@ -152,6 +153,8 @@ type Results = {
 	/** The person's answer to who claimed a desktop or desk invitation. */
 	"remote.confirm": null;
 	/** The desks this one is linked with (ADR 0003), and how each link is doing. */
+	"spaces.status": Space | null;
+	"spaces.rename": Space;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */

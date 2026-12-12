@@ -261,7 +261,7 @@ impl Room {
     /// did, still in force.
     fn still_fetching(&self, item: &InboxItem, desk_id: &str) -> bool {
         !self.always_gone(item)
-            && linked::record(&self.log, desk_id).is_some_and(|record| !record.paused)
+            && linked::confirmed_record(&self.log, desk_id).is_some_and(|record| !record.paused)
             && crate::paths::thread_key(&item.from, &item.to)
                 .is_some_and(|key| self.brake(&key).is_none())
             && kept::of(&self.log, &item.to)
@@ -432,7 +432,7 @@ impl Room {
     /// why in this desk's words, and lets go of what was fetched for it.
     /// Its desk is owed `dropped`.
     fn fetch_failed(self: &Arc<Self>, item: &InboxItem, desk_id: &str, why: &str) {
-        let desk = linked::record(&self.log, desk_id)
+        let desk = linked::confirmed_record(&self.log, desk_id)
             .map_or_else(|| desk_id.to_string(), |record| record.shown());
         self.close_item(
             &item.to,

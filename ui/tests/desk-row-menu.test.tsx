@@ -54,18 +54,26 @@ async function list(state: State) {
 	];
 }
 
-async function settings(state: State) {
+async function settings(state: State, separate = false, peer: { id: string; name: string } | null = null) {
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
 	replaceDesks(await list(state));
 	setActiveDesk(LOCAL_DESK);
 	const own = wireFor(LOCAL_DESK);
 	const command = spyOn(own, "command").mockImplementation((async (cmd: string, params: unknown) => {
 		asked.push({ cmd, params });
+		if (cmd === "spaces.status" && separate) return { id: "a34ff701-e4dd-4be2-b225-9d9f36ed5643", name: "Personal" };
 		if (cmd === "desks.unlink") links = [];
 		if (cmd === "desks.links") return links;
 		return null;
 	}) as typeof own.command);
-	restores.push(() => command.mockRestore());
+	const other = wireFor("grizzly");
+	const remote = spyOn(other, "command").mockImplementation((async (cmd: string) => {
+		if (cmd === "spaces.status") return separate ? { id: "f34ff701-e4dd-4be2-b225-9d9f36ed5643", name: "Personal" } : peer && { ...peer };
+		return [];
+	}) as typeof other.command);
+	restores.push(() => command.mockRestore(), () => remote.mockRestore());
+	const { refreshSpaces } = await import("../src/spaces");
+	refreshSpaces();
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { DesksSection } = await import("../src/components/DesksSection");
@@ -165,4 +173,53 @@ test("an open desk with no link is offered one; one on 0.52 or older is not", as
 		await act(async () => root.unmount());
 		for (const restore of restores.splice(0).reverse()) restore();
 	}
+});
+
+test("two Spaces called Personal stay separate; management can forget but not merge them", async () => {
+	links = [];
+	const { container, root, act } = await settings("open", true);
+	expect(container.textContent).toContain("Rename Space");
+	await act(async () => more(container)!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 20)));
+	expect(items().map((one) => one.textContent)).toContain("Forget…");
+	expect(items().map((one) => one.textContent)).not.toContain("Link teammates");
+	await act(async () => root.unmount());
+});
+
+test("creating a Space needs a name and cancelling never links or names the desk", async () => {
+	links = [];
+	const { container, root, act } = await settings("open");
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Create Space")!.click());
+	expect(container.querySelector('input[aria-label="Space name"]')).not.toBeNull();
+	expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Cancel")!.click());
+	expect(asked.filter(({ cmd }) => cmd === "spaces.rename" || cmd === "desks.link")).toEqual([]);
+	await act(async () => root.unmount());
+});
+
+test("Link sends the Space IDs from the question, with null for an ungrouped desk", async () => {
+	links = [];
+	const peer = { id: "a34ff701-e4dd-4be2-b225-9d9f36ed5643", name: "Work" };
+	const { container, root, act } = await settings("open", false, peer);
+	const ask = async () => {
+		await act(async () => more(container)!.click());
+		await act(async () => new Promise((done) => setTimeout(done, 20)));
+		await act(async () => items().find((one) => one.textContent === "Link teammates")!.click());
+	};
+	const confirm = () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Link");
+	await ask();
+	expect(container.textContent).toContain("in Work?");
+	expect(confirm()).toBeDefined();
+	// A new membership with the same name needs a new question.
+	peer.id = "f34ff701-e4dd-4be2-b225-9d9f36ed5643";
+	const { refreshSpaces } = await import("../src/spaces");
+	await act(async () => refreshSpaces());
+	expect(confirm()).toBeUndefined();
+	expect(asked.some(({ cmd }) => cmd === "desks.link")).toBe(false);
+	await ask();
+	await act(async () => confirm()!.click());
+	expect(asked.filter(({ cmd }) => cmd === "desks.link")).toEqual([
+		{ cmd: "desks.link", params: { deskId: "grizzly", expected: { local: null, peer: peer.id } } },
+	]);
+	await act(async () => root.unmount());
 });

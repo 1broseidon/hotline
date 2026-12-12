@@ -8,6 +8,77 @@ use crate::contract::{CommsAnswer, InboxCrossing, InboxItem, InboxState, LinkSid
 use crate::store::inbox as kept;
 
 const LOU_THERE: &str = "grizzly-desk/lou";
+
+#[tokio::test]
+async fn no_confirmed_space_hides_even_cached_names_and_refuses_qualified_sends() {
+    let (laptop, grizzly) = pair("space-lookup");
+    let channel = Channel::open(&laptop, &grizzly);
+    let known = record(&laptop, GRIZZLY);
+    assert_eq!(known.teammates[0].name, "Lou");
+    assert_eq!(list(&laptop, "clementine").await[0]["name"], "Lou");
+    for space in [
+        None,
+        Some(linked::SpaceBinding::invited(&laptop.log).unwrap()),
+        Some(linked::SpaceBinding::Bound {
+            id: crate::spaces::current(&laptop.log).unwrap().id,
+            key: "another-key".into(),
+        }),
+        Some(linked::SpaceBinding::Bound {
+            id: "6bb769f1-9251-4a14-8fb1-77f59b7e75d6".into(),
+            key: known.key.clone().unwrap(),
+        }),
+    ] {
+        linked::save(
+            &laptop.log,
+            &Record {
+                space,
+                ..known.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(list(&laptop, "clementine").await.len(), 0);
+        assert_eq!(laptop.federation_roster_entries(GRIZZLY).len(), 0);
+        assert_eq!(laptop.link_side(GRIZZLY), None);
+        assert!(laptop.federation_ask_comms(GRIZZLY).is_err());
+        for address in ["Lou", "Lou on grizzly", LOU_THERE] {
+            assert!(send(&laptop, "clementine", address).await.is_err());
+        }
+    }
+    channel.close(&laptop, &grizzly);
+    assert_eq!(list(&laptop, "clementine").await.len(), 0);
+    assert!(send(&laptop, "clementine", LOU_THERE).await.is_err());
+    assert_eq!(sent_there(&laptop).len(), 0);
+}
+
+#[tokio::test]
+async fn a_legacy_link_neither_sends_nor_closes_waiting_mail_until_unlinked() {
+    let (laptop, grizzly) = pair("space-retry");
+    Channel::open(&laptop, &grizzly).close(&laptop, &grizzly);
+    send(&laptop, "clementine", LOU_THERE).await.unwrap();
+    let waiting = sent_there(&laptop);
+    assert_eq!(waiting[0].crossing, Some(InboxCrossing::Waiting));
+    // The old switch could be off at upgrade. That must not close the
+    // queue as if the person had just turned it off.
+    linked::update(&laptop.log, GRIZZLY, |record| {
+        record.space = None;
+        record.paused = true;
+        true
+    })
+    .unwrap();
+    assert!(laptop.take_messages(GRIZZLY, true, false).await.is_err());
+    laptop.forward_to(GRIZZLY);
+    laptop.inbox_due(now_ms() + 6 * 86_400_000).await;
+    settle().await;
+    assert_eq!(sent_there(&laptop), waiting);
+    assert!(
+        !laptop
+            .return_linked("r", LOU_THERE, "done", false, false)
+            .await
+    );
+    laptop.unlinked(GRIZZLY).await.unwrap();
+    assert_eq!(sent_there(&laptop)[0].state, InboxState::Closed);
+    assert!(linked::record(&laptop.log, GRIZZLY).is_none());
+}
 const CLEM_THERE: &str = "laptop-desk/clementine";
 
 /// The channel open both ways, each direction's frames written down.

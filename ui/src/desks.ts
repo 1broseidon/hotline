@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Wire } from "./wire";
+import { Wire, wire } from "./wire";
 import { chatWindow } from "./chatWindow";
 
 /**
@@ -21,8 +21,7 @@ import { chatWindow } from "./chatWindow";
  * "the desk" and reaches the active one (see `wire` in wire.ts); opening a
  * teammate on another desk makes that desk active and remounts what is on
  * screen, so nothing keeps talking to the one left behind. The rail is not
- * the active desk's: it lists every desk's teammates at once (BRO-178), and
- * the desk filter narrows it without changing which desk is active.
+ * the active desk's: it lists all the teammates in the active Space (spaces.ts).
  */
 type DeskKind = "local" | "remote";
 
@@ -81,6 +80,7 @@ const wires = new Map<string, Wire>();
 
 /** The remembered desk if it is still here, else the local one, else the first. */
 function pick(wanted: string | null): string | null {
+	if (chatWindow && !desks.some((desk) => desk.id === chatWindow?.deskId)) return null;
 	if (wanted !== null && desks.some((desk) => desk.id === wanted)) return wanted;
 	return desks.find((desk) => desk.kind === "local")?.id ?? desks[0]?.id ?? null;
 }
@@ -109,6 +109,12 @@ export function wireFor(deskId: string): Wire {
 	return one;
 }
 
+/** Capture before awaiting a picker, upload or session start. Those can all
+ * finish after the person switches away; the live facade would follow them. */
+export function deskWire() {
+	return active === null ? wire : wireFor(active);
+}
+
 /** A key of this window's, per desk. The local desk keeps the plain key it always had. */
 export function deskKey(key: string, deskId: string | null = active): string {
 	return deskId === null || deskId === LOCAL_DESK ? key : `${key}:${deskId}`;
@@ -132,7 +138,7 @@ export function activeDeskId(): string | null {
 let awaited: string | null = null;
 
 export function setActiveDesk(deskId: string) {
-	if (deskId === active) return;
+	if (deskId === active || chatWindow !== null) return;
 	if (!desks.some((desk) => desk.id === deskId)) {
 		awaited = deskId;
 		return;

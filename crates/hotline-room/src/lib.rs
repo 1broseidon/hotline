@@ -26,6 +26,7 @@ pub mod provider_auth;
 pub mod room;
 pub mod room_handle;
 pub mod secret;
+pub mod spaces;
 pub mod text;
 pub mod tls;
 pub mod tool_ledger;

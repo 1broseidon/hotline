@@ -539,6 +539,9 @@ impl Remote {
         let home = self.home_network();
         let (ad, expires_at) = {
             let s = lock(&self.state);
+            if s.saved.links_relay_only {
+                return;
+            }
             let Some(window) = s
                 .sealed_pairing
                 .as_ref()
@@ -770,8 +773,13 @@ impl Remote {
     /// kept unconfirmed and marked found, and the code is answered, for the
     /// person to type on that desk. Nothing opens until `desks.link_settle`.
     pub async fn link_found(self: &Arc<Self>, desk: FoundDesk) -> Result<LinkInvited, String> {
+        self.link_out(self.claim_found(desk)).await
+    }
+
+    async fn claim_found(self: &Arc<Self>, desk: FoundDesk) -> Result<LinkInvited, String> {
         let links = self.link_registry()?;
         let log = &self.agents()?.log;
+        let binding = linked::SpaceBinding::invited(log)?;
         // A row pressed ends the look.
         self.found.stop_look();
         let (private_key, public) = self.noise_keys()?;
@@ -887,6 +895,7 @@ impl Remote {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                space: Some(binding),
                 unconfirmed: Some(now()),
                 ask_open: false,
                 found: true,

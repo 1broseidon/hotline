@@ -7,6 +7,14 @@ use ts_rs::TS;
 
 use super::DeviceRole;
 
+/// A desk's Space. The display name is not an identity or a grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "contract.ts")]
+pub struct Space {
+    pub id: String,
+    pub name: String,
+}
+
 /// What an invitation is for, as the person chose when they made it on the
 /// desk: a phone, a desktop that operates the desk, or another desk to link
 /// with (ADR 0003). The desk keeps the kind its own window chose, never one
@@ -75,6 +83,8 @@ pub struct RemoteRelay {
     /// The paired desk carrying this one's visitors.
     pub desk_id: String,
     pub name: String,
+    /// Teammate links can only enter through this relay, never dial out.
+    pub links_relay_only: bool,
     /// Where a visitor reaches this desk, once the relay has said.
     pub url: Option<String>,
     pub error: Option<String>,

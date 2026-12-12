@@ -1,3 +1,4 @@
+import { SpaceSwitcher } from "./SpaceSwitcher";
 import { type AvatarRead, avatarReadOn } from "../avatars";
 import { type ReactNode, type FocusEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import { chordKeys } from "../chords";
@@ -14,7 +15,8 @@ import { Avatar } from "../ui/Avatar";
 import { AgentBadge } from "../ui/AgentBadge";
 import { ModelWords } from "./Pickers";
 import { seenOn } from "../deskWatch";
-import { useActiveDesk, useDeskFilter, useDesks } from "../desks";
+import { useActiveDesk, useDeskFilter } from "../desks";
+import { useSpaceDesks } from "../spaces";
 import { useCalmAll } from "../calm";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
@@ -97,7 +99,7 @@ export function Rail({
 	/* A pin moves along its desk's pins and a row along its desk's list (railDrag.ts). */
 	const list = useRef<HTMLDivElement>(null);
 	const dragOf = useRailDrag(list, () => setTip(null));
-	const desks = useDesks();
+	const desks = useSpaceDesks();
 	const linkNames = useLinkNames();
 	const active = useActiveDesk();
 	const filter = useDeskFilter();
@@ -141,6 +143,7 @@ export function Rail({
 			className={`rail flex flex-col ${compact ? "rail-compact" : ""}`}
 			style={width !== undefined ? { width } : undefined}
 		>
+			<SpaceSwitcher compact={compact} />
 			{/* Down only: nothing in the list may make it scroll sideways (a busy face's turning ring did, on Windows). */}
 			<div ref={list} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-2 pt-1" onScroll={() => setTip(null)}>
 				{pinned.length + rest.length === 0 ? (

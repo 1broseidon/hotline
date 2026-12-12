@@ -1,27 +1,23 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { unreadOf } from "./components/Rail";
-import { activeDeskId, allDesks, deskKey, LOCAL_DESK, useDesks, wireFor } from "./desks";
+import { activeDeskId, allDesks, deskKey, LOCAL_DESK, watchDesks, wireFor } from "./desks";
+import { spaceDesks, useSpaceDesks } from "./spaces";
+import { retireOtherThreads } from "./tape";
 import { noticeRoster } from "./notify";
 import type { RosterEntry } from "./wire";
 
 /**
- * The desks that are not on screen (BRO-145). The one on screen folds its
- * own roster (App.tsx); every other desk the window holds is watched here,
- * roster only, so a turn ending or a teammate stuck on a server still posts a
- * toast, its unread rows still count in the dock's badge and the desk
- * filter, and its teammates stand in the one rail with everyone else's
- * (BRO-178).
- *
- * Unread is judged against the same per-desk "seen" the rail keeps, read
- * from storage, so opening that desk later agrees with what was counted.
+ * The open desk folds its roster in App. Its peers feed the same rail.
+ * Outside this Space only an owner waiting light and the local restart
+ * interlock survive: no names, drafts, previews, toasts or tape watches.
  */
-
 const SEEN_KEY = "hotline.rail.seen";
 
 /** A desk being watched, and the endpoint it was watched at. */
-type Watched = { stop(): void; roster: RosterEntry[]; endpoint: string };
+type Watched = { stop(): void; roster: RosterEntry[]; endpoint: string; peer: boolean; waiting: boolean };
 
 const watched = new Map<string, Watched>();
+let waiting: string[] = [];
 let counts: Record<string, number> = {};
 let rosters: Record<string, RosterEntry[]> = {};
 const listeners = new Set<() => void>();
@@ -30,6 +26,7 @@ const rosterListeners = new Set<() => void>();
 function recount() {
 	const next: Record<string, number> = {};
 	for (const [deskId, one] of watched) {
+		if (!one.peer) continue;
 		// Nobody on a desk that is not on screen is being looked at, not even
 		// the teammate it had open: a new line from them is unread too.
 		next[deskId] = one.roster.filter((entry) => unreadOf(entry, null, seenOn(deskId))).length;
@@ -44,7 +41,12 @@ function recount() {
 
 function republish() {
 	const next: Record<string, RosterEntry[]> = {};
-	for (const [deskId, one] of watched) next[deskId] = one.roster;
+	const needs: string[] = [];
+	for (const [deskId, one] of watched) {
+		if (one.peer || deskId === LOCAL_DESK) next[deskId] = one.roster;
+		if (!one.peer && one.waiting) needs.push(deskId);
+	}
+	if (needs.join() !== waiting.join()) waiting = needs;
 	rosters = next;
 	for (const listener of rosterListeners) listener();
 }
@@ -59,9 +61,11 @@ export function seenOn(deskId: string): Record<string, number> {
 	}
 }
 
-function watch(deskId: string, name: string, endpoint: string): Watched {
-	const one: Watched = { stop: () => {}, roster: cachedRoster(deskId) ?? [], endpoint };
+function watch(deskId: string, name: string, endpoint: string, peer: boolean): Watched {
+	const one: Watched = { stop: () => {}, roster: peer ? cachedRoster(deskId) ?? [] : [], endpoint, peer, waiting: false };
+	let stopped = false;
 	const fold = (roster: RosterEntry[]) => {
+		if (stopped || !spaceDesks().some((desk) => desk.id === deskId) || activeDeskId() === deskId) return;
 		one.roster = roster;
 		keepRoster(deskId, roster);
 		noticeRoster(roster, { id: deskId, name });
@@ -70,7 +74,78 @@ function watch(deskId: string, name: string, endpoint: string): Watched {
 	};
 	const wire = wireFor(deskId);
 	wire.connect();
-	one.stop = wire.subscribe<RosterEntry>(
+	if (!peer) {
+		// An inactive Space never feeds the team. Read only the owner seat's
+		// roster, and retain just enough to clear a waiting light on removal.
+		const waitingIds = new Set<string>();
+		const update = (entry: RosterEntry) => {
+			if (entry.waiting) waitingIds.add(entry.persona.id);
+			else waitingIds.delete(entry.persona.id);
+		};
+		let linkWaiting = false;
+		const publish = () => {
+			const pending = waitingIds.size > 0 || linkWaiting;
+			if (one.waiting === pending && deskId !== LOCAL_DESK) return;
+			one.waiting = pending;
+			republish();
+		};
+		let unsubscribe: (() => void) | undefined;
+		const off = wire.onConnection((state) => {
+			unsubscribe?.();
+			unsubscribe = undefined;
+			waitingIds.clear();
+			linkWaiting = false;
+			if (state !== "open" || !wire.can("agentSwitch")) {
+				publish();
+				return;
+			}
+			// A desk's communications approval has no teammate in the roster.
+			// Keep only the bit; don't subscribe to another Space's room or
+			// keep its link details. Ignore replies after a switch or reconnect.
+			let closed = false;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const checkLinks = async () => {
+				if (!wire.can("deskLinks")) return;
+				const links = await wire.command("desks.links", {}).catch(() => undefined);
+				if (closed) return;
+				if (Array.isArray(links)) {
+					const next = links.some((link) => link.asked === true);
+					if (linkWaiting !== next) {
+						linkWaiting = next;
+						publish();
+					}
+				}
+				timer = setTimeout(checkLinks, 30_000);
+			};
+			void checkLinks();
+			const stopRoster = wire.subscribe<RosterEntry>({ view: "roster" }, {
+				snapshot: (entries) => {
+					waitingIds.clear();
+					for (const entry of entries) update(entry);
+					if (deskId === LOCAL_DESK) one.roster = entries as RosterEntry[];
+					publish();
+				},
+				event: (entry) => {
+					update(entry);
+					if (deskId === LOCAL_DESK) one.roster = [...one.roster.filter((e) => e.persona.id !== entry.persona.id), entry];
+					publish();
+				},
+				removed: (id) => {
+					waitingIds.delete(id);
+					if (deskId === LOCAL_DESK) one.roster = one.roster.filter((e) => e.persona.id !== id);
+					publish();
+				},
+			});
+			unsubscribe = () => {
+				closed = true;
+				clearTimeout(timer);
+				stopRoster();
+			};
+		});
+		one.stop = () => { off(); unsubscribe?.(); };
+		return one;
+	}
+	const unsubscribe = wire.subscribe<RosterEntry>(
 		{ view: "roster" },
 		{
 			snapshot: (entries) => fold(entries as RosterEntry[]),
@@ -81,6 +156,7 @@ function watch(deskId: string, name: string, endpoint: string): Watched {
 			removed: (personaId) => fold(one.roster.filter((known) => known.persona.id !== personaId)),
 		},
 	);
+	one.stop = () => { stopped = true; unsubscribe(); };
 	return one;
 }
 
@@ -92,16 +168,18 @@ function watch(deskId: string, name: string, endpoint: string): Watched {
  */
 export function syncWatches(): void {
 	const active = activeDeskId();
-	const wanted = new Map(allDesks().filter((desk) => desk.id !== active).map((desk) => [desk.id, desk]));
+	const peers = new Set(spaceDesks().map((desk) => desk.id));
+	retireOtherThreads(new Set(Array.from(peers, wireFor)));
+	const wanted = new Map(allDesks().filter((desk) => desk.id !== active && desk.state !== "revoked" && desk.state !== "outdated").map((desk) => [desk.id, desk]));
 	for (const [deskId, one] of watched) {
 		const desk = wanted.get(deskId);
-		if (desk === undefined || one.endpoint !== endpointOf(desk)) {
+		if (desk === undefined || one.endpoint !== endpointOf(desk) || one.peer !== peers.has(deskId)) {
 			one.stop();
 			watched.delete(deskId);
 		}
 	}
 	for (const [deskId, desk] of wanted) {
-		if (!watched.has(deskId)) watched.set(deskId, watch(deskId, desk.name, endpointOf(desk)));
+		if (!watched.has(deskId)) watched.set(deskId, watch(deskId, desk.name, endpointOf(desk), peers.has(deskId)));
 	}
 	recount();
 	republish();
@@ -111,32 +189,61 @@ function endpointOf(desk: { origin: string; token: string }): string {
 	return `${desk.origin} ${desk.token}`;
 }
 
-/** Unread rows on each desk that is not on screen. */
-export function useBackgroundUnread(): Record<string, number> {
-	useDesks();
-	return useSyncExternalStore(
-		(listener) => {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		},
-		() => counts,
-	);
+/** Filter during render too: the effect retiring old watches has not run yet. */
+function usePeers<T>(values: Record<string, T>): Record<string, T> {
+	const desks = useSpaceDesks();
+	const active = activeDeskId();
+	return useMemo(() => Object.fromEntries(Object.entries(values).filter(([id]) =>
+		id !== active && desks.some((desk) => desk.id === id),
+	)), [values, active, desks]);
 }
 
-/** The teammates of each desk that is not on screen, as each last said. */
+function subscribe(listener: () => void) {
+	rosterListeners.add(listener);
+	return () => rosterListeners.delete(listener);
+}
+
+export function useWaitingDesks(): string[] {
+	return useSyncExternalStore(subscribe, () => waiting, () => waiting);
+}
+
+export function useBackgroundUnread(): Record<string, number> {
+	return usePeers(useSyncExternalStore((listener) => {
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	}, () => counts));
+}
+
 export function useBackgroundRosters(): Record<string, RosterEntry[]> {
-	return useSyncExternalStore(
-		(listener) => {
-			rosterListeners.add(listener);
-			return () => rosterListeners.delete(listener);
-		},
-		() => rosters,
-	);
+	return usePeers(useSyncExternalStore(subscribe, () => rosters));
+}
+
+export function useLocalRestartRoster(): RosterEntry[] | undefined {
+	return useSyncExternalStore(subscribe, () => rosters[LOCAL_DESK]);
+}
+
+/** Release every watch when the main window leaves. */
+export function stopWatches() {
+	for (const one of watched.values()) one.stop();
+	watched.clear();
+	recount();
+	republish();
 }
 
 /** Each desk's last roster, for the moment after switching back to it. */
 const rosterCache = new Map<string, RosterEntry[]>();
 const ROSTER_KEY = "hotline.desk.roster";
+
+// A forgotten pairing must not hand the next connection a cached roster.
+watchDesks(() => {
+	for (const id of rosterCache.keys()) {
+		if (allDesks().some((desk) => desk.id === id && desk.state !== "revoked")) continue;
+		rosterCache.delete(id);
+		try {
+			localStorage.removeItem(`${ROSTER_KEY}:${id}`);
+		} catch { /* Private mode. */ }
+	}
+});
 
 /**
  * A remote desk's roster is also kept across restarts: a desk that can't be

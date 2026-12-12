@@ -1540,7 +1540,11 @@ impl Room {
         self.sweep_empty_folders();
     }
     pub(super) fn recover_queued_exchanges(self: &Arc<Self>) {
+        let awaiting_space = self.awaiting_space();
         for pair in self.exchange_pairs() {
+            if awaiting_space(&pair.a) || awaiting_space(&pair.b) {
+                continue;
+            }
             self.wake_exchange(&pair.id);
         }
     }

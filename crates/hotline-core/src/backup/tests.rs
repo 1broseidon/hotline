@@ -88,6 +88,7 @@ fn populated(log: &Log) {
         &json!({"kind": "credential", "id": "cred-a", "providerId": "openai", "credentialKind": "api_key", "label": "a", "revoked": false, "createdAt": 1, "updatedAt": 1}),
     )
     .unwrap();
+    crate::spaces::rename(log, "Work").unwrap();
     log.append(
         &room,
         &json!({"kind": "desk_link", "id": "link-a", "deskId": "desk-a", "name": "far", "dials": true}),
@@ -329,6 +330,7 @@ fn a_file_from_another_desk_comes_back_under_fresh_ids_as_data() {
     // A fresh desk had none of its own, and takes none from the archive.
     assert_eq!(kinds(&to, "credential"), Vec::<String>::new());
     assert_eq!(kinds(&to, "desk_link"), Vec::<String>::new());
+    assert_eq!(crate::spaces::current(&to), None);
     assert_eq!(kinds(&to, "cookie_lend"), Vec::<String>::new());
 
     assert_eq!(
@@ -472,6 +474,7 @@ fn a_backup_carries_no_secret_pairing_or_identity() {
 fn other_room() -> (TempDir, Log) {
     let (dir, log) = scratch();
     let root = log.root();
+    crate::spaces::rename(&log, "Personal").unwrap();
     log.append(&StreamId::Room, &persona(root, "zed", "Zed"))
         .unwrap();
     log.append(
@@ -519,6 +522,7 @@ fn a_restore_over_another_room_keeps_its_secrets_links_and_identity_and_backs_it
         ["link-c"],
         "this desk's links stay"
     );
+    assert_eq!(crate::spaces::current(&log).unwrap().name, "Personal");
     assert_eq!(
         fs::read(root.join("vault/secrets.json")).unwrap(),
         b"c's keys"
@@ -1002,6 +1006,73 @@ fn a_hold_is_written_whole_over_an_earlier_one() {
             .join(BACKUPS_DIR)
             .join(format!("{HOLD}.partial"))
             .exists()
+    );
+}
+
+#[test]
+fn a_space_cannot_be_imported_even_under_a_different_record_kind() {
+    for kind in ["setting", "desk_space"] {
+        let event = json!({"kind": kind, "id": "desk_space", "space":{"id":"12345678-1234-4123-8123-123456789abc", "name":"Work"}});
+        assert!(snapshot::desk_record(&event));
+        assert_eq!(snapshot::carried_room(&event.to_string()), "");
+    }
+}
+
+#[test]
+fn a_restore_cannot_revive_a_linked_always_or_its_mail() {
+    let (dir, log) = scratch();
+    let grant = |from: &str| json!({"kind": "collaboration_informed", "id": format!("collaboration:{from}:bob"), "from": from, "to": "bob", "footings": ["hotline+machine"]});
+    let mut revoked = grant("studio/ada");
+    for event in [
+        grant("ada"),
+        revoked.clone(),
+        json!({"kind":"exchange_pair", "id":"bob~studio/ada", "a":"bob", "b":"studio/ada"}),
+    ] {
+        log.append(&StreamId::Room, &event).unwrap();
+    }
+    let local = json!({"kind":"inbox_item", "id":"local", "from":"ada", "to":"bob"});
+    log.append(&StreamId::Inbox("bob".into()), &local).unwrap();
+    log.append(
+        &StreamId::Inbox("bob".into()),
+        &json!({"kind":"inbox_item", "id":"old", "from":"studio/ada", "to":"bob"}),
+    )
+    .unwrap();
+    log.append(
+        &StreamId::Inbox("studio/ada".into()),
+        &json!({"kind":"inbox_item", "id":"waiting", "from":"bob", "to":"studio/ada"}),
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let own = backup_of(&log, out.path());
+    let room = archive::read(&own, None).unwrap().room.unwrap();
+    let text = String::from_utf8(room).unwrap();
+    assert!(text.contains("collaboration:ada:bob"));
+    assert!(!text.contains("collaboration:studio/ada:bob"));
+    revoked["deleted"] = json!(true);
+    log.append(&StreamId::Room, &revoked).unwrap();
+    log.append(&StreamId::Room, &grant("studio/mo")).unwrap();
+    stage(&log, &own, None).unwrap();
+    // Even an older staged restore, with an id that disagrees with its fields.
+    let mut forged = grant("studio/ada");
+    forged["from"] = json!("ada");
+    let path = dir.path().join(restore::WORK).join("incoming/room.jsonl");
+    writeln!(
+        fs::OpenOptions::new().append(true).open(path).unwrap(),
+        "{forged}"
+    )
+    .unwrap();
+    let held = RoomLock::take(dir.path()).unwrap();
+    apply(dir.path(), &held).unwrap();
+    let restored = Log::open(dir.path());
+    assert_eq!(
+        kinds(&restored, "collaboration_informed"),
+        ["collaboration:ada:bob", "collaboration:studio/mo:bob"]
+    );
+    assert_eq!(kinds(&restored, "exchange_pair"), Vec::<String>::new());
+    assert_eq!(restored.load(&StreamId::Inbox("bob".into())), [local]);
+    assert_eq!(
+        crate::paths::linked_inboxes(dir.path()),
+        Vec::<String>::new()
     );
 }
 

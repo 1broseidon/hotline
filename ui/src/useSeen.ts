@@ -10,15 +10,16 @@ const SEEN_KEY = "hotline.rail.seen";
  * what "shown" means. The rail then has a ts to compare against.
  */
 export function useSeen(selectedId: string | null, latest: number | null | undefined): Record<string, number> {
-	const [seen, setSeen] = useState(() => storedNumbers(deskKey(SEEN_KEY)));
+	const key = deskKey(SEEN_KEY);
+	const [seen, setSeen] = useState(() => storedNumbers(key));
 	useEffect(() => {
 		if (selectedId === null || latest == null) return;
 		setSeen((known) => {
 			if (known[selectedId] === latest) return known;
 			const next = { ...known, [selectedId]: latest };
-			storeNumbers(deskKey(SEEN_KEY), next);
+			storeNumbers(key, next);
 			return next;
 		});
-	}, [selectedId, latest]);
+	}, [selectedId, latest, key]);
 	return seen;
 }

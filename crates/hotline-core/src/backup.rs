@@ -81,6 +81,7 @@ const CLEARED: &[&str] = &[
 const DESK_KINDS: &[&str] = &[
     "credential",
     "desk_link",
+    "desk_space",
     "cookie_lend",
     "cookie_sources",
     "cookie-imports",

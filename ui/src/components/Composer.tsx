@@ -8,7 +8,8 @@ import { isWorking } from "../activity";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { pickAttachments, stage } from "../serverFiles";
 import { sizeText } from "../sizes";
-import { readDraft, writeDraft } from "../drafts";
+import { deskWire } from "../desks";
+import { conversationKey, readDraft, writeDraft } from "../drafts";
 import { hotkeyLabel, useHotkeys } from "../hotkeys";
 import { useCall, useCallSnapshot } from "../voice/call";
 import {
@@ -106,12 +107,14 @@ export function Composer({
 	// Each conversation's draft is its own: switching teammates or threads
 	// puts this one away and takes that one's out, rather than carrying the
 	// words across or dropping them.
-	const [text, setText] = useState(() => readDraft(personaId).text);
-	const [attachments, setAttachments] = useState<Attachment[]>(() => readDraft(personaId).attachments);
-	const [draftOf, setDraftOf] = useState(personaId);
-	if (draftOf !== personaId) {
-		const draft = readDraft(personaId);
-		setDraftOf(personaId);
+	const draftId = conversationKey(personaId);
+	const destination = deskWire();
+	const [text, setText] = useState(() => readDraft(draftId).text);
+	const [attachments, setAttachments] = useState<Attachment[]>(() => readDraft(draftId).attachments);
+	const [draftOf, setDraftOf] = useState(draftId);
+	if (draftOf !== draftId) {
+		const draft = readDraft(draftId);
+		setDraftOf(draftId);
 		setText(draft.text);
 		setAttachments(draft.attachments);
 	}
@@ -345,7 +348,7 @@ export function Composer({
 		try {
 			for (const file of files) {
 				const name = pastedName(file);
-				const kept = await stage(name, new Uint8Array(await file.arrayBuffer()));
+				const kept = await stage(name, new Uint8Array(await file.arrayBuffer()), destination);
 				setAttachments((known) => [...known, { ...fromDroppedPath(kept.path), name, size: kept.size }]);
 			}
 		} catch (error) {

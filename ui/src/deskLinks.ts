@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { DeskLink, LinkInvited } from "./generated/contract";
+import type { DeskLink, LinkInvited, LinkSpaces } from "./generated/contract";
 import { allDesks, LOCAL_DESK, wireFor } from "./desks";
 
 /**
@@ -156,10 +156,10 @@ export function useDeskLinks(watching = true): DeskLink[] {
 }
 
 /** Links this computer's desk with a desk this window is connected to. */
-export async function linkDesk(deskId: string): Promise<void> {
+export async function linkDesk(deskId: string, expected: LinkSpaces): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can link it with another.");
-	await wire.command("desks.link", { deskId });
+	await wire.command("desks.link", { deskId, expected });
 	await readDeskLinks();
 }
 

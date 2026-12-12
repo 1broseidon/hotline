@@ -914,6 +914,7 @@ impl Driver for ChildAgent {
         }
         if result.is_ok() {
             registry::mark_started(&self.root, &launch, true);
+            codex_path::after_start(&self.root, &self.backend_id, &launch);
         }
         if result.is_ok()
             && let Err(error) = self.check_capability()

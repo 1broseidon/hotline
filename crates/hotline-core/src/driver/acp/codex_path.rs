@@ -47,9 +47,20 @@ const VERSION_MOST: usize = 4 * 1024;
 /// asked again after this.
 const INSTALLED_KEPT: Duration = Duration::from_mins(10);
 
-/// How long `npx` may take to say where the adapter's Codex is. It reads
-/// only its cache, so this is generous for a slow disk, not a download.
+/// How long `npx` may take to say where the adapter's Codex is, behind a
+/// start. It reads only its cache, so this is generous for a slow disk, not
+/// a download.
 const LOCATE_BOUND: Duration = Duration::from_secs(30);
+
+/// How long a start waits on `npx` to say where the adapter's Codex is,
+/// when nothing is kept yet for an adapter that has started here before
+/// (its package is in npx's cache: 0.2 s on a Mac, 2026-12-11). One that
+/// takes longer is ended and the start runs on the adapter's own Codex.
+const LOCATE_INLINE_BOUND: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(3)
+};
 
 /// How long after one try at locating an adapter's Codex the next may run,
 /// so a desk where it cannot be found does not run `npx` on every start.
@@ -157,12 +168,26 @@ async fn launch_with(
     let (Some(codex), Some(package)) = (codex, adapter_package(&launch)) else {
         return (launch, None);
     };
+    // Located only once the package is in npx's cache: a first start may
+    // be downloading it, and two installs of one package race. An adapter
+    // that has started here is located now, so this start already runs the
+    // newer Codex; a first start's own success locates it for the next
+    // ([`after_start`]).
+    if bundled_version(root, &package).is_none()
+        && registry::started_before(root, &launch)
+        && claim_locate(root, &package)
+        && !locate(
+            root,
+            Path::new(&launch.command),
+            &launch.env,
+            &package,
+            LOCATE_INLINE_BOUND,
+        )
+        .await
+    {
+        eprintln!("[acp] the Codex inside {package} could not be located in time; it runs its own");
+    }
     let Some(bundled) = bundled_version(root, &package) else {
-        // Located only once the package is in npx's cache: a first start
-        // may be downloading it, and two installs of one package race.
-        if registry::started_before(root, &launch) {
-            locate_in_background(root, &launch, package);
-        }
         return (launch, None);
     };
     let Some(installed) = installed_version(codex).await else {
@@ -417,25 +442,48 @@ fn keep_located(root: &Path, package: &str, file: &Path) {
     }
 }
 
-/// Locates the adapter's Codex behind this start, at most once in
-/// [`LOCATE_AGAIN_AFTER`] per room and adapter, for the next start.
-fn locate_in_background(root: &Path, launch: &Launch, package: String) {
+/// After a start of `launch` that answered: when nothing is kept yet for
+/// its adapter, the adapter's Codex is located behind it, so the next start
+/// runs the newer Codex. A first start's package is in npx's cache by now.
+pub(crate) fn after_start(root: &Path, backend_id: &str, launch: &Launch) {
+    if backend_id != super::plan::CODEX {
+        return;
+    }
+    let Some(package) = adapter_package(launch) else {
+        return;
+    };
+    if bundled_version(root, &package).is_none() {
+        locate_in_background(root, launch, package);
+    }
+}
+
+/// Whether this room may try to locate this adapter's Codex now, and if
+/// so, that it has: at most once in [`LOCATE_AGAIN_AFTER`], so a desk where
+/// it cannot be found does not run `npx` on every start. The lock is held
+/// only to look and mark, never across the run.
+fn claim_locate(root: &Path, package: &str) -> bool {
+    let mut tried = LOCATING.lock().unwrap_or_else(PoisonError::into_inner);
+    tried.retain(|(_, _, at)| at.elapsed() < LOCATE_AGAIN_AFTER);
+    if tried
+        .iter()
+        .any(|(room, known, _)| room == root && known == package)
     {
-        let mut tried = LOCATING.lock().unwrap_or_else(PoisonError::into_inner);
-        tried.retain(|(_, _, at)| at.elapsed() < LOCATE_AGAIN_AFTER);
-        if tried
-            .iter()
-            .any(|(room, known, _)| room == root && *known == package)
-        {
-            return;
-        }
-        tried.push((root.to_path_buf(), package.clone(), Instant::now()));
+        return false;
+    }
+    tried.push((root.to_path_buf(), package.to_string(), Instant::now()));
+    true
+}
+
+/// Locates the adapter's Codex behind a start, when [`claim_locate`] lets.
+fn locate_in_background(root: &Path, launch: &Launch, package: String) {
+    if !claim_locate(root, &package) {
+        return;
     }
     let root = root.to_path_buf();
     let npx = PathBuf::from(&launch.command);
     let env = launch.env.clone();
     tokio::spawn(async move {
-        if !locate(&root, &npx, &env, &package).await {
+        if !locate(&root, &npx, &env, &package, LOCATE_BOUND).await {
             eprintln!("[acp] the Codex inside {package} could not be located; it runs its own");
         }
     });
@@ -443,7 +491,13 @@ fn locate_in_background(root: &Path, launch: &Launch, package: String) {
 
 /// Asks `npx`, from its cache alone, where the adapter `package`'s Codex is,
 /// and keeps the answer when it names a Codex `package.json`. Whether it did.
-async fn locate(root: &Path, npx: &Path, env: &[(String, String)], package: &str) -> bool {
+async fn locate(
+    root: &Path,
+    npx: &Path,
+    env: &[(String, String)],
+    package: &str,
+    bound: Duration,
+) -> bool {
     let Some((name, version)) = registry::npm_pin(package) else {
         return false;
     };
@@ -464,7 +518,7 @@ async fn locate(root: &Path, npx: &Path, env: &[(String, String)], package: &str
         extra: &[],
         remove: &[],
         cwd: &cwd,
-        bound: LOCATE_BOUND,
+        bound,
         most: VERSION_MOST,
         keep_stderr: false,
     };
@@ -665,7 +719,7 @@ mod tests {
             "NPM_CONFIG_REGISTRY".to_string(),
             "https://registry.example".to_string(),
         )];
-        assert!(locate(&root, &npx, &env, PACKAGE).await);
+        assert!(locate(&root, &npx, &env, PACKAGE, LOCATE_BOUND).await);
         assert_eq!(bundled_version(&root, PACKAGE).as_deref(), Some("0.176.1"));
         let heard = std::fs::read_to_string(&heard).unwrap();
         let args: Vec<&str> = heard.lines().collect();
@@ -679,14 +733,129 @@ mod tests {
             "echo /nowhere/package.json",
         ] {
             let npx = script(&root.join("npx"), answer);
-            assert!(!locate(&root, &npx, &[], PACKAGE).await, "{answer}");
+            assert!(
+                !locate(&root, &npx, &[], PACKAGE, LOCATE_BOUND).await,
+                "{answer}"
+            );
         }
         let npx = script(
             &root.join("npx"),
             &format!("echo '{}'; exit 1", file.display()),
         );
-        assert!(!locate(&root, &npx, &[], PACKAGE).await);
+        assert!(!locate(&root, &npx, &[], PACKAGE, LOCATE_BOUND).await);
         assert_eq!(bundled_version(&root, PACKAGE), None);
+    }
+
+    /// The adapter's own Codex at `version` in a fake npx tree, not kept.
+    fn unkept(root: &Path, version: &str) -> PathBuf {
+        let folder = root.join("tree/node_modules/@openai/codex");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("package.json");
+        std::fs::write(
+            &file,
+            serde_json::json!({"name": "@openai/codex", "version": version}).to_string(),
+        )
+        .unwrap();
+        file
+    }
+
+    /// The adapter run through a fake `npx` that does `body`, and the file
+    /// each of its runs is noted in.
+    fn through_npx(root: &Path, body: &str) -> (Launch, PathBuf) {
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let runs = root.join("npx-runs");
+        let npx = script(
+            &bin.join("npx"),
+            &format!("echo run >> '{}'\n{body}", runs.display()),
+        );
+        let launch = Launch {
+            command: npx.to_string_lossy().into_owned(),
+            args: vec!["-y".into(), PACKAGE.into()],
+            env: Vec::new(),
+        };
+        (launch, runs)
+    }
+
+    fn runs(file: &Path) -> usize {
+        std::fs::read_to_string(file).map_or(0, |runs| runs.lines().count())
+    }
+
+    /// An adapter that has started here, with nothing kept for it yet (a
+    /// desk just updated), is located before its start, which then runs the
+    /// newer installed Codex.
+    #[tokio::test]
+    async fn an_adapter_started_before_is_located_before_its_start() {
+        let root = scratch("inline");
+        let codex = installed(&root, "0.177.3");
+        let file = unkept(&root, "0.176.1");
+        let (launch, npx_runs) = through_npx(&root, &format!("echo '{}'", file.display()));
+        registry::mark_started(&root, &launch, true);
+        let (started, pairing) =
+            launch_with(&root, "codex-acp", launch.clone(), Some(&codex), false).await;
+        assert_eq!(named(&started), Some(codex.to_str().unwrap()));
+        assert!(pairing.is_some());
+        assert_eq!(runs(&npx_runs), 1);
+        assert_eq!(bundled_version(&root, PACKAGE).as_deref(), Some("0.176.1"));
+    }
+
+    /// A locate that runs past its bound is ended, the start goes ahead on
+    /// the adapter's own Codex inside the bound, and the next start does not
+    /// wait on it again.
+    #[tokio::test]
+    async fn a_locate_past_its_bound_leaves_the_start_on_the_adapters_own_codex() {
+        let root = scratch("inline-slow");
+        let codex = installed(&root, "0.177.3");
+        let file = unkept(&root, "0.176.1");
+        let (launch, npx_runs) =
+            through_npx(&root, &format!("sleep 10\necho '{}'", file.display()));
+        registry::mark_started(&root, &launch, true);
+        let began = Instant::now();
+        let (started, _) =
+            launch_with(&root, "codex-acp", launch.clone(), Some(&codex), false).await;
+        let waited = began.elapsed();
+        assert_eq!(named(&started), None);
+        assert!(waited >= LOCATE_INLINE_BOUND, "{waited:?}");
+        assert!(
+            waited < LOCATE_INLINE_BOUND + Duration::from_secs(2),
+            "{waited:?}"
+        );
+        let began = Instant::now();
+        let (again, _) = launch_with(&root, "codex-acp", launch, Some(&codex), false).await;
+        assert_eq!(named(&again), None);
+        assert!(began.elapsed() < Duration::from_millis(500));
+        assert_eq!(runs(&npx_runs), 1);
+    }
+
+    /// An adapter's first start here is not held up (its package may be
+    /// downloading); once it has answered, its Codex is located behind it,
+    /// and the second start runs the newer installed Codex.
+    #[tokio::test]
+    async fn a_first_start_is_not_held_and_locates_the_adapters_codex_once_it_answers() {
+        let root = scratch("first");
+        let codex = installed(&root, "0.177.3");
+        let file = unkept(&root, "0.176.1");
+        let (launch, npx_runs) = through_npx(&root, &format!("echo '{}'", file.display()));
+        let began = Instant::now();
+        let (first, _) = launch_with(&root, "codex-acp", launch.clone(), Some(&codex), false).await;
+        assert!(began.elapsed() < Duration::from_millis(500));
+        assert_eq!(named(&first), None);
+        assert_eq!(
+            runs(&npx_runs),
+            0,
+            "npx is not asked before the first start"
+        );
+
+        registry::mark_started(&root, &first, true);
+        after_start(&root, "codex-acp", &first);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while bundled_version(&root, PACKAGE).is_none() {
+            assert!(Instant::now() < deadline, "the locate never kept an answer");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let (second, _) = launch_with(&root, "codex-acp", launch, Some(&codex), false).await;
+        assert_eq!(named(&second), Some(codex.to_str().unwrap()));
+        assert_eq!(runs(&npx_runs), 1);
     }
 
     /// A start that fails on the installed Codex is started once more on

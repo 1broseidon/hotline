@@ -356,9 +356,9 @@ export function Settings({
 	onSection?: (section: SettingsSection) => void;
 	onBack?: () => void;
 	/** Desks' page Add a desk is open in Desks' place (task-606). */
-	addingDesk?: boolean;
+	addingDesk?: false | "linked" | "open";
 	/** Opens Add a desk under Desks. */
-	onAddDesk?: () => void;
+	onAddDesk?: (route?: "open") => void;
 	/** Add a desk's way back, to Desks. */
 	onDesksBack?: () => void;
 	/** A desk Add a desk paired, to open the window on. */
@@ -421,7 +421,7 @@ export function Settings({
 			);
 		case "desks":
 			return addingDesk ? (
-				<AddDesk back={{ label: "Desks", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
+				<AddDesk initialRoute={addingDesk} back={{ label: "Desks", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
 			) : (
 				<DesksSection onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
 			);

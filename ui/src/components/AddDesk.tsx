@@ -44,8 +44,8 @@ type Route = "linked" | "open";
  * its way back is to Desks, and so is Cancel. A desk opened here is handed to
  * `onOpen`, which moves the window to it.
  */
-export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | undefined; onOpen(deskId: string): void }) {
-	const [route, setRoute] = useState<Route>("linked");
+export function AddDesk({ back, scope, onOpen, initialRoute = "linked" }: { initialRoute?: Route; back: Back; scope?: string | undefined; onOpen(deskId: string): void }) {
+	const [route, setRoute] = useState<Route>(initialRoute);
 	const [way, setWay] = useState<Way>("link");
 	const [link, setLink] = useState("");
 	const [target, setTarget] = useState("");

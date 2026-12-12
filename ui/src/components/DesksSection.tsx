@@ -32,7 +32,7 @@ type Confirmation =
  * the first thing under it whenever it goes by another, so the real name is
  * always here to read; a name another desk goes by is refused by the desk.
  */
-export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; scope?: Scope; onBack?: (() => void) | undefined }) {
+export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(route?: "open"): void; scope?: Scope; onBack?: (() => void) | undefined }) {
 	const desks = useDesks();
 	const spaces = useSpaces();
 	const spaceOf = (id: string) => spaces.find((space) => space.deskIds.includes(id));
@@ -136,6 +136,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	const rowsOf = (desk: Desk): ReactNode => {
 		const link = linkOf(desk);
 		const space = spaceOf(desk.id);
+		const needsPairing = desk.kind === "remote" && desk.state === "open" && space?.needsPairing;
 		const canLink = home && space && !home.unverified && !space.unverified && (home.ungrouped || space.ungrouped || home.id === space.id);
 		const expected = canLink ? { local: home.ungrouped ? null : home.id, peer: space.ungrouped ? null : space.id } : null;
 		const asking = confirming?.deskId === desk.id ? confirming : null;
@@ -175,6 +176,8 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 			];
 		const actions: MenuEntry[] = [];
 		if (desk.kind === "remote") {
+			if (needsPairing)
+				actions.push({ kind: "item", id: "pair", text: "Pair again…", onSelect: () => onAddDesk("open") });
 			if (expected && link === undefined && desk.state === "open")
 				actions.push({ kind: "item", id: "link", text: "Link teammates", onSelect: () => setConfirming({ deskId: desk.id, action: "link", expected }) });
 			if (link !== undefined) {
@@ -188,11 +191,11 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 				key={desk.id}
 				glyph={<Glyph state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
 				title={name}
-				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), space && !space.ungrouped ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
+				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), needsPairing ? "Pair again to link teammates" : undefined, space && !space.ungrouped ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
 					.filter(Boolean)
 					.join(" · ")}
 				tip={[link?.ownName, detail(desk, shown(desk)), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
-				tone={shown(desk) === "revoked" ? "danger" : needsYou(shown(desk)) ? "warn" : undefined}
+				tone={shown(desk) === "revoked" ? "danger" : needsPairing || needsYou(shown(desk)) ? "warn" : undefined}
 			>
 				{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
 			</Row>,
@@ -264,7 +267,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 				 * pointer was a new one, so a press on it never landed (owner, 2026-12-08). */}
 				{ordered.map((desk) => <Fragment key={desk.id}>{rowsOf(desk)}</Fragment>)}
 				{elsewhere.map((link) => <Fragment key={`link:${link.deskId}`}>{elsewhereRows(link)}</Fragment>)}
-				<AddRow label="Add a desk" onAdd={onAddDesk} />
+				<AddRow label="Add a desk" onAdd={() => onAddDesk()} />
 			</Group>
 			{!editingSpace && refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>

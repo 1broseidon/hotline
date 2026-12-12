@@ -54,7 +54,7 @@ async function list(state: State) {
 	];
 }
 
-async function settings(state: State, separate = false, peer: { id: string; name: string } | null = null) {
+async function settings(state: State, separate = false, peer: { id: string; name: string } | Error | null = null, onAddDesk: (route?: "open") => void = () => {}) {
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
 	replaceDesks(await list(state));
 	setActiveDesk(LOCAL_DESK);
@@ -68,6 +68,7 @@ async function settings(state: State, separate = false, peer: { id: string; name
 	}) as typeof own.command);
 	const other = wireFor("grizzly");
 	const remote = spyOn(other, "command").mockImplementation((async (cmd: string) => {
+		if (cmd === "spaces.status" && peer instanceof Error) throw peer;
 		if (cmd === "spaces.status") return separate ? { id: "f34ff701-e4dd-4be2-b225-9d9f36ed5643", name: "Personal" } : peer && { ...peer };
 		return [];
 	}) as typeof other.command);
@@ -80,7 +81,7 @@ async function settings(state: State, separate = false, peer: { id: string; name
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	await act(async () => root.render(<DesksSection onAddDesk={() => {}} />));
+	await act(async () => root.render(<DesksSection onAddDesk={onAddDesk} />));
 	await act(async () => new Promise((done) => setTimeout(done, 20)));
 	const move = async (next: State) => act(async () => replaceDesks(await list(next)));
 	return { container, root, act, move };
@@ -240,5 +241,42 @@ test("Link sends the Space IDs from the question, with null for an ungrouped des
 	expect(asked.filter(({ cmd }) => cmd === "desks.link")).toEqual([
 		{ cmd: "desks.link", params: { deskId: "grizzly", expected: { local: null, peer: peer.id } } },
 	]);
+	await act(async () => root.unmount());
+});
+
+
+test("after unlink, an older owner sees how to pair again, not a grant to join a Space", async () => {
+	const routes: unknown[] = [];
+	const { container, root, act } = await settings("open", false, new Error("Desk only, or pair again."), (route) => routes.push(route));
+	const menu = async () => {
+		await act(async () => more(container)!.click());
+		await act(async () => new Promise((done) => setTimeout(done, 20)));
+		return items().map((one) => one.textContent);
+	};
+	expect(await menu()).toContain("Unlink…");
+	await act(async () => items().find((one) => one.textContent === "Unlink…")!.click());
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Unlink")!.click());
+	expect(container.textContent).toContain("Pair again to link teammates");
+	expect(await menu()).toEqual(["Pair again…", "Forget…"]);
+	await act(async () => items()[0]!.click());
+	expect(routes).toEqual(["open"]);
+	expect(asked.some(({ cmd }) => cmd === "desks.link")).toBe(false);
+	const { wireFor } = await import("../src/desks");
+	const { refreshSpaces } = await import("../src/spaces");
+	const status = spyOn(wireFor("grizzly"), "command").mockResolvedValue(null);
+	restores.push(() => status.mockRestore());
+	await act(async () => refreshSpaces());
+	expect(container.textContent).not.toContain("Pair again");
+	expect(await menu()).toEqual(["Link teammates", "Forget…"]);
+	await act(async () => root.unmount());
+});
+
+test("a temporary status error neither suggests pairing again nor lets the desk link", async () => {
+	links = [];
+	const { container, root, act } = await settings("open", false, new Error("Disconnected"));
+	await act(async () => more(container)!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 20)));
+	expect(container.textContent).not.toContain("Pair again");
+	expect(items().map((one) => one.textContent)).toEqual(["Forget…"]);
 	await act(async () => root.unmount());
 });

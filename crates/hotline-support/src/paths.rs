@@ -219,6 +219,14 @@ pub fn acp_start_dir(root: &Path, persona_id: &str) -> PathBuf {
         .join(one_name(persona_id))
 }
 
+/// The folder the desk runs its harness update checks and updates in
+/// (`npm view`, `npm install -g`, a CLI's `--version`), so they do not run
+/// wherever the desk was started: `npm` reads the `.npmrc` of the folder it
+/// runs in. Nothing is kept there.
+pub fn harness_updates_dir(root: &Path) -> PathBuf {
+    root.join("cache").join("harness-updates")
+}
+
 /// Where a teammate's tools leave the whole of an output too long to hand
 /// back, a folder per teammate, its id made one plain name.
 pub fn tool_output_dir(root: &Path, persona_id: &str) -> PathBuf {

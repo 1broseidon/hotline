@@ -557,7 +557,7 @@ async fn logs_and_errors_hold_no_address_code_or_state() {
 
     // And there is no other way to the log than `say`, and nothing that
     // holds an address or a state can be printed with `{:?}`.
-    let source = include_str!("../signin_return.rs");
+    let source = include_str!("../signin_return.rs").replace("\r\n", "\n");
     assert_eq!(source.matches("eprintln!(").count(), 1);
     assert_eq!(
         source.matches("println!(").count(),

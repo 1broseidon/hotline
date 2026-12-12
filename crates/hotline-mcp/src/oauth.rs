@@ -1536,7 +1536,7 @@ mod tests {
     /// timing is not something a test here can measure reliably.
     #[test]
     fn state_is_compared_in_constant_time() {
-        let source = include_str!("oauth.rs");
+        let source = include_str!("oauth.rs").replace("\r\n", "\n");
         let (_, body) = source
             .split_once("async fn complete_login(")
             .expect("complete_login");

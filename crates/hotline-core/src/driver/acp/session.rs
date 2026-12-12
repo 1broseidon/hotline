@@ -4,6 +4,63 @@
 
 use super::*;
 
+/// The folder a launch is started in: the teammate's own folder for an
+/// agent's own binary, and for one through `npx` or `uvx` an empty folder
+/// Hotline owns, made afresh each time.
+///
+/// `npx` takes its working folder as a project: it reads that folder's
+/// `.npmrc`, looks in its `node_modules/` and every parent's before its own
+/// cache, and puts their `.bin` folders on the adapter's PATH. Started in the
+/// teammate's folder, which the teammate can write, a planted file would run
+/// as the person, outside the teammate's sandbox, at its next start. `uvx`
+/// read nothing from it when tried, and gets the same rule so that does not
+/// depend on what a later uv reads. The session is still opened on the
+/// teammate's folder (`open_session`).
+///
+/// The folder is removed before it is made, because what an earlier start or
+/// anything else left in it is exactly what must not be there. A link in its
+/// place is removed as a link; nothing is followed out of Hotline's cache.
+/// When the folder cannot be emptied and made, the start fails: falling back
+/// to the teammate's folder is the one thing this must never do.
+pub(super) fn start_folder(
+    root: &Path,
+    launch: &registry::Launch,
+    persona: &Persona,
+) -> Result<PathBuf, String> {
+    if !registry::through_a_launcher(launch) {
+        return Ok(PathBuf::from(&persona.cwd));
+    }
+    let folder = crate::paths::acp_start_dir(root, &persona.id);
+    let made = empty(&folder).and_then(|()| {
+        if let Some(parent) = folder.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Not `create_dir_all`: one made here is one this start made, so
+        // nothing can have been put in it between the removal and now.
+        std::fs::create_dir(&folder)
+    });
+    made.map(|()| folder).map_err(|error| {
+        format!(
+            "Could not make an empty start folder for {}: {error}",
+            launch.command
+        )
+    })
+}
+
+/// Removes whatever is at `folder`. `symlink_metadata` does not follow a
+/// link, so a link there is removed and what it points at is left alone;
+/// `remove_dir_all` does not follow the links inside a folder either.
+fn empty(folder: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(folder) {
+        Ok(found) if found.is_dir() => std::fs::remove_dir_all(folder),
+        // A file or a link. A link to a folder is a directory entry on
+        // Windows, which `remove_file` does not take.
+        Ok(_) => std::fs::remove_file(folder).or_else(|_| std::fs::remove_dir(folder)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 impl ChildAgent {
     /// Starts the child in a process group of its own and runs the handshake
     /// over its pipes. [`Driver::start`] bounds the whole of it.
@@ -21,6 +78,7 @@ impl ChildAgent {
         )
         .into_iter()
         .collect();
+        let folder = start_folder(&self.root, launch, persona)?;
         let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)
@@ -28,7 +86,7 @@ impl ChildAgent {
             // The readable variables its desk shell is granted: a harness
             // runs as the person, so it is never handed a protected key.
             .envs(readable)
-            .current_dir(&persona.cwd)
+            .current_dir(&folder)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

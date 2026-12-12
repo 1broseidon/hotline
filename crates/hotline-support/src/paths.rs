@@ -217,6 +217,25 @@ pub fn acp_look_dir(root: &Path, backend_id: &str) -> PathBuf {
         .join(one_name(backend_id))
 }
 
+/// The empty folder an adapter fetched through `npx` or `uvx` is started in,
+/// one per teammate. `npx` takes its working folder as a project and reads
+/// its `.npmrc` and `node_modules/`, so the teammate's own folder, which the
+/// teammate can write, would choose what runs. One per teammate, so an
+/// adapter that wrongly works in its own folder cannot mix two teammates.
+pub fn acp_start_dir(root: &Path, persona_id: &str) -> PathBuf {
+    root.join("cache")
+        .join("acp-start")
+        .join(one_name(persona_id))
+}
+
+/// The folder the desk runs its harness update checks and updates in
+/// (`npm view`, `npm install -g`, a CLI's `--version`), so they do not run
+/// wherever the desk was started: `npm` reads the `.npmrc` of the folder it
+/// runs in. Nothing is kept there.
+pub fn harness_updates_dir(root: &Path) -> PathBuf {
+    root.join("cache").join("harness-updates")
+}
+
 /// Where a teammate's tools leave the whole of an output too long to hand
 /// back, a folder per teammate, its id made one plain name.
 pub fn tool_output_dir(root: &Path, persona_id: &str) -> PathBuf {
@@ -649,6 +668,23 @@ pub fn avatar_path(root: &Path, persona_id: &str, hash: &str) -> Option<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A teammate's start folder is one plain name directly under
+    /// `cache/acp-start`, whatever its id holds: no separator and no `..`
+    /// can take it anywhere else in the desk's folder or out of it.
+    #[test]
+    fn a_start_folder_is_one_name_under_the_cache() {
+        let root = Path::new("/desk");
+        let under = root.join("cache").join("acp-start");
+        for id in ["ada", "..", ".", "../ada", "a/b", "a\\b", "desk/lou", ""] {
+            let folder = acp_start_dir(root, id);
+            assert_eq!(folder.parent(), Some(under.as_path()), "{id}");
+            let name = folder.file_name().unwrap().to_str().unwrap();
+            assert!(name != "." && name != "..", "{id}: {name}");
+            assert!(!name.contains(['/', '\\']), "{id}: {name}");
+        }
+        assert_ne!(acp_start_dir(root, "ada"), acp_start_dir(root, "lou"));
+    }
 
     #[test]
     fn a_qualified_id_names_a_desk_and_a_teammate_and_nothing_else() {

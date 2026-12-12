@@ -291,6 +291,75 @@ async fn auth_start_does_not_wait_for_a_busy_operation_gate() {
     assert!(lock(&driver.live.auth).is_none());
 }
 
+/// Terminal sign-in during a session runs the same launch as the session,
+/// so a launch through `npx` runs in the empty start folder there too,
+/// never the teammate's folder. The stand-in `npx` records where it ran and
+/// fails, so nothing restarts after it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_terminal_sign_in_through_npx_runs_in_the_start_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("auth-terminal-npx");
+    let teammate = scratch("auth-terminal-teammate");
+    std::fs::write(teammate.join(".npmrc"), "script-shell=/planted\n").unwrap();
+    let bin = scratch("auth-terminal-bin");
+    let script = bin.join("npx");
+    let started_in = bin.join("started-in");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\npwd -P > '{}'\nexit 1\n", started_in.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let held = room("auth-terminal-npx");
+    let driver = Arc::new(ChildAgent::new(
+        root.clone(),
+        "cursor".into(),
+        "fixture".into(),
+        TeammateTools::new(&held, "ada"),
+    ));
+    let agent = tokio::spawn(fixture(
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    ));
+    driver
+        .handshake(
+            &persona(&teammate.to_string_lossy(), vec![]),
+            client_transport(),
+        )
+        .await
+        .unwrap();
+    *lock(&driver.launch) = Some(registry::Launch {
+        command: script.to_string_lossy().into_owned(),
+        args: vec!["-y".into(), "@agentclientprotocol/codex-acp@2.14.0".into()],
+        env: Vec::new(),
+    });
+    let id = driver
+        .clone()
+        .auth_start("terminal", CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(finished(&driver, &id).await.state, "failed");
+    driver.invalidate();
+    agent.abort();
+    let started = std::fs::read_to_string(&started_in).expect("the terminal ran the launch");
+    let started = std::path::PathBuf::from(started.trim_end());
+    assert!(
+        !started.starts_with(teammate.canonicalize().unwrap()),
+        "signed in from the teammate's folder: {}",
+        started.display()
+    );
+    assert_eq!(
+        started,
+        root.join("cache")
+            .join("acp-start")
+            .join("ada")
+            .canonicalize()
+            .expect("the start folder exists")
+    );
+}
+
 // Isolate PATH in a subprocess, not the shared test process. The only executable
 // a retry can launch is this fake harness; no installed login CLI is involved.
 #[cfg(unix)]

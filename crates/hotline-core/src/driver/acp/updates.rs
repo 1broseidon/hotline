@@ -166,8 +166,10 @@ pub(crate) trait World: Send + Sync {
     async fn wait(&self, how_long: Duration);
 }
 
-/// This machine.
-pub(crate) struct System;
+/// This machine, as the desk whose data folder is `root` sees it.
+pub(crate) struct System {
+    pub(crate) root: PathBuf,
+}
 
 #[async_trait]
 impl World for System {
@@ -205,6 +207,16 @@ impl World for System {
             // A run that times out is dropped, and dropping it ends the one
             // process it started, by that process's handle.
             .kill_on_drop(true);
+        // Run in a folder of Hotline's own, not wherever the desk was
+        // started: `npm` reads the `.npmrc` of the folder it runs in, so a
+        // `serve` started inside a project would check and update by that
+        // project's registry and scripts. A folder that cannot be made
+        // leaves the run where it was before; a check is not worth failing
+        // for it.
+        let folder = crate::paths::harness_updates_dir(&self.root);
+        if std::fs::create_dir_all(&folder).is_ok() {
+            command.current_dir(&folder);
+        }
         let child = command
             .spawn()
             .map_err(|error| format!("{} could not start: {error}", shown(program)))?;
@@ -938,7 +950,11 @@ pub(crate) struct Updates {
 
 impl Default for Updates {
     fn default() -> Self {
-        Self::new(Arc::new(System))
+        // The desk's data folder, which is the room's root wherever the app
+        // or the CLI makes one (`paths::data_root`).
+        Self::new(Arc::new(System {
+            root: crate::paths::data_root(),
+        }))
     }
 }
 

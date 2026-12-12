@@ -4,6 +4,8 @@ mod config;
 mod lifecycle;
 mod oauth_proxy;
 mod session_new;
+#[cfg(unix)]
+mod start_folder;
 mod steering;
 mod turns;
 mod unprompted;

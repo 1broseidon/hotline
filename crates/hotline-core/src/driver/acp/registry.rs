@@ -78,6 +78,16 @@ impl Launch {
     }
 }
 
+/// Whether this launch runs through `npx` or `uvx`, which fetch and resolve
+/// the adapter they start, rather than being the agent's own binary. Read
+/// from the command's file stem, so `/usr/local/bin/npx`, `npx.cmd` and
+/// `uvx.exe` count and `npxx` does not.
+pub(crate) fn through_a_launcher(launch: &Launch) -> bool {
+    Path::new(&launch.command)
+        .file_stem()
+        .is_some_and(|stem| stem == "npx" || stem == "uvx")
+}
+
 /// Whether this launch has answered on this machine before. One that has not
 /// may be `npx` or `uvx` fetching its package, which is a download and not a
 /// hang, so its start is given longer (see `Bounds`).
@@ -1597,6 +1607,30 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// Only `npx` and `uvx` are launchers, by the file stem of the command,
+    /// wherever they are and whatever Windows calls them.
+    #[test]
+    fn a_launcher_is_npx_or_uvx_by_its_file_stem() {
+        let through = |command: &str| {
+            through_a_launcher(&Launch {
+                command: command.to_string(),
+                args: Vec::new(),
+                env: Vec::new(),
+            })
+        };
+        for launcher in ["npx", "/a/npx", "npx.cmd", "uvx", "uvx.exe"] {
+            assert!(through(launcher), "{launcher}");
+        }
+        for native in [
+            "node",
+            "/a/gemini",
+            "/data/acp-agents/opencode-1.2.3/opencode",
+            "npxx",
+        ] {
+            assert!(!through(native), "{native}");
+        }
     }
 
     /// A relative or empty PATH entry never finds a program in the folder the

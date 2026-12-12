@@ -164,6 +164,15 @@ pub fn acp_models_path(root: &Path) -> PathBuf {
     root.join("cache").join("acp-models.json")
 }
 
+/// Where each version of the Codex ACP adapter keeps the Codex it ships
+/// with, by the adapter's npm package: the `package.json` of that Codex, as
+/// the adapter itself resolves it in npx's cache. A cache: deleting it costs
+/// one `npx` run per adapter version, after which its next start may run
+/// the Codex installed on the desk instead.
+pub fn codex_bundled_path(root: &Path) -> PathBuf {
+    root.join("cache").join("codex-bundled.json")
+}
+
 /// What models.dev said of the wired providers' models, gathered over every
 /// fetch this desk made, and when it last fetched. A cache: deleting it
 /// leaves the snapshot the build carries until the next fetch.

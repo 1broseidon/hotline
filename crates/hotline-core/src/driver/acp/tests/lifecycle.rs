@@ -248,3 +248,71 @@ async fn a_connection_that_never_got_a_session_restarts() {
     };
     assert!(text.contains("launch configuration"), "{text}");
 }
+
+/// A Codex start falls back to the adapter's own Codex only when it failed
+/// on the child: a session the agent refused is recorded and tried once
+/// more; a teammate folder Hotline refused before the child was spoken to
+/// would fail the same on any Codex, so it is neither tried again nor held
+/// against the pairing.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_start_the_child_failed_falls_back_to_the_adapters_own_codex() {
+    use super::codex_path::{Pairing, start_falling_back};
+    let launch = registry::Launch {
+        command: "/usr/local/bin/npx".into(),
+        args: vec!["-y".into(), "@agentclientprotocol/codex-acp@2.14.0".into()],
+        env: vec![("CODEX_PATH".into(), "/opt/codex".into())],
+    };
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+
+    let (refused, _held) = driver("refused-by-hotline");
+    let gone = persona(
+        &scratch("refused-by-hotline-cwd")
+            .join("gone")
+            .to_string_lossy(),
+        Vec::new(),
+    );
+    let pairing = Pairing::for_tests("hotline-side@1.0.0", "codex-cli 0.177.5");
+    let tries = AtomicUsize::new(0);
+    let (_, started) = start_falling_back(
+        launch.clone(),
+        Some(pairing.clone()),
+        |_| {
+            tries.fetch_add(1, Ordering::SeqCst);
+            refused.live.reached_child.store(false, Ordering::SeqCst);
+            let _agent = agent_pipes();
+            let transport = client_transport();
+            let (driver, gone) = (&refused, &gone);
+            async move { Ok(driver.handshake(gone, transport).await) }
+        },
+        |started| refused.failed_on_child(started),
+        || true,
+    )
+    .await;
+    assert!(matches!(started, Ok(Err(_))));
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
+    assert!(!pairing.failed_before());
+
+    let (failing, _held_too) = driver("refused-by-child");
+    let ada = persona(&scratch_cwd(), Vec::new());
+    let pairing = Pairing::for_tests("child-side@1.0.0", "codex-cli 0.177.5");
+    let tries = AtomicUsize::new(0);
+    let (ended, started) = start_falling_back(
+        launch.clone(),
+        Some(pairing.clone()),
+        |_| {
+            tries.fetch_add(1, Ordering::SeqCst);
+            failing.live.reached_child.store(false, Ordering::SeqCst);
+            tokio::spawn(gated_agent(Fault::RefuseSession, gate.clone()));
+            let transport = client_transport();
+            let (driver, ada) = (&failing, &ada);
+            async move { Ok(driver.handshake(ada, transport).await) }
+        },
+        |started| failing.failed_on_child(started),
+        || true,
+    )
+    .await;
+    assert!(matches!(started, Ok(Err(_))));
+    assert_eq!(tries.load(Ordering::SeqCst), 2);
+    assert!(pairing.failed_before());
+    assert!(ended.env.is_empty(), "the second try ran the adapter's own");
+}

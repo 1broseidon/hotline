@@ -21,13 +21,15 @@ const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 /// (`X_CODEX_ROUTING_HINT_HEADER` in openai/codex `codex-rs/core/src/client.rs`).
 pub(crate) const ROUTING_HINT: &str = "x-codex-routing-hint";
 
-/// The backend leaves out any model newer than the client that asks, so a
-/// listing asks as the Codex CLI installed on the desk, which the person
-/// keeps current, and as this release when there is none or it is older.
-const CLIENT_VERSION_FLOOR: &str = "0.159.0";
-
-/// How long `codex --version` may take before the floor is used instead.
-const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// The Codex version a listing asks as. The backend leaves out any model
+/// newer than the client that asks: on 2026-12-11 one sign-in listed 9
+/// models asking as 0.159.0, 11 as 0.176.1 and 0.177.0, and 12, with
+/// gpt-6.3-astra, as 0.177.3, the first Codex to know it. Hotline Agent is
+/// not Codex and sends the model its own requests, so no Codex on the desk
+/// should hide a model from it: asking as 99.0.0 that day gave the same 12
+/// as 0.177.3, so a far-off version lists everything and no `codex
+/// --version` is run for it.
+const LISTING_CLIENT_VERSION: &str = "99.0.0";
 
 /// A live ChatGPT sign-in: the access token and the account it belongs to.
 pub(crate) struct AuthRecord {
@@ -87,7 +89,13 @@ fn tiers(listed: Option<Vec<Tier>>) -> Vec<String> {
 /// the vault drops it as the listing is read ([`offered_by_hotline`]), so a
 /// level added here leaves every picker and request without waiting for a
 /// refresh.
-const HARNESS_ONLY_EFFORTS: &[&str] = &["ultra"];
+///
+/// `persistent` came with gpt-6.3-astra (2026-12-11). ChatGPT's listing
+/// gives it, but models.dev's API entry for the same model lists only `low`
+/// to `max`: the signature `ultra` has. It is left out by that inference
+/// alone, not yet checked with a request. Codex teammates still offer both,
+/// from their own harness's list.
+const HARNESS_ONLY_EFFORTS: &[&str] = &["ultra", "persistent"];
 
 /// Whether Hotline Agent offers and sends a level a listing names.
 pub(crate) fn offered_by_hotline(level: &str) -> bool {
@@ -112,49 +120,7 @@ fn efforts(levels: Option<Vec<Level>>) -> Vec<String> {
 }
 
 pub(crate) async fn list_models(token_dir: &Path) -> Result<Vec<ListedModel>, String> {
-    let version = client_version(installed_codex_version().await.as_deref());
-    list_models_at(token_dir, MODELS_URL, &version).await
-}
-
-/// The version a listing asks as: the installed Codex when it is newer than
-/// the floor, the floor otherwise.
-fn client_version(installed: Option<&str>) -> String {
-    installed
-        .and_then(release)
-        .filter(|found| Some(*found) > release(CLIENT_VERSION_FLOOR))
-        .map_or_else(
-            || CLIENT_VERSION_FLOOR.to_string(),
-            |(major, minor, patch)| format!("{major}.{minor}.{patch}"),
-        )
-}
-
-/// `major.minor.patch` out of `codex --version`'s line (`codex-cli 0.159.0`),
-/// a pre-release suffix dropped.
-fn release(line: &str) -> Option<(u64, u64, u64)> {
-    let word = line.split_whitespace().last()?.trim_start_matches('v');
-    let core = word.split(['-', '+']).next()?;
-    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
-    let found = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(found)
-}
-
-/// What `codex --version` says, when Codex is on PATH and answers in time.
-async fn installed_codex_version() -> Option<String> {
-    let codex = crate::driver::acp::registry::which("codex")?;
-    let mut command = crate::process::command(codex);
-    command
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(VERSION_TIMEOUT, command.output())
-        .await
-        .ok()?
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    list_models_at(token_dir, MODELS_URL, LISTING_CLIENT_VERSION).await
 }
 
 pub(crate) async fn list_models_at(
@@ -791,17 +757,24 @@ mod tests {
         );
     }
 
+    /// A listing asks as a Codex far newer than any released, whatever Codex
+    /// the desk has or lacks, so the backend hides no model from it.
     #[test]
-    fn a_listing_asks_as_the_installed_codex_when_it_is_newer_than_the_floor() {
-        assert_eq!(client_version(Some("codex-cli 9.1.0")), "9.1.0");
-        assert_eq!(client_version(Some("codex-cli 9.2.0-alpha.3")), "9.2.0");
-        assert_eq!(
-            client_version(Some("codex-cli 0.1.0")),
-            CLIENT_VERSION_FLOOR
-        );
-        assert_eq!(client_version(Some("not a version")), CLIENT_VERSION_FLOOR);
-        assert_eq!(client_version(Some("codex-cli 1.2")), CLIENT_VERSION_FLOOR);
-        assert_eq!(client_version(None), CLIENT_VERSION_FLOOR);
+    fn a_listing_asks_as_a_codex_newer_than_any_so_nothing_is_hidden() {
+        let asked = semver::Version::parse(LISTING_CLIENT_VERSION).unwrap();
+        // The newest Codex on 2026-12-11, the first to be shown gpt-6.3-astra.
+        assert!(asked > semver::Version::new(0, 177, 3));
+    }
+
+    /// The levels ChatGPT lists that only its Codex harness takes are not
+    /// Hotline Agent's: `ultra`, and `persistent` by inference.
+    #[test]
+    fn hotline_agent_offers_every_level_but_the_harness_only_ones() {
+        for level in ["low", "medium", "high", "xhigh", "max"] {
+            assert!(offered_by_hotline(level), "{level}");
+        }
+        assert!(!offered_by_hotline("ultra"));
+        assert!(!offered_by_hotline("persistent"));
     }
 
     #[tokio::test]
@@ -822,7 +795,7 @@ mod tests {
                 |headers: http::HeaderMap, query: axum::extract::RawQuery| async move {
                     assert_eq!(headers["authorization"], "Bearer chatgpt-access");
                     assert_eq!(headers["chatgpt-account-id"], "acct-1");
-                    assert_eq!(query.0.as_deref(), Some("client_version=0.161.2"));
+                    assert_eq!(query.0.as_deref(), Some("client_version=99.0.0"));
                     (
                         [("content-type", "application/json")],
                         json!({"models": [{"slug": "gpt-6-luna", "visibility": "list"}]})
@@ -834,7 +807,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/models", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let models = list_models_at(&dir, &url, "0.161.2").await;
+        let models = list_models_at(&dir, &url, LISTING_CLIENT_VERSION).await;
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(

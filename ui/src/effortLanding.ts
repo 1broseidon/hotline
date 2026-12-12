@@ -13,7 +13,7 @@
  */
 
 /** Effort levels by how much they think, for levels two models' lists cannot place. */
-const LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 
 const isAuto = (level: string) => level.toLowerCase() === "default" || level.toLowerCase() === "auto";
 

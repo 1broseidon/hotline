@@ -31,6 +31,7 @@ pub(crate) mod antigravity;
 mod auth;
 pub(crate) mod briefing;
 pub(crate) mod catalog;
+pub(crate) mod codex_path;
 mod compaction;
 pub mod efforts;
 pub mod grok_build;
@@ -752,6 +753,18 @@ impl ChildAgent {
             .map_or(Ok(()), CapabilityLease::check)
     }
 
+    /// Whether a start that ended so failed on the child itself: it ran out
+    /// of time or erred once it had reached the child (its process could not
+    /// be spawned, or it had been spoken to). Only such a start of a Codex
+    /// teammate falls back to the adapter's own Codex; one Hotline refused
+    /// first would fail the same on any Codex.
+    fn failed_on_child<T>(
+        &self,
+        started: &Result<Result<T, String>, tokio::time::error::Elapsed>,
+    ) -> bool {
+        !matches!(started, Ok(Ok(_))) && self.live.reached_child.load(Ordering::SeqCst)
+    }
+
     fn kill_child(&self) {
         let task = lock(&self.live.connection_task).take();
         if let Some(task) = task {
@@ -855,6 +868,10 @@ impl Driver for ChildAgent {
             efforts::listed_by_agent(models::offer(&self.root, &self.backend_id).as_ref()),
             launch,
         );
+        // A Codex teammate runs on the desk's own Codex when it is newer
+        // than the one its adapter ships (`codex_path.rs`).
+        let (launch, pairing) =
+            codex_path::paired_launch_for(&self.root, &self.backend_id, launch).await;
         self.live.launched_always_approve.store(
             modes::launched_in(&self.backend_id, Some(&launch)).is_some(),
             Ordering::SeqCst,
@@ -866,8 +883,30 @@ impl Driver for ChildAgent {
         } else {
             self.bounds.first
         };
-        self.live.spawning();
-        let Ok(result) = tokio::time::timeout(bound, self.spawn(persona, &launch)).await else {
+        // A start on the installed Codex that does not open its session is
+        // made once more on the adapter's own, and that pairing is not tried
+        // again; any other start is made once.
+        let (launch, started) = codex_path::start_falling_back(
+            launch,
+            pairing,
+            |launch| {
+                *lock(&self.launch) = Some(launch.clone());
+                self.live.reached_child.store(false, Ordering::SeqCst);
+                self.live.spawning();
+                async move { tokio::time::timeout(bound, self.spawn(persona, &launch)).await }
+            },
+            |started| self.failed_on_child(started),
+            || {
+                if self.check_capability().is_err() {
+                    return false;
+                }
+                self.kill_child();
+                lock(&self.live.connection).take();
+                true
+            },
+        )
+        .await;
+        let Ok(result) = started else {
             return Ok(self.stalled(&launch, bound));
         };
         if result.is_err() {

@@ -1147,7 +1147,7 @@ fn npx(package: &str, extra: &[String]) -> Launch {
 /// tarball on disk, and a version that is not exact as a range or tag whose
 /// answer changes under the person. A name part starting with `.` or `_` is
 /// one npm itself will not publish.
-fn npm_pin(spec: &str) -> Option<(&str, &str)> {
+pub(super) fn npm_pin(spec: &str) -> Option<(&str, &str)> {
     if spec.contains(':') || spec.starts_with('-') || spec.contains("..") {
         return None;
     }

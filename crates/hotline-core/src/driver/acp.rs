@@ -858,7 +858,8 @@ impl Driver for ChildAgent {
         );
         // A Codex teammate runs on the desk's own Codex when it is newer
         // than the one its adapter ships (`codex_path.rs`).
-        let launch = codex_path::launch_for(&self.root, &self.backend_id, launch).await;
+        let (launch, pairing) =
+            codex_path::paired_launch_for(&self.root, &self.backend_id, launch).await;
         self.live.launched_always_approve.store(
             modes::launched_in(&self.backend_id, Some(&launch)).is_some(),
             Ordering::SeqCst,
@@ -870,8 +871,29 @@ impl Driver for ChildAgent {
         } else {
             self.bounds.first
         };
-        self.live.spawning();
-        let Ok(result) = tokio::time::timeout(bound, self.spawn(persona, &launch)).await else {
+        // A start on the installed Codex that does not open its session is
+        // made once more on the adapter's own, and that pairing is not tried
+        // again; any other start is made once.
+        let (launch, started) = codex_path::start_falling_back(
+            launch,
+            pairing,
+            |launch| {
+                *lock(&self.launch) = Some(launch.clone());
+                self.live.spawning();
+                async move { tokio::time::timeout(bound, self.spawn(persona, &launch)).await }
+            },
+            |started| !matches!(started, Ok(Ok(_))),
+            || {
+                if self.check_capability().is_err() {
+                    return false;
+                }
+                self.kill_child();
+                lock(&self.live.connection).take();
+                true
+            },
+        )
+        .await;
+        let Ok(result) = started else {
             return Ok(self.stalled(&launch, bound));
         };
         if result.is_err() {

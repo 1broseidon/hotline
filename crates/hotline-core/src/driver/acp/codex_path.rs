@@ -82,13 +82,26 @@ static INSTALLED: Mutex<Vec<Asked>> = Mutex::new(Vec::new());
 /// When each room last tried to locate each adapter's Codex.
 static LOCATING: Mutex<Vec<(PathBuf, String, Instant)>> = Mutex::new(Vec::new());
 
-/// The launch a Codex teammate's session, look or sign-in starts with: the
-/// adapter told to run the Codex on PATH when that is newer than its own.
-/// Any other launch is returned as it came, as is one whose environment,
-/// or the desk's own, already names a Codex.
+/// The launch a Codex teammate's look or sign-in starts with: the adapter
+/// told to run the Codex on PATH when that is newer than its own
+/// ([`paired_launch_for`]).
 pub(crate) async fn launch_for(root: &Path, backend_id: &str, launch: Launch) -> Launch {
+    paired_launch_for(root, backend_id, launch).await.0
+}
+
+/// The launch a Codex teammate's session starts with: the adapter told to
+/// run the Codex on PATH when that is newer than its own, and the pairing
+/// it was told to run, so a start that fails on it can fall back
+/// ([`start_falling_back`]). Any other launch is returned as it came, as is
+/// one whose environment, or the desk's own, already names a Codex, and one
+/// whose pairing has failed before.
+pub(crate) async fn paired_launch_for(
+    root: &Path,
+    backend_id: &str,
+    launch: Launch,
+) -> (Launch, Option<Pairing>) {
     if backend_id != super::plan::CODEX {
-        return launch;
+        return (launch, None);
     }
     // A test never runs, nor points an adapter at, the Codex of the machine
     // it runs on; it calls `launch_with` with one of its own.
@@ -101,23 +114,35 @@ pub(crate) async fn launch_for(root: &Path, backend_id: &str, launch: Launch) ->
     launch_with(root, backend_id, launch, codex.as_deref(), inherited).await
 }
 
-/// [`launch_for`] with the installed Codex already looked up, and whether
-/// the desk's own environment names one.
+/// An adapter and the installed Codex it was told to run: the adapter's
+/// package and what that Codex said its version was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pairing {
+    package: String,
+    installed: String,
+}
+
+/// The pairings a start failed on in this process, which are not tried
+/// again until the desk restarts or either side changes version.
+static FAILED: Mutex<Vec<Pairing>> = Mutex::new(Vec::new());
+
+/// [`paired_launch_for`] with the installed Codex already looked up, and
+/// whether the desk's own environment names one.
 async fn launch_with(
     root: &Path,
     backend_id: &str,
     launch: Launch,
     codex: Option<&Path>,
     inherited: bool,
-) -> Launch {
+) -> (Launch, Option<Pairing>) {
     if backend_id != super::plan::CODEX
         || inherited
         || launch.env.iter().any(|(name, _)| name == CODEX_PATH)
     {
-        return launch;
+        return (launch, None);
     }
     let (Some(codex), Some(package)) = (codex, adapter_package(&launch)) else {
-        return launch;
+        return (launch, None);
     };
     let Some(bundled) = bundled_version(root, &package) else {
         // Located only once the package is in npx's cache: a first start
@@ -125,10 +150,67 @@ async fn launch_with(
         if registry::started_before(root, &launch) {
             locate_in_background(root, &launch, package);
         }
-        return launch;
+        return (launch, None);
     };
-    let installed = installed_version(codex).await;
-    choose(launch, codex, installed.as_deref(), Some(&bundled))
+    let Some(installed) = installed_version(codex).await else {
+        return (launch, None);
+    };
+    let pairing = Pairing { package, installed };
+    if FAILED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&pairing)
+    {
+        return (launch, None);
+    }
+    let launch = choose(launch, codex, Some(&pairing.installed), Some(&bundled));
+    let paired = launch.env.iter().any(|(name, _)| name == CODEX_PATH);
+    (launch, paired.then_some(pairing))
+}
+
+/// Starts with `launch` by `attempt`, and when that start `failed` and the
+/// launch carried `pairing`, remembers the pairing as one that does not
+/// start, says so on stderr, and starts once more on the adapter's own
+/// Codex, after `again` has cleaned up the first try and said a second may
+/// run. The launch the start ended on, and how it ended.
+pub(crate) async fn start_falling_back<R, Fut>(
+    launch: Launch,
+    pairing: Option<Pairing>,
+    mut attempt: impl FnMut(Launch) -> Fut,
+    failed: impl Fn(&R) -> bool,
+    again: impl FnOnce() -> bool,
+) -> (Launch, R)
+where
+    Fut: std::future::Future<Output = R>,
+{
+    let first = attempt(launch.clone()).await;
+    let Some(pairing) = pairing.filter(|_| failed(&first)) else {
+        return (launch, first);
+    };
+    if !again() {
+        return (launch, first);
+    }
+    let bundled = fall_back(&pairing, launch);
+    let second = attempt(bundled.clone()).await;
+    (bundled, second)
+}
+
+/// Records `pairing` as one that does not start and gives `launch` back
+/// without the `CODEX_PATH` Hotline added, which leaves the adapter on its
+/// own Codex.
+fn fall_back(pairing: &Pairing, mut launch: Launch) -> Launch {
+    {
+        let mut failed = FAILED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !failed.contains(pairing) {
+            failed.push(pairing.clone());
+        }
+    }
+    eprintln!(
+        "[acp] {} did not start on the installed Codex ({}); starting it on its own Codex",
+        pairing.package, pairing.installed
+    );
+    launch.env.retain(|(name, _)| name != CODEX_PATH);
+    launch
 }
 
 /// The launch with `CODEX_PATH` set to `codex` when `installed` is a newer
@@ -224,18 +306,57 @@ fn bundled_version(root: &Path, package: &str) -> Option<String> {
     version_of(read_located(root).get(package)?)
 }
 
+/// Whether `file` is a path a located Codex may be read from: absolute,
+/// named `package.json`, and on this disk. The path comes from a file in the
+/// desk's cache, read on every Codex start, so a share is refused by its
+/// shape before anything opens it: on Windows only a drive-letter path is
+/// taken, never `\\host\…` or `\\?\UNC\…`, which would open a connection
+/// to a host of the writer's choosing; anywhere, a path opening with two
+/// slashes of either kind is refused.
+fn local_path(file: &Path) -> bool {
+    local_shape(&file.to_string_lossy(), cfg!(windows))
+        && file.is_absolute()
+        && file.file_name().is_some_and(|name| name == "package.json")
+}
+
+/// [`local_path`]'s test of a path's text alone, as on Windows or not: no
+/// two slashes of either kind first, and on Windows a drive letter first.
+fn local_shape(text: &str, windows: bool) -> bool {
+    let bytes = text.as_bytes();
+    let slash = |byte: u8| matches!(byte, b'\\' | b'/');
+    if bytes.len() >= 2 && slash(bytes[0]) && slash(bytes[1]) {
+        return false;
+    }
+    !windows
+        || (bytes.len() > 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && slash(bytes[2]))
+}
+
 /// The `version` of a Codex `package.json`, checked to be `@openai/codex`'s.
+/// Only a regular file is read: a FIFO would hold the start that reads it
+/// for good, and a device or a folder is no answer. On Unix it is opened
+/// without waiting and checked again once open, so one swapped in between
+/// the two looks is still refused.
 fn version_of(file: &Path) -> Option<String> {
     use std::io::Read;
-    if !file.is_absolute() || file.file_name()? != "package.json" {
+    if !local_path(file) || !std::fs::metadata(file).ok()?.is_file() {
+        return None;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let opened = options.open(file).ok()?;
+    if !opened.metadata().ok()?.is_file() {
         return None;
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .ok()?
-        .take(PACKAGE_MOST + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    opened.take(PACKAGE_MOST + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > PACKAGE_MOST {
         return None;
     }
@@ -388,7 +509,9 @@ mod tests {
     }
 
     async fn started(root: &Path, codex: Option<&Path>) -> Launch {
-        launch_with(root, "codex-acp", adapter(), codex, false).await
+        launch_with(root, "codex-acp", adapter(), codex, false)
+            .await
+            .0
     }
 
     #[tokio::test]
@@ -439,11 +562,12 @@ mod tests {
         bundled(&root, "0.176.1");
         let mut own = adapter();
         own.env.push((CODEX_PATH.into(), "/opt/codex".into()));
-        let launch = launch_with(&root, "codex-acp", own.clone(), Some(&codex), false).await;
-        assert_eq!(launch, own);
+        let (launch, pairing) =
+            launch_with(&root, "codex-acp", own.clone(), Some(&codex), false).await;
+        assert_eq!((launch, pairing), (own, None));
         // Named in the desk's own environment, which the adapter inherits.
         let inherited = launch_with(&root, "codex-acp", adapter(), Some(&codex), true).await;
-        assert_eq!(inherited, adapter());
+        assert_eq!(inherited, (adapter(), None));
     }
 
     #[tokio::test]
@@ -452,7 +576,7 @@ mod tests {
         let codex = installed(&root, "0.177.3");
         bundled(&root, "0.176.1");
         for backend in ["claude-acp", "gemini", "grok-build", "muse-acp"] {
-            let launch = launch_with(&root, backend, adapter(), Some(&codex), false).await;
+            let (launch, _) = launch_with(&root, backend, adapter(), Some(&codex), false).await;
             assert_eq!(named(&launch), None, "{backend}");
             assert_eq!(launch_for(&root, backend, adapter()).await, adapter());
         }
@@ -460,7 +584,7 @@ mod tests {
         let mut other = adapter();
         other.command = "/opt/codex-acp".into();
         other.args.clear();
-        let launch = launch_with(&root, "codex-acp", other.clone(), Some(&codex), false).await;
+        let (launch, _) = launch_with(&root, "codex-acp", other.clone(), Some(&codex), false).await;
         assert_eq!(launch, other);
     }
 
@@ -533,6 +657,91 @@ mod tests {
         assert_eq!(bundled_version(&root, PACKAGE), None);
     }
 
+    /// A start that fails on the installed Codex is started once more on
+    /// the adapter's own, says so, and the pairing is not tried again; a
+    /// start that works, or one Hotline did not pair, is started once.
+    #[tokio::test]
+    async fn a_pairing_that_does_not_start_falls_back_to_the_adapters_own_codex() {
+        let root = scratch("fall-back");
+        let codex = installed(&root, "0.177.4");
+        bundled(&root, "0.176.1");
+        let (launch, pairing) =
+            launch_with(&root, "codex-acp", adapter(), Some(&codex), false).await;
+        assert!(named(&launch).is_some());
+        let pairing = pairing.expect("paired");
+
+        let tried = std::cell::RefCell::new(Vec::new());
+        let attempt = |launch: Launch| {
+            tried.borrow_mut().push(named(&launch).map(str::to_string));
+            let works = named(&launch).is_none();
+            async move { works }
+        };
+        let (ended, worked) = start_falling_back(
+            launch.clone(),
+            Some(pairing.clone()),
+            attempt,
+            |works| !works,
+            || true,
+        )
+        .await;
+        assert!(worked);
+        assert_eq!(ended, adapter());
+        assert_eq!(
+            tried.borrow().as_slice(),
+            [Some(codex.to_string_lossy().into_owned()), None]
+        );
+        // The next start is on the adapter's own Codex from the outset.
+        let (next, paired) = launch_with(&root, "codex-acp", adapter(), Some(&codex), false).await;
+        assert_eq!((next, paired), (adapter(), None));
+
+        // Nothing failed, or nothing Hotline paired: one start.
+        tried.borrow_mut().clear();
+        let (_, worked) =
+            start_falling_back(adapter(), None, attempt, |works| !works, || true).await;
+        assert!(worked);
+        assert_eq!(tried.borrow().len(), 1);
+        // The first try could not be cleaned up: no second.
+        tried.borrow_mut().clear();
+        let (ended, worked) = start_falling_back(
+            launch.clone(),
+            Some(pairing),
+            attempt,
+            |works| !works,
+            || false,
+        )
+        .await;
+        assert!(!worked);
+        assert_eq!(ended, launch);
+        assert_eq!(tried.borrow().len(), 1);
+    }
+
+    /// What the cache names is read only as a regular file: a FIFO is
+    /// refused at once rather than held open on, and so is a folder.
+    #[test]
+    fn only_a_regular_file_is_read_for_the_adapters_codex() {
+        let root = scratch("not-a-file");
+        let fifo_dir = root.join("fifo");
+        std::fs::create_dir_all(&fifo_dir).unwrap();
+        let fifo = fifo_dir.join("package.json");
+        let path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: `path` is a valid C string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let (done, read) = std::sync::mpsc::channel();
+        let file = fifo.clone();
+        std::thread::spawn(move || done.send(version_of(&file)).unwrap());
+        assert_eq!(
+            read.recv_timeout(Duration::from_secs(5))
+                .expect("a FIFO is not waited on"),
+            None
+        );
+        keep_located(&root, PACKAGE, &fifo);
+        assert_eq!(bundled_version(&root, PACKAGE), None);
+
+        let folder = root.join("folder/package.json");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(version_of(&folder), None);
+    }
+
     #[test]
     fn a_version_line_reads_as_its_release() {
         assert_eq!(release("codex-cli 0.177.3"), Some((0, 177, 3)));
@@ -540,5 +749,32 @@ mod tests {
         assert_eq!(release("0.176.1"), Some((0, 176, 1)));
         assert_eq!(release("codex-cli 1.2"), None);
         assert_eq!(release("not a version"), None);
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::local_shape;
+
+    /// A share is refused by the path's shape, on Windows and off it; on
+    /// Windows only a drive-letter path is taken.
+    #[test]
+    fn a_share_is_never_a_place_the_adapters_codex_is_read_from() {
+        for windows in [true, false] {
+            for share in [
+                r"\\host\share\package.json",
+                r"\\?\UNC\host\share\package.json",
+                r"\\?\C:\npm\package.json",
+                "//host/share/package.json",
+                r"\/host/share/package.json",
+            ] {
+                assert!(!local_shape(share, windows), "{share}");
+            }
+        }
+        assert!(local_shape(r"C:\Users\a\package.json", true));
+        assert!(local_shape("C:/Users/a/package.json", true));
+        assert!(!local_shape("/Users/a/package.json", true));
+        assert!(!local_shape(r"\Users\a\package.json", true));
+        assert!(local_shape("/Users/a/package.json", false));
     }
 }

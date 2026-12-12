@@ -136,6 +136,12 @@ impl Desk {
     pub(crate) fn refresh_models_in_background(&self) {
         let root = self.log.root().to_path_buf();
         let live = crate::room::models_dev(&self.log);
+        {
+            let mut backoff = unlisted_backoff();
+            for (credential, _) in self.vault.accounts() {
+                backoff.forget(&credential.id);
+            }
+        }
         if live {
             crate::models::live::load(&root);
         } else {
@@ -1388,6 +1394,8 @@ impl RoomHandle for Desk {
             .vault
             .connection(provider_id)
             .ok_or_else(|| format!("There is no connection for {provider_id}."))?;
+        // Pressed for this account: the sweep's wait on it starts over.
+        unlisted_backoff().forget(&credential.id);
         // models.dev is read alongside, so a model the provider just added
         // shows its levels in this same list rather than on the next press.
         use crate::models::live::{ON_REFRESH, REFRESH_WAITS, Refreshed, refresh};
@@ -1901,7 +1909,7 @@ impl RoomHandle for Desk {
 }
 
 /// One account's models, as its provider lists them now: the call the
-/// Refresh key makes, and the start's sweep ([`refresh_listings`]).
+/// Refresh key makes, and each sweep's ([`refresh_listings`]).
 async fn list_account(
     provider_id: &str,
     client: Client,
@@ -1971,8 +1979,8 @@ fn mark_listed(root: &Path) {
     }
 }
 
-/// How long the start's sweep gives one account's listing, the slowest
-/// of them included (a ChatGPT sign-in first asks Codex its version).
+/// How long a sweep gives one account's listing, the slowest of them
+/// included (a ChatGPT sign-in may first refresh its token).
 const LISTING_BOUND: Duration = Duration::from_secs(45);
 
 /// How often an open desk sweeps its models again ([`sweep_models`]).
@@ -2016,7 +2024,7 @@ enum Sweep {
     /// listing, and every ChatGPT sign-in.
     All,
     /// Each ChatGPT sign-in whose listing has never succeeded, whose picker
-    /// shows the bundled models until one does.
+    /// shows the bundled models until one does, when its [`Backoff`] lets.
     Unlisted,
     /// Every ChatGPT sign-in: a Codex catalogue named a model none of their
     /// listings has ([`codex_news`]).
@@ -2070,27 +2078,58 @@ fn sweep_accounts(
 /// it had: nobody is watching to see a picker empty. Whether any list
 /// changed.
 async fn refresh_listings(vault: &Vault, sweep: Sweep) -> bool {
-    let due = sweep_accounts(vault, sweep);
+    refresh_listings_with(
+        vault,
+        sweep,
+        std::time::Instant::now(),
+        |provider_id, client, auth| async move { list_account(&provider_id, client, auth).await },
+    )
+    .await
+}
+
+/// [`refresh_listings`] at `now`, each account listed by `list`. A sign-in
+/// with no list of its own is asked by [`Sweep::Unlisted`] only when its
+/// [`Backoff`] lets it, and each try at one that keeps no list (a failed
+/// listing, or an empty one) doubles its wait.
+async fn refresh_listings_with<F, Fut>(
+    vault: &Vault,
+    sweep: Sweep,
+    now: std::time::Instant,
+    list: F,
+) -> bool
+where
+    F: Fn(String, Client, ProviderAuth) -> Fut,
+    Fut:
+        std::future::Future<Output = Result<Vec<crate::providers::discovery::ListedModel>, String>>,
+{
+    let mut due = sweep_accounts(vault, sweep);
+    if sweep == Sweep::Unlisted {
+        let backoff = unlisted_backoff();
+        due.retain(|(credential, ..)| backoff.may_try(&credential.id, now));
+    }
+    let list = &list;
     let listings = due
         .into_iter()
         .map(|(credential, client, auth, had)| async move {
             let listed = tokio::time::timeout(
                 LISTING_BOUND,
-                list_account(&credential.provider_id, client, auth),
+                list(credential.provider_id.clone(), client, auth),
             )
             .await
             .unwrap_or_else(|_| Err("timed out".into()));
-            match listed {
-                Ok(models) if models.is_empty() && !had.is_empty() => false,
-                Ok(models) if models == had => false,
+            // Whether the account has a list of its own after this, and
+            // whether that list changed.
+            let (kept, changed) = match listed {
+                Ok(models) if models.is_empty() && !had.is_empty() => (true, false),
+                Ok(models) if models == had => (!had.is_empty(), false),
                 Ok(models) => match vault.cache_discovery(&credential.id, &models) {
-                    Ok(()) => true,
+                    Ok(()) => (true, true),
                     Err(error) => {
                         eprintln!(
                             "[models] {}'s new list was not kept: {error}",
                             credential.provider_id
                         );
-                        false
+                        (false, false)
                     }
                 },
                 Err(error) => {
@@ -2098,14 +2137,66 @@ async fn refresh_listings(vault: &Vault, sweep: Sweep) -> bool {
                         "[models] {} was not listed again: {error}",
                         credential.provider_id
                     );
-                    false
+                    (false, false)
+                }
+            };
+            if had.is_empty() {
+                let mut backoff = unlisted_backoff();
+                if kept {
+                    backoff.forget(&credential.id);
+                } else {
+                    backoff.failed(&credential.id, now);
                 }
             }
+            changed
         });
     futures_util::future::join_all(listings)
         .await
         .into_iter()
         .any(|changed| changed)
+}
+
+/// The first wait after a sign-in with no list of its own failed to list:
+/// one sweep.
+const UNLISTED_FIRST_WAIT: Duration = SWEEP_EVERY;
+
+/// The longest wait between tries at a sign-in with no list of its own:
+/// the full sweep's own spacing.
+const UNLISTED_LONGEST_WAIT: Duration = crate::models::live::AT_START;
+
+/// When each sign-in with no list of its own may be tried again, by its
+/// credential id, and how long it last waited. A revoked sign-in would
+/// otherwise be tried every sweep for good, each try a token refresh at the
+/// provider. In memory: a desk that starts again tries each at once.
+#[derive(Default)]
+struct Backoff(HashMap<String, (std::time::Instant, Duration)>);
+
+impl Backoff {
+    fn may_try(&self, id: &str, now: std::time::Instant) -> bool {
+        self.0.get(id).is_none_or(|(next, _)| now >= *next)
+    }
+
+    /// A try that kept no list: the next waits twice as long as the last,
+    /// [`UNLISTED_FIRST_WAIT`] at first and never more than
+    /// [`UNLISTED_LONGEST_WAIT`].
+    fn failed(&mut self, id: &str, now: std::time::Instant) {
+        let wait = self.0.get(id).map_or(UNLISTED_FIRST_WAIT, |(_, last)| {
+            last.saturating_mul(2).min(UNLISTED_LONGEST_WAIT)
+        });
+        self.0.insert(id.to_string(), (now + wait, wait));
+    }
+
+    /// A list kept, the desk started, or the person pressed Refresh: the
+    /// next sweep may try it.
+    fn forget(&mut self, id: &str) {
+        self.0.remove(id);
+    }
+}
+
+static UNLISTED: std::sync::LazyLock<Mutex<Backoff>> = std::sync::LazyLock::new(Mutex::default);
+
+fn unlisted_backoff() -> std::sync::MutexGuard<'static, Backoff> {
+    UNLISTED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Lists every ChatGPT sign-in again now ([`Sweep::ChatGpt`]). Whether any
@@ -2848,6 +2939,69 @@ mod tests {
         assert_eq!(asked(Sweep::Unlisted), [never]);
         assert_eq!(asked(Sweep::ChatGpt), both);
         assert!(!asked(Sweep::All).contains(&keyed.id));
+    }
+
+    /// Tries at a sign-in with no list of its own wait twice as long after
+    /// each that keeps none, from one sweep up to half a day, and a kept
+    /// list starts it over.
+    #[test]
+    fn a_sign_in_that_will_not_list_is_tried_less_and_less_often() {
+        use std::time::{Duration, Instant};
+        let mut backoff = super::Backoff::default();
+        let start = Instant::now();
+        let mut at = start;
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            assert!(backoff.may_try("a", at));
+            backoff.failed("a", at);
+            let (next, wait) = backoff.0["a"];
+            assert!(!backoff.may_try("a", next.checked_sub(Duration::from_secs(1)).unwrap()));
+            waits.push(wait.as_secs() / 60);
+            at = next;
+        }
+        assert_eq!(waits, [30, 60, 120, 240, 480, 720, 720, 720]);
+        assert!(backoff.may_try("b", start), "each sign-in waits on its own");
+        backoff.forget("a");
+        assert!(backoff.may_try("a", start));
+        backoff.failed("a", start);
+        assert_eq!(backoff.0["a"].1, Duration::from_mins(30));
+    }
+
+    /// A ChatGPT sign-in whose listing comes back empty has kept no list:
+    /// that is a failed try, and the sweeps after it wait. One that lists
+    /// keeps its list and is waited on no more.
+    #[tokio::test]
+    async fn an_empty_listing_is_a_failed_try_and_a_list_ends_the_wait() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::open(root.path(), Log::open(root.path())).unwrap();
+        let login = chatgpt_login(&vault, "Work");
+        let asked = AtomicUsize::new(0);
+        let answer = Mutex::new(Vec::new());
+        let list = |_: String, _: crate::models::Client, _: ProviderAuth| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            let models = answer.lock().unwrap().clone();
+            async move { Ok(models) }
+        };
+        let sweep =
+            |now: Instant| super::refresh_listings_with(&vault, super::Sweep::Unlisted, now, &list);
+        let start = Instant::now();
+        assert!(!sweep(start).await);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(vault.read_discovery(&login).is_none());
+        assert!(!sweep(start + Duration::from_mins(29)).await);
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "waiting");
+        assert!(!sweep(start + Duration::from_mins(30)).await);
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert!(!sweep(start + Duration::from_mins(89)).await);
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "waiting twice as long");
+
+        *answer.lock().unwrap() = vec![listed("gpt-6.3-astra")];
+        assert!(sweep(start + Duration::from_mins(90)).await);
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+        assert!(vault.read_discovery(&login).is_some());
+        assert!(super::unlisted_backoff().may_try(&login, start));
     }
 
     /// A ChatGPT sign-in's first list, read as it signs in, is kept before

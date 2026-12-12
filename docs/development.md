@@ -616,7 +616,7 @@ everywhere.
 | AppImage | `0.49.0-beta.1`, in its file name | the format has no version order; the updater replaces the file |
 | deb | `0.49.0~beta.1` | dpkg reads `0.49.0-beta.1` as version `0.49.0` at revision `beta.1`, which is newer than `0.49.0`. The workflow rewrites the one `Version:` line (`scripts/deb_version.py`) and signs the package again |
 | rpm | version `0.49.0`, release `0.beta.1` | `-` cannot be in an rpm version, and the bundler refuses one. Release `0.beta.1` sorts before the final's release `1`, so `rpm -U` takes the final as an upgrade. The workflow packs the rpm in a step of its own with that label and signs it again under the semver |
-| Server archive | `0.49.0-beta.1`, in its file name | `hotline update` reads only Stable's manifest and refuses a pre-release for `--version`, so a server gets a beta only when someone unpacks one by hand; it then moves to the final by `hotline update`, which compares by semver |
+| Server archive | `0.49.0-beta.1`, in its file name | `hotline update` reads only Stable's manifest and refuses a pre-release for `--version`, so use the installer with `--server --track beta` for each Beta update. It reads the desktop Beta pointer and verifies the matching server archive against the release checksums |
 
 The rpm mapping must not change in the middle of a release's betas: rpm
 sorts `0.49.0~beta.2` (the form a later bundler writes by itself) before

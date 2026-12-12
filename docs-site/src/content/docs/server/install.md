@@ -104,6 +104,25 @@ stops, the desk starts it again at the next page; one that keeps stopping
 waits first, from a second doubling up to a minute, and the teammate is told
 how long.
 
+## Beta releases
+
+The server installer uses Stable by default. To install or update to the
+release offered to desktops on Beta, run:
+
+```sh
+curl -fsSL https://hotline.dev/install | sh -s -- --server --track beta
+```
+
+Add `--relay` for a relay-only server. Beta can point to a final release
+when there is no newer beta. The choice lasts for one run: repeat the
+command for each Beta update. `hotline update` still follows Stable only.
+
+Back up the room and both binaries first. The installer restarts the service
+and doesn't restore the old binaries if startup fails. If Stable is older
+than your installed beta, wait for it to catch up. Neither track will
+replace a known newer version, even with `--force`. To pin a specific release,
+use `--version` instead of `--track`.
+
 ## Update a server
 
 For a server installed at `/usr/local/bin/hotline` with the `hotline` systemd

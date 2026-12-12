@@ -7,6 +7,7 @@
 #                                a relay only, for a Raspberry Pi say: no agents
 #
 # Server options, asked for when they are missing and a terminal is attached:
+#   --track stable|beta          select a server release for this run (default: stable)
 #   --listen IP:PORT             one local address and a fixed port
 #   --public-url https://HOST:PORT  where phones reach the desk
 #   --browser                    a web browser for teammates without a computer:
@@ -21,7 +22,8 @@
 #                                account here, else the hotline service account;
 #                                --user hotline asks for the service account)
 # Either mode takes --version X.Y.Z, --yes (skip confirmation), and --force
-# (reinstall even the same version). For future server updates: sudo hotline update.
+# (reinstall even the same version). Use --version instead of --track to pin.
+# For future Stable server updates: sudo hotline update.
 #
 # Windows: irm https://hotline.dev/install.ps1 | iex
 # Docs: https://hotline.dev/docs/
@@ -170,7 +172,11 @@ ask() {
 has_tty() { (: </dev/tty) 2>/dev/null; }
 
 latest_version() {
-    fetch "$RELEASES/latest/download/latest.json" "$work/latest.json"
+    url="$RELEASES/latest/download/latest.json"
+    if [ "$track" = beta ]; then
+        url=https://raw.githubusercontent.com/1Broseidon/hotline/update-tracks/beta.json
+    fi
+    fetch "$url" "$work/latest.json"
     sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$work/latest.json" | head -n 1
 }
 
@@ -271,8 +277,28 @@ installed_version() {
     [ -n "$current" ] || current=unknown
 }
 
+# Like scripts/release_version.py: compare the three numbers first, then
+# the beta number. A final comes after every beta of the same release.
+check_server_track() {
+    release='(0|[1-9][0-9]*)'
+    pattern="^$release\\.$release\\.$release"
+    [ "$track" != beta ] || pattern="$pattern(-beta\\.[1-9][0-9]*)?"
+    printf '%s\n' "$version" | grep -Eq "${pattern}$" || fail "invalid ${track:-stable} release: $version"
+    [ -n "$installed" ] && [ "$current" != unknown ] || return 0
+    awk -v have="$current" -v want="$version" 'BEGIN {
+        split(have, a, /[.-]/); split(want, b, /[.-]/)
+        for (i = 1; i <= 3; i++) {
+            if (a[i]+0 != b[i]+0) exit (a[i]+0 > b[i]+0)
+        }
+        if (b[4] == "beta") exit (a[4] != "beta" || a[5]+0 > b[5]+0)
+    }' || fail "${track:-stable} would downgrade Hotline $current to $version; use --version for an intentional downgrade"
+}
+
 confirm_install() {
     installed_version
+    if [ "$mode" = server ] && [ -z "$pinned" ]; then
+        check_server_track
+    fi
     if [ -n "$installed" ]; then
         say "Hotline $current is installed; $version is available."
         if [ "$current" = "$version" ] && [ -z "$force" ]; then
@@ -542,7 +568,11 @@ server() {
     say ""
     as_desk /usr/local/bin/hotline status || true
     say ""
-    say "Next time, update with: sudo hotline update (or sudo hotline update --check)"
+    if [ "$track" = beta ]; then
+        say "For Beta updates, rerun the installer with --server ${relay:+--relay }--track beta. hotline update follows Stable only."
+    else
+        say "Next time, update with: sudo hotline update (or sudo hotline update --check)"
+    fi
     if [ -z "$fresh" ]; then
         as_root rm -f "$UNIT.previous"
         say "Hotline $version is running, with the same room and pairings."
@@ -593,6 +623,7 @@ server() {
 main() {
     set -eu
     mode=desktop
+    track=
     version=
     listen=
     public_url=
@@ -609,7 +640,13 @@ main() {
             -y | --yes) yes=1 ;;
             --force) force=1 ;;
             --version) version=${2:?--version needs a value}; shift ;;
+            --version=) fail "--version needs a value" ;;
             --version=*) version=${1#*=} ;;
+            --track | --track=*)
+                [ -z "$track" ] || fail "use --track only once"
+                if [ "$1" = --track ]; then shift; track=${1:-}; else track=${1#*=}; fi
+                case "$track" in stable | beta) ;; *) fail "--track needs stable or beta" ;; esac
+                ;;
             --listen) listen=${2:?--listen needs a value}; shift ;;
             --listen=*) listen=${1#*=} ;;
             --public-url) public_url=${2:?--public-url needs a value}; shift ;;
@@ -617,7 +654,8 @@ main() {
             --user) run_as=${2:?--user needs a value}; shift ;;
             --user=*) run_as=${1#*=} ;;
             -h | --help)
-                say "usage: install [--server [--relay] [--listen IP:PORT] [--public-url https://HOST:PORT] [--user NAME] [--browser]] [--version X.Y.Z] [--yes] [--force]"
+                say "usage: install [--server [--track stable|beta] [--relay] [--listen IP:PORT] [--public-url https://HOST:PORT] [--user NAME] [--browser]] [--version X.Y.Z] [--yes] [--force]"
+                say "--track selects a server release once (default: stable); use it instead of --version."
                 say "Docs: https://hotline.dev/docs/"
                 return
                 ;;
@@ -628,12 +666,18 @@ main() {
     if [ "$mode" = desktop ] && [ -n "$listen$public_url$run_as$relay$browser" ]; then
         fail "--relay, --listen, --public-url, --user and --browser are for --server"
     fi
+    if [ -n "$track" ]; then
+        [ "$mode" = server ] || fail "--track is for --server"
+        [ -z "$version" ] || fail "use --track or --version, not both"
+    fi
+    pinned=$version
     need curl
     need tar
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     [ -n "$version" ] || version=$(latest_version)
-    [ -n "$version" ] || fail "could not find the latest release"
+    [ -n "$version" ] || fail "could not find the latest ${track:-stable} release"
+    case "$version" in *[!0-9a-zA-Z.-]*) fail "invalid version" ;; esac
     version=${version#v}
     printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$' || fail "invalid version $version"
     # Already on this release with --browser, but without the helper beside

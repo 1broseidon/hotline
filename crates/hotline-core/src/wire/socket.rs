@@ -763,6 +763,26 @@ async fn answered(
         Ok(command) if !seat.permits(&command) => {
             declined(id, Refused::because(FORBIDDEN, seat.refusal(&command)))
         }
+        Ok(Command::RemoteRelay { desk_id, .. })
+            if !matches!(seat, Seat::Desk | Seat::DesktopOwner) =>
+        {
+            let Some(remote) = parts.remote.upgrade() else {
+                return replied(
+                    id,
+                    Err("Remote access is not available in this room.".into()),
+                    false,
+                );
+            };
+            let Some(result) = remote.relay_when_automatic(desk_id) else {
+                let why = if seat == Seat::Owner {
+                    super::seat::PAIR_AGAIN
+                } else {
+                    super::seat::AT_A_DESK
+                };
+                return declined(id, Refused::because(FORBIDDEN, why));
+            };
+            replied(id, result.map(|status| json!(status)), false)
+        }
         Ok(Command::LinkPreview { url }) => {
             let card = crate::link_preview::preview(log, &url).await;
             replied(id, Ok(json!(card)), false)

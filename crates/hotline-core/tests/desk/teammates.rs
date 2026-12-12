@@ -930,4 +930,15 @@ async fn a_space_is_a_desk_identity_not_a_matching_name() {
     assert_eq!(read["result"], renamed["result"]);
     let read = studio.call("spaces.status", json!({})).await;
     assert_eq!(read["result"], first["result"]);
+    let stale = studio
+        .call("spaces.leave", json!({"id": other["result"]["id"]}))
+        .await;
+    assert_eq!(stale["ok"], false);
+    let left = studio
+        .call("spaces.leave", json!({"id": first["result"]["id"]}))
+        .await;
+    assert_eq!(left["ok"], true, "{left}");
+    let read = studio.call("spaces.status", json!({})).await;
+    assert_eq!(read["ok"], true);
+    assert!(read["result"].is_null());
 }

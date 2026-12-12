@@ -298,6 +298,9 @@ pub enum Command {
     /// Name the Space on this desk. Naming a private desk starts a new Space.
     #[serde(rename = "spaces.rename")]
     SpacesRename { name: String },
+    /// Leave the named Space only after removing every team link.
+    #[serde(rename = "spaces.leave")]
+    SpacesLeave { id: String },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]

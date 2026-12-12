@@ -2675,6 +2675,17 @@ it lets a colleague use another's tools.
   link and peer key again for cached names, sends, files, replies and retries.
   Message switches and recipient approvals still apply. Legacy links pause;
   unlink and link again deliberately. Unlink does not erase old conversations.
+- **Leaving:** On invitations and nearby links, show that an ungrouped desk
+  joins the other desk’s Space. Only a desktop may leave. Verify the expected
+  Space ID and refuse even pending links under the link and membership locks.
+  See `an_invited_desk_can_leave_after_unlinking_and_join_another_space`.
+- **Re-linking:** Before the first binding, close any open messages left
+  behind by an old restore and revoke the peer’s old standing approvals.
+  A reconnect to an existing binding keeps current work. See
+  `relinking_a_desk_does_not_revive_orphaned_mail_or_grants`.
+- **Relay choice:** Only a local desk or a paired desktop owner may set
+  a link policy or redirect a forced route. Check the saved policy under
+  the same lock as the write. See `only_a_desk_can_set_or_redirect_a_forced_link_relay`.
 - **Limits:** No transitive grants or automatic desk moves. Membership can
   persist after a failed final acknowledgement, but cannot authorize a new
   pending link. The switcher is a view for the owner, not an OS sandbox for

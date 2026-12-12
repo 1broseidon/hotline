@@ -19,6 +19,87 @@ fn paired_phones_can_group_their_desks_but_never_change_membership() {
     }
 }
 
+#[test]
+fn space_membership_requires_both_the_reserved_id_and_kind() {
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path());
+    let space = json!({"id": "12345678-1234-4123-8123-123456789abc", "name": "Work"});
+    let write = |id, kind, deleted| {
+        log.append(
+            &StreamId::Room,
+            &json!({"id": id, "kind": kind, "space": space, "deleted": deleted}),
+        )
+        .unwrap();
+    };
+    write("other", "desk_space", false);
+    assert!(crate::spaces::stored(&log).unwrap().is_none());
+    write("desk_space", "desk_space", false);
+    assert_eq!(crate::spaces::stored(&log).unwrap().unwrap().name, "Work");
+    for deleted in [false, true] {
+        write("desk_space", "setting", deleted);
+        assert!(crate::spaces::stored(&log).is_err());
+        assert!(crate::spaces::ensure(&log).is_err());
+    }
+}
+
+#[tokio::test]
+async fn only_a_desk_can_set_or_redirect_a_forced_link_relay() {
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path());
+    let room: Arc<dyn RoomHandle> = Arc::new(Quiet::new());
+    let agents = crate::wire::Agents {
+        log: log.clone(),
+        room: room.clone(),
+        parts: Parts::default(),
+    };
+    let store = Arc::new(crate::credentials::MemoryStore::default());
+    let remote = crate::remote::Remote::open_with_store(root.path(), agents, store).unwrap();
+    let parts = Parts {
+        remote: Arc::downgrade(&remote),
+        ..Parts::default()
+    };
+    // Keep Remote off: a saved forced route is protected even while offline.
+    std::fs::write(
+        root.path().join("relays.json"),
+        json!([
+            {"deskId":"a", "name":"A", "url":"https://a.invalid", "deskKey":"a"},
+            {"deskId":"b", "name":"B", "url":"https://b.invalid", "deskKey":"b"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let ask = |seat, params: Value| {
+        remote_control_answer(
+            seat,
+            &room,
+            &log,
+            &parts,
+            json!({"id": 1, "cmd": "remote.relay", "params": params}),
+        )
+    };
+    let force = json!({"deskId":"a", "linksRelayOnly":true});
+    let change = json!({"deskId":"b"});
+    let automatic = json!({"deskId":"b", "linksRelayOnly":false});
+    for seat in [Seat::Owner, Seat::PhoneOwner] {
+        assert_eq!(ask(seat, change.clone()).await["ok"], true);
+        assert_eq!(ask(seat, force.clone()).await["code"], FORBIDDEN);
+    }
+    assert_eq!(ask(Seat::Desk, force).await["ok"], true);
+    for seat in [Seat::Owner, Seat::PhoneOwner, Seat::Phone, Seat::Link] {
+        for params in [change.clone(), automatic.clone(), json!({})] {
+            let result = ask(seat, params).await;
+            assert_eq!(result["code"], FORBIDDEN, "{seat:?}: {result}");
+        }
+    }
+    let saved = remote.status().relay.unwrap();
+    assert!(saved.links_relay_only);
+    assert_eq!(saved.desk_id, "a");
+    assert_eq!(ask(Seat::DesktopOwner, change).await["ok"], true);
+    assert!(remote.status().relay.unwrap().links_relay_only);
+    assert_eq!(ask(Seat::DesktopOwner, automatic).await["ok"], true);
+    assert!(!remote.status().relay.unwrap().links_relay_only);
+}
+
 /// Every command of the desk-only set, once each.
 fn desk_only() -> Vec<Command> {
     let pairing = |kind| Command::RemotePairing {
@@ -30,6 +111,11 @@ fn desk_only() -> Vec<Command> {
     vec![
         Command::SpacesRename {
             name: "Work".into(),
+        },
+        Command::SpacesLeave { id: "space".into() },
+        Command::RemoteRelay {
+            desk_id: Some("grizzly".into()),
+            links_relay_only: Some(true),
         },
         pairing(PairKind::Desktop),
         pairing(PairKind::Desk),
@@ -155,7 +241,12 @@ fn desk_only_in_052() -> Vec<(Command, bool)> {
                 command,
                 Command::RemotePairing { kind: Some(_), .. }
                     | Command::RemoteConfirm { .. }
+                    | Command::RemoteRelay {
+                        links_relay_only: Some(_),
+                        ..
+                    }
                     | Command::SpacesRename { .. }
+                    | Command::SpacesLeave { .. }
                     | Command::DesksLinkWith { .. }
             );
             (command, !new)
@@ -172,9 +263,9 @@ fn a_grant_from_before_kinds_keeps_each_052_command_and_is_refused_each_new_one(
     let before_kinds = Seat::for_device(WireRole::Owner, None);
     assert_eq!(before_kinds, Seat::Owner);
     let table = desk_only_in_052();
-    // Seven of the desk-only set were 0.52's, five are new.
+    // Seven of the desk-only set were 0.52's, seven are new.
     assert_eq!(table.iter().filter(|(_, old)| *old).count(), 7);
-    assert_eq!(table.iter().filter(|(_, old)| !*old).count(), 5);
+    assert_eq!(table.iter().filter(|(_, old)| !*old).count(), 7);
     for (command, in_052) in &table {
         let kept = *in_052 && owner_in_052(command);
         assert_eq!(before_kinds.permits(command), kept, "{command:?}");

@@ -29,6 +29,8 @@ const CODE_MISMATCH = "That code doesn't match";
 /** What a found claim's card leaves behind when the typed code was not that desk's: the claim is gone. */
 const CODE_CLOSED = "Wrong code. Nothing linked";
 
+export const SPACE_JOIN_NOTICE = "A desk without a Space joins the other desk’s Space. If neither has one, they create Personal. Both desks share their teammate lists.";
+
 /** What is typed on a found claim's card, kept as the other desk shows it: digits only, 482 913. */
 function groupedCode(typed: string): string {
 	const digits = typed.replace(/[^0-9]/g, "").slice(0, 6);
@@ -644,6 +646,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 			{status && (status.enabled || desktops.length > 0) && (
 				<section aria-label="Desktop pairing">
 					<Group title="Desktops" count={desktops.length}>
+						{status.enabled && invite?.kind === "desk" && !inviteExpired && <Footnote>{SPACE_JOIN_NOTICE}</Footnote>}
 						{status.enabled && invite && claim === null && !inviteExpired && (
 							<section className="set-callout set-pairing" aria-label="Invitation">
 								<div className="set-pairing-words">

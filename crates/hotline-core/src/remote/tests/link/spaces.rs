@@ -64,6 +64,57 @@ async fn an_owner_link_adopts_the_grouped_desk_in_either_direction() {
 }
 
 #[tokio::test]
+async fn relinking_a_desk_does_not_revive_orphaned_mail_or_grants() {
+    use crate::contract::{InboxOutcome, InboxState};
+    use crate::log::StreamId;
+    use crate::store::inbox;
+
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let id = grizzly.remote.status_desktop_id();
+    let peer = laptop.remote.status_desktop_id();
+    let sender = format!("{peer}/clementine");
+    let recipient = format!("{id}/lou");
+    let link = || laptop.remote.link(&id, expected(&laptop, &grizzly));
+    link().await.unwrap();
+    until("both rosters", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+    grizzly.room.allow_sender("lou", &sender).unwrap();
+    sent_across(&laptop.room, "clementine", "Lou", "Old project").await;
+    let received = inbox::of(&grizzly.log, "lou").remove(0);
+    let sent = inbox::of(&laptop.log, &recipient).remove(0);
+    assert!(!received.held);
+    laptop.remote.unlink(&id).await.unwrap();
+    until("unlinked", || linked::record(&grizzly.log, &peer).is_none()).await;
+
+    // An old restore brought the open items and Always back, but no desk_link.
+    for (desk, item) in [(&grizzly, received), (&laptop, sent)] {
+        assert_ne!(item.state, InboxState::Closed);
+        desk.log
+            .append(&StreamId::Inbox(item.to.clone()), &inbox::line(&item))
+            .unwrap();
+    }
+    grizzly.room.allow_sender("lou", &sender).unwrap();
+    assert_eq!(grizzly.room.inbox_unread("lou"), 0);
+    link().await.unwrap();
+    until("both rosters again", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+    for (desk, to) in [(&grizzly, "lou"), (&laptop, recipient.as_str())] {
+        let item = inbox::of(&desk.log, to).remove(0);
+        assert_eq!(item.state, InboxState::Closed);
+        assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
+    }
+    assert_eq!(grizzly.room.inbox_unread("lou"), 0);
+    sent_across(&laptop.room, "clementine", "Lou", "New project").await;
+    assert!(held_from_there(&grizzly, "lou", "New project"));
+}
+
+#[tokio::test]
 async fn owner_grants_do_not_merge_spaces() {
     let laptop = desk("clementine", "Clementine").await;
     let grizzly = desk("lou", "Lou").await;

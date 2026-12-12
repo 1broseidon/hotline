@@ -445,7 +445,8 @@ fn owner_command(command: &Command) -> bool {
 
 /// What of the desk-only set is new in 0.53, which an owner paired before
 /// kinds was never given: making a desktop or desk invitation, confirming a
-/// claim of one, and linking by one. Everything else in the desk-only set
+/// claim of one, linking by one, Spaces and the link relay policy.
+/// Everything else in the desk-only set
 /// (linking over an owner seat, unlinking, a link's switches and name, and
 /// the outside-source card's answer) an owner had in 0.52, and keeps
 /// (task-606, version floor).
@@ -456,8 +457,13 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             kind: Some(PairKind::Desktop | PairKind::Desk),
             ..
         } | Command::RemoteConfirm { .. }
+            | Command::RemoteRelay {
+                links_relay_only: Some(_),
+                ..
+            }
             | Command::SpacesStatus {}
             | Command::SpacesRename { .. }
+            | Command::SpacesLeave { .. }
             | Command::DesksLinkWith { .. }
     )
 }
@@ -474,8 +480,13 @@ pub(super) fn desk_only(command: &Command) -> bool {
             kind: Some(PairKind::Desktop | PairKind::Desk),
             ..
         } | Command::RemoteConfirm { .. }
+            | Command::RemoteRelay {
+                links_relay_only: Some(_),
+                ..
+            }
             | Command::DesksLink { .. }
             | Command::SpacesRename { .. }
+            | Command::SpacesLeave { .. }
             | Command::DesksLinkWith { .. }
             | Command::DesksLinkAccept { .. }
             | Command::DesksUnlink { .. }

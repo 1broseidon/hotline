@@ -5,7 +5,7 @@ import { wire } from "../wire";
 import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
 import { RelayFallback, unreachable } from "./RelayFallback";
-import { keepPairedRelay, spacedCode } from "./RemoteSection";
+import { keepPairedRelay, SPACE_JOIN_NOTICE, spacedCode } from "./RemoteSection";
 import { Refusal, type Refused } from "../ui/Refusal";
 import { Group } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
@@ -189,6 +189,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 							}
 							detail={code.found === undefined ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
 						/>
+						{route === "linked" && <Footnote>{SPACE_JOIN_NOTICE}</Footnote>}
 						{code.found !== undefined && said}
 					</Group>
 				) : (
@@ -198,6 +199,7 @@ export function AddDesk({ back, scope, onOpen }: { back: Back; scope?: string | 
 								<Choice name="add-desk-route" checked={route === "linked"} title="Link desks" detail="Join one Space and share teammate lists" onChoose={() => chooseRoute("linked")} />
 								<Choice name="add-desk-route" checked={route === "open"} title="Open a desk here" detail="Use its team without linking teammates" onChoose={() => chooseRoute("open")} />
 							</div>
+							{route === "linked" && <Footnote>{SPACE_JOIN_NOTICE}</Footnote>}
 						</Group>
 						{route === "open" && (
 							<Group title="How to pair">

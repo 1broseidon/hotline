@@ -1581,14 +1581,15 @@ impl Room {
         id: &str,
         outcome: InboxOutcome,
         reason: Option<String>,
-    ) {
+    ) -> bool {
         self.change_item(persona_id, id, |kept| {
             if kept.state == InboxState::Closed {
                 return false;
             }
             moved(kept, InboxState::Closed, reason, Some(outcome), None);
             true
-        });
+        })
+        .is_some()
     }
 
     /// Sends `original`'s sender a reply from `from`, said in `said_in`: an

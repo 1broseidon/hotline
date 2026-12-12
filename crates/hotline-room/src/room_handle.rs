@@ -130,6 +130,16 @@ pub trait RoomHandle: Send + Sync + 'static {
     ) -> Result<Value, String> {
         Err(NOT_LINKED.into())
     }
+    /// Save the first confirmed binding only after retiring any orphaned mail.
+    async fn bind_link(
+        &self,
+        _desk_id: &str,
+        _key: &str,
+        _space: &crate::spaces::Space,
+        _ended: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), String> {
+        Err(NOT_LINKED.into())
+    }
     /// Ends a link on this desk, whichever side ended it: the record goes,
     /// the channel closes, and every message waiting on it fails with a
     /// sentence.

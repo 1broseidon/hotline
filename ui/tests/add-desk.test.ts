@@ -151,10 +151,12 @@ describe("Add a desk", () => {
 		expect(container.querySelector("h2")?.textContent).toBe("Add a desk");
 		expect(container.querySelector(".set-back")?.textContent).toBe("Desks");
 		expect(container.textContent).toContain("Link desksJoin one Space and share teammate lists");
+		expect(container.textContent).toContain("joins the other desk’s Space");
 		expect(container.textContent).toContain("From Settings › Remote › Link a deskWorks once, for two minutes");
 		await click("Open a desk here");
 		const words = container.textContent ?? "";
 		expect(words).toContain("On the other desk");
+		expect(words).not.toContain("joins the other desk’s Space");
 		expect(words).toContain("On a server: hotline pair --desktop --link");
 		expect(words).toContain("On a desktop app: Settings › Remote › Pair a desktop");
 		expect(words).toContain("Works once, for two minutes");
@@ -263,6 +265,7 @@ describe("Add a desk", () => {
 		await linkFrom([local], "hotline://pair?p=desk");
 		expect(core(local).calls.filter((call) => call.cmd === "desks.link_with")).toEqual([{ cmd: "desks.link_with", params: { link: "hotline://pair?p=desk" } }]);
 		expect(container.textContent).toContain("123 456");
+		expect(container.textContent).toContain("joins the other desk’s Space");
 		expect(activeDeskId()).toBe("local");
 		expect(allDesks().map((desk) => desk.id)).toEqual(["local"]);
 		// A link opens no desk here: Done is back to Desks.

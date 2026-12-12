@@ -1529,7 +1529,10 @@ an existing one instead, leave this desk ungrouped and link it to a member.
 Opening, discovering or relaying never joins desks. A link between two
 ungrouped desks creates Personal. Separate Spaces cannot be merged, even
 with the same name. Rename changes the local label, not the ID. Unlink ends
-one relationship, not membership. Pre-Space links wait for unlink and relink.
+one relationship, not membership. Once all team links are removed, choose
+**Space options → Leave Space** to return to an ungrouped desk. Local
+teammates, history and owner pairings stay. Pre-Space links wait for unlink
+and relink.
 
 No coordinator: if Studio links to mini and server, mini and server still
 need a direct grant to exchange messages. A relay can carry an encrypted

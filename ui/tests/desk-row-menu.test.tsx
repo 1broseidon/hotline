@@ -186,6 +186,25 @@ test("two Spaces called Personal stay separate; management can forget but not me
 	await act(async () => root.unmount());
 });
 
+test("leaving a Space needs confirmation and sends the local ID, not the name shared by two teams", async () => {
+	links = [];
+	const { container, root, act } = await settings("open", true);
+	const button = (text: string) => [...container.querySelectorAll("button")].find((one) => one.textContent === text)!;
+	const ask = async () => {
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Space options"]')!.click());
+		await act(async () => new Promise((done) => setTimeout(done, 20)));
+		await act(async () => items().find((one) => one.textContent === "Leave Space…")!.click());
+		expect(container.textContent).toContain("Leave Personal?");
+	};
+	await ask();
+	await act(async () => button("Cancel").click());
+	expect(asked.some(({ cmd }) => cmd === "spaces.leave")).toBe(false);
+	await ask();
+	await act(async () => button("Leave").click());
+	expect(asked.filter(({ cmd }) => cmd === "spaces.leave")).toEqual([{ cmd: "spaces.leave", params: { id: "a34ff701-e4dd-4be2-b225-9d9f36ed5643" } }]);
+	await act(async () => root.unmount());
+});
+
 test("creating a Space needs a name and cancelling never links or names the desk", async () => {
 	links = [];
 	const { container, root, act } = await settings("open");

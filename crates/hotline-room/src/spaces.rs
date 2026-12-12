@@ -29,6 +29,14 @@ pub(crate) fn read(events: &[Value]) -> Result<Option<Space>, String> {
     let Some(event) = events.iter().find(|e| e["id"] == KIND) else {
         return Ok(None);
     };
+    // Room records fold by ID. A different kind at this reserved ID may
+    // have displaced a membership; it is not evidence of an ungrouped desk.
+    if event["kind"] != KIND {
+        return Err(INVALID.into());
+    }
+    if event["deleted"] == true {
+        return Ok(None);
+    }
     let space = serde_json::from_value(event["space"].clone()).map_err(|_| INVALID)?;
     validate(&space)?;
     Ok(Some(space))
@@ -66,6 +74,29 @@ pub fn join(log: &Log, space: &Space) -> Result<(), String> {
         Some(_) => Ok(()),
         None => save(log, space),
     }
+}
+
+/// Lock in the same order as choose_space. Even an unconfirmed or malformed
+/// link must be removed before this desk can join a different team.
+pub fn leave(log: &Log, id: &str) -> Result<(), String> {
+    let _links = crate::linked::records_held();
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let events = log
+        .try_load_strict(&StreamId::Room)
+        .map_err(|e| e.to_string())?;
+    if read(&events)?.is_none_or(|space| space.id != id) {
+        return Err("This desk’s Space changed. Check it again.".into());
+    }
+    if events
+        .iter()
+        .any(|event| event["kind"] == crate::linked::KIND && event["deleted"] != true)
+    {
+        return Err("Unlink all desks before leaving this Space.".into());
+    }
+    let event = json!({"id": KIND, "kind": KIND, "deleted": true, "ts": chrono::Utc::now().timestamp_millis()});
+    log.append(&StreamId::Room, &event)
+        .map_err(|e| e.to_string())?;
+    log.sync(&StreamId::Room).map_err(|e| e.to_string())
 }
 
 pub(crate) fn personal() -> Space {

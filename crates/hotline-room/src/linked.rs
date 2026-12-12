@@ -37,7 +37,7 @@ pub use binding::{
 };
 
 /// The room stream's kind for a link. Not `link`: thread markers are.
-const KIND: &str = "desk_link";
+pub(crate) const KIND: &str = "desk_link";
 
 /// The most teammates one linked desk may publish.
 const TEAMMATES_MAX: usize = 200;
@@ -288,7 +288,7 @@ pub fn record(log: &Log, desk_id: &str) -> Option<Record> {
 /// back: on the dialled desk that would trust the other desk's key again.
 static RECORDS: Mutex<()> = Mutex::new(());
 
-fn records_held() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn records_held() -> std::sync::MutexGuard<'static, ()> {
     RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

@@ -1168,25 +1168,28 @@ impl Room {
     /// The link with `desk_id` ended: every item this desk kept for its
     /// teammates, still open, closes as dropped, its sender told why at its
     /// next turn.
-    pub(in crate::session) fn close_linked_outbox(&self, desk_id: &str, desk_name: &str) {
+    pub(in crate::session) fn close_linked_outbox(&self, desk_id: &str, desk_name: &str) -> bool {
         let why = format!("{desk_name} isn't linked any more.");
+        let mut closed = true;
         for item in self.outbox(desk_id) {
             if item.state != InboxState::Closed {
-                self.close_item(&item.to, &item.id, InboxOutcome::Dropped, Some(why.clone()));
+                closed &=
+                    self.close_item(&item.to, &item.id, InboxOutcome::Dropped, Some(why.clone()));
             }
         }
+        closed
     }
 
     /// The link with `desk_id` ended: every item this desk kept for its
     /// teammates closes, and every open item from them here closes, held
-    /// ones included, unseen.
-    pub(in crate::session) fn close_linked_inbox(&self, desk_id: &str, desk_name: &str) {
-        self.close_linked_outbox(desk_id, desk_name);
+    /// ones included, unseen. A new binding must wait if any write failed.
+    pub(in crate::session) fn close_linked_inbox(&self, desk_id: &str, desk_name: &str) -> bool {
+        let mut closed = self.close_linked_outbox(desk_id, desk_name);
         let why = format!("{desk_name} isn't linked any more.");
         for persona in crate::room::roster(&self.log) {
             for item in kept::of(&self.log, &persona.id) {
                 if from_desk(&item, desk_id) && item.state != InboxState::Closed {
-                    self.close_item(
+                    closed &= self.close_item(
                         &persona.id,
                         &item.id,
                         InboxOutcome::Dropped,
@@ -1198,5 +1201,6 @@ impl Room {
                 }
             }
         }
+        closed
     }
 }

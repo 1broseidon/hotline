@@ -274,6 +274,10 @@ pub(crate) async fn run(
         Command::DesksLinkWith { link } => Ok(json!(remote(parts)?.link_with(&link).await?)),
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
         Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
+        Command::SpacesLeave { id } => {
+            crate::spaces::leave(log, &id)?;
+            Ok(Value::Null)
+        }
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
         Command::DesksLink { desk_id, expected } => {
             Ok(json!(remote(parts)?.link(&desk_id, expected).await?))

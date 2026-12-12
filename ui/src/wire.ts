@@ -155,6 +155,7 @@ type Results = {
 	/** The desks this one is linked with (ADR 0003), and how each link is doing. */
 	"spaces.status": Space | null;
 	"spaces.rename": Space;
+	"spaces.leave": null;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */

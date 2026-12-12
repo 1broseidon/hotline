@@ -13,6 +13,7 @@ import { SettingsPage } from "./settings/Page";
 import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
 
 type Confirmation =
+	| { deskId: string; action: "leave"; spaceId: string }
 	| { deskId: string; action: "forget" | "unlink" }
 	| { deskId: string; action: "link"; expected: LinkSpaces };
 
@@ -234,14 +235,23 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 		<SettingsPage title="Desks" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
 			{home && !home.unverified && (
 				<Group title={`Space on ${ComputerWord()}`}>
-					{editingSpace ? (
+					{confirming?.action === "leave" && confirming.spaceId === home.id && !links.length ? (
+						<ConfirmRow question={`Leave ${home.name}?`} detail="This desk keeps its teammates and chat history. Other desks stay in the Space."
+							act="Leave" busy={linking === LOCAL_DESK} holdCancel={false} onCancel={() => setConfirming(null)}
+							onAct={() => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.leave", { id: confirming.spaceId }); })} />
+					) : editingSpace ? (
 						<RenameRow key={home.id} space initial={home.ungrouped ? "" : home.name} busy={linking === LOCAL_DESK}
 							onCancel={() => { setEditingSpace(false); setRefusal(null); }}
 							onSave={(name) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.rename", { name }); })} />
 					) : (
 						<Row title={home.ungrouped ? "Just this desk" : home.name}
 							detail={home.ungrouped ? "Start a new Space, or link to a desk below to join its Space." : "Renaming here won’t move teammates or rename the Space on other desks."}>
-							<TextKey onClick={() => setEditingSpace(true)}>{home.ungrouped ? "Create Space" : "Rename Space"}</TextKey>
+							<TextKey onClick={() => { setConfirming(null); setEditingSpace(true); }}>{home.ungrouped ? "Create Space" : "Rename Space"}</TextKey>
+							{!home.ungrouped && !links.length && (
+								<MoreKey label="Space options" entries={[
+									{ kind: "item", id: "leave", text: "Leave Space…", danger: true, onSelect: () => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id }) },
+								]} />
+							)}
 						</Row>
 					)}
 					{editingSpace && refusal !== null && <Refusal message={refusal} />}

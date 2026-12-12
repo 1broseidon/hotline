@@ -537,6 +537,16 @@ impl RoomHandle for Desk {
         self.room.federation_deliver(desk_id, delivery).await
     }
 
+    async fn bind_link(
+        &self,
+        desk_id: &str,
+        key: &str,
+        space: &crate::spaces::Space,
+        ended: &CancellationToken,
+    ) -> Result<(), String> {
+        self.room.bind_link(desk_id, key, space, ended).await
+    }
+
     async fn unlinked(&self, desk_id: &str) -> Result<(), String> {
         self.room.unlinked(desk_id).await
     }

@@ -621,8 +621,28 @@ impl Remote {
         self.route_links(desk_id, None)
     }
 
+    /// A 0.52 relay choice is still an owner's, unless that relay now fixes
+    /// the route for links. Check under the same lock as the write so a desk
+    /// switching to Always relay cannot race a change of destination.
+    pub(crate) fn relay_when_automatic(
+        self: &Arc<Self>,
+        desk_id: Option<String>,
+    ) -> Option<Result<RemoteStatus, String>> {
+        let s = lock(&self.state);
+        (!s.saved.links_relay_only).then(|| self.set_relay(s, desk_id, None))
+    }
+
     pub(crate) fn route_links(
         self: &Arc<Self>,
+        desk_id: Option<String>,
+        links_relay_only: Option<bool>,
+    ) -> Result<RemoteStatus, String> {
+        self.set_relay(lock(&self.state), desk_id, links_relay_only)
+    }
+
+    fn set_relay(
+        self: &Arc<Self>,
+        mut s: MutexGuard<'_, Live>,
         desk_id: Option<String>,
         links_relay_only: Option<bool>,
     ) -> Result<RemoteStatus, String> {
@@ -634,7 +654,6 @@ impl Remote {
         {
             return Err("Pair with that desk first.".into());
         }
-        let mut s = lock(&self.state);
         let mut saved = s.saved.clone();
         saved.relay = desk_id;
         saved.links_relay_only = links_relay_only.unwrap_or(saved.links_relay_only);

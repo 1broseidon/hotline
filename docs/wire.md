@@ -1860,7 +1860,7 @@ Remote controls require an owner or local desk seat, used by the window and CLI:
 | `remote.pairing` | `{id, cancel: true}` | none; ends only the matching invitation |
 | `remote.confirm` | `{id, yes, code?}` | none; the person's answer to who claimed the desktop or desk invitation `id`, whose poll answers `PairingClaim` (`name`, `kind`, and `code` for a pasted claim). A claim from a desk that found this one on the network says `found: true` and never its `code`: yes needs `code`, the six digits that desk shows, typed here and compared without spaces; without it nothing is spent, and a wrong one deletes the claim at the one try ("That code doesn't match") |
 | `remote.relays` | `{}` | `PairedRelay[]`: the servers this desktop is paired with only as a relay, each with the `serves` it last said; `remote.relay` chooses one as it does a desk |
-| `remote.relay` | `{deskId?, linksRelayOnly?}` | `RemoteStatus`; stands in on the named paired relay so visitors reach this desk through it, kept and used whenever Remote is on. `linksRelayOnly: true` requires a relay and only accepts teammate links through it, disabling outbound link dials. Omit to preserve policy, false for automatic. Return to automatic before clearing `deskId` |
+| `remote.relay` | `{deskId?, linksRelayOnly?}` | `RemoteStatus`; stands in on the named paired relay so visitors reach this desk through it, kept and used whenever Remote is on. `linksRelayOnly: true` requires a relay and only accepts teammate links through it, disabling outbound link dials. Omit to preserve policy, false for automatic. Only the desk or a paired desktop owner can send `linksRelayOnly` or change the relay while forced. Return to automatic before clearing `deskId` |
 | `remote.become_relay` | `{}` | `{role:"relay", deskName, deskId, serves}`; sent by a paired owner device to a served desk that runs a relay. It moves the caller's own grant, from its handshake, from `grants` to `relayGrants` with the same id, key, name and pairing time, then ends the device's sessions as a revocation does, which may cut this answer off. It names no device, and nothing moves a grant back |
 
 The socket creating a sealed invitation owns its disconnect cleanup. A new
@@ -1921,6 +1921,11 @@ traffic controls.
 renames the desk's Space and returns it; the desk-only gate applies. Neither
 command takes a caller-specified ID. Treat a missing or unsupported answer
 as an independent desk, not evidence of common membership.
+
+`spaces.leave {id}` is desk-only. It requires the current Space ID and no
+remaining desk links (even pending ones). It returns `null` and leaves the
+desk ungrouped. Local teammates, history and owner pairings stay intact.
+Unlinking alone does not leave the Space.
 
 A link must agree on a Space inside the sealed connection before the first
 roster. The dialler sends `{space: Space | null}` and the listener replies

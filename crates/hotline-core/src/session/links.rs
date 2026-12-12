@@ -525,6 +525,31 @@ impl Room {
         }
     }
 
+    /// A restore can leave mail and grants without their link record. The
+    /// first binding is where every kind of link would make them live again.
+    /// Serialize with unlink and competing dials: a reconnect must never
+    /// close mail that belongs to an already bound link.
+    pub(crate) async fn bind_link(
+        &self,
+        desk_id: &str,
+        key: &str,
+        space: &crate::spaces::Space,
+        ended: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), String> {
+        let _door = self.linked_door.lock().await;
+        let record = linked::record(&self.log, desk_id).ok_or(linked::RELINK)?;
+        if !ended.is_cancelled()
+            && record.key.as_deref() == Some(key)
+            && matches!(&record.space, Some(linked::SpaceBinding::Chosen { id }) if id == &space.id)
+        {
+            if !self.close_linked_inbox(desk_id, &record.shown()) {
+                return Err("Could not close old messages from this desk.".into());
+            }
+            self.forget_linked_grants(desk_id).await?;
+        }
+        linked::bind(&self.log, desk_id, key, space, ended)
+    }
+
     /// Ends a link on this desk, whichever side ended it. The record goes
     /// and with it every linked teammate of that desk; messages waiting to
     /// or from them fail with a sentence; approvals waiting for them are

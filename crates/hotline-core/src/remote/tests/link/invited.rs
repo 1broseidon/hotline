@@ -114,6 +114,28 @@ async fn link_claim_stores_the_proven_key_not_a_named_one() {
 }
 
 #[tokio::test]
+async fn an_invited_desk_can_leave_after_unlinking_and_join_another_space() {
+    let laptop = desk("clementine", "Clementine").await;
+    let work = desk("lou", "Lou").await;
+    let personal = desk("lou", "Lou").await;
+    let first = crate::spaces::rename(&work.log, "Work").unwrap();
+    let second = crate::spaces::rename(&personal.log, "Personal").unwrap();
+    linked(&laptop, &work).await;
+    assert_eq!(crate::spaces::current(&laptop.log).unwrap().id, first.id);
+    assert!(crate::spaces::leave(&laptop.log, &first.id).is_err());
+    laptop
+        .remote
+        .unlink(&work.remote.status_desktop_id())
+        .await
+        .unwrap();
+    crate::spaces::leave(&laptop.log, &first.id).unwrap();
+    assert!(crate::spaces::stored(&laptop.log).unwrap().is_none());
+    linked(&laptop, &personal).await;
+    assert_eq!(crate::spaces::current(&laptop.log).unwrap().id, second.id);
+    assert!(record(&laptop, &work).is_none());
+}
+
+#[tokio::test]
 async fn link_by_invitation_gives_no_owner_seat_either_way() {
     let laptop = desk("clementine", "Clementine").await;
     let grizzly = desk("lou", "Lou").await;

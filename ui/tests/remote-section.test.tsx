@@ -229,6 +229,7 @@ describe("Remote settings over the wire", () => {
 		claimed = true;
 		await tick();
 		expect(text()).toContain("Studio wants to pair");
+		expect(text()).not.toContain("joins the other desk’s Space");
 		expect(text()).toContain("Same code there? 482 913");
 		await click("Confirm");
 		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true } }]);
@@ -256,9 +257,11 @@ describe("Remote settings over the wire", () => {
 		};
 		await mount();
 		await click("Link a desk");
+		expect(text()).toContain("joins the other desk’s Space");
 		expect(pairingCalls()[0]).toEqual({ cmd: "remote.pairing", params: { kind: "desk", cancel: false } });
 		await tick();
 		expect(text()).toContain("Grizzly wants to link");
+		expect(text()).toContain("joins the other desk’s Space");
 		expect(text()).toContain("000 417");
 		await click("Deny");
 		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: false } }]);
@@ -277,8 +280,10 @@ describe("Remote settings over the wire", () => {
 		};
 		await mount();
 		await click("Link a desk");
+		expect(text()).toContain("joins the other desk’s Space");
 		await tick();
 		expect(text()).toContain("Grizzly wants to link");
+		expect(text()).toContain("joins the other desk’s Space");
 		expect(text()).toContain("Type its code here");
 		expect(text()).not.toContain("Same code there?");
 		const field = container.querySelector<HTMLInputElement>("#found-code");
@@ -312,6 +317,7 @@ describe("Remote settings over the wire", () => {
 		// A new invitation clears it.
 		answer = () => null;
 		await click("Link a desk");
+		expect(text()).toContain("joins the other desk’s Space");
 		expect(text()).not.toContain("Wrong code");
 	});
 
@@ -324,6 +330,7 @@ describe("Remote settings over the wire", () => {
 		};
 		await mount();
 		await click("Link a desk");
+		expect(text()).toContain("joins the other desk’s Space");
 		await tick();
 		const field = container.querySelector<HTMLInputElement>("#found-code")!;
 		await settle(() => {

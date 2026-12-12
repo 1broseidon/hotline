@@ -121,5 +121,5 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     if read(channel).await?["joined"] != space.id {
         return Err(INVALID.into());
     }
-    linked::bind(log, desk_id, key, &space, ended)
+    room.bind_link(desk_id, key, &space, ended).await
 }

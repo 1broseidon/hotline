@@ -8,6 +8,21 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Added
+
+- Spaces group desks in the team list. Roster, messages and files between desks require an approved link in the same Space. Leaving requires unlinking first; rejoining does not restore old approvals or undelivered mail.
+- Desktop invitations, nearby desk discovery and an optional relay route for teammate links under Settings → Remote → Network.
+
+### Changed
+
+- A 0.53 desktop requires 0.53 or later to open or link another desk. Pre-Space teammate links need to be made again. Owner pairings are separate.
+- Either end can reconnect a teammate link. Add a desk now opens inside Settings → Desks.
+
+### Fixed
+
+- A sign-in returns to the desk that started it, even if you switch desks while signing in.
+- Control borders and radio dots line up on standard-density displays.
+
 ## [0.52.1] - 2026-12-11
 
 The notes for the person using Hotline are in `docs/releases/0.52.1.md`,

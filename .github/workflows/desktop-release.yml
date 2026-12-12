@@ -117,6 +117,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+          no-cache: true
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -129,6 +130,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-${{ matrix.target }}
+          cache-bin: false
           save-if: false
 
       # The cache keeps the speech engine's build-script output and its
@@ -365,14 +367,6 @@ jobs:
       - name: Fetch the pinned speech engine
         shell: bash
         run: python3 scripts/fetch-speech-engine || python scripts/fetch-speech-engine
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: server-${{ matrix.suffix }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The cache lacks the speech engine's unpacked library; see above.
-      - name: Unpack the speech engine again
-        shell: bash
-        run: rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys-* target/*/*/build/sherpa-onnx-sys* target/*/*/.fingerprint/sherpa-onnx-sys-*
       # As in the desktop build: the version goes no further than this runner.
       - name: Build as the version a manual run asked for
         if: github.event_name == 'workflow_dispatch' && inputs.version != ''

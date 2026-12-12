@@ -107,6 +107,7 @@ pub fn start(
             // No look may start, and later write "sign in first", while the
             // login is under way. A look already under way is let finish.
             let _looking = models::Looking::begin(&backend_id);
+            let launch = super::codex_path::launch_for(&root, &backend_id, launch).await;
             let offer = sign_in(&root, &backend_id, &launch, size, &attempt, &terminal).await?;
             models::keep_signed_in(&root, &backend_id, offer);
             Ok(())

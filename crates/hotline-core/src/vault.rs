@@ -1487,8 +1487,17 @@ mod tests {
         };
         let first = login("Work");
         let second = login("Personal");
-        let sol = levels(&["low", "medium", "high", "xhigh", "max", "ultra"]);
-        // What Hotline Agent offers of them: `ultra` is the Codex harness's.
+        let sol = levels(&[
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra",
+            "persistent",
+        ]);
+        // What Hotline Agent offers of them: `ultra` and `persistent` are
+        // the Codex harness's.
         let offered = levels(&["low", "medium", "high", "xhigh", "max"]);
         vault
             .cache_discovery(

@@ -1,0 +1,544 @@
+//! Which Codex a Codex teammate's adapter runs.
+//!
+//! `codex-acp` ships with a Codex of its own (its npm dependency
+//! `@openai/codex`) and runs that one unless `CODEX_PATH` names another.
+//! Hotline reads Codex's model list from the Codex installed on the desk
+//! (`plan/codex_server.rs`), which the person keeps current. When that one
+//! is newer, the picker offers models the adapter's own Codex does not know:
+//! on 2026-12-11 gpt-6.3-astra was listed by the installed 0.177.3 and not by
+//! the 0.176.1 inside codex-acp 2.14.0, whose sessions gave it no effort
+//! levels and left it out of a running teammate's list. So a Codex teammate
+//! runs on the installed Codex when it is newer than its adapter's, and on
+//! the adapter's own otherwise: never on an older Codex than the adapter
+//! was built with.
+//!
+//! The adapter's Codex is found as the adapter finds it, by resolving
+//! `@openai/codex/bin/codex.js` from the adapter's own folder in npx's cache,
+//! with `npx --offline` so nothing is downloaded. That costs a process, so
+//! it is done once per adapter version, behind a start, and only once the
+//! adapter has started here before (its package is in the cache): what it
+//! found is kept as the path of that Codex's `package.json`
+//! ([`paths::codex_bundled_path`]), whose version each start reads afresh.
+//! A start that finds nothing kept, or cannot read either version in time,
+//! runs the adapter on its own Codex, as before.
+
+use super::plan::child::Run;
+use super::registry::{self, Launch};
+use crate::paths;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+/// The variable the adapter reads the Codex to run from.
+pub(crate) const CODEX_PATH: &str = "CODEX_PATH";
+
+/// The adapter's npm package, without its version.
+const ADAPTER: &str = "@agentclientprotocol/codex-acp";
+
+/// How long `codex --version` may take.
+const VERSION_BOUND: Duration = Duration::from_secs(3);
+
+/// The most `codex --version` may say: one line.
+const VERSION_MOST: usize = 4 * 1024;
+
+/// How long an installed Codex's version is trusted for the same file. A
+/// shim whose own file does not change when the Codex behind it does is
+/// asked again after this.
+const INSTALLED_KEPT: Duration = Duration::from_mins(10);
+
+/// How long `npx` may take to say where the adapter's Codex is. It reads
+/// only its cache, so this is generous for a slow disk, not a download.
+const LOCATE_BOUND: Duration = Duration::from_secs(30);
+
+/// How long after one try at locating an adapter's Codex the next may run,
+/// so a desk where it cannot be found does not run `npx` on every start.
+const LOCATE_AGAIN_AFTER: Duration = Duration::from_mins(10);
+
+/// The most a Codex `package.json` read for its version may hold.
+const PACKAGE_MOST: u64 = 64 * 1024;
+
+/// What `node` runs inside `npx -p <adapter>` to say where the adapter's
+/// Codex is: the adapter's folder is found beside the `.bin` npx put first on
+/// PATH, checked to be the version asked for, and `@openai/codex/bin/codex.js`
+/// resolved from it as the adapter resolves it. It prints that package's
+/// `package.json`, and exits 1 having printed nothing otherwise. Written
+/// without double quotes or `!`, `|`, `&`, `%`, `^`, `<` and `>`, so no shell
+/// npm runs it through reads any of it.
+const LOCATE_SCRIPT: &str = "const p=require('path'),f=require('fs'),m=require('module');\
+const [n,v]=process.argv.slice(1);\
+for(const d of (process.env.PATH??'').split(p.delimiter)){if(p.basename(d)=='.bin'){try{\
+const o=p.join(d,'..',n,'package.json');\
+if(JSON.parse(f.readFileSync(o,'utf8')).version==v){\
+const b=m.createRequire(o).resolve('@openai/codex/bin/codex.js');\
+console.log(p.join(p.dirname(b),'..','package.json'));process.exit(0)}}catch(e){}}}\
+process.exit(1)";
+
+/// Each installed Codex asked for its version: the file, its stamp, when it
+/// was asked, and what it said.
+type Asked = (PathBuf, Option<(SystemTime, u64)>, Instant, Option<String>);
+static INSTALLED: Mutex<Vec<Asked>> = Mutex::new(Vec::new());
+
+/// When each room last tried to locate each adapter's Codex.
+static LOCATING: Mutex<Vec<(PathBuf, String, Instant)>> = Mutex::new(Vec::new());
+
+/// The launch a Codex teammate's session, look or sign-in starts with: the
+/// adapter told to run the Codex on PATH when that is newer than its own.
+/// Any other launch is returned as it came, as is one whose environment,
+/// or the desk's own, already names a Codex.
+pub(crate) async fn launch_for(root: &Path, backend_id: &str, launch: Launch) -> Launch {
+    if backend_id != super::plan::CODEX {
+        return launch;
+    }
+    // A test never runs, nor points an adapter at, the Codex of the machine
+    // it runs on; it calls `launch_with` with one of its own.
+    let codex = if cfg!(any(test, feature = "test-support")) {
+        None
+    } else {
+        registry::which("codex").and_then(|found| std::path::absolute(found).ok())
+    };
+    let inherited = std::env::var_os(CODEX_PATH).is_some();
+    launch_with(root, backend_id, launch, codex.as_deref(), inherited).await
+}
+
+/// [`launch_for`] with the installed Codex already looked up, and whether
+/// the desk's own environment names one.
+async fn launch_with(
+    root: &Path,
+    backend_id: &str,
+    launch: Launch,
+    codex: Option<&Path>,
+    inherited: bool,
+) -> Launch {
+    if backend_id != super::plan::CODEX
+        || inherited
+        || launch.env.iter().any(|(name, _)| name == CODEX_PATH)
+    {
+        return launch;
+    }
+    let (Some(codex), Some(package)) = (codex, adapter_package(&launch)) else {
+        return launch;
+    };
+    let Some(bundled) = bundled_version(root, &package) else {
+        // Located only once the package is in npx's cache: a first start
+        // may be downloading it, and two installs of one package race.
+        if registry::started_before(root, &launch) {
+            locate_in_background(root, &launch, package);
+        }
+        return launch;
+    };
+    let installed = installed_version(codex).await;
+    choose(launch, codex, installed.as_deref(), Some(&bundled))
+}
+
+/// The launch with `CODEX_PATH` set to `codex` when `installed` is a newer
+/// release than `bundled`. An equal one is not set: it gains nothing, and
+/// leaves the adapter as it ships. Either unread is not set.
+fn choose(
+    mut launch: Launch,
+    codex: &Path,
+    installed: Option<&str>,
+    bundled: Option<&str>,
+) -> Launch {
+    let newer = matches!(
+        (installed.and_then(release), bundled.and_then(release)),
+        (Some(installed), Some(bundled)) if installed > bundled
+    );
+    if newer {
+        launch
+            .env
+            .push((CODEX_PATH.to_string(), codex.to_string_lossy().into_owned()));
+    }
+    launch
+}
+
+/// The adapter package this launch runs through `npx`, as `name@version`.
+fn adapter_package(launch: &Launch) -> Option<String> {
+    let runner = Path::new(&launch.command).file_stem()?;
+    if runner != "npx" {
+        return None;
+    }
+    launch
+        .args
+        .iter()
+        .find(|arg| registry::npm_pin(arg).is_some_and(|(name, _)| name == ADAPTER))
+        .cloned()
+}
+
+/// `major.minor.patch` out of a version or `codex --version`'s line
+/// (`codex-cli 0.159.0`), a pre-release suffix dropped.
+pub(crate) fn release(line: &str) -> Option<(u64, u64, u64)> {
+    let word = line.split_whitespace().last()?.trim_start_matches('v');
+    let core = word.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+    let found = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(found)
+}
+
+/// What `codex --version` says, asked again when the file changes or
+/// [`INSTALLED_KEPT`] has passed. None when it did not answer, in time, with
+/// a success.
+pub(crate) async fn installed_version(codex: &Path) -> Option<String> {
+    let stamp = std::fs::metadata(codex)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    {
+        let asked = INSTALLED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, _, version)) = asked.iter().find(|(path, at, when, _)| {
+            path == codex && *at == stamp && stamp.is_some() && when.elapsed() < INSTALLED_KEPT
+        }) {
+            return version.clone();
+        }
+    }
+    let version = ask_version(codex).await;
+    let mut asked = INSTALLED.lock().unwrap_or_else(PoisonError::into_inner);
+    asked.retain(|(path, _, _, _)| path != codex);
+    asked.push((codex.to_path_buf(), stamp, Instant::now(), version.clone()));
+    version
+}
+
+/// `codex --version`, with no stdin, in its own group, killed when it has
+/// not answered in [`VERSION_BOUND`].
+async fn ask_version(codex: &Path) -> Option<String> {
+    let cwd = std::env::temp_dir();
+    let run = Run {
+        args: &["--version"],
+        env: &[],
+        extra: &[],
+        remove: &[],
+        cwd: &cwd,
+        bound: VERSION_BOUND,
+        most: VERSION_MOST,
+        keep_stderr: false,
+    };
+    let ran = run.run(codex).await.ok()?;
+    ran.success
+        .then(|| String::from_utf8_lossy(&ran.stdout).trim().to_string())
+        .filter(|said| !said.is_empty())
+}
+
+/// The version of the Codex the adapter `package` ships, read now from the
+/// `package.json` located for it. None when none was located or the file is
+/// gone, unreadable or not Codex's.
+fn bundled_version(root: &Path, package: &str) -> Option<String> {
+    version_of(read_located(root).get(package)?)
+}
+
+/// The `version` of a Codex `package.json`, checked to be `@openai/codex`'s.
+fn version_of(file: &Path) -> Option<String> {
+    use std::io::Read;
+    if !file.is_absolute() || file.file_name()? != "package.json" {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(PACKAGE_MOST + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > PACKAGE_MOST {
+        return None;
+    }
+    let package: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if package.get("name")?.as_str()? != "@openai/codex" {
+        return None;
+    }
+    let version = package.get("version")?.as_str()?;
+    release(version).map(|_| version.to_string())
+}
+
+fn read_located(root: &Path) -> BTreeMap<String, PathBuf> {
+    std::fs::read(paths::codex_bundled_path(root))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn keep_located(root: &Path, package: &str, file: &Path) {
+    let mut located = read_located(root);
+    located.insert(package.to_string(), file.to_path_buf());
+    let path = paths::codex_bundled_path(root);
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, serde_json::to_vec(&located).unwrap_or_default()));
+    if let Err(error) = written {
+        eprintln!("[acp] {} could not be written: {error}", path.display());
+    }
+}
+
+/// Locates the adapter's Codex behind this start, at most once in
+/// [`LOCATE_AGAIN_AFTER`] per room and adapter, for the next start.
+fn locate_in_background(root: &Path, launch: &Launch, package: String) {
+    {
+        let mut tried = LOCATING.lock().unwrap_or_else(PoisonError::into_inner);
+        tried.retain(|(_, _, at)| at.elapsed() < LOCATE_AGAIN_AFTER);
+        if tried
+            .iter()
+            .any(|(room, known, _)| room == root && *known == package)
+        {
+            return;
+        }
+        tried.push((root.to_path_buf(), package.clone(), Instant::now()));
+    }
+    let root = root.to_path_buf();
+    let npx = PathBuf::from(&launch.command);
+    let env = launch.env.clone();
+    tokio::spawn(async move {
+        if !locate(&root, &npx, &env, &package).await {
+            eprintln!("[acp] the Codex inside {package} could not be located; it runs its own");
+        }
+    });
+}
+
+/// Asks `npx`, from its cache alone, where the adapter `package`'s Codex is,
+/// and keeps the answer when it names a Codex `package.json`. Whether it did.
+async fn locate(root: &Path, npx: &Path, env: &[(String, String)], package: &str) -> bool {
+    let Some((name, version)) = registry::npm_pin(package) else {
+        return false;
+    };
+    let cwd = paths::acp_look_dir(root, super::plan::CODEX);
+    let run = Run {
+        args: &[
+            "--offline",
+            "-y",
+            "-p",
+            package,
+            "node",
+            "-e",
+            LOCATE_SCRIPT,
+            name,
+            version,
+        ],
+        env,
+        extra: &[],
+        remove: &[],
+        cwd: &cwd,
+        bound: LOCATE_BOUND,
+        most: VERSION_MOST,
+        keep_stderr: false,
+    };
+    let Ok(ran) = run.run(npx).await else {
+        return false;
+    };
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let file = PathBuf::from(said.trim());
+    if !ran.success || said.trim().lines().count() != 1 || version_of(&file).is_none() {
+        return false;
+    }
+    keep_located(root, package, &file);
+    true
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const PACKAGE: &str = "@agentclientprotocol/codex-acp@2.14.0";
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "hotline-codex-path-{name}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn script(path: &Path, body: &str) -> PathBuf {
+        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_path_buf()
+    }
+
+    /// A Codex on PATH that says it is `version`.
+    fn installed(root: &Path, version: &str) -> PathBuf {
+        script(&root.join("codex"), &format!("echo 'codex-cli {version}'"))
+    }
+
+    /// The adapter's own Codex at `version`, located for [`PACKAGE`].
+    fn bundled(root: &Path, version: &str) -> PathBuf {
+        let folder = root.join("npx/node_modules/@openai/codex");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("package.json");
+        std::fs::write(
+            &file,
+            serde_json::json!({"name": "@openai/codex", "version": version}).to_string(),
+        )
+        .unwrap();
+        keep_located(root, PACKAGE, &file);
+        file
+    }
+
+    fn adapter() -> Launch {
+        Launch {
+            command: "/usr/local/bin/npx".into(),
+            args: vec!["-y".into(), PACKAGE.into()],
+            env: Vec::new(),
+        }
+    }
+
+    fn named(launch: &Launch) -> Option<&str> {
+        launch
+            .env
+            .iter()
+            .find(|(name, _)| name == CODEX_PATH)
+            .map(|(_, value)| value.as_str())
+    }
+
+    async fn started(root: &Path, codex: Option<&Path>) -> Launch {
+        launch_with(root, "codex-acp", adapter(), codex, false).await
+    }
+
+    #[tokio::test]
+    async fn a_codex_newer_than_the_adapters_own_serves_a_codex_teammate() {
+        let root = scratch("newer");
+        let codex = installed(&root, "0.177.3");
+        bundled(&root, "0.176.1");
+        let launch = started(&root, Some(&codex)).await;
+        assert_eq!(named(&launch), Some(codex.to_str().unwrap()));
+        assert_eq!(launch.args, adapter().args);
+        assert_eq!(
+            launch.line(),
+            adapter().line(),
+            "the started key is unchanged"
+        );
+    }
+
+    /// Equal is left to the adapter: the same release gains nothing.
+    #[tokio::test]
+    async fn a_codex_as_new_as_the_adapters_own_leaves_the_adapter_on_its_own() {
+        let root = scratch("equal");
+        let codex = installed(&root, "0.176.1");
+        bundled(&root, "0.176.1");
+        assert_eq!(named(&started(&root, Some(&codex)).await), None);
+    }
+
+    #[tokio::test]
+    async fn a_codex_older_than_the_adapters_own_is_never_used() {
+        let root = scratch("older");
+        let codex = installed(&root, "0.175.9");
+        bundled(&root, "0.176.1");
+        assert_eq!(named(&started(&root, Some(&codex)).await), None);
+        let prerelease = installed(&scratch("older-pre"), "0.176.1-alpha.2");
+        assert_eq!(named(&started(&root, Some(&prerelease)).await), None);
+    }
+
+    #[tokio::test]
+    async fn with_no_codex_installed_the_adapter_runs_its_own() {
+        let root = scratch("none");
+        bundled(&root, "0.176.1");
+        assert_eq!(started(&root, None).await, adapter());
+    }
+
+    #[tokio::test]
+    async fn a_launch_that_already_names_a_codex_is_left_alone() {
+        let root = scratch("named");
+        let codex = installed(&root, "0.177.3");
+        bundled(&root, "0.176.1");
+        let mut own = adapter();
+        own.env.push((CODEX_PATH.into(), "/opt/codex".into()));
+        let launch = launch_with(&root, "codex-acp", own.clone(), Some(&codex), false).await;
+        assert_eq!(launch, own);
+        // Named in the desk's own environment, which the adapter inherits.
+        let inherited = launch_with(&root, "codex-acp", adapter(), Some(&codex), true).await;
+        assert_eq!(inherited, adapter());
+    }
+
+    #[tokio::test]
+    async fn only_a_codex_teammate_is_pointed_at_the_installed_codex() {
+        let root = scratch("others");
+        let codex = installed(&root, "0.177.3");
+        bundled(&root, "0.176.1");
+        for backend in ["claude-acp", "gemini", "grok-build", "muse-acp"] {
+            let launch = launch_with(&root, backend, adapter(), Some(&codex), false).await;
+            assert_eq!(named(&launch), None, "{backend}");
+            assert_eq!(launch_for(&root, backend, adapter()).await, adapter());
+        }
+        // A codex-acp launch that is not the adapter through npx.
+        let mut other = adapter();
+        other.command = "/opt/codex-acp".into();
+        other.args.clear();
+        let launch = launch_with(&root, "codex-acp", other.clone(), Some(&codex), false).await;
+        assert_eq!(launch, other);
+    }
+
+    #[tokio::test]
+    async fn a_version_that_cannot_be_read_leaves_the_adapter_on_its_own() {
+        let root = scratch("unread");
+        bundled(&root, "0.176.1");
+        let garbled = script(&root.join("garbled"), "echo 'codex-cli soon'");
+        assert_eq!(named(&started(&root, Some(&garbled)).await), None);
+        let failing = script(&root.join("failing"), "echo 'codex-cli 0.177.3'; exit 1");
+        assert_eq!(named(&started(&root, Some(&failing)).await), None);
+
+        // The adapter's own Codex unread: never located, or gone since.
+        let root = scratch("unlocated");
+        let codex = installed(&root, "0.177.3");
+        assert_eq!(named(&started(&root, Some(&codex)).await), None);
+        let file = bundled(&root, "0.176.1");
+        assert!(named(&started(&root, Some(&codex)).await).is_some());
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(named(&started(&root, Some(&codex)).await), None);
+        std::fs::write(&file, r#"{"name": "left-pad", "version": "0.1.0"}"#).unwrap();
+        assert_eq!(named(&started(&root, Some(&codex)).await), None);
+    }
+
+    /// `npx` is asked, offline, from the look folder, with the adapter's
+    /// launch environment, and a `package.json` of Codex's it names is kept
+    /// for the adapter version. An answer that is not one is not kept.
+    #[tokio::test]
+    async fn the_adapters_codex_is_located_by_npx_offline_and_kept() {
+        let root = scratch("locate");
+        let folder = root.join("tree/node_modules/@openai/codex");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("package.json");
+        std::fs::write(&file, r#"{"name": "@openai/codex", "version": "0.176.1"}"#).unwrap();
+        let heard = root.join("heard");
+        let npx = script(
+            &root.join("npx"),
+            &format!(
+                "printf '%s\\n' \"$@\" > '{}'\nprintf '%s\\n' \"$NPM_CONFIG_REGISTRY\" >> '{}'\necho '{}'",
+                heard.display(),
+                heard.display(),
+                file.display()
+            ),
+        );
+        let env = [(
+            "NPM_CONFIG_REGISTRY".to_string(),
+            "https://registry.example".to_string(),
+        )];
+        assert!(locate(&root, &npx, &env, PACKAGE).await);
+        assert_eq!(bundled_version(&root, PACKAGE).as_deref(), Some("0.176.1"));
+        let heard = std::fs::read_to_string(&heard).unwrap();
+        let args: Vec<&str> = heard.lines().collect();
+        assert_eq!(&args[..5], ["--offline", "-y", "-p", PACKAGE, "node"]);
+        assert_eq!(&args[7..], [ADAPTER, "2.14.0", "https://registry.example"]);
+
+        let root = scratch("locate-wrong");
+        for answer in [
+            "echo",
+            "echo relative/package.json",
+            "echo /nowhere/package.json",
+        ] {
+            let npx = script(&root.join("npx"), answer);
+            assert!(!locate(&root, &npx, &[], PACKAGE).await, "{answer}");
+        }
+        let npx = script(
+            &root.join("npx"),
+            &format!("echo '{}'; exit 1", file.display()),
+        );
+        assert!(!locate(&root, &npx, &[], PACKAGE).await);
+        assert_eq!(bundled_version(&root, PACKAGE), None);
+    }
+
+    #[test]
+    fn a_version_line_reads_as_its_release() {
+        assert_eq!(release("codex-cli 0.177.3"), Some((0, 177, 3)));
+        assert_eq!(release("codex-cli 9.2.0-alpha.3"), Some((9, 2, 0)));
+        assert_eq!(release("0.176.1"), Some((0, 176, 1)));
+        assert_eq!(release("codex-cli 1.2"), None);
+        assert_eq!(release("not a version"), None);
+    }
+}

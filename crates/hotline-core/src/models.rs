@@ -819,9 +819,18 @@ pub fn effort_choices_with_default(levels: Vec<String>) -> EffortChoices {
     }
 }
 
-/// Effort levels by how much they think, least first.
-pub const EFFORT_LADDER: [&str; 8] = [
-    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+/// Effort levels by how much they think, least first. `persistent` came
+/// with gpt-6.3-astra (2026-12-11), listed by Codex after `ultra`.
+pub const EFFORT_LADDER: [&str; 9] = [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "persistent",
 ];
 
 /// The picker's label for an effort id. One function, so the driver, the
@@ -836,6 +845,7 @@ pub fn effort_label(id: &str) -> String {
         "xhigh" => "Extra high",
         "max" => "Max",
         "ultra" => "Ultra",
+        "persistent" => "Persistent",
         "default" => "Default",
         other => return other.to_string(),
     }
@@ -992,6 +1002,17 @@ mod tests {
             shown(vec![level("deep", "Deep think"), level("low", "LOW")]),
             ["deep:Deep think", "low:Low"]
         );
+        // Codex on gpt-6.3-astra: `persistent` is placed, after `ultra`, by
+        // its one name, so the list is sorted rather than left as sent.
+        assert_eq!(
+            shown(vec![
+                level("persistent", "persistent"),
+                level("ultra", "ultra"),
+                level("low", "low"),
+                level("max", "max"),
+            ]),
+            ["low:Low", "max:Max", "ultra:Ultra", "persistent:Persistent"]
+        );
     }
 
     /// A provider's listed levels sort as a harness's do, and a teammate with
@@ -1005,6 +1026,10 @@ mod tests {
             ["low", "medium", "high", "xhigh", "max", "ultra"]
         );
         assert_eq!(least_first(owned(&["deep", "low"])), ["deep", "low"]);
+        assert_eq!(
+            least_first(owned(&["persistent", "ultra", "low"])),
+            ["low", "ultra", "persistent"]
+        );
         let sol = owned(&["low", "medium", "high", "xhigh", "max", "ultra"]);
         assert_eq!(default_effort(&sol).as_deref(), Some("high"));
         assert_eq!(default_effort(&owned(&["low", "medium"])), None);

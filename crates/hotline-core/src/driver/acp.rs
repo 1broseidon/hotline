@@ -31,6 +31,7 @@ pub(crate) mod antigravity;
 mod auth;
 pub(crate) mod briefing;
 pub(crate) mod catalog;
+pub(crate) mod codex_path;
 mod compaction;
 pub mod efforts;
 pub mod grok_build;
@@ -855,6 +856,9 @@ impl Driver for ChildAgent {
             efforts::listed_by_agent(models::offer(&self.root, &self.backend_id).as_ref()),
             launch,
         );
+        // A Codex teammate runs on the desk's own Codex when it is newer
+        // than the one its adapter ships (`codex_path.rs`).
+        let launch = codex_path::launch_for(&self.root, &self.backend_id, launch).await;
         self.live.launched_always_approve.store(
             modes::launched_in(&self.backend_id, Some(&launch)).is_some(),
             Ordering::SeqCst,

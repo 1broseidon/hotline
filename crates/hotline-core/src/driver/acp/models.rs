@@ -443,6 +443,9 @@ pub async fn look_if_due(root: &Path, backend_id: &str) -> bool {
         return false;
     };
     let bound = if before { LOOK_BOUND } else { FIRST_LOOK_BOUND };
+    // A look sees the models the agent's sessions will: a Codex adapter
+    // runs the Codex its sessions run (`codex_path.rs`).
+    let launch = super::codex_path::launch_for(root, backend_id, launch).await;
     let looked = look(root, backend_id, &launch, bound).await;
     keep_look(
         root,

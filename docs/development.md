@@ -244,8 +244,11 @@ that, and two caches for one build were 4 GB of it. External dev dependencies
 and build scripts carry `debug = 0` (Hotline's own crates keep debug info
 locally and line tables in CI), every saving job runs
 `scripts/prune_target_cache.py` before `Swatinem/rust-cache` uploads so stale
-Cargo build-dir hashes and always-rebuilt speech artifacts never accumulate,
-and neither Cargo tool binaries (`cache-bin: false`) nor Bun downloads
+Cargo build-dir hashes and always-rebuilt speech artifacts do not accumulate.
+Cleanup reads UTF-8 Cargo output from the actual Clippy, nextest and contract
+steps or the unsigned Tauri build, never a second compilation. PRs preview the
+cleanup without deleting files. Missing or incomplete logs keep dependency
+hashes. Neither Cargo tool binaries (`cache-bin: false`) nor Bun downloads
 (`no-cache: true`) enter the cache. A change to `Cargo.lock` saves every cache
 again under a new name and leaves the old ones, so after main's Verify the
 `prune-caches` job (`scripts/prune_caches.py`) deletes all but the newest cache

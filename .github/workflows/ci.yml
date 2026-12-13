@@ -172,7 +172,10 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Lint platform code and tests
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        shell: bash
+        run: |
+          cargo clippy --workspace --all-targets --locked --message-format=json-render-diagnostics -- -D warnings |
+            tee "$RUNNER_TEMP/cargo-clippy.jsonl" | sed '/^{"reason":/d'
 
       # The same version the Makefile pins.
       - uses: taiki-e/install-action@v2
@@ -194,8 +197,10 @@ jobs:
           if [ "$RUNNER_ENV" = "github-hosted" ]; then
             export NEXTEST_TEST_THREADS=6
           fi
-          cargo nextest run --workspace --locked --profile ci
-          cargo test -p hotline-contract --locked
+          cargo nextest run --workspace --locked --profile ci --cargo-message-format json-render-diagnostics |
+            tee "$RUNNER_TEMP/cargo-nextest.jsonl" | sed '/^{"reason":/d'
+          cargo test -p hotline-contract --locked --message-format=json-render-diagnostics |
+            tee "$RUNNER_TEMP/cargo-contract.jsonl" | sed '/^{"reason":/d'
           # The disk left once everything is built, so a shrinking margin shows before it runs out.
           df -h .
 
@@ -218,12 +223,15 @@ jobs:
           cargo nextest run --workspace --locked --run-ignored ignored-only
           --no-tests fail -E 'package(hotline-support) and kind(lib) and test(=credentials::tests::native_store_roundtrip)'
 
-      # Drop stale Cargo build-dir hashes and always-rebuilt speech artifacts
-      # before Swatinem/rust-cache saves this target directory.
+      # Parse the same UTF-8 output on PRs, including Windows, before main
+      # needs to save a cache. Never mutate a read-only restore for this.
       - name: Prune target before cache save
-        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: runner.environment == 'github-hosted' && (steps.cache.outputs.cache-hit != 'true' || github.event_name == 'pull_request')
         shell: bash
-        run: python3 scripts/prune_target_cache.py --mode desktop || python scripts/prune_target_cache.py --mode desktop
+        run: |
+          args=(--mode desktop --logs "$RUNNER_TEMP")
+          if [ "$GITHUB_REF" != refs/heads/main ]; then args+=(--dry-run); fi
+          python3 scripts/prune_target_cache.py "${args[@]}" || python scripts/prune_target_cache.py "${args[@]}"
 
   # The server's browser for real (task-385): `hotline-browser` on the
   # server edition's floor, Ubuntu 22.04, with WebKitGTK, Xvfb and the fonts

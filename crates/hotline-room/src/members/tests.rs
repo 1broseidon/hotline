@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const SPACE: &str = "space";
 
 fn shaped_key(label: &str) -> String {
-    format!("{:x}", Sha256::digest(label))[..43].to_string()
+    // Canonical base64url of 32 bytes ends in a character with two zero bits.
+    format!("{}A", &format!("{:x}", Sha256::digest(label))[..42])
 }
 fn signature(sign_key: &str, message: &[u8]) -> String {
     let mut hash = Sha256::new();
@@ -859,4 +860,110 @@ fn a_full_space_admits_no_more_and_a_full_list_still_takes_a_removal() {
     let members = members(&log, &verify).unwrap().unwrap();
     assert_eq!(names(&members.devices), [] as [&str; 0]);
     assert_eq!(members.records().len(), RECORDS_MAX + 1);
+}
+
+/// Security review of the diff, B3: a desktop member signs a full quota of
+/// removals of keys nobody holds. Its own removal is still stored, on a
+/// desk that hears both at once and on one already full.
+#[test]
+fn a_member_that_fills_the_list_with_removals_can_still_be_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Log::open(dir.path().join("studio"));
+    let space = spaces::ensure(&log).unwrap();
+    let (world, root) = World::new(&space.id);
+    found(&log, &root, &verify).unwrap();
+    let me = world.founder.key();
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    merge(&log, me, vec![mini_in], &verify).unwrap();
+    let junk: Vec<SpaceMemberRecord> = (0..REMOVALS_MAX)
+        .map(|index| {
+            let nobody = Desk {
+                subject: subject(&format!("nobody-{index}"), Server),
+                admission: String::new(),
+            };
+            world.remove(&mini, &nobody, &[]).1
+        })
+        .collect();
+    let filled = merge(&log, me, junk, &verify).unwrap();
+    assert!(filled.stored && !filled.full);
+    // One more removal of a key nobody holds finds no room.
+    let nobody = Desk {
+        subject: subject("one-more", Server),
+        admission: String::new(),
+    };
+    let refused = merge(&log, me, vec![world.remove(&mini, &nobody, &[]).1], &verify).unwrap();
+    assert!(refused.full && !refused.stored);
+    // The removal of the desk that signed them is taken all the same.
+    let (_, mini_out) = world.remove(&world.founder, &mini, &[]);
+    let change = merge(&log, me, vec![mini_out], &verify).unwrap();
+    assert!(change.stored && !change.full, "{change:?}");
+    assert_eq!(change.removed, [mini.key().to_string()]);
+    assert!(trusts(&log, me, mini.key(), &verify).is_none());
+}
+
+#[test]
+fn a_setting_is_the_comms_switch_and_a_key_has_one_spelling() {
+    let (world, root) = World::new(SPACE);
+    // Any other setting id is no record: it could only fill the list.
+    let mut other = world.comms(&world.founder, 1, false);
+    other.subject.id = "anything".into();
+    let (_, other) = signed(other, world.founder.subject.sign_key.as_deref().unwrap());
+    let members = world.evaluate(&[root.clone(), other]);
+    assert!(members.comms);
+    assert_eq!(members.records().len(), 1);
+    // The same 32 bytes spelt with another last character are not a key.
+    let mut alias = subject("mini", Server);
+    assert!(alias.key.ends_with('A'));
+    alias.key.replace_range(42.., "B");
+    let (_, admitted) = world.sign(&world.founder, SpaceMemberType::Desk, &alias, 0, json!({}));
+    let members = world.evaluate(&[root, admitted]);
+    assert_eq!(names(&members.desks), ["studio"]);
+}
+
+/// Security review of the diff, B2: a desk that founded a list nobody else
+/// was ever a desk of is not held to that root after it leaves, so it can
+/// be added from the desk that founded the Space's other root. A list that
+/// admitted another desk keeps its pin
+/// (`the_list_is_the_same_after_a_restart_and_gone_after_leaving_the_space`).
+#[test]
+fn leaving_a_list_only_this_desk_was_ever_in_drops_its_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Log::open(dir.path().join("mini"));
+    let space = spaces::ensure(&log).unwrap();
+    let (mine, own_root) = root_of(&space.id, "mini");
+    found(&log, &own_root, &verify).unwrap();
+    // A phone is not a desk: the list is still this desk's alone.
+    let alone = World {
+        space: space.id.clone(),
+        root: mine.admission.clone(),
+        founder: mine.clone(),
+    };
+    let phone = alone.admit(&mine, "phone", Phone).1;
+    merge(&log, mine.key(), vec![phone], &verify).unwrap();
+    spaces::leave(&log, &space.id).unwrap();
+    spaces::join(&log, &space).unwrap();
+    assert!(
+        members(&log, &verify).unwrap().is_none(),
+        "no root is pinned"
+    );
+
+    // Studio's list for the same Space id now takes it.
+    let (world, root) = World::new(&space.id);
+    let (_, admitted) = world.sign(
+        &world.founder,
+        SpaceMemberType::Desk,
+        &mine.subject,
+        0,
+        json!({}),
+    );
+    let change = join(
+        &log,
+        &mine.subject,
+        &world.root,
+        vec![root, admitted],
+        &verify,
+    )
+    .unwrap();
+    assert_eq!(names(&change.desks), ["mini", "studio"]);
+    assert_eq!(members(&log, &verify).unwrap().unwrap().root(), world.root);
 }

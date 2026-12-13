@@ -1,12 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { FoundDesk } from "../generated/contract";
 import type { Refused } from "../ui/Refusal";
-import { wire } from "../wire";
+import type { Wire } from "../wire";
+import { SPACE_JOIN_NOTICE } from "./RemoteSection";
 import { Group } from "./settings/Group";
-import { OpenRow } from "./settings/Rows";
+import { Footnote, OpenRow } from "./settings/Rows";
 
 /*
- * Desks found on this computer's network, for Add a desk's Link desks route
+ * Desks offering a teammate link on this computer's network
  * (task-606, discovery). Nothing shows while nothing is found: no group, no
  * spinner, no words about looking. The desk asks twice in its first two
  * seconds and then only listens, two minutes at most (`remote/found.rs`);
@@ -19,16 +20,16 @@ const DESK_DISCOVERY = "deskDiscovery";
 const READ_EVERY_MS = 1000;
 
 /**
- * One look while `on` (the page is open on Link desks): the rows found so
- * far. It ends when `on` goes false or the page closes, and the desk ends it
+ * One look while Add a desk takes invitations. It ends when the page
+ * closes or switches to SSH, and the desk ends it
  * by itself after two minutes or when a row is claimed. A look the desk
  * cannot make is simply empty.
  */
-export function useDiscovered(on: boolean): FoundDesk[] {
+export function useDiscovered(wire: Wire | null): FoundDesk[] {
 	const [rows, setRows] = useState<FoundDesk[]>([]);
 	useEffect(() => {
 		setRows([]);
-		if (!on || !wire.can(DESK_DISCOVERY)) return;
+		if (!wire?.can(DESK_DISCOVERY)) return;
 		let active = true;
 		let id: string | null = null;
 		let reading = false;
@@ -64,7 +65,7 @@ export function useDiscovered(on: boolean): FoundDesk[] {
 			clearInterval(timer);
 			if (id !== null) stop(id);
 		};
-	}, [on]);
+	}, [wire]);
 	return rows;
 }
 
@@ -73,18 +74,20 @@ function same(was: FoundDesk[], now: FoundDesk[]): boolean {
 }
 
 /**
- * The Discovered group: drawn only once a row is found, one line a desk, its
+ * The Nearby group: drawn only once a row is found, one line a desk, its
  * name. Pressing a row claims a link with that desk; what refused it is said
  * under the list (`said`), naming the desk.
  */
 export function DiscoveredGroup({ rows, busy, said, onChoose }: { rows: FoundDesk[]; busy: boolean; said?: ReactNode; onChoose(desk: FoundDesk): void }) {
 	if (rows.length === 0) return null;
 	return (
-		<Group title="Discovered">
+		<Group title="Nearby" aside="Link teammates only">
 			{rows.map((desk) => (
-				<OpenRow key={desk.key} title={desk.name} disabled={busy} onOpen={() => onChoose(desk)} />
+				<OpenRow key={desk.key} title={desk.name} label={`Link teammates only with ${desk.name}`} disabled={busy} onOpen={() => onChoose(desk)} />
 			))}
 			{said}
+			<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
+			<Footnote>For direct access, choose Finish setup in Desks.</Footnote>
 		</Group>
 	);
 }
@@ -102,13 +105,13 @@ export function foundRefusal(name: string, error: unknown): Refused {
  * desk took the code yet (read every second), and the answer. Leaving the
  * page unanswered deletes the link, as Cancel does.
  */
-export function useFoundLink(deskId: string | null): { taken: boolean; settle(yes: boolean): Promise<void> } {
+export function useFoundLink(wire: Wire | null, deskId: string | null): { taken: boolean; settle(yes: boolean): Promise<void> } {
 	const [taken, setTaken] = useState(false);
 	const settled = useRef(false);
 	useEffect(() => {
 		setTaken(false);
 		settled.current = false;
-		if (deskId === null) return;
+		if (!wire || deskId === null) return;
 		let active = true;
 		let reading = false;
 		const timer = setInterval(() => {
@@ -132,11 +135,11 @@ export function useFoundLink(deskId: string | null): { taken: boolean; settle(ye
 			clearInterval(timer);
 			if (!settled.current) void wire.command("desks.link_settle", { deskId, yes: false }).catch(() => undefined);
 		};
-	}, [deskId]);
+	}, [wire, deskId]);
 	return {
 		taken,
 		settle: async (yes) => {
-			if (deskId === null) return;
+			if (!wire || deskId === null) return;
 			settled.current = true;
 			try {
 				await wire.command("desks.link_settle", { deskId, yes });

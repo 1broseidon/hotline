@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import type { DeskSetup, DeskTarget } from "../useNavigation";
 import { appVersion, watchUpdates } from "../native";
 import { chordKeys } from "../chords";
 import {
@@ -355,12 +356,12 @@ export function Settings({
 	onSection?: (section: SettingsSection) => void;
 	onBack?: () => void;
 	/** Desks' page Add a desk is open in Desks' place (task-606). */
-	addingDesk?: false | "linked" | "open";
+	addingDesk?: DeskSetup;
 	/** Opens Add a desk under Desks. */
-	onAddDesk?: (route?: "open") => void;
+	onAddDesk?: (target?: DeskTarget) => void;
 	/** Add a desk's way back, to Desks. */
 	onDesksBack?: () => void;
-	/** A desk Add a desk paired, to open the window on. */
+	/** Owner pairing finished; review Space membership separately. */
 	onDeskAdded?: (deskId: string) => void;
 	/** Who is on the team, to name whom an inbound source may aside, and who takes work unasked, to say what a new tool server reaches. */
 	team?: readonly TeamMember[];
@@ -420,10 +421,10 @@ export function Settings({
 				/>
 			);
 		case "desks":
-			return addingDesk ? (
-				<AddDesk initialRoute={addingDesk} back={{ label: "Desks", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
+			return addingDesk && (addingDesk === true || "deskId" in addingDesk) ? (
+				<AddDesk finish={addingDesk === true ? undefined : addingDesk} back={{ label: "Desks", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
 			) : (
-				<DesksSection onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
+				<DesksSection review={addingDesk ? addingDesk.review : undefined} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
 			);
 		case "providers":
 			return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} scope={scope} />;

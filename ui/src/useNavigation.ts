@@ -6,6 +6,9 @@ import type { SettingsSection } from "./components/Settings";
 import { chatWindow } from "./chatWindow";
 import { activeDeskId, deskKey, setActiveDesk } from "./desks";
 
+export type DeskTarget = { deskId: string; name: string };
+export type DeskSetup = boolean | DeskTarget | { review: string };
+
 /** What stands in the conversation's place: a room-wide pane, or nothing. */
 export type Pane = "settings" | "new-teammate" | null;
 
@@ -82,15 +85,15 @@ export function useNavigation() {
 	/* Add a desk, a page under Settings › Desks (task-606), as Pair a relay is
 	 * under Remote: the settings rail stays, and its way back is to Desks. Like
 	 * Remote's pages it is left behind when another section or the pane is. */
-	const [addingDesk, setAddingDesk] = useState<false | "linked" | "open">(false);
+	const [addingDesk, setAddingDesk] = useState<DeskSetup>(false);
 	const setSettingsSection = useCallback((section: SettingsSection) => {
 		setAddingDesk(false);
 		showSection(section);
 	}, []);
 	/** Opens Settings › Desks › Add a desk, from settings or from the welcome. */
-	const addDesk = useCallback((route?: "open") => {
+	const addDesk = useCallback((target?: DeskTarget) => {
 		showSection("desks");
-		setAddingDesk(route === "open" ? "open" : "linked");
+		setAddingDesk(target ?? true);
 		setPane("settings");
 	}, []);
 

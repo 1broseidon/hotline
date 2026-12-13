@@ -3,18 +3,22 @@ title: Link with your desktop
 description: Let the server's teammates and your desktop's message each other.
 ---
 
-Adding a server to the desktop app lets *you* see and talk to the server's
-teammates. **Linking** it is a separate step that lets the *teammates* see
-and message each other: Clementine on your laptop can ask Lou on the server
-to check the CI runners, the way she asks a teammate beside her.
+In **Settings → Desks**, find the server under your Space. If it says
+**Finish setup**, the teams are linked but you don’t have direct access.
+Choose **Finish setup** and pair with that server. Don’t unlink first.
 
 ## Link
 
-On the desktop, with the server added: **Settings → Desks**, then
-**Link teammates** on the server's row. The row then says **Teammates
-linked**. The desktop keeps the link up by itself, through sleep and
-restarts, and a message sent while the server is away waits and goes when it
-is back.
+1. Choose **Add a desk**. Use SSH or paste a desktop invitation. On a
+   server, run `hotline pair --desktop --link` to get one. On another
+   desktop, use **Settings → Desks → Pair a desktop**.
+2. Complete pairing. This lets you talk to the other desk’s teammates.
+3. Review the Space name and choose **Link** to let the two teams see and
+   message each other. You can cancel and link later from the desk’s row.
+   Two separate Spaces can’t be merged, even if their names match.
+
+Nearby discovery and **Link teammates only** connect the teams without
+owner access. Use **Finish setup** for direct access later.
 
 Both desks need Hotline 0.53 or newer. A desktop on 0.53 does not add, open
 or link a desk on 0.52 or older: the row says **Needs update**, the link and
@@ -54,8 +58,7 @@ again. Messages that already arrived stay where they are, and so does every
 Always: a message waiting for you to allow it keeps its place, and its card
 comes back when the switch is on.
 
-**If this window is also the server's owner** (the server's row says
-**Connected, as owner**), the one switch sets both sides. If the two sides
+**If you’re connected as owner**, the one switch sets both sides. If the two sides
 differ, the row says which side is off, such as **grizzly off · sets both**,
 and one press turns both on.
 
@@ -88,7 +91,7 @@ Ending a link ends it on both desks: the other desk's teammates leave the
 list, a message still waiting fails with a sentence saying so, and the
 grants given to them end too. Link again to start over.
 
-**Forget…** on a server's row stops this window reaching it. The server
+**Forget…** on a server's row removes direct access from this computer. The server
 still lists this computer until you run `hotline devices` and
 `hotline revoke` there (see
 [Pair your phone](/docs/server/pair/#see-and-revoke-phones)).

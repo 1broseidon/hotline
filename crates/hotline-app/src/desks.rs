@@ -17,6 +17,7 @@
 //! `hotline serve` on this machine, whose Door speaks the same wire contract
 //! the bridge will.
 
+use hotline_core::desk::Desk;
 use hotline_core::remote::PairingPayload;
 use hotline_core::remote::bridge::Bridge;
 use hotline_core::remote::client::{Client, Paired, PairedDesk, PairedRelay, State};
@@ -380,12 +381,24 @@ impl Host {
     /// with no kind from a 0.53 desk is claimed as it always was. A
     /// desktop's answers the code both computers show until the desk's
     /// person confirms it; the desk is kept and dialled meanwhile.
-    async fn claim(self: &Arc<Self>, payload: Value) -> Result<Claimed, String> {
+    async fn claim(
+        self: &Arc<Self>,
+        desk: &Desk,
+        payload: Value,
+        expected_desk_id: Option<&str>,
+    ) -> Result<Claimed, String> {
         let payload: PairingPayload = serde_json::from_value(payload).map_err(|_| {
             "The invitation isn't one this Hotline understands. Update Hotline on both ends."
                 .to_string()
         })?;
-        let invited = hotline_core::remote::client::invited(&payload, &device_name()).await?;
+        let invited = match expected_desk_id {
+            Some(id) => {
+                Client::default()
+                    .claim_linked_desktop(&desk.log, id, &payload, &device_name())
+                    .await?
+            }
+            None => hotline_core::remote::client::invited(&payload, &device_name()).await?,
+        };
         let code = invited.code;
         let desk_id = match invited.paired {
             Paired::Relay(relay) => {
@@ -825,9 +838,17 @@ async fn payload_over_ssh_as(target: &str) -> Result<(Value, tokio::process::Chi
 #[tauri::command]
 pub async fn desk_pair_link(
     host: tauri::State<'_, Arc<Host>>,
+    desk: tauri::State<'_, Arc<Desk>>,
     link: String,
+    expected_desk_id: Option<String>,
 ) -> Result<Claimed, String> {
-    host.inner().claim(payload_from_link(&link)?).await
+    host.inner()
+        .claim(
+            &desk,
+            payload_from_link(&link)?,
+            expected_desk_id.as_deref(),
+        )
+        .await
 }
 
 /// How long the server's pair command is given to take the code and end.
@@ -836,11 +857,16 @@ const SSH_CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 #[tauri::command]
 pub async fn desk_pair_ssh(
     host: tauri::State<'_, Arc<Host>>,
+    desk: tauri::State<'_, Arc<Desk>>,
     target: String,
+    expected_desk_id: Option<String>,
 ) -> Result<Claimed, String> {
     use tokio::io::AsyncWriteExt;
     let (payload, mut child) = payload_over_ssh(target.trim()).await?;
-    let claimed = host.inner().claim(payload).await;
+    let claimed = host
+        .inner()
+        .claim(&desk, payload, expected_desk_id.as_deref())
+        .await;
     // Over SSH the person's own access stands in for reading the code off
     // the server: the code this computer got is typed into the server's
     // pair command, which confirms only that code. The invitation never

@@ -54,7 +54,7 @@ async function list(state: State) {
 	];
 }
 
-async function settings(state: State, separate = false, peer: { id: string; name: string } | Error | null = null, onAddDesk: (route?: "open") => void = () => {}) {
+async function settings(state: State, separate = false, peer: { id: string; name: string } | Error | null = null, onAddDesk: (target?: { deskId: string; name: string }) => void = () => {}, review?: string) {
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
 	replaceDesks(await list(state));
 	setActiveDesk(LOCAL_DESK);
@@ -81,7 +81,7 @@ async function settings(state: State, separate = false, peer: { id: string; name
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	await act(async () => root.render(<DesksSection onAddDesk={onAddDesk} />));
+	await act(async () => root.render(<DesksSection onAddDesk={onAddDesk} review={review} />));
 	await act(async () => new Promise((done) => setTimeout(done, 20)));
 	const move = async (next: State) => act(async () => replaceDesks(await list(next)));
 	return { container, root, act, move };
@@ -179,7 +179,12 @@ test("an open desk with no link is offered one; one on 0.52 or older is not", as
 test("two Spaces called Personal stay separate; management can forget but not merge them", async () => {
 	links = [];
 	const { container, root, act } = await settings("open", true);
-	expect(container.textContent).toContain("Rename Space");
+	expect(container.textContent).toContain("Other desks");
+	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Space options"]')!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 20)));
+	expect(items().map((one) => one.textContent)).toContain("Rename Space…");
+	await act(async () => items().find((one) => one.textContent === "Rename Space…")!.click());
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Cancel")!.click());
 	await act(async () => more(container)!.click());
 	await act(async () => new Promise((done) => setTimeout(done, 20)));
 	expect(items().map((one) => one.textContent)).toContain("Forget…");
@@ -259,7 +264,8 @@ test("after unlink, an older owner sees how to pair again, not a grant to join a
 	expect(container.textContent).toContain("Pair again to link teammates");
 	expect(await menu()).toEqual(["Pair again…", "Forget…"]);
 	await act(async () => items()[0]!.click());
-	expect(routes).toEqual(["open"]);
+	// No remaining teammate link to pin: use ordinary owner pairing, not Finish setup.
+	expect(routes).toEqual([undefined]);
 	expect(asked.some(({ cmd }) => cmd === "desks.link")).toBe(false);
 	const { wireFor } = await import("../src/desks");
 	const { refreshSpaces } = await import("../src/spaces");
@@ -278,5 +284,41 @@ test("a temporary status error neither suggests pairing again nor lets the desk 
 	await act(async () => new Promise((done) => setTimeout(done, 20)));
 	expect(container.textContent).not.toContain("Pair again");
 	expect(items().map((one) => one.textContent)).toEqual(["Forget…"]);
+	await act(async () => root.unmount());
+});
+
+
+test("Finish setup targets the linked desk, without touching the teammate grant", async () => {
+	links = [link({ deskId: "beastie-id", name: "Beastie", state: "connected" })];
+	const routes: unknown[] = [];
+	const { container, root, act } = await settings("open", true, null, (route) => routes.push(route));
+	expect(container.textContent).not.toContain("this window");
+	expect(container.textContent).toContain("3 desks");
+	expect(container.textContent).toContain("Linked · Pair to chat");
+	expect(container.textContent!.indexOf("Beastie")).toBeLessThan(container.textContent!.indexOf("Other desks"));
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Finish setup")!.click());
+	expect(routes).toEqual([{ deskId: "beastie-id", name: "Beastie" }]);
+	expect(asked.some(({ cmd }) => cmd === "desks.unlink" || cmd === "desks.link")).toBe(false);
+	await act(async () => root.unmount());
+});
+
+test("owner pairing offers the Space decision in place, without granting it implicitly", async () => {
+	links = [];
+	const { container, root, act, move } = await settings("connecting", false, null, undefined, "grizzly");
+	expect(container.textContent).not.toContain("in Personal?");
+	await move("open");
+	expect(container.textContent).toContain("in Personal?");
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Cancel")!.click());
+	await move("open");
+	expect(container.textContent).not.toContain("in Personal?");
+	expect(asked.some(({ cmd }) => cmd === "desks.link")).toBe(false);
+	await act(async () => root.unmount());
+});
+
+test("finishing an existing link never asks to link again", async () => {
+	const { container, root, act } = await settings("open", false, null, undefined, "grizzly");
+	expect(container.textContent).not.toContain("Finish setup");
+	expect(container.textContent).not.toContain("in Personal?");
+	expect(container.textContent).toContain("Connected · Linked");
 	await act(async () => root.unmount());
 });

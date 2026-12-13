@@ -345,136 +345,17 @@ describe("Remote settings over the wire", () => {
 		expect(text()).toContain("Copied");
 	});
 
-	test("a desktop invitation shows no QR, then the claim's code, and sends the answer once", async () => {
-		const claim = { name: "Studio", kind: "desktop", code: "482913" };
-		let claimed = false;
-		respond = ({ cmd, params }) => {
-			if (cmd === "remote.pairing") return params["id"] ? (claimed ? claim : null) : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desktop" };
-			if (cmd === "remote.confirm") return null;
-			return enabled;
-		};
+	test("Remote revokes existing desktops but never offers either desk invitation", async () => {
+		const desktop = { ...owner, kind: "desktop", name: "Studio" };
+		respond = ({ cmd }) => cmd === "remote.status" ? { ...enabled, devices: [desktop] } : enabled;
 		await mount();
-		await click("Pair a desktop");
-		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "desktop", role: "owner", cancel: false } }]);
-		expect(container.querySelector("img")).toBeNull();
-		expect(text()).toContain("Paste on the other computer");
-		await click("Copy link");
-		expect(clipboard).toEqual(["hotline://pair?p=desktop"]);
-		claimed = true;
-		await tick();
-		expect(text()).toContain("Studio wants to pair");
-		expect(text()).not.toContain("joins the other desk’s Space");
-		expect(text()).toContain("Same code there? 482 913");
-		await click("Confirm");
-		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true } }]);
-		expect(text()).toContain("Desktop paired");
-		expect(text()).not.toContain("482 913");
-	});
-
-	/* The owner's ruling (task-606, version floor): a window paired before 0.53 keeps what it had,
-	 * and is offered nothing new. Its hello says links and no invitations. */
-	test("a seat paired before 0.53 is offered no desktop or desk invitation", async () => {
-		granted = ["agentSwitch", "deskLinks"];
-		await mount();
-		expect(text()).toContain("Desktops");
+		expect(text()).toContain("Studiodesktop");
 		expect(text()).not.toContain("Pair a desktop");
+		expect(text()).not.toContain("Link teammates only");
 		expect(text()).not.toContain("Link a desk");
-		expect(pairingCalls()).toEqual([]);
-	});
-
-	test("a link invitation's claim can be denied", async () => {
-		const claim = { name: "Grizzly", kind: "desk", code: "000417" };
-		respond = ({ cmd, params }) => {
-			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
-			if (cmd === "remote.confirm") return null;
-			return enabled;
-		};
-		await mount();
-		await click("Link a desk");
-		expect(text()).toContain("joins the other desk’s Space");
-		expect(pairingCalls()[0]).toEqual({ cmd: "remote.pairing", params: { kind: "desk", cancel: false } });
-		await tick();
-		expect(text()).toContain("Grizzly wants to link");
-		expect(text()).toContain("joins the other desk’s Space");
-		expect(text()).toContain("000 417");
-		await click("Deny");
-		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: false } }]);
-		expect(text()).toContain("Nothing was added");
-	});
-
-	/* Discovery (task-606, D.4): a claim from a desk that found this one never carries its code here.
-	 * The person types the code that desk shows; there is no yes without it, and a wrong one ends the claim. */
-	test("a_found_claims_card_has_a_code_field_and_no_yes", async () => {
-		const claim = { name: "Grizzly", kind: "desk", found: true };
-		let answer: (params: Record<string, unknown>) => unknown = () => null;
-		respond = ({ cmd, params }) => {
-			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
-			if (cmd === "remote.confirm") return answer(params);
-			return enabled;
-		};
-		await mount();
-		await click("Link a desk");
-		expect(text()).toContain("joins the other desk’s Space");
-		await tick();
-		expect(text()).toContain("Grizzly wants to link");
-		expect(text()).toContain("joins the other desk’s Space");
-		expect(text()).toContain("Type its code here");
-		expect(text()).not.toContain("Same code there?");
-		const field = container.querySelector<HTMLInputElement>("#found-code");
-		expect(field).not.toBeNull();
-		// No yes until six digits are typed.
-		expect(button("Confirm").disabled).toBe(true);
-		const type = async (value: string) => {
-			await settle(() => {
-				const set = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!;
-				set.call(field, value);
-				field!.dispatchEvent(new dom.Event("input", { bubbles: true }) as unknown as Event);
-			});
-		};
-		await type("48291");
-		expect(button("Confirm").disabled).toBe(true);
-		await type("482 913");
-		expect(button("Confirm").disabled).toBe(false);
-		// Kept as the other desk shows it, whatever is typed.
-		await type("48-29 13x");
-		expect(field!.value).toBe("482 913");
-		// A wrong code: the desk deletes the claim; the card goes and says so.
-		answer = () => { throw new Error("That code doesn't match"); };
-		await click("Confirm");
-		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true, code: "482913" } }]);
-		// Said where the card was, at the top of Desktops, above the keys that start again.
-		const desktops = container.querySelector('[aria-label="Desktops"] .set-rows')!;
-		expect(desktops.firstElementChild?.classList.contains("refusal")).toBe(true);
-		expect(desktops.firstElementChild?.textContent).toBe("Wrong code. Nothing linked");
-		expect(text()).not.toContain("Grizzly wants to link");
-		expect(container.querySelector("#found-code")).toBeNull();
-		// A new invitation clears it.
-		answer = () => null;
-		await click("Link a desk");
-		expect(text()).toContain("joins the other desk’s Space");
-		expect(text()).not.toContain("Wrong code");
-	});
-
-	test("a found claim confirmed with its code links the desks", async () => {
-		const claim = { name: "Grizzly", kind: "desk", found: true };
-		respond = ({ cmd, params }) => {
-			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
-			if (cmd === "remote.confirm") return null;
-			return enabled;
-		};
-		await mount();
-		await click("Link a desk");
-		expect(text()).toContain("joins the other desk’s Space");
-		await tick();
-		const field = container.querySelector<HTMLInputElement>("#found-code")!;
-		await settle(() => {
-			const set = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!;
-			set.call(field, "000417");
-			field.dispatchEvent(new dom.Event("input", { bubbles: true }) as unknown as Event);
-		});
-		await click("Confirm");
-		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true, code: "000417" } }]);
-		expect(text()).toContain("Desks linked");
+		await revoke();
+		expect(calls.at(-1)).toEqual({ cmd: "remote.revoke", params: { deviceId: desktop.id } });
+		expect(text()).not.toContain("Studio");
 	});
 
 	test("an old phone needs re-pairing and its stored access can still be revoked", async () => {
@@ -665,5 +546,209 @@ describe("Remote settings over the wire", () => {
 		await click("Link a phone");
 		expect(text()).not.toContain("test wire refused");
 		expect(container.querySelector("img")).not.toBeNull();
+	});
+});
+
+describe("Inviting from Settings › Desks", () => {
+	async function desks() {
+		const fallback = respond;
+		respond = (call) => call.cmd === "desks.links" ? [] : call.cmd === "spaces.status" ? null : fallback(call);
+		await settle(() => root!.render(<Settings section="desks" />));
+	}
+
+	test("a disabled listener offers directions, not invitations, and never enables itself", async () => {
+		respond = () => ({ ...enabled, enabled: false });
+		await desks();
+		expect(text()).toContain("Turn on Remote access in Settings › Remote");
+		expect(text()).not.toContain("Pair a desktop");
+		expect(text()).not.toContain("Link teammates only");
+		expect(calls.some(({ cmd }) => cmd === "remote.configure" || cmd === "remote.pairing")).toBe(false);
+	});
+
+	test("only this computer issues invitations, even in a remote conversation", async () => {
+		replaceDesks([local, { ...local, id: "peer", kind: "remote", state: "open" }]);
+		setActiveDesk("peer");
+		await desks();
+		expect(text()).toContain("No owner access");
+		await click("Pair a desktop");
+		expect(text()).toContain("owner access to this desk");
+		expect(pairingCalls()[0]?.params).toEqual({ kind: "desktop", role: "owner", cancel: false });
+		await click("Cancel");
+		expect(cancellations()[0]?.params).toEqual({ id: "invitation-test", cancel: true });
+		expect(text()).not.toContain("Copy link");
+	});
+
+	test("a late invitation is cancelled after leaving Desks", async () => {
+		const pending = deferred<unknown>();
+		const fallback = respond;
+		respond = (call) => call.cmd === "remote.pairing" && !call.params["id"] ? pending.promise : fallback(call);
+		await desks();
+		await click("Pair a desktop");
+		await unmount();
+		await settle(() => pending.resolve(sealed("late")));
+		expect(cancellations().map((c) => c.params["id"])).toEqual(["late"]);
+	});
+
+	test("expiry stops the poll and removes the link", async () => {
+		await desks();
+		await click("Link teammates only");
+		await tick(120_000);
+		expect(text()).toContain("Invitation expired");
+		expect(text()).not.toContain("Copy link");
+		expect(polls()).toHaveLength(0);
+		expect(cancellations()).toHaveLength(1);
+	});
+
+	for (const end of ["unmount", "disable"] as const) {
+		test(`${end} closes an unanswered invitation and never confirms it`, async () => {
+			let listening = true;
+			const fallback = respond;
+			respond = (call) => call.cmd === "remote.status" ? { ...enabled, enabled: listening }
+				: call.params["id"] ? { kind: "desk", name: "Grizzly", found: true } : fallback(call);
+			await desks();
+			await click("Link teammates only");
+			await tick();
+			expect(text()).toContain("Grizzly wants to link");
+			if (end === "unmount") await unmount();
+			else { listening = false; await tick(); }
+			expect(cancellations()).toEqual([{ cmd: "remote.pairing", params: { id: "invitation-test", cancel: true } }]);
+			expect(calls.some(({ cmd }) => cmd === "remote.confirm")).toBe(false);
+			expect(text()).not.toContain("Grizzly wants to link");
+		});
+	}
+
+	test("a desktop invitation shows no QR, then the claim's code, and sends the answer once", async () => {
+		const claim = { name: "Studio", kind: "desktop", code: "482913" };
+		let claimed = false;
+		respond = ({ cmd, params }) => {
+			if (cmd === "remote.pairing") return params["id"] ? (claimed ? claim : null) : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desktop" };
+			if (cmd === "remote.confirm") return null;
+			return enabled;
+		};
+		await desks();
+		await click("Pair a desktop");
+		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "desktop", role: "owner", cancel: false } }]);
+		expect(container.querySelector("img")).toBeNull();
+		expect(text()).toContain("Paste on the other computer");
+		await click("Copy link");
+		expect(clipboard).toEqual(["hotline://pair?p=desktop"]);
+		claimed = true;
+		await tick();
+		expect(text()).toContain("Studio wants to pair");
+		expect(text()).not.toContain("joins the other desk’s Space");
+		expect(text()).toContain("Same code there? 482 913");
+		await click("Confirm");
+		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true } }]);
+		expect(text()).toContain("Desktop paired");
+		expect(text()).not.toContain("482 913");
+	});
+
+	/* The owner's ruling (task-606, version floor): a window paired before 0.53 keeps what it had,
+	 * and is offered nothing new. Its hello says links and no invitations. */
+	test("a seat paired before 0.53 is offered no desktop or desk invitation", async () => {
+		granted = ["agentSwitch", "deskLinks"];
+		await desks();
+		expect(text()).not.toContain("Invite from this desk");
+		expect(text()).not.toContain("Pair a desktop");
+		expect(text()).not.toContain("Link teammates only");
+		expect(pairingCalls()).toEqual([]);
+	});
+
+	for (const yes of [true, false]) {
+		test(`a pasted teammate invitation can be ${yes ? "approved" : "denied"}`, async () => {
+			const claim = { name: "Grizzly", kind: "desk", code: "000417" };
+			respond = ({ cmd, params }) => {
+				if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
+				if (cmd === "remote.confirm") return null;
+				return enabled;
+			};
+			await desks();
+			await click("Link teammates only");
+			expect(text()).toContain("joins the other desk’s Space");
+			expect(pairingCalls()[0]).toEqual({ cmd: "remote.pairing", params: { kind: "desk", cancel: false } });
+			await tick();
+			expect(text()).toContain("Grizzly wants to link");
+			expect(text()).toContain("joins the other desk’s Space");
+			expect(text()).toContain("000 417");
+			await click(yes ? "Confirm" : "Deny");
+			expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes } }]);
+			expect(text()).toContain(yes ? "Teammate link approved" : "Nothing was added");
+			expect(text()).not.toContain("Finish on the other desk");
+		});
+	}
+
+	/* Discovery (task-606, D.4): a claim from a desk that found this one never carries its code here.
+	 * The person types the code that desk shows; there is no yes without it, and a wrong one ends the claim. */
+	test("a_found_claims_card_has_a_code_field_and_no_yes", async () => {
+		const claim = { name: "Grizzly", kind: "desk", found: true };
+		let answer: (params: Record<string, unknown>) => unknown = () => null;
+		respond = ({ cmd, params }) => {
+			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
+			if (cmd === "remote.confirm") return answer(params);
+			return enabled;
+		};
+		await desks();
+		await click("Link teammates only");
+		expect(text()).toContain("joins the other desk’s Space");
+		await tick();
+		expect(text()).toContain("Grizzly wants to link");
+		expect(text()).toContain("joins the other desk’s Space");
+		expect(text()).toContain("Type its code here");
+		expect(text()).not.toContain("Same code there?");
+		const field = container.querySelector<HTMLInputElement>("#found-code");
+		expect(field).not.toBeNull();
+		// No yes until six digits are typed.
+		expect(button("Confirm").disabled).toBe(true);
+		const type = async (value: string) => {
+			await settle(() => {
+				const set = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!;
+				set.call(field, value);
+				field!.dispatchEvent(new dom.Event("input", { bubbles: true }) as unknown as Event);
+			});
+		};
+		await type("48291");
+		expect(button("Confirm").disabled).toBe(true);
+		await type("482 913");
+		expect(button("Confirm").disabled).toBe(false);
+		// Kept as the other desk shows it, whatever is typed.
+		await type("48-29 13x");
+		expect(field!.value).toBe("482 913");
+		// A wrong code: the desk deletes the claim; the card goes and says so.
+		answer = () => { throw new Error("That code doesn't match"); };
+		await click("Confirm");
+		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true, code: "482913" } }]);
+		// Said where the card was, at the top of the invitation group, above the keys that start again.
+		const actions = container.querySelector('[aria-label="Invite from this desk"] .set-rows')!;
+		expect(actions.firstElementChild?.classList.contains("refusal")).toBe(true);
+		expect(actions.firstElementChild?.textContent).toBe("Wrong code. Nothing linked");
+		expect(text()).not.toContain("Grizzly wants to link");
+		expect(container.querySelector("#found-code")).toBeNull();
+		// A new invitation clears it.
+		answer = () => null;
+		await click("Link teammates only");
+		expect(text()).toContain("joins the other desk’s Space");
+		expect(text()).not.toContain("Wrong code");
+	});
+
+	test("a found claim confirmed with its code links the desks", async () => {
+		const claim = { name: "Grizzly", kind: "desk", found: true };
+		respond = ({ cmd, params }) => {
+			if (cmd === "remote.pairing") return params["id"] ? claim : { ...sealed(), qrSvg: "", link: "hotline://pair?p=desk" };
+			if (cmd === "remote.confirm") return null;
+			return enabled;
+		};
+		await desks();
+		await click("Link teammates only");
+		expect(text()).toContain("joins the other desk’s Space");
+		await tick();
+		const field = container.querySelector<HTMLInputElement>("#found-code")!;
+		await settle(() => {
+			const set = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!;
+			set.call(field, "000417");
+			field.dispatchEvent(new dom.Event("input", { bubbles: true }) as unknown as Event);
+		});
+		await click("Confirm");
+		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true, code: "000417" } }]);
+		expect(text()).toContain("Teammate link approved · Finish on the other desk");
 	});
 });

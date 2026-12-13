@@ -10,6 +10,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Added
 
+- Settings → Desks groups desks by Space and offers Finish setup for teammate links without owner access.
 - A Space QR code grants a compatible phone owner access to eligible desks, including later additions on reconnect. Single-desk pairing remains available.
 - The Linux server installer accepts `--server --track beta`. Stable remains the default.
 - Spaces group desks in the team list. Roster, messages and files between desks require an approved link in the same Space. Leaving requires unlinking first; rejoining does not restore old approvals or undelivered mail.

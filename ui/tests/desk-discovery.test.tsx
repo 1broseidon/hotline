@@ -7,11 +7,11 @@ import { installDom } from "./dom";
 const boot = installDom();
 const { createRoot } = await import("react-dom/client");
 const { AddDesk } = await import("../src/components/AddDesk");
-const { wire } = await import("../src/wire");
+const { replaceDesks, wireFor, setActiveDesk } = await import("../src/desks");
 await boot.teardown();
 
 /*
- * Add a desk's Link desks route with same-network discovery (task-606,
+ * Add a desk with same-network discovery (task-606,
  * discovery D.2-D.4), driven at its wire boundary: no desk, no network, no
  * real clock.
  */
@@ -21,6 +21,7 @@ let respond: (call: Call) => unknown;
 let intervals: Map<number, () => void>;
 let granted: string[];
 let backs: number;
+let opened: string[];
 let root: Root | null;
 let container: HTMLDivElement;
 let restores: (() => void)[];
@@ -51,6 +52,12 @@ beforeEach(() => {
 		if (cmd === "desks.discover") return { id: "look", desks: [], listening: params["stop"] !== true };
 		throw new Error(`Unexpected command ${cmd}`);
 	};
+	replaceDesks([
+		{ id: "local", name: "This computer", kind: "local", origin: "http://127.0.0.1:2", token: "t" },
+		{ id: "other", name: "Another desk", kind: "remote", origin: "http://127.0.0.1:3", token: "t", state: "open" },
+	]);
+	setActiveDesk("other");
+	const wire = wireFor("local");
 	const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
 		const call = { cmd, params };
 		calls.push(call);
@@ -61,6 +68,7 @@ beforeEach(() => {
 	const can = spyOn(wire, "can").mockImplementation((name: string) => granted.includes(name));
 	restores.push(() => can.mockRestore());
 	backs = 0;
+	opened = [];
 	container = document.createElement("div");
 	document.body.append(container);
 	root = createRoot(container);
@@ -68,12 +76,13 @@ beforeEach(() => {
 afterEach(async () => {
 	await unmount();
 	for (const restore of restores.reverse()) restore();
+	replaceDesks([]);
 	await teardown();
 });
 
-async function mount() {
+async function mount(finish?: { deskId: string; name: string }) {
 	await act(async () => {
-		root!.render(<AddDesk back={{ label: "Desks", onBack: () => backs++ }} onOpen={() => undefined} />);
+		root!.render(<AddDesk back={{ label: "Desks", onBack: () => backs++ }} onOpen={(id) => opened.push(id)} finish={finish} />);
 	});
 }
 async function unmount() {
@@ -119,7 +128,7 @@ describe("discovered desks on Add a desk", () => {
 		await mount();
 		for (let second = 0; second < 5; second++) await tick();
 		expect(container.innerHTML).toBe(without);
-		expect(text()).not.toContain("Discovered");
+		expect(text()).not.toContain("Nearby");
 		expect(text()).not.toMatch(/look|search|find/i);
 		expect(container.querySelector('[role="progressbar"], .spinner, [aria-busy="true"]')).toBeNull();
 		// One look, read and never asked again; closing the page ends it.
@@ -129,7 +138,7 @@ describe("discovered desks on Add a desk", () => {
 		expect(sent("desks.discover").at(-1)).toEqual({ id: "look", stop: true });
 	});
 
-	test("the look ends when the page leaves Link desks and the desk stops listening", async () => {
+	test("the look ends when the page switches to SSH and the desk stops listening", async () => {
 		let listening = true;
 		respond = ({ cmd, params }) => {
 			if (cmd === "desks.discover") return { id: "look", desks: [], listening: listening && params["stop"] !== true };
@@ -137,15 +146,22 @@ describe("discovered desks on Add a desk", () => {
 		};
 		await mount();
 		await tick();
-		await act(async () => (container.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1] as HTMLInputElement).click());
+		await click("Pair over SSH");
 		expect(sent("desks.discover").at(-1)).toEqual({ id: "look", stop: true });
-		await act(async () => (container.querySelectorAll<HTMLInputElement>('input[type="radio"]')[0] as HTMLInputElement).click());
+		await click("Invitation");
 		listening = false;
 		await tick();
 		const reads = sent("desks.discover").length;
 		await tick();
 		await tick();
 		expect(sent("desks.discover")).toHaveLength(reads);
+	});
+
+	test("Finish setup never starts discovery, even with a local desk that supports it", async () => {
+		await mount({ deskId: "grizzly-id", name: "Grizzly" });
+		await tick();
+		expect(sent("desks.discover")).toEqual([]);
+		expect(text()).not.toContain("Nearby");
 	});
 
 	test("a_discovered_desk_shows_the_code_to_type_there", async () => {
@@ -157,20 +173,32 @@ describe("discovered desks on Add a desk", () => {
 		};
 		await mount();
 		await tick();
-		expect(text()).toContain("Discovered");
+		expect(text()).toContain("Nearby");
 		// One line a desk: its name, nothing repeated under it.
 		const rows = [...container.querySelectorAll(".set-open")].map((row) => row.textContent);
 		expect(rows).toEqual(["Grizzly", "Studio"]);
 		expect(text()).not.toContain("On this network");
-		// Paste stays, as the fallback, with where the link comes from.
-		expect(text()).toContain("Or paste a link");
-		expect(text()).not.toContain("On the other desk");
-		expect(text()).toContain("From Settings › Remote › Link a desk");
+		// A nearby invitation never offers direct access. The desktop invitation stays first.
+		expect(text()).toContain("Settings › Desks › Pair a desktop");
+		expect(text().indexOf("Paste an invitation")).toBeLessThan(text().indexOf("Nearby"));
+		expect(text()).toContain("Link teammates only");
+		expect(text()).toContain("Finish setup");
+		expect(text()).toContain("joins the other desk’s Space");
+		// A pasted invitation is the only target until cleared. The same look stays active.
+		const input = container.querySelector<HTMLInputElement>("#desk-link")!;
+		for (const value of ["hotline://pair?p=desktop", ""]) {
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+				input.dispatchEvent(new window.Event("input", { bubbles: true }));
+			});
+			expect(text().includes("Nearby")).toBe(value === "");
+		}
+		expect(sent("desks.discover")).toEqual([{}, { id: "look" }]);
 		await click("Grizzly");
 		expect(sent("desks.link_found")).toEqual([{ desk: grizzly }]);
 		expect(text()).toContain("482 913");
 		expect(text()).toContain("Type it on Grizzly");
-		expect(text()).not.toContain("Discovered");
+		expect(text()).not.toContain("Nearby");
 	});
 
 	test("a found desk that cannot be verified says so and stays on the page", async () => {
@@ -182,11 +210,11 @@ describe("discovered desks on Add a desk", () => {
 		await mount();
 		await tick();
 		await click("Grizzly");
-		// Said under the Discovered list, by the desk's name, not under the paste.
-		const said = container.querySelector('[aria-label="Discovered"] .refusal');
+		// Said under the Nearby list, by the desk's name, not under the paste.
+		const said = container.querySelector('[aria-label="Nearby"] .refusal');
 		expect(said?.textContent).toContain("Couldn't verify Grizzly");
 		expect(text()).not.toContain("Try a relay");
-		expect(container.querySelector('[aria-label="Or paste a link"] .refusal')).toBeNull();
+		expect(container.querySelector('[aria-label="How to connect"] .refusal')).toBeNull();
 		expect(text()).not.toContain("Type it on");
 	});
 
@@ -231,6 +259,7 @@ describe("discovered desks on Add a desk", () => {
 		await click("Done");
 		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ deskId: "grizzly-id", yes: true }]);
 		expect(backs).toBe(1);
+		expect(opened).toEqual([]);
 		// Answered: leaving says no more.
 		await unmount();
 		expect(sent("desks.link_settle").filter((params) => params["yes"] === false)).toEqual([]);

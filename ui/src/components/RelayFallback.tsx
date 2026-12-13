@@ -118,7 +118,7 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 				status.error ? <Refusal message="Check Remote access" detail={status.error} />
 				: relay.error ? <Refusal message={`Couldn't reach ${relay.name}`} detail={relay.error} />
 				: !relay.url ? <Footnote>Connecting to {relay.name}…</Footnote>
-				: <Footnote tone="accent">{inviting ? `To invite from here through ${relay.name}, use Settings › Remote › Link a desk. Paste that link on the other desk.` : `${relay.name} can now carry connections to this computer.`}</Footnote>
+				: <Footnote tone="accent">{inviting ? `To invite from here through ${relay.name}, use Settings › Desks › Link teammates only. Paste that link on the other desk.` : `${relay.name} can now carry connections to this computer.`}</Footnote>
 			)}
 			{error && <Refusal {...error} />}
 		</Group>

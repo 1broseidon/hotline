@@ -1,91 +1,74 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { linkDeskWith } from "../deskLinks";
+import { LOCAL_DESK, useDesks, wireFor } from "../desks";
 import type { FoundDesk } from "../generated/contract";
-import { wire } from "../wire";
-import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
+import { Refusal, type Refused } from "../ui/Refusal";
+import { Segmented } from "../ui/Segmented";
+import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { RelayFallback, unreachable } from "./RelayFallback";
 import { keepPairedRelay, SPACE_JOIN_NOTICE, spacedCode } from "./RemoteSection";
-import { Refusal, type Refused } from "../ui/Refusal";
 import { Group } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
 import { FormFoot, FormRow, Footnote, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
-type Way = "link" | "ssh";
+const METHODS = [{ id: "link", name: "Invitation" }, { id: "ssh", name: "Pair over SSH" }] as const;
+type Method = (typeof METHODS)[number]["id"];
+type Target = { deskId: string; name: string };
+type Confirmation = { code: string; deskId?: string; found?: Target };
 
 /**
- * The two things a desk can be to this one, and neither implies the other
- * (task-606 P1): linked, so teammates on each can message the other's,
- * which is the default between two desktops; or opened here, so this
- * window operates it as its owner, as for a server.
+ * Both kinds of invitation share one field. Read just enough of PairingPayload.link()
+ * to name the action before the person presses it. The core checks the original link
+ * and its kind; never retry a refused claim as another kind.
  */
-type Route = "linked" | "open";
+function teammatesOnly(link: string): boolean {
+	if (!link.startsWith("hotline://pair")) return false;
+	try {
+		const encoded = new URL(link).searchParams.get("p");
+		if (!encoded || encoded.length > 16384) return false;
+		const payload = atob(encoded.replaceAll("-", "+").replaceAll("_", "/"));
+		return JSON.parse(payload)?.kind === "desk";
+	} catch {
+		// Leave unreadable invitations to the shell for its usual damaged-link error.
+		return false;
+	}
+}
 
-/**
- * Adds a desk, one of two ways (task-606): linked with this computer's desk
- * by the other desk's link invitation (`desks.link_with`), the default
- * between two desktops, which shows the code both desks show until the
- * other confirms; or opened here as its owner (BRO-145), for a server. That
- * pairs with a desktop invitation, two ways, both carrying the same one-time
- * payload:
- *
- * - a link: on a server, run `hotline pair --desktop --link` and paste what
- *   it prints; in a desktop app (task-608), Settings › Remote › Pair a
- *   desktop; then confirm the code there;
- * - SSH, a server's only: the window runs `hotline pair --desktop --json` on the server
- *   through the person's own `ssh`, so nothing is copied and the trust is
- *   the SSH access they already have, and types the code back for them.
- *
- * Either way the invitation lasts two minutes and pairs one device. A relay's
- * invitation pairs a relay, not a desk (ADR 0006): the page says so and stays,
- * since there is no desk to switch to.
- *
- * A page under Settings › Desks (task-606), drawn as Remote's Pair a relay is:
- * its way back is to Desks, and so is Cancel. A desk opened here is handed to
- * `onOpen`, which moves the window to it.
- */
-export function AddDesk({ back, scope, onOpen, initialRoute = "linked" }: { initialRoute?: Route; back: Back; scope?: string | undefined; onOpen(deskId: string): void }) {
-	const [route, setRoute] = useState<Route>(initialRoute);
-	const [way, setWay] = useState<Way>("link");
+/** Pair for direct access. Only a teammate invitation or a nearby desk makes a link instead. */
+export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: string | undefined; onOpen(deskId: string): void; finish?: Target | undefined }) {
+	const [method, setMethod] = useState<Method>("link");
 	const [link, setLink] = useState("");
 	const [target, setTarget] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [addedRelay, setAddedRelay] = useState<string | null>(null);
-	// The code a desktop or desk claim shows here until the other computer confirms it. A link
-	// claimed from a found desk (`found`) is the other way round: its code is typed there, and
-	// Done here opens it once that desk took it (task-606, discovery D.4).
-	const [code, setCode] = useState<{ code: string; deskId?: string; found?: { deskId: string; name: string } } | null>(null);
-	// Desks found on this network, while the page is open on Link desks.
-	const discovered = useDiscovered(route === "linked" && code === null);
-	const foundLink = useFoundLink(code?.found?.deskId ?? null);
-	// What refused a found desk's row, said under the Discovered list, by that desk's name.
+	const [code, setCode] = useState<Confirmation | null>(null);
 	const [foundRefused, setFoundRefused] = useState<Refused | null>(null);
 
-	const pasted = link.trim().startsWith("hotline://pair");
-	const ready = route === "linked" || way === "link" ? pasted : sshTarget(target.trim());
+	// The local desk owns discovery, even when the selected teammate lives elsewhere.
+	const local = useDesks().some((desk) => desk.id === LOCAL_DESK) ? wireFor(LOCAL_DESK) : null;
+	const viaLink = method === "link";
+	const nearby = !finish && viaLink && !code;
+	const discovered = useDiscovered(nearby ? local : null);
+	const foundLink = useFoundLink(local, code?.found?.deskId ?? null);
+	const invitation = link.trim();
+	const linking = viaLink && teammatesOnly(invitation);
+	const ready = viaLink ? invitation.startsWith("hotline://pair") && !(finish && linking) : sshTarget(target.trim());
+	const disabled = busy || (code ? !!code.found && !foundLink.taken : !ready);
 
-	const linkDesks = async () => {
-		setBusy(true);
+	const clearFeedback = () => {
 		setRefusal(null);
 		setFoundRefused(null);
-		try {
-			const invited = await linkDeskWith(link.trim());
-			setLink("");
-			setCode({ code: invited.code });
-		} catch (error) {
-			setRefusal(error instanceof Error ? error.message : String(error));
-		} finally {
-			setBusy(false);
-		}
+		setAddedRelay(null);
 	};
 
 	const linkFound = async (desk: FoundDesk) => {
+		if (!nearby || !local || busy) return;
 		setBusy(true);
-		setRefusal(null);
-		setFoundRefused(null);
+		clearFeedback();
 		try {
-			const invited = await wire.command("desks.link_found", { desk });
+			const invited = await local.command("desks.link_found", { desk });
 			setLink("");
 			setCode({ code: invited.code, found: { deskId: invited.deskId, name: invited.name } });
 		} catch (error) {
@@ -95,7 +78,6 @@ export function AddDesk({ back, scope, onOpen, initialRoute = "linked" }: { init
 		}
 	};
 
-	/** Done, or Cancel, on a link claimed from a found desk: the person's answer, then back to Desks. */
 	const settleFound = async (yes: boolean) => {
 		setBusy(true);
 		setRefusal(null);
@@ -108,13 +90,17 @@ export function AddDesk({ back, scope, onOpen, initialRoute = "linked" }: { init
 		}
 	};
 
-	const pair = async () => {
+	const connect = async () => {
 		setBusy(true);
-		setRefusal(null);
-		setAddedRelay(null);
+		clearFeedback();
 		try {
-			const viaLink = way === "link";
-			const paired = viaLink ? await pairDeskByLink(link.trim()) : await pairDeskOverSsh(target.trim());
+			if (linking) {
+				const invited = await linkDeskWith(invitation);
+				setLink("");
+				setCode({ code: invited.code });
+				return;
+			}
+			const paired = viaLink ? await pairDeskByLink(invitation, finish?.deskId) : await pairDeskOverSsh(target.trim(), finish?.deskId);
 			const deskId = paired.deskId;
 			// Over SSH the code is typed into the server for the person.
 			if (viaLink && paired.code !== undefined) {
@@ -141,154 +127,72 @@ export function AddDesk({ back, scope, onOpen, initialRoute = "linked" }: { init
 		}
 	};
 
-	const chooseRoute = (next: Route) => {
-		setRoute(next);
-		setRefusal(null);
-		setFoundRefused(null);
-		setAddedRelay(null);
-	};
-
-	const done = () => {
-		if (code?.found !== undefined) void settleFound(true);
-		else if (code?.deskId !== undefined) onOpen(code.deskId);
+	const submit = () => {
+		if (disabled) return;
+		if (!code) void connect();
+		else if (code.found) void settleFound(true);
+		else if (code.deskId !== undefined) onOpen(code.deskId);
 		else back.onBack();
 	};
 
-	// What came of the last press, under the field it was about and above the keys.
-	const said = (
-		<>
-			{addedRelay !== null && <Footnote tone="accent">{addedRelay}</Footnote>}
-			{refusal !== null && <Refusal message={refusal} />}
-			{route === "open" && way === "link" && unreachable(refusal ?? undefined) && (
-				<Footnote>For another desktop, choose a relay in its Settings › Remote › Network, then make a new desktop invitation there.</Footnote>
-			)}
-		</>
-	);
-
-	/* One form in every step, so the page's elements stay what they were as
-	 * it moves on: Enter does the step's one thing, as its primary key does. */
 	return (
-		<SettingsPage title="Add a desk" back={back} scope={scope}>
-			<form
-				onSubmit={(event) => {
-					event.preventDefault();
-					if (code?.found !== undefined && (!foundLink.taken || busy)) return;
-					if (code !== null) done();
-					else if (!ready || busy) return;
-					else if (route === "linked") void linkDesks();
-					else void pair();
-				}}
-			>
-				{code !== null ? (
+		<SettingsPage title={finish ? `Finish setup for ${finish.name}` : "Add a desk"} back={back} scope={scope}>
+			<form onSubmit={(event) => { event.preventDefault(); submit(); }}>
+				{code ? (
 					<Group title="Code">
 						<Row
-							title={
-								<span className="set-code selectable" data-spent={(code.found !== undefined && foundLink.taken) || undefined}>
-									{spacedCode(code.code)}
-								</span>
-							}
-							detail={code.found === undefined ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
+							title={<span className="set-code selectable" data-spent={(code.found !== undefined && foundLink.taken) || undefined}>{spacedCode(code.code)}</span>}
+							detail={!code.found ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
 						/>
-						{route === "linked" && <Footnote>{SPACE_JOIN_NOTICE}</Footnote>}
-						{code.found !== undefined && said}
+						{code.deskId === undefined && <>
+							<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
+							<Footnote>For direct access, choose Finish setup in Desks.</Footnote>
+						</>}
+						{refusal && <Refusal message={refusal} />}
 					</Group>
 				) : (
-					<>
-						<Group title="How to connect">
-							<div role="radiogroup" aria-label="How to connect" className="contents">
-								<Choice name="add-desk-route" checked={route === "linked"} title="Link desks" detail="Join one Space and share teammate lists" onChoose={() => chooseRoute("linked")} />
-								<Choice name="add-desk-route" checked={route === "open"} title="Open a desk here" detail="Use its team without linking teammates" onChoose={() => chooseRoute("open")} />
-							</div>
-							{route === "linked" && <Footnote>{SPACE_JOIN_NOTICE}</Footnote>}
-						</Group>
-						{route === "open" && (
-							<Group title="How to pair">
-								<div role="radiogroup" aria-label="How to pair" className="contents">
-									<Choice name="add-desk-way" checked={way === "link"} title="Paste a link" detail="Servers and desktop apps" onChoose={() => setWay("link")} />
-									<Choice name="add-desk-way" checked={way === "ssh"} title="Pair over SSH" detail="Servers with SSH access" onChoose={() => setWay("ssh")} />
-								</div>
-							</Group>
-						)}
-						{route === "linked" && <DiscoveredGroup rows={discovered} busy={busy} said={foundRefused !== null && <Refusal {...foundRefused} />} onChoose={(desk) => void linkFound(desk)} />}
-						{route === "open" && way === "ssh" ? (
-							<Group title="Your SSH access">
-								<FormRow wide label="Server" htmlFor="desk-ssh">
-									<input
-										id="desk-ssh"
-										className="field font-mono text-sm"
-										placeholder="you@server.example"
-										value={target}
-										spellCheck={false}
-										autoComplete="off"
-										disabled={busy}
-										onChange={(event) => setTarget(event.target.value)}
-									/>
-									<span className="set-hint">Needs passwordless SSH access</span>
-								</FormRow>
-								{said}
-							</Group>
+					<Group label="How to connect">
+						<Row title="Method">
+							<Segmented label="Method" choices={METHODS} value={method} disabled={busy} onChange={(next) => { setMethod(next); clearFeedback(); }} />
+						</Row>
+						{viaLink ? (
+							<FormRow wide label="Paste an invitation" htmlFor="desk-link">
+								<input id="desk-link" className="field font-mono text-sm" placeholder="hotline://pair?p=…" value={link} spellCheck={false} autoComplete="off" disabled={busy}
+									onChange={(event) => { setLink(event.target.value); clearFeedback(); }} />
+								{linking && !finish ? (
+									<span className="set-hint">This links teammates only. For direct access, choose Finish setup in Desks.</span>
+								) : (
+									<>
+										<span className="set-hint selectable">On {finish?.name ?? "the other desk"}: Settings › Desks › Pair a desktop</span>
+										<span className="set-hint selectable">On a server: <span className="set-mono">hotline pair --desktop --link</span></span>
+									</>
+								)}
+							</FormRow>
 						) : (
-							<Group title={route === "linked" && discovered.length > 0 ? "Or paste a link" : "On the other desk"}>
-								{/* Where the other desk makes the link, as Pair a relay says it: quiet lines
-								 * under the field they fill, the command in the instrument face. */}
-								<FormRow wide label="Link" htmlFor={route === "linked" ? "desk-invitation" : "desk-link"}>
-									<input
-										id={route === "linked" ? "desk-invitation" : "desk-link"}
-										className="field font-mono text-sm"
-										placeholder="hotline://pair?p=…"
-										value={link}
-										spellCheck={false}
-										autoComplete="off"
-										disabled={busy}
-										onChange={(event) => setLink(event.target.value)}
-									/>
-									{route === "linked" ? (
-										<span className="set-hint selectable">From Settings › Remote › Link a desk</span>
-									) : (
-										<>
-											<span className="set-hint selectable">
-												On a server: <span className="set-mono">hotline pair --desktop --link</span>
-											</span>
-											<span className="set-hint selectable">On a desktop app: Settings › Remote › Pair a desktop</span>
-										</>
-									)}
-									{/* Both invitations, a link's and a desktop's, run out two minutes after they are made (remote/v2.rs). */}
-									<span className="set-hint set-hint-after">Works once, for two minutes</span>
-								</FormRow>
-								{said}
-							</Group>
+							<FormRow wide label="Server" htmlFor="desk-ssh">
+								<input id="desk-ssh" className="field font-mono text-sm" placeholder="you@server.example" value={target} spellCheck={false} autoComplete="off" disabled={busy}
+									onChange={(event) => { setTarget(event.target.value); clearFeedback(); }} />
+								<span className="set-hint">Needs passwordless SSH access</span>
+							</FormRow>
 						)}
-						{route === "linked" && unreachable(refusal ?? foundRefused?.detail) && <RelayFallback inviting />}
-					</>
+						{linking && (finish ? <Refusal message={`Use a desktop invitation from ${finish.name} for direct access.`} /> : <Footnote>{SPACE_JOIN_NOTICE}</Footnote>)}
+						{addedRelay && <Footnote tone="accent">{addedRelay}</Footnote>}
+						{refusal && <Refusal message={refusal} />}
+						{viaLink && !linking && unreachable(refusal ?? undefined) && (
+							<Footnote>On the other desk, choose a relay in Settings › Remote › Network, then make a new desktop invitation there.</Footnote>
+						)}
+					</Group>
 				)}
-				<FormFoot>
-					{/* Cancel on a found link's code says no to it, which deletes it. */}
-					{(code === null || code.found !== undefined) && (
-						<TextKey disabled={code !== null && busy} onClick={code === null ? back.onBack : () => void settleFound(false)}>
-							Cancel
-						</TextKey>
-					)}
-					<PrimaryButton type="submit" disabled={code === null ? !ready || busy : code.found !== undefined && (!foundLink.taken || busy)}>
-						{code !== null ? "Done" : route === "linked" ? (busy ? "Linking…" : "Link") : busy ? "Pairing…" : "Pair"}
+				<FormFoot note={!code && viaLink && "Works once, for two minutes"}>
+					{(!code || code.found) && <TextKey disabled={busy} onClick={code ? () => void settleFound(false) : back.onBack}>Cancel</TextKey>}
+					<PrimaryButton type="submit" disabled={disabled}>
+						{code ? "Done" : linking && !finish ? (busy ? "Linking…" : "Link teammates only") : busy ? "Pairing…" : "Pair"}
 					</PrimaryButton>
 				</FormFoot>
 			</form>
+			{nearby && !invitation && <DiscoveredGroup rows={discovered} busy={busy} said={foundRefused && <Refusal {...foundRefused} />} onChoose={(desk) => void linkFound(desk)} />}
+			{!code && ((linking && unreachable(refusal ?? undefined)) || unreachable(foundRefused?.detail)) && <RelayFallback inviting />}
 		</SettingsPage>
-	);
-}
-
-/** One choice of a few, as Computer's runtimes are: its radio in the gutter, its words, one line under them. */
-function Choice({ name, checked, title, detail, onChoose }: { name: string; checked: boolean; title: string; detail: ReactNode; onChoose(): void }) {
-	return (
-		<label className="set-row set-choice set-radio-row">
-			<input type="radio" className="radio" name={name} checked={checked} onChange={onChoose} />
-			<span className="set-row-text">
-				<span className="set-row-title">
-					<span className="set-row-name">{title}</span>
-				</span>
-				<span className="set-row-detail">{detail}</span>
-			</span>
-		</label>
 	);
 }
 

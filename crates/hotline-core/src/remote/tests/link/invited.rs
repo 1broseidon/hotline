@@ -164,6 +164,101 @@ async fn link_by_invitation_gives_no_owner_seat_either_way() {
 }
 
 #[tokio::test]
+async fn finish_setup_only_claims_the_selected_links_desktop_invitation() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let other = desk("ada", "Ada").await;
+    linked(&laptop, &grizzly).await;
+    let id = grizzly.remote.status_desktop_id();
+    let client = client::Client::new(laptop.store.clone());
+    let desktop = |desk: &Linked| {
+        desk.remote
+            .pairing_as(DeviceRole::Owner, Some(PairKind::Desktop))
+            .unwrap()
+    };
+    let wrong = desktop(&other);
+    assert!(
+        client
+            .claim_linked_desktop(&laptop.log, &id, &wrong.payload, "Laptop")
+            .await
+            .is_err()
+    );
+    assert!(other.remote.pairing_claim(&wrong.id).unwrap().is_none());
+
+    let right = desktop(&grizzly);
+    for (role, kind) in [
+        (DeviceRole::Relay, Some(PairKind::Desktop)),
+        (DeviceRole::Companion, Some(PairKind::Desktop)),
+        (DeviceRole::Owner, None),
+        (DeviceRole::Owner, Some(PairKind::Desk)),
+        (DeviceRole::Owner, Some(PairKind::Phone)),
+    ] {
+        let mut wrong = right.payload.clone();
+        wrong.role = role;
+        wrong.kind = kind;
+        assert!(
+            client
+                .claim_linked_desktop(&laptop.log, &id, &wrong, "Laptop")
+                .await
+                .is_err()
+        );
+    }
+    let got = client
+        .claim_linked_desktop(&laptop.log, &id, &right.payload, "Laptop")
+        .await
+        .unwrap();
+    assert!(matches!(got.paired, client::Paired::Desk(desk) if desk.desk_id == id));
+    assert!(got.code.is_some());
+    assert_eq!(
+        got.code,
+        grizzly
+            .remote
+            .pairing_claim(&right.id)
+            .unwrap()
+            .unwrap()
+            .code
+    );
+    assert!(grizzly.remote.devices().is_empty());
+    grizzly.remote.confirm(&right.id, true, None).unwrap();
+    assert_eq!(grizzly.remote.devices()[0].role, DeviceRole::Owner);
+    assert!(crate::linked::confirmed(&laptop.log, &id));
+    assert!(knows(&laptop, "Lou") && knows(&grizzly, "Clementine"));
+}
+
+#[tokio::test]
+async fn finish_setup_refuses_a_matching_key_that_answers_with_another_desk_id() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    let space = crate::spaces::rename(&laptop.log, "Work").unwrap();
+    let mut old = link_record("old-id", false, Some(key(&grizzly)), None);
+    old.space = Some(crate::linked::SpaceBinding::Bound {
+        id: space.id,
+        key: key(&grizzly),
+    });
+    crate::linked::save(&laptop.log, &old).unwrap();
+    let invitation = grizzly
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desktop))
+        .unwrap();
+    let client = client::Client::new(laptop.store.clone());
+    assert!(
+        client
+            .claim_linked_desktop(&laptop.log, &old.desk_id, &invitation.payload, "Laptop")
+            .await
+            .is_err()
+    );
+    // Only the sealed reply reveals the id. No code goes back to the window or SSH.
+    assert!(
+        grizzly
+            .remote
+            .pairing_claim(&invitation.id)
+            .unwrap()
+            .is_some()
+    );
+    assert!(grizzly.remote.devices().is_empty());
+}
+
+#[tokio::test]
 async fn known_desk_id_with_another_key_is_refused() {
     let laptop = desk("clementine", "Clementine").await;
     let grizzly = desk("lou", "Lou").await;

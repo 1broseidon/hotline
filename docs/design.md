@@ -1525,7 +1525,12 @@ teammates, drafts and permissions. The internal room stream stays per desk.
 
 In Settings → Desks, **Create Space** names this desk's own Space. To join
 an existing one instead, leave this desk ungrouped and link it to a member.
-**Open a desk here** is for the person; **Link desks** is for the teams.
+**Add a desk** pairs as owner, then offers to link the teams when the two
+verified memberships allow it. Keep the person in Desks to decide, rather
+than switching desks on pairing. Invitations and confirmations live here too.
+Nearby discovery and a teammate-only invitation give no owner access.
+**Finish setup** on a linked desk pairs as owner for that desk only, without
+ending the team link. Group by the local Space; keep other desks separate.
 Opening, discovering or relaying never joins desks. A link between two
 ungrouped desks creates Personal. Separate Spaces cannot be merged, even
 with the same name. Rename changes the local label, not the ID. Unlink ends

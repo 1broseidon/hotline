@@ -124,6 +124,40 @@ impl Client {
         Self { store }
     }
 
+    /// Finish setup for an existing teammate link. The invitation carries a
+    /// Noise key but no desk id. Check the link's pin before touching the
+    /// key store or spending the invitation, then check the sealed reply's
+    /// id and the still-current link before the window saves or confirms it.
+    pub async fn claim_linked_desktop(
+        &self,
+        log: &crate::log::Log,
+        expected_desk_id: &str,
+        payload: &PairingPayload,
+        device_name: &str,
+    ) -> Result<Invited, String> {
+        refuse_under_floor(payload)?;
+        if payload.kind != Some(PairKind::Desktop)
+            || payload.role != crate::contract::DeviceRole::Owner
+        {
+            return Err(PHONE_INVITATION.into());
+        }
+        let matches_link = || {
+            crate::linked::confirmed_record(log, expected_desk_id)
+                .is_some_and(|link| link.key.as_deref() == Some(payload.desk_key.as_str()))
+        };
+        const MISMATCH: &str = "Use a desktop invitation from the linked desk you selected.";
+        if !matches_link() {
+            return Err(MISMATCH.into());
+        }
+        let invited = self.claim(payload, device_name).await?;
+        if !matches!(&invited.paired, Paired::Desk(desk) if desk.desk_id == expected_desk_id)
+            || !matches_link()
+        {
+            return Err(MISMATCH.into());
+        }
+        Ok(invited)
+    }
+
     /// Claims a desk's invitation. A relay's is refused before it is spent.
     pub async fn pair(
         &self,

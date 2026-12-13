@@ -176,6 +176,7 @@ describe("the relay fallback", () => {
 		chosen = "grizzly";
 		refuse = "remote.relay";
 		await mount(<RelayFallback inviting />);
+		expect(text()).toContain("Settings › Desks › Link teammates only");
 		const items = await openMenu("Relay to this computer");
 		await settle(() => items.find((item) => item.textContent?.includes("Muskox"))!.click());
 		expect(chosen).toBe("grizzly");
@@ -216,7 +217,7 @@ describe("the Relay picker", () => {
 		replaceDesks([local, remoteDesk("grizzly")]);
 		relays = [muskox];
 		await mount();
-		wireFor("grizzly").connect();
+		await settle(() => wireFor("grizzly").connect());
 		await helloFromServer(["agents", "relay"]);
 		await network();
 		const items = await openMenu("Relay");
@@ -234,6 +235,24 @@ describe("the Relay picker", () => {
 		expect(text()).not.toContain("Muskox");
 	});
 
+	const relayLink = `hotline://pair?p=${btoa(JSON.stringify({ role: "relay" })).replace(/=+$/, "")}`;
+
+	test("Network never spends an owner invitation as a relay", async () => {
+		replaceDesks([local]);
+		await mount();
+		await network();
+		await click("Pair a relay");
+		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
+		const link = `hotline://pair?p=${btoa(JSON.stringify({ role: "owner", kind: "desktop" }))}`;
+		await settle(() => {
+			Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input, link);
+			input.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await click("Pair");
+		expect(shell).toEqual([]);
+		expect(text()).toContain("Use a relay link here. Add a desk in Settings › Desks.");
+	});
+
 	test("Add a relay pairs from the relay link and stands in on it", async () => {
 		replaceDesks([local]);
 		await mount();
@@ -244,11 +263,11 @@ describe("the Relay picker", () => {
 		expect(text()).toContain("hotline pair --relay --link");
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
 		await settle(() => {
-			Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input, "hotline://pair?p=relay");
+			Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input, relayLink);
 			input.dispatchEvent(new window.Event("input", { bubbles: true }));
 		});
 		await click("Pair");
-		expect(shell).toEqual([{ cmd: "desk_pair_link", params: { link: "hotline://pair?p=relay" } }]);
+		expect(shell).toEqual([{ cmd: "desk_pair_link", params: { link: relayLink } }]);
 		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: "muskox" } });
 		expect(text()).toContain("Also through Muskox");
 	});
@@ -260,12 +279,12 @@ describe("the Relay picker", () => {
 		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-add")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
 		await settle(() => {
-			Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input, "hotline://pair?p=relay");
+			Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input, relayLink);
 			input.dispatchEvent(new window.Event("input", { bubbles: true }));
 		});
 		refuse = "remote.relay";
 		await click("Pair");
-		expect(shell).toEqual([{ cmd: "desk_pair_link", params: { link: "hotline://pair?p=relay" } }]);
+		expect(shell).toEqual([{ cmd: "desk_pair_link", params: { link: relayLink } }]);
 		// The shell paired it; the core would not stand in on it. The page stays and says so.
 		expect(container.querySelector(".set-title")?.textContent).toBe("Pair a relay");
 		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't pair the relay");
@@ -347,7 +366,7 @@ describe("the offer to keep a server only as a relay", () => {
 		expect(shell).toEqual([{ cmd: "desk_decline_relay", params: { deskId: "grizzly" } }]);
 		expect(offer()).toBeNull();
 		const sockets = FakeSocket.all.length;
-		await settle(() => root!.render(<></>));
+		await settle(() => root!.render(null));
 		await mount();
 		// A declined desk is not even asked again.
 		expect(FakeSocket.all.length).toBe(sockets);

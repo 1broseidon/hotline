@@ -440,10 +440,11 @@ export async function saveSentFile(path: string): Promise<string | null> {
  * the invitation, keeps the keys, starts the desk's bridge and sends the
  * new desk list (see desks.ts). A relay's invitation (`hotline pair` on a
  * relay-only server) is kept as a relay instead: no desk, no bridge, and the
- * id answered is the one `remote.relays` lists it under.
+ * id answered is the one `remote.relays` lists it under. With expectedDeskId,
+ * only a desktop invitation for that confirmed teammate link is accepted.
  */
-export async function pairDeskByLink(link: string): Promise<Paired> {
-	return invoke<Paired>("desk_pair_link", { link });
+export async function pairDeskByLink(link: string, expectedDeskId?: string): Promise<Paired> {
+	return invoke<Paired>("desk_pair_link", expectedDeskId === undefined ? { link } : { link, expectedDeskId });
 }
 
 /**
@@ -456,8 +457,8 @@ export type Paired = { deskId: string; code?: string };
  * The same, reading the payload by running `hotline pair --desktop --json`
  * on `target` with the person's own `ssh`, which also types the code back.
  */
-export async function pairDeskOverSsh(target: string): Promise<Paired> {
-	return invoke<Paired>("desk_pair_ssh", { target });
+export async function pairDeskOverSsh(target: string, expectedDeskId?: string): Promise<Paired> {
+	return invoke<Paired>("desk_pair_ssh", expectedDeskId === undefined ? { target } : { target, expectedDeskId });
 }
 
 /** Unpairs a remote desk from this window: it forgets the keys and the desk leaves the list. */

@@ -550,16 +550,12 @@ export function App() {
 	/* Another desk's teammates in the window are a room to be in, with its
 	 * rail, whether or not this desk has been set up. */
 	const welcome = !multiple && empty && setUp !== true && Object.values(elsewhere).every((entries) => entries.length === 0);
-	/* A desk Add a desk paired opens: the window moves to it, in Settings ›
-	 * Desks, where the person was (task-606). A room never set up has no
-	 * settings to come back to, so there it opens on that desk's team, as the
-	 * welcome's Connect promised. */
+	/* Stay on the original desk for the Space decision. The welcome screen
+	 * has no team yet: its Connect still opens the remote team directly. */
 	const deskAdded = useCallback(
 		(deskId: string) => {
-			setAddingDesk(false);
-			if (deskId === activeDeskId()) return;
-			if (welcome) setActiveDesk(deskId);
-			else openOnDesk(deskId, { pane: "settings", section: "desks" });
+			setAddingDesk(welcome ? false : { review: deskId });
+			if (welcome && deskId !== activeDeskId()) setActiveDesk(deskId);
 		},
 		[setAddingDesk, welcome],
 	);
@@ -709,7 +705,7 @@ export function App() {
 				// A room never set up is the welcome alone: no rail, nothing to pick in it yet.
 				<div className="flex min-h-0 flex-1 p-2 pt-0">
 					{setUp === false && (
-						<Welcome models={models} onCreated={select} onConnectServer={desk?.kind === "local" ? addDesk : null} />
+						<Welcome models={models} onCreated={select} onConnectServer={desk?.kind === "local" ? () => addDesk() : null} />
 					)}
 				</div>
 			) : (
@@ -725,7 +721,7 @@ export function App() {
 						onSection={setSettingsSection}
 						onBack={closePane}
 						onDesk={(deskId) => openOnDesk(deskId, { pane: "settings", section: settingsSection })}
-						onAddDesk={addDesk}
+						onAddDesk={() => addDesk()}
 						width={settingsWidth}
 					/>
 				</Suspense>

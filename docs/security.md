@@ -2891,7 +2891,7 @@ it lets a colleague use another's tools.
   full-tunnel VPN is up, the home LAN is not looked on.
   The advertisement ends with a goodbye when any claim takes the window,
   or it is cancelled, replaced, expires or Remote stops. Add a desk's
-  Link desks page looks (`desks.discover`, `Seat::Desk` only, on a
+  Invitation page looks (`desks.discover`, `Seat::Desk` only, on a
   desktop app's own Remote; capability `deskDiscovery`): one daemon, two
   queries in its first two seconds, then only listening, for at most two
   minutes or until the page closes, a row is pressed or another look

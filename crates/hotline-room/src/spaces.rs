@@ -103,6 +103,7 @@ pub fn leave(log: &Log, id: &str) -> Result<(), String> {
     {
         return Err("Unlink all desks before leaving this Space.".into());
     }
+    crate::members::forget(log, &events, id)?;
     let event = json!({"id": KIND, "kind": KIND, "deleted": true, "ts": chrono::Utc::now().timestamp_millis()});
     log.append(&StreamId::Room, &event)
         .map_err(|e| e.to_string())?;

@@ -1,0 +1,993 @@
+//! A Space's member list: signed records every desk of the Space holds, and
+//! the one function that says who is in the Space from them.
+//!
+//! The list is a set. Evaluating it reads nothing but the records and the
+//! root this desk pinned, so every desk holding the same records reaches the
+//! same answer whatever order they came in, and sync is a union: an old list
+//! is a subset, and a subset cannot bring anyone back. No decision reads a
+//! record's time; it is there to be shown.
+//!
+//! The rules, each in one place below:
+//!
+//! - **One root.** A Space's root is its founder's self-signed desktop
+//!   record. A desk pins the root's id when it founds or joins and never
+//!   takes another for that Space id. Two roots are two Spaces.
+//! - **A chain of signatures** ([`authorised`]). Every other record names
+//!   the root, the signer's signing key and the id of the signer's own
+//!   admission, which must itself be in the chain. Only a desktop's
+//!   admission signs for others; a server signs nothing but its own removal,
+//!   and a phone has no signing key. The chain is judged ignoring removals,
+//!   or removing the desk that admitted you would void your own removal.
+//! - **A removal always counts** once it is in the chain. It is never
+//!   deleted and never expires. The way back is a new admission that names
+//!   every removal of that key in `ext.after`, which only a fresh pairing
+//!   writes.
+//! - **What a removed desk signed** ([`standing`]) holds only if every
+//!   removal of that desk lists the record's id in `ext.keeps`. What is not
+//!   kept falls out, with everything admitted under it.
+//!
+//! The limits of this, which `docs/security.md` states for the person: a
+//! removed desk's own key still signs removals that count (the review's
+//! SHOULD 2, a hash chain per signer, is what would end that), so a stolen
+//! desk can break a Space up but never stay in it; and the key a record is
+//! about is the identity, while `subject.id` and `subject.name` are labels
+//! the signer chose.
+//!
+//! The contract's record is typed, so the bytes a signature covers are
+//! rebuilt from the parsed record, not kept as they arrived. To make that
+//! safe the canonical form is total and strict: one writer
+//! ([`signed_bytes`]), sorted keys, no whitespace, integers only, nothing
+//! null, and a record that does not read back from its own canonical bytes
+//! unchanged is not a record.
+
+use crate::{linked::plain, spaces};
+use hotline_contract::{
+    SpaceLogEntry, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject, SpaceMemberType,
+};
+use hotline_store::log::{Log, StreamId};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
+
+/// The room-stream kind of a stored record; its event id is
+/// `space_member:<record id>`.
+pub const KIND: &str = "space_member";
+/// The room-stream kind of a pinned root; its event id is
+/// `space_root:<Space id>`, so a Space id keeps its root after a leave.
+pub const ROOT_KIND: &str = "space_root";
+/// The `subject.id` of the setting that says whether the Space's desks'
+/// teammates may reach each other. Its value is `ext.on`.
+pub const COMMS: &str = "comms";
+pub const DESKS_MAX: usize = 16;
+pub const DEVICES_MAX: usize = 16;
+/// How many records a desk holds for its Space, removals counted apart so
+/// that a list filled with admissions and settings cannot crowd one out.
+pub const RECORDS_MAX: usize = 1024;
+pub const REMOVALS_MAX: usize = 1024;
+/// The most a record's signed bytes may be.
+pub const RECORD_BYTES_MAX: usize = 8192;
+pub const NOT_IN_SPACE: &str = "This desk is not in this Space.";
+pub const FULL: &str = "This Space is full. Remove a desk or a device first.";
+const OTHER_ROOT: &str = "These desks belong to different Spaces.";
+const TAG: &[u8] = b"hotline-space-record-v1\0";
+const RECORD_VERSION: u32 = 1;
+const LOG_MAX: usize = 50;
+// Founding, joining and merging each read the list and then add to it.
+static WRITE: Mutex<()> = Mutex::new(());
+
+/// Checks an Ed25519 signature: the signer's public key and the signature as
+/// the record carries them (base64url), over the message. The room has no
+/// cryptography of its own; the core hands this in.
+pub type Verify<'a> = &'a dyn Fn(&str, &[u8], &str) -> bool;
+
+/// One member of the Space: the admission that stands for it, and what that
+/// admission says. `subject.key` is who it is; the kind is the grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    /// The id of the admission record.
+    pub admission: String,
+    pub kind: SpaceMemberKind,
+    pub subject: SpaceMemberSubject,
+}
+
+/// A Space's member list, evaluated.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Members {
+    root: String,
+    records: BTreeMap<String, SpaceMemberRecord>,
+    /// The desktops and servers in the Space, one row a key.
+    pub desks: Vec<Member>,
+    pub devices: Vec<Member>,
+    /// Every key with a removal that no standing admission answers.
+    pub removed: Vec<String>,
+    pub comms: bool,
+}
+
+/// What a merge changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    /// Desks that are members now and were not, or are now of another kind.
+    pub desks: Vec<Member>,
+    pub devices: Vec<Member>,
+    /// Keys that were members and are not: removed, or admitted by a desk
+    /// whose removal did not keep them. Their sockets and grants end now.
+    pub removed: Vec<String>,
+    /// This desk's own key is among them. It leaves the Space on the spot.
+    pub removed_self: bool,
+    pub settings: bool,
+    /// Something new was stored, so there is something to send on.
+    pub stored: bool,
+    /// How many of the records handed in were not records of this Space's
+    /// list: malformed, forged, of another Space or root, or signed by a
+    /// desk whose own admission this desk does not hold yet.
+    pub dropped: usize,
+    /// Valid records were left out because this desk holds [`RECORDS_MAX`]
+    /// or [`REMOVALS_MAX`] already.
+    pub full: bool,
+}
+
+fn write_canonical(value: &Value, out: &mut Vec<u8>) -> bool {
+    match value {
+        Value::Null => return false,
+        Value::Number(number) if number.is_f64() => return false,
+        Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+            out.extend_from_slice(value.to_string().as_bytes());
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                if !write_canonical(item, out) {
+                    return false;
+                }
+            }
+            out.push(b']');
+        }
+        Value::Object(fields) => {
+            // By the keys' UTF-8 bytes, whatever order they were written in.
+            let mut names: Vec<&String> = fields.keys().collect();
+            names.sort();
+            out.push(b'{');
+            for (index, name) in names.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                out.extend_from_slice(Value::String(name.clone()).to_string().as_bytes());
+                out.push(b':');
+                if !write_canonical(&fields[name], out) {
+                    return false;
+                }
+            }
+            out.push(b'}');
+        }
+    }
+    true
+}
+
+/// The bytes a record's signature covers: the domain tag, then the record
+/// without `sig` as canonical JSON (keys sorted by their UTF-8 bytes, no
+/// whitespace, strings escaped as `serde_json` writes them, integers only).
+/// `None` for a record that has no canonical form: one carrying a null or a
+/// fraction, one over [`RECORD_BYTES_MAX`], or one that does not read back
+/// from these bytes as itself.
+pub fn signed_bytes(record: &SpaceMemberRecord) -> Option<Vec<u8>> {
+    let mut value = serde_json::to_value(record).ok()?;
+    value.as_object_mut()?.remove("sig");
+    let mut bytes = TAG.to_vec();
+    if !write_canonical(&value, &mut bytes) || bytes.len() > RECORD_BYTES_MAX {
+        return None;
+    }
+    let mut read: Value = serde_json::from_slice(&bytes[TAG.len()..]).ok()?;
+    read.as_object_mut()?
+        .insert("sig".into(), Value::String(record.sig.clone()));
+    let read: SpaceMemberRecord = serde_json::from_value(read).ok()?;
+    (read == *record).then_some(bytes)
+}
+
+/// A record's id: the SHA-256 of its signed bytes, in hex.
+pub fn record_id(record: &SpaceMemberRecord) -> Option<String> {
+    signed_bytes(record).map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn base64url(text: &str, length: usize) -> bool {
+    text.len() == length
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+/// A 32-byte key, as a record carries it.
+fn key_shaped(text: &str) -> bool {
+    base64url(text, 43)
+}
+fn id_shaped(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn text<'a>(record: &'a SpaceMemberRecord, name: &str) -> Option<&'a str> {
+    record.ext.get(name).and_then(Value::as_str)
+}
+/// The record ids `ext[name]` lists. `None` if it is there and is anything
+/// but a list of record ids.
+fn ids<'a>(record: &'a SpaceMemberRecord, name: &str) -> Option<Vec<&'a str>> {
+    match record.ext.get(name) {
+        None => Some(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().filter(|id| id_shaped(id)))
+            .collect(),
+        Some(_) => None,
+    }
+}
+fn listed<'a>(record: &'a SpaceMemberRecord, name: &str) -> Vec<&'a str> {
+    ids(record, name).unwrap_or_default()
+}
+
+/// Whether a record is written the way its type is, before any signature is
+/// looked at. Addresses are never in a record: a desk says its own inside
+/// the channel it is reached on.
+fn shaped(record: &SpaceMemberRecord, space: &str) -> bool {
+    use SpaceMemberKind::{Desktop, Phone, Server};
+    let subject = &record.subject;
+    let named = subject
+        .name
+        .as_ref()
+        .is_none_or(|name| !name.is_empty() && plain(name, 48) == *name);
+    let every = record.v == RECORD_VERSION
+        && record.space == space
+        && !record.signer.is_empty()
+        && !subject.id.is_empty()
+        && subject.reach.is_none()
+        && named
+        && base64url(&record.sig, 86)
+        && text(record, "signerKey").is_some_and(key_shaped)
+        && text(record, "nonce").is_some_and(|nonce| base64url(nonce, 22))
+        && ["root", "signerAdmission"].iter().all(|name| {
+            record
+                .ext
+                .get(*name)
+                .is_none_or(|id| id.as_str().is_some_and(id_shaped))
+        })
+        && ids(record, "after").is_some()
+        && ids(record, "keeps").is_some();
+    let signs = subject.sign_key.as_deref().is_some_and(key_shaped);
+    every
+        && match record.record_type {
+            SpaceMemberType::Desk => {
+                matches!(subject.kind, Some(Desktop | Server))
+                    && key_shaped(&subject.key)
+                    && signs
+                    && record.seq == 0
+            }
+            SpaceMemberType::Device => {
+                subject.kind == Some(Phone)
+                    && key_shaped(&subject.key)
+                    && subject.sign_key.is_none()
+                    && record.seq == 0
+            }
+            SpaceMemberType::Remove => {
+                key_shaped(&subject.key)
+                    && subject.sign_key.is_none()
+                    && record.ext.contains_key("keeps")
+                    && record.seq == 0
+            }
+            SpaceMemberType::Setting => {
+                subject.key.is_empty()
+                    && subject.sign_key.is_none()
+                    && subject.kind.is_none()
+                    && subject.name.is_none()
+            }
+        }
+}
+
+type Shaped<'a> = BTreeMap<String, (Vec<u8>, &'a SpaceMemberRecord)>;
+
+/// Whether `record` may be in the chain, given what is in it already: the
+/// one place a rule about a single record's authority goes. The signature
+/// itself is checked by the caller, under `ext.signerKey`.
+fn authorised(
+    records: &Shaped,
+    chained: &BTreeSet<String>,
+    root: &str,
+    id: &str,
+    record: &SpaceMemberRecord,
+) -> bool {
+    let signer_key = text(record, "signerKey");
+    if id == root {
+        // The founder's own word: a desktop, about itself, under the key it
+        // says is its own, naming no root and no admission before it.
+        return record.record_type == SpaceMemberType::Desk
+            && record.subject.kind == Some(SpaceMemberKind::Desktop)
+            && record.signer == record.subject.id
+            && record.subject.sign_key.as_deref() == signer_key
+            && !record.ext.contains_key("root")
+            && !record.ext.contains_key("signerAdmission");
+    }
+    let Some(admission) = text(record, "signerAdmission") else {
+        return false;
+    };
+    let Some((_, signer)) = records.get(admission) else {
+        return false;
+    };
+    let leaving =
+        record.record_type == SpaceMemberType::Remove && signer.subject.key == record.subject.key;
+    text(record, "root") == Some(root)
+        && chained.contains(admission)
+        && signer.record_type == SpaceMemberType::Desk
+        && signer.subject.id == record.signer
+        && signer.subject.sign_key.as_deref() == signer_key
+        && (signer.subject.kind == Some(SpaceMemberKind::Desktop) || leaving)
+}
+
+/// The ids of the records whose signatures lead back to the root. Adding a
+/// record never takes one out, so the order they are tried in cannot matter.
+fn chain(records: &Shaped, root: &str, verify: Verify) -> BTreeSet<String> {
+    let mut chained = BTreeSet::new();
+    let mut forged = BTreeSet::new();
+    loop {
+        let before = chained.len();
+        for (id, (bytes, record)) in records {
+            if chained.contains(id)
+                || forged.contains(id)
+                || !authorised(records, &chained, root, id, record)
+            {
+                continue;
+            }
+            if verify(
+                text(record, "signerKey").unwrap_or_default(),
+                bytes,
+                &record.sig,
+            ) {
+                chained.insert(id.clone());
+            } else {
+                forged.insert(id.clone());
+            }
+        }
+        if chained.len() == before {
+            return chained;
+        }
+    }
+}
+
+type Removals<'a> = BTreeMap<&'a str, Vec<(&'a str, Vec<&'a str>)>>;
+
+/// What each removal of `admission`'s key keeps, for the removals the
+/// admission does not say it comes after.
+fn unanswered<'a>(removals: &'a Removals, admission: &SpaceMemberRecord) -> Vec<&'a Vec<&'a str>> {
+    let after = listed(admission, "after");
+    removals
+        .get(admission.subject.key.as_str())
+        .into_iter()
+        .flatten()
+        .filter(|(removal, _)| !after.contains(removal))
+        .map(|(_, keeps)| keeps)
+        .collect()
+}
+
+/// A removal not yet signed, to ask what it would do.
+struct Pending<'a> {
+    key: &'a str,
+    keeps: &'a [String],
+}
+
+/// Which chained records hold, and which admissions make a member.
+struct Standing {
+    upheld: BTreeSet<String>,
+    members: BTreeSet<String>,
+}
+
+fn standing(
+    records: &BTreeMap<String, SpaceMemberRecord>,
+    root: &str,
+    pending: Option<&Pending>,
+) -> Standing {
+    // Every removal of a key, with what it keeps. One not yet signed has no
+    // id, so no admission can claim to come after it.
+    let mut removals = Removals::new();
+    for (id, record) in records {
+        if record.record_type == SpaceMemberType::Remove {
+            removals
+                .entry(&record.subject.key)
+                .or_default()
+                .push((id, listed(record, "keeps")));
+        }
+    }
+    if let Some(pending) = pending {
+        let keeps = pending.keeps.iter().map(String::as_str).collect();
+        removals.entry(pending.key).or_default().push(("", keeps));
+    }
+    let mut upheld = BTreeSet::new();
+    loop {
+        let before = upheld.len();
+        for (id, record) in records {
+            if record.record_type == SpaceMemberType::Remove || upheld.contains(id) {
+                continue;
+            }
+            let holds = id == root
+                || text(record, "signerAdmission").is_some_and(|admission| {
+                    upheld.contains(admission)
+                        && unanswered(&removals, &records[admission])
+                            .iter()
+                            .all(|keeps| keeps.contains(&id.as_str()))
+                });
+            if holds {
+                upheld.insert(id.clone());
+            }
+        }
+        if upheld.len() == before {
+            break;
+        }
+    }
+    let members = upheld
+        .iter()
+        .filter(|id| {
+            let record = &records[*id];
+            record.record_type != SpaceMemberType::Setting
+                && unanswered(&removals, record).is_empty()
+        })
+        .cloned()
+        .collect();
+    Standing { upheld, members }
+}
+
+/// What a kind is granted, to choose the row for a key admitted more than
+/// once: each admission is a grant a desktop signed, so the widest stands.
+fn rank(kind: SpaceMemberKind) -> u8 {
+    match kind {
+        SpaceMemberKind::Desktop => 2,
+        SpaceMemberKind::Phone => 1,
+        SpaceMemberKind::Server => 0,
+    }
+}
+
+fn member(id: &str, record: &SpaceMemberRecord) -> Option<Member> {
+    Some(Member {
+        admission: id.to_string(),
+        kind: record.subject.kind?,
+        subject: record.subject.clone(),
+    })
+}
+
+/// Evaluates a Space's records against the root this desk pinned. A record
+/// of another Space, another root or another format, a forged one, and one
+/// whose signer's admission is not among them, are left out as if they were
+/// never handed in.
+pub fn evaluate(space: &str, root: &str, records: &[SpaceMemberRecord], verify: Verify) -> Members {
+    let mut shapely = Shaped::new();
+    for record in records.iter().filter(|record| shaped(record, space)) {
+        if let Some(bytes) = signed_bytes(record) {
+            let id = format!("{:x}", Sha256::digest(&bytes));
+            shapely.entry(id).or_insert((bytes, record));
+        }
+    }
+    let chained = chain(&shapely, root, verify);
+    let records = shapely
+        .into_iter()
+        .filter(|(id, _)| chained.contains(id))
+        .map(|(id, (_, record))| (id, record.clone()))
+        .collect();
+    Members::of(root, records)
+}
+
+impl Members {
+    fn of(root: &str, records: BTreeMap<String, SpaceMemberRecord>) -> Self {
+        let stands = standing(&records, root, None);
+        let (desks, devices) = rows(&records, &stands);
+        let removed = records
+            .values()
+            .filter(|record| record.record_type == SpaceMemberType::Remove)
+            .map(|record| record.subject.key.clone())
+            .filter(|key| {
+                desks
+                    .iter()
+                    .chain(&devices)
+                    .all(|member| member.subject.key != *key)
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let comms = comms(&records, &stands);
+        Self {
+            root: root.to_string(),
+            records,
+            desks,
+            devices,
+            removed,
+            comms,
+        }
+    }
+
+    /// The pinned root's id.
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
+    /// Every record of the list, the removed and the fallen-out included:
+    /// what `spaces.members` answers with and what a desk sends another.
+    pub fn records(&self) -> Vec<SpaceMemberRecord> {
+        self.records.values().cloned().collect()
+    }
+
+    /// The member holding this Noise key, if it is in the Space now.
+    pub fn trusts(&self, key: &str) -> Option<&Member> {
+        self.desks
+            .iter()
+            .chain(&self.devices)
+            .find(|member| member.subject.key == key)
+    }
+
+    /// The Space's history, newest first, for the person to read.
+    pub fn log(&self) -> Vec<SpaceLogEntry> {
+        let mut records: Vec<_> = self.records.iter().collect();
+        records.sort_by(|(a_id, a), (b_id, b)| b.ts.cmp(&a.ts).then_with(|| a_id.cmp(b_id)));
+        records
+            .into_iter()
+            .take(LOG_MAX)
+            .map(|(_, record)| SpaceLogEntry {
+                ts: record.ts,
+                signer: record.signer.clone(),
+                record_type: record.record_type,
+                subject: record.subject.clone(),
+            })
+            .collect()
+    }
+
+    /// The admission this desk signs under: one of its key and signing key,
+    /// a desktop's and a standing one before any other. A desk with none is
+    /// not in the list and can sign nothing for it.
+    pub fn signs_as(&self, key: &str, sign_key: &str) -> Option<Member> {
+        let stands = standing(&self.records, &self.root, None);
+        self.records
+            .iter()
+            .filter(|(_, record)| {
+                record.record_type == SpaceMemberType::Desk
+                    && record.subject.key == key
+                    && record.subject.sign_key.as_deref() == Some(sign_key)
+            })
+            .filter_map(|(id, record)| member(id, record))
+            .max_by_key(|member| {
+                (
+                    stands.members.contains(&member.admission),
+                    rank(member.kind),
+                    std::cmp::Reverse(member.admission.clone()),
+                )
+            })
+    }
+
+    /// The ids of every removal of `key`: what a new admission of it lists
+    /// in `ext.after`.
+    pub fn removals_of(&self, key: &str) -> Vec<String> {
+        self.records
+            .iter()
+            .filter(|(_, record)| {
+                record.record_type == SpaceMemberType::Remove && record.subject.key == key
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The ids of what the desk holding `key` signed that holds now: what a
+    /// removal lists in `ext.keeps` to keep what that desk admitted. A lost
+    /// or compromised desk's removal keeps nothing.
+    pub fn keeps(&self, key: &str) -> Vec<String> {
+        let stands = standing(&self.records, &self.root, None);
+        self.records
+            .iter()
+            .filter(|(id, record)| {
+                stands.upheld.contains(*id)
+                    && text(record, "signerAdmission")
+                        .is_some_and(|admission| self.records[admission].subject.key == key)
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Who else would stop being a member if `key` were removed keeping
+    /// `keeps`: what the dialog lists before the person agrees.
+    pub fn falls_out(&self, key: &str, keeps: &[String]) -> Vec<Member> {
+        let stands = standing(&self.records, &self.root, Some(&Pending { key, keeps }));
+        let (desks, devices) = rows(&self.records, &stands);
+        self.desks
+            .iter()
+            .chain(&self.devices)
+            .filter(|member| {
+                member.subject.key != key
+                    && desks
+                        .iter()
+                        .chain(&devices)
+                        .all(|left| left.subject.key != member.subject.key)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The counter the next record of the setting `id` carries: one past the
+    /// highest in the list, so it wins. `None` when a record already holds
+    /// the highest there is.
+    pub fn next_seq(&self, id: &str) -> Option<u64> {
+        self.records
+            .values()
+            .filter(|record| {
+                record.record_type == SpaceMemberType::Setting && record.subject.id == id
+            })
+            .map(|record| record.seq)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+    }
+}
+
+fn rows(
+    records: &BTreeMap<String, SpaceMemberRecord>,
+    stands: &Standing,
+) -> (Vec<Member>, Vec<Member>) {
+    let mut by_key: BTreeMap<&str, (Member, SpaceMemberType)> = BTreeMap::new();
+    for id in &stands.members {
+        let record = &records[id];
+        let Some(member) = member(id, record) else {
+            continue;
+        };
+        // In id order, so a later one replaces only by a wider grant.
+        let wider = by_key
+            .get(record.subject.key.as_str())
+            .is_none_or(|(held, _)| rank(member.kind) > rank(held.kind));
+        if wider {
+            by_key.insert(&record.subject.key, (member, record.record_type));
+        }
+    }
+    let mut desks = Vec::new();
+    let mut devices = Vec::new();
+    for (member, record_type) in by_key.into_values() {
+        if record_type == SpaceMemberType::Desk {
+            desks.push(member);
+        } else {
+            devices.push(member);
+        }
+    }
+    (desks, devices)
+}
+
+/// On until a standing record says otherwise. The highest counter wins, and
+/// two records at the highest are off: a desk cannot be raced into on.
+fn comms(records: &BTreeMap<String, SpaceMemberRecord>, stands: &Standing) -> bool {
+    let said: Vec<&SpaceMemberRecord> = stands
+        .upheld
+        .iter()
+        .map(|id| &records[id])
+        .filter(|record| {
+            record.record_type == SpaceMemberType::Setting && record.subject.id == COMMS
+        })
+        .collect();
+    let Some(highest) = said.iter().map(|record| record.seq).max() else {
+        return true;
+    };
+    let mut at_highest = said.iter().filter(|record| record.seq == highest);
+    match (at_highest.next(), at_highest.next()) {
+        (Some(only), None) => only.ext.get("on") == Some(&Value::Bool(true)),
+        _ => false,
+    }
+}
+
+/// Whether a desk at the cap may still admit one more of this kind.
+pub fn has_room(members: &Members, kind: SpaceMemberKind) -> Result<(), String> {
+    let full = if kind == SpaceMemberKind::Phone {
+        members.devices.len() >= DEVICES_MAX
+    } else {
+        members.desks.len() >= DESKS_MAX
+    };
+    if full { Err(FULL.into()) } else { Ok(()) }
+}
+
+/// This desk's Space, the root pinned for it, and the records kept for it.
+struct Held {
+    space: String,
+    root: Option<String>,
+    records: Vec<SpaceMemberRecord>,
+}
+
+fn event_id(id: &str) -> String {
+    format!("{KIND}:{id}")
+}
+
+/// A record of another Space is not read at all, so nothing of a Space a
+/// desk left can be evaluated, served or sent in the one it joined.
+fn held(events: &[Value]) -> Result<Option<Held>, String> {
+    let Some(space) = spaces::read(events)? else {
+        return Ok(None);
+    };
+    let pin = format!("{ROOT_KIND}:{}", space.id);
+    let root = match events.iter().find(|event| event["id"] == pin.as_str()) {
+        None => None,
+        // Room records fold by id: anything else at the pin's id is a pin
+        // displaced, never a Space without a root.
+        Some(event) => Some(
+            event["root"]
+                .as_str()
+                .filter(|root| {
+                    event["kind"] == ROOT_KIND && event["deleted"] != true && id_shaped(root)
+                })
+                .ok_or("This Space’s member list is unreadable.")?
+                .to_string(),
+        ),
+    };
+    let records = events
+        .iter()
+        .filter(|event| event["kind"] == KIND && event["deleted"] != true)
+        .filter_map(|event| {
+            let record: SpaceMemberRecord = serde_json::from_value(event["record"].clone()).ok()?;
+            // Exactly what was stored: no field dropped, none null.
+            let whole = serde_json::to_value(&record).ok()? == event["record"];
+            let named = event["id"].as_str() == Some(&event_id(&record_id(&record)?));
+            let ours = record.space == space.id;
+            (whole && named && ours).then_some(record)
+        })
+        .collect();
+    Ok(Some(Held {
+        space: space.id,
+        root,
+        records,
+    }))
+}
+
+fn strict(log: &Log) -> Result<Option<Held>, String> {
+    held(
+        &log.try_load_strict(&StreamId::Room)
+            .map_err(|e| e.to_string())?,
+    )
+}
+
+/// This desk's Space's list, or `None` for a desk in no Space or one that
+/// has pinned no root for it yet.
+pub fn members(log: &Log, verify: Verify) -> Result<Option<Members>, String> {
+    Ok(log.read(&StreamId::Room, held)?.and_then(|held| {
+        let root = held.root?;
+        Some(evaluate(&held.space, &root, &held.records, verify))
+    }))
+}
+
+/// The member of this desk's Space holding this Noise key, with its kind:
+/// what a handshake seats. `me` is this desk's own Noise key: a desk that
+/// is not in the list itself, because it never joined or because its key
+/// was removed, trusts nobody by it. Nor does one whose list is unreadable.
+pub fn trusts(log: &Log, me: &str, key: &str, verify: Verify) -> Option<Member> {
+    let members = members(log, verify).ok()??;
+    members.trusts(me)?;
+    members.trusts(key).cloned()
+}
+
+/// A hash of the root and the ids of the records held for it: two desks
+/// with the same digest have nothing to send each other.
+pub fn digest(log: &Log) -> Option<String> {
+    let held = log.read(&StreamId::Room, held).ok()??;
+    let mut hash = Sha256::new();
+    hash.update(held.root?);
+    let ids: BTreeSet<String> = held.records.iter().filter_map(record_id).collect();
+    for id in ids {
+        hash.update(b"\n");
+        hash.update(id);
+    }
+    Some(format!("{:x}", hash.finalize()))
+}
+
+fn append(log: &Log, events: &[Value]) -> Result<(), String> {
+    for event in events {
+        log.append(&StreamId::Room, event)
+            .map_err(|e| e.to_string())?;
+    }
+    log.sync(&StreamId::Room).map_err(|e| e.to_string())
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn stored_event(id: &str, record: &SpaceMemberRecord) -> Value {
+    json!({"id": event_id(id), "kind": KIND, "record": record, "ts": now()})
+}
+
+fn pin_event(space: &str, root: &str) -> Value {
+    json!({"id": format!("{ROOT_KIND}:{space}"), "kind": ROOT_KIND, "root": root, "ts": now()})
+}
+
+/// Founds this desk's Space's list on `root`, the desk's own self-signed
+/// desktop record, and pins it. Founding again on the same root changes
+/// nothing; a Space that has a root never takes another.
+pub fn found(log: &Log, root: &SpaceMemberRecord, verify: Verify) -> Result<Members, String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = strict(log)?.ok_or(NOT_IN_SPACE)?;
+    let id = record_id(root).ok_or("This is not a Space record.")?;
+    if held.root.as_ref().is_some_and(|pinned| *pinned != id) {
+        return Err(OTHER_ROOT.into());
+    }
+    let mut records = held.records;
+    let kept = records.len();
+    if records
+        .iter()
+        .all(|record| record_id(record).as_ref() != Some(&id))
+    {
+        records.push(root.clone());
+    }
+    let members = evaluate(&held.space, &id, &records, verify);
+    if !members.records.contains_key(&id) {
+        return Err("Only a desktop can start a Space’s member list.".into());
+    }
+    let mut events = Vec::new();
+    if records.len() > kept {
+        events.push(stored_event(&id, root));
+    }
+    if held.root.is_none() {
+        events.push(pin_event(&held.space, &id));
+    }
+    if !events.is_empty() {
+        append(log, &events)?;
+    }
+    Ok(members)
+}
+
+/// The only way this desk becomes a member of a list it did not found, and
+/// so only ever called from a pairing this desk took part in: `root` is the
+/// root both ends stated inside that pairing's channel, `records` the list
+/// the admitting desk handed over with its admission of this desk, and `me`
+/// this desk as its own admission must name it. Nothing is pinned or stored
+/// unless that admission stands.
+pub fn join(
+    log: &Log,
+    me: &SpaceMemberSubject,
+    root: &str,
+    records: Vec<SpaceMemberRecord>,
+    verify: Verify,
+) -> Result<Change, String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = strict(log)?.ok_or(NOT_IN_SPACE)?;
+    if held.root.as_ref().is_some_and(|pinned| pinned != root) {
+        return Err(OTHER_ROOT.into());
+    }
+    let before = evaluate(&held.space, root, &held.records, verify);
+    let (after, change, mut events) = union(&held, root, &before, records, &me.key, verify);
+    let admitted = after.trusts(&me.key).is_some_and(|member| {
+        member.subject.id == me.id
+            && member.subject.sign_key == me.sign_key
+            && member.subject.kind == me.kind
+    });
+    if !admitted {
+        return Err("This desk was not added to that Space.".into());
+    }
+    if held.root.is_none() {
+        events.push(pin_event(&held.space, root));
+    }
+    if !events.is_empty() {
+        append(log, &events)?;
+    }
+    Ok(change)
+}
+
+/// Adds records to this desk's list: its own as it signs them, and another
+/// member's as sync hands them over. The caller takes them only from a
+/// channel whose peer [`trusts`] names. A desk that is not a member already
+/// merges nothing, so a record about this desk can never put it in a Space.
+/// `me` is this desk's Noise key.
+pub fn merge(
+    log: &Log,
+    me: &str,
+    incoming: Vec<SpaceMemberRecord>,
+    verify: Verify,
+) -> Result<Change, String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = strict(log)?.ok_or(NOT_IN_SPACE)?;
+    let root = held.root.clone().ok_or(NOT_IN_SPACE)?;
+    let before = evaluate(&held.space, &root, &held.records, verify);
+    if before.trusts(me).is_none() {
+        return Err(NOT_IN_SPACE.into());
+    }
+    let (_, change, events) = union(&held, &root, &before, incoming, me, verify);
+    if !events.is_empty() {
+        append(log, &events)?;
+    }
+    Ok(change)
+}
+
+/// The list with `incoming` added, what that changes, and the events that
+/// store it. A record is stored only if it is in the chain, and a removal
+/// is stored before anything else is refused for want of room.
+fn union(
+    held: &Held,
+    root: &str,
+    before: &Members,
+    incoming: Vec<SpaceMemberRecord>,
+    me: &str,
+    verify: Verify,
+) -> (Members, Change, Vec<Value>) {
+    let offered: Vec<Option<String>> = incoming.iter().map(record_id).collect();
+    let mut all = held.records.clone();
+    all.extend(incoming);
+    let mut after = evaluate(&held.space, root, &all, verify);
+    let is_new = |id: &String| !before.records.contains_key(id);
+    let is_removal = |record: &SpaceMemberRecord| record.record_type == SpaceMemberType::Remove;
+    let count = |members: &Members, removals: bool| {
+        members
+            .records
+            .values()
+            .filter(|record| is_removal(record) == removals)
+            .count()
+    };
+    let over = [
+        (true, count(&after, true) > REMOVALS_MAX),
+        (false, count(&after, false) > RECORDS_MAX),
+    ];
+    let full = over.iter().any(|(_, over)| *over);
+    if full {
+        // Leave out the new records of the kind there is no room for, then
+        // ask again: a record signed under one left out goes with it.
+        let kept: Vec<SpaceMemberRecord> = after
+            .records
+            .iter()
+            .filter(|(id, record)| !is_new(id) || !over.contains(&(is_removal(record), true)))
+            .map(|(_, record)| record.clone())
+            .collect();
+        after = evaluate(&held.space, root, &kept, verify);
+    }
+    let events: Vec<Value> = after
+        .records
+        .iter()
+        .filter(|(id, _)| is_new(id))
+        .map(|(id, record)| stored_event(id, record))
+        .collect();
+    let dropped = offered
+        .iter()
+        .filter(|id| id.as_ref().is_none_or(|id| !after.records.contains_key(id)))
+        .count();
+    let joined = |now: &[Member], then: &[Member]| -> Vec<Member> {
+        now.iter()
+            .filter(|member| {
+                then.iter()
+                    .all(|was| (&was.subject.key, was.kind) != (&member.subject.key, member.kind))
+            })
+            .cloned()
+            .collect()
+    };
+    let removed: Vec<String> = before
+        .desks
+        .iter()
+        .chain(&before.devices)
+        .map(|member| member.subject.key.clone())
+        .filter(|key| after.trusts(key).is_none())
+        .collect();
+    let change = Change {
+        desks: joined(&after.desks, &before.desks),
+        devices: joined(&after.devices, &before.devices),
+        removed_self: removed.iter().any(|key| key == me),
+        removed,
+        settings: after.comms != before.comms,
+        stored: !events.is_empty(),
+        dropped,
+        full,
+    };
+    (after, change, events)
+}
+
+/// Drops the records this desk holds for the Space it is leaving, so that
+/// coming back takes a new pairing. The pinned root stays: this desk never
+/// takes another root for that Space id. `spaces::leave` calls this with
+/// its own guard held.
+pub(crate) fn forget(log: &Log, events: &[Value], space: &str) -> Result<(), String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dropped: Vec<Value> = events
+        .iter()
+        .filter(|event| {
+            event["kind"] == KIND && event["deleted"] != true && event["record"]["space"] == space
+        })
+        .map(|event| json!({"id": event["id"], "kind": KIND, "deleted": true, "ts": now()}))
+        .collect();
+    for event in &dropped {
+        log.append(&StreamId::Room, event)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

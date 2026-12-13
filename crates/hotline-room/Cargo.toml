@@ -23,6 +23,8 @@ tokio = { workspace = true, features = ["sync", "time", "rt-multi-thread"] }
 tokio-util = "0.7"
 chrono.workspace = true
 regex = "1"
+# A Space member record's id is the SHA-256 of its signed bytes.
+sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1.26.0", features = ["v4"] }
 # The process's TLS default; aws-lc-rs is the backend the core's HTTP uses.

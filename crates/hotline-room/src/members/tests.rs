@@ -1,0 +1,862 @@
+//! The signatures here are a stand-in the room can compute: a hash of the
+//! signing key and the message. Forging one still takes the right key's
+//! name, which is all these rules read; the core's tests sign with Ed25519.
+use super::*;
+use hotline_contract::Space;
+use serde_json::Map;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const SPACE: &str = "space";
+
+fn shaped_key(label: &str) -> String {
+    format!("{:x}", Sha256::digest(label))[..43].to_string()
+}
+fn signature(sign_key: &str, message: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(sign_key);
+    hash.update(message);
+    format!("{:x}{}", hash.finalize(), "A".repeat(22))
+}
+fn verify(sign_key: &str, message: &[u8], sig: &str) -> bool {
+    signature(sign_key, message) == sig
+}
+
+#[derive(Clone)]
+struct Desk {
+    subject: SpaceMemberSubject,
+    /// The id of the admission it signs under.
+    admission: String,
+}
+impl Desk {
+    fn key(&self) -> &str {
+        &self.subject.key
+    }
+}
+fn subject(name: &str, kind: SpaceMemberKind) -> SpaceMemberSubject {
+    SpaceMemberSubject {
+        id: name.into(),
+        key: shaped_key(&format!("noise {name}")),
+        sign_key: (kind != SpaceMemberKind::Phone).then(|| shaped_key(&format!("sign {name}"))),
+        name: Some(name.into()),
+        reach: None,
+        kind: Some(kind),
+    }
+}
+fn only_key(subject: &SpaceMemberSubject) -> SpaceMemberSubject {
+    SpaceMemberSubject {
+        sign_key: None,
+        name: None,
+        kind: None,
+        ..subject.clone()
+    }
+}
+
+/// One Space's records as its desks sign them.
+struct World {
+    space: String,
+    root: String,
+    founder: Desk,
+}
+fn signed(mut record: SpaceMemberRecord, sign_key: &str) -> (String, SpaceMemberRecord) {
+    static NONCE: AtomicU64 = AtomicU64::new(0);
+    let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
+    record
+        .ext
+        .insert("nonce".into(), format!("{nonce:022}").into());
+    record.ext.insert("signerKey".into(), sign_key.into());
+    record.sig = "A".repeat(86);
+    record.sig = signature(sign_key, &signed_bytes(&record).unwrap());
+    (record_id(&record).unwrap(), record)
+}
+fn root_of(space: &str, name: &str) -> (Desk, SpaceMemberRecord) {
+    let subject = subject(name, SpaceMemberKind::Desktop);
+    let (id, record) = signed(
+        SpaceMemberRecord {
+            v: 1,
+            space: space.into(),
+            record_type: SpaceMemberType::Desk,
+            subject: subject.clone(),
+            signer: name.into(),
+            seq: 0,
+            ts: 1,
+            ext: Map::new(),
+            sig: String::new(),
+        },
+        subject.sign_key.as_deref().unwrap(),
+    );
+    (
+        Desk {
+            subject,
+            admission: id,
+        },
+        record,
+    )
+}
+impl World {
+    fn new(space: &str) -> (Self, SpaceMemberRecord) {
+        let (founder, record) = root_of(space, "studio");
+        let world = Self {
+            space: space.into(),
+            root: founder.admission.clone(),
+            founder,
+        };
+        (world, record)
+    }
+    fn sign(
+        &self,
+        signer: &Desk,
+        record_type: SpaceMemberType,
+        subject: &SpaceMemberSubject,
+        seq: u64,
+        ext: Value,
+    ) -> (String, SpaceMemberRecord) {
+        let mut ext = ext.as_object().unwrap().clone();
+        ext.insert("root".into(), self.root.clone().into());
+        ext.insert("signerAdmission".into(), signer.admission.clone().into());
+        signed(
+            SpaceMemberRecord {
+                v: 1,
+                space: self.space.clone(),
+                record_type,
+                subject: subject.clone(),
+                signer: signer.subject.id.clone(),
+                seq,
+                ts: 2,
+                ext,
+                sig: String::new(),
+            },
+            signer.subject.sign_key.as_deref().unwrap(),
+        )
+    }
+    fn admit(&self, signer: &Desk, name: &str, kind: SpaceMemberKind) -> (Desk, SpaceMemberRecord) {
+        self.admit_after(signer, name, kind, &[])
+    }
+    fn admit_after(
+        &self,
+        signer: &Desk,
+        name: &str,
+        kind: SpaceMemberKind,
+        after: &[String],
+    ) -> (Desk, SpaceMemberRecord) {
+        let subject = subject(name, kind);
+        let record_type = if kind == SpaceMemberKind::Phone {
+            SpaceMemberType::Device
+        } else {
+            SpaceMemberType::Desk
+        };
+        let ext = if after.is_empty() {
+            json!({})
+        } else {
+            json!({ "after": after })
+        };
+        let (id, record) = self.sign(signer, record_type, &subject, 0, ext);
+        (
+            Desk {
+                subject,
+                admission: id,
+            },
+            record,
+        )
+    }
+    fn remove(&self, signer: &Desk, gone: &Desk, keeps: &[String]) -> (String, SpaceMemberRecord) {
+        self.sign(
+            signer,
+            SpaceMemberType::Remove,
+            &only_key(&gone.subject),
+            0,
+            json!({ "keeps": keeps }),
+        )
+    }
+    fn comms(&self, signer: &Desk, seq: u64, on: bool) -> SpaceMemberRecord {
+        let subject = SpaceMemberSubject {
+            id: COMMS.into(),
+            key: String::new(),
+            sign_key: None,
+            name: None,
+            reach: None,
+            kind: None,
+        };
+        self.sign(
+            signer,
+            SpaceMemberType::Setting,
+            &subject,
+            seq,
+            json!({ "on": on }),
+        )
+        .1
+    }
+    fn evaluate(&self, records: &[SpaceMemberRecord]) -> Members {
+        evaluate(&self.space, &self.root, records, &verify)
+    }
+}
+fn names(members: &[Member]) -> Vec<&str> {
+    let mut names: Vec<&str> = members.iter().map(|m| m.subject.id.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+fn in_space(members: &Members) -> Vec<&str> {
+    let mut all = names(&members.desks);
+    all.extend(names(&members.devices));
+    all
+}
+
+use SpaceMemberKind::{Desktop, Phone, Server};
+
+#[test]
+fn the_signed_bytes_sort_keys_leave_out_what_is_absent_and_read_back_as_the_record() {
+    let (world, root) = World::new(SPACE);
+    let (_, mut record) = world.admit(&world.founder, "mini", Server);
+    record
+        .ext
+        .insert("zeta".into(), json!({"b": 1, "a": [true, "é\n"]}));
+    let bytes = signed_bytes(&record).unwrap();
+    let json = std::str::from_utf8(&bytes[TAG.len()..]).unwrap();
+    assert!(bytes.starts_with(b"hotline-space-record-v1\0"));
+    assert!(json.starts_with(r#"{"ext":{"nonce":"#), "{json}");
+    assert!(
+        json.contains(r#""zeta":{"a":[true,"é\n"],"b":1}"#),
+        "{json}"
+    );
+    assert!(!json.contains("null") && !json.contains("reach") && !json.contains("sig\""));
+    assert!(!json.contains(' '));
+    // The same bytes after a trip through the wire's JSON, whatever order
+    // its keys arrive in.
+    let written = serde_json::to_value(&record).unwrap();
+    let wire: Map<String, Value> = written
+        .as_object()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    let read: SpaceMemberRecord = serde_json::from_value(Value::Object(wire)).unwrap();
+    assert_eq!(signed_bytes(&read).unwrap(), bytes);
+    assert_eq!(record_id(&read), record_id(&record));
+    assert_ne!(record_id(&root), record_id(&record));
+
+    for unsignable in [json!(null), json!(1.5), json!({"deep": [null]})] {
+        let mut odd = record.clone();
+        odd.ext.insert("odd".into(), unsignable);
+        assert!(signed_bytes(&odd).is_none());
+    }
+    let mut long = record.clone();
+    long.ext
+        .insert("long".into(), "x".repeat(RECORD_BYTES_MAX).into());
+    assert!(signed_bytes(&long).is_none());
+}
+
+#[test]
+fn a_forged_or_altered_record_is_not_in_the_list() {
+    let (world, root) = World::new(SPACE);
+    let (mini, admission) = world.admit(&world.founder, "mini", Desktop);
+    // Signed by a key that is not the founder's, under the founder's name.
+    let thief = subject("thief", Desktop);
+    let (_, mut forged) = world.admit(&world.founder, "thief", Desktop);
+    forged.sig = signature(
+        thief.sign_key.as_deref().unwrap(),
+        &signed_bytes(&forged).unwrap(),
+    );
+    // Naming its own key as the signer's does not help: the founder's
+    // admission says which key the founder signs with.
+    let (_, mut own_key) = world.admit(&world.founder, "thief", Desktop);
+    own_key
+        .ext
+        .insert("signerKey".into(), thief.sign_key.clone().unwrap().into());
+    own_key.sig = signature(
+        thief.sign_key.as_deref().unwrap(),
+        &signed_bytes(&own_key).unwrap(),
+    );
+    // A true record with one field changed after signing.
+    let mut renamed = admission.clone();
+    renamed.subject.kind = Some(Server);
+    let mut rekeyed = admission.clone();
+    rekeyed.subject.key = thief.key.clone();
+
+    let members = world.evaluate(&[root, forged, own_key, renamed, rekeyed, admission]);
+    assert_eq!(names(&members.desks), ["mini", "studio"]);
+    assert_eq!(members.records().len(), 2);
+    assert_eq!(members.trusts(mini.key()).unwrap().kind, Desktop);
+    assert!(members.trusts(&thief.key).is_none());
+}
+
+#[test]
+fn a_record_of_another_space_another_root_or_another_format_is_not_in_the_list() {
+    let (world, root) = World::new(SPACE);
+    let (_, mini) = world.admit(&world.founder, "mini", Desktop);
+    // The same founder key founding the same Space id again is a second
+    // root, and so a different Space: nothing under it is taken.
+    let (other, other_root) = World::new(SPACE);
+    assert_ne!(other.root, world.root);
+    let (_, other_desk) = other.admit(&other.founder, "laptop", Desktop);
+    // A true record of another Space id.
+    let (elsewhere, elsewhere_root) = World::new("elsewhere");
+    let (_, elsewhere_desk) = elsewhere.admit(&elsewhere.founder, "tower", Desktop);
+    let mut next_format = world.admit(&world.founder, "next", Desktop).1;
+    next_format.v = 2;
+    let (_, next_format) = signed(
+        next_format,
+        world.founder.subject.sign_key.as_deref().unwrap(),
+    );
+    let mut addressed = world.admit(&world.founder, "addressed", Desktop).1;
+    addressed.subject.reach = Some(vec!["https://desk.example".into()]);
+    let (_, addressed) = signed(
+        addressed,
+        world.founder.subject.sign_key.as_deref().unwrap(),
+    );
+
+    let members = world.evaluate(&[
+        root,
+        mini,
+        other_root,
+        other_desk,
+        elsewhere_root,
+        elsewhere_desk,
+        next_format,
+        addressed,
+    ]);
+    assert_eq!(names(&members.desks), ["mini", "studio"]);
+    assert_eq!(members.records().len(), 2);
+}
+
+#[test]
+fn only_a_desktop_signs_for_others_and_a_server_signs_only_its_own_leaving() {
+    let (world, root) = World::new(SPACE);
+    let (server, server_in) = world.admit(&world.founder, "server", Server);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (phone, phone_in) = world.admit(&mini, "phone", Phone);
+    let (_, by_server) = world.admit(&server, "friend", Desktop);
+    let (_, server_removes) = world.remove(&server, &mini, &[]);
+    let server_sets = world.comms(&server, 9, false);
+    let base = vec![
+        root,
+        server_in,
+        mini_in,
+        phone_in,
+        by_server,
+        server_removes,
+        server_sets,
+    ];
+
+    let members = world.evaluate(&base);
+    assert_eq!(names(&members.desks), ["mini", "server", "studio"]);
+    assert_eq!(names(&members.devices), ["phone"]);
+    assert!(members.comms);
+    assert_eq!(members.records().len(), 4);
+    assert_eq!(members.trusts(server.key()).unwrap().kind, Server);
+    assert_eq!(members.trusts(phone.key()).unwrap().kind, Phone);
+    assert_eq!(members.trusts(mini.key()).unwrap().kind, Desktop);
+
+    let (_, leaves) = world.remove(&server, &server, &[]);
+    let mut left = base;
+    left.push(leaves);
+    let members = world.evaluate(&left);
+    assert_eq!(names(&members.desks), ["mini", "studio"]);
+    assert_eq!(members.removed, [server.key().to_string()]);
+}
+
+fn permutations(items: &[usize]) -> Vec<Vec<usize>> {
+    if items.len() <= 1 {
+        return vec![items.to_vec()];
+    }
+    let mut all = Vec::new();
+    for index in 0..items.len() {
+        let mut rest = items.to_vec();
+        let first = rest.remove(index);
+        for mut tail in permutations(&rest) {
+            tail.insert(0, first);
+            all.push(tail);
+        }
+    }
+    all
+}
+
+/// A desk of a real room that has joined `world`'s Space.
+fn desk_log(root: &std::path::Path, name: &str, space: &Space) -> Log {
+    let log = Log::open(root.join(name));
+    spaces::join(&log, space).unwrap();
+    log
+}
+
+#[test]
+fn every_order_of_arrival_reaches_the_same_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("studio"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (laptop, laptop_in) = world.admit(&mini, "laptop", Desktop);
+    let (_, phone_in) = world.admit(&laptop, "phone", Phone);
+    let (_, mini_out) = world.remove(
+        &world.founder,
+        &mini,
+        std::slice::from_ref(&laptop.admission),
+    );
+    let off = world.comms(&laptop, 1, false);
+    let records = [mini_in, laptop_in, phone_in, mini_out, off];
+
+    let mut seen = BTreeSet::new();
+    for (round, order) in permutations(&[0, 1, 2, 3, 4]).into_iter().enumerate() {
+        let log = desk_log(dir.path(), &format!("desk-{round}"), &space);
+        found(&log, &root, &verify).unwrap();
+        // One record a message, each sent again until nothing new is kept:
+        // a record whose signer is not known yet is dropped, not held.
+        let mut dropped_once = false;
+        loop {
+            let mut stored = false;
+            for index in &order {
+                let change = merge(
+                    &log,
+                    world.founder.key(),
+                    vec![records[*index].clone()],
+                    &verify,
+                )
+                .unwrap();
+                stored |= change.stored;
+                dropped_once |= change.dropped == 1;
+            }
+            if !stored {
+                break;
+            }
+        }
+        if order[0] == 2 {
+            assert!(dropped_once, "a phone before its admitter is dropped");
+        }
+        let members = members(&log, &verify).unwrap().unwrap();
+        assert_eq!(
+            in_space(&members),
+            ["laptop", "studio", "phone"],
+            "{order:?}"
+        );
+        assert!(!members.comms);
+        assert_eq!(members.removed, [mini.key().to_string()]);
+        seen.insert(digest(&log).unwrap());
+        // The pure function agrees, with the records in that order.
+        let mut ordered = vec![root.clone()];
+        ordered.extend(order.iter().map(|index| records[*index].clone()));
+        assert_eq!(world.evaluate(&ordered), members);
+    }
+    assert_eq!(seen.len(), 1);
+}
+
+#[test]
+fn a_removal_beats_an_admission_whichever_arrives_first_and_only_a_new_admission_naming_it_returns()
+{
+    let (world, root) = World::new(SPACE);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (laptop, laptop_in) = world.admit(&world.founder, "laptop", Desktop);
+    let (removal, mini_out) = world.remove(&world.founder, &mini, &[]);
+    for records in [
+        vec![root.clone(), mini_in.clone(), mini_out.clone()],
+        vec![mini_out.clone(), mini_in.clone(), root.clone()],
+    ] {
+        let members = world.evaluate(&records);
+        assert_eq!(names(&members.desks), ["studio"]);
+        assert_eq!(members.removed, [mini.key().to_string()]);
+    }
+    // The old admission again, and a second one that does not name the
+    // removal, from a desk that never heard of it: mini stays out.
+    let (_, unaware) = world.admit(&laptop, "mini", Desktop);
+    let stale = vec![root, laptop_in, mini_in.clone(), mini_out, mini_in, unaware];
+    let members = world.evaluate(&stale);
+    assert_eq!(names(&members.desks), ["laptop", "studio"]);
+    assert_eq!(
+        members.removals_of(mini.key()),
+        std::slice::from_ref(&removal)
+    );
+
+    // A fresh pairing names the removal. A second removal the new admission
+    // does not name puts it out again.
+    let (again, back_in) = world.admit_after(&laptop, "mini", Desktop, &[removal]);
+    let mut returned = stale;
+    returned.push(back_in);
+    let members = world.evaluate(&returned);
+    assert_eq!(names(&members.desks), ["laptop", "mini", "studio"]);
+    assert_eq!(
+        members.trusts(mini.key()).unwrap().admission,
+        again.admission
+    );
+    assert_eq!(members.removed, [] as [String; 0]);
+    returned.push(world.remove(&laptop, &mini, &[]).1);
+    assert_eq!(
+        names(&world.evaluate(&returned).desks),
+        ["laptop", "studio"]
+    );
+}
+
+#[test]
+fn a_stale_list_merged_after_a_removal_brings_nobody_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("first"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (_, phone_in) = world.admit(&mini, "phone", Phone);
+    let old_list = vec![root.clone(), mini_in, phone_in];
+    let log = desk_log(dir.path(), "studio", &space);
+    found(&log, &root, &verify).unwrap();
+    let me = world.founder.key();
+    let change = merge(&log, me, old_list.clone(), &verify).unwrap();
+    assert_eq!(names(&change.desks), ["mini"]);
+    assert_eq!(names(&change.devices), ["phone"]);
+
+    let change = merge(
+        &log,
+        me,
+        vec![world.remove(&world.founder, &mini, &[]).1],
+        &verify,
+    )
+    .unwrap();
+    assert_eq!(
+        change.removed.len(),
+        2,
+        "the phone it admitted goes with it"
+    );
+    assert!(!change.removed_self);
+    let after = digest(&log).unwrap();
+    let change = merge(&log, me, old_list, &verify).unwrap();
+    assert_eq!(change, Change::default());
+    assert_eq!(digest(&log).unwrap(), after);
+    assert_eq!(
+        in_space(&members(&log, &verify).unwrap().unwrap()),
+        ["studio"]
+    );
+    assert!(trusts(&log, me, mini.key(), &verify).is_none());
+    assert_eq!(trusts(&log, me, me, &verify).unwrap().kind, Desktop);
+}
+
+#[test]
+fn a_removal_keeps_only_what_it_lists_and_a_compromised_desk_takes_all_it_admitted_with_it() {
+    let (world, root) = World::new(SPACE);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (laptop, laptop_in) = world.admit(&mini, "laptop", Desktop);
+    let (_, phone_in) = world.admit(&laptop, "phone", Phone);
+    let (_, tower_in) = world.admit(&mini, "tower", Server);
+    let quiet = world.comms(&mini, 1, false);
+    let base = vec![root, mini_in, laptop_in, phone_in, tower_in, quiet];
+    let members = world.evaluate(&base);
+    assert_eq!(
+        in_space(&members),
+        ["laptop", "mini", "studio", "tower", "phone"]
+    );
+    assert!(!members.comms);
+
+    // Kept: everything mini signed stays, its setting too.
+    let keeps = members.keeps(mini.key());
+    assert_eq!(keeps.len(), 3);
+    assert_eq!(
+        names(&members.falls_out(mini.key(), &keeps)),
+        [] as [&str; 0]
+    );
+    let mut kept = base.clone();
+    kept.push(world.remove(&world.founder, &mini, &keeps).1);
+    let after = world.evaluate(&kept);
+    assert_eq!(in_space(&after), ["laptop", "studio", "tower", "phone"]);
+    assert!(!after.comms);
+    // What mini signs after that is in no removal's keeps.
+    kept.push(world.admit(&mini, "late", Desktop).1);
+    assert_eq!(
+        in_space(&world.evaluate(&kept)),
+        ["laptop", "studio", "tower", "phone"]
+    );
+
+    // Lost or compromised: the dialog's list is what then happens, down to
+    // the phone a desk it admitted had admitted.
+    assert_eq!(
+        names(&members.falls_out(mini.key(), &[])),
+        ["laptop", "phone", "tower"]
+    );
+    let mut cut = base.clone();
+    cut.push(world.remove(&world.founder, &mini, &[]).1);
+    let after = world.evaluate(&cut);
+    assert_eq!(in_space(&after), ["studio"]);
+    assert!(after.comms, "its setting goes with it");
+
+    // Two desks removed mini, one keeping the laptop and one not: every
+    // removal has to keep a record for it to hold.
+    let mut twice = base;
+    twice.push(world.remove(&world.founder, &mini, &keeps).1);
+    twice.push(world.remove(&laptop, &mini, &[]).1);
+    assert_eq!(in_space(&world.evaluate(&twice)), ["studio"]);
+}
+
+#[test]
+fn a_removed_desk_cannot_keep_itself_or_come_back_by_its_own_hand() {
+    let (world, root) = World::new(SPACE);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (removal, mini_out) = world.remove(&world.founder, &mini, &[]);
+    // Mini admits itself again naming the removal, admits a friend, and
+    // removes itself keeping both.
+    let (again, back_in) = world.admit_after(&mini, "mini", Desktop, &[removal]);
+    let (friend, friend_in) = world.admit(&mini, "friend", Desktop);
+    let (_, own_removal) = world.remove(&mini, &mini, &[again.admission, friend.admission]);
+    let records = vec![root, mini_in, mini_out, back_in, friend_in, own_removal];
+    let members = world.evaluate(&records);
+    assert_eq!(in_space(&members), ["studio"]);
+    // Its removals still count: the chain is judged ignoring removals, so
+    // a stolen desk can break a Space up but not stay in it.
+    let mut spite = records;
+    spite.push(world.remove(&mini, &world.founder, &[]).1);
+    let members = world.evaluate(&spite);
+    assert_eq!(in_space(&members), [] as [&str; 0]);
+    assert_eq!(members.removed.len(), 2);
+}
+
+#[test]
+fn the_comms_switch_is_on_until_the_highest_counter_says_off_and_a_tie_is_off() {
+    let (world, root) = World::new(SPACE);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let mut records = vec![root, mini_in];
+    assert!(world.evaluate(&records).comms);
+    assert_eq!(world.evaluate(&records).next_seq(COMMS), Some(1));
+    records.push(world.comms(&mini, 1, false));
+    assert!(!world.evaluate(&records).comms);
+    // A later time on a lower counter decides nothing.
+    let mut late = world.comms(&world.founder, 0, true);
+    late.ts = i64::MAX;
+    records.push(signed(late, world.founder.subject.sign_key.as_deref().unwrap()).1);
+    assert!(!world.evaluate(&records).comms);
+    records.push(world.comms(&world.founder, 2, true));
+    assert!(world.evaluate(&records).comms);
+    assert_eq!(world.evaluate(&records).next_seq(COMMS), Some(3));
+    // Two desks both said "on" at the same counter: off.
+    records.push(world.comms(&mini, 2, true));
+    assert!(!world.evaluate(&records).comms);
+    let mut odd = world.comms(&mini, 5, true);
+    odd.ext.insert("on".into(), "yes".into());
+    records.push(signed(odd, mini.subject.sign_key.as_deref().unwrap()).1);
+    assert!(!world.evaluate(&records).comms, "anything but true is off");
+    records.push(world.comms(&mini, u64::MAX, true));
+    assert_eq!(world.evaluate(&records).next_seq(COMMS), None);
+}
+
+#[test]
+fn a_desk_is_in_a_space_only_by_founding_it_or_by_its_own_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("first"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (_, laptop_in) = world.admit(&world.founder, "laptop", Desktop);
+    let list = vec![root.clone(), mini_in.clone(), laptop_in.clone()];
+
+    // Records naming a desk that never paired, handed to it: nothing.
+    let log = desk_log(dir.path(), "mini", &space);
+    assert_eq!(
+        merge(&log, mini.key(), list.clone(), &verify).unwrap_err(),
+        NOT_IN_SPACE
+    );
+    assert!(members(&log, &verify).unwrap().is_none());
+    assert!(digest(&log).is_none());
+    assert!(trusts(&log, mini.key(), world.founder.key(), &verify).is_none());
+    // A server cannot found, and nobody founds on another desk's record.
+    let (_, server_root) = {
+        let subject = subject("mini", Server);
+        signed(
+            SpaceMemberRecord {
+                subject: subject.clone(),
+                signer: "mini".into(),
+                ..root.clone()
+            },
+            subject.sign_key.as_deref().unwrap(),
+        )
+    };
+    assert!(found(&log, &server_root, &verify).is_err());
+    assert!(found(&log, &mini_in, &verify).is_err());
+
+    // Its own pairing: the list must admit this desk as it is, under the
+    // root the pairing stated.
+    let without_me = vec![root, laptop_in];
+    assert!(join(&log, &mini.subject, &world.root, without_me, &verify).is_err());
+    let mut other_key = mini.subject.clone();
+    other_key.sign_key = Some(shaped_key("another signing key"));
+    assert!(join(&log, &other_key, &world.root, list.clone(), &verify).is_err());
+    let wrong_root = "0".repeat(64);
+    assert!(join(&log, &mini.subject, &wrong_root, list.clone(), &verify).is_err());
+    assert!(
+        members(&log, &verify).unwrap().is_none(),
+        "a refused join pins nothing"
+    );
+
+    let change = join(&log, &mini.subject, &world.root, list, &verify).unwrap();
+    assert_eq!(names(&change.desks), ["laptop", "mini", "studio"]);
+    assert!(change.stored);
+    assert_eq!(
+        trusts(&log, mini.key(), world.founder.key(), &verify)
+            .unwrap()
+            .kind,
+        Desktop
+    );
+
+    // One root a Space: the same Space id under another root is refused,
+    // by a join, a found and a merge alike.
+    let (other, other_root) = World::new(&space.id);
+    let (_, other_mini) = other.admit(&other.founder, "mini", Desktop);
+    let other_list = vec![other_root.clone(), other_mini];
+    assert_eq!(
+        join(
+            &log,
+            &mini.subject,
+            &other.root,
+            other_list.clone(),
+            &verify
+        )
+        .unwrap_err(),
+        OTHER_ROOT
+    );
+    assert_eq!(found(&log, &other_root, &verify).unwrap_err(), OTHER_ROOT);
+    let change = merge(&log, mini.key(), other_list, &verify).unwrap();
+    assert_eq!((change.stored, change.dropped), (false, 2));
+}
+
+#[test]
+fn a_desk_that_sees_its_own_key_removed_is_told_and_merges_nothing_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("first"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let log = desk_log(dir.path(), "mini", &space);
+    join(
+        &log,
+        &mini.subject,
+        &world.root,
+        vec![root, mini_in],
+        &verify,
+    )
+    .unwrap();
+
+    let (removal, mini_out) = world.remove(&world.founder, &mini, &[]);
+    let change = merge(&log, mini.key(), vec![mini_out], &verify).unwrap();
+    assert!(change.removed_self);
+    assert_eq!(change.removed, [mini.key().to_string()]);
+    // An admission naming the removal, handed over by sync and not by a
+    // pairing, does not put this desk back.
+    let (_, back_in) = world.admit_after(&world.founder, "mini", Desktop, &[removal]);
+    assert_eq!(
+        merge(&log, mini.key(), vec![back_in.clone()], &verify).unwrap_err(),
+        NOT_IN_SPACE
+    );
+    // Removed, it trusts nobody by this list, the remover included.
+    assert!(trusts(&log, mini.key(), world.founder.key(), &verify).is_none());
+    assert!(trusts(&log, mini.key(), mini.key(), &verify).is_none());
+    // The pairing itself does.
+    let change = join(&log, &mini.subject, &world.root, vec![back_in], &verify).unwrap();
+    assert_eq!(names(&change.desks), ["mini"]);
+    assert!(trusts(&log, mini.key(), world.founder.key(), &verify).is_some());
+}
+
+#[test]
+fn the_list_is_the_same_after_a_restart_and_gone_after_leaving_the_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("studio");
+    let log = Log::open(&path);
+    let space = spaces::ensure(&log).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Server);
+    found(&log, &root, &verify).unwrap();
+    found(&log, &root, &verify).unwrap();
+    let me = world.founder.key();
+    merge(
+        &log,
+        me,
+        vec![mini_in.clone(), world.comms(&world.founder, 1, false)],
+        &verify,
+    )
+    .unwrap();
+    let before = members(&log, &verify).unwrap().unwrap();
+    let digest_before = digest(&log).unwrap();
+    assert_eq!(before.records().len(), 3);
+    assert_eq!(before.log().len(), 3);
+    assert_eq!(before.root(), world.root);
+
+    let reopened = Log::open(&path);
+    assert_eq!(members(&reopened, &verify).unwrap().unwrap(), before);
+    assert_eq!(digest(&reopened).unwrap(), digest_before);
+    assert_eq!(
+        trusts(&reopened, me, mini.key(), &verify).unwrap().kind,
+        Server
+    );
+
+    // A stored record altered on disk is not read.
+    let mut altered = serde_json::to_value(&mini_in).unwrap();
+    altered["subject"]["kind"] = "desktop".into();
+    let id = event_id(&record_id(&mini_in).unwrap());
+    reopened
+        .append(
+            &StreamId::Room,
+            &json!({"id": id, "kind": KIND, "record": altered}),
+        )
+        .unwrap();
+    assert!(trusts(&reopened, me, mini.key(), &verify).is_none());
+
+    // Leaving drops the records; another Space starts with none of them,
+    // and coming back to the old one takes a pairing, under the same root.
+    spaces::leave(&reopened, &space.id).unwrap();
+    assert!(members(&reopened, &verify).unwrap().is_none());
+    let next = spaces::ensure(&reopened).unwrap();
+    assert_ne!(next.id, space.id);
+    assert!(members(&reopened, &verify).unwrap().is_none());
+    assert_eq!(
+        merge(&reopened, me, vec![mini_in], &verify).unwrap_err(),
+        NOT_IN_SPACE
+    );
+    spaces::leave(&reopened, &next.id).unwrap();
+    spaces::join(&reopened, &space).unwrap();
+    let back = members(&reopened, &verify).unwrap().unwrap();
+    assert!(back.records().is_empty() && back.desks.is_empty());
+    let (_, other_root) = World::new(&space.id);
+    assert_eq!(
+        found(&reopened, &other_root, &verify).unwrap_err(),
+        OTHER_ROOT
+    );
+}
+
+#[test]
+fn a_full_space_admits_no_more_and_a_full_list_still_takes_a_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Log::open(dir.path().join("studio"));
+    let space = spaces::ensure(&log).unwrap();
+    let (world, root) = World::new(&space.id);
+    found(&log, &root, &verify).unwrap();
+    let me = world.founder.key();
+    let mut desks = Vec::new();
+    for index in 1..DESKS_MAX {
+        let (desk, record) = world.admit(&world.founder, &format!("desk-{index}"), Server);
+        desks.push(record);
+        if index == 1 {
+            merge(
+                &log,
+                me,
+                vec![world.admit(&world.founder, "phone", Phone).1],
+                &verify,
+            )
+            .unwrap();
+            assert!(has_room(&members(&log, &verify).unwrap().unwrap(), Server).is_ok());
+            drop(desk);
+        }
+    }
+    merge(&log, me, desks, &verify).unwrap();
+    let full = members(&log, &verify).unwrap().unwrap();
+    assert_eq!(full.desks.len(), DESKS_MAX);
+    assert_eq!(has_room(&full, Desktop).unwrap_err(), FULL);
+    assert_eq!(has_room(&full, Server).unwrap_err(), FULL);
+    assert!(has_room(&full, Phone).is_ok());
+
+    // Fill the list with settings, then hand over one more with a removal.
+    let filler: Vec<_> = (0..RECORDS_MAX - full.records().len())
+        .map(|seq| world.comms(&world.founder, seq as u64 + 1, true))
+        .collect();
+    assert!(!merge(&log, me, filler, &verify).unwrap().full);
+    let (_, phone_out) = world.remove(
+        &world.founder,
+        &Desk {
+            subject: subject("phone", Phone),
+            admission: String::new(),
+        },
+        &[],
+    );
+    let over = vec![world.comms(&world.founder, 0, false), phone_out];
+    let change = merge(&log, me, over, &verify).unwrap();
+    assert!(change.full && change.stored);
+    assert_eq!(change.removed.len(), 1);
+    assert_eq!(change.dropped, 1);
+    let members = members(&log, &verify).unwrap().unwrap();
+    assert_eq!(names(&members.devices), [] as [&str; 0]);
+    assert_eq!(members.records().len(), RECORDS_MAX + 1);
+}

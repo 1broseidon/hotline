@@ -2,7 +2,8 @@
 //! core's next crates need below them: the roster and settings folded out of
 //! the room stream (`room`, with the `mcpServers` setting's reading beside it
 //! in `mcp_servers`, and the inbound sources the person added in `inbound`),
-//! linked desks' records and live links (`linked`), the
+//! linked desks' records and live links (`linked`), a Space's signed member
+//! list (`members`), the
 //! seam the wire calls the live room through (`room_handle`), the tool ledger
 //! every session publishes (`tool_ledger`), voice's settings, spend and
 //! spoken replies (`voice`), and a handful of items that hold no state:
@@ -22,6 +23,7 @@ pub mod computer;
 pub mod inbound;
 pub mod linked;
 pub mod mcp_servers;
+pub mod members;
 pub mod provider_auth;
 pub mod room;
 pub mod room_handle;

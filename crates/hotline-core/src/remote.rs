@@ -12,6 +12,7 @@ mod found;
 #[cfg(test)]
 pub(crate) use found::fake;
 mod link;
+pub mod members;
 mod network;
 mod relay;
 mod sealed;
@@ -225,6 +226,8 @@ pub struct Remote {
     root: PathBuf,
     identity: CredentialFile,
     noise_identity: CredentialFile,
+    /// The Ed25519 key this desk signs Space member records with.
+    sign_identity: CredentialFile,
     served: Option<ServeOptions>,
     bound: Option<network::Bound>,
     admission: Arc<admission::Admission>,
@@ -743,10 +746,12 @@ impl Remote {
         let files = CredentialFiles::new(root.to_path_buf(), store.clone());
         let identity = files.file(root.join("remote-identity.json"));
         let noise_identity = files.file(root.join("remote-noise-identity.json"));
+        let sign_identity = files.file(root.join("remote-sign-identity.json"));
         Ok(Arc::new(Self {
             root: root.to_path_buf(),
             identity,
             noise_identity,
+            sign_identity,
             served,
             bound,
             admission: Arc::new(admission::Admission::default()),

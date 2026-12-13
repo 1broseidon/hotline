@@ -101,6 +101,18 @@ rusqlite = { version = "0.41.1", features = ["bundled"] }
 # is free to spell the same type differently.
 ts-rs = { version = "=12.0.1", features = ["serde-compat"] }
 
+# External dependencies and build scripts carry no debug info in dev/test
+# builds, while the workspace's own crates keep full debug info locally (and
+# line tables in CI via CARGO_PROFILE_DEV_DEBUG). Cutting DWARF/PDB and macOS
+# split `.rcgu.o` objects out of ~640 external crates trims the CI target cache
+# by ~32% and speeds cold compilation without losing file:line panics in
+# Hotline code.
+[profile.dev.package."*"]
+debug = 0
+
+[profile.dev.build-override]
+debug = 0
+
 # Image codecs are built optimised in every profile. Unoptimised, decoding
 # and shrinking one phone photo takes seven seconds on the runtime thread;
 # optimised it is a fraction of one. These crates are leaves and never
@@ -118,6 +130,20 @@ opt-level = 3
 [profile.dev.package.image-webp]
 opt-level = 3
 [profile.dev.package.moxcms]
+opt-level = 3
+
+# Drawn teammate faces rasterise DiceBear SVGs into PNGs with resvg/tiny-skia.
+# Unoptimised, rendering a seeded batch took 45-75 seconds in CI (the only SLOW
+# test in the suite); optimised, it drops by ~6.5x and dev face draws feel instant.
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.usvg]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.svgtypes]
 opt-level = 3
 
 # The desk's speech models are half a gigabyte: a download is hashed and

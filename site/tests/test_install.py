@@ -292,6 +292,46 @@ desktop_linux
         self.run_shell('fetch() { printf \'  "version": "0.26.0",\\n\' >"$2"; }; main')
         self.assertEqual(self.actions(), [])
 
+    def track_install(self, options, version, success=True):
+        return self.run_shell(f'''
+fetch() {{ echo "$1" >&2; printf '  "version": "{version}",\\n' >"$2"; }}
+main --server {options}
+''', success=success)
+
+    def test_server_tracks_choose_the_desktop_feeds(self):
+        self.server_install('0.53.0-beta.2')
+        out = self.track_install('--track beta --relay', '0.53.0-beta.10')
+        self.assertIn('https://raw.githubusercontent.com/1Broseidon/hotline/update-tracks/beta.json', out)
+        self.assertIn('0.53.0-beta.10 is available', out)
+        for options in ('', '--track=stable'):
+            out = self.track_install(options, '0.53.0')
+            self.assertIn('/releases/latest/download/latest.json', out)
+        self.track_install('--track=beta', '0.53.0')
+        self.assertEqual(self.actions(), ['INSTALL'] * 4)
+
+    def test_track_cannot_downgrade_even_with_force(self):
+        for current, options, offered in (
+            ('0.53.0-beta.10', '', '0.52.1'),
+            ('0.53.0-beta.10', '--track beta', '0.53.0-beta.2'),
+            ('0.53.0', '--track beta', '0.53.0-beta.11'),
+        ):
+            self.server_install(current)
+            out = self.track_install(options + ' --yes --force', offered, success=False)
+            self.assertIn('would downgrade', out)
+        self.assertEqual(self.actions(), [])
+        self.run_shell('main --server --version 0.52.1')
+        self.assertEqual(self.actions(), ['INSTALL'])
+
+    def test_track_rejects_bad_inputs_and_never_falls_back(self):
+        for args in ('--track beta', '--server --track nightly', '--server --track',
+                     '--server --track beta --version 0.53.0', '--server --track=beta --track stable'):
+            self.assertIn('--track', self.run_shell('main ' + args, success=False))
+        for options, version in (('', '0.53.0-beta.1'), ('--track beta', '0.53.0-rc.1'),
+                                 ('--track beta', '0.53.0-beta.0'), ('--track beta', '')):
+            self.track_install(options, version, success=False)
+        self.run_shell('fetch() { fail unavailable; }; main --server --track beta', success=False)
+        self.assertEqual(self.actions(), [])
+
     def test_asset_checksum_and_real_server_tar_layout(self):
         self.server_install()
         directory = "hotline-server_0.26.0_linux_x86_64"

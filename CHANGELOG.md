@@ -10,15 +10,17 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Added
 
+- Add a desk once for the whole Space. Settings → Desks shows members, recent changes, a shared communication switch and removal for lost devices.
+- Bring together existing owner-paired desks in one review. The desk asks again if the list or access changes before confirmation.
 - Settings → Desks groups desks by Space and offers Finish setup for teammate links without owner access.
 - A Space QR code grants a compatible phone owner access to eligible desks, including later additions on reconnect. Single-desk pairing remains available.
 - The Linux server installer accepts `--server --track beta`. Stable remains the default.
-- Spaces group desks in the team list. Roster, messages and files between desks require an approved link in the same Space. Leaving requires unlinking first; rejoining does not restore old approvals or undelivered mail.
+- Spaces group desks in the team list. Member desks link automatically within their Space. Leaving keeps local teammates and history. Rejoining does not restore old approvals or undelivered mail.
 - Desktop invitations, nearby desk discovery and an optional relay route for teammate links under Settings → Remote → Network.
 
 ### Changed
 
-- A 0.53 desktop requires 0.53 or later to open or link another desk. Pre-Space teammate links need to be made again. Owner pairings are separate.
+- A 0.53 desktop requires 0.53 or later to open or link another desk. Pre-Space teammate links need to be made again. A teammate-only link does not grant owner access.
 - Either end can reconnect a teammate link. Add a desk now opens inside Settings → Desks.
 
 ### Fixed

@@ -622,3 +622,71 @@ fn open_loops_commands_target_and_shape_round_trip() {
         target
     );
 }
+
+#[test]
+fn a_space_member_record_reads_back_as_it_was_signed_and_its_commands_round_trip() {
+    let full = json!({
+        "v": 1, "space": "12345678-1234-4123-8123-123456789abc", "type": "desk",
+        "subject": {"id": "desk-b", "key": "noise", "signKey": "ed25519", "name": "Studio",
+            "reach": ["https://10.0.0.2:7443"], "kind": "server"},
+        "signer": "desk-a", "seq": 7, "ts": 1_765_600_000_000_i64,
+        "ext": {"later": {"any": [1, "shape"]}}, "sig": "signature"
+    });
+    let record: SpaceMemberRecord = serde_json::from_value(full.clone()).unwrap();
+    assert_eq!(record.record_type, SpaceMemberType::Desk);
+    assert_eq!(serde_json::to_value(&record).unwrap(), full);
+
+    // A subject says only what it has, and the reserved fields are always
+    // written, so every desk signs and checks the same fields.
+    let bare = json!({
+        "v": 1, "space": "s", "type": "remove", "subject": {"id": "phone-1", "key": "noise"},
+        "signer": "desk-a", "ts": 1, "sig": "signature"
+    });
+    let removal: SpaceMemberRecord = serde_json::from_value(bare).unwrap();
+    assert_eq!(
+        serde_json::to_value(&removal).unwrap(),
+        json!({
+            "v": 1, "space": "s", "type": "remove", "subject": {"id": "phone-1", "key": "noise"},
+            "signer": "desk-a", "seq": 0, "ts": 1, "ext": {}, "sig": "signature"
+        })
+    );
+
+    for (command, wire) in [
+        (
+            Command::FederationMembers {
+                records: vec![removal.clone()],
+            },
+            json!({"cmd": "federation.members", "params": {"records": [removal]}}),
+        ),
+        (
+            Command::SpacesMembers {},
+            json!({"cmd": "spaces.members", "params": {}}),
+        ),
+        (
+            Command::SpacesRemove {
+                id: "desk-b".into(),
+            },
+            json!({"cmd": "spaces.remove", "params": {"id": "desk-b"}}),
+        ),
+        (
+            Command::SpacesSetComms { on: false },
+            json!({"cmd": "spaces.set_comms", "params": {"on": false}}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&command).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Command>(wire).unwrap(), command);
+    }
+
+    let answer = json!({
+        "space": {"id": "s", "name": "Work"},
+        "desks": [{"deskId": "desk-a", "name": "Den", "key": "noise", "state": "needsUpdate", "self": true}],
+        "devices": [{"id": "phone-1", "name": "Phone", "kind": "phone"}],
+        "log": [{"ts": 1, "signer": "desk-a", "type": "device",
+            "subject": {"id": "phone-1", "key": "noise"}}],
+        "comms": true,
+        "records": []
+    });
+    let read: SpaceMembersAnswer = serde_json::from_value(answer.clone()).unwrap();
+    assert_eq!(read.members.desks[0].state, SpaceDeskState::NeedsUpdate);
+    assert_eq!(serde_json::to_value(&read).unwrap(), answer);
+}

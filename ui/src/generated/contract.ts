@@ -796,7 +796,7 @@ silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: stri
  * Require teammate links to enter here through that relay. Omitted
  * keeps the current policy (direct first on a new desk).
  */
-linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.remove", "params": { id: string, } } | { "cmd": "spaces.set_comms", "params": { on: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
 /**
  * Only optional so a pre-0.53 desk can hear the update refusal.
  */
@@ -806,7 +806,7 @@ expected?: LinkSpaces,
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
  * ask that says none, with words the older desk's person reads.
  */
-generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -3705,6 +3705,118 @@ export type SnapshotAnswer = "clean" | "delete" | "keep";
  * A desk's Space. The display name is not an identity or a grant.
  */
 export type Space = { id: string, name: string, };
+
+/**
+ * One desk of the Space, for `spaces.members`.
+ */
+export type SpaceDesk = { deskId: string, name: string, 
+/**
+ * Its Noise static public key, base64url.
+ */
+key: string, state: SpaceDeskState, 
+/**
+ * `self` on the wire: this row is the desk that answered.
+ */
+self: boolean, };
+
+/**
+ * How a desk of the Space stands, as this desk sees it.
+ */
+export type SpaceDeskState = "inSpace" | "offline" | "needsUpdate";
+
+/**
+ * One device of the Space, for `spaces.members`.
+ */
+export type SpaceDevice = { id: string, name: string, kind: SpaceMemberKind, };
+
+/**
+ * One line of the Space's history, for `spaces.members`: a record without
+ * its proof.
+ */
+export type SpaceLogEntry = { ts: number, signer: string, type: SpaceMemberType, subject: SpaceMemberSubject, };
+
+/**
+ * What kind of computer a Space member is, as its record says.
+ */
+export type SpaceMemberKind = "desktop" | "server" | "phone";
+
+/**
+ * One signed entry of a Space's member list, kept on every desk of the
+ * Space as a room-stream event of kind `space_member` and passed between
+ * desks whole (`federation.members`). `sig` is the signer desk's Ed25519
+ * signature over the record's canonical JSON without `sig`.
+ */
+export type SpaceMemberRecord = { 
+/**
+ * The record format's version: 1.
+ */
+v: number, 
+/**
+ * The Space's id.
+ */
+space: string, 
+/**
+ * `type` on the wire: on the room stream `kind` is the event's.
+ */
+type: SpaceMemberType, subject: SpaceMemberSubject, 
+/**
+ * The id of the desk that signed it.
+ */
+signer: string, 
+/**
+ * The signer's own count of its records. Reserved: always written, and
+ * read as 0 when a record says none.
+ */
+seq: number, 
+/**
+ * When it was signed, in milliseconds.
+ */
+ts: number, 
+/**
+ * Reserved for what a later record needs to say: an open object,
+ * always written and signed with the rest.
+ */
+ext: Record<string, unknown>, sig: string, };
+
+/**
+ * Who or what a Space member record is about. Only `id` and `key` are in
+ * every record; a field left out is absent on the wire, never null, so the
+ * record reads back as the bytes that were signed.
+ */
+export type SpaceMemberSubject = { id: string, 
+/**
+ * Its Noise static public key, base64url.
+ */
+key: string, 
+/**
+ * Its Ed25519 public key, base64url: what its own records are signed
+ * with. Desks only; a device signs nothing.
+ */
+signKey?: string, name?: string, 
+/**
+ * Where it can be dialled: its addresses and its relay. Hints, never
+ * identity.
+ */
+reach?: Array<string>, kind?: SpaceMemberKind, };
+
+/**
+ * What one Space member record says: a desk or a device is in the Space, a
+ * member is removed from it, or a setting of the Space changed.
+ */
+export type SpaceMemberType = "desk" | "device" | "remove" | "setting";
+
+/**
+ * A Space's member list as a window or a phone reads it: the desks and
+ * devices in it now, what changed and who signed it, and whether its desks'
+ * teammates may reach each other.
+ */
+export type SpaceMembers = { space: Space, desks: Array<SpaceDesk>, devices: Array<SpaceDevice>, log: Array<SpaceLogEntry>, comms: boolean, };
+
+/**
+ * What `spaces.members` answers: the summary, and beside it the signed
+ * records it was folded from, so a phone can check them itself.
+ */
+export type SpaceMembersAnswer = { records: Array<SpaceMemberRecord>, space: Space, desks: Array<SpaceDesk>, devices: Array<SpaceDevice>, log: Array<SpaceLogEntry>, comms: boolean, };
 
 /**
  * A short-lived invitation from an owned desk, only carried inside a sealed reply.

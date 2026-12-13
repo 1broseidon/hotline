@@ -286,6 +286,13 @@ pub(crate) async fn run(
             crate::spaces::leave(log, &id)?;
             Ok(Value::Null)
         }
+        // beta.4: implemented in remote/members
+        Command::SpacesMembers {}
+        | Command::SpacesRemove { .. }
+        | Command::SpacesSetComms { .. }
+        | Command::FederationMembers { .. } => {
+            Err("Space membership is not available on this desk yet.".into())
+        }
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
         Command::DesksLink { desk_id, expected } => {
             Ok(json!(remote(parts)?.link(&desk_id, expected).await?))

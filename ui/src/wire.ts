@@ -24,6 +24,7 @@ import type {
 	DeskDiscovery,
 	DeskLink,
 	Space,
+	SpaceMembersAnswer,
 	EffortChoices,
 	FileChunk,
 	FoundLink,
@@ -159,6 +160,10 @@ type Results = {
 	"spaces.pair_phone": SealedPairing;
 	"spaces.sync_phone": { id: string; members: { deskId: string; url: string }[] };
 	"spaces.admit_phone": string;
+	/** The Space's member list and the signed records behind it; null on an ungrouped desk. */
+	"spaces.members": SpaceMembersAnswer | null;
+	"spaces.remove": null;
+	"spaces.set_comms": null;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */
@@ -181,6 +186,7 @@ type Results = {
 	"federation.deliver": null;
 	"federation.unlink": null;
 	"federation.ask_comms": null;
+	"federation.members": null;
     "agent.auth.start": { id: string };
     "agent.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string };
     "agent.auth.input": null;

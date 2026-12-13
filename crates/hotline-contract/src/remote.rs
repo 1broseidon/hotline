@@ -3,6 +3,7 @@
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use ts_rs::TS;
 
 use super::DeviceRole;
@@ -13,6 +14,161 @@ use super::DeviceRole;
 pub struct Space {
     pub id: String,
     pub name: String,
+}
+
+/// What one Space member record says: a desk or a device is in the Space, a
+/// member is removed from it, or a setting of the Space changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum SpaceMemberType {
+    Desk,
+    Device,
+    Remove,
+    Setting,
+}
+
+/// What kind of computer a Space member is, as its record says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum SpaceMemberKind {
+    Desktop,
+    Server,
+    Phone,
+}
+
+/// Who or what a Space member record is about. Only `id` and `key` are in
+/// every record; a field left out is absent on the wire, never null, so the
+/// record reads back as the bytes that were signed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceMemberSubject {
+    pub id: String,
+    /// Its Noise static public key, base64url.
+    pub key: String,
+    /// Its Ed25519 public key, base64url: what its own records are signed
+    /// with. Desks only; a device signs nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// Where it can be dialled: its addresses and its relay. Hints, never
+    /// identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reach: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<SpaceMemberKind>,
+}
+
+/// One signed entry of a Space's member list, kept on every desk of the
+/// Space as a room-stream event of kind `space_member` and passed between
+/// desks whole (`federation.members`). `sig` is the signer desk's Ed25519
+/// signature over the record's canonical JSON without `sig`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceMemberRecord {
+    /// The record format's version: 1.
+    pub v: u32,
+    /// The Space's id.
+    pub space: String,
+    /// `type` on the wire: on the room stream `kind` is the event's.
+    #[serde(rename = "type")]
+    pub record_type: SpaceMemberType,
+    pub subject: SpaceMemberSubject,
+    /// The id of the desk that signed it.
+    pub signer: String,
+    /// The signer's own count of its records. Reserved: always written, and
+    /// read as 0 when a record says none.
+    #[serde(default)]
+    pub seq: u64,
+    /// When it was signed, in milliseconds.
+    pub ts: i64,
+    /// Reserved for what a later record needs to say: an open object,
+    /// always written and signed with the rest.
+    #[serde(default)]
+    #[ts(type = "Record<string, unknown>")]
+    pub ext: Map<String, Value>,
+    pub sig: String,
+}
+
+/// How a desk of the Space stands, as this desk sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum SpaceDeskState {
+    InSpace,
+    Offline,
+    NeedsUpdate,
+}
+
+/// One desk of the Space, for `spaces.members`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceDesk {
+    pub desk_id: String,
+    pub name: String,
+    /// Its Noise static public key, base64url.
+    pub key: String,
+    pub state: SpaceDeskState,
+    /// `self` on the wire: this row is the desk that answered.
+    #[serde(rename = "self")]
+    pub is_self: bool,
+}
+
+/// One device of the Space, for `spaces.members`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceDevice {
+    pub id: String,
+    pub name: String,
+    pub kind: SpaceMemberKind,
+}
+
+/// One line of the Space's history, for `spaces.members`: a record without
+/// its proof.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceLogEntry {
+    pub ts: i64,
+    pub signer: String,
+    #[serde(rename = "type")]
+    pub record_type: SpaceMemberType,
+    pub subject: SpaceMemberSubject,
+}
+
+/// A Space's member list as a window or a phone reads it: the desks and
+/// devices in it now, what changed and who signed it, and whether its desks'
+/// teammates may reach each other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceMembers {
+    pub space: Space,
+    pub desks: Vec<SpaceDesk>,
+    pub devices: Vec<SpaceDevice>,
+    pub log: Vec<SpaceLogEntry>,
+    pub comms: bool,
+}
+
+/// What `spaces.members` answers: the summary, and beside it the signed
+/// records it was folded from, so a phone can check them itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceMembersAnswer {
+    #[serde(flatten)]
+    pub members: SpaceMembers,
+    pub records: Vec<SpaceMemberRecord>,
 }
 
 /// What an invitation is for, as the person chose when they made it on the

@@ -332,6 +332,17 @@ pub enum Command {
         desk_id: String,
         public_key: String,
     },
+    /// The Space's member list, as a `SpaceMembersAnswer`: the desks and
+    /// devices in it, its history, and the signed records behind them.
+    /// Owner only.
+    #[serde(rename = "spaces.members")]
+    SpacesMembers {},
+    /// Removes a desk or a device from the Space, by its id. Owner only.
+    #[serde(rename = "spaces.remove")]
+    SpacesRemove { id: String },
+    /// Turns communications between the Space's desks on or off. Owner only.
+    #[serde(rename = "spaces.set_comms")]
+    SpacesSetComms { on: bool },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]
@@ -438,6 +449,10 @@ pub enum Command {
     /// Allow cross-desk communications). Answered with a `CommsAnswer`.
     #[serde(rename = "federation.ask_comms")]
     FederationAskComms {},
+    /// Federation: Space member records the sending desk holds, each whole
+    /// and signed, for the receiving desk's own list.
+    #[serde(rename = "federation.members")]
+    FederationMembers { records: Vec<SpaceMemberRecord> },
     /// A paired phone supplies a stable operation id; retries never run twice.
     /// `replyTo` is the id of the message this one answers, as on
     /// `session.prompt`. `thread` says it in one of the teammate's work

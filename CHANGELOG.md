@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Added
 
+- A Space QR code grants a compatible phone owner access to eligible desks, including later additions on reconnect. Single-desk pairing remains available.
+- The Linux server installer accepts `--server --track beta`. Stable remains the default.
 - Spaces group desks in the team list. Roster, messages and files between desks require an approved link in the same Space. Leaving requires unlinking first; rejoining does not restore old approvals or undelivered mail.
 - Desktop invitations, nearby desk discovery and an optional relay route for teammate links under Settings → Remote → Network.
 
@@ -20,6 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Fixed
 
+- Settings → Desks offers Pair again for older pairings that cannot read a Space.
 - A sign-in returns to the desk that started it, even if you switch desks while signing in.
 - Control borders and radio dots line up on standard-density displays.
 

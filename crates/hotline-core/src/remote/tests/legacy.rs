@@ -106,6 +106,7 @@ async fn old_grants_do_not_consume_the_sealed_device_limit() {
         for id in 0..16 {
             state.saved.grants.push(Grant {
                 space_phone_root: None,
+                member: None,
                 device: RemoteDevice {
                     id: format!("old-phone-{id}"),
                     name: "Before 0.33".into(),

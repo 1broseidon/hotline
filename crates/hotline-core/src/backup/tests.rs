@@ -3119,3 +3119,61 @@ fn an_entry_whose_details_cannot_be_read_is_named() {
         made.left_out
     );
 }
+
+/// A Space's member list is this desk's own, as its links are: the records
+/// are signed for this desk's key, and the key they are signed with stays
+/// beside the Noise identity.
+#[test]
+fn a_backup_carries_no_space_member_record_or_signing_key_and_a_restore_keeps_this_desks_own() {
+    let record = |id: &str| json!({"kind": "space_member", "id": format!("space_member:{id}"), "record": {"sig": id}, "ts": 1});
+    let root_pin = |root: &str| json!({"kind": "space_root", "id": "space_root:12345678-1234-4123-8123-123456789abc", "root": root, "ts": 1});
+
+    let (_from_dir, from) = scratch();
+    populated(&from);
+    for event in [record("from-a"), record("from-b"), root_pin("from-root")] {
+        from.append(&StreamId::Room, &event).unwrap();
+    }
+    write(from.root(), "remote-sign-identity.json", PLANTED.as_bytes());
+    let out = tempfile::tempdir().unwrap();
+    let archive = backup_of(&from, out.path());
+    let (names, bytes) = unpacked(&archive);
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.contains("remote-sign-identity"))
+    );
+    assert!(!text.contains(PLANTED));
+    for never in ["space_member", "space_root", "from-root"] {
+        assert!(!text.contains(never), "{never} is this desk's own");
+    }
+    // Under another kind or not, a record at a member's id is not carried.
+    for event in [record("x"), root_pin("x")] {
+        assert!(snapshot::desk_record(&event));
+        assert_eq!(snapshot::carried_room(&event.to_string()), "");
+    }
+
+    let (dir, log) = other_room();
+    for event in [record("here"), root_pin("here-root")] {
+        log.append(&StreamId::Room, &event).unwrap();
+    }
+    write(
+        dir.path(),
+        "remote-sign-identity.json",
+        b"this desk's signing key",
+    );
+    restore_into(&log, &archive).unwrap();
+    assert_eq!(roster_names(&log), ["Ada", "Bob"]);
+    assert_eq!(kinds(&log, "space_member"), ["space_member:here"]);
+    let pins: Vec<Value> = Log::open(log.root())
+        .load(&StreamId::Room)
+        .into_iter()
+        .filter(|event| event["kind"] == "space_root")
+        .collect();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0]["root"], "here-root");
+    assert_eq!(
+        fs::read(dir.path().join("remote-sign-identity.json")).unwrap(),
+        b"this desk's signing key"
+    );
+}

@@ -1,6 +1,12 @@
 //! A Space scan subscribes exactly that owner phone at the scanned desk.
 //! Never ask a teammate link to delegate authority. Use saved desktop-owner
 //! keys, and check the peer's Space before disclosing a phone's public key.
+//!
+//! This is the sync of the released phone and of 0.53.0-beta.3, kept as it
+//! was for them. It offers per-desk invitations and makes nobody a member:
+//! from beta.4 a phone reads the Space from `spaces.members`, which starts
+//! from the signed member list and never from the desks this computer can
+//! open as an owner.
 use super::{
     Phone,
     client::{Client, Connection, PairedDesk},
@@ -140,14 +146,19 @@ impl Phone {
     }
 }
 
-async fn receive(owner: &mut Connection) -> Option<Value> {
+pub(super) async fn receive(owner: &mut Connection) -> Option<Value> {
     let Message::Text(text) = owner.next().await?.ok()? else {
         return None;
     };
     serde_json::from_str(&text).ok()
 }
 
-async fn ask(owner: &mut Connection, id: u32, cmd: &str, params: Value) -> Option<Value> {
+pub(super) async fn ask(
+    owner: &mut Connection,
+    id: u32,
+    cmd: &str,
+    params: Value,
+) -> Option<Value> {
     let request = json!({"id":id,"cmd":cmd,"params":params});
     owner.send(Message::text(request.to_string())).await.ok()?;
     loop {

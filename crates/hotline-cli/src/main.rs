@@ -47,6 +47,8 @@ usage:
   hotline revoke <device-id> [--data <dir>]
   hotline links [--data <dir>]
   hotline unlink <desk-id> [--data <dir>]
+  hotline space members | leave [--data <dir>]
+  hotline space remove <desk-or-phone-id> [--compromised] [--data <dir>]
   hotline wire <command> [--data <dir>] < params.json
   hotline backup [<file>] [--data <dir>]
   hotline restore <file> [--yes] [--data <dir>]
@@ -54,7 +56,9 @@ usage:
 
 `--data` defaults to HOTLINE_DATA_DIR, then the platform's data directory. With
 neither, and no desk running in that directory, status, pair, devices, revoke,
-links, unlink and wire use the room of the hotline service on this machine.
+links, unlink, space and wire use the room of the hotline service on this machine.
+`space remove` is a desktop's: a server lists its Space and leaves it, no more.
+`--compromised` also removes every desk and phone that one added.
 `wire` reads the command's params as JSON on stdin, never from arguments,
 so a secret in them does not reach shell history or the process list.
 `--capabilities` is remembered in serve.json in the data directory; without it,
@@ -232,6 +236,15 @@ fn main() -> ExitCode {
         "revoke" if args.len() == 1 => remote::revoke(&room(), &args[0]),
         "links" if args.is_empty() => remote::links(&room()),
         "unlink" if args.len() == 1 => remote::unlink(&room(), &args[0]),
+        "space" => {
+            let compromised = take_flag(&mut args, "--compromised");
+            match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                ["members"] if !compromised => remote::space_members(&room()),
+                ["leave"] if !compromised => remote::space_leave(&room()),
+                ["remove", id] => remote::space_remove(&room(), id, compromised),
+                _ => usage("space takes members, leave, or remove <id> [--compromised]"),
+            }
+        }
         "backup" if args.len() <= 1 => backup::backup(&room(), args.first().map(String::as_str)),
         "restore" => {
             let yes = take_flag(&mut args, "--yes");

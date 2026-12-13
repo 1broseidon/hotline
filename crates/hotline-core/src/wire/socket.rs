@@ -483,6 +483,7 @@ fn independent(frame: &Value) -> bool {
             | Command::RemoteRelays {}
             | Command::RemoteDevices {}
             | Command::SpacesStatus {}
+            | Command::SpacesMembers {}
             | Command::DesksLinks {}
             | Command::CredentialList {}
             | Command::SkillsList { persona_id: None }
@@ -590,6 +591,8 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::RemoteDevices { .. }
                 | Command::RemoteRelays { .. }
                 | Command::SpacesStatus {}
+                | Command::SpacesMembers {}
+                | Command::SpacesConvertProof { .. }
                 | Command::DesksLinks { .. }
                 | Command::FilesBrowse { .. }
                 | Command::FilesDownload { .. }
@@ -1057,6 +1060,21 @@ async fn answered(
                     },
                     Some(phone),
                 ) if seat == Seat::DesktopOwner => phone.admit_space_phone(id, desk_id, public_key),
+                (Command::SpacesConvertProof { desk_id }, Some(phone))
+                    if seat == Seat::DesktopOwner =>
+                {
+                    phone.convert_proof(desk_id)
+                }
+                (
+                    Command::SpacesTie {
+                        desk_id,
+                        root,
+                        records,
+                    },
+                    Some(phone),
+                ) if seat == Seat::DesktopOwner => {
+                    phone.tie(desk_id, root.as_deref(), records.clone())
+                }
                 (Command::RemoteDevices {}, Some(phone)) => Ok(json!(phone.devices())),
                 // Seat::Phone does not permit it, so this is an owner's.
                 (Command::RemoteBecomeRelay {}, Some(phone)) => phone.become_relay(),

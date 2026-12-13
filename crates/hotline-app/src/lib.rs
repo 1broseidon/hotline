@@ -490,7 +490,9 @@ fn start() -> Result<(), String> {
     // Paired desks' bridges are local listeners, so they are up before the
     // window is and the first list it reads is already complete.
     let desks = desks::Host::open(&root, format!("http://127.0.0.1:{port}"), token);
+    desks.attach_remote(remote.clone());
     tauri::async_runtime::block_on(desks.start_all());
+    desks.keep_following_members();
     let listed = desks.listed();
     let script = format!("window.__hotlineDesk = {injected};\nwindow.__hotlineDesks = {listed};");
 

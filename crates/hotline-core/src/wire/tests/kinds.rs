@@ -536,3 +536,46 @@ fn space_sync_and_admission_require_opposite_authenticated_seats() {
         );
     }
 }
+
+/// Who is in a Space, and whether its desks' teammates reach each other,
+/// is changed by the desk and a member's desktop (security review of the
+/// member list, MUST 16): never a phone, a companion, a grant from before
+/// kinds, or the channel a linked desk's teammates speak over.
+#[test]
+fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
+    let remove = Command::SpacesRemove {
+        id: "desk".into(),
+        compromised: false,
+        dry_run: false,
+    };
+    let comms = Command::SpacesSetComms { on: true };
+    let convert = Command::SpacesConvert { dry_run: false };
+    let members = Command::SpacesMembers {};
+    let tie = Command::SpacesTie {
+        desk_id: "desk".into(),
+        root: None,
+        records: None,
+    };
+    let proof = Command::SpacesConvertProof {
+        desk_id: "desk".into(),
+    };
+    for seat in [Seat::Desk, Seat::DesktopOwner] {
+        assert!(seat.permits(&remove) && seat.permits(&comms) && seat.permits(&members));
+    }
+    // A phone owner reads the list and nothing more; a companion, a grant
+    // from before kinds and a linked desk's teammates' channel not even that.
+    assert!(Seat::PhoneOwner.permits(&members));
+    for seat in [Seat::PhoneOwner, Seat::Phone, Seat::Owner, Seat::Link] {
+        for command in [&remove, &comms, &convert, &tie, &proof] {
+            assert!(!seat.permits(command), "{seat:?} {command:?}");
+        }
+    }
+    for seat in [Seat::Phone, Seat::Owner, Seat::Link] {
+        assert!(!seat.permits(&members), "{seat:?}");
+    }
+    // Converting is the person's word at the desktop it starts from.
+    assert!(Seat::Desk.permits(&convert) && !Seat::DesktopOwner.permits(&convert));
+    // The two steps of a conversion speak for a desktop's pairing alone.
+    assert!(Seat::DesktopOwner.permits(&tie) && Seat::DesktopOwner.permits(&proof));
+    assert!(!Seat::Desk.permits(&tie) && !Seat::Desk.permits(&proof));
+}

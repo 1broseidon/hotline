@@ -665,8 +665,40 @@ fn a_space_member_record_reads_back_as_it_was_signed_and_its_commands_round_trip
         (
             Command::SpacesRemove {
                 id: "desk-b".into(),
+                compromised: false,
+                dry_run: false,
             },
             json!({"cmd": "spaces.remove", "params": {"id": "desk-b"}}),
+        ),
+        (
+            Command::SpacesRemove {
+                id: "desk-b".into(),
+                compromised: true,
+                dry_run: true,
+            },
+            json!({"cmd": "spaces.remove", "params": {"id": "desk-b", "compromised": true, "dryRun": true}}),
+        ),
+        (
+            Command::SpacesConvert { dry_run: false },
+            json!({"cmd": "spaces.convert", "params": {}}),
+        ),
+        (
+            Command::SpacesConvert { dry_run: true },
+            json!({"cmd": "spaces.convert", "params": {"dryRun": true}}),
+        ),
+        (
+            Command::SpacesConvertProof {
+                desk_id: "desk-a".into(),
+            },
+            json!({"cmd": "spaces.convert_proof", "params": {"deskId": "desk-a"}}),
+        ),
+        (
+            Command::SpacesTie {
+                desk_id: "desk-a".into(),
+                root: None,
+                records: None,
+            },
+            json!({"cmd": "spaces.tie", "params": {"deskId": "desk-a"}}),
         ),
         (
             Command::SpacesSetComms { on: false },
@@ -679,10 +711,12 @@ fn a_space_member_record_reads_back_as_it_was_signed_and_its_commands_round_trip
 
     let answer = json!({
         "space": {"id": "s", "name": "Work"},
-        "desks": [{"deskId": "desk-a", "name": "Den", "key": "noise", "state": "needsUpdate", "self": true}],
+        "desks": [{"deskId": "desk-a", "name": "Den", "key": "noise", "state": "needsUpdate", "self": true, "kind": "desktop"}],
         "devices": [{"id": "phone-1", "name": "Phone", "kind": "phone"}],
-        "log": [{"ts": 1, "signer": "desk-a", "type": "device",
-            "subject": {"id": "phone-1", "key": "noise"}}],
+        "log": [{"id": "r1", "ts": 1, "signer": "desk-a", "type": "device",
+            "subject": {"id": "phone-1", "key": "noise"}},
+            {"id": "r2", "ts": 2, "signer": "desk-a", "type": "setting",
+            "subject": {"id": "comms", "key": ""}, "on": false}],
         "comms": true,
         "records": []
     });

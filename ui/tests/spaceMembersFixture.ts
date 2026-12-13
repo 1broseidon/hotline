@@ -47,7 +47,7 @@ export function dfamMembers(now = Date.now()): SpaceMembersAnswer {
 			{ deskId: "mini", name: "Mini", key: KEYS.mini, state: "needsUpdate", self: false },
 		],
 		devices: [{ id: "iphone", name: "George's iPhone", kind: "phone" }],
-		log: records.map(({ ts, signer, type, subject }) => ({ ts, signer, type, subject })),
+		log: records.map(({ ts, signer, type, subject }, index) => ({ id: `record-${index}`, ts, signer, type, subject })),
 		comms: true,
 		records,
 	};

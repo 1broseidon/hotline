@@ -7,6 +7,11 @@
 //! the room, the keys in the OS credential store via `remote::client`), each
 //! reached through a loopback bridge the shell starts at launch.
 //!
+//! The desks of this computer's desk's Space are listed the same way
+//! (0.53.0-beta.4), paired with or not: a member desk this window never
+//! paired with is opened under this desk's own key, which that desk seats
+//! as a member desktop. The list follows the Space's member list.
+//!
 //! A server paired only to use its relay (ADR 0006) is not a desk: its grant
 //! opens no wire, so it has no bridge and is not listed. It is kept in
 //! `relays.json` beside the registry, never in it, because an older window
@@ -39,6 +44,12 @@ pub(crate) struct Host {
     registry: PathBuf,
     local: (String, String),
     paired: Mutex<Vec<PairedDesk>>,
+    /// The desks of this desk's Space this computer is not paired with, as
+    /// the member list last named them. Never saved: the list is the record.
+    members: Mutex<Vec<PairedDesk>>,
+    /// This computer's own desk, for its Space's member list and the key
+    /// its window opens a member desk with.
+    remote: OnceLock<Arc<hotline_core::remote::Remote>>,
     relays: Mutex<Vec<PairedRelay>>,
     bridges: Mutex<HashMap<String, Live>>,
     /// Numbers each start of a desk's bridge, so a watcher or a retry left
@@ -60,6 +71,9 @@ struct Live {
 /// How long launch waits on one desk's bridge before listing it unreachable.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How often the listed member desks are checked against the member list.
+const MEMBERS_EVERY: Duration = Duration::from_secs(5);
+
 /// How long a bridge that would not start waits before the next try.
 fn retry_after(tries: u32) -> Duration {
     Duration::from_millis((250u64 << tries.min(7)).min(30_000))
@@ -79,6 +93,8 @@ impl Host {
             registry,
             local: (origin, token),
             paired: Mutex::new(paired),
+            members: Mutex::new(Vec::new()),
+            remote: OnceLock::new(),
             relays: Mutex::new(relays),
             bridges: Mutex::new(HashMap::new()),
             generations: AtomicU64::new(0),
@@ -108,11 +124,99 @@ impl Host {
     /// connects to it. One that will not start, or not within
     /// `START_TIMEOUT`, is listed as unreachable and keeps being retried.
     pub(crate) async fn start_all(self: &Arc<Self>) {
-        self.start_each(
-            START_TIMEOUT,
-            |desk| async move { Bridge::start(&desk).await },
-        )
-        .await;
+        self.start_each(START_TIMEOUT, |desk| self.bridge(desk))
+            .await;
+        self.follow_members().await;
+    }
+
+    /// Gives the list this computer's own desk, whose Space's member desks
+    /// it shows from then on. Before `start_all`.
+    pub(crate) fn attach_remote(&self, remote: Arc<hotline_core::remote::Remote>) {
+        let _ = self.remote.set(remote);
+    }
+
+    /// A bridge to `desk` for the window: under this computer's pairing
+    /// with it, or for a member desk it never paired with, this desk's key.
+    async fn bridge(&self, desk: PairedDesk) -> Result<Bridge, String> {
+        match self.remote.get() {
+            Some(remote) => Bridge::with_client(&desk, remote.window_client()).await,
+            None => Bridge::start(&desk).await,
+        }
+    }
+
+    /// Brings the listed member desks in line with the Space's member list:
+    /// a desk that joined gets a bridge, one that left or was removed loses
+    /// it, and one this computer is paired with stays the pairing's row.
+    async fn follow_members(self: &Arc<Self>) {
+        let Some(remote) = self.remote.get() else {
+            return;
+        };
+        let now: Vec<PairedDesk> = {
+            let paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
+            remote
+                .member_desks()
+                .into_iter()
+                .filter(|desk| {
+                    paired.iter().all(|known| {
+                        known.desk_id != desk.desk_id && known.desk_key != desk.desk_key
+                    })
+                })
+                .collect()
+        };
+        let same = |a: &PairedDesk, b: &PairedDesk| {
+            (
+                &a.desk_id,
+                &a.desk_key,
+                &a.url,
+                &a.public,
+                &a.relay,
+                &a.name,
+            ) == (
+                &b.desk_id,
+                &b.desk_key,
+                &b.url,
+                &b.public,
+                &b.relay,
+                &b.name,
+            )
+        };
+        let (gone, new): (Vec<String>, Vec<PairedDesk>) = {
+            let mut bridges = self.lock_bridges();
+            let mut members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
+            let gone: Vec<String> = members
+                .iter()
+                .filter(|was| !now.iter().any(|desk| same(desk, was)))
+                .map(|was| was.desk_id.clone())
+                .collect();
+            let new = now
+                .iter()
+                .filter(|desk| !members.iter().any(|was| same(desk, was)))
+                .cloned()
+                .collect();
+            for id in &gone {
+                bridges.remove(id);
+            }
+            *members = now;
+            (gone, new)
+        };
+        for desk in &new {
+            self.start(desk).await;
+        }
+        if !gone.is_empty() || !new.is_empty() {
+            self.emit();
+        }
+    }
+
+    /// Follows the member list for as long as the window lives.
+    pub(crate) fn keep_following_members(self: &Arc<Self>) {
+        let host = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(MEMBERS_EVERY).await;
+                let Some(host) = host.upgrade() else { return };
+                host.follow_members().await;
+            }
+        });
     }
 
     async fn start_each<F, Fut>(self: &Arc<Self>, timeout: Duration, open: F)
@@ -147,7 +251,7 @@ impl Host {
     /// a retry keeps trying with backoff until it starts, or until the desk
     /// is paired again or forgotten.
     async fn start(self: &Arc<Self>, desk: &PairedDesk) {
-        let opened = Bridge::start(desk).await;
+        let opened = self.bridge(desk.clone()).await;
         self.settle(desk, opened);
     }
 
@@ -180,8 +284,10 @@ impl Host {
     fn place(&self, desk: &PairedDesk, live: Live, replacing: bool) -> bool {
         let mut bridges = self.lock_bridges();
         let paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
+        let members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
         if !paired
             .iter()
+            .chain(members.iter())
             .any(|known| known.desk_id == desk.desk_id && known.desk_key == desk.desk_key)
         {
             return false;
@@ -303,7 +409,7 @@ impl Host {
                 if !host.current(&desk.desk_id, generation) {
                     return;
                 }
-                match Bridge::start(&desk).await {
+                match host.bridge(desk.clone()).await {
                     Ok(bridge) => {
                         if host.install(&desk, generation, bridge, true) {
                             host.emit();
@@ -331,7 +437,8 @@ impl Host {
         });
     }
 
-    /// The local desk, the paired ones, then any extra ones, as the window reads them.
+    /// The local desk, the paired ones, the other desks of its Space, then
+    /// any extra ones, as the window reads them.
     pub(crate) fn listed(&self) -> Value {
         let mut desks = vec![json!({
             "id": "local",
@@ -343,6 +450,14 @@ impl Host {
         let bridges = self.lock_bridges();
         for desk in self
             .paired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            desks.push(remote_entry(desk, bridges.get(&desk.desk_id)));
+        }
+        for desk in self
+            .members
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()

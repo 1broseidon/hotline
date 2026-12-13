@@ -146,6 +146,8 @@ pub(super) struct Undo {
     /// A found claim: its answer may have revealed the nonce, so the window
     /// is closed, never opened again.
     found: bool,
+    /// The key of the phone this claim made a member of the Space.
+    member: Option<String>,
 }
 
 /// Bind each invitation to the owner's saved desk key, not merely a name
@@ -186,7 +188,14 @@ impl Remote {
     /// Takes back what `claim_v2` made, because the Noise reply that
     /// confirms it could not be sent: the claimant does not know it is
     /// paired and will claim again with the same invitation.
-    pub(super) fn unclaim_v2(&self, undo: Undo) {
+    pub(super) fn unclaim_v2(self: &Arc<Self>, undo: Undo) {
+        // The phone never heard it joined: its record is answered by a
+        // removal, which the next scan's admission names.
+        if let Some(key) = &undo.member
+            && let Err(e) = self.remove_space_member(key, false)
+        {
+            eprintln!("[remote] could not take back an unanswered Space pairing: {e}");
+        }
         let mut s = lock(&self.state);
         let mut saved = s.saved.clone();
         if let Some(device) = &undo.device {
@@ -769,6 +778,7 @@ impl Remote {
                     return;
                 };
                 remote.sweep_unconfirmed(now());
+                remote.sweep_space_grants();
             }
         });
     }
@@ -899,7 +909,7 @@ impl Remote {
     /// desk's listener accepted it; none for one the relay carried.
     #[cfg(test)]
     pub(super) fn claim_v2(
-        &self,
+        self: &Arc<Self>,
         public: &[u8],
         payload: &[u8],
         peer: Option<IpAddr>,
@@ -908,7 +918,7 @@ impl Remote {
     }
 
     pub(super) fn claim_from(
-        &self,
+        self: &Arc<Self>,
         public: &[u8],
         payload: &[u8],
         peer: Option<IpAddr>,
@@ -1033,7 +1043,7 @@ impl Remote {
         }
         // Recheck under the membership lock, after validating the claim and
         // before replacing any grant. A stale invitation grants nothing.
-        let _membership = if let Some(scope) = &window.space_phone {
+        let membership = if let Some(scope) = &window.space_phone {
             Some(crate::spaces::hold_membership(
                 &self.agents()?.log,
                 &scope.id,
@@ -1093,7 +1103,8 @@ impl Remote {
         let grant = Grant {
             device: device.clone(),
             push: None,
-            space_phone_root,
+            space_phone_root: space_phone_root.clone(),
+            member: None,
         };
         // A desktop's grant waits apart until the person here says yes.
         let desktop = kind == Some(PairKind::Desktop);
@@ -1134,7 +1145,7 @@ impl Remote {
                 found: None,
             });
         }
-        let undo = Undo {
+        let mut undo = Undo {
             space_phone: window.space_phone.clone(),
             window: window_id,
             device: Some(device.id.clone()),
@@ -1142,8 +1153,19 @@ impl Remote {
             link: None,
             secret,
             found: false,
+            member: None,
         };
-        window.result = Some(device);
+        window.result = Some(device.clone());
+        drop(membership);
+        drop(s);
+        // The Space's own QR, scanned at this desk: the phone joins the
+        // Space, and every desk of it seats its key from then on.
+        if space_phone_root.is_some() && role == DeviceRole::Owner {
+            match self.admit_space_phone_member(&device) {
+                Ok(admitted) => undo.member = admitted.then_some(public_key),
+                Err(e) => eprintln!("[remote] this phone was paired with this desk only: {e}"),
+            }
+        }
         Ok(Claimed::Granted(role, undo))
     }
 
@@ -1273,30 +1295,57 @@ impl Remote {
                 link: fresh.then_some(desk_id),
                 secret,
                 found: na.is_some(),
+                member: None,
             },
             answer,
         ))
     }
 
+    /// The seat of the device or desk whose handshake proved `public`: its
+    /// grant here, as before the member list, or with no grant its place in
+    /// this desk's Space ([`Remote::member_seat`]).
     pub(super) fn authenticate_v2(self: &Arc<Self>, public: &[u8]) -> Option<Phone> {
-        let s = lock(&self.state);
-        if s.endpoints.is_empty() || public.len() != 32 {
+        if public.len() != 32 {
             return None;
         }
         let public = URL_SAFE_NO_PAD.encode(public);
-        let grant = s
-            .saved
-            .all_grants()
-            .find(|g| g.device.public_key.as_deref() == Some(&public))?;
-        let cancel = s.devices.get(&grant.device.id)?.child_token();
+        let granted = {
+            let s = lock(&self.state);
+            if s.endpoints.is_empty() {
+                return None;
+            }
+            match s
+                .saved
+                .all_grants()
+                .find(|g| g.device.public_key.as_deref() == Some(&public))
+            {
+                Some(grant) => {
+                    let cancel = s.devices.get(&grant.device.id)?.child_token();
+                    Some((grant.device.clone(), grant.member.clone(), cancel))
+                }
+                None => None,
+            }
+        };
+        let Some((device, tied, cancel)) = granted else {
+            return self.member_seat(&public);
+        };
+        // A pairing a conversion tied to a member stands only while the
+        // list names that member: its older key is no second way in.
+        if let Some(member) = tied
+            && self.member(&member).is_none()
+        {
+            self.revoke_member_key(&member);
+            return None;
+        }
         if cancel.is_cancelled() {
             return None;
         }
         Some(Phone {
             remote: self.clone(),
-            id: grant.device.id.clone(),
-            role: grant.device.role,
-            kind: grant.device.kind,
+            id: device.id,
+            role: device.role,
+            kind: device.kind,
+            member: None,
             cancel,
         })
     }

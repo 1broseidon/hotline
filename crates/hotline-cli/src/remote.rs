@@ -92,6 +92,92 @@ pub fn unlink(room: &Room, id: &str) -> ExitCode {
     }))
 }
 
+/// The desk's Space as its member list has it: the desks, the phones,
+/// whether the desks' teammates reach each other, and the last changes.
+pub fn space_members(room: &Room) -> ExitCode {
+    outcome(door::runtime().and_then(|runtime| {
+        runtime.block_on(async {
+            let desk = door::running(room)?;
+            let list = door::ask(&desk, "spaces.members", json!({})).await?;
+            if list.is_null() {
+                println!("This desk has no Space member list.");
+                return Ok(());
+            }
+            let rows = |name: &str| list[name].as_array().cloned().unwrap_or_default();
+            println!("{}", field(&list["space"], "name")?.escape_default());
+            for row in rows("desks") {
+                println!(
+                    "desk   {}  {}  {}{}",
+                    field(&row, "deskId")?,
+                    row["kind"].as_str().unwrap_or("desk"),
+                    field(&row, "name")?.escape_default(),
+                    if row["self"] == true {
+                        "  (this desk)"
+                    } else {
+                        ""
+                    },
+                );
+            }
+            for row in rows("devices") {
+                println!(
+                    "phone  {}  {}",
+                    field(&row, "id")?,
+                    field(&row, "name")?.escape_default()
+                );
+            }
+            println!(
+                "Messages between desks: {}",
+                if list["comms"] == true { "on" } else { "off" }
+            );
+            for entry in rows("log").iter().take(10) {
+                let subject = &entry["subject"];
+                println!(
+                    "{}  {}  {}  {}",
+                    entry["ts"].as_i64().unwrap_or_default(),
+                    field(entry, "signer")?.escape_default(),
+                    field(entry, "type")?,
+                    subject["name"]
+                        .as_str()
+                        .unwrap_or(field(subject, "id")?)
+                        .escape_default(),
+                );
+            }
+            Ok(())
+        })
+    }))
+}
+
+/// Takes this desk out of its Space, whatever the other desks say.
+pub fn space_leave(room: &Room) -> ExitCode {
+    outcome(door::runtime().and_then(|runtime| {
+        runtime.block_on(async {
+            let desk = door::running(room)?;
+            let space = door::ask(&desk, "spaces.status", json!({})).await?;
+            if space.is_null() {
+                return Err("This desk is in no Space.".into());
+            }
+            let id = field(&space, "id")?;
+            door::ask(&desk, "spaces.leave", json!({"id": id})).await?;
+            println!("This desk left its Space. Its teammates and their history stay.");
+            Ok(())
+        })
+    }))
+}
+
+/// Removes a desk or a phone from the whole Space. A server is refused by
+/// its own desk: only a desktop of the Space removes.
+pub fn space_remove(room: &Room, id: &str, compromised: bool) -> ExitCode {
+    outcome(door::runtime().and_then(|runtime| {
+        runtime.block_on(async {
+            let desk = door::running(room)?;
+            let params = json!({"id": id, "compromised": compromised});
+            door::ask(&desk, "spaces.remove", params).await?;
+            println!("Removed from the Space. Other desks drop it as they hear.");
+            Ok(())
+        })
+    }))
+}
+
 /// `role` is the grant the invitation makes: owner, companion or relay, or
 /// none for the one the server usually makes. `kind` is `desktop` for a
 /// desktop's invitation, which the person here confirms by typing the code

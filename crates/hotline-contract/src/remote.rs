@@ -121,6 +121,11 @@ pub struct SpaceDesk {
     /// `self` on the wire: this row is the desk that answered.
     #[serde(rename = "self")]
     pub is_self: bool,
+    /// A desktop or a server, as its admission says. Absent from a desk
+    /// before 0.53.0-beta.4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<SpaceMemberKind>,
 }
 
 /// One device of the Space, for `spaces.members`.
@@ -139,11 +144,19 @@ pub struct SpaceDevice {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct SpaceLogEntry {
+    /// The record's id: what a removal is named by, and what an admission's
+    /// `ext.after` lists.
+    pub id: String,
     pub ts: i64,
     pub signer: String,
     #[serde(rename = "type")]
     pub record_type: SpaceMemberType,
+    /// A removal's subject carries the name its admission gave it.
     pub subject: SpaceMemberSubject,
+    /// A setting's value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub on: Option<bool>,
 }
 
 /// A Space's member list as a window or a phone reads it: the desks and
@@ -169,6 +182,75 @@ pub struct SpaceMembersAnswer {
     #[serde(flatten)]
     pub members: SpaceMembers,
     pub records: Vec<SpaceMemberRecord>,
+}
+
+/// A desk or a device a removal or a conversion names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceMemberNamed {
+    pub id: String,
+    pub name: String,
+    pub kind: SpaceMemberKind,
+}
+
+/// What `spaces.remove` with `dryRun` answers: who else would leave the
+/// Space with the member removed, and who of those it added would stay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceRemoval {
+    pub falls: Vec<SpaceMemberNamed>,
+    pub keeps: Vec<SpaceMemberNamed>,
+}
+
+/// A linked desk this computer also operates, which `spaces.convert` would
+/// make a member of the Space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceConvertible {
+    pub desk_id: String,
+    pub name: String,
+    pub kind: SpaceMemberKind,
+}
+
+/// What `spaces.convert` with `dryRun` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceConversion {
+    pub desks: Vec<SpaceConvertible>,
+}
+
+/// What `spaces.convert_proof` answers: the Space this desk is in, as it
+/// stores it, the root it has pinned for it if any, itself as its admission
+/// must name it, and its signature (`sig`, under `signKey`) over the Space
+/// id, its own Noise key and the Noise key its link with the asking desk
+/// trusts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceJoinOffer {
+    pub space: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub root: Option<String>,
+    pub subject: SpaceMemberSubject,
+    pub sign_key: String,
+    pub sig: String,
+}
+
+/// What `spaces.tie` answers: the key this desk's own window operates the
+/// asking desk under, when it is paired with it, so that desk can end that
+/// pairing with this desk's membership.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceTie {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub window_key: Option<String>,
 }
 
 /// What an invitation is for, as the person chose when they made it on the

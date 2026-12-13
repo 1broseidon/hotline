@@ -68,10 +68,18 @@ struct Identity {
     desk: [u8; 32],
 }
 
+/// The private key this computer's own desk opens a member desk of its
+/// Space with, by that desk's key, or none when it may not.
+pub(super) type MemberIdentity = Arc<dyn Fn(&str) -> Option<[u8; 32]> + Send + Sync>;
+
 /// Injectable storage keeps harnesses and client-only shells independent of a room.
 #[derive(Clone)]
 pub struct Client {
     store: Arc<dyn SecretStore>,
+    /// Set only on the client a window's bridge dials with
+    /// (`Remote::window_client`): every other client opens a desk under a
+    /// pairing or not at all.
+    member: Option<MemberIdentity>,
 }
 impl Default for Client {
     fn default() -> Self {
@@ -121,7 +129,32 @@ pub fn refuse_under_floor(payload: &PairingPayload) -> Result<(), String> {
 
 impl Client {
     pub fn new(store: Arc<dyn SecretStore>) -> Self {
-        Self { store }
+        Self {
+            store,
+            member: None,
+        }
+    }
+
+    /// The client of a window's bridge, which also opens a member desk of
+    /// this computer's desk's Space that it never paired with.
+    pub(super) fn for_window(store: Arc<dyn SecretStore>, member: MemberIdentity) -> Self {
+        Self {
+            store,
+            member: Some(member),
+        }
+    }
+
+    /// The public key this computer's window is paired with the desk
+    /// `desk_key` under, if it is: what that desk's grant for it names.
+    pub(super) fn window_key(&self, desk_key: &str) -> Option<String> {
+        use snow::resolvers::CryptoResolver;
+        let desk = decode_key(desk_key).ok()?;
+        let bytes = self.store.get(&identity_slot(desk_key)).ok()??;
+        let identity = read_identity(&bytes, &desk).ok()?;
+        let mut dh =
+            snow::resolvers::DefaultResolver.resolve_dh(&snow::params::DHChoice::Curve25519)?;
+        dh.set(&identity.private);
+        Some(URL_SAFE_NO_PAD.encode(dh.pubkey()))
     }
 
     /// Finish setup for an existing teammate link. The invitation carries a
@@ -493,12 +526,23 @@ impl Client {
         payload: &str,
     ) -> Result<Connection, OpenError> {
         let key = decode_key(&desk.desk_key)?;
-        let bytes = self
+        let paired = self
             .store
             .get(&identity_slot(&desk.desk_key))
-            .map_err(storage)?
-            .ok_or("This desk's device key is missing. Pair this device again.")?;
-        let identity = read_identity(&bytes, &key)?;
+            .map_err(storage)?;
+        let identity = match paired {
+            Some(bytes) => read_identity(&bytes, &key)?,
+            // No pairing with that desk: a window opens a desk of its own
+            // desk's Space under that desk's key, asked for at each dial.
+            None => Identity {
+                private: self
+                    .member
+                    .as_ref()
+                    .and_then(|member| member(&desk.desk_key))
+                    .ok_or("This desk's device key is missing. Pair this device again.")?,
+                desk: key,
+            },
+        };
         sealed_as(desk, &identity, path, payload).await
     }
 }

@@ -24,7 +24,11 @@ import type {
 	DeskDiscovery,
 	DeskLink,
 	Space,
+	SpaceConversion,
+	SpaceJoinOffer,
 	SpaceMembersAnswer,
+	SpaceRemoval,
+	SpaceTie,
 	EffortChoices,
 	FileChunk,
 	FoundLink,
@@ -162,8 +166,14 @@ type Results = {
 	"spaces.admit_phone": string;
 	/** The Space's member list and the signed records behind it; null on an ungrouped desk. */
 	"spaces.members": SpaceMembersAnswer | null;
-	"spaces.remove": null;
+	/** With `dryRun`, who would leave with the member and who it added would stay. */
+	"spaces.remove": SpaceRemoval | null;
 	"spaces.set_comms": null;
+	/** With `dryRun`, the linked, owner-paired desks it would make members. */
+	"spaces.convert": SpaceConversion | null;
+	/** A converting desktop's own commands to a desk it is paired with; the window never sends them. */
+	"spaces.convert_proof": SpaceJoinOffer;
+	"spaces.tie": SpaceTie;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */

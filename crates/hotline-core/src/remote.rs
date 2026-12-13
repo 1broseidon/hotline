@@ -19,6 +19,7 @@ mod sealed;
 mod served;
 mod server;
 mod space_admission;
+mod space_members;
 mod space_sync;
 mod v2;
 mod viewer_files;
@@ -26,6 +27,7 @@ pub use crate::contract::{
     PairKind, PairingClaim, PairingPayload, RemoteDevice, RemoteStatus, SealedPairing,
 };
 pub use served::ServeOptions;
+pub(crate) use space_members::SPACE_CONVERT;
 
 use crate::contract::{DeviceRole, MobileAttachmentChunk, ThreadId, ThreadKind};
 use crate::credentials::{CredentialFile, CredentialFiles, SecretStore, atomic_write};
@@ -98,6 +100,12 @@ struct Grant {
     /// Only the desk whose Space QR the person scanned may offer later desks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     space_phone_root: Option<String>,
+    /// The Noise key of the Space member whose window this grant is, once
+    /// the pair was converted (`spaces.convert`): the grant ends with that
+    /// member's place in the Space, so a removed desk has no older key to
+    /// come back in on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    member: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,7 +131,9 @@ pub fn push_targets(root: &Path) -> PushTargets {
             .grants
             .iter()
             .filter(|grant| saved.enabled && grant.device.public_key.is_some())
-            .filter_map(|grant| grant.push.as_ref().map(|push| push.token.clone()))
+            .filter_map(|grant| grant.push.as_ref())
+            .chain(saved.member_push.values().filter(|_| saved.enabled))
+            .map(|push| push.token.clone())
             .collect(),
     }
 }
@@ -174,6 +184,15 @@ struct Saved {
     /// A manual invitation can still pair the device again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     space_phone_revoked: std::collections::BTreeSet<String>,
+    /// Where a notification goes for a phone seated by the Space's member
+    /// list with no grant of its own here, by its Noise key. An entry ends
+    /// with the phone's place in the Space, and with this desk's.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    member_push: std::collections::BTreeMap<String, PushTarget>,
+    /// The Noise keys of the desks whose older pairing with this one has
+    /// been tied to their membership, so `spaces.convert` offers each once.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    converted: std::collections::BTreeSet<String>,
     /// The paired desk whose relay this one stands in on, when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<String>,
@@ -382,6 +401,9 @@ pub(crate) struct Phone {
     role: DeviceRole,
     /// The kind of invitation its grant was made from, never guessed.
     kind: Option<crate::contract::PairKind>,
+    /// Its Noise key, when it holds no grant here and is seated by the
+    /// Space's member list alone.
+    member: Option<String>,
     pub cancel: CancellationToken,
 }
 impl Phone {
@@ -671,12 +693,17 @@ impl Phone {
             return Err("This phone has been disconnected.".into());
         }
         let mut saved = s.saved.clone();
-        let grant = saved
-            .grants
-            .iter_mut()
-            .find(|g| g.device.id == self.id)
-            .ok_or_else(|| "This phone is no longer paired.".to_string())?;
-        grant.push = Some(PushTarget { token, platform });
+        let push = PushTarget { token, platform };
+        if let Some(key) = &self.member {
+            saved.member_push.insert(key.clone(), push);
+        } else {
+            let grant = saved
+                .grants
+                .iter_mut()
+                .find(|g| g.device.id == self.id)
+                .ok_or_else(|| "This phone is no longer paired.".to_string())?;
+            grant.push = Some(push);
+        }
         self.remote.save(&saved)?;
         s.saved = saved;
         Ok(Value::Null)

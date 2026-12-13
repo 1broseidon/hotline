@@ -313,7 +313,10 @@ pub enum Command {
     /// Name the Space on this desk. Naming a private desk starts a new Space.
     #[serde(rename = "spaces.rename")]
     SpacesRename { name: String },
-    /// Leave the named Space only after removing every team link.
+    /// Leave the named Space. In a Space with a member list this desk signs
+    /// its own removal, tells the members it reaches, and ends its links
+    /// and every grant the Space gave; a Space without one is left only
+    /// after removing every team link.
     #[serde(rename = "spaces.leave")]
     SpacesLeave { id: String },
     #[serde(rename = "spaces.pair_phone")]
@@ -333,16 +336,57 @@ pub enum Command {
         public_key: String,
     },
     /// The Space's member list, as a `SpaceMembersAnswer`: the desks and
-    /// devices in it, its history, and the signed records behind them.
-    /// Owner only.
+    /// devices in it, its history, and the signed records behind them; null
+    /// on a desk with no member list. The desk's own seat, a desktop or a
+    /// phone owner.
     #[serde(rename = "spaces.members")]
     SpacesMembers {},
-    /// Removes a desk or a device from the Space, by its id. Owner only.
+    /// Removes a desk or a device from the Space, by its id. `compromised`
+    /// keeps nothing it added: those leave with it. With `dryRun` nothing
+    /// is removed and the answer is a `SpaceRemoval`. The desk's own seat
+    /// or a desktop owner, on a desktop of the Space.
     #[serde(rename = "spaces.remove")]
-    SpacesRemove { id: String },
-    /// Turns communications between the Space's desks on or off. Owner only.
+    SpacesRemove {
+        id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        compromised: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        dry_run: bool,
+    },
+    /// Turns communications between the Space's desks on or off. The desk's
+    /// own seat or a desktop owner.
     #[serde(rename = "spaces.set_comms")]
     SpacesSetComms { on: bool },
+    /// Makes members of the desks this desktop is both linked with and
+    /// operates, after the person said so once here. With `dryRun` nothing
+    /// changes and the answer is a `SpaceConversion`. The desk's own seat
+    /// only, on a desktop.
+    #[serde(rename = "spaces.convert")]
+    SpacesConvert {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        dry_run: bool,
+    },
+    /// The first step of a conversion, sent by the converting desktop over
+    /// its own pairing with this desk: this desk's word, as a
+    /// `SpaceJoinOffer`, that it joins its Space's member list through the
+    /// linked desk `deskId`. Nothing changes. A desktop's pairing only.
+    #[serde(rename = "spaces.convert_proof")]
+    SpacesConvertProof { desk_id: String },
+    /// The second step: with `root` and `records`, this desk joins the list
+    /// its admission is in; then the pairing the command came in on is tied
+    /// to the member desk `deskId`, and ends with its membership. Answers a
+    /// `SpaceTie`. A desktop's pairing only.
+    #[serde(rename = "spaces.tie")]
+    SpacesTie {
+        desk_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        records: Option<Vec<SpaceMemberRecord>>,
+    },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]

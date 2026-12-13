@@ -520,18 +520,36 @@ impl Members {
             .find(|member| member.subject.key == key)
     }
 
-    /// The Space's history, newest first, for the person to read.
+    /// The Space's history, newest first, for the person to read. A
+    /// removal names only a key, so its line takes the name an admission of
+    /// that key gave; a setting's line says its value.
     pub fn log(&self) -> Vec<SpaceLogEntry> {
         let mut records: Vec<_> = self.records.iter().collect();
         records.sort_by(|(a_id, a), (b_id, b)| b.ts.cmp(&a.ts).then_with(|| a_id.cmp(b_id)));
+        let named = |key: &str| {
+            self.records
+                .values()
+                .filter(|record| record.record_type != SpaceMemberType::Remove)
+                .find(|record| record.subject.key == key && record.subject.name.is_some())
+                .and_then(|record| record.subject.name.clone())
+        };
         records
             .into_iter()
             .take(LOG_MAX)
-            .map(|(_, record)| SpaceLogEntry {
-                ts: record.ts,
-                signer: record.signer.clone(),
-                record_type: record.record_type,
-                subject: record.subject.clone(),
+            .map(|(id, record)| {
+                let mut subject = record.subject.clone();
+                if record.record_type == SpaceMemberType::Remove {
+                    subject.name = named(&subject.key);
+                }
+                SpaceLogEntry {
+                    id: id.clone(),
+                    ts: record.ts,
+                    signer: record.signer.clone(),
+                    record_type: record.record_type,
+                    subject,
+                    on: (record.record_type == SpaceMemberType::Setting)
+                        .then(|| record.ext.get("on") == Some(&Value::Bool(true))),
+                }
             })
             .collect()
     }

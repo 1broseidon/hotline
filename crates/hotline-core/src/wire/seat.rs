@@ -92,7 +92,15 @@ impl Seat {
         // authenticated seats. A phone can never mint admissions itself.
         match command {
             Command::SpacesSyncPhone {} => return self == Seat::PhoneOwner,
-            Command::SpacesAdmitPhone { .. } => return self == Seat::DesktopOwner,
+            Command::SpacesAdmitPhone { .. }
+            | Command::SpacesConvertProof { .. }
+            | Command::SpacesTie { .. } => return self == Seat::DesktopOwner,
+            // The list is read by the desk, a member's desktop and the
+            // person's phone: never a companion, nor a grant from before
+            // kinds.
+            Command::SpacesMembers {} => {
+                return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
+            }
             _ => {}
         }
         // Discovery is the local desk's own (task-606): it looks on this
@@ -333,7 +341,10 @@ impl Seat {
         }
         match self {
             Seat::PhoneOwner => capabilities.push("spacePhoneSync"),
-            Seat::DesktopOwner => capabilities.push("spacePhoneAdmission"),
+            Seat::DesktopOwner => {
+                capabilities.push("spacePhoneAdmission");
+                capabilities.push(crate::remote::SPACE_CONVERT);
+            }
             _ => {}
         }
         if self.is_owner() {
@@ -371,6 +382,16 @@ impl Seat {
                 .is_some_and(|remote| remote.discovers())
         {
             capabilities.push(DESK_DISCOVERY);
+        }
+        // Only a desk that has a member list now says it answers with one,
+        // and only to the seats that may read it.
+        if matches!(self, Seat::PhoneOwner | Seat::DesktopOwner)
+            && parts
+                .remote
+                .upgrade()
+                .is_some_and(|remote| remote.has_space_members())
+        {
+            capabilities.push(SPACE_MEMBERS);
         }
         if (self.is_owner() || self == Seat::Desk)
             && let Some(voice) = &parts.voice
@@ -444,6 +465,9 @@ pub(super) const DESK_INVITATIONS: &str = "deskInvitations";
 /// The capability of the seat that looks for desks on its network.
 pub(super) const DESK_DISCOVERY: &str = "deskDiscovery";
 
+/// The capability of an owner's seat on a desk that has a member list.
+pub(super) const SPACE_MEMBERS: &str = "spaceMembers";
+
 /// What a seat away from the desk is told of discovery.
 pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";
 
@@ -454,6 +478,10 @@ pub(super) fn local_desk_only(command: &Command) -> bool {
         Command::DesksDiscover { .. }
             | Command::DesksLinkFound { .. }
             | Command::DesksLinkSettle { .. }
+            // Making members of the desks an older pairing reaches widens
+            // what each may do on the others: the person says so once, at
+            // the desktop it starts from.
+            | Command::SpacesConvert { .. }
     )
 }
 
@@ -485,6 +513,8 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             | Command::SpacesRename { .. }
             | Command::SpacesLeave { .. }
             | Command::SpacesPairPhone { .. }
+            | Command::SpacesRemove { .. }
+            | Command::SpacesSetComms { .. }
             | Command::DesksLinkWith { .. }
     )
 }
@@ -509,6 +539,10 @@ pub(super) fn desk_only(command: &Command) -> bool {
             | Command::SpacesRename { .. }
             | Command::SpacesLeave { .. }
             | Command::SpacesPairPhone { .. }
+            // Who is in the Space, and whether its desks' teammates reach
+            // each other: the desk's or a member desktop's, never a phone's.
+            | Command::SpacesRemove { .. }
+            | Command::SpacesSetComms { .. }
             | Command::DesksLinkWith { .. }
             | Command::DesksLinkAccept { .. }
             | Command::DesksUnlink { .. }

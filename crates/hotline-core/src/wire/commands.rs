@@ -283,15 +283,31 @@ pub(crate) async fn run(
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
         Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
         Command::SpacesLeave { id } => {
-            crate::spaces::leave(log, &id)?;
+            match parts.remote.upgrade() {
+                Some(remote) => remote.space_leave(&id).await?,
+                None => crate::spaces::leave(log, &id)?,
+            }
             Ok(Value::Null)
         }
-        // beta.4: implemented in remote/members
-        Command::SpacesMembers {}
-        | Command::SpacesRemove { .. }
-        | Command::SpacesSetComms { .. }
-        | Command::FederationMembers { .. } => {
-            Err("Space membership is not available on this desk yet.".into())
+        Command::SpacesMembers {} => Ok(json!(
+            parts
+                .remote
+                .upgrade()
+                .and_then(|remote| remote.space_members_served())
+        )),
+        Command::SpacesRemove {
+            id,
+            compromised,
+            dry_run,
+        } => remote(parts)?.space_remove(&id, compromised, dry_run),
+        Command::SpacesSetComms { on } => {
+            remote(parts)?.space_set_comms(on)?;
+            Ok(Value::Null)
+        }
+        Command::SpacesConvert { dry_run } => remote(parts)?.space_convert(dry_run).await,
+        // Each speaks for the pairing it came in on (`wire/socket.rs`).
+        Command::SpacesConvertProof { .. } | Command::SpacesTie { .. } => {
+            Err("This command requires a paired desktop.".into())
         }
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
         Command::DesksLink { desk_id, expected } => {
@@ -326,7 +342,8 @@ pub(crate) async fn run(
         Command::FederationRoster { .. }
         | Command::FederationDeliver { .. }
         | Command::FederationUnlink {}
-        | Command::FederationAskComms {} => Err("Only a linked desk sends that.".into()),
+        | Command::FederationAskComms {}
+        | Command::FederationMembers { .. } => Err("Only a linked desk sends that.".into()),
         // All authentication traffic needs socket ownership checked by the wire.
         Command::AgentAuthStart { .. }
         | Command::AgentAuthPoll { .. }

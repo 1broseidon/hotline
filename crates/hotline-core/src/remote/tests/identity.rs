@@ -33,6 +33,7 @@ async fn an_unreadable_identity_is_replaced_but_a_locked_store_is_reported() {
     let mut saved: Saved = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     saved.grants.push(Grant {
         space_phone_root: None,
+        member: None,
         device: RemoteDevice {
             id: "phone".into(),
             name: "Phone".into(),

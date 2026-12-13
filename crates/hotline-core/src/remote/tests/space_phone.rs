@@ -115,7 +115,7 @@ async fn space_phone_member_that_leaves_between_scan_and_claim_grants_nothing() 
 }
 
 // Use actual owner pairings: a team link cannot be used to ask for a phone grant.
-async fn add_owner(home: &Harness, server: &Harness) {
+pub(super) async fn add_owner(home: &Harness, server: &Harness) {
     use crate::contract::PairKind;
     let qr = server
         .remote

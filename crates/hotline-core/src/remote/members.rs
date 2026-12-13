@@ -405,6 +405,7 @@ impl Remote {
                         live_state(desk)
                     },
                     is_self,
+                    kind: Some(desk.kind),
                 }
             })
             .collect();

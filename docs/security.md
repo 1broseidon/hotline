@@ -2159,6 +2159,16 @@ extend; when a change adds a boundary, it adds a row.
 
 | Must hold | Proof | Needs |
 | --- | --- | --- |
+| A Space's member list is the same on every desk whatever order its records arrive in; a forged, altered or foreign record is not in it; a removal beats an admission whichever arrives first, a stale list brings nobody back, and only a new admission naming the removal returns a key; only a desktop signs for others | `hotline-room/src/members/tests.rs` `every_order_of_arrival_reaches_the_same_list`, `a_forged_or_altered_record_is_not_in_the_list`, `a_record_of_another_space_another_root_or_another_format_is_not_in_the_list`, `a_removal_beats_an_admission_whichever_arrives_first_and_only_a_new_admission_naming_it_returns`, `a_stale_list_merged_after_a_removal_brings_nobody_back`, `only_a_desktop_signs_for_others_and_a_server_signs_only_its_own_leaving`, `a_removed_desk_cannot_keep_itself_or_come_back_by_its_own_hand` | — |
+| A member cannot make itself unremovable: a removal of a current member is never refused for room; a setting is only the comms switch; a key has one spelling; a full Space admits no more | `hotline-room/src/members/tests.rs` `a_member_that_fills_the_list_with_removals_can_still_be_removed`, `a_setting_is_the_comms_switch_and_a_key_has_one_spelling`, `a_full_space_admits_no_more_and_a_full_list_still_takes_a_removal` | — |
+| A desk is in a Space only by founding it or by its own pairing; a Space is never given a second root, and a desk that founded one alone leaves it and joins the first | `hotline-room/src/members/tests.rs` `a_desk_is_in_a_space_only_by_founding_it_or_by_its_own_pairing`, `leaving_a_list_only_this_desk_was_ever_in_drops_its_root`; `remote/tests/space_members.rs` `a_desk_whose_linked_desk_founded_the_list_founds_no_second_root_and_is_added_from_it`, `a_desk_that_founded_a_second_root_alone_leaves_and_joins_the_first`, `a_conversion_refuses_a_desk_that_says_another_space_or_holds_another_root` | — |
+| A member is seated by its kind: a desktop's key opens member desks as a desktop owner with no pairing, a server's key is refused an owner seat and a server opens no member desk, a phone that joined once opens a desk added later and only reads the list; only the desk and a desktop change a Space | `remote/tests/space_members.rs` `a_desktop_members_key_opens_a_member_desktop_and_a_member_server_as_a_desktop_owner_with_no_pairing`, `a_server_members_key_is_refused_an_owner_seat_and_a_server_opens_no_member_desk`, `a_phone_that_joined_once_opens_a_desk_another_desk_added_later_and_reads_the_list_it_enforces`, `a_companion_at_the_real_door_reads_no_list_and_changes_nothing_about_the_space`; `wire/tests/kinds.rs` `only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one` | — |
+| A desk added once is linked with by every other desk of the Space by itself; the list crosses only a channel between two of its members; only a desktop adds a desk, and only through a link both people just made | `remote/tests/link/members.rs` `two_servers_a_desktop_added_one_at_a_time_link_with_each_other_by_themselves`, `a_list_from_a_desk_that_is_not_a_member_or_of_another_space_is_dropped`, `a_server_adds_nobody_and_a_record_about_a_desk_that_did_not_pair_puts_it_nowhere`; `remote/link/membership.rs` `only_a_desktop_adds_a_desk_and_only_through_a_link_both_people_just_made` | — |
+| A removed desk is cut off on every desk and no old record brings it back; its member key and its window's older key are refused and its sockets end, whichever way it was added; everything a compromised desk added leaves with it | `remote/tests/link/members.rs` `a_removed_desk_is_cut_off_on_every_desk_and_no_old_record_brings_it_back`, `a_desk_added_by_a_link_has_its_windows_older_pairing_ended_with_its_membership`, `an_older_pairing_between_two_desks_a_third_converted_ends_with_the_removed_member`; `remote/tests/space_members.rs` `a_removed_desks_member_key_and_its_older_window_key_are_refused_and_its_sockets_end`, `a_removed_phones_key_is_refused_on_every_desk_and_its_own_grant_goes_with_it`, `removing_a_compromised_desk_takes_everything_it_added_out_of_the_space_everywhere`; `desks.rs` `a_pairing_with_a_desk_the_space_removed_is_retired_and_the_others_are_kept` | — |
+| A desk removed while it was away learns of it from the first member it dials and leaves; removals handed back at a door count only from a member, only about this desk, and only when their signer still stands in this desk's own list | `remote/tests/link/members.rs` `a_desk_removed_while_it_was_away_learns_of_it_from_the_first_member_it_dials_and_leaves`, `removals_handed_back_count_only_from_a_member_and_only_about_this_desk`; `remote/tests/space_members.rs` `a_removal_of_this_desk_signed_by_a_desk_it_holds_removed_is_not_taken_at_the_door`, `a_desk_told_of_its_own_removal_leaves_at_once_and_keeps_its_teammates_own_pairings` | — |
+| A revoke at one desk holds for a Space member until the key is added to the Space again; a removed desk is left out of a phone's sync and of a Space code; the list served to a phone is never more than it takes | `remote/tests/space_members.rs` `a_member_phone_revoked_at_a_desk_is_refused_there_until_it_is_added_to_the_space_again`, `a_served_list_is_never_more_than_a_phone_takes_and_keeps_removals_then_members`; `remote/tests/space_phone.rs` `a_desk_removed_from_the_space_is_left_out_of_a_phones_sync_and_of_a_scan` | — |
+| Desks linked before lists become members only on one confirmation at a desktop, only those both linked and operated; the Space's switch is a setting that answers no first-contact card, and a link the person turned off stays off through a conversion and a later pairing | `remote/tests/space_members.rs` `convert_lists_only_desks_both_linked_and_operated_and_ties_the_older_pairing_to_the_member`, `the_space_comms_switch_is_a_setting_and_answers_no_first_contact_card`, `a_desk_id_is_written_down_before_the_desk_signs_a_record_that_names_it`; `remote/tests/link/members.rs` `a_link_the_person_turned_off_stays_off_through_a_conversion_and_a_later_pairing`, `turning_the_spaces_messages_off_shuts_every_member_link_and_answers_no_card`, `a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_removes_for_every_desk` | — |
+| Leaving a Space wipes what it gave and none of it is usable in the next; member records and the signing key are in no backup; a notice about the desk names no teammate and follows the quiet rule | `remote/tests/space_members.rs` `leaving_with_links_wipes_what_the_space_gave_and_none_of_it_is_usable_in_the_next_space`; `backup/tests.rs` `a_backup_carries_no_space_member_record_or_signing_key_and_a_restore_keeps_this_desks_own`; `push.rs` `a_notice_about_the_desk_names_no_teammate_and_follows_the_same_quiet_rule` | — |
 | Antigravity on `agy acp` asks before each call of a client's MCP tool; the desk answers only a request of the desk's kind (`other`, never `execute` or a call carrying `CommandLine`) titled `Run mcp_hotline_<tool>` for one of its own tools, whose input fits that tool's own schema (plus agy's `toolSummary`), and only with the server's single approval. `agy acp` honours no `trust` or `alwaysAllow` on a server the client declares (probed on 1.5.27, as fields and as `_meta`), so the title is all it gives; the name is the person's own if their agy config also has a server named `hotline`, so each call let through must be answered by the desk's own endpoint by the time its step ends done, and the first that was not stops it for the session with one warning on the tape, every later request a card. It stops the same way, at once, on sight of any request or step of kind `other` titled `Run mcp_hotline_<rest>` whose `<rest>` is no desk tool: the desk's server renamed `hotline_<hex>` beside a person's own `hotline`, or a server of theirs named `hotline_post`, so no card-approved call to the renamed desk can cover a later one, and a call to the other server that ends failed cannot slip past the count. Accepted: until either sign shows, one call per session can still reach the person's own server under the desk's name. A command titled like a desk tool, another server's tool, a server named like the desk's, a request offering only a standing approval, and every other agent's request are cards; a step is the desk's kind on the tape only by the same test | `driver/acp/tests/antigravity.rs` `agys_ask_to_run_a_desk_tool_is_allowed_without_a_card_and_every_other_ask_is_a_card`, `only_a_desk_tools_single_approval_is_given_without_a_card`, `a_command_titled_as_a_desk_tool_is_a_card`, `a_command_titled_as_a_desk_tool_is_a_command_on_the_tape`, `a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card_after`, `another_server_sharing_the_desks_name_stops_desk_tools_on_sight` (recorded: `tests/fixtures/acp/antigravity-agy-1.5.27-collision.jsonl`); `driver/acp/antigravity.rs` `agys_call_of_a_desk_tool_needs_its_kind_title_and_input`, `a_desk_approval_is_confirmed_by_the_desks_own_call_or_stops`, `another_server_under_the_desks_prefix_stops_approvals_on_sight` | — |
 | A tool source a person adds or a teammate is granted can never take the desk's own server name: `hotline`, or one starting `hotline_` once lowercased with every character but `a`-`z` and `0`-`9` as `_`, is refused when saved ("Name reserved for Hotline"), never declared to an agent and never connected by Hotline Agent, for every agent | `wire/tests/settings.rs` `a_tool_source_named_like_hotlines_own_server_is_refused`; `hotline-room/src/mcp_servers.rs` `hotlines_name_and_prefix_are_reserved` | — |
 | A session on the person's own `agy` started with any of `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_PROXY_URL`, `AGY_LLM_GATEWAY_API_KEY`, `AGY_CA_CERT`, `AGY_PROXY_STRICT_SSL`, `AGY_CLI_DISABLE_SAFETY_FILTERING`, `AGY_CLI_ALLOW_AUTO_AGENT_MODE_WITHOUT_SANDBOX` set (inherited or given the teammate) writes one notice naming them, never their values, once as it starts; nothing is stripped | `driver/acp/antigravity.rs` `a_session_on_agy_names_the_variables_that_move_its_work` | — |
@@ -4024,8 +4034,134 @@ seat reaches it, only the main window's own commands.
   no second hop, key binding and revocation. Ordinary pairings do not sync.
 - **Residual risk:** treat a Space code like an owner invitation to current
   and future desks owned by the issuing computer in that Space. A claim that beats cancellation can still complete. Each
-  desk issues an independent grant: removing a desk from a Space does not
-  revoke the phone. Revoke a lost device on every desk it paired with.
+  desk issues an independent grant: in a Space with no member list,
+  removing a desk does not revoke the phone, and a lost device is revoked
+  on every desk it paired with. In a Space with a member list the phone is
+  a member, removed once for every desk (A Space's member list, below).
+
+## A Space's member list (0.53.0-beta.4)
+
+A Space of more than one desk keeps a member list: signed records, held by
+every desk of the Space, that say which desks and phones are in it. Being
+in the list is a grant on every desk of the Space, so it is treated here as
+one capability with its own authority, enforcement and limits.
+
+- **What a member is granted.** The admission states the member's kind, and
+  the kind is the grant. A desktop's key is seated as a desktop owner on
+  every other member desk. A phone's key is seated as a phone owner. A
+  server's key gets only the link seat (its teammates message the others)
+  and is refused an owner seat; a server's own window opens no member
+  desk. Teammates gain nothing: an item from another desk enters under the
+  receiving teammate's own grants, with the first-contact card, and the
+  Space's switch for cross-desk communications answers no card.
+- **Authority.** Only a desktop adds or removes a member, from the desk's
+  own seat or a desktop owner's (`wire/seat.rs`, the desk-only set). A
+  phone, a companion, a grant from before kinds and the link seat are
+  refused. No teammate tool, MCP server, schedule or inbound source reaches
+  either command. A server signs nothing but its own leaving, and a phone
+  has no signing key. Each addition follows one confirmation by the person
+  that states the kind: the pairing confirmation for a desk added by a
+  link, the Bring together confirmation for desks linked before lists, the
+  Space's phone code for a phone.
+- **The records** (`hotline-room/src/members.rs`). Each desk has one
+  Ed25519 signing key, made once with its Noise identity, kept beside it
+  and in no backup. A record is signed over its canonical bytes, which
+  carry a domain tag, the Space's id, the root's id, the subject's keys and
+  kind, the signer's signing key and the id of the signer's own admission.
+  A record's id is the SHA-256 of those bytes. Who is in the Space is a
+  pure function of the records a desk holds and the one root it pinned:
+  the same on every desk whatever order they arrived in. Sync is a union,
+  so an old list is a subset and brings nobody back. No decision reads a
+  record's time. A removal always counts, is never deleted and never
+  expires; the way back is a new admission that names every removal of
+  that key, which only a new pairing writes. What a removed desk signed
+  holds only if every removal of it lists that record in `keeps`: a plain
+  removal keeps all of it, a removal as lost or compromised keeps none.
+- **One root.** A desk pins the root when it founds or joins a list and
+  never takes another for that Space id. Two roots for one id are two
+  Spaces and are never merged. Bringing a Space together asks every linked
+  desk first: where one of them already names a root and this desk has
+  none, this desk founds nothing and is told to be added from that desk. A
+  desk that leaves a list no other desk was ever in drops its root, so it
+  can be added to the Space's real list.
+- **Membership needs the joiner's own act.** A desk joins a list only in
+  the sealed channel of a link its own person just made, or in the two
+  steps of a conversion sent over the owner pairing it already has
+  (`spaces.convert_proof`, then `spaces.tie`), on its own proof: a
+  signature by its signing key over the Space's id and both Noise keys. A
+  record naming a desk that arrives any other way puts that desk in
+  nothing. A conversion takes only a pair that has both a confirmed link
+  and a desktop owner pairing, where both desks state the same Space id
+  from storage; the member's key is the one in the link record, never one
+  named in a message. A link made only for teammates converts to nothing.
+- **Where records travel.** Records cross only a sealed link channel
+  between two desks that each hold the other as a member under the same
+  root (`federation.members`), at most 12 merges a minute a channel. A
+  record that does not verify is dropped, not stored and not passed on. A
+  relay carries ciphertext only. There is one exception, and it carries
+  nothing about anyone else: a key refused at `/v2` or `/v2/link` that the
+  desk's list holds removed is handed the removals of that key, inside the
+  authenticated refusal that is sealed to it, at most 32 KiB. A desk
+  removed while it was away is dialled by nobody, so this is how it
+  learns. It takes them only from a desk its own list holds as a member,
+  only removals of its own key, and only those signed by a desk its own
+  list still holds as a member; they then go through the same merge as any
+  record. A removal signed by a desk it already holds removed is not taken
+  this way.
+- **Removal reaches everything.** When a key leaves the list a desk ends
+  its sockets and tokens, its link record and dials, its cards and held
+  items, and its push target, at once. A window's older owner pairing is
+  tied to the member (`Grant.member`) by both ways of adding a desk, and
+  ends with it: the desk that adds another by a link ties it in the link's
+  prelude, a conversion in `spaces.tie`, and two desks a third desk
+  converted tie each other's when their own link opens. The desk that
+  removes a member also forgets its own window's pairing with it
+  (`desks.json`). A desk that sees its own key removed leaves the Space on
+  the spot: every grant the Space gave is dropped, the remover's included,
+  and its teammates and history stay.
+- **Revoke still holds.** Revoking a device in one desk's Remote settings
+  refuses that key at that desk even while the Space's list admits it,
+  until a new admission of the key arrives. It does not remove the member
+  from the Space; removing it from the Space is the way to end it on every
+  desk.
+- **Phones.** A phone reads the list over its own seat (`spaces.members`,
+  its hello's `spaceMembers`) and changes nothing. The copy it is served
+  never exceeds what the phone accepts: 64 desks and 1,024 records, with
+  removals kept first, then the admissions that stand, then the rest. A
+  desk's phone sync and Space code leave out any desk whose key the list
+  holds removed.
+- **Notice.** When an admission or removal this desk did not sign takes
+  effect, Settings › Desks says so at the head of the Space until it is
+  dismissed, and the desk sends the owner's phones a notification that names no teammate and follows the same rule
+  as any other: none while the person is at the desk.
+- **Bounds.** 16 desks and 16 devices a Space; 1,024 admissions and
+  settings and, counted apart, 1,024 removals a desk holds; 8,192 bytes a
+  record. A full Space admits nobody. A removal of a current member is
+  never refused for room, so a member cannot fill the list to make itself
+  unremovable. Member records and the signing key are in no backup, and a
+  restore keeps the desk's own.
+
+**Limits, stated for the person.**
+
+- While a desk is a member, it can do anything on every desk of the Space.
+  A desktop member holds a desktop owner's seat on each of them. The
+  records decide who is a member; they do not narrow what a member does.
+- A removal holds on a desk only once that desk has heard it. Until then
+  that desk still trusts the removed one. A stolen desk that reaches a
+  sleeping laptop first can remove the others there and keep that laptop
+  to itself until someone sits at it, or spread removals and break the
+  Space up. It gains nothing it did not already have, and the honest desks
+  end ungrouped, never trusting it. Recovery is at a keyboard: remove it,
+  then pair again.
+- A removed desk's signing key still signs removals that count. It can
+  break a Space up; it cannot stay in it or bring itself back.
+- A desk removed while away learns of it at a member's door only when it
+  holds the admission of the desk that signed the removal. Otherwise it is
+  refused by every desk and still shows itself in the Space until its
+  person leaves the Space there.
+- The key a record is about is the identity. A member's id and name are
+  labels its signer chose; Recent changes shows the first eight characters
+  of the key beside the name for that reason.
 
 ## Remote admission behind a tunnel (BRO-163)
 

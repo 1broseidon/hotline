@@ -1628,7 +1628,10 @@ add `deskLinks` (the `desks.*` link controls), and the desk seat's and a
 desktop owner's add `deskInvitations` (desktop and desk invitations,
 `remote.confirm`, `desks.link_with`); an owner grant from before kinds keeps
 every command it had in 0.52 and says no `deskInvitations`, as it is refused
-those ("Desk only, or pair again."). The desk seat's hello on a desktop app adds
+those ("Desk only, or pair again."). Where the desk keeps a member list for
+its Space, a desktop owner's and a phone owner's hello add `spaceMembers`
+(`spaces.members`); a companion's never does, and a desk with no list says
+none and answers `null`. The desk's own seat asks without it. The desk seat's hello on a desktop app adds
 `deskDiscovery` (`desks.discover`, `desks.link_found`, `desks.link_settle`);
 no other seat's, and no served desk's, says it.
 
@@ -1960,6 +1963,51 @@ for an ungrouped desk). Each end checks its own membership. A stale
 approval cannot authorize switching into another Space. A key-authenticated
 unlink may still end a paused link before agreement.
 
+### The member list
+
+A Space of more than one desk keeps a member list (0.53.0-beta.4): signed
+records every desk of the Space holds. `docs/security.md` (A Space's member
+list) says what it grants and how it is enforced; this is its wire.
+
+A record (`SpaceMemberRecord`) is `{v: 1, space, type, subject, signer,
+seq, ts, ext, sig}`. `type` is `desk`, `device`, `remove` or `setting`.
+`subject` is `{id, key, signKey?, name?, reach?, kind?}`: `key` is the
+member's Noise static key in canonical base64url, `signKey` a desk's
+Ed25519 key, `kind` one of `desktop`, `server`, `phone`. `signer` is the
+signing desk's id, `ts` milliseconds and shown only. `ext` holds the rest
+that is signed: `signerKey`, `nonce`, and on every record but the root
+itself `root` and `signerAdmission` (the id of the signer's own admission); on an admission `after`, the ids of every
+removal of that key; on a removal `keeps`, the ids of the removed desk's
+records that still hold; on a setting `on`. A setting's `subject.id` is
+`comms` and nothing else. `sig` is the signer's Ed25519 signature over the
+record's canonical JSON without `sig`, under the tag
+`hotline-space-record-v1`: sorted keys, no whitespace, integers only,
+nothing null. A record's id is the SHA-256 of those bytes; it is not a
+field of the record as stored or sent between desks. A record is at most
+8,192 signed bytes.
+
+| cmd | params | result |
+| --- | --- | --- |
+| `spaces.members` | `{}` | `SpaceMembersAnswer` `{space, desks, devices, log, comms, records}`, or `null` on a desk with no member list. `desks` rows are `{deskId, name, key, state, self, kind?}` with `state` one of `inSpace`, `offline`, `needsUpdate`, and `self` true on exactly one row, the desk that answered. `devices` rows are `{id, name, kind}`. `log` is at most 50 entries `{id, ts, signer, type, subject, on?}`, a record without its proof. `comms` is the Space's switch. `records` are the signed records the rest was folded from, each with its id added as `ext.id`, and the answering desk's own record with where it can be dialled as `subject.reach`; neither is in a record as signed. At most 64 desks and 1,024 records are served: removals first, then the admissions that stand, then the rest, each by id, and `log` names only records that are served. The desk's own seat, a desktop owner or a phone owner (the two owners' hello says `spaceMembers`) |
+| `spaces.remove` | `{id, compromised?, dryRun?}` | `null`; removes the desk or device with that id from the Space. `compromised` keeps nothing it added: those leave with it. With `dryRun` nothing changes and the answer is `SpaceRemoval` `{falls, keeps}`, rows of `{id, name, kind}`: who else would leave, and who of those it added would stay. Refused for this desk's own id ("To take this desk out of the Space, leave the Space here."). The desk's own seat or a desktop owner, on a desktop of the Space |
+| `spaces.set_comms` | `{on}` | `null`; signs the Space's setting for communications between its desks. The highest counter wins and a tie is off. Same seats as `spaces.remove` |
+| `spaces.convert` | `{dryRun?}` | `null`; makes members of the desks this desktop is both linked with and paired with as owner, founding the list when there is none. With `dryRun` nothing changes and the answer is `SpaceConversion` `{desks, addFrom?}`: `desks` rows are `{deskId, name, kind}` of those not members yet; `addFrom` is the name of a linked desk that already keeps the Space's list while this desk has none, in which case `desks` is empty and the real command is refused ("Add this desk from <name>."). The desk's own seat only, on a desktop |
+| `spaces.convert_proof` | `{deskId}` | `SpaceJoinOffer` `{space, root?, subject, signKey, sig}`: this desk's word that it joins its Space's list through the linked desk `deskId`, signed over the Space's id and both desks' Noise keys. Nothing changes. Sent by the converting desktop over its own pairing with this desk; a desktop owner only |
+| `spaces.tie` | `{deskId, root?, records?}` | `SpaceTie` `{windowKey?}`; with `root` and `records` this desk joins the list its admission is in, then the pairing the command came in on is tied to the member desk `deskId` and ends with its membership. `windowKey` is the key this desk's own window operates the asking desk under, for that desk to tie the same way. A desktop owner only |
+
+`spaces.leave {id}` in a Space with a member list signs this desk's own
+removal, hands it to every member desk it reaches, and ends its links and
+every grant the Space gave, whether or not it has links.
+
+Between member desks the list travels on the link channel (Linked desks,
+below). A key refused at `/v2` or `/v2/link` that the desk's list holds
+removed is answered `{"error":"device_not_authorized","removed":[…]}` in
+the authenticated message 2: the removal records of that key and nothing
+else, at most 32 KiB. A desk takes them only from a desk its own list holds
+as a member, only as removals of its own key, and only when their signer
+still stands in its own list. A window or phone reads the answer as any
+other refusal.
+
 ## Linked desks
 
 Two desks the person links (ADR 0003) let their teammates see each other
@@ -2003,6 +2051,26 @@ that desk first."), dialling it again only on the slow schedule. A 0.52 desk
 reads the non-empty answer as "The desk refused this session.", keeps its
 link and backs off, so the two never open a channel until both are on 0.53.
 
+After the generation frame each desk says `{"space": <its Space or null>,
+"members": true}`; `members` says it speaks member lists, and a desk that
+does not is linked with as before. Two desks that said the same Space then
+each send `{"members": {root?, member, kind, pairing, window?}}`: the root
+it pinned, whether its own list admits it, `desktop` or `server`,
+`pairing` when its person just made this link and it is not bound yet, and
+`window`, the key its own window operates the other desk under. Only a
+desktop adds a desk, and only when both said `pairing`: one already in the
+list, or, where neither has a list, the one that founds it (the lower desk
+id of two desktops). The desk being added sends `{"join": {subject, proof:
+{signKey, sig}}}`, its proof signed over the Space's id and both Noise
+keys, and is answered `{"admitted": {records, more?, root?}}` in as many
+frames as the list needs, `root` on the last, or `{"admitted": null}` when
+it cannot be added, which leaves the link as two desks had it before
+lists. Two different roots for one Space id refuse a new link ("different
+Spaces") and are never merged. Once both are members under one root, each
+ties the other's `window` key, where it holds an owner grant for it, to
+that member. Members reach each other with no route chosen: a member's own
+listener, then its public address, then its relay.
+
 Either desk dials (0.53, task-607): the desk that made the link at the
 address it is paired with the other at, and the other desk back at the
 addresses the first said in its roster (`reach`), under the key its record
@@ -2032,6 +2100,7 @@ answered under the link seat, for the desk the handshake proved:
 | `federation.roster` | `{teammates: LinkedTeammate[], features?: string[], comms?: "on" \| "off" \| "asked" \| "declined", reach?: {url?, public?, relay?}}` | none; `reach`, sent only by the desk that made the link and only once the other's hello said `dialback`, is where it can be dialled back: a pairing code's addresses as far as the other desk can use them (its own listener only when the address it is paired with that desk at is in the same private range, its public address and relay always; `{}` while its Remote is off). The receiver keeps each only as an address it may dial back (`client::dial_back_at`, see security.md, "Linked desks"): HTTPS without credentials, query or fragment, never loopback, link-local, unspecified, multicast, broadcast or `localhost`, `relay` that desk's own `/relay/<deskId>`, `url` a bare IP address; it dials them at once, and writes them on the link's record at most every 30 s; they are hints, never identity. `comms` is the sender's side of the link's switch, read only under the `comms` feature word, sent again at once when it moves, and absent while the sender is held after a restore; while either side is off the sender names no teammate, and while the receiver's side is off it reads none, only `features` and `comms`. The sender's teammates, sent first on every channel and then when they change (looked at every 2 s), with `features`, what of the link's traffic it takes beyond requests and their answers: `asides` for now. A desk older than features sends none and is sent no aside; words the receiver does not know are dropped. Each row is `{personaId, name, state, activity, workingOn: {title, lastTurnAt}, goal, agent, model, effort, capabilities}`, the `list_teammates` row, and nothing more; rows are cut to plausible ids, known states and capability words, and bounded text, and a row from a desk older than the profile reads as the narrowest one |
 | `federation.deliver` | `{delivery}` | By `delivery.kind`: `item` (0.51), `{kind:"item", id, fromPersonaId, to, title, body, wants, waiting?, replyTo?, files?}` and nothing else (a field beyond these refuses the frame; `files` is `[{name, size, sha256}]`, at most ten coming to 25 MB, never bytes), answered `LinkedAnswer` `{delivery: "in" \| "held" \| "fetching" \| "refused" \| "later", why?}` (`fetching`: let in by an Always, its files to be fetched before it is in) (`later`: that desk is restarting and kept nothing; the sender keeps it waiting and sends it again), `why` one of `paused`, `sender`, `receiver`, `full`, `brake`, `invalid`, `refused` (an unknown code reads as `refused`); the same `id` again from the same desk is the same item, answered as it stands. `receipt` (0.51), `{kind:"receipt", id, fate}`, `fate` one of `in`, `held`, `fetching`, `declined`, `dropped`, `closed`, `expired`, `combined`, `stopped`, for an item this desk sent there, by this desk's id: refused for any other id, and moving the item forward once. `fetch` (0.51), `{kind:"fetch", id, file, at, len}`, asks for `len` bytes (at most 512 KiB) from `at` of the `file`th file an item this desk sent there names, by this desk's id, and is answered `{data}`, exactly those bytes as standard base64; refused for an item not sent to that desk, closed or already `in` there, or a piece outside the file. Only the desk the item went to asks, and only once its person let it in (`docs/design/agent-inbox.md`, Files across a link). `result`, `{kind:"result", requestId, reply, failed, stoppedByPerson?}`, answers a request this desk forwarded before the inbox: `stoppedByPerson` on a handoff says the person on the other desk stopped it and `reply` is what its sender is told of that. A request (`{kind:"request", …}`) or an aside (`{kind:"aside", …}`) is refused, "This desk's teammates are reached through their inbox, by an item: nothing was delivered." A 0.50 desk cannot read `item` or `receipt` and refuses the frame, and is never sent one, as its roster names no `inbox` |
 | `federation.unlink` | `{}` | none; the sender ended the link |
+| `federation.members` | `{records: SpaceMemberRecord[], reach?: {<member key>: string[]}}` | none; the sender's member list, whole, in frames of at most 256 KiB, each record after the admission its signer signed it under. Sent when the channel opens and whenever the list grows, only between two desks that each hold the other as a member under the same root; from any other desk it is dropped. What arrives is added to what is held, never put in its place, and a record that does not verify is neither stored nor passed on. At most 12 frames are merged a minute. `reach`, on the last frame, is where the sender reaches other members: at most four addresses each, hints held to the dial-back rule, never identity |
 | `federation.ask_comms` | `{}` exactly: a frame whose `params` carry anything is refused | `CommsAnswer` `{side?}`: the receiver's side after the ask. The sender's person turned its side on and asks the receiver's to be on too; the one frame a desk whose side is off takes besides a roster's side and features, a ping and the link's end. It raises the receiver's person's card only when its side is off, the sender's last roster said `comms: on`, no ask from it is open, and its person has not said no within a day; otherwise it changes nothing. No `side` means not now (held after a restore): ask again later. A desk without `comms` cannot read it and refuses it, and is never sent one |
 
 While the receiving desk's side of the switch is off, every `federation.deliver`

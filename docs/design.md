@@ -1523,38 +1523,81 @@ Space, not everyone it has ever seen. Another Space can ask for attention
 without putting its conversation in this one. The desk still owns its
 teammates, drafts and permissions. The internal room stream stays per desk.
 
-In Settings → Desks, **Create Space** names this desk's own Space. To join
-an existing one instead, leave this desk ungrouped and link it to a member.
-**Add a desk** pairs as owner, then offers to link the teams when the two
-verified memberships allow it. Keep the person in Desks to decide, rather
-than switching desks on pairing. Invitations and confirmations live here too.
-Nearby discovery and a teammate-only invitation give no owner access.
-**Finish setup** on a linked desk pairs as owner for that desk only, without
-ending the team link. Group by the local Space; keep other desks separate.
-Opening, discovering or relaying never joins desks. A link between two
-ungrouped desks creates Personal. Separate Spaces cannot be merged, even
-with the same name. Rename changes the local label, not the ID. Unlink ends
-one relationship, not membership. Once all team links are removed, choose
-**Space options → Leave Space** to return to an ungrouped desk. Local
-teammates, history and owner pairings stay. Pre-Space links wait for unlink
-and relink.
+A Space of more than one desk keeps a **member list**: signed records,
+held by every desk in the Space, of the desks and phones that are in it. A
+desk is added to the Space once, at one desktop. From then on every other
+desk of the Space links with it by itself, and a desktop or a phone of the
+Space opens it with no pairing of its own. The person is in the Space, and
+never has to think about one computer at a time.
 
-No coordinator: if Studio links to mini and server, mini and server still
-need a direct grant to exchange messages. A relay can carry an encrypted
-connection but cannot grant access. Try direct first; if unreachable, set
-a relay on the inviting desk and make a fresh invitation. Under Settings →
-Remote → Network, **Always relay** restricts this desk's teammate links to
-that relay. Invite from here; keep the other end on Automatic so it can
-connect. If the relay goes away, links pause. Phone and owner connections
-are separate.
+What a member is granted is its kind, which its record states and the
+confirmation shows before the person agrees. A **desktop** gets full access
+to every desk in the Space, and they to it. A **server** is opened by the
+Space's desktops and phones, and its teammates message the others; it opens
+nothing and adds nobody. A **phone** opens every desk. Only a desktop adds
+or removes a member. Teammates gain nothing from the list: a message from
+another desk still enters under the receiving teammate's own grants, with
+the first-contact card.
 
-A phone can scan a Space once in **Settings → Remote**. The computer
-showing the code introduces only desks it can open as owner in this Space.
-Whenever the phone reconnects to that computer it checks again, so adding
-another desk needs no second scan. Each desk grants access independently;
-none of the introduced desks can introduce others. A forgotten desk stays
-forgotten, and a revoked phone needs explicit pairing on that desk. **This
-desk only** and older single-desk pairings never opt in automatically.
+In Settings → Desks, **Create Space** names this desk's own Space. On a
+desktop in a Space the page is drawn from the member list: a row is a desk,
+with its kind, in one of three states (connected, offline, needs update),
+and says nothing of links or pairings. **Add a desk** pairs with it as
+owner and then asks one question, "Add <desk> to <Space> as a <kind>?",
+with what that kind is granted. A desk outside the list stays under **Other
+desks** with **Add to <Space>**, which pairs first when this window has
+not. Phones of the Space are listed under it. Opening, discovering or
+relaying never adds a desk. Separate Spaces cannot be merged, even with the
+same name. Rename changes the local label, not the ID. A server's own
+window, and a Space of servers alone, keep pairing desk by desk.
+
+A desk leaves the Space from its row, in one of two ways. **Remove from
+<Space>** takes that desk out and keeps the desks and phones it added.
+**Remove as lost or compromised** also removes everything it added, and
+whatever those added; the question lists what goes with it, and what it
+added that stays because another desk added it too. A phone is removed
+from its own row. A removed desk is refused by each desk of the Space as
+that desk hears of the removal, learns of it from the first member it
+dials, and ends ungrouped with its own teammates and history. It comes
+back only by being added again. **Space options → Leave Space** takes this
+desk out the same way.
+
+One switch, **Allow cross-desk communications**, is the whole Space's: off,
+nothing crosses between its desks. It never answers a teammate's
+first-contact card. **Recent changes** says who added or removed whom, each
+with the first eight characters of the member's key. A change another desk
+made stands at the head of the list until dismissed, and the owner's phones
+are sent a notification of it.
+
+A Space whose desks were linked one at a time before 0.53.0-beta.4 has no
+list until the person says so once. On a desktop that is linked with other
+desks of its Space and also paired with them as owner, Desks offers **Bring
+<Space> together**: it lists those desks, each with its kind and what that
+kind is granted, and makes them members on one confirmation. A desk linked
+only for its teammates is not offered; pair with it first, and it is asked
+about as any added desk is. Where another desk has already brought the
+Space together, the page says "Add this desk from <that desk>" and offers
+nothing to confirm.
+
+Desks of a Space reach each other with no route for the person to choose:
+a desk's own listener first, then its public address, then the desk's
+relay. The addresses are hints the desks pass each other; whichever
+answers, the connection is sealed to the member's key. A relay carries an
+encrypted connection and cannot grant access. Under Settings → Remote →
+Network, **Always relay** restricts this desk's links to that relay. If the
+relay goes away, those links pause. Phone and owner connections are
+separate.
+
+A phone scans a Space once in **Settings → Remote**, at a desktop. In a
+Space with a member list the phone becomes a member: its one key opens
+every desk of the Space, including a desk any desktop adds later, and it
+reads the list from the desks it opens. Removing the phone from the Space
+ends it on every desk. Revoking it in one desk's Remote settings refuses it
+at that desk until it is added to the Space again. A desk with no member
+list introduces only the desks it can open as owner in the Space, each of
+which grants access independently, and checks again whenever the phone
+reconnects. **This desk only** and older single-desk pairings never opt in
+automatically.
 
 ### Linked desks
 

@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { chatWindow } from "./chatWindow";
-import { activeDeskId, allDesks, type Desk, setActiveDesk, useActiveDesk, useDesks, watchDesks, wireFor } from "./desks";
+import { activeDeskId, allDesks, type Desk, LOCAL_DESK, setActiveDesk, useActiveDesk, useDesks, watchDesks, wireFor } from "./desks";
+import type { SpaceMemberKind, SpaceMembersAnswer } from "./generated/contract";
 
 export type Space = { id: string; name: string; deskIds: string[]; ungrouped?: boolean; unverified?: boolean; needsPairing?: boolean };
 type Status = Pick<Space, "id" | "name">;
 
-// The grouping is a view, never a grant. Only the desk's own authenticated
-// response counts, not a link name, a neighbour's member list or storage.
+// The grouping is a view, never a grant. This computer's desk's own member
+// list (below) says who is in its Space; for every other desk only that
+// desk's own authenticated response counts, not a link name, a neighbour's
+// member list or storage.
 // A warm, temporarily offline desk keeps its last answer on that bridge.
 // A pre-0.53 owner can still open the desk but cannot read its Space.
 // Keep that refusal distinct from a verified, ungrouped desk (null).
@@ -23,7 +26,8 @@ function spaces(): Space[] {
 	registry = desks;
 	const byId = new Map<string, Space>();
 	for (const desk of desks) {
-		const result = status.get(desk.id);
+		const member = list?.desks.some((one) => windowDeskId(one) === desk.id) ? list.space : undefined;
+		const result = member ?? status.get(desk.id);
 		const known = result === NEEDS_PAIRING ? undefined : result;
 		const id = known?.id ?? `desk:${desk.id}`;
 		const row = byId.get(id);
@@ -82,6 +86,7 @@ watchDesks(() => {
 		if (!now || now.origin !== before.origin || now.token !== before.token || unavailable(now)) {
 			status.delete(before.id);
 			requests.delete(before.id);
+			if (before.id === LOCAL_DESK) publishList(null);
 		}
 	}
 	previous = desks;
@@ -98,6 +103,7 @@ function validStatus(answer: Status | undefined): answer is Status {
 
 async function refresh(desk: Desk) {
 	if (unavailable(desk) || desk.state === "unreachable") return;
+	if (desk.id === LOCAL_DESK) void readMembers();
 	const request = Symbol();
 	requests.set(desk.id, request);
 	const answer = await wireFor(desk.id).command("spaces.status", {}).catch((error: unknown): typeof NEEDS_PAIRING | undefined =>
@@ -162,4 +168,152 @@ export function useSpaceWatch() {
 			window.removeEventListener("focus", refreshSpaces);
 		};
 	}, [desks]);
+}
+
+/*
+ * The Space's member list (0.53.0-beta.4), as this computer's desk keeps it:
+ * the desks and phones in the Space, what changed and who signed it, and the
+ * one switch for messages between its desks. The window draws Settings ›
+ * Desks from it, and groups the desks it shows by it, only where this
+ * computer's desk is a desktop in the Space: a server admits and removes
+ * nobody, and a Space of servers alone keeps its desk-by-desk pairing. No
+ * list (an ungrouped desk, a desk from before the list, a refusal) is null,
+ * and everything reads as it did before the list.
+ */
+export type SpaceList = SpaceMembersAnswer;
+type ListedDesk = SpaceList["desks"][number];
+
+let list: SpaceList | null = null;
+let listRequest: symbol | null = null;
+let listTimer: ReturnType<typeof setInterval> | null = null;
+const listListeners = new Set<() => void>();
+const LIST_EVERY_MS = 4000;
+
+/** The id this window knows a listed desk by: its own desk is the local one. */
+export function windowDeskId(desk: Pick<ListedDesk, "deskId" | "self">): string {
+	return desk.self ? LOCAL_DESK : desk.deskId;
+}
+
+/** What kind of computer a member is, as the record that admitted it says. */
+export function memberKind(from: SpaceList, id: string): SpaceMemberKind | undefined {
+	const device = from.devices.find((one) => one.id === id);
+	if (device) return device.kind;
+	return from.records.findLast((record) => record.type === "desk" && record.subject.id === id)?.subject.kind;
+}
+
+function validList(answer: unknown): answer is SpaceList {
+	if (typeof answer !== "object" || answer === null) return false;
+	const { space, desks, devices, log, records, comms } = answer as Partial<SpaceList>;
+	if (!validStatus(space) || typeof comms !== "boolean") return false;
+	if (![desks, devices, log, records].every(Array.isArray)) return false;
+	const named = (one: { name?: unknown }) => typeof one?.name === "string";
+	return desks!.filter((desk) => desk?.self === true).length === 1
+		&& desks!.every((desk) => named(desk) && typeof desk.deskId === "string" && typeof desk.key === "string")
+		&& devices!.every((device) => named(device) && typeof device.id === "string")
+		&& log!.every((entry) => typeof entry?.signer === "string" && typeof entry.subject?.id === "string")
+		&& records!.every((record) => typeof record?.subject?.id === "string");
+}
+
+function publishList(next: SpaceList | null) {
+	if (JSON.stringify(next) === JSON.stringify(list)) return;
+	list = next;
+	registry = undefined;
+	for (const listener of [...listListeners, ...listeners]) listener();
+}
+
+/** Asks this computer's desk again. A refusal leaves what it last said; no list is null. */
+async function readMembers(): Promise<void> {
+	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) {
+		publishList(null);
+		return;
+	}
+	const request = Symbol();
+	listRequest = request;
+	let answer: unknown;
+	try {
+		answer = await wireFor(LOCAL_DESK).command("spaces.members", {});
+	} catch {
+		// Reconnecting, or a desk from before the list: nothing new to say.
+		return;
+	}
+	if (listRequest !== request) return;
+	const here = validList(answer) ? answer.desks.find((desk) => desk.self) : undefined;
+	publishList(validList(answer) && here && memberKind(answer, here.deskId) === "desktop" ? answer : null);
+}
+
+function watchList(listener: () => void) {
+	listListeners.add(listener);
+	if (listTimer === null) {
+		void readMembers();
+		listTimer = setInterval(() => void readMembers(), LIST_EVERY_MS);
+	}
+	return () => {
+		listListeners.delete(listener);
+		if (listListeners.size === 0 && listTimer !== null) {
+			clearInterval(listTimer);
+			listTimer = null;
+		}
+	};
+}
+
+/** The member list, asked for again every few seconds while something shows it. */
+export function useSpaceMembers(): SpaceList | null {
+	return useSyncExternalStore(watchList, () => list, () => list);
+}
+
+/** A desk or a phone a removal or a conversion names. */
+export type SpaceMemberNamed = { id: string; name: string; kind?: SpaceMemberKind };
+
+/**
+ * The member commands, sent to this computer's desk. Three are ahead of the
+ * generated contract (`spaces.remove`'s `compromised` and `dryRun`, and
+ * `spaces.convert`), so every one of them goes through here and nowhere else.
+ */
+async function askSpace(cmd: "spaces.remove" | "spaces.set_comms" | "spaces.convert", params: Record<string, unknown>): Promise<unknown> {
+	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) throw new Error("Open this computer's desk");
+	const wire = wireFor(LOCAL_DESK);
+	const answer = await (wire.command as (cmd: string, params: unknown) => Promise<unknown>).call(wire, cmd, params);
+	if (params["dryRun"] !== true) await readMembers();
+	return answer;
+}
+
+function namedOnes(answer: unknown, field: "falls" | "desks"): SpaceMemberNamed[] {
+	const rows: unknown = typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>)[field] : undefined;
+	if (!Array.isArray(rows)) throw new Error("The desk did not say what this would change.");
+	return rows.flatMap((row: { id?: unknown; deskId?: unknown; name?: unknown; kind?: SpaceMemberKind }) => {
+		const id = row?.id ?? row?.deskId;
+		return typeof id === "string" && typeof row.name === "string" ? [{ id, name: row.name, ...(row.kind ? { kind: row.kind } : {}) }] : [];
+	});
+}
+
+/**
+ * Removes a desk or a phone from the whole Space. `compromised` also removes
+ * every desk and phone it added, and whatever those added.
+ */
+export async function removeFromSpace(id: string, compromised = false): Promise<void> {
+	await askSpace("spaces.remove", compromised ? { id, compromised: true } : { id });
+}
+
+/** What removing `id` as lost or compromised would take with it. Changes nothing. */
+export async function removedWith(id: string): Promise<SpaceMemberNamed[]> {
+	return namedOnes(await askSpace("spaces.remove", { id, compromised: true, dryRun: true }), "falls");
+}
+
+/** The one switch for messages between the Space's desks. */
+export async function setSpaceComms(on: boolean): Promise<void> {
+	await askSpace("spaces.set_comms", { on });
+}
+
+/** The linked, owner-paired desks of this Space that are not members yet. Changes nothing; none when the desk cannot say. */
+export async function convertible(): Promise<SpaceMemberNamed[]> {
+	try {
+		return namedOnes(await askSpace("spaces.convert", { dryRun: true }), "desks");
+	} catch {
+		return [];
+	}
+}
+
+/** Makes those desks members, after the person said so once. */
+export async function convertSpace(): Promise<void> {
+	await askSpace("spaces.convert", {});
 }

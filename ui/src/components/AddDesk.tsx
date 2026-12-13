@@ -3,6 +3,7 @@ import { linkDeskWith } from "../deskLinks";
 import { LOCAL_DESK, useDesks, wireFor } from "../desks";
 import type { FoundDesk } from "../generated/contract";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
+import { useSpaceMembers } from "../spaces";
 import { Refusal, type Refused } from "../ui/Refusal";
 import { Segmented } from "../ui/Segmented";
 import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
@@ -35,7 +36,11 @@ function teammatesOnly(link: string): boolean {
 	}
 }
 
-/** Pair for direct access. Only a teammate invitation or a nearby desk makes a link instead. */
+/**
+ * Pair for direct access. Only a teammate invitation or a nearby desk makes a link instead.
+ * In a Space with a member list (spaces.ts) pairing is the first half of adding the desk to
+ * the Space, and Desks asks the second: a link alone adds nobody, and the page says so.
+ */
 export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: string | undefined; onOpen(deskId: string): void; finish?: Target | undefined }) {
 	const [method, setMethod] = useState<Method>("link");
 	const [link, setLink] = useState("");
@@ -45,6 +50,8 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 	const [addedRelay, setAddedRelay] = useState<string | null>(null);
 	const [code, setCode] = useState<Confirmation | null>(null);
 	const [foundRefused, setFoundRefused] = useState<Refused | null>(null);
+	const space = useSpaceMembers()?.space.name;
+	const linkOnly = space ? `This links teammates only. To add the desk to ${space}, choose Add to ${space} in Desks.` : "This links teammates only. For direct access, choose Finish setup in Desks.";
 
 	// The local desk owns discovery, even when the selected teammate lives elsewhere.
 	const local = useDesks().some((desk) => desk.id === LOCAL_DESK) ? wireFor(LOCAL_DESK) : null;
@@ -136,7 +143,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 	};
 
 	return (
-		<SettingsPage title={finish ? `Finish setup for ${finish.name}` : "Add a desk"} back={back} scope={scope}>
+		<SettingsPage title={finish ? (space ? `Add ${finish.name} to ${space}` : `Finish setup for ${finish.name}`) : "Add a desk"} back={back} scope={scope}>
 			<form onSubmit={(event) => { event.preventDefault(); submit(); }}>
 				{code ? (
 					<Group title="Code">
@@ -144,10 +151,10 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 							title={<span className="set-code selectable" data-spent={(code.found !== undefined && foundLink.taken) || undefined}>{spacedCode(code.code)}</span>}
 							detail={!code.found ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
 						/>
-						{code.deskId === undefined && <>
+						{code.deskId === undefined && (space ? <Footnote>{linkOnly}</Footnote> : <>
 							<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
 							<Footnote>For direct access, choose Finish setup in Desks.</Footnote>
-						</>}
+						</>)}
 						{refusal && <Refusal message={refusal} />}
 					</Group>
 				) : (
@@ -160,7 +167,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 								<input id="desk-link" className="field font-mono text-sm" placeholder="hotline://pair?p=…" value={link} spellCheck={false} autoComplete="off" disabled={busy}
 									onChange={(event) => { setLink(event.target.value); clearFeedback(); }} />
 								{linking && !finish ? (
-									<span className="set-hint">This links teammates only. For direct access, choose Finish setup in Desks.</span>
+									<span className="set-hint">{linkOnly}</span>
 								) : (
 									<>
 										<span className="set-hint selectable">On {finish?.name ?? "the other desk"}: Settings › Desks › Pair a desktop</span>
@@ -175,7 +182,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 								<span className="set-hint">Needs passwordless SSH access</span>
 							</FormRow>
 						)}
-						{linking && (finish ? <Refusal message={`Use a desktop invitation from ${finish.name} for direct access.`} /> : <Footnote>{SPACE_JOIN_NOTICE}</Footnote>)}
+						{linking && (finish ? <Refusal message={space ? `Use a desktop invitation from ${finish.name} to add it to ${space}.` : `Use a desktop invitation from ${finish.name} for direct access.`} /> : !space && <Footnote>{SPACE_JOIN_NOTICE}</Footnote>)}
 						{addedRelay && <Footnote tone="accent">{addedRelay}</Footnote>}
 						{refusal && <Refusal message={refusal} />}
 						{viaLink && !linking && unreachable(refusal ?? undefined) && (

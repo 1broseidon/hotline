@@ -1,0 +1,382 @@
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { activeDeskId, type Desk } from "../desks";
+import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
+import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
+import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceMemberNamed, windowDeskId } from "../spaces";
+import { Refusal } from "../ui/Refusal";
+import type { MenuEntry } from "../ui/Menu";
+import { openOnDesk } from "../useNavigation";
+import { clockTime, ComputerWord, count, shortDate } from "./settings/format";
+import { Group } from "./settings/Group";
+import { AddRow, DangerButton, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
+
+type ListedDesk = SpaceList["desks"][number];
+
+/** A removal being asked in place: a desk's two ways out, or a phone's one. */
+type Asking = { id: string; name: string; lost: boolean; phone: boolean };
+
+const KIND: Record<SpaceMemberKind, string> = { desktop: "Desktop", server: "Server", phone: "Phone" };
+
+/**
+ * What being in the Space grants a desk of this kind, in one line: the kind is
+ * the grant, so whoever adds a desk reads it before saying yes.
+ */
+export function grantWords(kind: "desktop" | "server", space: string): string {
+	return kind === "desktop" ? `It gets full access to every desk in ${space}, and they to it` : "Desktops and phones can open it; its teammates message the others";
+}
+
+/** A row's three states, one signal each: connected says nothing more. */
+const STATE: Record<ListedDesk["state"], { glyph: GlyphState; label: string; detail?: string; tone?: "warn" }> = {
+	inSpace: { glyph: "on", label: "Connected" },
+	offline: { glyph: "off", label: "Offline", detail: "Offline" },
+	needsUpdate: { glyph: "warn", label: "Needs update", detail: "Needs update", tone: "warn" },
+};
+
+/** "1:12 AM" today, "Dec 12, 1:12 AM" before: a change's own time, shown and never reasoned from. */
+function whenWords(ms: number, now = Date.now()): string {
+	const today = new Date(ms).toDateString() === new Date(now).toDateString();
+	return today ? clockTime(ms) : `${shortDate(ms, now)}, ${clockTime(ms)}`;
+}
+
+/** The first eight characters of a member's key: names are chosen by the desk being added, the key is not. */
+function keyCode(key: string): string {
+	return key.slice(0, 8);
+}
+
+const entryKey = (entry: SpaceLogEntry) => [entry.type, entry.signer, entry.subject.id, entry.subject.key, entry.ts].join(":");
+
+const SEEN = "hotline.space.seen:";
+
+function readSeen(spaceId: string): string[] {
+	try {
+		const kept: unknown = JSON.parse(localStorage.getItem(SEEN + spaceId) ?? "[]");
+		return Array.isArray(kept) ? kept.filter((one): one is string => typeof one === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Settings › Desks for a Space with a member list (0.53.0-beta.4): the
+ * person adds a desk to the Space once, and it works with every other desk
+ * there by itself. So a row is a member, in one of three states, and says
+ * nothing of links, pairings or sides. A desk leaves the whole Space from its
+ * row, in one of two ways; a phone from its own. One switch turns messages
+ * between the desks on or off for all of them, and never answers a
+ * teammate's first-contact card. What changed, and which desk signed it, is
+ * folded under Recent changes, and a change this desk did not make is said
+ * once at the head of the list until the person has seen it.
+ */
+export function SpaceMembers({
+	list,
+	desks,
+	links,
+	options,
+	lead,
+	note,
+	onAddDesk,
+}: {
+	list: SpaceList;
+	/** The desks this window can open. */
+	desks: readonly Desk[];
+	links: readonly DeskLink[];
+	/** The Space's own key at its rule's end. */
+	options: ReactNode;
+	/** What the page asks first: the Space being renamed or left, a desk being added. */
+	lead?: ReactNode;
+	/** What the last add came to, in a sentence. */
+	note?: string | null | undefined;
+	onAddDesk(): void;
+}) {
+	const space = list.space.name;
+	const self = list.desks.find((desk) => desk.self);
+	const [asking, setAsking] = useState<Asking | null>(null);
+	const [falls, setFalls] = useState<SpaceMemberNamed[] | null>(null);
+	const wanted = useRef<string | null>(null);
+	const [renaming, setRenaming] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [refusal, setRefusal] = useState<string | null>(null);
+	const [offered, setOffered] = useState<{ standing: string; desks: SpaceMemberNamed[] } | null>(null);
+	const [changes, setChanges] = useState(false);
+	const [earlier, setEarlier] = useState(false);
+	const [seen, setSeen] = useState(() => readSeen(list.space.id));
+
+	const run = async (action: () => Promise<void>) => {
+		setRefusal(null);
+		setBusy(true);
+		try {
+			await action();
+			setAsking(null);
+			setRenaming(null);
+		} catch (error) {
+			setRefusal(error instanceof Error ? error.message : String(error));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	// Asked again whenever who is in the Space or who is linked moves: either can end the offer.
+	const standing = [...list.desks.map((desk) => desk.deskId), "|", ...links.map((link) => link.deskId)].join(",");
+	useEffect(() => {
+		let active = true;
+		void convertible().then((desks) => {
+			if (active) setOffered({ standing, desks });
+		});
+		return () => {
+			active = false;
+		};
+	}, [standing]);
+
+	// An answer from before the last move offers nothing.
+	const offer = offered?.standing === standing ? offered.desks : [];
+	const linkOf = (desk: ListedDesk) => links.find((link) => link.deskId === desk.deskId);
+	const nameOf = (desk: ListedDesk) => (desk.self ? undefined : linkOf(desk)?.name) ?? shortDeskName(desk.name);
+	/** A member by the name this desk says, else the name its record gave it, else its key. */
+	const said = (id: string, key?: string): string => {
+		const desk = list.desks.find((one) => one.deskId === id);
+		if (desk) return nameOf(desk);
+		const named = list.devices.find((one) => one.id === id)?.name ?? list.records.findLast((record) => record.subject.id === id && record.subject.name)?.subject.name;
+		return named ?? (key ? keyCode(key) : "A desk no longer here");
+	};
+
+	const askRemoval = (next: Asking) => {
+		setRefusal(null);
+		setRenaming(null);
+		setFalls(null);
+		setAsking(next);
+		wanted.current = next.lost ? next.id : null;
+		if (!next.lost) return;
+		removedWith(next.id).then(
+			(gone) => {
+				if (wanted.current === next.id) setFalls(gone);
+			},
+			(error: unknown) => {
+				if (wanted.current !== next.id) return;
+				setAsking(null);
+				setRefusal(error instanceof Error ? error.message : String(error));
+			},
+		);
+	};
+
+	const removal = (one: Asking) => {
+		const also = falls ?? [];
+		const detail = one.phone
+			? "It can no longer open any desk. Pair it again to bring it back."
+			: !one.lost
+				? "It leaves every desk and phone. Add it again to bring it back."
+				: falls === null
+					? "Checking what it added…"
+					: also.length === 0
+						? `It added nothing else, so only ${one.name} goes`
+						: "Also removes what it added, and whatever those added";
+		return (
+			<section key={one.id} className="set-callout" aria-label={`Remove ${one.name}`}>
+				<div className="set-row set-ask">
+					<RowText title={one.lost ? `Remove ${one.name} as lost or compromised?` : `Remove ${one.name} from ${space}?`} detail={detail} />
+					<span className="set-end">
+						<button type="button" className="set-key set-key-inline" onClick={() => setAsking(null)}>
+							Cancel
+						</button>
+						<DangerButton disabled={busy || (one.lost && falls === null)} onClick={() => void run(() => removeFromSpace(one.id, one.lost))}>
+							{also.length > 0 ? `Remove all ${also.length + 1}` : "Remove"}
+						</DangerButton>
+					</span>
+				</div>
+				{also.length > 0 && (
+					<ul className="set-list" aria-label={`Removed with ${one.name}`}>
+						{also.map((gone) => (
+							<li key={gone.id} className="set-mono">
+								{[gone.name, gone.kind && KIND[gone.kind]].filter(Boolean).join(" · ")}
+							</li>
+						))}
+					</ul>
+				)}
+			</section>
+		);
+	};
+
+	const deskRow = (desk: ListedDesk): ReactNode => {
+		const id = windowDeskId(desk);
+		const name = nameOf(desk);
+		const link = linkOf(desk);
+		if (asking?.id === desk.deskId) return removal(asking);
+		if (renaming === desk.deskId && link)
+			return <RenameRow key={desk.deskId} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
+		const state = STATE[desk.state] ?? STATE.offline;
+		const kind = memberKind(list, desk.deskId);
+		const opens = desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
+		const entries: MenuEntry[] = [];
+		if (opens) entries.push({ kind: "item", id: "open", text: "Open", onSelect: () => openOnDesk(id, {}) });
+		if (link) entries.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.deskId) });
+		if (!desk.self) {
+			if (entries.length > 0) entries.push({ kind: "rule" });
+			const ask = (lost: boolean) => askRemoval({ id: desk.deskId, name, lost, phone: false });
+			entries.push({ kind: "item", id: "remove", text: `Remove from ${space}…`, danger: true, onSelect: () => ask(false) });
+			entries.push({ kind: "item", id: "remove-lost", text: "Remove as lost or compromised…", danger: true, onSelect: () => ask(true) });
+		}
+		return (
+			<Row
+				key={desk.deskId}
+				glyph={<Glyph state={state.glyph} label={state.label} />}
+				title={name}
+				tag={desk.self ? ComputerWord() : kind && KIND[kind]}
+				detail={[desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}
+				tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
+				tone={state.tone}
+			>
+				{entries.length > 0 && <MoreKey label={`More for ${name}`} entries={entries} />}
+			</Row>
+		);
+	};
+
+	// What needs the person stands first, then this computer; nothing else moves a row.
+	const rank = (desk: ListedDesk) => (desk.state === "needsUpdate" ? 0 : desk.self ? 1 : 2);
+	const ordered = [...list.desks].sort((a, b) => rank(a) - rank(b));
+
+	const newest = [...list.log].sort((a, b) => b.ts - a.ts);
+	const sentence = (entry: SpaceLogEntry, passive = false): string => {
+		const who = said(entry.signer);
+		const what = said(entry.subject.id, entry.subject.key);
+		const own = entry.signer === entry.subject.id;
+		if (entry.type === "setting") return `${who} changed cross-desk communications`;
+		if (entry.type === "remove") return own ? `${what} left${passive ? ` ${space}` : ""}` : passive ? `${what} was removed from ${space} by ${who}` : `${who} removed ${what}`;
+		if (own) return `${what} created ${space}`;
+		return passive ? `${what} was added to ${space} by ${who}` : `${who} added ${what}`;
+	};
+	/** A setting's line is about the Space, so it has no member's key to show. */
+	const codeOf = (entry: SpaceLogEntry) => (entry.type === "setting" ? undefined : keyCode(entry.subject.key));
+	// Someone else's admission or removal, not yet seen at this window.
+	const unseen = newest.filter((entry) => entry.type !== "setting" && entry.signer !== self?.deskId && !seen.includes(entryKey(entry)));
+	const dismiss = () => {
+		const keys = newest.map(entryKey);
+		setSeen(keys);
+		try {
+			localStorage.setItem(SEEN + list.space.id, JSON.stringify(keys));
+		} catch {
+			// Private mode: seen for this session.
+		}
+	};
+	const first = unseen[0];
+	const shownLog = earlier ? newest : newest.slice(0, 8);
+
+	return (
+		<>
+			<Group title={space} count={list.desks.length} action={options}>
+				{lead}
+				{offer.length > 0 && (
+					<section className="set-callout" aria-label={`Bring ${space} together`}>
+						<div className="set-row set-ask">
+							<Glyph state="warn" />
+							<RowText title={`Bring ${space} together`} detail={`${count(offer.length, "linked desk")} not in ${space} yet`} />
+							<span className="set-end">
+								<PrimaryButton disabled={busy} onClick={() => void run(async () => { await convertSpace(); setOffered(null); })}>
+									Bring together
+								</PrimaryButton>
+							</span>
+						</div>
+						{offer.map((desk) => (
+							<Row key={desk.id} title={shortDeskName(desk.name)} tag={desk.kind && KIND[desk.kind]} detail={desk.kind === "desktop" || desk.kind === "server" ? grantWords(desk.kind, space) : undefined} />
+						))}
+					</section>
+				)}
+				{first && (
+					<Row
+						title={sentence(first, true)}
+						tag={codeOf(first)}
+						detail={[whenWords(first.ts), unseen.length > 1 ? `${count(unseen.length - 1, "more change")} below` : undefined].filter(Boolean).join(" · ")}
+					>
+						<TextKey label="Dismiss this change" onClick={dismiss}>
+							Dismiss
+						</TextKey>
+					</Row>
+				)}
+				{ordered.map(deskRow)}
+				<AddRow label="Add a desk" onAdd={onAddDesk} />
+				{note && <Footnote tone="accent">{note}</Footnote>}
+			</Group>
+			{list.devices.length > 0 && (
+				<Group title="Phones" count={list.devices.length}>
+					{list.devices.map((phone) =>
+						asking?.id === phone.id ? (
+							removal(asking)
+						) : (
+							<Row key={phone.id} title={phone.name} tip={keyCode(list.records.findLast((record) => record.subject.id === phone.id)?.subject.key ?? "")}>
+								<TextKey danger label={`Remove ${phone.name} from ${space}`} onClick={() => askRemoval({ id: phone.id, name: phone.name, lost: false, phone: true })}>
+									Remove…
+								</TextKey>
+							</Row>
+						),
+					)}
+				</Group>
+			)}
+			<Group title={`All of ${space}`}>
+				<SwitchRow
+					title="Allow cross-desk communications"
+					detail={list.comms ? `Teammates message across every desk in ${space}` : "Nothing in or out"}
+					label={`Allow cross-desk communications in ${space}`}
+					checked={list.comms}
+					disabled={busy}
+					onChange={(on) => void run(() => setSpaceComms(on))}
+				/>
+				{newest.length > 0 && (
+					<Row title="Recent changes" detail={changes || !newest[0] ? undefined : `${sentence(newest[0])} · ${whenWords(newest[0].ts)}`}>
+						<Value mono>{newest.length}</Value>
+						<TextKey label={`${changes ? "Hide" : "Show"} recent changes`} expanded={changes} onClick={() => setChanges(!changes)}>
+							{changes ? "Hide" : "Show"}
+						</TextKey>
+					</Row>
+				)}
+				{changes && shownLog.map((entry) => (
+					<Row key={entryKey(entry)} title={sentence(entry)} tag={codeOf(entry)}>
+						<Value mono>{whenWords(entry.ts)}</Value>
+					</Row>
+				))}
+				{changes && !earlier && newest.length > shownLog.length && (
+					<Row title={count(newest.length - shownLog.length, "earlier change")}>
+						<TextKey onClick={() => setEarlier(true)}>Show</TextKey>
+					</Row>
+				)}
+			</Group>
+			{refusal !== null && <Refusal message={refusal} />}
+		</>
+	);
+}
+
+/**
+ * A linked desk's name, being changed: what this computer's desk calls it
+ * everywhere. Saved empty, it goes by its own name again. Enter saves, Esc
+ * keeps the name it had.
+ */
+export function RenameRow({ initial, space = false, busy, onSave, onCancel }: { initial: string; space?: boolean; busy: boolean; onSave(name: string): void; onCancel(): void }) {
+	const [name, setName] = useState(initial);
+	return (
+		<form
+			className="set-row set-rename"
+			onSubmit={(event) => {
+				event.preventDefault();
+				onSave(name);
+			}}
+		>
+			<input
+				className="field min-w-0 flex-1"
+				aria-label={space ? "Space name" : `Name for ${initial}`}
+				maxLength={space ? 48 : 40}
+				autoComplete="off"
+				spellCheck={false}
+				// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Rename, which wants a name typed next.
+				autoFocus
+				value={name}
+				onChange={(event) => setName(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key === "Escape") onCancel();
+				}}
+			/>
+			<span className="set-end">
+				<TextKey onClick={onCancel}>Cancel</TextKey>
+				<PrimaryButton type="submit" disabled={busy || (space && !name.trim())}>
+					Save
+				</PrimaryButton>
+			</span>
+		</form>
+	);
+}

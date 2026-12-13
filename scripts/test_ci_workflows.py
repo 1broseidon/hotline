@@ -481,6 +481,17 @@ class WorkflowInvariants(unittest.TestCase):
         overrides = nextest["profile"]["ci"].get("overrides") or []
         self.assertTrue(any(o.get("priority", 0) > 0 for o in overrides))
 
+    def test_only_windows_call_start_races_reserve_every_worker(self):
+        nextest = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text())
+        overrides = nextest["profile"]["ci"]["overrides"]
+        exclusive = [o for o in overrides if o.get("threads-required") == "num-test-threads"]
+        self.assertEqual(len(exclusive), 1)
+        rule = exclusive[0]
+        self.assertEqual(rule["platform"], "cfg(windows)")
+        self.assertEqual(rule["filter"], "package(=hotline-core) & test(voice::room::tests::lock_order::calls_started_)")
+        self.assertNotIn("retries", rule)
+        self.assertNotIn("slow-timeout", rule)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -381,9 +381,12 @@ async fn a_companion_reads_that_a_harness_is_unavailable_not_why() {
     )
     .await;
     assert_eq!(reason(&owner), "Not signed in.");
+    assert!(owner["result"][0].get("modes").is_none());
+    assert_eq!(owner["result"][2]["modes"][0]["id"], "auto");
     let phone = remote_control_answer(Seat::Phone, &handle, &log, &Parts::default(), request).await;
     assert_eq!(phone["ok"], true, "{phone}");
     assert_eq!(reason(&phone), super::PRIVATE_REASON);
+    assert!(phone["result"][2].get("modes").is_none());
     assert!(phone["result"][0].get("unavailable").is_none());
 }
 
@@ -789,4 +792,38 @@ async fn a_draft_keeps_a_plain_face_seed_and_refuses_any_other() {
     .await;
     assert_eq!(answered(&mut socket, 50).await["ok"], true);
     assert_eq!(room::roster(&log)[0].face_seed.as_deref(), Some(seed));
+}
+
+/// The phone asks for a model with the draft. Only the owner's follow-up
+/// can grant a mode, including when this agent has no running session.
+#[tokio::test]
+async fn a_mobile_model_survives_the_owners_separate_mode_choice() {
+    let handle: Arc<dyn RoomHandle> = Arc::new(Quiet::new());
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path());
+    let parts = Parts::default();
+    let id = "dbba50fe-76cf-4079-9dc0-fe2b9dc3a249";
+    let create = json!({
+        "id": 1, "cmd": "mobile.persona_create",
+        "params": {
+            "requestId": id, "name": "Ada", "backendId": "codex",
+            "modelId": "model-a", "modeId": "auto"
+        }
+    });
+    let draft = remote_control_answer(Seat::Owner, &handle, &log, &parts, create).await;
+    assert_eq!(draft["ok"], true, "{draft}");
+    assert_eq!(draft["result"]["modelId"], "model-a");
+    assert!(draft["result"].get("modeId").is_none());
+    let access = json!({
+        "id": 2, "cmd": "mobile.persona_access", "params": { "id": id, "modeId": "auto" }
+    });
+    let refused = remote_control_answer(Seat::Phone, &handle, &log, &parts, access.clone()).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(room::roster(&log)[0].mode_id.is_none());
+    let saved = remote_control_answer(Seat::Owner, &handle, &log, &parts, access).await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    let roster = room::roster(&log);
+    assert_eq!(roster.len(), 1);
+    assert_eq!(roster[0].model_id.as_deref(), Some("model-a"));
+    assert_eq!(roster[0].mode_id.as_deref(), Some("auto"));
 }

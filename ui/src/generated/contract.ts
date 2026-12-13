@@ -284,6 +284,11 @@ madeBy: FaceMaker, };
  */
 export type BackendChoice = { id: string, name: string, description: string, unavailable?: string, models?: Array<ConfigChoice>, 
 /**
+ * Permission modes this agent last offered here, for the owner to
+ * choose before a first teammate runs. No current grant is implied.
+ */
+modes?: Array<ConfigChoice>, 
+/**
  * The agent last asked to be signed in before it would open a session:
  * new on this desk, or its sign-in expired.
  */

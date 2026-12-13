@@ -380,6 +380,11 @@ impl Listing {
         (!models.is_empty()).then_some(models)
     }
 
+    pub(crate) fn modes(&self, backend_id: &str) -> Option<Vec<ConfigChoice>> {
+        let modes = &self.seen.get(backend_id)?.modes;
+        (!modes.is_empty()).then(|| modes.clone())
+    }
+
     pub(crate) fn needs_sign_in(&self, backend_id: &str) -> bool {
         self.seen.get(backend_id).is_some_and(|seen| seen.sign_in)
     }
@@ -796,6 +801,9 @@ mod tests {
         let written = std::fs::read(paths::acp_models_path(root.path())).unwrap();
         let read_back: BTreeMap<String, Seen> = serde_json::from_slice(&written).unwrap();
         assert_eq!(read_back["claude-acp"].offer(), offer);
+        let listing = Listing::read(root.path());
+        assert_eq!(listing.modes("claude-acp"), Some(offer.modes.clone()));
+        assert_eq!(listing.modes("codex-acp"), None);
         // Offered, the model it opened on has the levels it reported.
         let mut with_levels = offer;
         with_levels.models[0].efforts = Some(vec![choice("low"), choice("high")]);

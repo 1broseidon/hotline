@@ -1130,6 +1130,11 @@ async fn answered(
                         .await
                         .map(|mut list| {
                             for backend in list.as_array_mut().into_iter().flatten() {
+                                // Only owners can set modes. Keep agent-supplied
+                                // descriptions off the companion's listing too.
+                                if let Some(fields) = backend.as_object_mut() {
+                                    fields.remove("modes");
+                                }
                                 if let Some(reason) = backend.get_mut("unavailable")
                                     && !PLAIN_REASONS.contains(&reason.as_str().unwrap_or_default())
                                 {

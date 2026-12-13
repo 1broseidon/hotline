@@ -791,6 +791,7 @@ mod welcome_tests {
             description: String::new(),
             unavailable: unavailable.map(str::to_string),
             models: None,
+            modes: None,
             sign_in: None,
             checking: None,
             link: None,

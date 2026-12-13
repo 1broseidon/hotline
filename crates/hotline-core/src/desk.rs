@@ -1212,6 +1212,7 @@ impl RoomHandle for Desk {
         for backend in acp::registry::backends(root).await {
             choices.push(BackendChoice {
                 models: listing.models(&backend.id),
+                modes: listing.modes(&backend.id),
                 sign_in: listing.needs_sign_in(&backend.id).then_some(true),
                 checking: listing.first_look_under_way(&backend).then_some(true),
                 id: backend.id,
@@ -1238,6 +1239,7 @@ impl RoomHandle for Desk {
         let listing = acp::models::Listing::read(root);
         Some(BackendChoice {
             models: listing.models(&backend.id),
+            modes: listing.modes(&backend.id),
             sign_in: listing.needs_sign_in(&backend.id).then_some(true),
             checking: listing.first_look_under_way(&backend).then_some(true),
             id: backend.id,
@@ -2425,6 +2427,7 @@ fn hotline_backend_choice() -> BackendChoice {
             .to_string(),
         unavailable: None,
         models: None,
+        modes: None,
         sign_in: None,
         checking: None,
         link: None,

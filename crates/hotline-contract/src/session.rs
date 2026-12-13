@@ -523,6 +523,10 @@ pub struct BackendChoice {
     pub unavailable: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<ConfigChoice>>,
+    /// Permission modes this agent last offered here, for the owner to
+    /// choose before a first teammate runs. No current grant is implied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<ConfigChoice>>,
     /// The agent last asked to be signed in before it would open a session:
     /// new on this desk, or its sign-in expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]

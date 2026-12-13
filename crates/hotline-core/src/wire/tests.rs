@@ -1019,6 +1019,7 @@ impl RoomHandle for Quiet {
                     .to_string(),
                 unavailable: None,
                 models: None,
+                modes: None,
                 sign_in: None,
                 checking: None,
                 link: None,
@@ -1029,6 +1030,7 @@ impl RoomHandle for Quiet {
                 description: "An external harness.".to_string(),
                 unavailable: Some("Not signed in.".to_string()),
                 models: None,
+                modes: None,
                 sign_in: None,
                 checking: None,
                 link: None,
@@ -1039,6 +1041,12 @@ impl RoomHandle for Quiet {
                 description: "An external harness, ready.".to_string(),
                 unavailable: None,
                 models: None,
+                modes: Some(vec![
+                    serde_json::from_value(json!({
+                        "id": "auto", "name": "Auto"
+                    }))
+                    .unwrap(),
+                ]),
                 sign_in: None,
                 checking: None,
                 link: None,

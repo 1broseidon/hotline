@@ -414,7 +414,7 @@ async fn a_desk_added_by_a_link_has_its_windows_older_pairing_ended_with_its_mem
     .await;
     // Both are members by the link itself: there is nothing to convert.
     for desk in [&studio, &mini] {
-        let offered = desk.remote.space_convert(true).await.unwrap();
+        let offered = desk.remote.space_convert(true, None).await.unwrap();
         assert_eq!(convertible(&offered), [] as [String; 0]);
     }
     // The pairing still opens studio while the mini is a member.
@@ -422,7 +422,10 @@ async fn a_desk_added_by_a_link_has_its_windows_older_pairing_ended_with_its_mem
     let mut open = window.open(&paired(&mini), None).await.unwrap();
     assert!(open.next().await.is_some());
 
-    studio.remote.space_remove(&mini_id, false, false).unwrap();
+    studio
+        .remote
+        .space_remove(&mini_id, None, false, false)
+        .unwrap();
     // The session under the older key ends, and the key opens nothing.
     let ended = tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(Ok(Message::Text(_))) = open.next().await {}
@@ -464,7 +467,7 @@ async fn an_older_pairing_between_two_desks_a_third_converted_ends_with_the_remo
     .await;
     assert_eq!(tied(&mini), [] as [String; 0]);
 
-    studio.remote.space_convert(false).await.unwrap();
+    confirm_conversion(&studio.remote).await.unwrap();
     until("the mini and the laptop link by themselves", || {
         knows_on(&mini, &laptop_id, "Cleo") && knows_on(&laptop, &mini_id, "Bob")
     })
@@ -481,7 +484,10 @@ async fn an_older_pairing_between_two_desks_a_third_converted_ends_with_the_remo
     assert!(window.open(&at_mini, None).await.is_ok());
 
     // The laptop is stolen: removed as compromised, at studio.
-    studio.remote.space_remove(&laptop_id, true, false).unwrap();
+    studio
+        .remote
+        .space_remove(&laptop_id, None, true, false)
+        .unwrap();
     until("the mini heard the removal", || {
         mini.remote.member(&laptop_key).is_none()
     })
@@ -522,7 +528,7 @@ async fn a_link_the_person_turned_off_stays_off_through_a_conversion_and_a_later
         |desk: &Linked, other: &str| linked::record(&desk.log, other).is_some_and(|r| r.paused);
     assert!(off(&studio, &mini_id));
 
-    studio.remote.space_convert(false).await.unwrap();
+    confirm_conversion(&studio.remote).await.unwrap();
     until("the mini is a member", || {
         members_of(&mini) == keys(&[&studio, &mini])
     })
@@ -835,7 +841,7 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
 
     // What the one confirmation is asked about: the two servers, by kind,
     // and not the desk of the other Space.
-    let dry = studio.remote.space_convert(true).await.unwrap();
+    let dry = studio.remote.space_convert(true, None).await.unwrap();
     let mut offered = convertible(&dry);
     offered.sort();
     let mut both = vec![p.clone(), b.clone()];
@@ -846,7 +852,11 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
     }
     assert!(members_of(&studio).is_none(), "asking changed something");
 
-    studio.remote.space_convert(false).await.unwrap();
+    studio
+        .remote
+        .space_convert(false, dry["preview"].as_str())
+        .await
+        .unwrap();
     until("the two servers link with each other by themselves", || {
         knows_on(&powerhouse, &b, "Cleo") && knows_on(&beastie, &p, "Bob")
     })
@@ -861,7 +871,7 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
     })
     .await;
     // Nothing is left to bring together.
-    let dry = studio.remote.space_convert(true).await.unwrap();
+    let dry = studio.remote.space_convert(true, None).await.unwrap();
     assert_eq!(convertible(&dry), [] as [String; 0]);
 
     // A phone joins at the Studio's Space QR, once, and its one key opens
@@ -911,7 +921,7 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
 
     // It is compromised: removed once, at the Studio, and gone from every
     // desk and from what the phone is told.
-    studio.remote.space_remove(&c, true, false).unwrap();
+    studio.remote.space_remove(&c, None, true, false).unwrap();
     until("the removal reached both servers", || {
         [&studio, &powerhouse, &beastie].iter().all(|desk| {
             desk.remote.member(&cellar_key).is_none() && linked::record(&desk.log, &c).is_none()

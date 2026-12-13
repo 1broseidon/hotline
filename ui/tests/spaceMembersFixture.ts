@@ -17,7 +17,7 @@ export function todayAt(hours: number, minutes: number, now = Date.now()): numbe
 	return day.getTime();
 }
 
-const KEYS = {
+export const KEYS = {
 	studio: "Zk3uQ1c9xT0aYb7LmN2pRs5VwXyZ8AbCdEfGhIjKlMn",
 	powerhouse: "p0WrH8se4dK2jQ9vB6nM1xZ3cV5bN7mL0kJ8hG6fD4s",
 	beastie: "Be4st1eR7tY2uI9oP3aS6dF8gH1jK4lZ7xC0vB5nM2q",
@@ -46,7 +46,7 @@ export function dfamMembers(now = Date.now()): SpaceMembersAnswer {
 			{ deskId: "beastie", name: "Beastie", key: KEYS.beastie, state: "offline", self: false },
 			{ deskId: "mini", name: "Mini", key: KEYS.mini, state: "needsUpdate", self: false },
 		],
-		devices: [{ id: "iphone", name: "George's iPhone", kind: "phone" }],
+		devices: [{ id: "iphone", key: KEYS.phone, name: "George's iPhone", kind: "phone" }],
 		log: records.map(({ ts, signer, type, subject }, index) => ({ id: `record-${index}`, ts, signer, type, subject })),
 		comms: true,
 		records,

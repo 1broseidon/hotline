@@ -134,6 +134,7 @@ pub struct SpaceDesk {
 #[ts(export, export_to = "contract.ts")]
 pub struct SpaceDevice {
     pub id: String,
+    pub key: String,
     pub name: String,
     pub kind: SpaceMemberKind,
 }
@@ -179,9 +180,24 @@ pub struct SpaceMembers {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct SpaceMembersAnswer {
+    /// Retired identities whose removal is not fully represented in the
+    /// bounded history. These can only take access away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retired: Option<Vec<SpaceRetired>>,
     #[serde(flatten)]
     pub members: SpaceMembers,
     pub records: Vec<SpaceMemberRecord>,
+}
+
+/// A former member's identity, never an admission or a route.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceRetired {
+    pub id: String,
+    pub key: String,
+    pub kind: SpaceMemberKind,
 }
 
 /// A desk or a device a removal or a conversion names.
@@ -220,6 +236,8 @@ pub struct SpaceConvertible {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct SpaceConversion {
+    /// Return this as `expected` to confirm exactly these desks and grants.
+    pub preview: String,
     pub desks: Vec<SpaceConvertible>,
     /// A linked desk that is in the Space's member list already, while this
     /// desk has none: the Space was brought together there, so this desk

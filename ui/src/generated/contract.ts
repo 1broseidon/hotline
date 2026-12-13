@@ -796,7 +796,15 @@ silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: stri
  * Require teammate links to enter here through that relay. Omitted
  * keeps the current policy (direct first on a new desk).
  */
-linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.remove", "params": { id: string, compromised?: boolean, dryRun?: boolean, } } | { "cmd": "spaces.set_comms", "params": { on: boolean, } } | { "cmd": "spaces.convert", "params": { dryRun?: boolean, } } | { "cmd": "spaces.convert_proof", "params": { deskId: string, } } | { "cmd": "spaces.tie", "params": { deskId: string, root?: string, records?: Array<SpaceMemberRecord>, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.remove", "params": { id: string, 
+/**
+ * Match the selected key as well. An id alone must be unique.
+ */
+key?: string, compromised?: boolean, dryRun?: boolean, } } | { "cmd": "spaces.set_comms", "params": { on: boolean, } } | { "cmd": "spaces.convert", "params": { 
+/**
+ * The preview the person confirmed, required when applying.
+ */
+expected?: string, dryRun?: boolean, } } | { "cmd": "spaces.convert_proof", "params": { deskId: string, } } | { "cmd": "spaces.tie", "params": { deskId: string, root?: string, records?: Array<SpaceMemberRecord>, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
 /**
  * Only optional so a pre-0.53 desk can hear the update refusal.
  */
@@ -3709,7 +3717,11 @@ export type Space = { id: string, name: string, };
 /**
  * What `spaces.convert` with `dryRun` answers.
  */
-export type SpaceConversion = { desks: Array<SpaceConvertible>, 
+export type SpaceConversion = { 
+/**
+ * Return this as `expected` to confirm exactly these desks and grants.
+ */
+preview: string, desks: Array<SpaceConvertible>, 
 /**
  * A linked desk that is in the Space's member list already, while this
  * desk has none: the Space was brought together there, so this desk
@@ -3749,7 +3761,7 @@ export type SpaceDeskState = "inSpace" | "offline" | "needsUpdate";
 /**
  * One device of the Space, for `spaces.members`.
  */
-export type SpaceDevice = { id: string, name: string, kind: SpaceMemberKind, };
+export type SpaceDevice = { id: string, key: string, name: string, kind: SpaceMemberKind, };
 
 /**
  * What `spaces.convert_proof` answers: the Space this desk is in, as it
@@ -3865,7 +3877,12 @@ export type SpaceMembers = { space: Space, desks: Array<SpaceDesk>, devices: Arr
  * What `spaces.members` answers: the summary, and beside it the signed
  * records it was folded from, so a phone can check them itself.
  */
-export type SpaceMembersAnswer = { records: Array<SpaceMemberRecord>, space: Space, desks: Array<SpaceDesk>, devices: Array<SpaceDevice>, log: Array<SpaceLogEntry>, comms: boolean, };
+export type SpaceMembersAnswer = { 
+/**
+ * Retired identities whose removal is not fully represented in the
+ * bounded history. These can only take access away.
+ */
+retired?: Array<SpaceRetired>, records: Array<SpaceMemberRecord>, space: Space, desks: Array<SpaceDesk>, devices: Array<SpaceDevice>, log: Array<SpaceLogEntry>, comms: boolean, };
 
 /**
  * A short-lived invitation from an owned desk, only carried inside a sealed reply.
@@ -3877,6 +3894,11 @@ export type SpacePhoneMember = { deskId: string, url: string, };
  * Space with the member removed, and who of those it added would stay.
  */
 export type SpaceRemoval = { falls: Array<SpaceMemberNamed>, keeps: Array<SpaceMemberNamed>, };
+
+/**
+ * A former member's identity, never an admission or a route.
+ */
+export type SpaceRetired = { id: string, key: string, kind: SpaceMemberKind, };
 
 /**
  * What `spaces.tie` answers: the key this desk's own window operates the

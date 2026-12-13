@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { DeskLink, SpaceMembersAnswer } from "../src/generated/contract";
 import { installDom } from "./dom";
-import { DFAM, dfamMembers } from "./spaceMembersFixture";
+import { DFAM, KEYS, dfamMembers } from "./spaceMembersFixture";
 
 /*
  * Space-wide membership (0.53.0-beta.4; owner: "I add a desk to a Space once.
@@ -40,6 +40,7 @@ let falls: { id: string; name: string; kind: string }[];
 let keeps: { id: string; name: string; kind: string }[];
 let unconverted: { deskId: string; name: string; kind: string }[];
 let addFrom: string | undefined;
+let preview: string;
 
 beforeEach(() => {
 	({ dom, teardown } = installDom());
@@ -52,6 +53,7 @@ beforeEach(() => {
 	keeps = [];
 	unconverted = [];
 	addFrom = undefined;
+	preview = "reviewed";
 });
 
 afterEach(async () => {
@@ -73,7 +75,7 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 	]);
 	setActiveDesk(LOCAL_DESK);
 	const own = wireFor(LOCAL_DESK);
-	const command = spyOn(own, "command").mockImplementation((async (cmd: string, params: { id?: string; on?: boolean; dryRun?: boolean; compromised?: boolean }) => {
+	const command = spyOn(own, "command").mockImplementation((async (cmd: string, params: { id?: string; key?: string; on?: boolean; dryRun?: boolean; compromised?: boolean; expected?: string }) => {
 		asked.push({ cmd, params });
 		if (cmd === "spaces.members") {
 			if (members instanceof Error) throw members;
@@ -83,11 +85,12 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 		if (cmd === "desks.links") return links;
 		if (cmd === "spaces.remove" && params.dryRun) return { falls: params.compromised ? falls : [], keeps };
 		if (cmd === "spaces.remove" && members && !(members instanceof Error)) {
-			const gone = [params.id, ...(params.compromised ? falls.map((one) => one.id) : [])];
-			members = { ...members, desks: members.desks.filter((desk) => !gone.includes(desk.deskId)), devices: members.devices.filter((phone) => !gone.includes(phone.id)) };
+			const gone = (id: string, key: string) => (params.id === id && params.key === key) || (params.compromised && falls.some((one) => one.id === id));
+			members = { ...members, desks: members.desks.filter((desk) => !gone(desk.deskId, desk.key)), devices: members.devices.filter((phone) => !gone(phone.id, phone.key)) };
 		}
 		if (cmd === "spaces.set_comms" && members && !(members instanceof Error)) members = { ...members, comms: params.on === true };
-		if (cmd === "spaces.convert") return params.dryRun ? { desks: unconverted, ...(addFrom ? { addFrom } : {}) } : null;
+		if (cmd === "spaces.convert" && params.dryRun) return { desks: unconverted, preview, ...(addFrom ? { addFrom } : {}) };
+		if (cmd === "spaces.convert" && params.expected !== preview) throw new Error("The desks changed. Review the list again.");
 		return null;
 	}) as typeof own.command);
 	restores.push(() => command.mockRestore());
@@ -198,7 +201,7 @@ test("Remove asks first, in words, then removes the desk from the whole Space", 
 	expect(removed()).toEqual([]);
 	await press((await menu("Powerhouse")).find((one) => one.textContent === "Remove from DFAM…"));
 	await press(button("Remove", group("Remove Powerhouse")!));
-	expect(removed()).toEqual([{ id: "powerhouse" }]);
+	expect(removed()).toEqual([{ key: KEYS.powerhouse, id: "powerhouse" }]);
 	expect(rowOf(group("DFAM"), "Powerhouse")).toBeUndefined();
 	await act(async () => root.unmount());
 });
@@ -210,9 +213,9 @@ test("removing a desk that added others says in one line that they stay, and lis
 	const ask = group("Remove Beastie")!;
 	expect(ask.querySelector(".set-row-detail")?.textContent).toBe("Desks and phones it added stay.");
 	expect(ask.querySelector("li")).toBeNull();
-	expect(sent("spaces.remove")).toEqual([{ id: "beastie", dryRun: true }]);
+	expect(sent("spaces.remove")).toEqual([{ key: KEYS.beastie, id: "beastie", dryRun: true }]);
 	await press(button("Remove", ask));
-	expect(sent("spaces.remove").at(-1)).toEqual({ id: "beastie" });
+	expect(sent("spaces.remove").at(-1)).toEqual({ key: KEYS.beastie, id: "beastie" });
 	expect(rowOf(group("DFAM"), "Mini")).not.toBeUndefined();
 	await act(async () => root.unmount());
 });
@@ -225,9 +228,9 @@ test("removing a desk as lost or compromised lists what goes with it before anyt
 	expect(ask.textContent).toContain("Remove Beastie as lost or compromised?");
 	expect(ask.textContent).toContain("Also removes what it added, and whatever those added");
 	expect([...ask.querySelectorAll("li")].map((one) => one.textContent)).toEqual(["Mini · Desktop"]);
-	expect(sent("spaces.remove")).toEqual([{ id: "beastie", compromised: true, dryRun: true }]);
+	expect(sent("spaces.remove")).toEqual([{ key: KEYS.beastie, id: "beastie", compromised: true, dryRun: true }]);
 	await press(button("Remove all 2", ask));
-	expect(sent("spaces.remove")).toEqual([{ id: "beastie", compromised: true, dryRun: true }, { id: "beastie", compromised: true }]);
+	expect(sent("spaces.remove")).toEqual([{ key: KEYS.beastie, id: "beastie", compromised: true, dryRun: true }, { key: KEYS.beastie, id: "beastie", compromised: true }]);
 	expect(rowOf(group("DFAM"), "Mini")).toBeUndefined();
 	await act(async () => root.unmount());
 });
@@ -251,6 +254,19 @@ test("what a lost desk added that another desk keeps in the Space is listed seco
 	await act(async () => root.unmount());
 });
 
+test("desks that share an id have separate confirmations and only the chosen row leaves", async () => {
+	members = dfamMembers();
+	members.desks.push({ deskId: "powerhouse", key: "different-key", name: "Cabin", state: "offline", self: false, kind: "server" });
+	const { root, group, button, press, menu, sent, act } = await desksPage();
+	await press((await menu("Cabin")).find((one) => one.textContent === "Remove from DFAM…"));
+	expect(rowOf(group("DFAM"), "Powerhouse")).toBeDefined();
+	await press(button("Remove", group("Remove Cabin")!));
+	expect(sent("spaces.remove")).toEqual([{ id: "powerhouse", key: "different-key", dryRun: true }, { id: "powerhouse", key: "different-key" }]);
+	expect(rowOf(group("DFAM"), "Powerhouse")).toBeDefined();
+	expect(rowOf(group("DFAM"), "Cabin")).toBeUndefined();
+	await act(async () => root.unmount());
+});
+
 test("a phone is listed under the Space and removed from all of it", async () => {
 	const { root, group, press, button, sent, act } = await desksPage();
 	const phones = group("Phones")!;
@@ -259,7 +275,7 @@ test("a phone is listed under the Space and removed from all of it", async () =>
 	expect(sent("spaces.remove")).toEqual([]);
 	expect(group("Remove George's iPhone")!.textContent).toContain("Remove George's iPhone from DFAM?");
 	await press(button("Remove", group("Remove George's iPhone")!));
-	expect(sent("spaces.remove")).toEqual([{ id: "iphone" }]);
+	expect(sent("spaces.remove")).toEqual([{ key: KEYS.phone, id: "iphone" }]);
 	expect(group("Phones")).toBeNull();
 	await act(async () => root.unmount());
 });
@@ -336,8 +352,25 @@ test("linked desks of the Space that are not members yet are brought in together
 	expect(sent("spaces.convert")).toEqual([{ dryRun: true }]);
 	unconverted = [];
 	await press(button("Bring together", card));
-	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{}]);
+	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{ expected: "reviewed" }]);
 	expect(group("Bring DFAM together")).toBeNull();
+	await act(async () => root.unmount());
+});
+
+test("a changed grant is shown for a fresh confirmation without repeating the add", async () => {
+	unconverted = [{ deskId: "vault", name: "vault", kind: "server" }];
+	const { root, group, button, press, sent, act } = await desksPage();
+	const ask = group("Add vault to DFAM")!;
+	expect(ask.textContent).toContain("as a server?");
+	unconverted = [{ deskId: "vault", name: "vault", kind: "desktop" }];
+	preview = "changed";
+	await press(button("Add", ask));
+	const revised = group("Add vault to DFAM")!;
+	expect(revised.textContent).toContain("as a desktop?");
+	expect(revised.textContent).toContain("Review the list again.");
+	expect(sent("spaces.convert")).toEqual([{ dryRun: true }, { expected: "reviewed" }, { dryRun: true }]);
+	await press(button("Add", revised));
+	expect(sent("spaces.convert").at(-1)).toEqual({ expected: "changed" });
 	await act(async () => root.unmount());
 });
 
@@ -354,7 +387,7 @@ test("a linked desk that is then paired here is asked about once, with its kind,
 	unconverted = [];
 	await press(button("Add", ask));
 	expect(sent("desks.link")).toEqual([]);
-	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{}]);
+	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{ expected: "reviewed" }]);
 	expect(group("Add grizzly to DFAM")).toBeNull();
 	await act(async () => root.unmount());
 });
@@ -370,7 +403,7 @@ test("a Space linked desk by desk before the list offers to be brought together 
 	members = dfamMembers();
 	unconverted = [];
 	await press(button("Bring together", card));
-	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{}]);
+	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{ expected: "reviewed" }]);
 	// The list the conversion founded is what the page is drawn from next.
 	expect(group("All of DFAM")).not.toBeNull();
 	expect(group("Bring DFAM together")).toBeNull();

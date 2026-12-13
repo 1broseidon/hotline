@@ -99,9 +99,11 @@ the Space, including a desk added later, with no pairing on that desk.
   `spaces.set_comms`, `spaces.convert`, `spaces.convert_proof`, `spaces.tie`
   and `spaces.leave` are refused on its seat.
 - The desk serves at most 64 desks and 1,024 records, which are the
-  phone's own limits, so an answer is never refused for size. When a list
-  is larger the desk keeps removals first, then the admissions that stand,
-  then the rest, so a trimmed answer never brings back a removed member.
+  phone's own limits. The desk gives removals of admitted keys and their
+  admissions priority over unrelated removals. If either part does not
+  fit, or the member lost its sponsor, `retired` also names the identity
+  by id, key and kind. At most 1,024 such rows can be sent, one per
+  admission. They can only take access away.
 - Every served record carries its id as `ext.id`, and each `log` entry's
   `id` names a served record. The id is the SHA-256 of the record's signed
   bytes and is not signed itself.

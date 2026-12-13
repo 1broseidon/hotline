@@ -348,6 +348,10 @@ pub enum Command {
     #[serde(rename = "spaces.remove")]
     SpacesRemove {
         id: String,
+        /// Match the selected key as well. An id alone must be unique.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        key: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         compromised: bool,
@@ -365,6 +369,10 @@ pub enum Command {
     /// only, on a desktop.
     #[serde(rename = "spaces.convert")]
     SpacesConvert {
+        /// The preview the person confirmed, required when applying.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         dry_run: bool,

@@ -297,14 +297,19 @@ pub(crate) async fn run(
         )),
         Command::SpacesRemove {
             id,
+            key,
             compromised,
             dry_run,
-        } => remote(parts)?.space_remove(&id, compromised, dry_run),
+        } => remote(parts)?.space_remove(&id, key.as_deref(), compromised, dry_run),
         Command::SpacesSetComms { on } => {
             remote(parts)?.space_set_comms(on)?;
             Ok(Value::Null)
         }
-        Command::SpacesConvert { dry_run } => remote(parts)?.space_convert(dry_run).await,
+        Command::SpacesConvert { dry_run, expected } => {
+            remote(parts)?
+                .space_convert(dry_run, expected.as_deref())
+                .await
+        }
         // Each speaks for the pairing it came in on (`wire/socket.rs`).
         Command::SpacesConvertProof { .. } | Command::SpacesTie { .. } => {
             Err("This command requires a paired desktop.".into())

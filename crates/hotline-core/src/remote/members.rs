@@ -290,7 +290,7 @@ impl Remote {
     /// take it: a server's word about another member, say.
     fn apply(&self, record: SpaceMemberRecord) -> Result<(SpaceMemberRecord, Change), String> {
         let change = self.merge_members(vec![record.clone()])?;
-        if change.full {
+        if !change.stored && change.full {
             return Err(list::FULL.into());
         }
         if !change.stored {
@@ -397,6 +397,15 @@ impl Remote {
         let log = &self.agents().ok()?.log;
         let space = crate::spaces::current(log)?;
         let members = list::members(log, &verify).ok()??;
+        self.answer_from(space, &members, live_state)
+    }
+
+    pub(super) fn answer_from(
+        &self,
+        space: crate::contract::Space,
+        members: &Members,
+        live_state: &dyn Fn(&Member) -> SpaceDeskState,
+    ) -> Option<SpaceMembersAnswer> {
         let me = self.member_key().ok()?;
         // A desk removed from the list has no list to show.
         members.trusts(&me)?;
@@ -427,12 +436,14 @@ impl Remote {
             .devices
             .iter()
             .map(|device| SpaceDevice {
+                key: device.subject.key.clone(),
                 id: device.subject.id.clone(),
                 name: device.subject.name.clone().unwrap_or_default(),
                 kind: device.kind,
             })
             .collect();
         Some(SpaceMembersAnswer {
+            retired: None,
             members: SpaceMembers {
                 space,
                 desks,

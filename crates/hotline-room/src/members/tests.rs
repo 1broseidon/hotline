@@ -875,6 +875,8 @@ fn a_member_that_fills_the_list_with_removals_can_still_be_removed() {
     let me = world.founder.key();
     let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
     merge(&log, me, vec![mini_in], &verify).unwrap();
+    let (server, server_in) = world.admit(&world.founder, "server", Server);
+    merge(&log, me, vec![server_in], &verify).unwrap();
     let junk: Vec<SpaceMemberRecord> = (0..REMOVALS_MAX)
         .map(|index| {
             let nobody = Desk {
@@ -899,6 +901,10 @@ fn a_member_that_fills_the_list_with_removals_can_still_be_removed() {
     assert!(change.stored && !change.full, "{change:?}");
     assert_eq!(change.removed, [mini.key().to_string()]);
     assert!(trusts(&log, me, mini.key(), &verify).is_none());
+    let (_, server_out) = world.remove(&world.founder, &server, &[]);
+    let second = merge(&log, me, vec![server_out], &verify).unwrap();
+    assert!(second.stored && !second.full, "{second:?}");
+    assert_eq!(second.removed, [server.key().to_string()]);
 }
 
 #[test]

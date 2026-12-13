@@ -1099,10 +1099,17 @@ impl Remote {
         // The device's own key, and the Space member a conversion or a
         // link tied its grant to: revoking here refuses both at this desk,
         // whatever the Space's member list still says of them.
-        if let Some(grant) = s.saved.all_grants().find(|g| g.device.id == id) {
-            saved
-                .space_phone_revoked
-                .extend(grant.device.public_key.iter().chain(&grant.member).cloned());
+        let revoked = saved
+            .all_grants()
+            .find(|g| g.device.id == id)
+            .map(|grant| (grant.device.public_key.clone(), grant.member.clone()));
+        if let Some((device, member)) = revoked {
+            for key in device.into_iter().chain(member) {
+                if let Some(cancel) = s.devices.remove(&space_members::member_device(&key)) {
+                    cancel.cancel();
+                }
+                saved.space_phone_revoked.insert(key);
+            }
         }
         saved.grants.retain(|g| g.device.id != id);
         saved.relay_grants.retain(|g| g.device.id != id);

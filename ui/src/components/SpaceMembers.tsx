@@ -13,7 +13,7 @@ import { AddRow, DangerButton, Footnote, Glyph, type GlyphState, MoreKey, Primar
 type ListedDesk = SpaceList["desks"][number];
 
 /** A removal being asked in place: a desk's two ways out, or a phone's one. */
-type Asking = { id: string; name: string; lost: boolean; phone: boolean };
+type Asking = { id: string; key: string; name: string; lost: boolean; phone: boolean };
 
 const KIND: Record<SpaceMemberKind, string> = { desktop: "Desktop", server: "Server", phone: "Phone" };
 
@@ -92,7 +92,7 @@ export function SpaceMembers({
 	const self = list.desks.find((desk) => desk.self);
 	const [asking, setAsking] = useState<Asking | null>(null);
 	const [read, setRead] = useState<SpaceRemovalRead | null>(null);
-	const wanted = useRef<string | null>(null);
+	const wanted = useRef<Asking | null>(null);
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -114,7 +114,8 @@ export function SpaceMembers({
 		}
 	};
 
-	const linkOf = (desk: ListedDesk) => links.find((link) => link.deskId === desk.deskId);
+	const sharedId = (desk: ListedDesk) => list.desks.some((other) => other.deskId === desk.deskId && other.key !== desk.key);
+	const linkOf = (desk: ListedDesk) => sharedId(desk) ? undefined : links.find((link) => link.deskId === desk.deskId);
 	const nameOf = (desk: ListedDesk) => (desk.self ? undefined : linkOf(desk)?.name) ?? shortDeskName(desk.name);
 	/** A member by the name this desk says, else the name its record gave it, else its key. */
 	const said = (id: string, key?: string): string => {
@@ -129,15 +130,15 @@ export function SpaceMembers({
 		setRenaming(null);
 		setRead(null);
 		setAsking(next);
-		wanted.current = next.phone ? null : next.id;
+		wanted.current = next;
 		if (next.phone) return;
-		removedWith(next.id, next.lost).then(
+		removedWith(next.id, next.key, next.lost).then(
 			(answer) => {
-				if (wanted.current === next.id) setRead(answer);
+				if (wanted.current === next) setRead(answer);
 			},
 			(error: unknown) => {
 				// A plain removal is asked without the reading; only the lost one waits on it.
-				if (wanted.current !== next.id || !next.lost) return;
+				if (wanted.current !== next || !next.lost) return;
 				setAsking(null);
 				setRefusal(error instanceof Error ? error.message : String(error));
 			},
@@ -165,14 +166,14 @@ export function SpaceMembers({
 						? `It added nothing else, so only ${one.name} goes`
 						: "Also removes what it added, and whatever those added";
 		return (
-			<section key={one.id} className="set-callout" aria-label={`Remove ${one.name}`}>
+			<section key={one.key} className="set-callout" aria-label={`Remove ${one.name}`}>
 				<div className="set-row set-ask">
 					<RowText title={one.lost ? `Remove ${one.name} as lost or compromised?` : `Remove ${one.name} from ${space}?`} detail={detail} />
 					<span className="set-end">
 						<button type="button" className="set-key set-key-inline" onClick={() => setAsking(null)}>
 							Cancel
 						</button>
-						<DangerButton disabled={busy || (one.lost && read === null)} onClick={() => void run(() => removeFromSpace(one.id, one.lost))}>
+						<DangerButton disabled={busy || (one.lost && read === null)} onClick={() => void run(() => removeFromSpace(one.id, one.key, one.lost))}>
 							{also.length > 0 ? `Remove all ${also.length + 1}` : "Remove"}
 						</DangerButton>
 					</span>
@@ -198,28 +199,28 @@ export function SpaceMembers({
 		const id = windowDeskId(desk);
 		const name = nameOf(desk);
 		const link = linkOf(desk);
-		if (asking?.id === desk.deskId) return removal(asking);
+		if (asking?.key === desk.key && asking.id === desk.deskId) return removal(asking);
 		if (renaming === desk.deskId && link)
-			return <RenameRow key={desk.deskId} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
+			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
 		const state = STATE[desk.state] ?? STATE.offline;
-		const kind = memberKind(list, desk.deskId);
-		const opens = desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
+		const kind = memberKind(list, desk);
+		const opens = !sharedId(desk) && desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
 		const entries: MenuEntry[] = [];
 		if (opens) entries.push({ kind: "item", id: "open", text: "Open", onSelect: () => openOnDesk(id, {}) });
 		if (link) entries.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.deskId) });
 		if (!desk.self) {
 			if (entries.length > 0) entries.push({ kind: "rule" });
-			const ask = (lost: boolean) => askRemoval({ id: desk.deskId, name, lost, phone: false });
+			const ask = (lost: boolean) => askRemoval({ id: desk.deskId, key: desk.key, name, lost, phone: false });
 			entries.push({ kind: "item", id: "remove", text: `Remove from ${space}…`, danger: true, onSelect: () => ask(false) });
 			entries.push({ kind: "item", id: "remove-lost", text: "Remove as lost or compromised…", danger: true, onSelect: () => ask(true) });
 		}
 		return (
 			<Row
-				key={desk.deskId}
+				key={desk.key}
 				glyph={<Glyph state={state.glyph} label={state.label} />}
 				title={name}
 				tag={desk.self ? ComputerWord() : kind && KIND[kind]}
-				detail={[desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}
+				detail={[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}
 				tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
 				tone={state.tone}
 			>
@@ -281,11 +282,11 @@ export function SpaceMembers({
 			{list.devices.length > 0 && (
 				<Group title="Phones" count={list.devices.length}>
 					{list.devices.map((phone) =>
-						asking?.id === phone.id ? (
+						asking?.key === phone.key && asking.id === phone.id ? (
 							removal(asking)
 						) : (
-							<Row key={phone.id} title={phone.name} tip={keyCode(list.records.findLast((record) => record.subject.id === phone.id)?.subject.key ?? "")}>
-								<TextKey danger label={`Remove ${phone.name} from ${space}`} onClick={() => askRemoval({ id: phone.id, name: phone.name, lost: false, phone: true })}>
+							<Row key={phone.key} title={phone.name} tip={keyCode(phone.key)} detail={list.devices.some((other) => other.id === phone.id && other.key !== phone.key) ? keyCode(phone.key) : undefined}>
+								<TextKey danger label={`Remove ${phone.name} from ${space}`} onClick={() => askRemoval({ id: phone.id, key: phone.key, name: phone.name, lost: false, phone: true })}>
 									Remove…
 								</TextKey>
 							</Row>
@@ -360,10 +361,11 @@ export function BringTogether({ space, standing }: { space: string; standing: st
 		setRefusal(null);
 		setBusy(true);
 		try {
-			await convertSpace();
+			await convertSpace(offer.preview);
 			setOffered(null);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
+			setOffered({ standing, offer: await convertible() });
 		} finally {
 			setBusy(false);
 		}

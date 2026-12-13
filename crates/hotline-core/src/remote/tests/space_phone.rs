@@ -280,7 +280,9 @@ async fn a_desk_removed_from_the_space_is_left_out_of_a_phones_sync_and_of_a_sca
     let offered: crate::contract::SpacePhoneMember =
         serde_json::from_value(members[0].clone()).unwrap();
 
-    home.remote.space_remove(&server_id, false, false).unwrap();
+    home.remote
+        .space_remove(&server_id, None, false, false)
+        .unwrap();
     assert_eq!(crate::remote::relay::paired(home.root.path()).len(), 1);
     let empty = json!({"id": space.id, "members": []});
     assert_eq!(sync(&home, &private).await["result"], empty);

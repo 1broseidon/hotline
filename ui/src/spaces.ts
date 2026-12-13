@@ -195,10 +195,8 @@ export function windowDeskId(desk: Pick<ListedDesk, "deskId" | "self">): string 
 }
 
 /** What kind of computer a member is, as the record that admitted it says. */
-export function memberKind(from: SpaceList, id: string): SpaceMemberKind | undefined {
-	const device = from.devices.find((one) => one.id === id);
-	if (device) return device.kind;
-	return from.records.findLast((record) => record.type === "desk" && record.subject.id === id)?.subject.kind;
+export function memberKind(from: SpaceList, desk: ListedDesk): SpaceMemberKind | undefined {
+	return desk.kind ?? from.records.findLast((record) => record.type === "desk" && record.subject.id === desk.deskId && record.subject.key === desk.key)?.subject.kind;
 }
 
 function validList(answer: unknown): answer is SpaceList {
@@ -209,7 +207,7 @@ function validList(answer: unknown): answer is SpaceList {
 	const named = (one: { name?: unknown }) => typeof one?.name === "string";
 	return desks!.filter((desk) => desk?.self === true).length === 1
 		&& desks!.every((desk) => named(desk) && typeof desk.deskId === "string" && typeof desk.key === "string")
-		&& devices!.every((device) => named(device) && typeof device.id === "string")
+		&& devices!.every((device) => named(device) && typeof device.id === "string" && typeof device.key === "string" && device.key.length > 0)
 		&& log!.every((entry) => typeof entry?.signer === "string" && typeof entry.subject?.id === "string")
 		&& records!.every((record) => typeof record?.subject?.id === "string");
 }
@@ -238,7 +236,7 @@ async function readMembers(): Promise<void> {
 	}
 	if (listRequest !== request) return;
 	const here = validList(answer) ? answer.desks.find((desk) => desk.self) : undefined;
-	publishList(validList(answer) && here && memberKind(answer, here.deskId) === "desktop" ? answer : null);
+	publishList(validList(answer) && here && memberKind(answer, here) === "desktop" ? answer : null);
 }
 
 function watchList(listener: () => void) {
@@ -290,16 +288,16 @@ function namedOnes(answer: unknown, field: "falls" | "keeps" | "desks"): SpaceMe
  * Removes a desk or a phone from the whole Space. `compromised` also removes
  * every desk and phone it added, and whatever those added.
  */
-export async function removeFromSpace(id: string, compromised = false): Promise<void> {
-	await askSpace("spaces.remove", compromised ? { id, compromised: true } : { id });
+export async function removeFromSpace(id: string, key: string, compromised = false): Promise<void> {
+	await askSpace("spaces.remove", compromised ? { id, key, compromised: true } : { id, key });
 }
 
 /** Who leaves with a member removed, and who of those it added stays. */
 export type SpaceRemovalRead = { falls: SpaceMemberNamed[]; keeps: SpaceMemberNamed[] };
 
 /** What removing `id` would take with it, plainly or as lost or compromised, and what it added that stays. Changes nothing. */
-export async function removedWith(id: string, compromised: boolean): Promise<SpaceRemovalRead> {
-	const answer = await askSpace("spaces.remove", { id, ...(compromised ? { compromised: true } : {}), dryRun: true });
+export async function removedWith(id: string, key: string, compromised: boolean): Promise<SpaceRemovalRead> {
+	const answer = await askSpace("spaces.remove", { id, key, ...(compromised ? { compromised: true } : {}), dryRun: true });
 	return { falls: namedOnes(answer, "falls"), keeps: namedOnes(answer, "keeps") };
 }
 
@@ -313,20 +311,21 @@ export async function setSpaceComms(on: boolean): Promise<void> {
  * where a linked desk already keeps the Space's list and this desk has none,
  * the name of that desk, which is where this one is added from.
  */
-export type SpaceOffer = { desks: SpaceMemberNamed[]; addFrom?: string };
+export type SpaceOffer = { desks: SpaceMemberNamed[]; preview: string; addFrom?: string };
 
 /** What bringing the Space together here would do. Changes nothing; nothing when the desk cannot say. */
 export async function convertible(): Promise<SpaceOffer> {
 	try {
 		const answer = await askSpace("spaces.convert", { dryRun: true });
-		const from = (answer as { addFrom?: unknown } | null)?.addFrom;
-		return { desks: namedOnes(answer, "desks"), ...(typeof from === "string" && from !== "" ? { addFrom: from } : {}) };
+		const { addFrom: from, preview } = answer as { addFrom?: unknown; preview?: unknown };
+		if (typeof preview !== "string" || !preview) return { desks: [], preview: "" };
+		return { desks: namedOnes(answer, "desks"), preview, ...(typeof from === "string" && from !== "" ? { addFrom: from } : {}) };
 	} catch {
-		return { desks: [] };
+		return { desks: [], preview: "" };
 	}
 }
 
-/** Makes those desks members, after the person said so once. */
-export async function convertSpace(): Promise<void> {
-	await askSpace("spaces.convert", {});
+/** Confirm only the identities and permissions shown in the preview. */
+export async function convertSpace(expected: string): Promise<void> {
+	await askSpace("spaces.convert", { expected });
 }

@@ -1002,8 +1002,10 @@ fn union(
         (true, removals > REMOVALS_MAX),
         (false, count(&after, false) > RECORDS_MAX),
     ];
-    let full = over.iter().any(|(_, over)| *over);
-    if full {
+    // A previous member removal may already have put the list over
+    // quota. Report full only when this merge actually refuses a record.
+    let mut full = false;
+    if over.iter().any(|(_, over)| *over) {
         // Leave out the new records of the kind there is no room for, then
         // ask again: a record signed under one left out goes with it.
         let kept: Vec<SpaceMemberRecord> = after
@@ -1016,6 +1018,7 @@ fn union(
             })
             .map(|(_, record)| record.clone())
             .collect();
+        full = kept.len() < after.records.len();
         after = evaluate(&held.space, root, &kept, verify);
     }
     let events: Vec<Value> = after

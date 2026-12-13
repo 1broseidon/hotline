@@ -32,7 +32,7 @@ const STEP_WITHIN: Duration = Duration::from_secs(10);
 
 /// The id a member's sessions run under here: it holds no grant, so no
 /// grant's id. A hash, because the id names a folder.
-fn member_device(key: &str) -> String {
+pub(super) fn member_device(key: &str) -> String {
     format!("{MEMBER_DEVICE}{}", hash(key))
 }
 const MEMBER_DEVICE: &str = "member-";
@@ -42,34 +42,73 @@ const MEMBER_DEVICE: &str = "member-";
 const SERVED_DESKS: usize = 64;
 const SERVED_RECORDS: usize = 1024;
 
-/// The records of a list as one answer serves them, each with its id in
-/// `ext.id`, and no more than [`SERVED_RECORDS`]. When the list holds more,
-/// what is kept is the same on every desk and at every ask: removals first,
-/// because a removal a phone never hears is a desk it goes on trusting;
-/// then the admissions that make the members now; then the rest. Within
-/// each, by record id.
+/// Keep the removal and the admission together ahead of unrelated
+/// removals. An older phone pin needs both the key and the original id.
+/// If even those records do not fit, or a member lost its only sponsor,
+/// `retired` carries the missing denial without granting anything.
 pub(super) fn served(
     mut records: Vec<(String, SpaceMemberRecord)>,
     standing: &std::collections::HashSet<&str>,
-) -> Vec<SpaceMemberRecord> {
-    records.sort_by_cached_key(|(id, record)| {
-        let class = if record.record_type == SpaceMemberType::Remove {
-            0
-        } else if standing.contains(id.as_str()) {
-            1
-        } else {
-            2
+) -> (Vec<SpaceMemberRecord>, Vec<crate::contract::SpaceRetired>) {
+    use SpaceMemberType::{Desk, Device, Remove};
+    use std::collections::{HashMap, HashSet};
+    let admitted: HashSet<_> = records
+        .iter()
+        .filter(|(_, r)| matches!(r.record_type, Desk | Device))
+        .map(|(_, r)| r.subject.key.clone())
+        .collect();
+    let active: HashSet<_> = records
+        .iter()
+        .filter(|(id, _)| standing.contains(id.as_str()))
+        .map(|(_, r)| r.subject.key.clone())
+        .collect();
+    let mut marks = HashMap::<String, usize>::new();
+    for (_, r) in &records {
+        if r.record_type == Remove {
+            *marks.entry(r.subject.key.clone()).or_default() += 1;
+        }
+    }
+    records.sort_by_cached_key(|(id, r)| {
+        let class = match r.record_type {
+            Remove if admitted.contains(&r.subject.key) => 0,
+            _ if standing.contains(id.as_str()) => 1,
+            Desk | Device if marks.contains_key(&r.subject.key) => 2,
+            Remove => 3,
+            _ => 4,
         };
         (class, id.clone())
     });
-    records.truncate(SERVED_RECORDS);
-    records
+    for (_, r) in records.iter().take(SERVED_RECORDS) {
+        if r.record_type == Remove
+            && let Some(left) = marks.get_mut(&r.subject.key)
+        {
+            *left -= 1;
+        }
+    }
+    let mut retired = Vec::new();
+    for (index, (_, record)) in records.iter().enumerate() {
+        let s = &record.subject;
+        if matches!(record.record_type, Desk | Device)
+            && !active.contains(&s.key)
+            && (index >= SERVED_RECORDS || marks.get(&s.key) != Some(&0))
+            && let Some(kind) = s.kind
+        {
+            retired.push(crate::contract::SpaceRetired {
+                id: s.id.clone(),
+                key: s.key.clone(),
+                kind,
+            });
+        }
+    }
+    let kept = records
         .into_iter()
+        .take(SERVED_RECORDS)
         .map(|(id, mut record)| {
             record.ext.insert("id".into(), id.into());
             record
         })
-        .collect()
+        .collect();
+    (kept, retired)
 }
 
 fn named(member: &Member) -> SpaceMemberNamed {
@@ -252,9 +291,10 @@ impl Remote {
     /// answer whole (`docs/contract/phone.md`): at most [`SERVED_DESKS`]
     /// desk rows and [`SERVED_RECORDS`] records, chosen by [`served`].
     pub(crate) fn space_members_served(&self) -> Option<SpaceMembersAnswer> {
-        let mut answer = self.members_answer_with(&|member| self.member_state(member))?;
-        let me = self.noise_key().ok()?;
+        let space = crate::spaces::current(&self.agents().ok()?.log)?;
         let list = self.space_list().ok()?;
+        let mut answer = self.answer_from(space, &list, &|member| self.member_state(member))?;
+        let me = self.noise_key().ok()?;
         let standing: std::collections::HashSet<&str> = list
             .desks
             .iter()
@@ -265,7 +305,9 @@ impl Remote {
         for record in std::mem::take(&mut answer.records) {
             records.push((list::record_id(&record)?, record));
         }
-        answer.records = served(records, &standing);
+        let (kept, retired) = served(records, &standing);
+        answer.records = kept;
+        answer.retired = (!retired.is_empty()).then_some(retired);
         for record in &mut answer.records {
             if record.record_type == SpaceMemberType::Desk {
                 let mut reach = self.member_reach(&record.subject.key);
@@ -298,21 +340,22 @@ impl Remote {
         self.members_answer().is_some()
     }
 
-    /// The one member `id` names: a desk's id or a device's. Two members
-    /// may share an id, which is a label their admissions chose, and then
-    /// the id names neither.
-    fn member_named(&self, id: &str) -> Result<Member, String> {
+    /// The selected key must still have this id. Older callers can name
+    /// an id alone only when it identifies a single member.
+    fn member_named(&self, id: &str, key: Option<&str>) -> Result<Member, String> {
         let members = self.space_list()?;
         let mut found = members
             .desks
             .iter()
             .chain(&members.devices)
-            .filter(|member| member.subject.id == id);
+            .filter(|member| {
+                member.subject.id == id && key.is_none_or(|key| member.subject.key == key)
+            });
         match (found.next(), found.next()) {
             (Some(member), None) => Ok(member.clone()),
             (None, _) => Err(NOT_A_MEMBER.into()),
             (Some(_), Some(_)) => {
-                Err("Two members of this Space share that id. Remove it at the desk that added it, after renaming one.".into())
+                Err("Two members share that id. Choose the member in Settings → Desks.".into())
             }
         }
     }
@@ -323,13 +366,14 @@ impl Remote {
     pub(crate) fn space_remove(
         self: &Arc<Self>,
         id: &str,
+        key: Option<&str>,
         compromised: bool,
         dry_run: bool,
     ) -> Result<Value, String> {
         if self.served.is_some() {
             return Err(AT_A_DESKTOP.into());
         }
-        let member = self.member_named(id)?;
+        let member = self.member_named(id, key)?;
         let key = member.subject.key;
         if key == self.noise_key()? {
             return Err("To take this desk out of the Space, leave the Space here.".into());
@@ -801,7 +845,11 @@ impl Remote {
     /// a root while this one has none founded the Space's list already:
     /// this desk founds no second one (two roots for one Space id never
     /// merge), changes nothing, and names the desk to be added from.
-    pub(crate) async fn space_convert(self: &Arc<Self>, dry_run: bool) -> Result<Value, String> {
+    pub(crate) async fn space_convert(
+        self: &Arc<Self>,
+        dry_run: bool,
+        expected: Option<&str>,
+    ) -> Result<Value, String> {
         if self.served.is_some() {
             return Err(AT_A_DESKTOP.into());
         }
@@ -824,6 +872,25 @@ impl Remote {
                 Ok(None) | Err(_) => {}
             }
         }
+        // A sleeping desk can answer between the preview and the click.
+        // Bind the question to the Space, the identities and the grants,
+        // independent of offer order, signatures and dialling addresses.
+        let mut reviewed = joins
+            .iter()
+            .map(|(pair, _, offer)| {
+                (
+                    &offer.space,
+                    &pair.desk.desk_id,
+                    &pair.name,
+                    &pair.desk.desk_key,
+                    &offer.sign_key,
+                    &offer.subject.kind,
+                    &offer.root,
+                )
+            })
+            .collect::<Vec<_>>();
+        reviewed.sort_unstable_by_key(|row| row.1);
+        let preview = hash(&serde_json::to_string(&reviewed).map_err(message)?);
         if dry_run {
             let desks = if add_from.is_some() {
                 Vec::new()
@@ -837,10 +904,17 @@ impl Remote {
                     })
                     .collect()
             };
-            return Ok(json!(SpaceConversion { desks, add_from }));
+            return Ok(json!(SpaceConversion {
+                desks,
+                add_from,
+                preview
+            }));
         }
         if let Some(name) = add_from {
             return Err(format!("Add this desk from {name}."));
+        }
+        if expected != Some(preview.as_str()) {
+            return Err("The desks changed. Review the list again.".into());
         }
         let mut failed = silent;
         if !joins.is_empty() {

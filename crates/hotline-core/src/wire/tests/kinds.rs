@@ -544,12 +544,16 @@ fn space_sync_and_admission_require_opposite_authenticated_seats() {
 #[test]
 fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
     let remove = Command::SpacesRemove {
+        key: None,
         id: "desk".into(),
         compromised: false,
         dry_run: false,
     };
     let comms = Command::SpacesSetComms { on: true };
-    let convert = Command::SpacesConvert { dry_run: false };
+    let convert = Command::SpacesConvert {
+        dry_run: false,
+        expected: None,
+    };
     let members = Command::SpacesMembers {};
     let tie = Command::SpacesTie {
         desk_id: "desk".into(),

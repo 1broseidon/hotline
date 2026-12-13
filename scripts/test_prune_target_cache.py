@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from prune_target_cache import commands_for, extract_live_hashes, merge_live, prune_target
+from prune_target_cache import collect_live, extract_live_hashes, merge_live, prune_target
 
 
 def artifact(filenames=None, executable=None, out_dir=None):
@@ -96,21 +96,43 @@ class PruneTargetCacheTests(unittest.TestCase):
             self.assertEqual(freed, 6)
             self.assertTrue(stale.exists())
 
-    def test_desktop_mode_matches_ci_clippy_and_test_commands(self):
-        cmds = commands_for("desktop", None)
-        self.assertEqual(len(cmds), 3)
-        self.assertEqual(cmds[0][:3], ["cargo", "clippy", "--workspace"])
-        self.assertEqual(cmds[0][-3:], ["--", "-D", "warnings"])
-        self.assertEqual(cmds[1][:3], ["cargo", "test", "--workspace"])
-        self.assertIn("hotline-contract", cmds[2])
+    def test_desktop_needs_every_completed_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            target = logs / 'target'
+            for index, name in enumerate(('clippy', 'contract', 'nextest')):
+                path = logs / f'cargo-{name}.jsonl'
+                unit = artifact([f'{target}/debug/build/syn/{index:016x}/libsyn.rlib'])
+                path.write_text(unit + '\n{"reason":"build-finished","success":true}\n', encoding='utf-8')
+            self.assertEqual(collect_live('desktop', logs, target),
+                             {'debug': {'syn': {f'{i:016x}' for i in range(3)}}})
+            for invalid in [unit, unit + '\n{"reason":"build-finished","success":false}',
+                            unit + '\n{"reason":"compiler-artifact"\n{"reason":"build-finished","success":true}',
+                            '{"reason":"build-finished","success":true}']:
+                path.write_text(invalid, encoding='utf-8')
+                self.assertIsNone(collect_live('desktop', logs, target))
+            path.unlink()
+            self.assertIsNone(collect_live('desktop', logs, target))
 
-    def test_release_mode_matches_tauri_custom_protocol_build(self):
-        cmds = commands_for("release", "aarch64-apple-darwin")
-        self.assertEqual(len(cmds), 1)
-        self.assertIn("tauri/custom-protocol", cmds[0])
-        self.assertIn("--bins", cmds[0])
-        self.assertIn("--target", cmds[0])
-        self.assertIn("aarch64-apple-darwin", cmds[0])
+    def test_release_reads_windows_utf8_and_crlf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            path = logs / 'cargo-release.jsonl'
+            unit = artifact(out_dir=r'C:\桌\target\x86_64-pc-windows-msvc\release\build\ring\0123456789abcdef\out')
+            path.write_bytes(('Build → Á\r\n' + unit + '\r\n{"reason":"build-finished","success":true}\r\n').encode())
+            self.assertEqual(collect_live('release', logs, logs / 'target'),
+                             {'x86_64-pc-windows-msvc/release': {'ring': {'0123456789abcdef'}}})
+            path.write_bytes(b'\xff')
+            self.assertIsNone(collect_live('release', logs, logs / 'target'))
+
+    def test_log_paths_cannot_select_an_external_build_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'target'
+            target.mkdir()
+            victim = target.parent / 'build' / 'ring' / '0123456789abcdef'
+            victim.mkdir(parents=True)
+            prune_target(target, {'..': {'ring': {'aaaaaaaaaaaaaaaa'}}})
+            self.assertTrue(victim.exists())
 
     def test_merge_live_unions_hashes_across_commands(self):
         a = {"debug": {"tokio": {"0123456789abcdef"}}}

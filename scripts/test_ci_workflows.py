@@ -342,6 +342,24 @@ class WorkflowInvariants(unittest.TestCase):
                 )
         self.assertEqual(set(saving_jobs), {"ci.yml:check", "maintenance.yml:release-cache"})
 
+    def test_pruning_uses_real_build_streams_with_pipefail(self):
+        for job, mode, names in [
+            (self.ci["jobs"]["check"], "desktop", ["clippy", "nextest", "contract"]),
+            (self.maint["jobs"]["release-cache"], "release", ["release"]),
+        ]:
+            steps = job["steps"]
+            for name in names:
+                filename = f'"$RUNNER_TEMP/cargo-{name}.jsonl"'
+                capture, = [step for step in steps if filename in str(step.get("run", ""))]
+                # Actions' explicit bash shell sets -eo pipefail, including on Windows.
+                self.assertEqual(capture["shell"], "bash")
+                flag = "--cargo-message-format json-render-diagnostics" if name == "nextest" else "--message-format=json-render-diagnostics"
+                self.assertIn(flag, capture["run"])
+                self.assertIn("tee " + filename, capture["run"])
+            self.assertIn(f'--mode {mode} --logs "$RUNNER_TEMP"', steps[-1]["run"])
+            self.assertIn("--dry-run", steps[-1]["run"])
+            self.assertIn("pull_request", steps[-1]["if"])
+
     def test_required_ci_gates_and_platforms_are_preserved(self):
         self.assertEqual(
             set(self.ci["jobs"].keys()),
@@ -371,7 +389,7 @@ class WorkflowInvariants(unittest.TestCase):
         )
         check_runs = "\n".join(str(s.get("run") or "") for s in check["steps"])
         for required in (
-            "cargo clippy --workspace --all-targets --locked -- -D warnings",
+            "cargo clippy --workspace --all-targets --locked --message-format=json-render-diagnostics -- -D warnings",
             "cargo nextest run --workspace --locked --profile ci",
             "cargo test -p hotline-contract --locked",
             "scripts/flaky_tests.py",

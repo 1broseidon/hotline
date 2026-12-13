@@ -9,16 +9,12 @@ feature-set change adds new `<hash16>` directories beside old ones, growing
 each cache by 350-600 MB per bump until the repository crosses GitHub's 10 GiB
 cap and evicts active caches.
 
-Running this right before `Swatinem/rust-cache@v2`'s post-job save asks Cargo
-(`--message-format=json`) for the exact live `(profile_rel, package, hash16)`
-units of the job's commands, deletes every other `<hash16>` directory inside
-those `build/` roots, and removes `target/sherpa-onnx-prebuilt`,
-`sherpa-onnx-sys` (which every CI job deletes right after restore anyway), and
-ephemeral nextest/timings directories. If a Cargo query fails or reports no
-units, hash pruning is skipped safely without failing the job.
+Read the actual build's UTF-8 Cargo messages, not a second, subtly different
+build. A missing or incomplete stream keeps all dependency hashes. Always
+remove unpacked speech artifacts (discarded on restore) and ephemeral output.
 
-    python3 scripts/prune_target_cache.py --mode desktop [--dry-run]
-    python3 scripts/prune_target_cache.py --mode release --target <triple> [--dry-run]
+    python3 scripts/prune_target_cache.py --mode desktop --logs DIR [--dry-run]
+    python3 scripts/prune_target_cache.py --mode release --logs DIR [--dry-run]
 """
 import argparse
 import json
@@ -26,7 +22,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 
 HASH_DIR = re.compile(r"^[0-9a-f]{16}$")
@@ -44,12 +39,13 @@ def extract_live_hashes(json_stream: str, target_dir: Path) -> dict[str, dict[st
     prefix = root + "/"
     live: dict[str, dict[str, set[str]]] = {}
 
-    for line in json_stream.splitlines():
+    for line in json_stream.split("\n"):
         if not line.startswith("{"):
             continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
+        # A torn record may hide a live dependency even if the final
+        # build-finished line survived. Let collect_live reject the stream.
+        msg = json.loads(line)
+        if msg.get("reason") not in ("compiler-artifact", "build-script-executed"):
             continue
         paths = list(msg.get("filenames") or [])
         if msg.get("executable"):
@@ -148,11 +144,12 @@ def prune_target(
         return removed_hashes, removed_other, freed
 
     for profile_rel, keep_pkgs in live.items():
+        # Never let a path printed by a build select a deletion root.
         build_dir = target_dir / Path(profile_rel) / "build"
-        if not build_dir.is_dir():
+        if build_dir not in _find_build_dirs(target_dir):
             continue
         for pkg_dir in build_dir.iterdir():
-            if not pkg_dir.is_dir() or pkg_dir.name in ALWAYS_DROP_PKGS:
+            if pkg_dir.is_symlink() or not pkg_dir.is_dir() or pkg_dir.name in ALWAYS_DROP_PKGS:
                 continue
             keep_hashes = keep_pkgs.get(pkg_dir.name)
             if not keep_hashes:
@@ -179,62 +176,46 @@ def _find_build_dirs(target_dir: Path) -> list[Path]:
     if not target_dir.is_dir():
         return found
     for child in target_dir.iterdir():
-        if not child.is_dir():
+        if child.is_symlink() or not child.is_dir():
             continue
         direct = child / "build"
-        if direct.is_dir():
+        if direct.is_dir() and not direct.is_symlink():
             found.append(direct)
         for grand in child.iterdir():
-            if grand.is_dir():
+            if grand.is_dir() and not grand.is_symlink():
                 nested = grand / "build"
-                if nested.is_dir():
+                if nested.is_dir() and not nested.is_symlink():
                     found.append(nested)
     return found
 
 
-def commands_for(mode: str, target: str | None) -> list[list[str]]:
-    if mode == "desktop":
-        return [
-            ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--offline", "--message-format=json", "--", "-D", "warnings"],
-            ["cargo", "test", "--workspace", "--locked", "--offline", "--no-run", "--message-format=json"],
-            ["cargo", "test", "-p", "hotline-contract", "--locked", "--offline", "--no-run", "--message-format=json"],
-        ]
-    if mode == "release":
-        cmd = [
-            "cargo", "build",
-            "--manifest-path", "crates/hotline-app/Cargo.toml",
-            "--release",
-            "--bins",
-            "--features", "tauri/custom-protocol",
-            "--locked", "--offline",
-            "--message-format=json",
-        ]
-        if target:
-            cmd.extend(["--target", target])
-        return [cmd]
-    raise ValueError(f"unknown mode: {mode}")
+STREAMS = {"desktop": ("clippy", "nextest", "contract"), "release": ("release",)}
 
 
-def collect_live(mode: str, target: str | None, target_dir: Path, cwd: Path) -> dict[str, dict[str, set[str]]] | None:
+def collect_live(mode: str, logs: Path, target_dir: Path) -> dict[str, dict[str, set[str]]] | None:
     live: dict[str, dict[str, set[str]]] = {}
-    env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(target_dir)
-    for cmd in commands_for(mode, target):
-        result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
-        if result.returncode != 0:
-            print(f"prune-target-cache: skipping hash prune ({' '.join(cmd)} exited {result.returncode})", file=sys.stderr)
+    for name in STREAMS[mode]:
+        path = logs / f"cargo-{name}.jsonl"
+        try:
+            # Git Bash pipes Cargo's bytes unchanged. Python's Windows locale
+            # may be cp1252; the actual protocol is always UTF-8.
+            stream = path.read_text(encoding="utf-8")
+            units = extract_live_hashes(stream, target_dir)
+            finished = [json.loads(line).get("success") for line in stream.split("\n")
+                        if line.startswith('{"reason":"build-finished"')]
+            if finished != [True] or not units:
+                raise ValueError("incomplete Cargo output or no build hashes")
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"prune-target-cache: skipping hash prune ({name}: {exc})", file=sys.stderr)
             return None
-        merge_live(live, extract_live_hashes(result.stdout, target_dir))
-    if not live:
-        print("prune-target-cache: Cargo reported no build-dir hashes; skipping hash prune", file=sys.stderr)
-        return None
+        merge_live(live, units)
     return live
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prune stale Cargo V2 build-dir hashes before CI cache save.")
     parser.add_argument("--mode", choices=("desktop", "release"), required=True)
-    parser.add_argument("--target", default=None, help="Target triple for release mode.")
+    parser.add_argument("--logs", type=Path, required=True, help="Directory of Cargo JSONL streams.")
     parser.add_argument("--target-dir", default=None, help="Cargo target directory (defaults to CARGO_TARGET_DIR or target).")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -247,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"prune-target-cache: {target_dir} does not exist; nothing to prune")
         return 0
 
-    live = collect_live(args.mode, args.target, target_dir, cwd)
+    live = collect_live(args.mode, args.logs, target_dir)
     removed_hashes, removed_other, freed = prune_target(target_dir, live, dry_run=args.dry_run)
     verb = "would free" if args.dry_run else "freed"
     print(

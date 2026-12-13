@@ -123,13 +123,17 @@ jobs:
       - name: Build the release
         if: inputs.mode == 'validate' || steps.cache.outputs.cache-hit != 'true'
         working-directory: crates/hotline-app
-        run: npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }} --no-bundle -- --locked
-
-      # Drop stale Cargo build-dir hashes and always-rebuilt speech artifacts
-      # before Swatinem/rust-cache saves this target directory.
-      - name: Prune target before cache save
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: python3 scripts/prune_target_cache.py --mode release --target "$TARGET" || python scripts/prune_target_cache.py --mode release --target "$TARGET"
+        run: |
+          npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }} --no-bundle -- --locked --message-format=json-render-diagnostics |
+            tee "$RUNNER_TEMP/cargo-release.jsonl" | sed '/^{"reason":/d'
+
+      # Parse the same UTF-8 output on PRs, including Windows, before main
+      # needs to save a cache. Never mutate a read-only restore for this.
+      - name: Prune target before cache save
+        if: steps.cache.outputs.cache-hit != 'true' || (inputs.mode == 'validate' && github.event_name == 'pull_request')
+        shell: bash
+        run: |
+          args=(--mode release --logs "$RUNNER_TEMP")
+          if [ "$GITHUB_REF" != refs/heads/main ]; then args+=(--dry-run); fi
+          python3 scripts/prune_target_cache.py "${args[@]}" || python scripts/prune_target_cache.py "${args[@]}"

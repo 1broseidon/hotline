@@ -12,6 +12,7 @@ use crate::test_support::until;
 
 mod floor;
 mod invited;
+mod members;
 mod spaces;
 
 pub(super) struct Linked {

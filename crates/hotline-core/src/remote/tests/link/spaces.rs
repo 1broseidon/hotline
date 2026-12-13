@@ -242,7 +242,7 @@ async fn an_authenticated_transport_without_a_space_cannot_open_a_roster() {
         while let Some(Ok(Message::Text(frame))) = channel.next().await {
             assert_eq!(
                 serde_json::from_str::<Value>(&frame).unwrap(),
-                json!({"space":null})
+                json!({"space":null,"members":true})
             );
         }
         assert!(crate::spaces::current(&grizzly.log).is_none());
@@ -365,7 +365,7 @@ async fn a_pending_owner_link_rechecks_the_sealed_offer_before_adoption() {
     while let Some(Ok(Message::Text(frame))) = channel.next().await {
         assert_eq!(
             serde_json::from_str::<Value>(&frame).unwrap(),
-            json!({"space":null})
+            json!({"space":null,"members":true})
         );
     }
     assert!(crate::spaces::current(&grizzly.log).is_none());

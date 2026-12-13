@@ -47,9 +47,14 @@ const TEAMMATES_MAX: usize = 200;
 /// `aside` delivery; `inbox`, the `item` and `receipt` deliveries; and
 /// `comms`, its side of "Allow cross-desk communications" in every roster and
 /// the `federation.ask_comms` ask; `dialback`, that it dials the desk that
-/// made the link back where that desk says it can be (`reach` in a roster).
+/// made the link back where that desk says it can be (`reach` in a roster);
+/// `members`, its Space's member list (`federation.members`), which only a
+/// member of that list is ever sent.
 /// A desk older than a word says nothing of it, and is sent none of it.
-pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK];
+pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK, MEMBERS];
+
+/// The feature a desk takes its Space's member list under (0.53.0-beta.4).
+pub const MEMBERS: &str = "members";
 
 /// The feature a desk keeps a link up from its own side under, dialling the
 /// desk that made it back (0.53).
@@ -530,6 +535,10 @@ pub struct Links {
     /// is: only then is a loopback address a linked desk names to be dialled
     /// back at kept (security review R1).
     loopback: std::sync::atomic::AtomicBool,
+    /// How many member records, or whole frames of them, this desk was sent
+    /// and did not take: from a desk that is not a member, past the rate a
+    /// channel may send them at, or not records of its Space's list.
+    members_dropped: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Default)]
@@ -570,6 +579,10 @@ struct Peer {
     /// The other desk was last heard of as 0.52 or older: no channel is
     /// kept up with it until it is heard of as 0.53, by a channel opening.
     outdated: bool,
+    /// Where another member of the Space said this desk can be dialled. A
+    /// hint, kept apart from what the desk says of itself ([`Self::endpoints`]),
+    /// which is always tried first; never written down.
+    hint: Option<LinkReach>,
 }
 
 /// How often a linked desk's teammates' names may be written down. The
@@ -621,6 +634,9 @@ struct Live {
     ours: bool,
     /// Ends this channel alone, when the pair settles on another.
     stop: CancellationToken,
+    /// The root of the Space's member list both desks said they hold, in
+    /// this channel's prelude: the list crosses the channel only under it.
+    members_root: Option<String>,
 }
 
 /// A channel between two linked desks, as it opens on one of them.
@@ -632,6 +648,8 @@ pub struct Opening {
     pub first: bool,
     /// Ends this channel alone.
     pub stop: CancellationToken,
+    /// The member list root both desks stated in this channel's prelude.
+    pub members_root: Option<String>,
 }
 
 impl Opening {
@@ -642,7 +660,15 @@ impl Opening {
             ours,
             first: ours == (here < there),
             stop,
+            members_root: None,
         }
+    }
+
+    /// The same channel, agreed under a member list both desks hold.
+    #[must_use]
+    pub fn under(mut self, members_root: Option<String>) -> Self {
+        self.members_root = members_root;
+        self
     }
 }
 
@@ -692,6 +718,7 @@ impl Links {
                 calls,
                 ours: false,
                 stop: CancellationToken::new(),
+                members_root: None,
             });
             peer.error = None;
             peer.outdated = false;
@@ -743,6 +770,7 @@ impl Links {
             calls,
             ours: opening.ours,
             stop: opening.stop,
+            members_root: opening.members_root,
         });
         peer.error = None;
         peer.outdated = false;
@@ -783,6 +811,56 @@ impl Links {
         let moved = peer.endpoints != said;
         peer.endpoints = said;
         moved
+    }
+
+    /// Where another member said `desk_id` can be dialled. Answers whether
+    /// that moved.
+    pub fn set_hint(&self, desk_id: &str, hint: Option<LinkReach>) -> bool {
+        let mut peers = self.peers();
+        let peer = peers.entry(desk_id.to_string()).or_default();
+        let moved = peer.hint != hint;
+        peer.hint = hint;
+        moved
+    }
+
+    /// Where another member last said `desk_id` can be dialled, in this run.
+    pub fn hint(&self, desk_id: &str) -> Option<LinkReach> {
+        self.peers().get(desk_id)?.hint.clone()
+    }
+
+    /// The member list root the channel open now with `desk_id` was agreed
+    /// under; none while none is open, or it was agreed under none.
+    pub fn members_root(&self, desk_id: &str) -> Option<String> {
+        self.peers()
+            .get(desk_id)?
+            .live
+            .as_ref()?
+            .members_root
+            .clone()
+    }
+
+    /// Closes the channel open now with `desk_id`, keeping the link: its
+    /// dialler opens another, whose prelude says where both desks stand now.
+    pub fn reopen(&self, desk_id: &str) {
+        if let Some(live) = self
+            .peers()
+            .get(desk_id)
+            .and_then(|peer| peer.live.as_ref())
+        {
+            live.stop.cancel();
+        }
+    }
+
+    /// Counts member records, or frames of them, this desk did not take.
+    pub fn members_dropped(&self, count: usize) {
+        self.members_dropped
+            .fetch_add(count as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many it has not taken since it started.
+    pub fn members_dropped_so_far(&self) -> u64 {
+        self.members_dropped
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Says whether this desk's own listener is on loopback ([`Self::loopback`]).

@@ -1,13 +1,21 @@
 //! A sealed prelude on *every* link, not an optional roster feature. There
 //! is no federation seat yet. In particular a legacy roster cannot be read
 //! as an offer to join an ungrouped desk.
+//!
+//! Once both desks have said the same Space, two that speak member lists
+//! say where each stands in that Space's list, and a link the person just
+//! made adds the joining desk to it (`membership.rs`), before the link is
+//! bound. A desk from before member lists says no `members` in its offer,
+//! and is linked with as before.
 use super::*;
 use crate::remote::channel::Channel;
 use crate::spaces::{self, Space};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-const INVALID: &str = "That desk didn’t confirm its Space. Update it and link again.";
+pub(super) const INVALID: &str = "That desk didn’t confirm its Space. Update it and link again.";
 const CLOSED: &str = "The desk disconnected.";
+/// The largest frame read while the Space is agreed, before any list.
+pub(super) const PRELUDE_MAX: usize = 4096;
 
 /// A private desk explicitly confirmed as such cannot join a Space that
 /// appeared while the question (or the owner connection) was open.
@@ -23,18 +31,19 @@ pub(super) fn check_owner(log: &crate::log::Log, expected: &LinkSpaces) -> Resul
     Ok(())
 }
 
-async fn read<S: AsyncRead + AsyncWrite + Unpin>(
+pub(super) async fn read<S: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut Channel<S>,
+    most: usize,
 ) -> Result<Value, String> {
     match channel.next().await {
-        Some(Ok(Message::Text(text))) if text.len() <= 4096 => {
+        Some(Ok(Message::Text(text))) if text.len() <= most => {
             serde_json::from_str(&text).map_err(|_| INVALID.into())
         }
         _ => Err(CLOSED.into()),
     }
 }
 
-async fn send<S: AsyncRead + AsyncWrite + Unpin>(
+pub(super) async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut Channel<S>,
     value: Value,
 ) -> Result<(), String> {
@@ -46,21 +55,32 @@ async fn send<S: AsyncRead + AsyncWrite + Unpin>(
 
 /// The dialler speaks first. A discovery probe before Done sends nothing;
 /// a last dial to unlink discloses no Space and never creates one.
+///
+/// Answers the channel, and the root of the member list both desks said
+/// they are in, if they are: the list crosses the channel only under it.
 pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
-    remote: &Remote,
-    channel: &mut Channel<S>,
+    remote: &Arc<Remote>,
+    channel: Channel<S>,
     desk_id: &str,
     key: &str,
     ended: &CancellationToken,
     dialled: bool,
-) -> Result<(), String> {
+) -> Result<(Channel<S>, Option<String>), String> {
+    let mut sealed = channel.limited(PRELUDE_MAX);
+    let channel = &mut sealed;
     let Agents { log, room, .. } = remote.agents()?;
     let first = if dialled {
         None
     } else {
-        Some(read(channel).await?)
+        Some(read(channel, PRELUDE_MAX).await?)
     };
     let record = linked::record(log, desk_id).ok_or(linked::RELINK)?;
+    // The person made this link over their owner seat on both desks, and
+    // it is not bound yet: the one moment a desk is added to a member list,
+    // or joins one. A link by invitation or discovery is between desks
+    // that may be two people's; it gives no owner seat either way, so it
+    // adds nobody.
+    let pairing = matches!(record.space, Some(linked::SpaceBinding::Owner(_)));
     if ended.is_cancelled()
         || record.key.as_deref() != Some(key)
         || record.found
@@ -86,13 +106,14 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     if let Some(error) = record.space_error(here.as_ref()) {
         return Err(error.into());
     }
-    let offer = || json!({"space": here});
+    let offer = || json!({"space": here, "members": true});
     let frame = if let Some(frame) = first {
         frame
     } else {
         send(channel, offer()).await?;
-        read(channel).await?
+        read(channel, PRELUDE_MAX).await?
     };
+    let speaks_members = frame["members"] == true;
     let there: Option<Space> =
         serde_json::from_value(frame.get("space").ok_or(INVALID)?.clone()).map_err(|_| INVALID)?;
     if !dialled {
@@ -105,7 +126,8 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     let creator = create && remote.status_desktop_id().as_str() < desk_id;
     let created = if create && !creator {
         let space: Space =
-            serde_json::from_value(read(channel).await?["created"].clone()).map_err(|_| INVALID)?;
+            serde_json::from_value(read(channel, PRELUDE_MAX).await?["created"].clone())
+                .map_err(|_| INVALID)?;
         if space.name != "Personal" {
             return Err(INVALID.into());
         }
@@ -118,8 +140,21 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
         send(channel, json!({"created": space})).await?;
     }
     send(channel, json!({"joined": space.id})).await?;
-    if read(channel).await?["joined"] != space.id {
+    if read(channel, PRELUDE_MAX).await?["joined"] != space.id {
         return Err(INVALID.into());
     }
-    room.bind_link(desk_id, key, &space, ended).await
+    // A list is larger than anything said so far; nothing is half-read here.
+    let mut channel = sealed.limited(FRAME_MAX);
+    let root = if speaks_members {
+        membership::settle(remote, &mut channel, desk_id, key, &space, pairing, ended).await?
+    } else {
+        None
+    };
+    room.bind_link(desk_id, key, &space, ended).await?;
+    // A link the person just made was not bound when the Space's setting
+    // was last applied here.
+    if pairing && root.is_some() {
+        remote.follow_space_comms();
+    }
+    Ok((channel, root))
 }

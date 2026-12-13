@@ -1,29 +1,853 @@
 //! What a Space's member list means for this desk's links: a desk the list
 //! admits is linked with by itself, one it removes is cut off at once, and
 //! the list itself crosses only a channel between two of its members.
+//!
+//! - **Admission happens at pairing** ([`settle`]). In the sealed prelude of
+//!   a link the person just made, once both desks said the same Space, each
+//!   says where it stands in that Space's list. A desktop that is in the
+//!   list, or founds it, signs the other desk in on that desk's proof of
+//!   its own keys and hands it the whole list; the other joins it. A server
+//!   never signs anyone in, and a link that is bound already admits nobody.
+//! - **The list is a union** ([`Remote::members_heard`]). Every channel
+//!   between two members carries each one's whole list when it opens and
+//!   whenever it grows. What arrives is added, never put in the place of
+//!   what is held.
+//! - **A member is linked with by itself** ([`Remote::members_changed`]).
+//!   Records name no address: a desk says where it is in its own roster,
+//!   and members pass on where they reach each other as hints, which every
+//!   dial holds to the same rule as a dial back.
+use super::space::{INVALID, PRELUDE_MAX, read, send};
 use super::*;
-use crate::contract::SpaceDeskState;
-use crate::members::{Change, Member};
+use crate::contract::{SpaceDeskState, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject};
+use crate::members::{self as list, Change, Member, Members};
+use crate::remote::channel::Channel;
+use crate::remote::members::{JoinProof, verify, verify_join_proof};
+use crate::spaces::Space;
+use crate::wire::MemberReach;
+use std::collections::{HashSet, VecDeque};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+/// The most of a list one frame carries, well inside [`FRAME_MAX`].
+const LIST_FRAME_BYTES: usize = 256 * 1024;
+/// How many frames of records one channel may have merged in a minute. A
+/// whole list is a few frames, and it is sent only when it grew.
+const MERGES_A_MINUTE: usize = 12;
+/// The most records one frame, or one joining, may carry: what a list holds.
+const RECORDS_MOST: usize = list::RECORDS_MAX + list::REMOVALS_MAX;
+/// The most addresses kept of what one member says of another.
+const ADDRESSES_MOST: usize = 4;
+/// Where a desk stands in its Space's member list, as it tells the other
+/// desk of a link once both have said the same Space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Standing {
+    /// The root it pinned for this Space, if it has.
+    root: Option<String>,
+    /// Its own list admits it.
+    member: bool,
+    kind: SpaceMemberKind,
+    /// Its person just made this link, and it is not bound yet.
+    pairing: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Role {
+    /// This desk signs the other in.
+    Admit,
+    /// The other desk signs this one in.
+    Join,
+    /// Nobody is added: both are in already, or neither may add the other.
+    Neither,
+    /// Each pinned another root for the one Space id.
+    Conflict,
+}
+
+/// Who adds whom, worked out alike on both desks from what each said. Only
+/// a desktop adds a desk: one already in the list, or, where neither desk
+/// has a list, the one that founds it (`lower` settles two desktops).
+fn role(mine: &Standing, theirs: &Standing, lower: bool) -> Role {
+    if let (Some(here), Some(there)) = (&mine.root, &theirs.root)
+        && here != there
+    {
+        return Role::Conflict;
+    }
+    let adds = |desk: &Standing, other: &Standing| {
+        desk.kind == SpaceMemberKind::Desktop
+            && !other.member
+            && (desk.member || (desk.root.is_none() && other.root.is_none()))
+    };
+    let role = match (adds(mine, theirs), adds(theirs, mine)) {
+        (true, false) => Role::Admit,
+        (false, true) => Role::Join,
+        (true, true) if lower => Role::Admit,
+        (true, true) => Role::Join,
+        (false, false) => Role::Neither,
+    };
+    // A desk is added only by a link both people just made.
+    if mine.pairing && theirs.pairing {
+        role
+    } else {
+        Role::Neither
+    }
+}
+
+/// The prelude's last step between two desks that speak member lists.
+/// Answers the root both are in, once they are.
+pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
+    remote: &Arc<Remote>,
+    channel: &mut Channel<S>,
+    desk_id: &str,
+    key: &str,
+    space: &Space,
+    pairing: bool,
+    ended: &CancellationToken,
+) -> Result<Option<String>, String> {
+    let mine = remote.standing(pairing)?;
+    send(channel, json!({"members": mine})).await?;
+    let theirs: Standing =
+        serde_json::from_value(read(channel, PRELUDE_MAX).await?["members"].clone())
+            .map_err(|_| INVALID)?;
+    if ended.is_cancelled() {
+        return Err(linked::RELINK.into());
+    }
+    let lower = remote.status_desktop_id().as_str() < desk_id;
+    match role(&mine, &theirs, lower) {
+        // Two roots for one Space id are two Spaces, and are never merged.
+        Role::Conflict if pairing => Err(linked::DIFFERENT_SPACES.into()),
+        Role::Conflict => Ok(None),
+        Role::Neither => Ok(mine
+            .root
+            .filter(|root| mine.member && theirs.member && theirs.root.as_ref() == Some(root))),
+        Role::Admit => remote.admit_over(channel, desk_id, key, space).await,
+        Role::Join => remote.join_over(channel, key, space).await,
+    }
+}
+
+/// What a joining desk asks the admitting one, inside the sealed channel.
+#[derive(Serialize, Deserialize)]
+struct Join {
+    subject: SpaceMemberSubject,
+    proof: JoinProof,
+}
+
+/// The records in an order a desk can take them a frame at a time: each
+/// after the admission its signer signed it under, cut into frames.
+fn in_frames(records: Vec<SpaceMemberRecord>) -> Vec<Vec<SpaceMemberRecord>> {
+    let mut waiting: Vec<(Option<String>, SpaceMemberRecord)> = records
+        .into_iter()
+        .map(|record| (list::record_id(&record), record))
+        .collect();
+    let mut placed: HashSet<String> = HashSet::new();
+    let mut ordered = Vec::with_capacity(waiting.len());
+    while !waiting.is_empty() {
+        let (ready, later): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(_, record)| {
+            record
+                .ext
+                .get("signerAdmission")
+                .and_then(Value::as_str)
+                .is_none_or(|under| placed.contains(under))
+        });
+        if ready.is_empty() {
+            // Nothing they were signed under is held: they go last, as they are.
+            ordered.extend(later.into_iter().map(|(_, record)| record));
+            break;
+        }
+        for (id, record) in ready {
+            placed.extend(id);
+            ordered.push(record);
+        }
+        waiting = later;
+    }
+    let mut frames = vec![Vec::new()];
+    let mut size = 0;
+    for record in ordered {
+        let bytes = serde_json::to_vec(&record).map_or(0, |bytes| bytes.len());
+        if size + bytes > LIST_FRAME_BYTES && size > 0 {
+            frames.push(Vec::new());
+            size = 0;
+        }
+        size += bytes;
+        if let Some(frame) = frames.last_mut() {
+            frame.push(record);
+        }
+    }
+    frames
+}
+
+/// The addresses another member named for a desk, as the three a link
+/// keeps: its relay address, its own listener (a bare IP address), and
+/// anything else as its public address. The first of each is kept.
+fn reach_from(addresses: Vec<String>) -> LinkReach {
+    let mut reach = LinkReach::default();
+    for address in addresses.into_iter().take(ADDRESSES_MOST) {
+        let bare = url::Url::parse(&address).is_ok_and(|url| {
+            matches!(url.host(), Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)))
+                && matches!(url.path(), "" | "/")
+        });
+        let slot = if client::relay_desk_id(&address).is_some() {
+            &mut reach.relay
+        } else if bare {
+            &mut reach.url
+        } else {
+            &mut reach.public
+        };
+        slot.get_or_insert(address);
+    }
+    reach
+}
+
+fn addresses(reach: LinkReach) -> Vec<String> {
+    [reach.url, reach.public, reach.relay]
+        .into_iter()
+        .flatten()
+        .collect()
+}
 
 impl Remote {
+    fn desk_noise_key(&self) -> Result<String, String> {
+        Ok(URL_SAFE_NO_PAD.encode(self.noise_keys()?.1))
+    }
+
+    /// This desk's Space, its member list and this desk's own key, while
+    /// the list admits this desk. A desk that was removed, or never joined,
+    /// reads nobody as a member.
+    fn membership(&self) -> Option<(Space, Members, String)> {
+        let log = &self.agents().ok()?.log;
+        let space = crate::spaces::stored(log).ok()??;
+        let members = list::members(log, &verify).ok()??;
+        let me = self.desk_noise_key().ok()?;
+        members.trusts(&me)?;
+        Some((space, members, me))
+    }
+
+    /// Whether this desk's list holds `key` removed: its key opens no link
+    /// here whatever record is still being taken away.
+    pub(super) fn removed_from_space(&self, key: &str) -> bool {
+        self.membership()
+            .is_some_and(|(_, members, _)| members.removed.iter().any(|removed| removed == key))
+    }
+
+    /// A desk id made when this Remote first opened is written down before
+    /// a record names it: a record outlives the run that signed it.
+    fn keep_desk_id(&self) -> Result<(), String> {
+        let state = lock(&self.state);
+        if self.root.join("remote.json").exists() {
+            return Ok(());
+        }
+        self.save(&state.saved)
+    }
+
+    fn standing(&self, pairing: bool) -> Result<Standing, String> {
+        let members = list::members(&self.agents()?.log, &verify)?;
+        let me = self.desk_noise_key()?;
+        Ok(Standing {
+            root: members.as_ref().map(|members| members.root().to_string()),
+            member: members
+                .as_ref()
+                .is_some_and(|members| members.trusts(&me).is_some()),
+            kind: if self.served.is_some() {
+                SpaceMemberKind::Server
+            } else {
+                SpaceMemberKind::Desktop
+            },
+            pairing,
+        })
+    }
+
+    /// Signs the desk of this link in, on its own proof, and hands it the
+    /// list. A desk that cannot be added is told so and stays linked as two
+    /// desks were before lists: nothing about the link fails.
+    async fn admit_over<S: AsyncRead + AsyncWrite + Unpin>(
+        self: &Arc<Self>,
+        channel: &mut Channel<S>,
+        desk_id: &str,
+        key: &str,
+        space: &Space,
+    ) -> Result<Option<String>, String> {
+        let asked: Join = serde_json::from_value(read(channel, PRELUDE_MAX).await?["join"].clone())
+            .map_err(|_| INVALID)?;
+        let (root, records, change) = match self.admit_joiner(asked, desk_id, key, space) {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                eprintln!("[link] {desk_id} was not added to this Space: {error}");
+                send(channel, json!({"admitted": null})).await?;
+                return Ok(None);
+            }
+        };
+        // Told before the joiner answers: the admission stands here whether
+        // or not this channel lives to hear it was taken.
+        self.members_changed(&change);
+        let frames = in_frames(records);
+        let last = frames.len() - 1;
+        for (index, records) in frames.into_iter().enumerate() {
+            let frame =
+                json!({"admitted": {"root": root, "records": records, "more": index < last}});
+            send(channel, frame).await?;
+        }
+        if read(channel, PRELUDE_MAX).await?["member"] != true {
+            return Err(INVALID.into());
+        }
+        Ok(Some(root))
+    }
+
+    /// The checks an admission is signed after: the Noise key is the
+    /// channel's own, never one the frame names for another desk; the
+    /// signing key is proved by its signature over this Space and both
+    /// Noise keys; and this desk is a desktop in the list, founding it
+    /// first if its Space has none.
+    fn admit_joiner(
+        &self,
+        asked: Join,
+        desk_id: &str,
+        key: &str,
+        space: &Space,
+    ) -> Result<(String, Vec<SpaceMemberRecord>, Change), String> {
+        let Join { mut subject, proof } = asked;
+        let me = self.desk_noise_key()?;
+        if self.served.is_some() {
+            return Err("A server adds no desk to a Space.".into());
+        }
+        if subject.key != key
+            || subject.id != desk_id
+            || subject.sign_key.as_deref() != Some(proof.sign_key.as_str())
+            || !matches!(
+                subject.kind,
+                Some(SpaceMemberKind::Desktop | SpaceMemberKind::Server)
+            )
+            || !verify_join_proof(&proof, &space.id, key, &me)
+        {
+            return Err("That desk did not prove its keys.".into());
+        }
+        // A record names no address, and a name is plain text.
+        subject.reach = None;
+        subject.name = subject
+            .name
+            .map(|name| linked::plain(&name, 48))
+            .filter(|name| !name.is_empty());
+        self.keep_desk_id()?;
+        let before = self.found_members()?;
+        before.trusts(&me).ok_or(list::NOT_IN_SPACE)?;
+        // Asked again after a channel that died mid-way: the admission it
+        // was given then stands, and no second one is signed.
+        let admitted = before.trusts(key).is_some_and(|member| {
+            member.subject.id == subject.id
+                && member.subject.sign_key == subject.sign_key
+                && Some(member.kind) == subject.kind
+        });
+        let change = if admitted {
+            Change::default()
+        } else {
+            self.admit_member(subject)?.1
+        };
+        let members = list::members(&self.agents()?.log, &verify)?.ok_or(list::NOT_IN_SPACE)?;
+        Ok((members.root().to_string(), members.records(), change))
+    }
+
+    /// Asks the desk of this link to sign this desk in, and joins the list
+    /// it hands over. The only place this desk joins a list it did not
+    /// found: a record naming this desk that arrives any other way puts it
+    /// in nothing.
+    async fn join_over<S: AsyncRead + AsyncWrite + Unpin>(
+        self: &Arc<Self>,
+        channel: &mut Channel<S>,
+        key: &str,
+        space: &Space,
+    ) -> Result<Option<String>, String> {
+        self.keep_desk_id()?;
+        let ask = Join {
+            subject: self.member_subject()?,
+            proof: self.join_proof(&space.id, key)?,
+        };
+        send(channel, json!({"join": ask})).await?;
+        let mut records: Vec<SpaceMemberRecord> = Vec::new();
+        let root = loop {
+            let frame = read(channel, FRAME_MAX).await?;
+            let admitted = frame.get("admitted").ok_or(INVALID)?;
+            // That desk adds nobody: the link stays a link between two desks.
+            if admitted.is_null() {
+                return Ok(None);
+            }
+            let more: Vec<SpaceMemberRecord> =
+                serde_json::from_value(admitted["records"].clone()).map_err(|_| INVALID)?;
+            records.extend(more);
+            if records.len() > RECORDS_MOST {
+                return Err(INVALID.into());
+            }
+            if admitted["more"] != true {
+                break admitted["root"].as_str().ok_or(INVALID)?.to_string();
+            }
+        };
+        let change = self.join_members(&root, records)?;
+        send(channel, json!({"member": true})).await?;
+        self.members_changed(&change);
+        Ok(Some(root))
+    }
+
+    /// Keeps a link record for a desk member of this desk's Space: bound to
+    /// the Space under the key its admission names, taking messages as the
+    /// Space says. Neither desk made it, so each dials the other where it
+    /// is known to be. Answers whether one was made now.
+    fn link_member(&self, member: &Member, space: &Space, comms: bool) -> Result<bool, String> {
+        let log = &self.agents()?.log;
+        let links = self.link_registry()?;
+        let (id, key) = (&member.subject.id, &member.subject.key);
+        if !linked::valid_desk_id(id) || *id == self.status_desktop_id() {
+            return Err("That is not another desk's id.".into());
+        }
+        let records = linked::records(log);
+        if let Some(record) = records.iter().find(|record| record.desk_id == *id) {
+            return if record.key.as_ref() == Some(key) {
+                Ok(false)
+            } else {
+                Err(linked::UNLINK_FIRST.into())
+            };
+        }
+        if linked::key_elsewhere(log, id, key) {
+            return Err(linked::UNLINK_FIRST.into());
+        }
+        if records.len() >= v2::LINKS_MAX {
+            return Err(TOO_MANY.into());
+        }
+        let name = member
+            .subject
+            .name
+            .as_deref()
+            .map(|name| linked::plain(name, 80))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.clone());
+        linked::save(
+            log,
+            &Record {
+                desk_id: id.clone(),
+                name,
+                dials: false,
+                key: Some(key.clone()),
+                // Where another member said it is, until it says so itself.
+                endpoints: links
+                    .hint(id)
+                    .and_then(|hint| client::dial_back_at(hint, id, self.loopback_here())),
+                teammates: Vec::new(),
+                paused: !comms,
+                called: None,
+                whole: false,
+                asked_at: None,
+                declined_at: None,
+                asking: false,
+                space: Some(linked::SpaceBinding::Bound {
+                    id: space.id.clone(),
+                    key: key.clone(),
+                }),
+                unconfirmed: None,
+                ask_open: false,
+                found: false,
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// Every member link takes messages as the Space's list says, through
+    /// the same switch a link of its own has, so what is held, fetched and
+    /// shown follows it. Applied when the Space's setting changes and when
+    /// a member's link is made, not on every reconnect: the link's own
+    /// switch still moves one link, until the Space's setting moves again.
+    /// It answers no card: a teammate of a member desk still enters with
+    /// nothing granted.
+    pub(super) fn follow_space_comms(self: &Arc<Self>) {
+        let (Some((_, members, me)), Ok(Agents { log, room, .. })) =
+            (self.membership(), self.agents())
+        else {
+            return;
+        };
+        let on = members.comms;
+        let moved: Vec<String> = linked::records(log)
+            .into_iter()
+            .filter(|record| record.paused == on)
+            .filter(|record| {
+                record.key.as_ref().is_some_and(|key| {
+                    *key != me && members.desks.iter().any(|desk| desk.subject.key == *key)
+                })
+            })
+            .map(|record| record.desk_id)
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        let room = room.clone();
+        tokio::spawn(async move {
+            for desk_id in moved {
+                // A link not bound yet follows once it is (`space::agree`).
+                let _ = room.take_messages(&desk_id, on, true).await;
+            }
+        });
+    }
+
     /// Applies what a change to the member list means on this desk: publish
     /// to members, link to new desks, drop removed ones, leave if we were
     /// removed.
     pub(crate) fn members_changed(self: &Arc<Self>, change: &Change) {
-        let _ = change;
+        let (Ok(links), Ok(Agents { log, room, .. })) = (self.link_registry(), self.agents())
+        else {
+            return;
+        };
+        // What the list no longer names ends at this desk's device door
+        // in the same step as its link, however this desk heard of it.
+        for key in &change.removed {
+            self.revoke_member_key(key);
+        }
+        if change.removed_self {
+            self.end_space_grants();
+        }
+        let records = linked::records(log);
+        // A removed desk's channel, calls and dialler end before anything
+        // else is looked at; what was held for it closes right after. A
+        // desk removed itself keeps no link the Space gave it.
+        let gone: Vec<String> = records
+            .iter()
+            .filter(|record| {
+                change.removed_self
+                    || record
+                        .key
+                        .as_ref()
+                        .is_some_and(|key| change.removed.contains(key))
+            })
+            .map(|record| record.desk_id.clone())
+            .collect();
+        for desk_id in &gone {
+            links.forget(desk_id);
+        }
+        if change.removed_self || !gone.is_empty() {
+            let (remote, room, leave) = (self.clone(), room.clone(), change.removed_self);
+            tokio::spawn(async move {
+                for desk_id in gone {
+                    if let Err(error) = room.unlinked(&desk_id).await {
+                        eprintln!("[link] {desk_id} could not be ended here: {error}");
+                    }
+                }
+                if leave && let Err(error) = remote.leave_removed() {
+                    eprintln!("[link] this desk could not leave its Space: {error}");
+                }
+            });
+        }
+        if change.removed_self {
+            return;
+        }
+        let Some((space, members, me)) = self.membership() else {
+            return;
+        };
+        for desk in change.desks.iter().filter(|desk| desk.subject.key != me) {
+            let id = &desk.subject.id;
+            match self.link_member(desk, &space, members.comms) {
+                Ok(_) => {
+                    // A channel agreed before this desk was in the list
+                    // carries none of it: its next prelude says so.
+                    if links.is_open(id)
+                        && links.members_root(id).as_deref() != Some(members.root())
+                    {
+                        links.reopen(id);
+                    }
+                    self.dial(id.clone());
+                }
+                Err(error) => {
+                    eprintln!("[link] {id} is in this Space and could not be linked with: {error}");
+                }
+            }
+        }
+        if change.settings {
+            self.follow_space_comms();
+        }
+        if change.stored {
+            for record in linked::records(log) {
+                links.nudge(&record.desk_id);
+            }
+        }
+    }
+
+    /// This desk's own key was removed: it leaves the Space on the spot,
+    /// with its teammates and history. Every link went first, as leaving
+    /// asks.
+    fn leave_removed(&self) -> Result<(), String> {
+        let log = &self.agents()?.log;
+        let Some(space) = crate::spaces::stored(log)? else {
+            return Ok(());
+        };
+        match crate::spaces::leave(log, &space.id) {
+            // This desk's own leave, running beside this, got there first.
+            Err(_) if crate::spaces::stored(log)?.is_none() => Ok(()),
+            left => left,
+        }
     }
 
     /// Live state of a member desk for `SpaceMembers.desks[].state`.
     pub(crate) fn member_state(&self, member: &Member) -> SpaceDeskState {
-        let _ = member;
-        SpaceDeskState::Offline
+        let (Ok(links), Ok(agents)) = (self.link_registry(), self.agents()) else {
+            return SpaceDeskState::Offline;
+        };
+        let id = &member.subject.id;
+        let linked = linked::record(&agents.log, id)
+            .is_some_and(|record| record.key.as_ref() == Some(&member.subject.key));
+        match links.state(id).0 {
+            linked::DeskLinkState::Connected if linked => SpaceDeskState::InSpace,
+            linked::DeskLinkState::Outdated if linked => SpaceDeskState::NeedsUpdate,
+            _ => SpaceDeskState::Offline,
+        }
     }
 
     /// Addresses this desk currently knows for a member: its own
     /// authenticated statement first, then hints from other members. Never
-    /// loopback or link-local.
+    /// loopback or link-local: each is held to what a dial back may go to.
     pub(crate) fn member_reach(&self, key: &str) -> Vec<String> {
-        let _ = key;
-        Vec::new()
+        let Ok(agents) = self.agents() else {
+            return Vec::new();
+        };
+        let record = linked::records(&agents.log)
+            .into_iter()
+            .find(|record| record.key.as_deref() == Some(key));
+        let loopback = self.loopback_here();
+        let mut known = Vec::new();
+        if let Some(record) = &record {
+            let said = self.endpoints_of(record).or_else(|| {
+                let desk = self.pairing_of(record)?;
+                let paired = LinkReach {
+                    url: Some(desk.url),
+                    public: desk.public,
+                    relay: desk.relay,
+                };
+                client::invitation_at(paired, &record.desk_id, loopback)
+            });
+            known.extend(said.map(addresses).unwrap_or_default());
+        }
+        let desk_id = record
+            .map(|record| record.desk_id)
+            .or_else(|| Some(self.member(key)?.subject.id));
+        let hinted = desk_id.and_then(|id| {
+            let hint = self.link_registry().ok()?.hint(&id)?;
+            client::dial_back_at(hint, &id, loopback)
+        });
+        for address in hinted.map(addresses).unwrap_or_default() {
+            if !known.contains(&address) {
+                known.push(address);
+            }
+        }
+        known
+    }
+
+    /// The frames that carry this desk's list to the desk of this channel,
+    /// when there is something it has not been sent: nothing unless both
+    /// said the same root in this channel's prelude, that desk said it
+    /// takes lists, and this desk's list holds both as members now.
+    pub(super) fn members_to_send(
+        &self,
+        desk_id: &str,
+        key: &str,
+        root: Option<&str>,
+        sent: &mut Option<(String, MemberReach)>,
+    ) -> Vec<Value> {
+        let (Some(root), Ok(links)) = (root, self.link_registry()) else {
+            return Vec::new();
+        };
+        if links.takes(desk_id, linked::MEMBERS) != Some(true) {
+            return Vec::new();
+        }
+        let Some((_, members, me)) = self.membership() else {
+            return Vec::new();
+        };
+        let is_member = |key: &str| members.desks.iter().any(|desk| desk.subject.key == key);
+        if members.root() != root || !is_member(key) {
+            return Vec::new();
+        }
+        let Some(digest) = self.members_digest() else {
+            return Vec::new();
+        };
+        let reach: MemberReach = members
+            .desks
+            .iter()
+            .map(|desk| &desk.subject.key)
+            .filter(|member| **member != me && *member != key)
+            .filter_map(|member| {
+                let known = self.member_reach(member);
+                (!known.is_empty()).then(|| (member.clone(), known))
+            })
+            .collect();
+        let now = (digest, reach);
+        if sent.as_ref() == Some(&now) {
+            return Vec::new();
+        }
+        let mut frames: Vec<Value> = in_frames(members.records())
+            .into_iter()
+            .map(|records| json!({"records": records}))
+            .collect();
+        if !now.1.is_empty()
+            && let Some(last) = frames.last_mut()
+        {
+            last["reach"] = json!(now.1);
+        }
+        *sent = Some(now);
+        frames
+    }
+
+    /// A linked desk sent member records. They are added to this desk's
+    /// list only from a desk that list holds as a member now, over a
+    /// channel both said that list's root in, and no faster than
+    /// [`MERGES_A_MINUTE`]. Anything else is dropped, counted, and answered
+    /// as if it were taken.
+    pub(super) fn members_heard(
+        self: &Arc<Self>,
+        key: &str,
+        root: Option<&str>,
+        records: Vec<SpaceMemberRecord>,
+        reach: Option<MemberReach>,
+        heard: &mut VecDeque<tokio::time::Instant>,
+    ) {
+        let Ok(links) = self.link_registry() else {
+            return;
+        };
+        let offered = records.len().max(1);
+        let now = tokio::time::Instant::now();
+        while heard
+            .front()
+            .is_some_and(|at| now.duration_since(*at) >= Duration::from_mins(1))
+        {
+            heard.pop_front();
+        }
+        let from_a_member = root.is_some()
+            && heard.len() < MERGES_A_MINUTE
+            && records.len() <= RECORDS_MOST
+            && self.membership().is_some_and(|(_, members, _)| {
+                Some(members.root()) == root
+                    && members.desks.iter().any(|desk| desk.subject.key == key)
+            });
+        if !from_a_member {
+            links.members_dropped(offered);
+            return;
+        }
+        heard.push_back(now);
+        let Ok(change) = self.merge_members(records) else {
+            links.members_dropped(offered);
+            return;
+        };
+        links.members_dropped(change.dropped);
+        // Before the new desks are linked with, so each has somewhere to
+        // be dialled from the start.
+        self.take_hints(reach);
+        self.members_changed(&change);
+        self.notify_owner_devices(&change);
+    }
+
+    /// Tells the person's phones that the Space changed by another desk's
+    /// hand: someone was added or removed, and no record of it was signed
+    /// here. Sent whether or not the person is at this desk, since it is
+    /// the one sign of a desk adding or removing others unasked; the window
+    /// shows the same from the list's own history (`spaces.members`).
+    fn notify_owner_devices(&self, change: &Change) {
+        let added: Vec<&str> = change
+            .desks
+            .iter()
+            .chain(&change.devices)
+            .map(|member| member.subject.name.as_deref().unwrap_or("A desk"))
+            .collect();
+        if change.removed_self || (added.is_empty() && change.removed.is_empty()) {
+            return;
+        }
+        let mut said = Vec::new();
+        if !added.is_empty() {
+            said.push(format!("{} joined.", added.join(", ")));
+        }
+        match change.removed.len() {
+            0 => {}
+            1 => said.push("One member was removed.".into()),
+            count => said.push(format!("{count} members were removed.")),
+        }
+        let space = self
+            .agents()
+            .ok()
+            .and_then(|agents| crate::spaces::current(&agents.log))
+            .map_or_else(|| "Space".to_string(), |space| space.name);
+        crate::push::Push::new(&self.root).notify(&space, &said.join(" "), "", None);
+    }
+
+    /// Keeps where a member said other members are, each held to what a
+    /// dial back may go to, under the desk id its own admission names. A
+    /// link waiting with nowhere to dial, or between dials, looks again.
+    fn take_hints(&self, reach: Option<MemberReach>) {
+        let (Some(reach), Ok(links), Some((_, members, me))) =
+            (reach, self.link_registry(), self.membership())
+        else {
+            return;
+        };
+        for (key, said) in reach.into_iter().take(list::DESKS_MAX) {
+            let Some(desk) = members
+                .desks
+                .iter()
+                .find(|desk| desk.subject.key == key && key != me)
+            else {
+                continue;
+            };
+            let id = &desk.subject.id;
+            if !linked::valid_desk_id(id) {
+                continue;
+            }
+            let hint = client::dial_back_at(reach_from(said), id, self.loopback_here());
+            if links.set_hint(id, hint) && !links.is_open(id) {
+                links.touch(id);
+                super::super::backoff::reached(id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn standing(root: Option<&str>, member: bool, kind: SpaceMemberKind) -> Standing {
+        Standing {
+            root: root.map(Into::into),
+            member,
+            kind,
+            pairing: true,
+        }
+    }
+
+    #[test]
+    fn only_a_desktop_adds_a_desk_and_only_through_a_link_both_people_just_made() {
+        use SpaceMemberKind::{Desktop, Server};
+        let studio = standing(Some("r"), true, Desktop);
+        let fresh_server = standing(None, false, Server);
+        let fresh_desktop = standing(None, false, Desktop);
+        let server_in = standing(Some("r"), true, Server);
+        assert_eq!(role(&studio, &fresh_server, false), Role::Admit);
+        assert_eq!(role(&fresh_server, &studio, true), Role::Join);
+        // A server in the list adds nobody, and two servers found nothing.
+        assert_eq!(role(&server_in, &fresh_desktop, true), Role::Neither);
+        assert_eq!(role(&fresh_server, &fresh_server, true), Role::Neither);
+        // Where neither has a list one desktop founds it, the same one on both.
+        assert_eq!(role(&fresh_desktop, &fresh_desktop, true), Role::Admit);
+        assert_eq!(role(&fresh_desktop, &fresh_desktop, false), Role::Join);
+        assert_eq!(role(&fresh_desktop, &fresh_server, false), Role::Admit);
+        // Two members have nobody to add; two roots are two Spaces.
+        assert_eq!(role(&studio, &server_in, true), Role::Neither);
+        let other = standing(Some("q"), true, Desktop);
+        assert_eq!(role(&studio, &other, true), Role::Conflict);
+        // A link that is bound already on either desk adds nobody.
+        let bound = Standing {
+            pairing: false,
+            ..standing(Some("r"), true, Desktop)
+        };
+        assert_eq!(role(&bound, &fresh_server, true), Role::Neither);
+        assert_eq!(role(&fresh_server, &bound, true), Role::Neither);
+    }
+
+    #[test]
+    fn what_a_member_says_of_another_becomes_at_most_one_address_of_each_kind() {
+        let reach = reach_from(vec![
+            "https://203.0.113.7:4455".into(),
+            "https://desk.example/base".into(),
+            "https://203.0.113.8:4455".into(),
+            "https://later.example".into(),
+            "https://fifth.example".into(),
+        ]);
+        assert_eq!(reach.url.as_deref(), Some("https://203.0.113.7:4455"));
+        assert_eq!(reach.public.as_deref(), Some("https://desk.example/base"));
+        assert_eq!(reach.relay, None);
     }
 }

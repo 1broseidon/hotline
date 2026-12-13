@@ -1323,10 +1323,28 @@ fn declined(id: i64, refused: Refused) -> Value {
 /// of the link (`session/links/comms.rs`). Anything else, a subscription included, is forbidden.
 /// `desk_id` is the desk the channel authenticated, never one a frame names.
 /// A frame with no id is nobody's question and gets no answer.
+#[cfg(test)]
 pub(crate) async fn federation(
     frame: &Value,
     desk_id: &str,
     room: &Arc<dyn RoomHandle>,
+) -> Option<Value> {
+    federation_from(frame, desk_id, room, &mut |_, _| {}).await
+}
+
+/// Where a linked desk says it reaches other members of the Space, by
+/// their Noise keys (`federation.members`).
+pub(crate) type MemberReach = std::collections::BTreeMap<String, Vec<String>>;
+
+/// [`federation`], with what takes the Space's member records that desk
+/// sends: the link's channel, which knows whether its peer is a member and
+/// how often it has sent them. The room is never handed them. Whatever
+/// `members` does with a frame, that desk is answered the same.
+pub(crate) async fn federation_from(
+    frame: &Value,
+    desk_id: &str,
+    room: &Arc<dyn RoomHandle>,
+    members: &mut (dyn FnMut(Vec<crate::contract::SpaceMemberRecord>, Option<MemberReach>) + Send),
 ) -> Option<Value> {
     let id = frame.get("id").and_then(Value::as_i64)?;
     let forbidden = || {
@@ -1375,6 +1393,10 @@ pub(crate) async fn federation(
         Command::FederationAskComms {} => room.federation_ask_comms(desk_id),
         Command::FederationDeliver { delivery } => room.federation_deliver(desk_id, delivery).await,
         Command::FederationUnlink {} => room.unlinked(desk_id).await.map(|()| Value::Null),
+        Command::FederationMembers { records, reach } => {
+            members(records, reach);
+            Ok(Value::Null)
+        }
         _ => Ok(Value::Null),
     };
     Some(match result {

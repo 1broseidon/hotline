@@ -494,9 +494,18 @@ pub enum Command {
     #[serde(rename = "federation.ask_comms")]
     FederationAskComms {},
     /// Federation: Space member records the sending desk holds, each whole
-    /// and signed, for the receiving desk's own list.
+    /// and signed, for the receiving desk's own list. Sent only between two
+    /// members of that list (`features` has `members`). `reach` is where
+    /// the sending desk reaches other members, by Noise key: hints for a
+    /// dial sealed to that key, never part of a record, and second to what
+    /// a desk says of itself.
     #[serde(rename = "federation.members")]
-    FederationMembers { records: Vec<SpaceMemberRecord> },
+    FederationMembers {
+        records: Vec<SpaceMemberRecord>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reach: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    },
     /// A paired phone supplies a stable operation id; retries never run twice.
     /// `replyTo` is the id of the message this one answers, as on
     /// `session.prompt`. `thread` says it in one of the teammate's work

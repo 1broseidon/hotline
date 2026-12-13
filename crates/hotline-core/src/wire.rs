@@ -50,7 +50,9 @@ pub(crate) use roster::{activity_on, waiting_on};
 use socket::Outbox;
 #[cfg(test)]
 pub(crate) use socket::WRITE_STALL;
-pub(crate) use socket::{federation, seated_phone_v2};
+#[cfg(test)]
+pub(crate) use socket::federation;
+pub(crate) use socket::{MemberReach, federation_from, seated_phone_v2};
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -655,8 +655,24 @@ fn a_space_member_record_reads_back_as_it_was_signed_and_its_commands_round_trip
         (
             Command::FederationMembers {
                 records: vec![removal.clone()],
+                reach: None,
             },
             json!({"cmd": "federation.members", "params": {"records": [removal]}}),
+        ),
+        (
+            Command::FederationMembers {
+                records: vec![removal.clone()],
+                reach: Some(
+                    [(
+                        "noise".to_string(),
+                        vec!["https://desk.example".to_string()],
+                    )]
+                    .into(),
+                ),
+            },
+            json!({"cmd": "federation.members", "params": {
+                "records": [removal], "reach": {"noise": ["https://desk.example"]},
+            }}),
         ),
         (
             Command::SpacesMembers {},

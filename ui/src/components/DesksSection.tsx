@@ -292,6 +292,8 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const linkedHere = list ? [] : elsewhere.filter((link) => !grouped || (link.state !== "outdated" && !spaceProblem(link)));
 	const remaining = elsewhere.filter((link) => (list ? !isMember(link.deskId) : !linkedHere.includes(link)));
 	const editSpace = () => { setConfirming(null); setEditingSpace(true); };
+	// A Space with a member list is left by this desk's own signed removal, links and all; one without is left once its links are gone.
+	const leaves = list !== null || !links.length;
 	// Keep the row key through a reconnect so an open menu stays usable.
 	const renderList = (members: Desk[], linked: DeskLink[]) => <>
 		{members.map((desk) => <Fragment key={desk.id}>{rowsOf(desk)}</Fragment>)}
@@ -299,10 +301,10 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	</>;
 	const options = grouped && <MoreKey label="Space options" entries={[
 		{ kind: "item", id: "rename", text: "Rename Space…", onSelect: editSpace },
-		...(!links.length ? [{ kind: "item" as const, id: "leave", text: "Leave Space…", danger: true, onSelect: () => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id }) }] : []),
+		...(leaves ? [{ kind: "item" as const, id: "leave", text: "Leave Space…", danger: true, onSelect: () => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id }) }] : []),
 	]} />;
 	const spaceRows = <>
-		{home && !home.unverified && (confirming?.action === "leave" && confirming.spaceId === home.id && !links.length ? (
+		{home && !home.unverified && (confirming?.action === "leave" && confirming.spaceId === home.id && leaves ? (
 			<ConfirmRow question={`Leave ${home.name}?`} detail="This desk keeps its teammates and chat history. Other desks stay in the Space."
 				act="Leave" busy={linking === LOCAL_DESK} holdCancel={false} onCancel={() => setConfirming(null)}
 				onAct={() => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.leave", { id: confirming.spaceId }); })} />

@@ -264,6 +264,18 @@ test("a phone is listed under the Space and removed from all of it", async () =>
 	await act(async () => root.unmount());
 });
 
+test("this desk leaves a Space with a member list from Space options, linked or not", async () => {
+	const { container, root, button, press, sent, act } = await desksPage();
+	await press(container.querySelector('button[aria-label="Space options"]'));
+	const leave = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((one) => one.textContent === "Leave Space…");
+	await press(leave);
+	expect(container.textContent).toContain("Leave DFAM?");
+	expect(sent("spaces.leave")).toEqual([]);
+	await press(button("Leave"));
+	expect(sent("spaces.leave")).toEqual([{ id: DFAM.id }]);
+	await act(async () => root.unmount());
+});
+
 test("one switch turns cross-desk communications on or off for the whole Space", async () => {
 	const { container, root, press, sent, act } = await desksPage();
 	const all = () => [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')];

@@ -28,7 +28,7 @@ pub(super) const LINKS_MAX: usize = 16;
 pub(super) const UNLINK_FIRST: &str = "Unlink that desk first.";
 
 pub(super) struct Window {
-    space_phone: Option<Arc<SpacePhone>>,
+    pub(super) space_phone: Option<Arc<SpacePhone>>,
     pub(super) id: String,
     secret: String,
     role: DeviceRole,
@@ -150,7 +150,7 @@ pub(super) struct Undo {
 
 /// Bind each invitation to the owner's saved desk key, not merely a name
 /// or a key supplied by a peer. Reject ambiguous or duplicate query fields.
-fn phone_url_matches(url: &str, pin: &str) -> bool {
+pub(super) fn phone_url_matches(url: &str, pin: &str) -> bool {
     let Some(query) = url.strip_prefix("hotline://pair?") else {
         return false;
     };
@@ -176,8 +176,10 @@ fn phone_url_matches(url: &str, pin: &str) -> bool {
 /// never enter the root URL, pairing result, device list or persistent grant.
 #[derive(serde::Serialize)]
 pub(super) struct SpacePhone {
-    id: String,
-    members: Vec<crate::contract::SpacePhoneMember>,
+    pub(super) id: String,
+    pub(super) members: Vec<crate::contract::SpacePhoneMember>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) root: bool,
 }
 
 impl Remote {
@@ -232,9 +234,7 @@ impl Remote {
             self.found.claim_ended(false, now());
             return;
         }
-        if let Some(window) = s.sealed_pairing.as_mut()
-            && window.id == undo.window
-        {
+        if let Some(window) = s.window_mut(&undo.window) {
             window.result = None;
             window.claim = None;
             window.secret = undo.secret;
@@ -376,7 +376,11 @@ impl Remote {
                 return Err(invalid.into());
             }
         }
-        let scope = SpacePhone { id, members };
+        let scope = SpacePhone {
+            id,
+            members,
+            root: desk_id == "local",
+        };
         // Leave room in the 64 KiB handshake for the normal reply and tags.
         if serde_json::to_vec(&scope).map_err(|_| invalid)?.len() > 48 * 1024 {
             return Err("Too many addresses for one scan.".into());
@@ -427,6 +431,52 @@ impl Remote {
         }
         let (_, public) = self.noise_keys()?;
         let mut s = lock(&self.state);
+        let (window, payload, url) = self.invitation(&s, public, role, kind, space_phone)?;
+        // Only a phone's invitation is a QR, and only it is the short URL a
+        // phone's camera reads: a desktop or desk invitation is its link alone.
+        let qr_svg = if !url.is_empty() {
+            let code = qrcode::QrCode::new(url.as_bytes()).map_err(message)?;
+            code.render::<qrcode::render::svg::Color>()
+                .min_dimensions(280, 280)
+                .build()
+        } else {
+            String::new()
+        };
+        let pairing = SealedPairing {
+            link: payload.link()?,
+            expires_at: payload.expires_at,
+            payload,
+            id: window.id.clone(),
+            url,
+            qr_svg,
+        };
+        // A new manual invitation replaces the last, and a claim still
+        // waiting on the person here goes with it, as a no.
+        let membership = if let Some(scope) = &window.space_phone {
+            Some(crate::spaces::hold_membership(
+                &self.agents()?.log,
+                &scope.id,
+            )?)
+        } else {
+            None
+        };
+        let replaced = s.sealed_pairing.replace(window);
+        drop(membership);
+        drop(s);
+        self.end_invitation(replaced);
+        Ok(pairing)
+    }
+
+    /// Build the same short phone URL for a manual QR and a key-bound
+    /// admission, without publishing either in the other's window.
+    pub(super) fn invitation(
+        &self,
+        s: &Live,
+        public: [u8; 32],
+        role: DeviceRole,
+        kind: Option<PairKind>,
+        space_phone: Option<Arc<SpacePhone>>,
+    ) -> Result<(Window, PairingPayload, String), String> {
         let endpoint = s.endpoints.first().ok_or("Enable remote access first.")?;
         let relay = s.relay.url.clone();
         // An invitation has one required address. In relay-only mode the
@@ -442,7 +492,7 @@ impl Remote {
             // A served desk's only address is already its public one.
             (
                 endpoint,
-                self.public_endpoint_of(&s)
+                self.public_endpoint_of(s)
                     .filter(|address| address != endpoint),
             )
         };
@@ -485,50 +535,26 @@ impl Remote {
             query.append_pair("a", relay);
         }
         let query = query.finish();
-        // Only a phone's invitation is a QR, and only it is the short URL a
-        // phone's camera reads: a desktop or desk invitation is its link alone.
-        let phone = matches!(kind, None | Some(PairKind::Phone));
-        let (url, qr_svg) = if phone {
-            let url = format!("hotline://pair?{query}");
-            let code = qrcode::QrCode::new(url.as_bytes()).map_err(message)?;
-            let svg = code
-                .render::<qrcode::render::svg::Color>()
-                .min_dimensions(280, 280)
-                .build();
-            (url, svg)
+        let url = if matches!(kind, None | Some(PairKind::Phone)) {
+            format!("hotline://pair?{query}")
         } else {
-            (String::new(), String::new())
+            String::new()
         };
-        let pairing = SealedPairing {
-            link: payload.link()?,
-            expires_at: payload.expires_at,
-            payload,
-            id: Uuid::new_v4().to_string(),
-            url,
-            qr_svg,
-        };
-        // A new invitation replaces the last, and a claim still waiting on
-        // the person here goes with it, as a no.
         let mut nb = [0u8; 32];
         getrandom::fill(&mut nb).map_err(message)?;
-        if let Some(scope) = &space_phone {
-            let _membership = crate::spaces::hold_membership(&self.agents()?.log, &scope.id)?;
-        }
-        let replaced = s.sealed_pairing.replace(Window {
+        let window = Window {
             space_phone,
-            id: pairing.id.clone(),
+            id: Uuid::new_v4().to_string(),
             secret,
             role,
             kind,
-            expires_at: pairing.expires_at,
+            expires_at: payload.expires_at,
             result: None,
             claim: None,
             nb,
             advert: None,
-        });
-        drop(s);
-        self.end_invitation(replaced);
-        Ok(pairing)
+        };
+        Ok((window, payload, url))
     }
 
     pub(super) fn end_invitation(&self, replaced: Option<Window>) {
@@ -755,6 +781,7 @@ impl Remote {
     pub fn sweep_unconfirmed(&self, now: i64) {
         let (lapsed, current) = {
             let mut s = lock(&self.state);
+            s.space_admissions.retain(|a| a.live(now));
             let lapsed = s
                 .sealed_pairing
                 .as_ref()
@@ -847,9 +874,13 @@ impl Remote {
     pub(super) fn pairing_open(&self) -> bool {
         let s = lock(&self.state);
         !s.endpoints.is_empty()
-            && s.sealed_pairing
+            && (s
+                .sealed_pairing
                 .as_ref()
                 .is_some_and(|w| w.expires_at > now() && w.result.is_none() && w.claim.is_none())
+                || s.space_admissions
+                    .iter()
+                    .any(|a| a.live(now()) && a.window.result.is_none()))
     }
 
     /// Whether `public` holds a desktop grant that waits on the person's
@@ -922,7 +953,18 @@ impl Remote {
         };
         let mut s = lock(&self.state);
         Self::throttle(&mut s)?;
-        let window = s.sealed_pairing.as_ref().ok_or("Pairing is closed.")?;
+        let public_key = URL_SAFE_NO_PAD.encode(public);
+        let admission = claim.secret.as_deref().and_then(|secret| {
+            s.space_admissions
+                .iter()
+                .find(|a| a.live(now()) && crate::wire::same_secret(&a.window.secret, secret))
+        });
+        let window = if let Some(a) = admission {
+            a.check(&s.saved, &public_key)?;
+            &a.window
+        } else {
+            s.sealed_pairing.as_ref().ok_or("Pairing is closed.")?
+        };
         if s.endpoints.is_empty()
             || (window.kind == Some(PairKind::Desk) && !s.allows_link(visit))
             || window.expires_at <= now()
@@ -999,7 +1041,12 @@ impl Remote {
         } else {
             None
         };
-        let public_key = URL_SAFE_NO_PAD.encode(public);
+        let window_id = window.id.clone();
+        let space_phone_root = window
+            .space_phone
+            .as_ref()
+            .filter(|scope| scope.root)
+            .map(|scope| scope.id.clone());
         // Re-pairing the same key explicitly replaces its grant, in either
         // list, and revokes its old sockets. A name alone never identifies or
         // replaces a device. One still waiting on the person's yes goes too.
@@ -1021,15 +1068,7 @@ impl Remote {
                     .find(|g| Some(&g.device.id) == old_id.as_ref())
                     .map(|g| (g.clone(), true))
             });
-        // Inert bearer records remain revocable but must not block their
-        // phones from migrating to a sealed grant.
-        let keyed_devices = s
-            .saved
-            .all_grants()
-            .filter(|grant| grant.device.public_key.is_some())
-            .count()
-            + s.saved.unconfirmed.len();
-        if old_id.is_none() && keyed_devices >= 16 {
+        if old_id.is_none() && s.saved.device_limit_reached() {
             return Err("Device limit reached.".into());
         }
         let device = RemoteDevice {
@@ -1054,6 +1093,7 @@ impl Remote {
         let grant = Grant {
             device: device.clone(),
             push: None,
+            space_phone_root,
         };
         // A desktop's grant waits apart until the person here says yes.
         let desktop = kind == Some(PairKind::Desktop);
@@ -1078,8 +1118,7 @@ impl Remote {
         // Persistence and consumption share this lock. A concurrent claimant
         // can never observe a successful grant without a consumed invitation.
         let window = s
-            .sealed_pairing
-            .as_mut()
+            .window_mut(&window_id)
             .expect("the window was checked open above, under this same lock");
         let secret = std::mem::take(&mut window.secret);
         if desktop {
@@ -1097,7 +1136,7 @@ impl Remote {
         }
         let undo = Undo {
             space_phone: window.space_phone.clone(),
-            window: window.id.clone(),
+            window: window_id,
             device: Some(device.id.clone()),
             replaced,
             link: None,

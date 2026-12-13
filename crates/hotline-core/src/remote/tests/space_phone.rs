@@ -46,7 +46,7 @@ async fn space_phone_one_scan_delivers_single_use_owner_grants_only_inside_the_s
     assert_eq!(answer["role"], "owner");
     assert_eq!(
         answer["spacePhone"],
-        json!({"id":space.id,"members":[{"deskId":id,"url":invite.url}]})
+        json!({"id":space.id,"root":true,"members":[{"deskId":id,"url":invite.url}]})
     );
     // Closing the page after a scan, before polling, must tell the UI
     // not to cancel the server invitation the phone just received.
@@ -112,4 +112,136 @@ async fn space_phone_member_that_leaves_between_scan_and_claim_grants_nothing() 
     crate::spaces::rename(&h.desk.log, "Work").unwrap();
     assert!(sealed_network::claim(&h, &qr, &private).await.is_none());
     assert!(h.remote.pairing_result(&qr.id).unwrap().is_none());
+}
+
+// Use actual owner pairings: a team link cannot be used to ask for a phone grant.
+async fn add_owner(home: &Harness, server: &Harness) {
+    use crate::contract::PairKind;
+    let qr = server
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(PairKind::Desktop))
+        .unwrap();
+    let invited = client::Client::new(home.store.clone())
+        .claim(&qr.payload, "Studio")
+        .await
+        .unwrap();
+    server.remote.confirm(&qr.id, true, None).unwrap();
+    let client::Paired::Desk(peer) = invited.paired else {
+        panic!("not a desktop pairing")
+    };
+    let mut peers = crate::remote::relay::paired(home.root.path());
+    peers.push(peer);
+    fs::write(
+        home.root.path().join("desks.json"),
+        serde_json::to_vec(&peers).unwrap(),
+    )
+    .unwrap();
+}
+
+async fn sync(home: &Harness, private: &[u8; 32]) -> Value {
+    let mut socket = home.socket(private).await.unwrap();
+    let hello = read(&mut socket).await;
+    assert_eq!(hello["type"], "hello");
+    assert!(
+        hello["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "spacePhoneSync")
+    );
+    send(
+        &mut socket,
+        json!({"id":7,"cmd":"spaces.sync_phone","params":{}}),
+    )
+    .await;
+    read(&mut socket).await
+}
+
+#[tokio::test]
+async fn space_phone_sync_finds_later_owned_desks_but_not_another_space_or_a_second_hop() {
+    let home = Harness::new().await;
+    let space = crate::spaces::rename(&home.desk.log, "DFAM").unwrap();
+    let mut qr = home
+        .remote
+        .space_phone(space.id.clone(), "local", vec![])
+        .unwrap();
+    let (private, _) = sealed::keypair().unwrap();
+    let answer = sealed_network::claim(&home, &qr, &private).await.unwrap();
+    assert_eq!(answer["spacePhone"]["root"], true);
+    let empty = json!({"id":space.id,"members":[]});
+    assert_eq!(sync(&home, &private).await["result"], empty);
+
+    let other = Harness::new().await;
+    crate::spaces::rename(&other.desk.log, "DFAM").unwrap();
+    add_owner(&home, &other).await;
+    let server = Harness::new().await;
+    crate::spaces::join(&server.desk.log, &space).unwrap();
+    assert_eq!(sync(&home, &private).await["result"], empty);
+    add_owner(&home, &server).await;
+    let response = sync(&home, &private).await;
+    assert_eq!(response["ok"], true);
+    assert_eq!(response["result"]["id"], space.id);
+    let members = response["result"]["members"].as_array().unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0]["deskId"], server.remote.status_desktop_id());
+    qr.url = members[0]["url"].as_str().unwrap().into();
+    let admitted = sealed_network::claim(&server, &qr, &private).await.unwrap();
+    assert_eq!(admitted["spacePhone"], empty);
+    assert_eq!(sync(&server, &private).await["ok"], false);
+    assert_eq!(sync(&home, &private).await["result"], empty);
+    crate::spaces::leave(&home.desk.log, &space.id).unwrap();
+    crate::spaces::rename(&home.desk.log, "DFAM").unwrap();
+    assert_eq!(sync(&home, &private).await["ok"], false);
+}
+
+#[tokio::test]
+async fn space_phone_sync_never_blocks_the_returning_phones_ping() {
+    use tokio::time::{Duration, timeout};
+    let home = Harness::new().await;
+    let space = crate::spaces::rename(&home.desk.log, "DFAM").unwrap();
+    let qr = home.remote.space_phone(space.id, "local", vec![]).unwrap();
+    let (private, _) = sealed::keypair().unwrap();
+    sealed_network::claim(&home, &qr, &private).await.unwrap();
+    let server = Harness::new().await;
+    add_owner(&home, &server).await;
+    // Accept the dial but never answer it. Wait for that dial before the ping
+    // so the test cannot pass just because the phone didn't start its sync.
+    let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut peers = crate::remote::relay::paired(home.root.path());
+    peers[0].url = format!("https://{}", stalled.local_addr().unwrap());
+    fs::write(
+        home.root.path().join("desks.json"),
+        serde_json::to_vec(&peers).unwrap(),
+    )
+    .unwrap();
+    let mut socket = home.socket(&private).await.unwrap();
+    assert_eq!(read(&mut socket).await["type"], "hello");
+    send(
+        &mut socket,
+        json!({"id":7,"cmd":"spaces.sync_phone","params":{}}),
+    )
+    .await;
+    let _held = timeout(Duration::from_secs(2), stalled.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    send(&mut socket, json!({"id":8,"cmd":"ping","params":{}})).await;
+    let reply = timeout(Duration::from_secs(1), read(&mut socket))
+        .await
+        .unwrap();
+    assert_eq!(reply["id"], 8);
+    assert_eq!(reply["ok"], true);
+}
+
+#[tokio::test]
+async fn space_phone_sync_is_not_granted_to_an_ordinary_owner_phone() {
+    let home = Harness::new().await;
+    crate::spaces::rename(&home.desk.log, "DFAM").unwrap();
+    let qr = home
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(crate::contract::PairKind::Phone))
+        .unwrap();
+    let (private, _) = sealed::keypair().unwrap();
+    sealed_network::claim(&home, &qr, &private).await.unwrap();
+    assert_eq!(sync(&home, &private).await["ok"], false);
 }

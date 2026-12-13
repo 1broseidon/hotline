@@ -17,6 +17,8 @@ mod relay;
 mod sealed;
 mod served;
 mod server;
+mod space_admission;
+mod space_sync;
 mod v2;
 mod viewer_files;
 pub use crate::contract::{
@@ -92,6 +94,9 @@ struct Grant {
     /// Where a notification for this phone goes, once it has said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push: Option<PushTarget>,
+    /// Only the desk whose Space QR the person scanned may offer later desks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_phone_root: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,6 +169,10 @@ struct Saved {
     /// until the person says yes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unconfirmed: Vec<(Grant, i64)>,
+    /// A new owner sync must never undo an explicit revoke, even after restart.
+    /// A manual invitation can still pair the device again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    space_phone_revoked: std::collections::BTreeSet<String>,
     /// The paired desk whose relay this one stands in on, when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<String>,
@@ -195,6 +204,7 @@ struct Live {
     saved: Saved,
     endpoints: Vec<String>,
     sealed_pairing: Option<v2::Window>,
+    space_admissions: Vec<space_admission::Admission>,
     cancel: CancellationToken,
     devices: HashMap<String, CancellationToken>,
     error: Option<String>,
@@ -747,6 +757,7 @@ impl Remote {
                 saved,
                 endpoints: Vec::new(),
                 sealed_pairing: None,
+                space_admissions: Vec::new(),
                 cancel: CancellationToken::new(),
                 devices: HashMap::new(),
                 error: None,
@@ -1057,6 +1068,14 @@ impl Remote {
     pub fn revoke(&self, id: &str) -> Result<RemoteStatus, String> {
         let mut s = lock(&self.state);
         let mut saved = s.saved.clone();
+        if let Some(key) = s
+            .saved
+            .all_grants()
+            .find(|g| g.device.id == id)
+            .and_then(|g| g.device.public_key.as_deref())
+        {
+            saved.space_phone_revoked.insert(key.to_owned());
+        }
         saved.grants.retain(|g| g.device.id != id);
         saved.relay_grants.retain(|g| g.device.id != id);
         // Close the live authority even if persistence fails. A failed revoke
@@ -1072,7 +1091,9 @@ impl Remote {
             s.error = Some(error.clone());
             return Err(error);
         }
-        // An idempotent pairing retry must never recover a revoked grant.
+        // The revoked device may have been the desktop that requested an
+        // invitation. Close these too; a remaining owner can request afresh.
+        s.space_admissions.clear();
         s.sealed_pairing = None;
         drop(s);
         Ok(self.status())
@@ -1097,6 +1118,7 @@ impl Remote {
         grant.device.role = DeviceRole::Relay;
         // A relay is never notified: push targets are a phone's.
         grant.push = None;
+        grant.space_phone_root = None;
         saved.relay_grants.push(grant);
         self.save(&saved)?;
         s.saved = saved;

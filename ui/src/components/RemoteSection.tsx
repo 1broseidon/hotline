@@ -620,7 +620,8 @@ export function RemoteSection({ space, scope, onBack }: { space?: Space | undefi
 										placeholder="Space" onChange={(id) => setSingle(id === "single")} />
 								</Row>
 								<Footnote>Owner access: {[ComputerWord(), ...(scopePlan?.peers.map((desk) => desk.name) ?? [])].join(", ")}</Footnote>
-								{scopePlan && scopePlan.skipped.length > 0 && <Footnote tone="danger">Not included: {scopePlan.skipped.join(", ")}</Footnote>}
+								{scopePlan && <Footnote>On reconnect, your phone automatically gets owner access to new desks this computer owns in the Space.</Footnote>}
+								{scopePlan && scopePlan.skipped.length > 0 && <Footnote tone="danger">Not included yet: {scopePlan.skipped.join(", ")}</Footnote>}
 							</>
 						)}
 						{status.enabled && pairing && showing && (

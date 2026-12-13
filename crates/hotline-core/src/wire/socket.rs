@@ -339,6 +339,11 @@ where
 /// on nothing.
 fn lane_of(frame: &Value) -> Option<String> {
     let cmd = frame.get("cmd")?.as_str()?;
+    // A Space refresh can wait on a sleeping desk. Serialize refreshes on
+    // their own lane, never ahead of the phone's subscriptions or pings.
+    if cmd == "spaces.sync_phone" {
+        return Some("space:sync_phone".into());
+    }
     // A picture of a teammate's browser is a read, and a seat driving the
     // browser polls it while a load it asked for is still waited on.
     if cmd == "browser.snapshot" {
@@ -665,6 +670,8 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::BackendAuthCancel { .. }
                 | Command::RemotePairing { .. }
                 | Command::SpacesPairPhone { .. }
+                | Command::SpacesSyncPhone {}
+                | Command::SpacesAdmitPhone { .. }
                 | Command::CredentialLogin { .. }
                 | Command::McpAuthStart { .. }
                 | Command::McpAuthReconnect { .. }
@@ -1039,6 +1046,17 @@ async fn answered(
                     );
                     Ok(json!({ "capabilities": seat.capabilities_with(parts, room.as_ref()) }))
                 }
+                (Command::SpacesSyncPhone {}, Some(phone)) if seat == Seat::PhoneOwner => {
+                    phone.sync_space().await
+                }
+                (
+                    Command::SpacesAdmitPhone {
+                        id,
+                        desk_id,
+                        public_key,
+                    },
+                    Some(phone),
+                ) if seat == Seat::DesktopOwner => phone.admit_space_phone(id, desk_id, public_key),
                 (Command::RemoteDevices {}, Some(phone)) => Ok(json!(phone.devices())),
                 // Seat::Phone does not permit it, so this is an owner's.
                 (Command::RemoteBecomeRelay {}, Some(phone)) => phone.become_relay(),

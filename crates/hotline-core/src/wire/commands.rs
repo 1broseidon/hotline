@@ -277,6 +277,9 @@ pub(crate) async fn run(
             desk_id,
             members,
         } => Ok(json!(remote(parts)?.space_phone(id, &desk_id, members)?)),
+        Command::SpacesSyncPhone {} | Command::SpacesAdmitPhone { .. } => {
+            Err("This command requires a paired device.".into())
+        }
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
         Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
         Command::SpacesLeave { id } => {

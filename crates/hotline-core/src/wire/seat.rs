@@ -88,6 +88,13 @@ impl Seat {
     }
 
     pub fn permits(self, command: &Command) -> bool {
+        // Neither a local command nor a legacy owner can stand in for these
+        // authenticated seats. A phone can never mint admissions itself.
+        match command {
+            Command::SpacesSyncPhone {} => return self == Seat::PhoneOwner,
+            Command::SpacesAdmitPhone { .. } => return self == Seat::DesktopOwner,
+            _ => {}
+        }
         // Discovery is the local desk's own (task-606): it looks on this
         // computer's network, and a found link is settled by the person at
         // it. No seat from another computer runs it, owner or not.
@@ -323,6 +330,11 @@ impl Seat {
         if matches!(self, Seat::Desk | Seat::DesktopOwner) {
             capabilities.push(DESK_INVITATIONS);
             capabilities.push("spacePhone");
+        }
+        match self {
+            Seat::PhoneOwner => capabilities.push("spacePhoneSync"),
+            Seat::DesktopOwner => capabilities.push("spacePhoneAdmission"),
+            _ => {}
         }
         if self.is_owner() {
             capabilities.push("personaAccess");

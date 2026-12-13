@@ -1934,12 +1934,20 @@ that desk's ID and an empty `members` list. It sends the resulting short
 invitation URLs to its local desk with `deskId: "local"`. This desk checks
 them against its saved owner pairings. Up to 24 peers fit, subject to a
 48 KiB serialized limit for `spacePhone`. The QR remains a single v2 phone
-invitation. Only the sealed claim response adds `spacePhone: {id, members}`.
-Each member must independently answer with the same Space ID, no further
-members and the expected desk identity. The phone keeps successful pairings
-if others fail. No registry is inferred from a team link, and a scan is not
-a subscription. Older apps ignore the extra field and pair only the scanned
-desk. Use `remote.pairing` for a single desk.
+invitation. Only the sealed claim response adds `spacePhone: {id, members,
+root: true}`. Each member must independently answer with the same Space ID,
+no root flag, no further members and the expected desk identity. The phone
+keeps successful pairings if others fail. Older apps ignore the extra field
+and pair only the scanned desk. Use `remote.pairing` for a single desk.
+
+On reconnect to the scanned desk, a subscribed phone owner with
+`spacePhoneSync` sends `spaces.sync_phone {}`. The grant supplies both the
+Space ID and the authenticated phone key. The reply is `{id, members}` as
+above, without `root`. The scanned desk uses its pinned desktop-owner
+connections to check `spaces.status` and request `spaces.admit_phone
+{id, deskId, publicKey}` only from matching desks with `spacePhoneAdmission`.
+Each returns a short-lived URL bound to the phone key. The phone claims it
+as a member, never another root. No registry is inferred from a team link.
 
 A link must agree on a Space inside the sealed connection before the first
 roster. The dialler sends `{space: Space | null}` and the listener replies

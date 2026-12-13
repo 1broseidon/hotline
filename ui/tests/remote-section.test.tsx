@@ -166,15 +166,16 @@ describe("Link a phone to a Space", () => {
 	test("a remote conversation uses the local QR and only connected owner desks in the same verified Space", async () => {
 		const remote = await openSpace(undefined, ["Offline", "Restricted", "Beta1", "Other", "Broken"]);
 		expect(text()).toContain("Space · Studio");
+		expect(text()).toContain("automatically gets owner access");
 		expect(text()).toMatch(/Owner access: [^,]+, Powerhouse, Broken/);
-		expect(text()).toContain("Not included: Offline, Restricted");
+		expect(text()).toContain("Not included yet: Offline, Restricted");
 		expect(text()).not.toContain("Other");
 		expect(remote).toEqual([]);
 		expect(calls.some((call) => call.cmd === "spaces.pair_phone")).toBe(false);
 		await click("Link a phone");
 		expect(remote).toEqual(["Powerhouse", "Broken"].map((desk) => ({ desk, cmd: "spaces.pair_phone", params: { id: space.id, deskId: desk, members: [] } })));
 		expect(calls.at(-1)).toEqual({ cmd: "spaces.pair_phone", params: { id: space.id, deskId: "local", members: [{ deskId: "Powerhouse", url: serverCode.url }] } });
-		expect(text()).toContain("Not included: Offline, Restricted, Beta1, Broken");
+		expect(text()).toContain("Not included yet: Offline, Restricted, Beta1, Broken");
 		expect(text()).not.toContain("secret invitation");
 		expect(container.querySelectorAll("img")).toHaveLength(1);
 		expect(container.querySelector("img")?.getAttribute("src")).toContain("root");
@@ -188,6 +189,7 @@ describe("Link a phone to a Space", () => {
 	test("this desk only issues the usual local QR without asking a member", async () => {
 		const remote = await openSpace();
 		await pick("Phone access", "This desk only");
+		expect(text()).not.toContain("automatically gets owner access");
 		await click("Link a phone");
 		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "phone", cancel: false } }]);
 		expect(remote).toEqual([]);
@@ -206,7 +208,7 @@ describe("Link a phone to a Space", () => {
 
 	test("at most 24 peers are previewed and asked for invitations", async () => {
 		const remote = await openSpace(undefined, Array.from({ length: 24 }, (_, index) => `Desk ${index + 1}`));
-		expect(text()).toContain("Not included: Desk 24");
+		expect(text()).toContain("Not included yet: Desk 24");
 		await click("Link a phone");
 		expect(remote).toHaveLength(24);
 		expect(calls.at(-1)?.params["members"]).toHaveLength(24);
@@ -225,7 +227,7 @@ describe("Link a phone to a Space", () => {
 		restores.push(() => timer.mockRestore());
 		await click("Link a phone");
 		await settle(expire);
-		expect(text()).toContain("Not included: Powerhouse");
+		expect(text()).toContain("Not included yet: Powerhouse");
 		expect(calls.at(-1)?.params["members"]).toEqual([]);
 		expect(container.querySelector("img")).not.toBeNull();
 		await settle(() => pending.resolve(serverCode));

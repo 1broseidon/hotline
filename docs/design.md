@@ -1543,6 +1543,14 @@ that relay. Invite from here; keep the other end on Automatic so it can
 connect. If the relay goes away, links pause. Phone and owner connections
 are separate.
 
+A phone can scan a Space once in **Settings → Remote**. The computer
+showing the code introduces only desks it can open as owner in this Space.
+Whenever the phone reconnects to that computer it checks again, so adding
+another desk needs no second scan. Each desk grants access independently;
+none of the introduced desks can introduce others. A forgotten desk stays
+forgotten, and a revoked phone needs explicit pairing on that desk. **This
+desk only** and older single-desk pairings never opt in automatically.
+
 ### Linked desks
 
 The window can show several desks; linking two of them lets their

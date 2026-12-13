@@ -4014,8 +4014,16 @@ seat reaches it, only the main window's own commands.
 - **Proof:** `wire/tests/kinds.rs` covers seat restrictions and legacy
   owners. `remote/tests/space_phone.rs` covers the sealed exchange, wrong
   keys, reuse and changed membership between issue and claim.
-- **Residual risk:** treat a Space code like an owner invitation to every
-  listed desk. A claim that beats cancellation can still complete. Each
+- **Later desks:** only the original Space scan saves a subscription on
+  the phone owner grant. `remote/space_sync.rs` derives the key from the
+  authenticated grant and checks current membership, the pinned owner
+  pairing and the remote Space before requesting a URL. `space_admission.rs`
+  issues a separate expiring invitation bound to that Noise key. Existing
+  grants cannot be replaced by sync. Revoked keys cannot rejoin this way.
+  `remote/tests/{space_phone,space_admission}.rs` cover later additions,
+  no second hop, key binding and revocation. Ordinary pairings do not sync.
+- **Residual risk:** treat a Space code like an owner invitation to current
+  and future desks owned by the issuing computer in that Space. A claim that beats cancellation can still complete. Each
   desk issues an independent grant: removing a desk from a Space does not
   revoke the phone. Revoke a lost device on every desk it paired with.
 

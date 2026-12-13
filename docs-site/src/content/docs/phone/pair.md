@@ -17,11 +17,17 @@ Space. Only desks this computer can open as owner are eligible. Linking
 teammates alone never gives your phone access. Each desk grants access
 separately, so revoke a lost phone on **each** desk.
 
-Check **Not included** before scanning. If a desk is missing, check that
-it’s up to date, connected as owner in **Settings → Desks** and in this
-Space. The phone also needs to reach it. Once it’s ready, show a fresh
-Space code and scan again. This also works for desks you add later. You
-don’t need to remove existing pairings.
+**New desks join automatically.** When your phone reconnects to the computer
+that showed the Space code, it checks for other desks that computer owns
+in the same Space. This includes desks you add later. No second scan is
+needed. Your current conversation stays open.
+
+If a desk is missing, check that both computers and the phone are up to
+date. On the original computer, check **Settings → Desks** for an owner
+connection in the same Space. The phone also needs to reach the new desk.
+Offline desks can catch up on a later connection. Forgotten or revoked
+desks need an explicit pairing. Older single-desk pairings stay as they
+are until you scan a Space code.
 
 ## Just this computer
 

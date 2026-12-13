@@ -156,6 +156,7 @@ type Results = {
 	"spaces.status": Space | null;
 	"spaces.rename": Space;
 	"spaces.leave": null;
+	"spaces.pair_phone": SealedPairing;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */

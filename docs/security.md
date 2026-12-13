@@ -3998,6 +3998,27 @@ seat reaches it, only the main window's own commands.
   Rust network harnesses and shared deterministic vectors.
 
 
+### One phone scan for a Space
+
+- **Authority:** the person selects the Space in the local window and
+  opens a phone invitation. Only the local seat can supply the list. A
+  desktop owner may request one scoped invitation from the desk it owns.
+  A phone, legacy owner or teammate link cannot request one. Membership
+  by itself never grants phone access.
+- **Enforcement:** `wire/seat.rs` restricts the command. `remote/v2.rs`
+  checks the desk IDs and saved keys and each issuer checks its Space ID
+  at issue and under the membership lock when granting access. A different
+  Space with the same name does not count. The short-lived member URLs
+  travel over owner connections and inside the sealed phone reply, not
+  in the QR or the saved grant. The phone checks each peer separately.
+- **Proof:** `wire/tests/kinds.rs` covers seat restrictions and legacy
+  owners. `remote/tests/space_phone.rs` covers the sealed exchange, wrong
+  keys, reuse and changed membership between issue and claim.
+- **Residual risk:** treat a Space code like an owner invitation to every
+  listed desk. A claim that beats cancellation can still complete. Each
+  desk issues an independent grant: removing a desk from a Space does not
+  revoke the phone. Revoke a lost device on every desk it paired with.
+
 ## Remote admission behind a tunnel (BRO-163)
 
 - **Default and grant source:** the same admission rules cover desktop and

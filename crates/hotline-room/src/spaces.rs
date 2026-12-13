@@ -54,6 +54,16 @@ pub fn stored(log: &Log) -> Result<Option<Space>, String> {
     )
 }
 
+/// Keep a consented Space fixed until the device grant is committed. Never
+/// call back into links or acquire the Remote state while holding this guard.
+pub fn hold_membership(log: &Log, id: &str) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    if stored(log)?.is_none_or(|space| space.id != id) {
+        return Err("The Space changed. Start pairing again.".into());
+    }
+    Ok(guard)
+}
+
 fn save(log: &Log, space: &Space) -> Result<(), String> {
     validate(space)?;
     let event = json!({"id": KIND, "kind": KIND, "space": space, "ts": chrono::Utc::now().timestamp_millis()});

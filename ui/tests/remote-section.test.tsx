@@ -9,8 +9,10 @@ import { installDom } from "./dom";
 const boot = installDom();
 const { createRoot } = await import("react-dom/client");
 const { RemoteSection } = await import("../src/components/RemoteSection");
-const { replaceDesks, wireFor } = await import("../src/desks");
-const { wire } = await import("../src/wire");
+const { replaceDesks, wireFor, setActiveDesk } = await import("../src/desks");
+const { Settings } = await import("../src/components/Settings");
+const { refreshSpaces } = await import("../src/spaces");
+const local = { id: "local", name: "This computer", kind: "local" as const, origin: "http://127.0.0.1:2", token: "t" };
 await boot.teardown();
 
 // No desk, sockets, native shell, or real clock: drive the mounted UI at its wire boundary.
@@ -71,6 +73,8 @@ beforeEach(() => {
 		if (cmd === "remote.pairing") return params["id"] ? null : sealed();
 		throw new Error(`Unexpected command ${cmd}`);
 	};
+	replaceDesks([local]);
+	const wire = wireFor(local.id);
 	const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
 		// The servers paired only as a relay are relay-picker.test.tsx's.
 		if (cmd === "remote.relays") return [];
@@ -88,6 +92,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	await unmount();
+	replaceDesks([]);
 	for (const restore of restores.reverse()) restore();
 	await teardown();
 });
@@ -125,6 +130,135 @@ async function revoke(nth = 0) {
 function pairingCalls() { return calls.filter(({ cmd }) => cmd === "remote.pairing"); }
 function polls() { return pairingCalls().filter(({ params }) => params["id"] && !params["cancel"]); }
 function cancellations() { return pairingCalls().filter(({ params }) => params["cancel"]); }
+
+describe("Link a phone to a Space", () => {
+	const space = { id: "11111111-1111-4111-8111-111111111111", name: "Studio" };
+	const hostCode = { ...sealed("root"), url: "hotline://pair?v=2&root" };
+	const serverCode = { ...sealed("server"), url: "hotline://pair?v=2&server" };
+
+	async function openSpace(peerAnswer: () => unknown = () => serverCode, others: string[] = []) {
+		const peers = ["Powerhouse", ...others].map((id) => ({ ...local, id, name: id, kind: "remote" as const, state: "open" as const }));
+		replaceDesks([local, ...peers]);
+		setActiveDesk("Powerhouse");
+		const remote: (Call & { desk: string })[] = [];
+		for (const { id } of peers) {
+			const line = wireFor(id);
+			const connection = spyOn(line, "onConnection").mockImplementation((read) => { read(id === "Offline" ? "closed" : "open"); return () => {}; });
+			const can = spyOn(line, "can").mockImplementation((name) => id !== "Restricted" && (name === "deskInvitations" || (id !== "Beta1" && name === "spacePhone")));
+			const command = spyOn(line, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
+				if (cmd === "spaces.status") return id === "Other" ? { ...space, id: "22222222-2222-4222-8222-222222222222" } : space;
+				remote.push({ desk: id, cmd, params });
+				if (cmd === "spaces.pair_phone") {
+					if (id === "Broken") throw new Error("secret invitation");
+					return peerAnswer();
+				}
+				return null;
+			}) as typeof line.command);
+			restores.push(() => command.mockRestore(), () => can.mockRestore(), () => connection.mockRestore());
+		}
+		const fallback = respond;
+		respond = (call) => call.cmd === "spaces.status" ? space : call.cmd === "spaces.pair_phone" ? hostCode : fallback(call);
+		await settle(refreshSpaces);
+		await settle(() => root!.render(<Settings section="remote" />));
+		return remote;
+	}
+
+	test("a remote conversation uses the local QR and only connected owner desks in the same verified Space", async () => {
+		const remote = await openSpace(undefined, ["Offline", "Restricted", "Beta1", "Other", "Broken"]);
+		expect(text()).toContain("Space · Studio");
+		expect(text()).toMatch(/Owner access: [^,]+, Powerhouse, Broken/);
+		expect(text()).toContain("Not included: Offline, Restricted");
+		expect(text()).not.toContain("Other");
+		expect(remote).toEqual([]);
+		expect(calls.some((call) => call.cmd === "spaces.pair_phone")).toBe(false);
+		await click("Link a phone");
+		expect(remote).toEqual(["Powerhouse", "Broken"].map((desk) => ({ desk, cmd: "spaces.pair_phone", params: { id: space.id, deskId: desk, members: [] } })));
+		expect(calls.at(-1)).toEqual({ cmd: "spaces.pair_phone", params: { id: space.id, deskId: "local", members: [{ deskId: "Powerhouse", url: serverCode.url }] } });
+		expect(text()).toContain("Not included: Offline, Restricted, Beta1, Broken");
+		expect(text()).not.toContain("secret invitation");
+		expect(container.querySelectorAll("img")).toHaveLength(1);
+		expect(container.querySelector("img")?.getAttribute("src")).toContain("root");
+		await click("Copy link");
+		expect(clipboard).toEqual([hostCode.url]);
+		await click("Cancel");
+		expect(cancellations().map((c) => c.params["id"])).toEqual(["root"]);
+		expect(remote.at(-1)).toEqual({ desk: "Powerhouse", cmd: "remote.pairing", params: { id: "server", cancel: true } });
+	});
+
+	test("this desk only issues the usual local QR without asking a member", async () => {
+		const remote = await openSpace();
+		await pick("Phone access", "This desk only");
+		await click("Link a phone");
+		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "phone", cancel: false } }]);
+		expect(remote).toEqual([]);
+	});
+
+	test("a host refusal cancels issued members and never echoes their URLs", async () => {
+		const remote = await openSpace();
+		respond = () => { throw new Error(serverCode.url); };
+		await click("Link a phone");
+		expect(remote.at(-1)?.params).toEqual({ id: "server", cancel: true });
+		expect(text()).toContain("Couldn't link a phone");
+		await click("Details");
+		expect(text()).not.toContain(serverCode.url);
+		expect(container.querySelector("img")).toBeNull();
+	});
+
+	test("at most 24 peers are previewed and asked for invitations", async () => {
+		const remote = await openSpace(undefined, Array.from({ length: 24 }, (_, index) => `Desk ${index + 1}`));
+		expect(text()).toContain("Not included: Desk 24");
+		await click("Link a phone");
+		expect(remote).toHaveLength(24);
+		expect(calls.at(-1)?.params["members"]).toHaveLength(24);
+	});
+
+	test("a silent desk does not hold up the QR and a late invitation is cancelled", async () => {
+		const pending = deferred<unknown>();
+		const remote = await openSpace(() => pending.promise);
+		const original = globalThis.setTimeout;
+		let expire!: () => void;
+		const timer = spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms: number) => {
+			if (ms !== 10_000) return original(fn, ms);
+			expire = fn;
+			return 0;
+		}) as typeof setTimeout);
+		restores.push(() => timer.mockRestore());
+		await click("Link a phone");
+		await settle(expire);
+		expect(text()).toContain("Not included: Powerhouse");
+		expect(calls.at(-1)?.params["members"]).toEqual([]);
+		expect(container.querySelector("img")).not.toBeNull();
+		await settle(() => pending.resolve(serverCode));
+		expect(remote.at(-1)?.params).toEqual({ id: "server", cancel: true });
+	});
+
+	test("a late member answer after leaving is cancelled without opening a root", async () => {
+		const pending = deferred<unknown>();
+		const remote = await openSpace(() => pending.promise);
+		await click("Link a phone");
+		await unmount();
+		await settle(() => pending.resolve(serverCode));
+		expect(remote.at(-1)?.params).toEqual({ id: "server", cancel: true });
+		expect(calls.some((call) => call.cmd === "spaces.pair_phone")).toBe(false);
+	});
+
+	for (const polled of [true, false]) {
+		test(`closing ${polled ? "after" : "before"} the first poll leaves a scanned phone's member invitations intact`, async () => {
+			const remote = await openSpace();
+			await click("Link a phone");
+			const fallback = respond;
+			respond = (call) => call.params["id"] === "root" ? owner : fallback(call);
+			if (polled) {
+				await tick();
+				expect(text()).toContain("Phone linked");
+			}
+			await unmount();
+			expect(polls()).toHaveLength(polled ? 1 : 0);
+			expect(cancellations().map((c) => c.params["id"])).toEqual(polled ? [] : ["root"]);
+			expect(remote).toHaveLength(1);
+		});
+	}
+});
 
 describe("Remote settings over the wire", () => {
 	test("status, enable, listen address, device roles and revoke use wire commands", async () => {
@@ -172,13 +306,12 @@ describe("Remote settings over the wire", () => {
 
 	test("a paired server is offered as a relay, and the choice is the desk's", async () => {
 		const server = { id: "server-desk", name: "Grizzly", kind: "remote" as const, state: "open" as const, origin: "http://127.0.0.1:1", token: "t" };
-		await settle(() => replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "http://127.0.0.1:2", token: "t" }]));
 		await mount();
 		await network();
 		expect(container.querySelector('[aria-label="Relay"]')).toBeNull();
 		await unmount();
 		root = createRoot(container);
-		await settle(() => replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "http://127.0.0.1:2", token: "t" }, server]));
+		await settle(() => replaceDesks([local, server]));
 		const line = wireFor(server.id);
 		const connection = spyOn(line, "onConnection").mockImplementation((read) => { read("open"); return () => {}; });
 		const serves = spyOn(line, "serves").mockReturnValue(["relay"]);
@@ -194,7 +327,6 @@ describe("Remote settings over the wire", () => {
 		expect(text()).toContain("Also through Grizzly");
 		await pick("Relay", "None");
 		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: {} });
-		await settle(() => replaceDesks([]));
 	});
 
 	test("linking a phone offers one sealed QR and its pairing link", async () => {

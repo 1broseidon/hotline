@@ -113,6 +113,11 @@ fn desk_only() -> Vec<Command> {
             name: "Work".into(),
         },
         Command::SpacesLeave { id: "space".into() },
+        Command::SpacesPairPhone {
+            id: "space".into(),
+            desk_id: "other".into(),
+            members: vec![],
+        },
         Command::RemoteRelay {
             desk_id: Some("grizzly".into()),
             links_relay_only: Some(true),
@@ -247,6 +252,7 @@ fn desk_only_in_052() -> Vec<(Command, bool)> {
                     }
                     | Command::SpacesRename { .. }
                     | Command::SpacesLeave { .. }
+                    | Command::SpacesPairPhone { .. }
                     | Command::DesksLinkWith { .. }
             );
             (command, !new)
@@ -263,9 +269,9 @@ fn a_grant_from_before_kinds_keeps_each_052_command_and_is_refused_each_new_one(
     let before_kinds = Seat::for_device(WireRole::Owner, None);
     assert_eq!(before_kinds, Seat::Owner);
     let table = desk_only_in_052();
-    // Seven of the desk-only set were 0.52's, seven are new.
+    // Seven of the desk-only set were 0.52's, eight are new, including Space phone pairing.
     assert_eq!(table.iter().filter(|(_, old)| *old).count(), 7);
-    assert_eq!(table.iter().filter(|(_, old)| !*old).count(), 7);
+    assert_eq!(table.iter().filter(|(_, old)| !*old).count(), 8);
     for (command, in_052) in &table {
         let kept = *in_052 && owner_in_052(command);
         assert_eq!(before_kinds.permits(command), kept, "{command:?}");
@@ -301,6 +307,7 @@ fn a_seats_hello_says_which_link_controls_it_keeps() {
     ] {
         assert_eq!(has(seat, "deskLinks"), links, "{seat:?}");
         assert_eq!(has(seat, "deskInvitations"), invitations, "{seat:?}");
+        assert_eq!(has(seat, "spacePhone"), invitations, "{seat:?}");
     }
 }
 
@@ -472,5 +479,31 @@ async fn a_remote_seats_invitation_with_no_kind_is_a_phones() {
         let answer = asked(Seat::Desk, params.clone()).await;
         assert_eq!(answer["ok"], true, "{params}: {answer}");
         assert_eq!(kind_of(&answer), kind, "{params}");
+    }
+}
+
+#[test]
+fn space_phone_only_the_local_window_can_supply_a_registry() {
+    let peer = crate::contract::SpacePhoneMember {
+        desk_id: "studio".into(),
+        url: "secret".into(),
+    };
+    for (target, members) in [("local", vec![]), ("studio", vec![peer])] {
+        let request = Command::SpacesPairPhone {
+            id: "space".into(),
+            desk_id: target.into(),
+            members,
+        };
+        assert!(!format!("{request:?}").contains("secret"));
+        assert!(Seat::Desk.permits(&request));
+        for seat in [
+            Seat::DesktopOwner,
+            Seat::Owner,
+            Seat::Phone,
+            Seat::PhoneOwner,
+            Seat::Link,
+        ] {
+            assert!(!seat.permits(&request));
+        }
     }
 }

@@ -664,6 +664,7 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::BackendAuthInput { .. }
                 | Command::BackendAuthCancel { .. }
                 | Command::RemotePairing { .. }
+                | Command::SpacesPairPhone { .. }
                 | Command::CredentialLogin { .. }
                 | Command::McpAuthStart { .. }
                 | Command::McpAuthReconnect { .. }
@@ -821,7 +822,8 @@ async fn answered(
                     .await
                 }
                 (
-                    Command::RemotePairing {
+                    Command::SpacesPairPhone { .. }
+                    | Command::RemotePairing {
                         id: None,
                         cancel: false,
                         ..

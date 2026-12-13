@@ -796,7 +796,7 @@ silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: stri
  * Require teammate links to enter here through that relay. Omitted
  * keeps the current policy (direct first on a new desk).
  */
-linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
 /**
  * Only optional so a pre-0.53 desk can hear the update refusal.
  */
@@ -3705,6 +3705,11 @@ export type SnapshotAnswer = "clean" | "delete" | "keep";
  * A desk's Space. The display name is not an identity or a grant.
  */
 export type Space = { id: string, name: string, };
+
+/**
+ * A short-lived invitation from an owned desk, only carried inside a sealed reply.
+ */
+export type SpacePhoneMember = { deskId: string, url: string, };
 
 /**
  * A model the desk can turn speech into text with on its own machine, which

@@ -272,6 +272,11 @@ pub(crate) async fn run(
             remote(parts)?.link_settle(&desk_id, yes).await
         }
         Command::DesksLinkWith { link } => Ok(json!(remote(parts)?.link_with(&link).await?)),
+        Command::SpacesPairPhone {
+            id,
+            desk_id,
+            members,
+        } => Ok(json!(remote(parts)?.space_phone(id, &desk_id, members)?)),
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
         Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
         Command::SpacesLeave { id } => {

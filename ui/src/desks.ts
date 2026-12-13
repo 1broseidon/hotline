@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Wire, wire } from "./wire";
 import { chatWindow } from "./chatWindow";
@@ -213,6 +213,24 @@ export function watchDesks(listener: () => void): () => void {
 
 export function useDesks(): Desk[] {
 	return useSyncExternalStore(subscribe, () => desks);
+}
+
+/** A paired desk needs an authenticated hello. A bridge alone can be open even while the desk is unreachable. */
+export function useConnectedRemotes(desks: Desk[]) {
+	const [ready, setReady] = useState<Set<Wire>>(new Set());
+	useEffect(() => {
+		const open = new Set<Wire>();
+		const stops = desks.filter((desk) => desk.kind === "remote" && desk.state === "open").map((desk) => {
+			const remote = wireFor(desk.id);
+			return remote.onConnection((state) => {
+				if (state === "open") open.add(remote);
+				else open.delete(remote);
+				setReady(new Set(open));
+			});
+		});
+		return () => { for (const stop of stops) stop(); };
+	}, [desks]);
+	return desks.filter((desk) => desk.kind === "remote" && desk.state === "open" && ready.has(wireFor(desk.id)));
 }
 
 export function useActiveDesk(): Desk | null {

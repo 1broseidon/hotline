@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type Desk, useDesks, wireFor } from "../desks";
+import { type Desk, useConnectedRemotes, useDesks, wireFor } from "../desks";
 import type { PairedRelay, RemoteStatus } from "../generated/contract";
 import { Picker } from "../ui/Menu";
 import { Refusal, type Refused, refused } from "../ui/Refusal";
@@ -14,23 +14,8 @@ export function unreachable(reason: string | undefined): boolean {
 		|| reason === "The desk disconnected.";
 }
 
-/** A paired desk can carry visitors only if its current authenticated hello
- * says so. A bridge alone can be open even while the desk is unreachable. */
-export function useRelayDesks(desks: Desk[]) {
-	const [ready, setReady] = useState<Set<string>>(new Set());
-	useEffect(() => {
-		const open = new Set<string>();
-		const stops = desks.filter((desk) => desk.kind === "remote" && desk.state === "open").map((desk) => {
-			const remote = wireFor(desk.id);
-			return remote.onConnection((state) => {
-				if (state === "open" && remote.serves()?.includes("relay")) open.add(desk.id);
-				else open.delete(desk.id);
-				setReady(new Set(open));
-			});
-		});
-		return () => { for (const stop of stops) stop(); };
-	}, [desks]);
-	return desks.filter((desk) => desk.kind === "remote" && desk.state === "open" && ready.has(desk.id));
+export function relayDesks(connected: Desk[]) {
+	return connected.filter((desk) => wireFor(desk.id).serves()?.includes("relay"));
 }
 
 export function LinkRoute({ relay, busy, onChange }: { relay: NonNullable<RemoteStatus["relay"]>; busy: boolean; onChange(only: boolean): void }) {
@@ -52,7 +37,7 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 	const desks = useDesks();
 	const local = desks.find((desk) => desk.kind === "local");
 	const core = local && wireFor(local.id);
-	const capable = useRelayDesks(desks);
+	const capable = relayDesks(useConnectedRemotes(desks));
 	const [servers, setServers] = useState<PairedRelay[]>([]);
 	const [status, setStatus] = useState<RemoteStatus | null>(null);
 	const [busy, setBusy] = useState(false);

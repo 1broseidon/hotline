@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { DeviceRole, PairedRelay, PairingClaim, RemoteStatus, SealedPairing } from "../generated/contract";
-import { allDesks, useDesks, wireFor, type Desk } from "../desks";
+import { allDesks, LOCAL_DESK, useConnectedRemotes, useDesks, wireFor, type Desk } from "../desks";
 import { declineRelay, forgetRelay, moveDeskToRelay, pairDeskByLink, writeClipboard } from "../native";
 import { Picker } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
-import { wire, type RosterEntry } from "../wire";
-import { LinkRoute, useRelayDesks } from "./RelayFallback";
+import type { RosterEntry } from "../wire";
+import { cancelPairing, phonePlan, startPhone, type PhoneCode } from "../phonePairing";
+import type { Space } from "../spaces";
+import { LinkRoute, relayDesks } from "./RelayFallback";
 import { ComputerWord, count, hostOf, shortDate } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
@@ -13,10 +15,6 @@ import { AddRow, ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, OpenR
 
 /** A relay device may only stand in on this desk's relay (ADR 0006). */
 const ROLE_LABELS: Record<DeviceRole, string> = { owner: "Owner", companion: "Companion", relay: "Relay only" };
-
-function cancelPairing(id: string) {
-	return wire.command("remote.pairing", { id, cancel: true }).catch(() => {});
-}
 
 /** Six digits as both computers show them: 482 913. */
 export function spacedCode(code: string): string {
@@ -210,9 +208,22 @@ function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; bac
 	);
 }
 
-export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() => void) | undefined } = {}) {
+export function RemoteSection({ space, scope, onBack }: { space?: Space | undefined; scope?: Scope; onBack?: (() => void) | undefined } = {}) {
 	const [status, setStatus] = useState<RemoteStatus | null>(null);
-	const [pairing, setPairing] = useState<SealedPairing | null>(null);
+	// This page controls this computer, even when a remote teammate is active.
+	const wire = wireFor(LOCAL_DESK);
+	const desks = useDesks();
+	const connected = useConnectedRemotes(desks);
+	const [single, setSingle] = useState(false);
+	const plan = space && !single ? phonePlan(space, desks, connected) : undefined;
+	const phone = useRef<ReturnType<typeof startPhone> | null>(null);
+	const [issued, setIssued] = useState<PhoneCode | null>(null);
+	const pairing = issued?.code ?? null;
+	const clearPhone = () => {
+		void phone.current?.cancel();
+		phone.current = null;
+		setIssued(null);
+	};
 	const [error, setError] = useState<Refused | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [clock, setClock] = useState(Date.now());
@@ -232,7 +243,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	/* Whether this seat makes desktop and desk invitations, as its hello says (`wire/seat.rs`): the desk's
 	 * own window and a paired desktop do; a window paired before 0.53 keeps what it had and not these. */
 	const [invites, setInvites] = useState(() => wire.can(DESK_INVITATIONS));
-	useEffect(() => wire.onConnection(() => setInvites(wire.can(DESK_INVITATIONS))), []);
+	useEffect(() => wire.onConnection(() => setInvites(wire.can(DESK_INVITATIONS))), [wire]);
 	const revision = useRef(0);
 	const pending = useRef(false);
 	const mounted = useRef(false);
@@ -256,11 +267,12 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 			if (active) setError((was) => was ?? refused("Couldn't read relays", e));
 		});
 		const timer = setInterval(() => { setClock(Date.now()); refresh(); }, 2000);
-		return () => { active = false; mounted.current = false; clearInterval(timer); };
-	}, []);
+		return () => { active = false; mounted.current = false; clearInterval(timer); void phone.current?.cancel(); };
+	}, [wire]);
 	useEffect(() => {
 		setLinked(false);
-		if (!pairing) return;
+		const current = phone.current;
+		if (!pairing || !current) return;
 		let active = true;
 		let polling = false;
 		const poll = async () => {
@@ -269,20 +281,19 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 			polling = true;
 			const started = revision.current;
 			try {
-				const result = await wire.command("remote.pairing", { id: pairing.id, cancel: false });
-				if (active && started === revision.current && result && "pairedAt" in result) {
+				const claimed = await current.poll();
+				if (active && started === revision.current && claimed) {
 					clearInterval(timer);
 					setLinked(true);
 				}
-			} catch (e) {
-				if (active && started === revision.current) setError(refused("Couldn't check the pairing", e));
+			} catch {
+				if (active && started === revision.current) setError({ message: "Couldn't check the pairing" });
 			} finally { polling = false; }
 		};
 		const timer = setInterval(() => void poll(), 2000);
 		return () => {
 			active = false;
 			clearInterval(timer);
-			void cancelPairing(pairing.id);
 		};
 	}, [pairing]);
 	// A desktop or desk invitation is polled until someone claims it, then
@@ -314,9 +325,9 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 		return () => {
 			active = false;
 			clearInterval(timer);
-			void cancelPairing(invite.pairing.id);
+			void cancelPairing(wire, invite.pairing.id);
 		};
-	}, [invite]);
+	}, [invite, wire]);
 	/**
 	 * One change at a time, refused in `words`; answers whether it was made.
 	 * `after` reads again what a step that half happened may have changed
@@ -349,7 +360,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 		if (next.status === "fulfilled") setStatus(next.value);
 	};
 	const configure = (enabled: boolean, host = status?.host ?? "all") => run("Couldn't change remote access", async () => {
-		setPairing(null);
+		clearPhone();
 		setCopied(false);
 		setStatus(await wire.command("remote.configure", { enabled, host }));
 	});
@@ -357,30 +368,35 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	const expired = pairing !== null && expiresAt <= clock;
 	const beginPairing = () => run("Couldn't link a phone", async () => {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
-		setPairing(null);
+		clearPhone();
 		setClosed(false);
 		// The desk keeps one invitation at a time.
 		setInvite(null);
 		setAnswered(null);
-		const next = await wire.command("remote.pairing", { kind: "phone", cancel: false });
-		if (!next || !("qrSvg" in next)) throw new Error("No pairing invitation returned");
-		if (!mounted.current) {
-			await cancelPairing(next.id);
-			return;
+		const current = startPhone(wire, plan);
+		phone.current = current;
+		try {
+			const next = await current.issue();
+			if (!next || !mounted.current) return;
+			setIssued(next);
+		} catch (error) {
+			void current.cancel();
+			// A host refusal could quote a member URL. Never put it behind Details.
+			if (plan) throw new Error("Check remote access on this computer and try again.");
+			throw error;
 		}
-		setPairing(next);
 		setClock(Date.now());
 		setCopied(false);
 	});
 	const beginInvite = (kind: Invite["kind"]) => run(kind === "desk" ? "Couldn't link a desk" : "Couldn't pair a desktop", async () => {
 		setClosed(false);
 		setInvite(null);
-		setPairing(null);
+		clearPhone();
 		setAnswered(null);
 		const next = await wire.command("remote.pairing", kind === "desk" ? { kind, cancel: false } : { kind, role: "owner", cancel: false });
 		if (!next || !("link" in next)) throw new Error("No invitation returned");
 		if (!mounted.current) {
-			await cancelPairing(next.id);
+			await cancelPairing(wire, next.id);
 			return;
 		}
 		setInvite({ pairing: next, kind });
@@ -415,8 +431,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	// A relay is a server this computer pairs with, as a desk or as a relay
 	// only; the server carries sealed records it cannot read, and phones
 	// still pin this desk.
-	const desks = useDesks();
-	const capable = useRelayDesks(desks);
+	const capable = relayDesks(connected);
 	const relayOnly = relays.filter((one) => !desks.some((desk) => desk.id === one.deskId));
 	const relay = status?.relay ?? null;
 	const relayDesk = desks.find((desk) => desk.id === relay?.deskId);
@@ -544,7 +559,9 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	// Desktops are listed apart; a device paired before kinds is listed with the phones.
 	const devices = everyDevice.filter((device) => device.kind !== "desktop");
 	const desktops = everyDevice.filter((device) => device.kind === "desktop");
-	const meta = status === null ? undefined : status.enabled ? `On · ${count(status.devices.length, "phone")}` : "Off";
+	const meta = status === null ? undefined : status.enabled ? `On · ${count(devices.length, "phone")}` : "Off";
+	const showing = pairing !== null && !expired && !linked;
+	const scopePlan = showing ? issued?.plan : plan;
 	// Remote is drawn only for this computer's own desk (a server's says where
 	// it pairs instead), so everything here is kept on this computer.
 	return (
@@ -584,16 +601,29 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 				<section aria-label="Mobile pairing">
 					<Group
 						title="Phones"
-						count={status.devices.length}
+						count={devices.length}
 						action={
-							status.enabled ? (
+							status.enabled && space && showing ? (
+								<TextKey disabled={busy} onClick={clearPhone}>Cancel</TextKey>
+							) : status.enabled ? (
 								<TextKey disabled={busy} onClick={() => void beginPairing()}>
 									Link a phone
 								</TextKey>
 							) : undefined
 						}
 					>
-						{status.enabled && pairing && !expired && !linked && (
+						{status.enabled && space && (
+							<>
+								<Row title="Link to" detail={single ? "One desk" : "One scan"}>
+									<Picker updown label="Phone access" value={single ? "single" : "space"} disabled={busy || showing}
+										choices={[{ id: "space", name: `Space · ${space.name}` }, { id: "single", name: "This desk only" }]}
+										placeholder="Space" onChange={(id) => setSingle(id === "single")} />
+								</Row>
+								<Footnote>Owner access: {[ComputerWord(), ...(scopePlan?.peers.map((desk) => desk.name) ?? [])].join(", ")}</Footnote>
+								{scopePlan && scopePlan.skipped.length > 0 && <Footnote tone="danger">Not included: {scopePlan.skipped.join(", ")}</Footnote>}
+							</>
+						)}
+						{status.enabled && pairing && showing && (
 							<section className="set-callout set-pairing" aria-label="Pairing code">
 								<img className="set-qr" src={`data:image/svg+xml,${encodeURIComponent(pairing.qrSvg)}`} alt="Pairing QR code" />
 								<div className="set-pairing-words">
@@ -601,15 +631,19 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 									<p className="set-row-detail">
 										Expires in <span className="set-mono">{Math.max(0, Math.ceil((expiresAt - clock) / 1000))}s</span>
 									</p>
-									<TextKey disabled={busy} onClick={() => void run("Couldn't copy the link", async () => { await writeClipboard(pairing.link); setCopied(true); })}>
+									<TextKey disabled={busy} onClick={() => void run("Couldn't copy the link", async () => {
+										try { await writeClipboard(issued?.plan ? pairing.url : pairing.link); }
+										catch { throw new Error("Scan the code instead."); }
+										setCopied(true);
+									})}>
 										{copied ? "Copied" : "Copy link"}
 									</TextKey>
 								</div>
 							</section>
 						)}
-						{linked && <Footnote tone="accent">Phone linked</Footnote>}
+						{linked && <Footnote tone="accent">Phone linked{issued?.plan?.peers.length ? " · Check the other desks on your phone" : ""}</Footnote>}
 						{expired && !linked && <Footnote>Code expired</Footnote>}
-						{devices.length === 0 && !pairing && <EmptyRow>No phones yet</EmptyRow>}
+						{devices.length === 0 && !pairing && !space && <EmptyRow>No phones yet</EmptyRow>}
 						{devices.map((device) =>
 							asking?.kind === "revoke" && asking.id === device.id ? (
 								<ConfirmRow
@@ -622,7 +656,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 									onCancel={() => setAsking(null)}
 									onAct={() => {
 										setAsking(null);
-										void run("Couldn't revoke the phone", async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); });
+										void run("Couldn't revoke the phone", async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); clearPhone(); });
 									}}
 								/>
 							) : (

@@ -17,6 +17,21 @@ pub struct LinkSpaces {
     pub peer: Option<String>,
 }
 
+/// A short-lived invitation from an owned desk, only carried inside a sealed reply.
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpacePhoneMember {
+    pub desk_id: String,
+    pub url: String,
+}
+
+impl std::fmt::Debug for SpacePhoneMember {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SpacePhoneMember(..)")
+    }
+}
+
 /// Everything a client may ask the room to do or to answer.
 ///
 /// One enum, so the window's whole API is generated from it and a command the
@@ -301,6 +316,12 @@ pub enum Command {
     /// Leave the named Space only after removing every team link.
     #[serde(rename = "spaces.leave")]
     SpacesLeave { id: String },
+    #[serde(rename = "spaces.pair_phone")]
+    SpacesPairPhone {
+        id: String,
+        desk_id: String,
+        members: Vec<SpacePhoneMember>,
+    },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]

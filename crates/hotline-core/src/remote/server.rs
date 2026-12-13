@@ -426,16 +426,20 @@ pub(super) async fn sealed_session<S>(
                 .ok()?;
             let answer = match claimed {
                 super::v2::Claimed::Granted(role, undo) => {
-                    unanswered = Some(Unanswered {
-                        remote: remote.clone(),
-                        undo: Some(undo),
-                    });
-                    json!({
+                    let mut answer = json!({
                         "role": role,
                         "deskName": desktop_name(),
                         "deskId": remote.status_desktop_id(),
                         "serves": remote.serves(),
-                    })
+                    });
+                    if let Some(scope) = undo.space_phone.as_deref() {
+                        answer["spacePhone"] = json!(scope);
+                    }
+                    unanswered = Some(Unanswered {
+                        remote: remote.clone(),
+                        undo: Some(undo),
+                    });
+                    answer
                 }
                 // A desk invitation's claim makes a link, not a device:
                 // its answer is this desk's id and name, as a link ask's is.
@@ -517,7 +521,7 @@ pub(super) async fn sealed_session<S>(
             };
             (phone.filter(|_| answer.is_empty()), answer)
         };
-        let mut response = [0u8; 4096];
+        let mut response = vec![0u8; answer.len() + 128];
         let size = noise.write_message(&answer, &mut response).ok()?;
         // The handshake is whole once the answer is written: a claim that
         // waits on the person here shows its code from now on.

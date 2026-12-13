@@ -29,11 +29,10 @@ import { ShortcutsSection } from "./Shortcuts";
 import { SkillsSection } from "./Skills";
 import { UpdatesSection } from "./UpdatesSection";
 import { RemoteSection } from "./RemoteSection";
-import { onServer } from "../serverFiles";
 import { DesksSection } from "./DesksSection";
 import { AddDesk } from "./AddDesk";
-import { type Desk, useActiveDesk, useDesks, wireFor } from "../desks";
-import { useSpaceDesks } from "../spaces";
+import { type Desk, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
+import { useActiveSpace, useSpaceDesks } from "../spaces";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useRemoteKind } from "../deskWords";
 import { Group, type Scope } from "./settings/Group";
@@ -377,6 +376,7 @@ export function Settings({
 	const here = useActiveDesk();
 	const names = useLinkNames();
 	const kind = useRemoteKind(here?.id);
+	const space = useActiveSpace();
 
 	/** Sends one change, and answers whether the desk took it, so a field can put back what the room still has. */
 	const patch = (on: SettingsSection, words: string, patch: Record<string, unknown>): Promise<boolean> => {
@@ -449,8 +449,14 @@ export function Settings({
 			return <SecretsSection onBack={onBack} team={team} onOpenTeammate={onOpenTeammate} scope={scope} />;
 		case "inbound":
 			return <InboundSection team={team} scope={scope} onBack={onBack} />;
-		case "remote":
-			return onServer() ? <ElsewhereRemoteNote deskId={here?.id} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} /> : <RemoteSection scope={scope} onBack={onBack} />;
+		case "remote": {
+			// Even on another member's conversation the local desk hosts the Space QR.
+			const local = space && !space.ungrouped && !space.unverified && space.deskIds.includes(LOCAL_DESK) ? space : undefined;
+			if (!local && here?.kind !== "local") {
+				return <ElsewhereRemoteNote deskId={here?.id} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} />;
+			}
+			return <RemoteSection key={local?.id} space={local} scope={scope} onBack={onBack} />;
+		}
 		case "updates":
 			return <UpdatesSection scope={scope} onBack={onBack} />;
 		case "shortcuts":
@@ -490,8 +496,7 @@ function useScope(): Scope {
 }
 
 /**
- * A desk on another computer keeps its listener and its devices to itself:
- * a remote owner cannot pair more devices or revoke them, so the page says
+ * Outside the local Space the page has no desk here to host a QR. Say
  * where that is done instead, on that desk: a server by these commands, a
  * desktop app on its own Remote page. Until its hello says which, the page
  * only says it is done there.

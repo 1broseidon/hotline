@@ -91,6 +91,13 @@ impl Seat {
         // Discovery is the local desk's own (task-606): it looks on this
         // computer's network, and a found link is settled by the person at
         // it. No seat from another computer runs it, owner or not.
+        // Only the local window may assemble a bundle. A paired desktop
+        // can request only this desk's scoped invitation, naming its real ID.
+        if self != Seat::Desk
+            && matches!(command, Command::SpacesPairPhone { desk_id, members, .. } if desk_id == "local" || !members.is_empty())
+        {
+            return false;
+        }
         if local_desk_only(command) && self != Seat::Desk {
             return false;
         }
@@ -315,6 +322,7 @@ impl Seat {
         }
         if matches!(self, Seat::Desk | Seat::DesktopOwner) {
             capabilities.push(DESK_INVITATIONS);
+            capabilities.push("spacePhone");
         }
         if self.is_owner() {
             capabilities.push("personaAccess");
@@ -464,6 +472,7 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             | Command::SpacesStatus {}
             | Command::SpacesRename { .. }
             | Command::SpacesLeave { .. }
+            | Command::SpacesPairPhone { .. }
             | Command::DesksLinkWith { .. }
     )
 }
@@ -487,6 +496,7 @@ pub(super) fn desk_only(command: &Command) -> bool {
             | Command::DesksLink { .. }
             | Command::SpacesRename { .. }
             | Command::SpacesLeave { .. }
+            | Command::SpacesPairPhone { .. }
             | Command::DesksLinkWith { .. }
             | Command::DesksLinkAccept { .. }
             | Command::DesksUnlink { .. }

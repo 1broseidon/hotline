@@ -54,6 +54,7 @@ pub(super) async fn exchange_via(
     let Some(Ok(Message::Binary(bytes))) = result else {
         return None;
     };
+    let mut buffer = vec![0u8; bytes.len()];
     let size = noise.read_message(&bytes, &mut buffer).ok()?;
     Some((
         socket,

@@ -14,8 +14,7 @@ it stops and prints the exact command to run as the service's user, such as
 `sudo -u hotline HOTLINE_DATA_DIR=/var/lib/hotline/room hotline pair`.
 
 It prints a QR code and waits. In Hotline on your phone, open the desktop
-menu beside the Hotline name at the top of the team list, choose **Add a
-desktop**, and scan the code. The terminal says **Paired iPhone as owner.**
+menu beside the Hotline name at the top of the team list, choose **Add a Space or desk**, and scan the code. The terminal says **Paired iPhone as owner.**
 and the server shows up on the phone's team list.
 
 - The code is good for two minutes and for one phone. Scanning it with a

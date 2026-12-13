@@ -1857,7 +1857,8 @@ Remote controls require an owner or local desk seat, used by the window and CLI:
 | `remote.public_url` | `{url?}` | `RemoteStatus`; keeps an https origin for a tunnel or proxy, or clears it with none or blank; a served desk refuses |
 | `remote.pairing` | `{role?, kind?}` | `SealedPairing` with id, QR, URI and expiry; owner by default. Opened with no `kind` by any seat but the desk's own, an owner's or companion's invitation is a phone's (`kind: "phone"`, on its link and its grant); only the desk's own seat makes one with no kind, the one a window from before 0.53 claims |
 | `remote.pairing` | `{id}` | paired device, or explicit JSON `null` while waiting |
-| `remote.pairing` | `{id, cancel: true}` | none; ends only the matching invitation |
+| `remote.pairing` | `{id, cancel: true}` | ends only the matching invitation; `null` unless a Space phone already claimed it, then the paired device |
+| `spaces.pair_phone` | `{id, deskId, members: [{deskId, url}]}` | `SealedPairing` for an owner phone in this Space (see Spaces below) |
 | `remote.confirm` | `{id, yes, code?}` | none; the person's answer to who claimed the desktop or desk invitation `id`, whose poll answers `PairingClaim` (`name`, `kind`, and `code` for a pasted claim). A claim from a desk that found this one on the network says `found: true` and never its `code`: yes needs `code`, the six digits that desk shows, typed here and compared without spaces; without it nothing is spent, and a wrong one deletes the claim at the one try ("That code doesn't match") |
 | `remote.relays` | `{}` | `PairedRelay[]`: the servers this desktop is paired with only as a relay, each with the `serves` it last said; `remote.relay` chooses one as it does a desk |
 | `remote.relay` | `{deskId?, linksRelayOnly?}` | `RemoteStatus`; stands in on the named paired relay so visitors reach this desk through it, kept and used whenever Remote is on. `linksRelayOnly: true` requires a relay and only accepts teammate links through it, disabling outbound link dials. Omit to preserve policy, false for automatic. Only the desk or a paired desktop owner can send `linksRelayOnly` or change the relay while forced. Return to automatic before clearing `deskId` |
@@ -1926,6 +1927,19 @@ as an independent desk, not evidence of common membership.
 remaining desk links (even pending ones). It returns `null` and leaves the
 desk ungrouped. Local teammates, history and owner pairings stay intact.
 Unlinking alone does not leave the Space.
+
+For one phone scan, the local window asks each connected desktop-owner
+seat advertising `spacePhone` for `spaces.pair_phone` with the Space ID,
+that desk's ID and an empty `members` list. It sends the resulting short
+invitation URLs to its local desk with `deskId: "local"`. This desk checks
+them against its saved owner pairings. Up to 24 peers fit, subject to a
+48 KiB serialized limit for `spacePhone`. The QR remains a single v2 phone
+invitation. Only the sealed claim response adds `spacePhone: {id, members}`.
+Each member must independently answer with the same Space ID, no further
+members and the expected desk identity. The phone keeps successful pairings
+if others fail. No registry is inferred from a team link, and a scan is not
+a subscription. Older apps ignore the extra field and pair only the scanned
+desk. Use `remote.pairing` for a single desk.
 
 A link must agree on a Space inside the sealed connection before the first
 roster. The dialler sends `{space: Space | null}` and the listener replies

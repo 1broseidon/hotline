@@ -779,5 +779,6 @@ mod relay;
 mod rust_client;
 mod sealed_network;
 mod served_listener;
+mod space_phone;
 mod viewer_file;
 mod viewer_token;

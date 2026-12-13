@@ -12,7 +12,7 @@ the desk runs as.
 ## "Pairing expired. Run `hotline pair` to try again."
 
 A pairing QR or link lasts two minutes. Open the scanner on the phone first
-(**Add a desktop**), then run `hotline pair`.
+(**Add a Space or desk**), then run `hotline pair`.
 
 ## The phone can't reach the server
 

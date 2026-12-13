@@ -1,20 +1,33 @@
 ---
-title: Link a desk
-description: Pair the phone with Hotline on your computer, or with a server.
+title: Link a Space or desk
+description: Scan once to add the desks in a Space to your phone, or link just one.
 ---
 
-The first time you open Hotline on the phone, it asks you to link a desk.
-Later, to add another, open the desktop menu beside the Hotline name at the
-top of the team list and choose **Add a desktop**.
+## A Space
 
-## Your computer
+1. On your computer, select the Space and open **Settings → Remote**.
+   Turn on **Remote access**.
+2. Under **Phones**, leave **Link to** set to your Space. Check the list
+   under **Owner access**, then press **Link a phone**.
+3. On the phone, scan the QR code. If you already use Hotline, open the menu
+   at the top of the team list and choose **Add a Space or desk** first.
 
+One scan pairs this computer and up to 24 other connected desks in the same
+Space. Only desks this computer can open as owner are eligible. Linking
+teammates alone never gives your phone access. Each desk grants access
+separately, so revoke a lost phone on **each** desk.
 
-1. In Hotline on your computer, open **Settings → Remote** and turn on **Remote
-   access**.
-2. Press **Link a phone** to show the QR.
-3. On the phone, scan it. Or press **Copy link** on the computer and open that
-   link on your phone.
+Check **Not included** before scanning. If a desk is missing, check that
+it’s up to date, connected as owner in **Settings → Desks** and in this
+Space. The phone also needs to reach it. Once it’s ready, show a fresh
+Space code and scan again. This also works for desks you add later. You
+don’t need to remove existing pairings.
+
+## Just this computer
+
+In **Settings → Remote**, turn on **Remote access**. If you see **Link to**,
+choose **This desk only**. Press **Link a phone** and scan the QR code or
+use **Copy link** and open the link on your phone. Keep the code private.
 
 The phone needs to reach the computer: the same Wi-Fi, your VPN, or a
 server selected under **Relay** (see [Use it away from home](/docs/phone/away/)). The QR and link expire after two minutes
@@ -27,15 +40,6 @@ already paired through the sealed QR keeps working.
 
 ## A server
 
-On the server, `hotline pair` prints a QR code. Scan it with **Add a
-desktop**. See [Pair your phone](/docs/server/pair/) for the details. A
+On the server, `hotline pair` prints a QR code. Scan it with **Add a Space or desk**. See [Pair your phone](/docs/server/pair/) for the details. A
 server can be anywhere the phone can reach, including the open internet: the
 phone only trusts the key in the QR code.
-
-## Several desks
-
-
-Link as many as you like. The desktop menu at the top of the team list
-switches between them or shows every desk's teammates together.
-**Desktop settings** in the same menu names each desk, reconnects it, or
-forgets it.

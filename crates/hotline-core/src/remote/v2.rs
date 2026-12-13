@@ -28,6 +28,7 @@ pub(super) const LINKS_MAX: usize = 16;
 pub(super) const UNLINK_FIRST: &str = "Unlink that desk first.";
 
 pub(super) struct Window {
+    space_phone: Option<Arc<SpacePhone>>,
     pub(super) id: String,
     secret: String,
     role: DeviceRole,
@@ -136,6 +137,7 @@ pub(super) enum Claimed {
 /// it spent, the device added and the grant it replaced, or the link record
 /// written, and the invitation's secret.
 pub(super) struct Undo {
+    pub(super) space_phone: Option<Arc<SpacePhone>>,
     window: String,
     device: Option<String>,
     replaced: Option<(Grant, bool)>,
@@ -144,6 +146,38 @@ pub(super) struct Undo {
     /// A found claim: its answer may have revealed the nonce, so the window
     /// is closed, never opened again.
     found: bool,
+}
+
+/// Bind each invitation to the owner's saved desk key, not merely a name
+/// or a key supplied by a peer. Reject ambiguous or duplicate query fields.
+fn phone_url_matches(url: &str, pin: &str) -> bool {
+    let Some(query) = url.strip_prefix("hotline://pair?") else {
+        return false;
+    };
+    if url.len() > 3072 || url.contains('#') || !url.bytes().all(|b| b.is_ascii_graphic()) {
+        return false;
+    }
+    let mut fields = std::collections::HashMap::new();
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if fields.insert(key, value).is_some() {
+            return false;
+        }
+    }
+    let field = |name: &str| fields.get(name).map_or("", AsRef::as_ref);
+    field("v") == "2"
+        && field("r") == "owner"
+        && field("k") == pin
+        && pin.len() == 43
+        && field("s").len() == 43
+        && !field("u").is_empty()
+}
+
+/// Only in memory, and only in the authenticated Noise answer. Invitations
+/// never enter the root URL, pairing result, device list or persistent grant.
+#[derive(serde::Serialize)]
+pub(super) struct SpacePhone {
+    id: String,
+    members: Vec<crate::contract::SpacePhoneMember>,
 }
 
 impl Remote {
@@ -284,8 +318,7 @@ impl Remote {
             return Err("A pairing role is chosen when the invitation is created.".into());
         }
         if cancel {
-            self.cancel_pairing(&id)?;
-            return Ok(Value::Null);
+            return Ok(json!(self.close_pairing(&id)));
         }
         if self
             .pairing_kind(&id)?
@@ -308,6 +341,58 @@ impl Remote {
         &self,
         role: DeviceRole,
         kind: Option<PairKind>,
+    ) -> Result<SealedPairing, String> {
+        self.open_pairing(role, kind, None)
+    }
+
+    /// The local owner window collects each member invitation over that
+    /// desk's own authenticated desktop bridge. A desk link is not authority
+    /// to pair a phone. Each issuer checks its own identity and membership.
+    pub(crate) fn space_phone(
+        &self,
+        id: String,
+        desk_id: &str,
+        members: Vec<crate::contract::SpacePhoneMember>,
+    ) -> Result<SealedPairing, String> {
+        let here = self.status_desktop_id();
+        if desk_id != "local" && (desk_id != here || !members.is_empty()) {
+            return Err("The desk changed. Start pairing again.".into());
+        }
+        let invalid = "Check the desks in this Space and start pairing again.";
+        if members.len() > 24 {
+            return Err(invalid.into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        let owned = relay::paired(&self.root);
+        for member in &members {
+            let Some(pin) = owned.iter().find(|desk| desk.desk_id == member.desk_id) else {
+                return Err(invalid.into());
+            };
+            if member.desk_id == here
+                || !ids.insert(&member.desk_id)
+                || !linked::valid_desk_id(&member.desk_id)
+                || !phone_url_matches(&member.url, &pin.desk_key)
+            {
+                return Err(invalid.into());
+            }
+        }
+        let scope = SpacePhone { id, members };
+        // Leave room in the 64 KiB handshake for the normal reply and tags.
+        if serde_json::to_vec(&scope).map_err(|_| invalid)?.len() > 48 * 1024 {
+            return Err("Too many addresses for one scan.".into());
+        }
+        self.open_pairing(
+            DeviceRole::Owner,
+            Some(PairKind::Phone),
+            Some(Arc::new(scope)),
+        )
+    }
+
+    fn open_pairing(
+        &self,
+        role: DeviceRole,
+        kind: Option<PairKind>,
+        space_phone: Option<Arc<SpacePhone>>,
     ) -> Result<SealedPairing, String> {
         match kind {
             Some(_) if role == DeviceRole::Relay => {
@@ -426,7 +511,11 @@ impl Remote {
         // the person here goes with it, as a no.
         let mut nb = [0u8; 32];
         getrandom::fill(&mut nb).map_err(message)?;
+        if let Some(scope) = &space_phone {
+            let _membership = crate::spaces::hold_membership(&self.agents()?.log, &scope.id)?;
+        }
         let replaced = s.sealed_pairing.replace(Window {
+            space_phone,
             id: pairing.id.clone(),
             secret,
             role,
@@ -734,18 +823,25 @@ impl Remote {
     /// Closes the window `id`. A claim on it still waiting on the person
     /// here is refused with it: nobody is left to show its code to.
     pub fn cancel_pairing(&self, id: &str) -> Result<(), String> {
-        let claim = {
+        self.close_pairing(id);
+        Ok(())
+    }
+
+    /// Closing Settings can race the phone's scan between polls. Take the
+    /// result and close under one lock so the owner knows whether to leave
+    /// the member invitations for the phone. Ordinary cancels still return null.
+    fn close_pairing(&self, id: &str) -> Option<RemoteDevice> {
+        let window = {
             let mut s = lock(&self.state);
-            if s.sealed_pairing.as_ref().is_some_and(|w| w.id == id) {
-                s.sealed_pairing.take().and_then(|w| w.claim)
-            } else {
-                None
+            if s.sealed_pairing.as_ref()?.id != id {
+                return None;
             }
+            s.sealed_pairing.take()?
         };
-        if let Some(claim) = claim {
+        if let Some(claim) = window.claim {
             self.refuse_pending(claim);
         }
-        Ok(())
+        window.space_phone.and(window.result)
     }
 
     pub(super) fn pairing_open(&self) -> bool {
@@ -893,6 +989,16 @@ impl Remote {
                 return self.claim_link(s, public, &own_key, claim, na);
             }
         }
+        // Recheck under the membership lock, after validating the claim and
+        // before replacing any grant. A stale invitation grants nothing.
+        let _membership = if let Some(scope) = &window.space_phone {
+            Some(crate::spaces::hold_membership(
+                &self.agents()?.log,
+                &scope.id,
+            )?)
+        } else {
+            None
+        };
         let public_key = URL_SAFE_NO_PAD.encode(public);
         // Re-pairing the same key explicitly replaces its grant, in either
         // list, and revokes its old sockets. A name alone never identifies or
@@ -990,6 +1096,7 @@ impl Remote {
             });
         }
         let undo = Undo {
+            space_phone: window.space_phone.clone(),
             window: window.id.clone(),
             device: Some(device.id.clone()),
             replaced,
@@ -1120,6 +1227,7 @@ impl Remote {
         });
         Ok(Claimed::Linked(
             Undo {
+                space_phone: None,
                 window: window.id.clone(),
                 device: None,
                 replaced: None,

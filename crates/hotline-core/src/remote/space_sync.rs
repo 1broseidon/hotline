@@ -63,10 +63,14 @@ impl Phone {
         let (id, key) = self.subscribed()?;
         let here = self.remote.status_desktop_id();
         let mut seen = std::collections::HashSet::new();
+        // A desk the Space's member list holds removed is offered to no
+        // phone, whatever pairing this computer still keeps with it.
+        let removed = self.remote.removed_member_keys();
         let peers: Vec<_> = relay::paired(&self.remote.root)
             .into_iter()
             .filter(|p| {
-                p.desk_id != here
+                !removed.contains(&p.desk_key)
+                    && p.desk_id != here
                     && crate::linked::valid_desk_id(&p.desk_id)
                     && seen.insert(p.desk_id.clone())
             })

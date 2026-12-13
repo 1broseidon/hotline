@@ -154,7 +154,7 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     // A link the person just made was not bound when the Space's setting
     // was last applied here.
     if pairing && root.is_some() {
-        remote.follow_space_comms();
+        remote.follow_space_comms(Some(desk_id));
     }
     Ok((channel, root))
 }

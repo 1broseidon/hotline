@@ -100,10 +100,10 @@ struct Grant {
     /// Only the desk whose Space QR the person scanned may offer later desks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     space_phone_root: Option<String>,
-    /// The Noise key of the Space member whose window this grant is, once
-    /// the pair was converted (`spaces.convert`): the grant ends with that
-    /// member's place in the Space, so a removed desk has no older key to
-    /// come back in on.
+    /// The Noise key of the Space member whose window this grant is, by
+    /// that member's own word once both were in the list (a link's prelude,
+    /// or `spaces.tie`): the grant ends with that member's place in the
+    /// Space, so a removed desk has no older key to come back in on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     member: Option<String>,
 }
@@ -189,10 +189,6 @@ struct Saved {
     /// with the phone's place in the Space, and with this desk's.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     member_push: std::collections::BTreeMap<String, PushTarget>,
-    /// The Noise keys of the desks whose older pairing with this one has
-    /// been tied to their membership, so `spaces.convert` offers each once.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    converted: std::collections::BTreeSet<String>,
     /// The paired desk whose relay this one stands in on, when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<String>,
@@ -1100,13 +1096,13 @@ impl Remote {
     pub fn revoke(&self, id: &str) -> Result<RemoteStatus, String> {
         let mut s = lock(&self.state);
         let mut saved = s.saved.clone();
-        if let Some(key) = s
-            .saved
-            .all_grants()
-            .find(|g| g.device.id == id)
-            .and_then(|g| g.device.public_key.as_deref())
-        {
-            saved.space_phone_revoked.insert(key.to_owned());
+        // The device's own key, and the Space member a conversion or a
+        // link tied its grant to: revoking here refuses both at this desk,
+        // whatever the Space's member list still says of them.
+        if let Some(grant) = s.saved.all_grants().find(|g| g.device.id == id) {
+            saved
+                .space_phone_revoked
+                .extend(grant.device.public_key.iter().chain(&grant.member).cloned());
         }
         saved.grants.retain(|g| g.device.id != id);
         saved.relay_grants.retain(|g| g.device.id != id);

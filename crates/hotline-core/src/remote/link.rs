@@ -895,6 +895,19 @@ impl Remote {
                     () = route.cancelled() => return Dialled::Waited,
                     opened = remote.open_link(&record, &desk) => opened,
                 };
+                // Refused, and handed this desk's own removal from the
+                // Space: once its list takes it this desk has left, with
+                // every link the Space gave it, and dials nobody. Records
+                // it cannot take leave it refused as any key is.
+                let opened = match opened {
+                    Err(OpenError::Removed(records)) => {
+                        if remote.told_removed(&desk.desk_key, records) {
+                            return Dialled::Stop;
+                        }
+                        Err(OpenError::Revoked)
+                    }
+                    other => other,
+                };
                 match opened {
                     // Unlinked while this dial was opening: the channel is
                     // dropped unused, and nothing of the link is made again.
@@ -1194,9 +1207,10 @@ where
         } else if relay_grant() {
             sealed::ROLE_REFUSED.to_vec()
         } else {
-            sealed::DEVICE_REJECTED.to_vec()
+            // With its own removal from this desk's Space, if it was removed.
+            remote.refusal(&URL_SAFE_NO_PAD.encode(&public))
         };
-        let mut response = [0u8; 4096];
+        let mut response = vec![0u8; answer.len() + 128];
         let size = noise.write_message(&answer, &mut response).ok()?;
         socket
             .send(Message::Binary(response[..size].to_vec().into()))

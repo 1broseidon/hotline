@@ -18,7 +18,9 @@
 //!   dial holds to the same rule as a dial back.
 use super::space::{INVALID, PRELUDE_MAX, read, send};
 use super::*;
-use crate::contract::{SpaceDeskState, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject};
+use crate::contract::{
+    SpaceDeskState, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject, SpaceMemberType,
+};
 use crate::members::{self as list, Change, Member, Members};
 use crate::remote::channel::Channel;
 use crate::remote::members::{JoinProof, verify, verify_join_proof};
@@ -36,6 +38,9 @@ const MERGES_A_MINUTE: usize = 12;
 const RECORDS_MOST: usize = list::RECORDS_MAX + list::REMOVALS_MAX;
 /// The most addresses kept of what one member says of another.
 const ADDRESSES_MOST: usize = 4;
+/// The most of a refusal that is removal records: the whole refusal is one
+/// Noise message.
+const REFUSAL_BYTES: usize = 32 * 1024;
 /// Where a desk stands in its Space's member list, as it tells the other
 /// desk of a link once both have said the same Space.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +53,13 @@ struct Standing {
     kind: SpaceMemberKind,
     /// Its person just made this link, and it is not bound yet.
     pairing: bool,
+    /// The key this desk's own window operates the other desk under, when
+    /// this computer is paired with it. Once both are members that desk
+    /// ties its grant for the key to this member, so the older pairing ends
+    /// with this desk's place in the Space (`spaces.convert` says the same
+    /// in `spaces.tie`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -102,7 +114,7 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
     pairing: bool,
     ended: &CancellationToken,
 ) -> Result<Option<String>, String> {
-    let mine = remote.standing(pairing)?;
+    let mine = remote.standing(pairing, desk_id, key)?;
     send(channel, json!({"members": mine})).await?;
     let theirs: Standing =
         serde_json::from_value(read(channel, PRELUDE_MAX).await?["members"].clone())
@@ -111,16 +123,22 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
         return Err(linked::RELINK.into());
     }
     let lower = remote.status_desktop_id().as_str() < desk_id;
-    match role(&mine, &theirs, lower) {
+    let root = match role(&mine, &theirs, lower) {
         // Two roots for one Space id are two Spaces, and are never merged.
-        Role::Conflict if pairing => Err(linked::DIFFERENT_SPACES.into()),
-        Role::Conflict => Ok(None),
-        Role::Neither => Ok(mine
+        Role::Conflict if pairing => return Err(linked::DIFFERENT_SPACES.into()),
+        Role::Conflict => None,
+        Role::Neither => mine
             .root
-            .filter(|root| mine.member && theirs.member && theirs.root.as_ref() == Some(root))),
-        Role::Admit => remote.admit_over(channel, desk_id, key, space).await,
-        Role::Join => remote.join_over(channel, key, space).await,
+            .filter(|root| mine.member && theirs.member && theirs.root.as_ref() == Some(root)),
+        Role::Admit => remote.admit_over(channel, desk_id, key, space).await?,
+        Role::Join => remote.join_over(channel, key, space).await?,
+    };
+    // Both are members under one root, however they came to be: the older
+    // pairing of that desk's window here is the member's from now on.
+    if let (Some(_), Some(window)) = (&root, &theirs.window) {
+        remote.tie_window(key, window)?;
     }
+    Ok(root)
 }
 
 /// What a joining desk asks the admitting one, inside the sealed channel.
@@ -227,20 +245,85 @@ impl Remote {
             .is_some_and(|(_, members, _)| members.removed.iter().any(|removed| removed == key))
     }
 
-    /// A desk id made when this Remote first opened is written down before
-    /// a record names it: a record outlives the run that signed it.
-    fn keep_desk_id(&self) -> Result<(), String> {
-        let state = lock(&self.state);
-        if self.root.join("remote.json").exists() {
-            return Ok(());
+    /// What a key refused at this desk's doors (`/v2`, `/v2/link`) is told,
+    /// sealed to that key by the handshake that proved it: that it is not
+    /// authorised and, when this desk's list holds that key removed, the
+    /// removals of it. A desk removed while it was away is dialled by
+    /// nobody and sent no list, so this is how it hears. The records name
+    /// only the caller's own key and the ids its removal kept; nothing else
+    /// of the list goes to a key that is not in it.
+    pub(in crate::remote) fn refusal(&self, key: &str) -> Vec<u8> {
+        let removals = self
+            .membership()
+            .filter(|(_, members, _)| members.removed.iter().any(|removed| removed == key))
+            .map(|(_, members, _)| members.removals(key))
+            .unwrap_or_default();
+        let mut told = Vec::new();
+        let mut size = 0usize;
+        // In id order, as many as one message holds: any one of them is
+        // enough for that desk to leave.
+        for record in removals {
+            let bytes = serde_json::to_vec(&record).map_or(usize::MAX, |bytes| bytes.len());
+            if size.saturating_add(bytes) > REFUSAL_BYTES {
+                break;
+            }
+            size += bytes;
+            told.push(record);
         }
-        self.save(&state.saved)
+        if told.is_empty() {
+            return sealed::DEVICE_REJECTED.to_vec();
+        }
+        json!({"error": "device_not_authorized", "removed": told})
+            .to_string()
+            .into_bytes()
     }
 
-    fn standing(&self, pairing: bool) -> Result<Standing, String> {
+    /// The desk holding `from` refused this desk's key and handed back
+    /// removals of it ([`Self::refusal`]). They are taken only from a desk
+    /// this desk's list holds as a member, only if each is a removal of
+    /// this desk's own key, and only those whose signer this desk's own
+    /// list still holds as a member: a desk this one already holds removed
+    /// may have signed this desk out on a desk that has not heard, and
+    /// that record is not taken here, where sync would never have brought
+    /// it. What is left goes through the same merge as any record. Answers
+    /// whether this desk is out of its Space now; it leaves on the spot.
+    pub(in crate::remote) fn told_removed(
+        self: &Arc<Self>,
+        from: &str,
+        records: Vec<SpaceMemberRecord>,
+    ) -> bool {
+        let Some((_, members, me)) = self.membership() else {
+            return false;
+        };
+        let taken = members.desks.iter().any(|desk| desk.subject.key == from)
+            && records.len() <= list::REMOVALS_MAX
+            && records.iter().all(|record| {
+                record.record_type == SpaceMemberType::Remove && record.subject.key == me
+            });
+        let records: Vec<SpaceMemberRecord> = records
+            .into_iter()
+            .filter(|record| members.signer_stands(record))
+            .collect();
+        if !taken || records.is_empty() {
+            return false;
+        }
+        let Ok(change) = self.merge_members(records) else {
+            return false;
+        };
+        self.members_changed(&change);
+        change.removed_self
+    }
+
+    fn standing(&self, pairing: bool, desk_id: &str, key: &str) -> Result<Standing, String> {
         let members = list::members(&self.agents()?.log, &verify)?;
         let me = self.desk_noise_key()?;
+        let window = relay::paired(&self.root)
+            .iter()
+            .any(|desk| desk.desk_id == desk_id && desk.desk_key == key)
+            .then(|| Client::new(self.store.clone()).window_key(key))
+            .flatten();
         Ok(Standing {
+            window,
             root: members.as_ref().map(|members| members.root().to_string()),
             member: members
                 .as_ref()
@@ -324,7 +407,6 @@ impl Remote {
             .name
             .map(|name| linked::plain(&name, 48))
             .filter(|name| !name.is_empty());
-        self.keep_desk_id()?;
         let before = self.found_members()?;
         before.trusts(&me).ok_or(list::NOT_IN_SPACE)?;
         // Asked again after a channel that died mid-way: the admission it
@@ -445,14 +527,16 @@ impl Remote {
         Ok(true)
     }
 
-    /// Every member link takes messages as the Space's list says, through
-    /// the same switch a link of its own has, so what is held, fetched and
-    /// shown follows it. Applied when the Space's setting changes and when
-    /// a member's link is made, not on every reconnect: the link's own
-    /// switch still moves one link, until the Space's setting moves again.
-    /// It answers no card: a teammate of a member desk still enters with
+    /// Member links take messages as the Space's list says, through the
+    /// same switch a link of its own has, so what is held, fetched and
+    /// shown follows it. Every member link when the Space's setting changes
+    /// (`only` none); the one link a pairing just bound when a desk is
+    /// added (`only` its desk), so a link the person turned off stays off
+    /// while other desks join. Never on a reconnect: the link's own switch
+    /// still moves one link, until the Space's setting moves again. It
+    /// answers no card: a teammate of a member desk still enters with
     /// nothing granted.
-    pub(super) fn follow_space_comms(self: &Arc<Self>) {
+    pub(super) fn follow_space_comms(self: &Arc<Self>, only: Option<&str>) {
         let (Some((_, members, me)), Ok(Agents { log, room, .. })) =
             (self.membership(), self.agents())
         else {
@@ -462,6 +546,7 @@ impl Remote {
         let moved: Vec<String> = linked::records(log)
             .into_iter()
             .filter(|record| record.paused == on)
+            .filter(|record| only.is_none_or(|desk_id| record.desk_id == desk_id))
             .filter(|record| {
                 record.key.as_ref().is_some_and(|key| {
                     *key != me && members.desks.iter().any(|desk| desk.subject.key == *key)
@@ -494,6 +579,7 @@ impl Remote {
         for key in &change.removed {
             self.revoke_member_key(key);
         }
+        self.admitted_again(change);
         if change.removed_self {
             self.end_space_grants();
         }
@@ -553,7 +639,7 @@ impl Remote {
             }
         }
         if change.settings {
-            self.follow_space_comms();
+            self.follow_space_comms(None);
         }
         if change.stored {
             for record in linked::records(log) {
@@ -735,9 +821,10 @@ impl Remote {
 
     /// Tells the person's phones that the Space changed by another desk's
     /// hand: someone was added or removed, and no record of it was signed
-    /// here. Sent whether or not the person is at this desk, since it is
-    /// the one sign of a desk adding or removing others unasked; the window
-    /// shows the same from the list's own history (`spaces.members`).
+    /// here. It goes through the room's own notifications, so it is quiet
+    /// while the person is at this desk, where the Desks list shows the
+    /// same from the list's history (`spaces.members`), and it names no
+    /// teammate.
     fn notify_owner_devices(&self, change: &Change) {
         let added: Vec<&str> = change
             .desks
@@ -762,7 +849,9 @@ impl Remote {
             .ok()
             .and_then(|agents| crate::spaces::current(&agents.log))
             .map_or_else(|| "Space".to_string(), |space| space.name);
-        crate::push::Push::new(&self.root).notify(&space, &said.join(" "), "", None);
+        if let Ok(agents) = self.agents() {
+            agents.room.desk_notice(&space, &said.join(" "));
+        }
     }
 
     /// Keeps where a member said other members are, each held to what a
@@ -805,6 +894,7 @@ mod tests {
             member,
             kind,
             pairing: true,
+            window: None,
         }
     }
 

@@ -515,7 +515,11 @@ pub(super) async fn sealed_session<S>(
                 // A desktop's grant the person here has not confirmed: not
                 // refused as unknown, so the desktop keeps it and tries again.
                 None if remote.unconfirmed_key(&public) => sealed::UNCONFIRMED.to_vec(),
-                None => sealed::DEVICE_REJECTED.to_vec(),
+                // With its own removal from this desk's Space, if it was removed.
+                None => {
+                    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+                    remote.refusal(&URL_SAFE_NO_PAD.encode(&public))
+                }
                 Some(phone) if !purpose.admits(phone.role) => sealed::ROLE_REFUSED.to_vec(),
                 Some(_) => Vec::new(),
             };

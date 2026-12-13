@@ -719,6 +719,11 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// quiet while they are.
     fn desk_looking(&self, _looking: bool) {}
 
+    /// Tells the person's phones something about the desk itself that no
+    /// teammate said, a change to who is in its Space, say. Quiet while the
+    /// person is at the desk, as every notification is.
+    fn desk_notice(&self, _title: &str, _body: &str) {}
+
     /// Discovers models through the connection's native Rig client and answers
     /// with the provider's catalogue as [`Self::models_catalog`] would.
     async fn credential_refresh_models(

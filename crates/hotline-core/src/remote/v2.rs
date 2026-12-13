@@ -373,6 +373,14 @@ impl Remote {
         }
         let mut ids = std::collections::HashSet::new();
         let owned = relay::paired(&self.root);
+        // A desk the Space's member list holds removed is in no scan.
+        let removed = self.removed_member_keys();
+        let mut members = members;
+        members.retain(|member| {
+            owned
+                .iter()
+                .all(|desk| desk.desk_id != member.desk_id || !removed.contains(&desk.desk_key))
+        });
         for member in &members {
             let Some(pin) = owned.iter().find(|desk| desk.desk_id == member.desk_id) else {
                 return Err(invalid.into());

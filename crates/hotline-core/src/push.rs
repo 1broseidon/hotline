@@ -221,7 +221,14 @@ fn message(
     thread: Option<&ThreadId>,
     waiting: Option<&Waiting>,
 ) -> Value {
-    let mut data = json!({ "desktopId": desktop_id, "personaId": persona_id });
+    // A notice about the desk itself names no teammate. The key is left
+    // out, not sent empty: the phone reads a push with a `personaId` as a
+    // message from that teammate, and a tap would open a conversation with
+    // nobody; without one it shows the notice and a tap opens the app.
+    let mut data = json!({ "desktopId": desktop_id });
+    if !persona_id.is_empty() {
+        data["personaId"] = json!(persona_id);
+    }
     if let Some(thread) = thread.filter(|thread| thread.kind != ThreadKind::Dm) {
         data["thread"] = json!(thread);
         if thread.kind == ThreadKind::Side {
@@ -374,6 +381,40 @@ mod tests {
         let sent = push.sent.lock().unwrap();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["to"], "ExponentPushToken[phone]");
+    }
+
+    #[test]
+    fn a_notice_about_the_desk_names_no_teammate_and_follows_the_same_quiet_rule() {
+        let notice = message("tok", "DFAM", "Mini joined.", "desk-1", "", None, None);
+        assert_eq!(notice["data"], json!({ "desktopId": "desk-1" }));
+        assert!(notice["data"].get("personaId").is_none(), "{notice}");
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::write(
+            scratch.path().join("remote.json"),
+            json!({
+                "desktopId": "desk-1",
+                "host": "desk.local",
+                "enabled": true,
+                "grants": [{
+                    "device": { "id": "d", "name": "Phone", "publicKey": "k", "pairedAt": 0 },
+                    "push": { "token": "ExponentPushToken[phone]", "platform": "ios" },
+                }],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let push = Push::new(scratch.path());
+        push.looking(true);
+        push.notify("DFAM", "Mini joined.", "", None);
+        assert!(
+            push.sent.lock().unwrap().is_empty(),
+            "the person is at the desk"
+        );
+        push.looking(false);
+        push.notify("DFAM", "Mini joined.", "", None);
+        let sent = push.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["data"], json!({ "desktopId": "desk-1" }));
     }
 
     #[test]

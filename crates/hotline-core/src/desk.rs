@@ -1402,6 +1402,10 @@ impl RoomHandle for Desk {
         self.room.desk_looking(looking);
     }
 
+    fn desk_notice(&self, title: &str, body: &str) {
+        self.room.desk_notice(title, body);
+    }
+
     async fn credential_refresh_models(
         &self,
         provider_id: &str,

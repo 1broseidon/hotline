@@ -37,6 +37,41 @@ fn member_device(key: &str) -> String {
 }
 const MEMBER_DEVICE: &str = "member-";
 
+/// The most desk rows and records one `spaces.members` answer carries: what
+/// the phone takes.
+const SERVED_DESKS: usize = 64;
+const SERVED_RECORDS: usize = 1024;
+
+/// The records of a list as one answer serves them, each with its id in
+/// `ext.id`, and no more than [`SERVED_RECORDS`]. When the list holds more,
+/// what is kept is the same on every desk and at every ask: removals first,
+/// because a removal a phone never hears is a desk it goes on trusting;
+/// then the admissions that make the members now; then the rest. Within
+/// each, by record id.
+pub(super) fn served(
+    mut records: Vec<(String, SpaceMemberRecord)>,
+    standing: &std::collections::HashSet<&str>,
+) -> Vec<SpaceMemberRecord> {
+    records.sort_by_cached_key(|(id, record)| {
+        let class = if record.record_type == SpaceMemberType::Remove {
+            0
+        } else if standing.contains(id.as_str()) {
+            1
+        } else {
+            2
+        };
+        (class, id.clone())
+    });
+    records.truncate(SERVED_RECORDS);
+    records
+        .into_iter()
+        .map(|(id, mut record)| {
+            record.ext.insert("id".into(), id.into());
+            record
+        })
+        .collect()
+}
+
 fn named(member: &Member) -> SpaceMemberNamed {
     SpaceMemberNamed {
         id: member.subject.id.clone(),
@@ -87,7 +122,9 @@ impl Remote {
         let id = member_device(key);
         let cancel = {
             let mut s = lock(&self.state);
-            if s.endpoints.is_empty() {
+            // Revoked at this desk: its own no stands whatever the list
+            // says, until the key is admitted to the Space afresh.
+            if s.endpoints.is_empty() || s.saved.space_phone_revoked.contains(key) {
                 return None;
             }
             let fresh = s.cancel.child_token();
@@ -134,10 +171,15 @@ impl Remote {
     /// holds no member key, so owner traffic to another member starts only
     /// where a window opened it.
     pub fn window_client(self: &Arc<Self>) -> Client {
-        let remote = Arc::downgrade(self);
+        let (identity, told) = (Arc::downgrade(self), Arc::downgrade(self));
         Client::for_window(
             self.store.clone(),
-            Arc::new(move |desk_key: &str| remote.upgrade()?.member_identity(desk_key)),
+            Arc::new(move |desk_key: &str| identity.upgrade()?.member_identity(desk_key)),
+            Arc::new(move |from: &str, records| {
+                if let Some(remote) = told.upgrade() {
+                    remote.told_removed(from, records);
+                }
+            }),
         )
     }
 
@@ -183,16 +225,48 @@ impl Remote {
             .collect()
     }
 
+    /// The keys this desk's Space's list holds removed, while this desk is
+    /// in it. A pairing this computer's window still holds with one of them
+    /// is retired by the shell, which keeps those (`hotline-app`'s desks):
+    /// a removed desk is not left one click from being operated.
+    pub fn removed_member_keys(&self) -> Vec<String> {
+        let Ok(members) = self.space_list() else {
+            return Vec::new();
+        };
+        if self
+            .noise_key()
+            .is_ok_and(|me| members.trusts(&me).is_some())
+        {
+            members.removed
+        } else {
+            Vec::new()
+        }
+    }
+
     /// `spaces.members`, as it is served: every record copy says its own id
     /// (`ext.id`), and a desk's says where this desk knows it to be
     /// (`subject.reach`). Neither is in the record as it is signed, stored
     /// or sent to another desk.
+    ///
+    /// The copy is never more than a phone takes, which refuses a longer
+    /// answer whole (`docs/contract/phone.md`): at most [`SERVED_DESKS`]
+    /// desk rows and [`SERVED_RECORDS`] records, chosen by [`served`].
     pub(crate) fn space_members_served(&self) -> Option<SpaceMembersAnswer> {
         let mut answer = self.members_answer_with(&|member| self.member_state(member))?;
         let me = self.noise_key().ok()?;
+        let list = self.space_list().ok()?;
+        let standing: std::collections::HashSet<&str> = list
+            .desks
+            .iter()
+            .chain(&list.devices)
+            .map(|member| member.admission.as_str())
+            .collect();
+        let mut records = Vec::with_capacity(answer.records.len());
+        for record in std::mem::take(&mut answer.records) {
+            records.push((list::record_id(&record)?, record));
+        }
+        answer.records = served(records, &standing);
         for record in &mut answer.records {
-            let id = list::record_id(record)?;
-            record.ext.insert("id".into(), id.into());
             if record.record_type == SpaceMemberType::Desk {
                 let mut reach = self.member_reach(&record.subject.key);
                 if reach.is_empty() && record.subject.key == me {
@@ -203,6 +277,19 @@ impl Remote {
                 }
             }
         }
+        // This desk's own row is kept whatever is cut, and the history
+        // names only records the copy carries.
+        answer.members.desks.sort_by_key(|desk| !desk.is_self);
+        answer.members.desks.truncate(SERVED_DESKS);
+        let carried: std::collections::HashSet<&str> = answer
+            .records
+            .iter()
+            .filter_map(|record| record.ext.get("id").and_then(Value::as_str))
+            .collect();
+        answer
+            .members
+            .log
+            .retain(|entry| carried.contains(entry.id.as_str()));
         Some(answer)
     }
 
@@ -250,7 +337,8 @@ impl Remote {
         if dry_run {
             let falls = self.removal_falls_out(&key, compromised)?;
             let keeps = self
-                .removal_falls_out(&key, true)?
+                .list()?
+                .added_by(&key)
                 .iter()
                 .filter(|member| {
                     falls
@@ -424,7 +512,6 @@ impl Remote {
             saved.relay_grants.retain(|grant| !ends(grant));
             saved.unconfirmed.retain(|(grant, _)| !ends(grant));
             saved.member_push.remove(key);
-            saved.converted.remove(key);
             // No older admission may pair it again by itself.
             saved.space_phone_revoked.insert(key.to_owned());
             s.space_admissions.clear();
@@ -438,6 +525,33 @@ impl Remote {
                 s.error = Some(error);
             }
         }
+    }
+
+    /// A key the list admits afresh is no longer held refused at this
+    /// desk: a removal, or this desk's own Revoke, was answered by a new
+    /// admission, which only a pairing the person made signs. Called for
+    /// every change to the list, however this desk came by it.
+    pub(crate) fn admitted_again(&self, change: &Change) {
+        let mut s = lock(&self.state);
+        let admitted: Vec<&String> = change
+            .desks
+            .iter()
+            .chain(&change.devices)
+            .map(|member| &member.subject.key)
+            .filter(|key| s.saved.space_phone_revoked.contains(*key))
+            .collect();
+        if admitted.is_empty() {
+            return;
+        }
+        let mut saved = s.saved.clone();
+        for key in admitted {
+            saved.space_phone_revoked.remove(key);
+        }
+        if let Err(error) = self.save(&saved) {
+            eprintln!("[remote] a key added to the Space again is still refused here: {error}");
+            return;
+        }
+        s.saved = saved;
     }
 
     /// Ends what the Space gave at this desk's device door, at once: every
@@ -470,7 +584,6 @@ impl Remote {
             grant.space_phone_root = None;
         }
         saved.member_push.clear();
-        saved.converted.clear();
         s.space_admissions.clear();
         if s.sealed_pairing
             .as_ref()
@@ -485,6 +598,38 @@ impl Remote {
             s.endpoints.clear();
             s.error = Some(error);
         }
+    }
+
+    /// Ties the grant this desk holds for the window key `window` to the
+    /// member desktop holding `member`, whose own word it is, inside a
+    /// channel sealed to that member's key, that the window is its own. The
+    /// grant then ends with that member's place in the Space
+    /// ([`Self::revoke_member_key`]). Only an owner's pairing that is a
+    /// desktop's, or from before pairings said their kind, is tied, never a
+    /// phone's; only to a desktop of the list; and never one tied to
+    /// another member. A member that names a key that is not its own gains
+    /// nothing: that pairing ends when the member is itself removed.
+    pub(super) fn tie_window(&self, member: &str, window: &str) -> Result<(), String> {
+        if self
+            .member(member)
+            .is_none_or(|there| there.kind != SpaceMemberKind::Desktop)
+        {
+            return Ok(());
+        }
+        let mut s = lock(&self.state);
+        let mut saved = s.saved.clone();
+        let Some(grant) = saved.grants.iter_mut().find(|grant| {
+            grant.device.public_key.as_deref() == Some(window)
+                && grant.device.role == DeviceRole::Owner
+                && grant.device.kind != Some(PairKind::Phone)
+                && grant.member.is_none()
+        }) else {
+            return Ok(());
+        };
+        grant.member = Some(member.to_string());
+        self.save(&saved)?;
+        s.saved = saved;
+        Ok(())
     }
 
     /// Ends every link, with the cross-desk grants, held items, rosters and
@@ -519,9 +664,13 @@ impl Remote {
         }
         let me = self.noise_key()?;
         if self.member(&me).is_some() {
-            let (removal, change) = self.remove_member(&me, false)?;
+            // The wipe below ends every link and grant itself, before this
+            // returns. What a removal heard from another desk sets off
+            // (`members_changed`) finishes in the background, and would
+            // leave the Space a second time if the person joined it again
+            // at once.
+            let (removal, _) = self.remove_member(&me, false)?;
             self.hand_over(&removal).await;
-            self.members_changed(&change);
         }
         self.end_space_grants();
         self.wipe_space(id).await
@@ -552,15 +701,14 @@ impl Remote {
 
     /// The desks a conversion is about: each has a confirmed link in this
     /// desk's Space and an owner pairing of this computer under the same
-    /// key, and is not yet a member whose pairing is tied to it. A link
-    /// alone, or a pairing alone, converts to nothing.
+    /// key. A link alone, or a pairing alone, converts to nothing. Which of
+    /// them are members already is each desk's own word ([`Offer`]).
     fn convertible(&self) -> Result<Vec<Pair>, String> {
         let log = &self.agents()?.log;
         let Some(space) = crate::spaces::stored(log)? else {
             return Ok(Vec::new());
         };
         let paired = relay::paired(&self.root);
-        let converted = lock(&self.state).saved.converted.clone();
         Ok(linked::records(log)
             .into_iter()
             .filter(|link| link.confirmed_in(Some(&space)))
@@ -569,7 +717,7 @@ impl Remote {
                 let desk = paired
                     .iter()
                     .find(|desk| desk.desk_id == link.desk_id && desk.desk_key == key)?;
-                (!converted.contains(&key) || self.member(&key).is_none()).then(|| Pair {
+                Some(Pair {
                     desk: desk.clone(),
                     name: link.shown(),
                 })
@@ -579,9 +727,9 @@ impl Remote {
 
     /// Opens the pairing with a convertible desk and takes its offer: its
     /// own word, inside the channel sealed to the key its link trusts, of
-    /// its Space, its root and itself. None unless all of it agrees with
-    /// what this desk stores.
-    async fn convert_offer(&self, pair: &Pair) -> Option<(Connection, SpaceJoinOffer)> {
+    /// its Space, its root and itself. None unless all of it but the root
+    /// agrees with what this desk stores; the root says which [`Offer`].
+    async fn convert_offer(&self, pair: &Pair) -> Option<Offer> {
         let log = &self.agents().ok()?.log;
         let mut owner = Client::new(self.store.clone())
             .open(&pair.desk, None)
@@ -610,10 +758,6 @@ impl Remote {
             sig: offer.sig.clone(),
         };
         let agrees = offer.space == space.id
-            && offer
-                .root
-                .as_ref()
-                .is_none_or(|theirs| Some(theirs) == root.as_ref())
             && offer.subject.id == pair.desk.desk_id
             && offer.subject.key == pair.desk.desk_key
             && offer.subject.sign_key.as_ref() == Some(&offer.sign_key)
@@ -627,7 +771,23 @@ impl Remote {
                 &pair.desk.desk_key,
                 &self.noise_key().ok()?,
             );
-        agrees.then_some((owner, offer))
+        if !agrees {
+            return None;
+        }
+        Some(match (&offer.root, &root) {
+            (None, _) => Offer::Joins(Box::new((owner, offer))),
+            // In this desk's list by its own word and by the list's.
+            (Some(theirs), Some(ours)) if theirs == ours => {
+                if self.member(&pair.desk.desk_key).is_some() {
+                    Offer::Member
+                } else {
+                    Offer::Joins(Box::new((owner, offer)))
+                }
+            }
+            (Some(_), None) => Offer::Rooted,
+            // Two roots for one Space id are two Spaces.
+            (Some(_), Some(_)) => return None,
+        })
     }
 
     /// `spaces.convert`: from this desktop's own seat, after the person
@@ -636,37 +796,66 @@ impl Remote {
     /// the Space has none, admits each desk under the key its link trusts,
     /// hands it the list, and each side ties the older pairing to the
     /// member, so a removal ends that too.
+    ///
+    /// Every offer is taken before anything is founded. A desk that names
+    /// a root while this one has none founded the Space's list already:
+    /// this desk founds no second one (two roots for one Space id never
+    /// merge), changes nothing, and names the desk to be added from.
     pub(crate) async fn space_convert(self: &Arc<Self>, dry_run: bool) -> Result<Value, String> {
         if self.served.is_some() {
             return Err(AT_A_DESKTOP.into());
         }
-        let pairs = self.convertible()?;
+        let mut joins = Vec::new();
+        let mut silent = Vec::new();
+        let mut add_from = None;
+        for pair in self.convertible()? {
+            match tokio::time::timeout(STEP_WITHIN, self.convert_offer(&pair)).await {
+                Ok(Some(Offer::Joins(join))) => joins.push((pair, join.0, join.1)),
+                Ok(Some(Offer::Member)) => {}
+                Ok(Some(Offer::Rooted)) => {
+                    add_from.get_or_insert(pair.name);
+                }
+                // A desk that did not answer and is a member here already
+                // has nothing waiting on it; one that is not could not be
+                // added this time.
+                Ok(None) | Err(_) if self.member(&pair.desk.desk_key).is_none() => {
+                    silent.push(pair.name);
+                }
+                Ok(None) | Err(_) => {}
+            }
+        }
         if dry_run {
-            let mut desks = Vec::new();
-            for pair in &pairs {
-                let offer = tokio::time::timeout(STEP_WITHIN, self.convert_offer(pair)).await;
-                if let Ok(Some((_, offer))) = offer {
-                    desks.push(SpaceConvertible {
+            let desks = if add_from.is_some() {
+                Vec::new()
+            } else {
+                joins
+                    .iter()
+                    .map(|(pair, _, offer)| SpaceConvertible {
                         desk_id: pair.desk.desk_id.clone(),
                         name: pair.name.clone(),
                         kind: offer.subject.kind.unwrap_or(SpaceMemberKind::Server),
-                    });
-                }
+                    })
+                    .collect()
+            };
+            return Ok(json!(SpaceConversion { desks, add_from }));
+        }
+        if let Some(name) = add_from {
+            return Err(format!("Add this desk from {name}."));
+        }
+        let mut failed = silent;
+        if !joins.is_empty() {
+            let root = self.found_members()?.root().to_string();
+            if !self.desktop_member() {
+                return Err(NOT_IN_SPACE.into());
             }
-            return Ok(json!(SpaceConversion { desks }));
-        }
-        if pairs.is_empty() {
-            return Ok(Value::Null);
-        }
-        let root = self.found_members()?.root().to_string();
-        if !self.desktop_member() {
-            return Err(NOT_IN_SPACE.into());
-        }
-        let mut failed = Vec::new();
-        for pair in &pairs {
-            let converted = tokio::time::timeout(STEP_WITHIN * 2, self.convert_one(pair, &root));
-            if !matches!(converted.await, Ok(Ok(()))) {
-                failed.push(pair.name.clone());
+            for (pair, owner, offer) in joins {
+                let converted = tokio::time::timeout(
+                    STEP_WITHIN * 2,
+                    self.convert_one(&pair, owner, offer, &root),
+                );
+                if !matches!(converted.await, Ok(Ok(()))) {
+                    failed.push(pair.name);
+                }
             }
         }
         if failed.is_empty() {
@@ -679,9 +868,13 @@ impl Remote {
         }
     }
 
-    async fn convert_one(self: &Arc<Self>, pair: &Pair, root: &str) -> Result<(), String> {
-        let unreachable = "That desk did not answer.";
-        let (mut owner, offer) = self.convert_offer(pair).await.ok_or(unreachable)?;
+    async fn convert_one(
+        self: &Arc<Self>,
+        pair: &Pair,
+        mut owner: Connection,
+        offer: SpaceJoinOffer,
+        root: &str,
+    ) -> Result<(), String> {
         let key = pair.desk.desk_key.clone();
         if self.member(&key).is_none() {
             let (_, change) = self.admit_member(offer.subject)?;
@@ -692,25 +885,26 @@ impl Remote {
         let params = json!({"deskId": self.status_desktop_id(), "root": root, "records": records});
         let tie = ask(&mut owner, 2, "spaces.tie", params)
             .await
-            .ok_or(unreachable)?;
+            .ok_or("That desk did not answer.")?;
         let tie: SpaceTie = serde_json::from_value(tie).map_err(message)?;
-        let mut s = lock(&self.state);
-        let mut saved = s.saved.clone();
         // That desk's own word, in the channel sealed to its member key,
         // of the key its window operates this desk under.
-        if let Some(window) = &tie.window_key
-            && let Some(grant) = saved.grants.iter_mut().find(|grant| {
-                grant.device.public_key.as_ref() == Some(window)
-                    && grant.device.kind == Some(PairKind::Desktop)
-            })
-        {
-            grant.member = Some(key.clone());
+        match &tie.window_key {
+            Some(window) => self.tie_window(&key, window),
+            None => Ok(()),
         }
-        saved.converted.insert(key);
-        self.save(&saved)?;
-        s.saved = saved;
-        Ok(())
     }
+}
+
+/// What a convertible desk's own word makes of it.
+enum Offer {
+    /// Not in this desk's list by its own word: it would be added.
+    Joins(Box<(Connection, SpaceJoinOffer)>),
+    /// In this desk's list already, by its word and the list's.
+    Member,
+    /// It names a root and this desk has none: that desk, or one it is
+    /// linked with, founded the Space's list, and this desk joins that.
+    Rooted,
 }
 
 impl Phone {
@@ -791,10 +985,7 @@ impl Phone {
             .iter_mut()
             .find(|grant| grant.device.id == self.id)
             .ok_or("This pairing has ended.")?;
-        grant.member = Some(key.clone());
-        if window_key.is_some() {
-            saved.converted.insert(key);
-        }
+        grant.member = Some(key);
         remote.save(&saved)?;
         s.saved = saved;
         Ok(json!(SpaceTie { window_key }))

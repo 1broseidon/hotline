@@ -221,6 +221,12 @@ pub struct SpaceConvertible {
 #[ts(export, export_to = "contract.ts")]
 pub struct SpaceConversion {
     pub desks: Vec<SpaceConvertible>,
+    /// A linked desk that is in the Space's member list already, while this
+    /// desk has none: the Space was brought together there, so this desk
+    /// converts nothing and is added from that desk. `desks` is empty then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub add_from: Option<String>,
 }
 
 /// What `spaces.convert_proof` answers: the Space this desk is in, as it

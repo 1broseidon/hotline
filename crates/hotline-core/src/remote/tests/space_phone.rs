@@ -245,3 +245,51 @@ async fn space_phone_sync_is_not_granted_to_an_ordinary_owner_phone() {
     sealed_network::claim(&home, &qr, &private).await.unwrap();
     assert_eq!(sync(&home, &private).await["ok"], false);
 }
+
+/// Security review of the diff, P1 on the desk: a desk the Space's member
+/// list holds removed is offered to no phone, by a sync or in a scan,
+/// though this computer's window is still paired with it.
+#[tokio::test]
+async fn a_desk_removed_from_the_space_is_left_out_of_a_phones_sync_and_of_a_scan() {
+    let home = Harness::new().await;
+    let space = crate::spaces::rename(&home.desk.log, "DFAM").unwrap();
+    let qr = home
+        .remote
+        .space_phone(space.id.clone(), "local", vec![])
+        .unwrap();
+    let (private, _) = sealed::keypair().unwrap();
+    sealed_network::claim(&home, &qr, &private).await.unwrap();
+    // A server the window operates, added to the Space's list.
+    let server = Harness::new().await;
+    crate::spaces::join(&server.desk.log, &space).unwrap();
+    add_owner(&home, &server).await;
+    let subject = server.remote.member_subject().unwrap();
+    home.remote.admit_member(subject).unwrap();
+    let list = crate::members::members(&home.desk.log, &crate::remote::members::verify)
+        .unwrap()
+        .unwrap();
+    server
+        .remote
+        .join_members(list.root(), list.records())
+        .unwrap();
+    let server_id = server.remote.status_desktop_id();
+    let listed = sync(&home, &private).await;
+    let members = listed["result"]["members"].as_array().unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0]["deskId"], server_id);
+    let offered: crate::contract::SpacePhoneMember =
+        serde_json::from_value(members[0].clone()).unwrap();
+
+    home.remote.space_remove(&server_id, false, false).unwrap();
+    assert_eq!(crate::remote::relay::paired(home.root.path()).len(), 1);
+    let empty = json!({"id": space.id, "members": []});
+    assert_eq!(sync(&home, &private).await["result"], empty);
+    // A scan the window built with that desk's invitation carries none.
+    let scan = home
+        .remote
+        .space_phone(space.id.clone(), "local", vec![offered])
+        .unwrap();
+    let (second, _) = sealed::keypair().unwrap();
+    let answer = sealed_network::claim(&home, &scan, &second).await.unwrap();
+    assert_eq!(answer["spacePhone"]["members"], json!([]));
+}

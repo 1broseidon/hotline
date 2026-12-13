@@ -3709,7 +3709,13 @@ export type Space = { id: string, name: string, };
 /**
  * What `spaces.convert` with `dryRun` answers.
  */
-export type SpaceConversion = { desks: Array<SpaceConvertible>, };
+export type SpaceConversion = { desks: Array<SpaceConvertible>, 
+/**
+ * A linked desk that is in the Space's member list already, while this
+ * desk has none: the Space was brought together there, so this desk
+ * converts nothing and is added from that desk. `desks` is empty then.
+ */
+addFrom?: string, };
 
 /**
  * A linked desk this computer also operates, which `spaces.convert` would

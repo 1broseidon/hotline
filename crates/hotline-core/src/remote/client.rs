@@ -1,8 +1,8 @@
 //! A desk is authenticated by its pinned Noise identity, independently of TLS.
 //! Secrets never belong in the shell's desk registry or the loopback window.
 use super::{PairKind, PairingPayload, channel::Channel, sealed};
-use crate::contract::LinkReach;
 pub use crate::contract::PairedRelay;
+use crate::contract::{LinkReach, SpaceMemberRecord};
 use crate::credentials::{NativeStore, SecretStore};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
@@ -72,6 +72,10 @@ struct Identity {
 /// Space with, by that desk's key, or none when it may not.
 pub(super) type MemberIdentity = Arc<dyn Fn(&str) -> Option<[u8; 32]> + Send + Sync>;
 
+/// What takes the removals of this computer's own desk that a member desk,
+/// by its key, handed back as it refused that key.
+pub(super) type ToldRemoved = Arc<dyn Fn(&str, Vec<SpaceMemberRecord>) + Send + Sync>;
+
 /// Injectable storage keeps harnesses and client-only shells independent of a room.
 #[derive(Clone)]
 pub struct Client {
@@ -79,7 +83,7 @@ pub struct Client {
     /// Set only on the client a window's bridge dials with
     /// (`Remote::window_client`): every other client opens a desk under a
     /// pairing or not at all.
-    member: Option<MemberIdentity>,
+    member: Option<(MemberIdentity, ToldRemoved)>,
 }
 impl Default for Client {
     fn default() -> Self {
@@ -137,10 +141,14 @@ impl Client {
 
     /// The client of a window's bridge, which also opens a member desk of
     /// this computer's desk's Space that it never paired with.
-    pub(super) fn for_window(store: Arc<dyn SecretStore>, member: MemberIdentity) -> Self {
+    pub(super) fn for_window(
+        store: Arc<dyn SecretStore>,
+        member: MemberIdentity,
+        told_removed: ToldRemoved,
+    ) -> Self {
         Self {
             store,
-            member: Some(member),
+            member: Some((member, told_removed)),
         }
     }
 
@@ -530,20 +538,33 @@ impl Client {
             .store
             .get(&identity_slot(&desk.desk_key))
             .map_err(storage)?;
-        let identity = match paired {
-            Some(bytes) => read_identity(&bytes, &key)?,
+        let opened = if let Some(bytes) = paired {
+            sealed_as(desk, &read_identity(&bytes, &key)?, path, payload).await
+        } else {
             // No pairing with that desk: a window opens a desk of its own
             // desk's Space under that desk's key, asked for at each dial.
-            None => Identity {
-                private: self
-                    .member
-                    .as_ref()
-                    .and_then(|member| member(&desk.desk_key))
+            let (member, told_removed) = self
+                .member
+                .as_ref()
+                .ok_or("This desk's device key is missing. Pair this device again.")?;
+            let identity = Identity {
+                private: member(&desk.desk_key)
                     .ok_or("This desk's device key is missing. Pair this device again.")?,
                 desk: key,
-            },
+            };
+            let opened = sealed_as(desk, &identity, path, payload).await;
+            // Refused with this desk's own removal from the Space: its
+            // list takes it, and the desk leaves.
+            if let Err(OpenError::Removed(records)) = &opened {
+                told_removed(&desk.desk_key, records.clone());
+            }
+            opened
         };
-        sealed_as(desk, &identity, path, payload).await
+        // To a window either is the same refusal: this key opens nothing.
+        opened.map_err(|error| match error {
+            OpenError::Removed(_) => OpenError::Revoked,
+            other => other,
+        })
     }
 }
 
@@ -574,6 +595,18 @@ fn refused(response: &[u8]) -> Result<(), OpenError> {
     // pinned responder. Network/TLS/unauthenticated failures cannot revoke.
     if response == sealed::DEVICE_REJECTED {
         return Err(OpenError::Revoked);
+    }
+    // The same refusal from a desk whose Space's list holds this key
+    // removed: it hands the removals back (`Remote::refusal`).
+    if let Ok(said) = serde_json::from_slice::<Value>(response)
+        && said["error"] == "device_not_authorized"
+    {
+        return Err(
+            match serde_json::from_value::<Vec<SpaceMemberRecord>>(said["removed"].clone()) {
+                Ok(records) if !records.is_empty() => OpenError::Removed(records),
+                _ => OpenError::Revoked,
+            },
+        );
     }
     // Known, and waiting on the person's yes there: kept, and tried again.
     if response == sealed::UNCONFIRMED {
@@ -677,6 +710,10 @@ mod discovery_tests {
 pub(super) enum OpenError {
     Unreachable(String),
     Revoked,
+    /// Refused as [`Self::Revoked`] by a desk whose Space's member list
+    /// holds the dialling key removed, with the removals of that key. Only
+    /// a dial under this computer's own desk key is ever answered so.
+    Removed(Vec<SpaceMemberRecord>),
     /// The grant stands but does not open this door: a relay grant at the
     /// wire. Never a reason to forget a pairing.
     NotPermitted,
@@ -697,7 +734,9 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unreachable(message) => f.write_str(message),
-            Self::Revoked => f.write_str("This device is no longer authorized. Pair it again."),
+            Self::Revoked | Self::Removed(_) => {
+                f.write_str("This device is no longer authorized. Pair it again.")
+            }
             Self::NotPermitted => {
                 f.write_str("This computer is paired with that server only to use its relay.")
             }
@@ -797,6 +836,20 @@ pub(super) async fn door_as(desk: &PairedDesk, private: &[u8; 32]) -> Result<Vec
     };
     let (_, reply, _) = handshake(&desk.url, "v2", &identity, "").await?;
     Ok(reply)
+}
+
+/// `desk`'s wire as its device door seats `private`: a phone's one key, on
+/// a desk it never paired with.
+#[cfg(test)]
+pub(super) async fn open_as(
+    desk: &PairedDesk,
+    private: &[u8; 32],
+) -> Result<Connection, OpenError> {
+    let identity = Identity {
+        private: *private,
+        desk: decode_key(&desk.desk_key)?,
+    };
+    sealed_as(desk, &identity, "v2", "").await
 }
 
 fn storage(error: impl std::fmt::Display) -> String {
@@ -1104,7 +1157,9 @@ async fn sealed_over(
 ) -> Result<(Connection, Vec<u8>, Vec<u8>), String> {
     {
         let mut noise = sealed::initiator(&identity.private, &identity.desk)?;
-        let mut buffer = [0; 4096];
+        // A refusal may carry this desk's removal from a Space, which is
+        // larger than any other answer: one Noise message at most.
+        let mut buffer = vec![0; 65535];
         let n = noise
             .write_message(payload.as_bytes(), &mut buffer)
             .map_err(|_| "Could not seal the handshake.")?;

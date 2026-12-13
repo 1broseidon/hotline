@@ -151,6 +151,7 @@ impl Host {
         let Some(remote) = self.remote.get() else {
             return;
         };
+        self.retire_removed(&remote.removed_member_keys());
         let now: Vec<PairedDesk> = {
             let paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
             remote
@@ -204,6 +205,28 @@ impl Host {
         }
         if !gone.is_empty() || !new.is_empty() {
             self.emit();
+        }
+    }
+
+    /// Forgets this computer's pairing with every desk whose key the Space's
+    /// member list holds removed: the desk was taken out of the Space, and
+    /// the window no longer lists or opens it. Pairing with it again is the
+    /// person's own step, as adding it back to the Space is.
+    fn retire_removed(&self, removed: &[String]) {
+        let retired: Vec<String> = self
+            .paired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|desk| removed.contains(&desk.desk_key))
+            .map(|desk| desk.desk_id.clone())
+            .collect();
+        for desk_id in retired {
+            if let Err(error) = self.forget(&desk_id) {
+                eprintln!(
+                    "[desks] {desk_id} was removed from the Space and is still listed: {error}"
+                );
+            }
         }
     }
 
@@ -1155,6 +1178,29 @@ mod tests {
         host.forget("d1").unwrap();
         assert!(!host.place(&desk(), unreachable_live(1), false));
         assert!(host.lock_bridges().is_empty());
+    }
+
+    #[test]
+    fn a_pairing_with_a_desk_the_space_removed_is_retired_and_the_others_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let kept = PairedDesk {
+            desk_id: "d2".into(),
+            desk_key: "k2".into(),
+            ..desk()
+        };
+        host.paired.lock().unwrap().extend([desk(), kept]);
+        host.save().unwrap();
+        assert!(host.place(&desk(), unreachable_live(1), false));
+        host.retire_removed(&["k".into(), "never-paired".into()]);
+        assert!(!host.pairs_with("d1") && host.pairs_with("d2"));
+        assert!(host.lock_bridges().is_empty());
+        // The registry on disk says the same, so a restart lists it no more.
+        let saved: Vec<PairedDesk> = read_list(&dir.path().join(REGISTRY));
+        assert_eq!(
+            saved.iter().map(|desk| &desk.desk_id).collect::<Vec<_>>(),
+            ["d2"]
+        );
     }
 
     #[test]

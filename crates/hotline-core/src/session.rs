@@ -1499,6 +1499,12 @@ impl Room {
         self.push.looking(looking);
     }
 
+    /// A notification about the desk itself, from no teammate: sent under
+    /// the same rule as any other, so not while the person is at the desk.
+    pub fn desk_notice(&self, title: &str, body: &str) {
+        self.push.notify(title, body, "", None);
+    }
+
     /// The turn's reply to the phone, one notification however many bubbles
     /// it took, once the turn is over: the report when the agent worked, the
     /// answer that needed no tool, or for a turn that waited on its helpers

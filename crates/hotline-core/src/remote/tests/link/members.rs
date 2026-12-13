@@ -14,13 +14,22 @@ async fn server(id: &str, name: &str) -> Linked {
     let mut teammate = persona(id);
     teammate.name = name.into();
     enrol(&log, &teammate);
+    serve_on(root, store, loopback()).await
+}
+
+/// The server over `root` as it would start, its listener on `listener`.
+async fn serve_on(
+    root: tempfile::TempDir,
+    store: Arc<MemoryStore>,
+    listener: std::net::TcpListener,
+) -> Linked {
+    let log = Log::open(root.path());
     let room = Room::with_agents(
         log.clone(),
         Arc::new(DeskKeys),
         Fake::new(answers("teammate")),
     );
     let desk = Arc::new(Desk::with_room(log.clone(), room.clone()));
-    let listener = loopback();
     let listen = listener.local_addr().unwrap();
     let options = ServeOptions {
         listen,
@@ -46,6 +55,51 @@ async fn server(id: &str, name: &str) -> Linked {
         remote,
         store,
     }
+}
+
+/// Two desks of one Space the way 0.53.0-beta.3 left them: `maker`'s window
+/// operates `other`, their link is confirmed and bound to the Space on both,
+/// and neither has a member list.
+async fn linked_as_beta3(maker: &Linked, other: &Linked) {
+    let space = crate::spaces::stored(&maker.log).unwrap().unwrap();
+    if crate::spaces::current(&other.log).is_none() {
+        crate::spaces::join(&other.log, &space).unwrap();
+    }
+    connect(maker, other).await;
+    for (here, there, dials) in [(maker, other, true), (other, maker, false)] {
+        let key = desk_key(there);
+        let record = linked::Record {
+            space: Some(linked::SpaceBinding::Bound {
+                id: space.id.clone(),
+                key: key.clone(),
+            }),
+            ..link_record(&id(there), dials, Some(key), None)
+        };
+        linked::save(&here.log, &record).unwrap();
+    }
+    maker.remote.restore_links();
+    other.remote.restore_links();
+}
+
+fn convertible(answer: &Value) -> Vec<String> {
+    answer["desks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|desk| desk["deskId"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The Space members `desk` has tied an older pairing to, sorted.
+fn tied(desk: &Linked) -> Vec<String> {
+    let mut tied: Vec<String> = lock(&desk.remote.state)
+        .saved
+        .grants
+        .iter()
+        .filter_map(|grant| grant.member.clone())
+        .collect();
+    tied.sort();
+    tied
 }
 
 /// `maker`'s person connects to `other` and links with it, as the window does.
@@ -166,12 +220,22 @@ struct Asleep {
 }
 
 impl Asleep {
-    async fn wake(self) -> Linked {
+    fn listener(&self) -> std::net::TcpListener {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.set_reuseaddr(true).unwrap();
         socket.bind(self.address).unwrap();
-        let listener = socket.listen(128).unwrap().into_std().unwrap();
+        socket.listen(128).unwrap().into_std().unwrap()
+    }
+
+    async fn wake(self) -> Linked {
+        let listener = self.listener();
         open_on(self.root, self.store, listener).await
+    }
+
+    /// [`Self::wake`], for a desk that is a server.
+    async fn wake_server(self) -> Linked {
+        let listener = self.listener();
+        serve_on(self.root, self.store, listener).await
     }
 }
 
@@ -184,14 +248,20 @@ async fn put_to_sleep(desk: Linked, linked_with: &[&str]) -> Asleep {
         room,
         ..
     } = desk;
-    let address = remote
+    let address: std::net::SocketAddr = remote
         .status()
         .endpoint
         .unwrap()
         .trim_start_matches("https://")
         .parse()
         .unwrap();
-    remote.configure(false, network::ALL).await.unwrap();
+    // A server's listener is the one it was started on.
+    let host = if remote.served.is_some() {
+        address.to_string()
+    } else {
+        network::ALL.to_string()
+    };
+    remote.configure(false, &host).await.unwrap();
     for other in linked_with {
         room.links().forget(other);
     }
@@ -230,8 +300,9 @@ async fn a_removed_desk_is_cut_off_on_every_desk_and_no_old_record_brings_it_bac
         let refused = client::Client::new(beastie.store.clone())
             .link(&link_door(desk), &private, &beastie_id, 53)
             .await;
+        // Refused, and handed its own removal (it never heard of it).
         assert!(
-            matches!(refused, Err(client::OpenError::Revoked)),
+            matches!(refused, Err(client::OpenError::Removed(_))),
             "a removed desk's key was let in"
         );
     }
@@ -247,6 +318,259 @@ async fn a_removed_desk_is_cut_off_on_every_desk_and_no_old_record_brings_it_bac
     assert!(linked::record(&powerhouse.log, &beastie_id).is_none());
     // The two that remain still reach each other.
     assert!(knows_on(&studio, &id(&powerhouse), "Bob"));
+}
+
+#[tokio::test]
+async fn a_desk_removed_while_it_was_away_learns_of_it_from_the_first_member_it_dials_and_leaves() {
+    let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+    let (studio_id, p, beastie_id) = (id(&studio), id(&powerhouse), id(&beastie));
+    let (studio_key, beastie_key) = (desk_key(&studio), desk_key(&beastie));
+    until("the server knows where to dial studio back", || {
+        dials_back(&beastie, &studio_id)
+    })
+    .await;
+    // Something of its own history, from before it went away.
+    sent_across(&powerhouse.room, "bob", "Cleo", "Before the removal").await;
+    until("the item is held on the server", || {
+        held_from_there(&beastie, "cleo", "Before the removal")
+    })
+    .await;
+    let asleep = put_to_sleep(beastie, &[&studio_id, &p]).await;
+
+    // Removed while it is away: nobody dials a removed desk, and the list
+    // goes only to members, so nothing is sent after it.
+    let (_, change) = studio.remote.remove_member(&beastie_key, false).unwrap();
+    studio.remote.members_changed(&change);
+    until("the removal reached the other server", || {
+        powerhouse.remote.member(&beastie_key).is_none()
+            && linked::record(&powerhouse.log, &beastie_id).is_none()
+    })
+    .await;
+
+    // A key the list never held is refused with nothing more: the removals
+    // go only to the key they name.
+    let stranger = desk("eve", "Eve").await;
+    let (private, _) = stranger.remote.noise_keys().unwrap();
+    assert_eq!(
+        studio.remote.refusal(&stranger_key()),
+        sealed::DEVICE_REJECTED
+    );
+    let refused = client::Client::new(stranger.store.clone())
+        .link(&link_door(&studio), &private, &id(&stranger), 53)
+        .await;
+    assert!(matches!(refused, Err(client::OpenError::Revoked)));
+    // The removed key is handed its own removal and no other record.
+    let told: Value = serde_json::from_slice(&studio.remote.refusal(&beastie_key)).unwrap();
+    let handed = told["removed"].as_array().unwrap();
+    assert_eq!(handed.len(), 1);
+    assert_eq!(
+        (&handed[0]["type"], &handed[0]["subject"]["key"]),
+        (&json!("remove"), &json!(beastie_key))
+    );
+
+    // It comes back still holding the old list, dials a member, is refused
+    // with its removal, and leaves on the spot.
+    let beastie = asleep.wake_server().await;
+    until("the removed server left the Space", || {
+        crate::spaces::current(&beastie.log).is_none() && linked::records(&beastie.log).is_empty()
+    })
+    .await;
+    assert!(beastie.remote.members_answer().is_none());
+    assert!(beastie.remote.member(&studio_key).is_none());
+    // Its teammate and what that teammate was sent are still there.
+    assert!(
+        crate::room::roster(&beastie.log)
+            .iter()
+            .any(|teammate| teammate.name == "Cleo")
+    );
+    assert!(held_from_there(&beastie, "cleo", "Before the removal"));
+    // And it dials nobody from then on.
+    let dials = lock(&beastie.remote.link_dials).len();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(lock(&beastie.remote.link_dials).len(), dials);
+    assert!(beastie.remote.desk_links().unwrap().is_empty());
+    // The two that remain still reach each other.
+    assert!(knows_on(&studio, &p, "Bob"));
+}
+
+/// MUST 13 on the pairing path: the pairing a desk's window made before it
+/// linked is the member's once the link admits it, so it ends with the
+/// member and is no second key to come back in on.
+#[tokio::test]
+async fn a_desk_added_by_a_link_has_its_windows_older_pairing_ended_with_its_membership() {
+    let studio = desk("ada", "Ada").await;
+    let mini = desk("bob", "Bob").await;
+    // The mini's window pairs with studio, then its person links the two.
+    linked_by(&mini, &studio).await;
+    let (studio_id, mini_id, mini_key) = (id(&studio), id(&mini), desk_key(&mini));
+    until("the two desktops share a list", || {
+        members_of(&studio) == keys(&[&studio, &mini]) && knows_on(&studio, &mini_id, "Bob")
+    })
+    .await;
+    until(
+        "studio tied the mini's window pairing to the member",
+        || tied(&studio) == [mini_key.clone()],
+    )
+    .await;
+    // Both are members by the link itself: there is nothing to convert.
+    for desk in [&studio, &mini] {
+        let offered = desk.remote.space_convert(true).await.unwrap();
+        assert_eq!(convertible(&offered), [] as [String; 0]);
+    }
+    // The pairing still opens studio while the mini is a member.
+    let window = client::Client::new(mini.store.clone());
+    let mut open = window.open(&paired(&mini), None).await.unwrap();
+    assert!(open.next().await.is_some());
+
+    studio.remote.space_remove(&mini_id, false, false).unwrap();
+    // The session under the older key ends, and the key opens nothing.
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(Ok(Message::Text(_))) = open.next().await {}
+    });
+    ended.await.expect("the older pairing's session ended");
+    assert!(matches!(
+        window.open(&paired(&mini), None).await,
+        Err(client::OpenError::Revoked)
+    ));
+    assert!(studio.remote.devices().is_empty(), "the grant is gone");
+    assert_eq!(studio.remote.removed_member_keys(), [mini_key]);
+    // The mini hears of its removal at studio's door and leaves.
+    until("the mini left the Space", || {
+        crate::spaces::current(&mini.log).is_none()
+    })
+    .await;
+    assert!(linked::record(&mini.log, &studio_id).is_none());
+}
+
+/// Security review of the diff, B4: two desktops that became members
+/// through a third hold an older window pairing with each other, which no
+/// conversion and no pairing of theirs ever tied. The link they make by
+/// themselves ties it, so removing one ends its window's key on the other.
+#[tokio::test]
+async fn an_older_pairing_between_two_desks_a_third_converted_ends_with_the_removed_member() {
+    let studio = desk("ada", "Ada").await;
+    let mini = desk("bob", "Bob").await;
+    let laptop = desk("cleo", "Cleo").await;
+    crate::spaces::rename(&studio.log, "DFAM").unwrap();
+    linked_as_beta3(&studio, &mini).await;
+    linked_as_beta3(&studio, &laptop).await;
+    // The laptop's window has operated the mini since before any list.
+    connect(&laptop, &mini).await;
+    let (mini_id, laptop_id) = (id(&mini), id(&laptop));
+    let (studio_key, laptop_key) = (desk_key(&studio), desk_key(&laptop));
+    until("the beta.3 links are up", || {
+        knows_on(&studio, &mini_id, "Bob") && knows_on(&studio, &laptop_id, "Cleo")
+    })
+    .await;
+    assert_eq!(tied(&mini), [] as [String; 0]);
+
+    studio.remote.space_convert(false).await.unwrap();
+    until("the mini and the laptop link by themselves", || {
+        knows_on(&mini, &laptop_id, "Cleo") && knows_on(&laptop, &mini_id, "Bob")
+    })
+    .await;
+    let mut both = vec![studio_key, laptop_key.clone()];
+    both.sort();
+    until("the mini tied each window pairing to its member", || {
+        tied(&mini) == both
+    })
+    .await;
+    let window = client::Client::new(laptop.store.clone());
+    let at_mini = paired(&laptop);
+    assert_eq!(at_mini.desk_id, mini_id);
+    assert!(window.open(&at_mini, None).await.is_ok());
+
+    // The laptop is stolen: removed as compromised, at studio.
+    studio.remote.space_remove(&laptop_id, true, false).unwrap();
+    until("the mini heard the removal", || {
+        mini.remote.member(&laptop_key).is_none()
+    })
+    .await;
+    assert!(matches!(
+        window.open(&at_mini, None).await,
+        Err(client::OpenError::Revoked)
+    ));
+    assert_eq!(mini.remote.devices().len(), 1, "studio's pairing stays");
+    // Its desk key opens no link there either.
+    let (private, _) = laptop.remote.noise_keys().unwrap();
+    let refused = client::Client::new(laptop.store.clone())
+        .link(&link_door(&mini), &private, &laptop_id, 53)
+        .await;
+    assert!(matches!(refused, Err(client::OpenError::Removed(_))));
+}
+
+/// Security review of the diff, I1: a link the person turned off stays off
+/// through a conversion and while another desk is added; only the link a
+/// pairing just bound takes the Space's setting.
+#[tokio::test]
+async fn a_link_the_person_turned_off_stays_off_through_a_conversion_and_a_later_pairing() {
+    let studio = desk("ada", "Ada").await;
+    let mini = desk("bob", "Bob").await;
+    crate::spaces::rename(&studio.log, "DFAM").unwrap();
+    linked_as_beta3(&studio, &mini).await;
+    let mini_id = id(&mini);
+    until("the beta.3 link is up", || {
+        knows_on(&studio, &mini_id, "Bob")
+    })
+    .await;
+    studio
+        .remote
+        .take_messages(&mini_id, false, true)
+        .await
+        .unwrap();
+    let off =
+        |desk: &Linked, other: &str| linked::record(&desk.log, other).is_some_and(|r| r.paused);
+    assert!(off(&studio, &mini_id));
+
+    studio.remote.space_convert(false).await.unwrap();
+    until("the mini is a member", || {
+        members_of(&mini) == keys(&[&studio, &mini])
+    })
+    .await;
+    assert!(off(&studio, &mini_id), "the conversion turned it on");
+
+    let beastie = server("cleo", "Cleo").await;
+    linked_by(&studio, &beastie).await;
+    let beastie_id = id(&beastie);
+    until("studio added the server", || {
+        knows_on(&studio, &beastie_id, "Cleo") && knows_on(&mini, &beastie_id, "Cleo")
+    })
+    .await;
+    assert!(off(&studio, &mini_id), "adding a desk turned it on");
+    assert!(!off(&studio, &beastie_id));
+    // The Space's own switch still moves every member link.
+    studio.remote.space_set_comms(false).unwrap();
+    until("the Space's switch turned the new link off", || {
+        off(&studio, &beastie_id)
+    })
+    .await;
+}
+
+/// Removals handed back by a desk this desk's list does not hold, or that
+/// are not removals of this desk's own key, are not looked at.
+#[tokio::test]
+async fn removals_handed_back_count_only_from_a_member_and_only_about_this_desk() {
+    let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+    let (p_key, beastie_key) = (desk_key(&powerhouse), desk_key(&beastie));
+    let (removal, _) = studio.remote.remove_member(&beastie_key, false).unwrap();
+    // From a key that is no member of the server's list: not taken.
+    assert!(
+        !beastie
+            .remote
+            .told_removed(&stranger_key(), vec![removal.clone()])
+    );
+    // A removal of another desk, handed to the first server: not taken.
+    assert!(
+        !powerhouse
+            .remote
+            .told_removed(&desk_key(&studio), vec![removal.clone()])
+    );
+    // Its own removal, from a member: taken, and it leaves.
+    assert!(beastie.remote.told_removed(&p_key, vec![removal]));
+    until("the server left the Space", || {
+        crate::spaces::current(&beastie.log).is_none()
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -462,4 +786,184 @@ async fn turning_the_spaces_messages_off_shuts_every_member_link_and_answers_no_
     .await;
     // On is not an answer to the card: the item is still held.
     assert!(held_from_there(&beastie, "cleo", "Before"));
+}
+
+/// The desks `desk` lists to the phone holding `phone`, by desk id, sorted:
+/// its answer to `spaces.members` on the seat that key is given.
+async fn listed_to_phone(desk: &Linked, phone: &[u8; 32]) -> Vec<String> {
+    let mut seat = client::open_as(&link_door(desk), phone).await.unwrap();
+    let ask = json!({"id": 1, "cmd": "spaces.members", "params": {}});
+    seat.send(Message::text(ask.to_string())).await.unwrap();
+    let reply = answered(&mut seat, 1).await.unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let mut ids: Vec<String> = reply["result"]["desks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|desk| desk["deskId"].as_str().unwrap().to_string())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The owner's acceptance case, end to end on real channels. A Space linked
+/// desk by desk under 0.53.0-beta.3 (the Studio operates and is linked with
+/// two servers that know nothing of each other) is brought together by one
+/// confirmation at the Studio; from then on a desk or a phone is added once
+/// and works with every desk, a compromised desk removed once is gone from
+/// every desk, and a desk of another Space is part of none of it.
+#[tokio::test]
+async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_removes_for_every_desk()
+{
+    let studio = desk("ada", "Ada").await;
+    let powerhouse = server("bob", "Bob").await;
+    let beastie = server("cleo", "Cleo").await;
+    let space = crate::spaces::rename(&studio.log, "DFAM").unwrap();
+    linked_as_beta3(&studio, &powerhouse).await;
+    linked_as_beta3(&studio, &beastie).await;
+    // A fourth desk the Studio's window also operates, in a Space of its own.
+    let elsewhere = server("dana", "Dana").await;
+    crate::spaces::rename(&elsewhere.log, "Elsewhere").unwrap();
+    connect(&studio, &elsewhere).await;
+    let (p, b, e) = (id(&powerhouse), id(&beastie), id(&elsewhere));
+    until("the beta.3 links are up", || {
+        knows_on(&studio, &p, "Bob") && knows_on(&studio, &b, "Cleo")
+    })
+    .await;
+    assert!(linked::record(&powerhouse.log, &b).is_none());
+    assert!(members_of(&studio).is_none());
+
+    // What the one confirmation is asked about: the two servers, by kind,
+    // and not the desk of the other Space.
+    let dry = studio.remote.space_convert(true).await.unwrap();
+    let mut offered = convertible(&dry);
+    offered.sort();
+    let mut both = vec![p.clone(), b.clone()];
+    both.sort();
+    assert_eq!(offered, both);
+    for desk in dry["desks"].as_array().unwrap() {
+        assert_eq!(desk["kind"], "server");
+    }
+    assert!(members_of(&studio).is_none(), "asking changed something");
+
+    studio.remote.space_convert(false).await.unwrap();
+    until("the two servers link with each other by themselves", || {
+        knows_on(&powerhouse, &b, "Cleo") && knows_on(&beastie, &p, "Bob")
+    })
+    .await;
+    let three = keys(&[&studio, &powerhouse, &beastie]);
+    for desk in [&studio, &powerhouse, &beastie] {
+        assert_eq!(members_of(desk), three);
+    }
+    sent_across(&powerhouse.room, "bob", "Cleo", "Between servers").await;
+    until("a teammate on one server reached one on the other", || {
+        held_from_there(&beastie, "cleo", "Between servers")
+    })
+    .await;
+    // Nothing is left to bring together.
+    let dry = studio.remote.space_convert(true).await.unwrap();
+    assert_eq!(convertible(&dry), [] as [String; 0]);
+
+    // A phone joins at the Studio's Space QR, once, and its one key opens
+    // the two servers it never paired with.
+    let qr = studio
+        .remote
+        .space_phone(space.id.clone(), "local", vec![])
+        .unwrap();
+    let (phone, phone_public) = sealed::keypair().unwrap();
+    let claim = json!({"secret": qr.payload.secret, "name": "Phone"});
+    client::claim_as(&qr.payload, &phone, &claim).await.unwrap();
+    let phone_key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(phone_public);
+    until("both servers heard of the phone", || {
+        [&powerhouse, &beastie]
+            .iter()
+            .all(|desk| desk.remote.member(&phone_key).is_some())
+    })
+    .await;
+    for desk in [&powerhouse, &beastie] {
+        // Only the Studio's window ever paired here.
+        assert_eq!(desk.remote.devices().len(), 1, "the phone paired here");
+        let door = client::door_as(&link_door(desk), &phone).await.unwrap();
+        assert!(door.is_empty(), "the phone's key was not seated");
+    }
+    let mut all = vec![id(&studio), p.clone(), b.clone()];
+    all.sort();
+    assert_eq!(listed_to_phone(&powerhouse, &phone).await, all);
+
+    // A new server added at the Studio, once, is on every desk and in what
+    // the phone is told.
+    let cellar = server("eve", "Eve").await;
+    linked_by(&studio, &cellar).await;
+    let (c, cellar_key) = (id(&cellar), desk_key(&cellar));
+    until("the new server is linked with both others", || {
+        knows_on(&powerhouse, &c, "Eve")
+            && knows_on(&beastie, &c, "Eve")
+            && knows_on(&cellar, &p, "Bob")
+            && knows_on(&cellar, &b, "Cleo")
+    })
+    .await;
+    let mut four = all.clone();
+    four.push(c.clone());
+    four.sort();
+    assert_eq!(listed_to_phone(&powerhouse, &phone).await, four);
+    assert_eq!(listed_to_phone(&cellar, &phone).await, four);
+    let stale = records_of(&cellar);
+
+    // It is compromised: removed once, at the Studio, and gone from every
+    // desk and from what the phone is told.
+    studio.remote.space_remove(&c, true, false).unwrap();
+    until("the removal reached both servers", || {
+        [&studio, &powerhouse, &beastie].iter().all(|desk| {
+            desk.remote.member(&cellar_key).is_none() && linked::record(&desk.log, &c).is_none()
+        })
+    })
+    .await;
+    assert_eq!(listed_to_phone(&powerhouse, &phone).await, all);
+    assert_eq!(listed_to_phone(&beastie, &phone).await, all);
+    // Nothing it holds brings it back: not its key, not the list as it had it.
+    let (private, _) = cellar.remote.noise_keys().unwrap();
+    for desk in [&studio, &powerhouse, &beastie] {
+        let refused = client::Client::new(cellar.store.clone())
+            .link(&link_door(desk), &private, &c, 53)
+            .await;
+        assert!(matches!(refused, Err(client::OpenError::Removed(_))));
+        let change = desk.remote.merge_members(stale.clone()).unwrap();
+        assert!(change.desks.is_empty() && !change.stored, "{change:?}");
+        assert!(desk.remote.member(&cellar_key).is_none());
+    }
+    // The phone it could open while it was a member still opens the others.
+    let door = client::door_as(&link_door(&beastie), &phone).await.unwrap();
+    assert!(door.is_empty(), "the phone lost its seat with the server");
+
+    // The desk of the other Space was part of none of it: no list, no link,
+    // no seat for the Space's phone or for a member desk's key, and nothing
+    // from a teammate of this Space in its inbox.
+    assert!(members_of(&elsewhere).is_none());
+    assert!(elsewhere.remote.desk_links().unwrap().is_empty());
+    assert_eq!(elsewhere.remote.devices().len(), 1, "the Studio's window");
+    let door = client::door_as(&link_door(&elsewhere), &phone)
+        .await
+        .unwrap();
+    assert_eq!(door, sealed::DEVICE_REJECTED);
+    let (private, _) = powerhouse.remote.noise_keys().unwrap();
+    let refused = client::Client::new(powerhouse.store.clone())
+        .link(&link_door(&elsewhere), &private, &p, 53)
+        .await;
+    assert!(refused.is_err(), "a member's key opened a desk outside");
+    // The person cannot link the two Spaces either, even operating both.
+    let linking = studio.remote.link(&e, expected(&studio, &elsewhere)).await;
+    assert!(linking.is_err(), "two Spaces were linked");
+    let said = TeammateTools::new(&studio.room, "ada")
+        .call(
+            "send",
+            &json!({"to": ["Dana"], "title": "Across Spaces", "message": "Hello."}),
+        )
+        .await;
+    assert!(
+        said.as_ref()
+            .map_or(true, |said| !said.contains("delivery")),
+        "{said:?}"
+    );
+    assert_eq!(crate::store::inbox::of(&elsewhere.log, "dana").len(), 0);
+    assert!(studio.remote.member(&desk_key(&elsewhere)).is_none());
 }

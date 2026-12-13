@@ -156,7 +156,21 @@ impl Remote {
         })
     }
 
+    /// A desk id made when this Remote first opened is written down before
+    /// a record names it, as signer or as subject: a record outlives the run
+    /// that made it. Every record this desk signs passes through here
+    /// ([`Self::signed`]), and a joining desk calls it before it says who
+    /// it is.
+    pub(super) fn keep_desk_id(&self) -> Result<(), String> {
+        let state = lock(&self.state);
+        if self.root.join("remote.json").exists() {
+            return Ok(());
+        }
+        self.save(&state.saved)
+    }
+
     fn signed(&self, mut record: SpaceMemberRecord) -> Result<SpaceMemberRecord, String> {
+        self.keep_desk_id()?;
         let key = self.signing_key()?;
         let mut nonce = [0u8; 16];
         SystemRandom::new()
@@ -174,7 +188,7 @@ impl Remote {
         Ok(record)
     }
 
-    fn list(&self) -> Result<Members, String> {
+    pub(super) fn list(&self) -> Result<Members, String> {
         list::members(&self.agents()?.log, &verify)?.ok_or_else(|| NOT_IN_SPACE.into())
     }
 

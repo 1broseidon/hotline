@@ -37,7 +37,9 @@ let asked: { cmd: string; params: unknown }[];
 let members: SpaceMembersAnswer | null | Error;
 let links: DeskLink[];
 let falls: { id: string; name: string; kind: string }[];
+let keeps: { id: string; name: string; kind: string }[];
 let unconverted: { deskId: string; name: string; kind: string }[];
+let addFrom: string | undefined;
 
 beforeEach(() => {
 	({ dom, teardown } = installDom());
@@ -47,7 +49,9 @@ beforeEach(() => {
 	// Beastie's old link still asks to talk: a member's row must not say so.
 	links = [link()];
 	falls = [];
+	keeps = [];
 	unconverted = [];
+	addFrom = undefined;
 });
 
 afterEach(async () => {
@@ -77,13 +81,13 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 		}
 		if (cmd === "spaces.status") return DFAM;
 		if (cmd === "desks.links") return links;
-		if (cmd === "spaces.remove" && params.dryRun) return { falls };
+		if (cmd === "spaces.remove" && params.dryRun) return { falls: params.compromised ? falls : [], keeps };
 		if (cmd === "spaces.remove" && members && !(members instanceof Error)) {
 			const gone = [params.id, ...(params.compromised ? falls.map((one) => one.id) : [])];
 			members = { ...members, desks: members.desks.filter((desk) => !gone.includes(desk.deskId)), devices: members.devices.filter((phone) => !gone.includes(phone.id)) };
 		}
 		if (cmd === "spaces.set_comms" && members && !(members instanceof Error)) members = { ...members, comms: params.on === true };
-		if (cmd === "spaces.convert") return params.dryRun ? { desks: unconverted } : null;
+		if (cmd === "spaces.convert") return params.dryRun ? { desks: unconverted, ...(addFrom ? { addFrom } : {}) } : null;
 		return null;
 	}) as typeof own.command);
 	restores.push(() => command.mockRestore());
@@ -188,13 +192,28 @@ test("Remove asks first, in words, then removes the desk from the whole Space", 
 	const ask = group("Remove Powerhouse")!;
 	expect(ask.textContent).toContain("Remove Powerhouse from DFAM?");
 	expect(ask.textContent).toContain("It leaves every desk and phone. Add it again to bring it back.");
-	expect(sent("spaces.remove")).toEqual([]);
+	const removed = () => sent("spaces.remove").filter((one) => !(one as { dryRun?: boolean }).dryRun);
+	expect(removed()).toEqual([]);
 	await press(button("Cancel", ask));
-	expect(sent("spaces.remove")).toEqual([]);
+	expect(removed()).toEqual([]);
 	await press((await menu("Powerhouse")).find((one) => one.textContent === "Remove from DFAM…"));
 	await press(button("Remove", group("Remove Powerhouse")!));
-	expect(sent("spaces.remove")).toEqual([{ id: "powerhouse" }]);
+	expect(removed()).toEqual([{ id: "powerhouse" }]);
 	expect(rowOf(group("DFAM"), "Powerhouse")).toBeUndefined();
+	await act(async () => root.unmount());
+});
+
+test("removing a desk that added others says in one line that they stay, and lists nobody", async () => {
+	keeps = [{ id: "mini", name: "Mini", kind: "desktop" }];
+	const { root, group, button, press, menu, sent, act } = await desksPage();
+	await press((await menu("Beastie")).find((one) => one.textContent === "Remove from DFAM…"));
+	const ask = group("Remove Beastie")!;
+	expect(ask.querySelector(".set-row-detail")?.textContent).toBe("Desks and phones it added stay.");
+	expect(ask.querySelector("li")).toBeNull();
+	expect(sent("spaces.remove")).toEqual([{ id: "beastie", dryRun: true }]);
+	await press(button("Remove", ask));
+	expect(sent("spaces.remove").at(-1)).toEqual({ id: "beastie" });
+	expect(rowOf(group("DFAM"), "Mini")).not.toBeUndefined();
 	await act(async () => root.unmount());
 });
 
@@ -210,6 +229,25 @@ test("removing a desk as lost or compromised lists what goes with it before anyt
 	await press(button("Remove all 2", ask));
 	expect(sent("spaces.remove")).toEqual([{ id: "beastie", compromised: true, dryRun: true }, { id: "beastie", compromised: true }]);
 	expect(rowOf(group("DFAM"), "Mini")).toBeUndefined();
+	await act(async () => root.unmount());
+});
+
+test("what a lost desk added that another desk keeps in the Space is listed second, quietly, and only when there is any", async () => {
+	falls = [{ id: "mini", name: "Mini", kind: "desktop" }];
+	const first = await desksPage();
+	await first.press((await first.menu("Beastie")).find((one) => one.textContent === "Remove as lost or compromised…"));
+	expect(first.group("Remove Beastie")!.querySelector('ul[aria-label="Stays in DFAM"]')).toBeNull();
+	expect(first.group("Remove Beastie")!.textContent).not.toContain("Stays in DFAM");
+	await first.act(async () => first.root.unmount());
+	for (const restore of restores.splice(0).reverse()) restore();
+	keeps = [{ id: "iphone", name: "George's iPhone", kind: "phone" }];
+	const { root, group, button, press, menu, act } = await desksPage();
+	await press((await menu("Beastie")).find((one) => one.textContent === "Remove as lost or compromised…"));
+	const ask = group("Remove Beastie")!;
+	expect([...ask.querySelectorAll('ul[aria-label="Removed with Beastie"] li')].map((one) => one.textContent)).toEqual(["Mini · Desktop"]);
+	expect([...ask.querySelectorAll('ul[aria-label="Stays in DFAM"] li')].map((one) => one.textContent)).toEqual(["George's iPhone · Phone"]);
+	// The count on the key is of what goes, never of what stays.
+	expect(button("Remove all 2", ask)).not.toBeUndefined();
 	await act(async () => root.unmount());
 });
 
@@ -288,6 +326,57 @@ test("linked desks of the Space that are not members yet are brought in together
 	await press(button("Bring together", card));
 	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{}]);
 	expect(group("Bring DFAM together")).toBeNull();
+	await act(async () => root.unmount());
+});
+
+test("a linked desk that is then paired here is asked about once, with its kind, as any added desk is", async () => {
+	links = [link(), link({ deskId: "grizzly", name: "grizzly", state: "connected", asked: false, takesMessages: true })];
+	unconverted = [{ deskId: "grizzly", name: "grizzly", kind: "server" }];
+	// Back from pairing it: the link it already has means no second link is asked for.
+	const { root, group, button, press, sent, act } = await desksPage(() => {}, "grizzly");
+	const ask = group("Add grizzly to DFAM")!;
+	expect(group("DFAM")!.contains(ask)).toBe(true);
+	expect(ask.textContent).toContain("Add grizzly to DFAM as a server?");
+	expect(ask.textContent).toContain("Desktops and phones can open it; its teammates message the others");
+	expect(group("Bring DFAM together")).toBeNull();
+	unconverted = [];
+	await press(button("Add", ask));
+	expect(sent("desks.link")).toEqual([]);
+	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{}]);
+	expect(group("Add grizzly to DFAM")).toBeNull();
+	await act(async () => root.unmount());
+});
+
+test("a Space linked desk by desk before the list offers to be brought together where its desks are listed", async () => {
+	members = null;
+	links = [link({ deskId: "powerhouse", name: "Powerhouse", state: "connected", asked: false, takesMessages: true }), link({ deskId: "mini", name: "Mini", state: "connected", asked: false, takesMessages: true })];
+	unconverted = [{ deskId: "powerhouse", name: "Powerhouse", kind: "server" }, { deskId: "mini", name: "Mini", kind: "server" }];
+	const { root, group, button, press, sent, act } = await desksPage();
+	const card = group("Bring DFAM together")!;
+	expect(group("DFAM")!.contains(card)).toBe(true);
+	expect(card.textContent).toContain("2 linked desks not in DFAM yet");
+	members = dfamMembers();
+	unconverted = [];
+	await press(button("Bring together", card));
+	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{}]);
+	// The list the conversion founded is what the page is drawn from next.
+	expect(group("All of DFAM")).not.toBeNull();
+	expect(group("Bring DFAM together")).toBeNull();
+	await act(async () => root.unmount());
+});
+
+test("a desk whose linked desk already brought the Space together is told where it is added from, and offered no button", async () => {
+	members = null;
+	links = [link({ deskId: "powerhouse", name: "Powerhouse", state: "connected", asked: false, takesMessages: true })];
+	addFrom = "Powerhouse";
+	const { root, group, button, sent, act } = await desksPage();
+	const row = rowOf(group("DFAM"), "Add this desk from Powerhouse")!;
+	expect(row.querySelector(".set-row-detail")?.textContent).toBe("DFAM was brought together there");
+	expect(row.querySelector("button")).toBeNull();
+	expect(group("Bring DFAM together")).toBeNull();
+	expect(button("Bring together")).toBeUndefined();
+	// Asked, never done.
+	expect(sent("spaces.convert").every((one) => (one as { dryRun?: boolean }).dryRun === true)).toBe(true);
 	await act(async () => root.unmount());
 });
 

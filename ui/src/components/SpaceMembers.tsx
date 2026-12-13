@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { activeDeskId, type Desk } from "../desks";
 import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
-import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceMemberNamed, windowDeskId } from "../spaces";
+import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceOffer, type SpaceRemovalRead, windowDeskId } from "../spaces";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
 import { openOnDesk } from "../useNavigation";
@@ -91,12 +91,11 @@ export function SpaceMembers({
 	const space = list.space.name;
 	const self = list.desks.find((desk) => desk.self);
 	const [asking, setAsking] = useState<Asking | null>(null);
-	const [falls, setFalls] = useState<SpaceMemberNamed[] | null>(null);
+	const [read, setRead] = useState<SpaceRemovalRead | null>(null);
 	const wanted = useRef<string | null>(null);
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
-	const [offered, setOffered] = useState<{ standing: string; desks: SpaceMemberNamed[] } | null>(null);
 	const [changes, setChanges] = useState(false);
 	const [earlier, setEarlier] = useState(false);
 	const [seen, setSeen] = useState(() => readSeen(list.space.id));
@@ -115,20 +114,6 @@ export function SpaceMembers({
 		}
 	};
 
-	// Asked again whenever who is in the Space or who is linked moves: either can end the offer.
-	const standing = [...list.desks.map((desk) => desk.deskId), "|", ...links.map((link) => link.deskId)].join(",");
-	useEffect(() => {
-		let active = true;
-		void convertible().then((desks) => {
-			if (active) setOffered({ standing, desks });
-		});
-		return () => {
-			active = false;
-		};
-	}, [standing]);
-
-	// An answer from before the last move offers nothing.
-	const offer = offered?.standing === standing ? offered.desks : [];
 	const linkOf = (desk: ListedDesk) => links.find((link) => link.deskId === desk.deskId);
 	const nameOf = (desk: ListedDesk) => (desk.self ? undefined : linkOf(desk)?.name) ?? shortDeskName(desk.name);
 	/** A member by the name this desk says, else the name its record gave it, else its key. */
@@ -142,16 +127,17 @@ export function SpaceMembers({
 	const askRemoval = (next: Asking) => {
 		setRefusal(null);
 		setRenaming(null);
-		setFalls(null);
+		setRead(null);
 		setAsking(next);
-		wanted.current = next.lost ? next.id : null;
-		if (!next.lost) return;
-		removedWith(next.id).then(
-			(gone) => {
-				if (wanted.current === next.id) setFalls(gone);
+		wanted.current = next.phone ? null : next.id;
+		if (next.phone) return;
+		removedWith(next.id, next.lost).then(
+			(answer) => {
+				if (wanted.current === next.id) setRead(answer);
 			},
 			(error: unknown) => {
-				if (wanted.current !== next.id) return;
+				// A plain removal is asked without the reading; only the lost one waits on it.
+				if (wanted.current !== next.id || !next.lost) return;
 				setAsking(null);
 				setRefusal(error instanceof Error ? error.message : String(error));
 			},
@@ -159,12 +145,21 @@ export function SpaceMembers({
 	};
 
 	const removal = (one: Asking) => {
-		const also = falls ?? [];
+		const also = one.lost ? (read?.falls ?? []) : [];
+		const stays = read?.keeps ?? [];
+		const names = (them: readonly { id: string; name: string; kind?: SpaceMemberKind }[]) =>
+			them.map((member) => (
+				<li key={member.id} className="set-mono">
+					{[member.name, member.kind && KIND[member.kind]].filter(Boolean).join(" · ")}
+				</li>
+			));
 		const detail = one.phone
 			? "It can no longer open any desk. Pair it again to bring it back."
 			: !one.lost
-				? "It leaves every desk and phone. Add it again to bring it back."
-				: falls === null
+				? stays.length > 0
+					? "Desks and phones it added stay."
+					: "It leaves every desk and phone. Add it again to bring it back."
+				: read === null
 					? "Checking what it added…"
 					: also.length === 0
 						? `It added nothing else, so only ${one.name} goes`
@@ -177,19 +172,23 @@ export function SpaceMembers({
 						<button type="button" className="set-key set-key-inline" onClick={() => setAsking(null)}>
 							Cancel
 						</button>
-						<DangerButton disabled={busy || (one.lost && falls === null)} onClick={() => void run(() => removeFromSpace(one.id, one.lost))}>
+						<DangerButton disabled={busy || (one.lost && read === null)} onClick={() => void run(() => removeFromSpace(one.id, one.lost))}>
 							{also.length > 0 ? `Remove all ${also.length + 1}` : "Remove"}
 						</DangerButton>
 					</span>
 				</div>
 				{also.length > 0 && (
 					<ul className="set-list" aria-label={`Removed with ${one.name}`}>
-						{also.map((gone) => (
-							<li key={gone.id} className="set-mono">
-								{[gone.name, gone.kind && KIND[gone.kind]].filter(Boolean).join(" · ")}
-							</li>
-						))}
+						{names(also)}
 					</ul>
+				)}
+				{one.lost && stays.length > 0 && (
+					<>
+						<Row title={`Stays in ${space}`} />
+						<ul className="set-list" aria-label={`Stays in ${space}`}>
+							{names(stays)}
+						</ul>
+					</>
 				)}
 			</section>
 		);
@@ -263,22 +262,7 @@ export function SpaceMembers({
 		<>
 			<Group title={space} count={list.desks.length} action={options}>
 				{lead}
-				{offer.length > 0 && (
-					<section className="set-callout" aria-label={`Bring ${space} together`}>
-						<div className="set-row set-ask">
-							<Glyph state="warn" />
-							<RowText title={`Bring ${space} together`} detail={`${count(offer.length, "linked desk")} not in ${space} yet`} />
-							<span className="set-end">
-								<PrimaryButton disabled={busy} onClick={() => void run(async () => { await convertSpace(); setOffered(null); })}>
-									Bring together
-								</PrimaryButton>
-							</span>
-						</div>
-						{offer.map((desk) => (
-							<Row key={desk.id} title={shortDeskName(desk.name)} tag={desk.kind && KIND[desk.kind]} detail={desk.kind === "desktop" || desk.kind === "server" ? grantWords(desk.kind, space) : undefined} />
-						))}
-					</section>
-				)}
+				<BringTogether space={space} standing={[...list.desks.map((desk) => desk.deskId), "|", ...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />
 				{first && (
 					<Row
 						title={sentence(first, true)}
@@ -339,6 +323,68 @@ export function SpaceMembers({
 			</Group>
 			{refusal !== null && <Refusal message={refusal} />}
 		</>
+	);
+}
+
+/**
+ * The desks this computer linked and paired before the Space kept a member
+ * list, made members together after the person has read what each is
+ * granted: one desk is asked as any added desk is, several as one card. Where
+ * a linked desk keeps the list already and this one has none, there is
+ * nothing to agree to here, and the row says where this desk is added from.
+ * Asked again whenever `standing` moves (who is in the Space, who is linked,
+ * what this window can open), since any of those can end the offer or make
+ * one.
+ */
+export function BringTogether({ space, standing }: { space: string; standing: string }) {
+	const [offered, setOffered] = useState<{ standing: string; offer: SpaceOffer } | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [refusal, setRefusal] = useState<string | null>(null);
+	useEffect(() => {
+		let active = true;
+		void convertible().then((offer) => {
+			if (active) setOffered({ standing, offer });
+		});
+		return () => {
+			active = false;
+		};
+	}, [standing]);
+	// An answer from before the last move offers nothing.
+	const offer = offered?.standing === standing ? offered.offer : null;
+	if (!offer) return null;
+	if (offer.addFrom !== undefined)
+		return <Row glyph={<Glyph state="warn" />} title={`Add this desk from ${shortDeskName(offer.addFrom)}`} detail={`${space} was brought together there`} tone="warn" />;
+	const [only, ...rest] = offer.desks;
+	if (!only) return null;
+	const bring = async () => {
+		setRefusal(null);
+		setBusy(true);
+		try {
+			await convertSpace();
+			setOffered(null);
+		} catch (error) {
+			setRefusal(error instanceof Error ? error.message : String(error));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const grant = (kind: SpaceMemberKind | undefined) => (kind === "desktop" || kind === "server" ? grantWords(kind, space) : undefined);
+	const alone = rest.length === 0 && (only.kind === "desktop" || only.kind === "server");
+	const title = alone ? `Add ${shortDeskName(only.name)} to ${space} as a ${only.kind}?` : `Bring ${space} together`;
+	return (
+		<section className="set-callout" aria-label={alone ? `Add ${shortDeskName(only.name)} to ${space}` : title}>
+			<div className="set-row set-ask">
+				<Glyph state="warn" />
+				<RowText title={title} detail={alone ? grant(only.kind) : `${count(offer.desks.length, "linked desk")} not in ${space} yet`} />
+				<span className="set-end">
+					<PrimaryButton disabled={busy} onClick={() => void bring()}>
+						{alone ? "Add" : "Bring together"}
+					</PrimaryButton>
+				</span>
+			</div>
+			{!alone && offer.desks.map((desk) => <Row key={desk.id} title={shortDeskName(desk.name)} tag={desk.kind && KIND[desk.kind]} detail={grant(desk.kind)} />)}
+			{refusal !== null && <Refusal message={refusal} />}
+		</section>
 	);
 }
 

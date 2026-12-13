@@ -7,7 +7,7 @@ import { LOCAL_DESK, useDesks, wireFor, type Desk } from "../desks";
 import { type Calm, useCalmAll } from "../calm";
 import { answerComms, linkComms, linkDesk, linkWords, OUTDATED, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import { refreshSpaces, useSpaceMembers, useSpaces, windowDeskId, type Space } from "../spaces";
-import { grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
+import { BringTogether, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
@@ -354,6 +354,8 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 			) : (
 				<Group title={grouped ? home.name : "Your desks"} count={here.length + linkedHere.length} action={options}>
 					{spaceRows}
+					{/* A Space linked desk by desk before the list: the one place its desks are made members together. */}
+					{grouped && <BringTogether space={home.name} standing={[...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />}
 					{renderList(here, linkedHere)}
 					<AddRow label="Add a desk" onAdd={() => onAddDesk()} />
 				</Group>

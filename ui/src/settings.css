@@ -1429,13 +1429,17 @@
 }
 
 @layer components {
-	/* The restore's question: on a narrow column its keys go under it rather than cut it short. */
+	/* A question asked in place: on a narrow column its keys go under it rather than cut it short. */
 	.set-ask {
 		flex-wrap: wrap;
 		row-gap: 8px;
 	}
 	.set-ask > .set-row-text {
 		flex-basis: 14rem;
+	}
+	/* A question is read whole before it is answered: its title takes a second line where a row's would be cut. */
+	.set-ask > .set-row-text .set-row-name {
+		white-space: normal;
 	}
 	.set-ask > .set-end {
 		max-width: none;

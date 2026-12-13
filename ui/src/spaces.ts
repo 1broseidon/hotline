@@ -262,7 +262,7 @@ export function useSpaceMembers(): SpaceList | null {
 }
 
 /** A desk or a phone a removal or a conversion names. */
-export type SpaceMemberNamed = { id: string; name: string; kind?: SpaceMemberKind };
+type SpaceMemberNamed = { id: string; name: string; kind?: SpaceMemberKind };
 
 /**
  * The member commands, sent to this computer's desk. Three are ahead of the
@@ -277,7 +277,7 @@ async function askSpace(cmd: "spaces.remove" | "spaces.set_comms" | "spaces.conv
 	return answer;
 }
 
-function namedOnes(answer: unknown, field: "falls" | "desks"): SpaceMemberNamed[] {
+function namedOnes(answer: unknown, field: "falls" | "keeps" | "desks"): SpaceMemberNamed[] {
 	const rows: unknown = typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>)[field] : undefined;
 	if (!Array.isArray(rows)) throw new Error("The desk did not say what this would change.");
 	return rows.flatMap((row: { id?: unknown; deskId?: unknown; name?: unknown; kind?: SpaceMemberKind }) => {
@@ -294,9 +294,13 @@ export async function removeFromSpace(id: string, compromised = false): Promise<
 	await askSpace("spaces.remove", compromised ? { id, compromised: true } : { id });
 }
 
-/** What removing `id` as lost or compromised would take with it. Changes nothing. */
-export async function removedWith(id: string): Promise<SpaceMemberNamed[]> {
-	return namedOnes(await askSpace("spaces.remove", { id, compromised: true, dryRun: true }), "falls");
+/** Who leaves with a member removed, and who of those it added stays. */
+export type SpaceRemovalRead = { falls: SpaceMemberNamed[]; keeps: SpaceMemberNamed[] };
+
+/** What removing `id` would take with it, plainly or as lost or compromised, and what it added that stays. Changes nothing. */
+export async function removedWith(id: string, compromised: boolean): Promise<SpaceRemovalRead> {
+	const answer = await askSpace("spaces.remove", { id, ...(compromised ? { compromised: true } : {}), dryRun: true });
+	return { falls: namedOnes(answer, "falls"), keeps: namedOnes(answer, "keeps") };
 }
 
 /** The one switch for messages between the Space's desks. */
@@ -304,12 +308,21 @@ export async function setSpaceComms(on: boolean): Promise<void> {
 	await askSpace("spaces.set_comms", { on });
 }
 
-/** The linked, owner-paired desks of this Space that are not members yet. Changes nothing; none when the desk cannot say. */
-export async function convertible(): Promise<SpaceMemberNamed[]> {
+/**
+ * The linked, owner-paired desks of this Space that are not members yet; or,
+ * where a linked desk already keeps the Space's list and this desk has none,
+ * the name of that desk, which is where this one is added from.
+ */
+export type SpaceOffer = { desks: SpaceMemberNamed[]; addFrom?: string };
+
+/** What bringing the Space together here would do. Changes nothing; nothing when the desk cannot say. */
+export async function convertible(): Promise<SpaceOffer> {
 	try {
-		return namedOnes(await askSpace("spaces.convert", { dryRun: true }), "desks");
+		const answer = await askSpace("spaces.convert", { dryRun: true });
+		const from = (answer as { addFrom?: unknown } | null)?.addFrom;
+		return { desks: namedOnes(answer, "desks"), ...(typeof from === "string" && from !== "" ? { addFrom: from } : {}) };
 	} catch {
-		return [];
+		return { desks: [] };
 	}
 }
 

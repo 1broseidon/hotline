@@ -1144,7 +1144,7 @@ fn a_served_list_is_never_more_than_a_phone_takes_and_keeps_removals_then_member
     let standing: std::collections::HashSet<&str> =
         standing_ids.iter().map(String::as_str).collect();
     let (served, retired) = crate::remote::space_members::served(held.clone(), &standing);
-    assert!(retired.is_empty());
+    assert_eq!(retired, [] as [crate::contract::SpaceRetired; 0]);
     let ids: Vec<&str> = served
         .iter()
         .map(|record| record.ext["id"].as_str().unwrap())
@@ -1303,7 +1303,8 @@ fn a_retired_identity_survives_even_when_its_admission_will_not_fit() {
         .map(|i| (format!("m{i:04}"), record(SpaceMemberType::Remove)))
         .collect();
     held.push(("admission".into(), record(SpaceMemberType::Desk)));
-    let (kept, retired) = crate::remote::space_members::served(held, &Default::default());
+    let (kept, retired) =
+        crate::remote::space_members::served(held, &std::collections::HashSet::new());
     assert_eq!(kept.len(), 1024);
     assert_eq!(retired.len(), 1);
     assert_eq!(retired[0].key, "key");

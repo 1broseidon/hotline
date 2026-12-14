@@ -167,6 +167,23 @@ async fn a_command_for_an_archived_teammate_says_it_is_archived() {
         false,
         "an archived teammate's jobs are not a list a client reads"
     );
+
+    // Its conversation is kept to be read, so its lines are still paged and
+    // its main thread still opens.
+    ask(
+        &mut socket,
+        json!({ "id": 11, "cmd": "tape.page", "params": { "personaId": ada["id"], "before": "" } }),
+    )
+    .await;
+    let paged = heard_where(&mut socket, |f| f["id"] == 11).await;
+    assert_eq!(paged["ok"], true, "{paged}");
+    ask(
+        &mut socket,
+        json!({ "id": 12, "sub": { "threadId": { "kind": "dm", "key": ada["id"] } } }),
+    )
+    .await;
+    let opened = heard_where(&mut socket, |f| f["id"] == 12).await;
+    assert_eq!(opened["ok"], true, "{opened}");
 }
 
 #[tokio::test]

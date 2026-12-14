@@ -27,6 +27,7 @@ pub use identity::{
 };
 pub use shell::{CommandOutcome, CommandState, OutputTail, RunCommandArgs, STDERR_LINE};
 pub use shell::{RunCommand, RunEnv, ShellSecrets, shell_available};
+pub use workspace::desk;
 pub use workspace::{
     EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, Workspace, WriteFile, linked_root,
     not_the_chosen_folder,

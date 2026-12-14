@@ -1468,6 +1468,7 @@ pub struct EditFileArgs {
     replace_all: Option<bool>,
 }
 
+pub mod desk;
 mod rig_tools;
 pub use rig_tools::{EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, WriteFile};
 

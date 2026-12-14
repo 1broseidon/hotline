@@ -147,7 +147,6 @@ async fn a_command_for_an_archived_teammate_says_it_is_archived() {
         ),
         (7, "persona.pin", json!({ "id": ada["id"] })),
         (8, "persona.lead", json!({ "id": ada["id"] })),
-        (9, "persona.delete", json!({ "id": ada["id"] })),
     ] {
         ask(
             &mut socket,
@@ -184,6 +183,51 @@ async fn a_command_for_an_archived_teammate_says_it_is_archived() {
     .await;
     let opened = heard_where(&mut socket, |f| f["id"] == 12).await;
     assert_eq!(opened["ok"], true, "{opened}");
+}
+
+/// An archived teammate is deleted from where it is, with no restore first,
+/// and is then as gone as one deleted from the team: a tombstone on the
+/// room, in neither list, and its id free to be asked about and refused.
+#[tokio::test]
+async fn an_archived_teammate_is_deleted_without_being_restored_first() {
+    let (_root, log, port, _room) = core_door("archived-delete");
+    let mut socket = desk(port).await;
+    ask(&mut socket, json!({ "id": 1, "sub": { "view": "roster" } })).await;
+    heard_where(&mut socket, |f| f["snapshot"].is_array()).await;
+    ask(
+        &mut socket,
+        json!({ "id": 2, "cmd": "persona.archive", "params": { "id": "ada" } }),
+    )
+    .await;
+    assert_eq!(heard_where(&mut socket, |f| f["id"] == 2).await["ok"], true);
+    assert_eq!(room::archived(&log).len(), 1);
+
+    ask(
+        &mut socket,
+        json!({ "id": 3, "cmd": "persona.delete", "params": { "id": "ada" } }),
+    )
+    .await;
+    let deleted = heard_where(&mut socket, |f| f["id"] == 3).await;
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    assert_eq!(room::archived(&log), []);
+    assert!(room::roster(&log).iter().all(|persona| persona.id != "ada"));
+    let last = log
+        .load(&StreamId::Room)
+        .into_iter()
+        .rfind(|event| event["kind"] == "persona" && event["id"] == "ada")
+        .unwrap();
+    assert_eq!(last["deleted"], true, "{last}");
+
+    // Gone, it is neither restored nor deleted again.
+    for (id, cmd) in [(4, "persona.restore"), (5, "persona.delete")] {
+        ask(
+            &mut socket,
+            json!({ "id": id, "cmd": cmd, "params": { "id": "ada" } }),
+        )
+        .await;
+        let refused = heard_where(&mut socket, |f| f["id"] == id).await;
+        assert_eq!(refused["ok"], false, "{cmd}: {refused}");
+    }
 }
 
 #[tokio::test]

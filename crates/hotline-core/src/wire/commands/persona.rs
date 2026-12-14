@@ -975,7 +975,9 @@ pub(super) fn delete_persona(
     room: &Arc<dyn RoomHandle>,
     id: &str,
 ) -> Result<bool, String> {
-    let had_computer = living(log, id)?
+    // An archived teammate is removed from where it is, with no restore
+    // first: the record it kept is the one that says what to clean up.
+    let had_computer = kept_teammate(log, id)?
         .computer
         .is_some_and(|computer| computer.enabled);
     room.invalidate(id)?;

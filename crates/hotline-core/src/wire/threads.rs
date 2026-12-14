@@ -258,8 +258,9 @@ pub(super) fn page(
     limit: Option<i64>,
     through: Option<&str>,
 ) -> Result<Value, String> {
+    // An archived teammate's conversation is still read, back to its start.
     if thread.kind == ThreadKind::Dm {
-        super::commands::persona::living(log, &thread.key)?;
+        super::commands::persona::kept_teammate(log, &thread.key)?;
     }
     let stream = StreamId::of_thread(thread).ok_or("That thread has no lines.")?;
     Ok(super::subscribe::thread_page(

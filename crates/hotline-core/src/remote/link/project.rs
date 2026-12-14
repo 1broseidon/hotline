@@ -44,6 +44,7 @@ struct SavedGrant {
 
 struct Running {
     view: DeskOperation,
+    window: ConsentWindow,
     answer: Option<oneshot::Sender<bool>>,
     lease: CapabilityLease,
     stop: CancellationToken,
@@ -71,10 +72,16 @@ pub(in crate::remote) struct Access {
 }
 
 impl Access {
+    fn visible(&self) -> Vec<DeskOperation> {
+        let mut visible: Vec<_> = self.active.values().collect();
+        // A second question must not jump in front of the one the
+        // person is about to answer. IDs are unrelated to arrival order.
+        visible.sort_by_key(|op| (!op.view.pending, op.window.started, &op.view.id));
+        visible.into_iter().map(|op| op.view.clone()).collect()
+    }
+
     fn publish(&self) {
-        let mut visible: Vec<_> = self.active.values().map(|op| op.view.clone()).collect();
-        visible.sort_by_key(|op| (!op.pending, op.id.clone()));
-        self.watch.send_replace(visible);
+        self.watch.send_replace(self.visible());
     }
 
     fn load(&mut self, root: &Path) -> Result<&[SavedGrant], String> {
@@ -242,10 +249,9 @@ impl Remote {
                 .map(|g| g.view.clone())
                 .collect();
             let active = access
-                .active
-                .values()
-                .filter(|op| grants.iter().any(|g| g.id == op.view.grant))
-                .map(|op| op.view.clone())
+                .visible()
+                .into_iter()
+                .filter(|op| grants.iter().any(|g| g.id == op.grant))
                 .collect();
             (grants, active)
         };
@@ -322,9 +328,23 @@ impl Remote {
         let mut access = lock(&self.access);
         let op = access.active.get_mut(id).ok_or(MISSING)?;
         let answer = op.answer.take().ok_or(MISSING)?;
+        if op.window.expired() {
+            op.cancel();
+            return Err(MISSING.into());
+        }
         op.view.pending = false;
         access.publish();
         answer.send(allow).map_err(|_| MISSING.into())
+    }
+
+    #[cfg(test)]
+    pub(in crate::remote) fn sleep_through_decision(&self, id: &str) {
+        lock(&self.access)
+            .active
+            .get_mut(id)
+            .unwrap()
+            .window
+            .simulate_sleep();
     }
 
     pub(crate) fn stop_project(&self, id: &str) -> Result<(), String> {

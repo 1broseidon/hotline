@@ -9,6 +9,7 @@ struct Pending<'a> {
     stop: CancellationToken,
     lease: CapabilityLease,
     answer: Option<oneshot::Receiver<bool>>,
+    window: ConsentWindow,
 }
 
 impl Drop for Pending<'_> {
@@ -80,12 +81,14 @@ impl ProjectChannel {
             pending,
         };
         let (tx, rx) = oneshot::channel();
+        let window = ConsentWindow::new(PAUSE);
         let lease = CapabilityEpoch::default().lease();
         let stop = self.cancel.child_token();
         access.active.insert(
             id.into(),
             Running {
                 view,
+                window,
                 answer: pending.then_some(tx),
                 stop: stop.clone(),
                 lease: lease.clone(),
@@ -98,6 +101,7 @@ impl ProjectChannel {
             stop,
             lease,
             answer: pending.then_some(rx),
+            window,
         })
     }
 
@@ -173,14 +177,16 @@ impl ProjectChannel {
                 biased;
                 ()=self.route.cancelled()=>false,
                 ()=pending.stop.cancelled()=>false,
-                decision=tokio::time::timeout(PAUSE,answer)=>matches!(decision,Ok(Ok(true)))
+                () = pending.window.wait() => false,
+                decision = answer => matches!(decision, Ok(true))
             };
             if !approved {
                 journal.finish(id, "denied")?;
                 return Err(DENIED.into());
             }
         }
-        if pending.stop.is_cancelled()
+        if pending.window.expired()
+            || pending.stop.is_cancelled()
             || self
                 .granted(desk, who)?
                 .is_none_or(|g| g.view != grant.view)
@@ -212,9 +218,14 @@ impl ProjectChannel {
             path: input.path().to_owned(),
             action: input.project_action()?,
         };
+        let window = pending.window;
         let mutations = lock(&self.remote.access).mutations.clone();
         let job = tokio::task::spawn_blocking(move || {
             let _serial = write.then(|| lock(&mutations));
+            // A blocked worker can wake long after the person tapped Allow.
+            if window.expired() {
+                return Err(crate::tools::ToolError::permission_denied(DENIED));
+            }
             scope.apply(&caller, req)
         });
         let receipt = tokio::select! {

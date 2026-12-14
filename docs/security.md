@@ -5799,6 +5799,12 @@ nothing of the account.
 
 ## Project tools across a Space
 
+Local project questions expire in one minute. A server permit to upload
+a Home snapshot expires in ten minutes. Each receiving desk checks both
+elapsed time and its own wall clock so that suspension cannot leave a
+stale approval valid. Moving the wall clock before the request invalidates
+it. Both paths are exercised after simulated sleep in the membership tests.
+
 An authenticated peer attests to its own teammate and the original user
 message id. Only consent to a peer whose runtime you trust. The receiving
 desk can verify a desk key and a current, signed admission. It cannot prove

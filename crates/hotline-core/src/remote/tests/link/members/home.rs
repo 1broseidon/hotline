@@ -44,7 +44,15 @@ fn history(laptop: &Linked) {
     laptop.log.append(&StreamId::Loops("ada".into()), &json!({"kind":"open_loop","id":"loop-1","key":"sky","summary":"Check the blue.","state":"active","source":"chapter","createdAt":1,"updatedAt":2,"ts":2})).unwrap();
 }
 
-async fn staged(laptop: &Linked, server: &Linked, target: HostPin) -> HomePlan {
+pub(super) async fn staged(laptop: &Linked, server: &Linked, target: HostPin) -> HomePlan {
+    let people = |desk: &Linked| {
+        crate::room::roster(&desk.log)
+            .into_iter()
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    let before = (people(laptop), people(server));
+    assert!(before.0.iter().all(|id| !before.1.contains(id)));
     let plan = laptop.remote.preview_home(target).await.unwrap();
     let token = permit(server, &plan).await;
     let ready = laptop
@@ -53,7 +61,11 @@ async fn staged(laptop: &Linked, server: &Linked, target: HostPin) -> HomePlan {
         .await
         .unwrap();
     assert_eq!(ready.phase, HomePhase::Ready);
-    assert!(has_ada(laptop) && !has_ada(server));
+    assert_eq!(
+        (people(laptop), people(server)),
+        before,
+        "a prepared copy has no effect on either roster"
+    );
     plan
 }
 
@@ -165,6 +177,26 @@ async fn a_replayed_or_cancelled_owner_ticket_and_a_foreign_root_cannot_stage() 
             .await
             .is_err()
     );
+    assert!(has_ada(&laptop) && !has_ada(&server));
+}
+
+#[tokio::test]
+async fn a_server_asleep_through_the_upload_window_needs_a_fresh_ticket() {
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
+    let plan = laptop.remote.preview_home(target.clone()).await.unwrap();
+    let expired = permit(&server, &plan).await;
+    server.remote.sleep_through_upload();
+    assert!(
+        laptop
+            .remote
+            .prepare_home(plan.clone(), expired)
+            .await
+            .is_err()
+    );
+    assert!(has_ada(&laptop) && !has_ada(&server));
+    laptop.remote.cancel_home(&plan.id).await.unwrap();
+    let fresh = staged(&laptop, &server, target).await;
+    laptop.remote.cancel_home(&fresh.id).await.unwrap();
     assert!(has_ada(&laptop) && !has_ada(&server));
 }
 
@@ -593,4 +625,78 @@ async fn a_recreated_persona_cannot_inherit_a_chat_move() {
     assert!(server.remote.chat_move("ada").await.is_none());
     crate::room::append_persona(&server.log, &arrived).unwrap();
     assert!(server.remote.chat_move("ada").await.is_none());
+}
+
+#[tokio::test]
+async fn a_server_installed_first_can_be_home_without_importing_any_people() {
+    let server = server("sol", "Sol").await;
+    let laptop = super::super::open(
+        tempfile::tempdir().unwrap(),
+        Arc::new(MemoryStore::default()),
+    )
+    .await;
+    crate::spaces::ensure(&laptop.log).unwrap();
+    laptop.remote.found_members().unwrap();
+    linked_by(&laptop, &server).await;
+    until("the laptop recognizes its own server", || {
+        laptop
+            .remote
+            .home_status()
+            .is_ok_and(|s| s.servers.len() == 1)
+            && knows_on(&laptop, &id(&server), "Sol")
+    })
+    .await;
+    let pin = laptop.remote.home_status().unwrap().servers.remove(0);
+    let plan = staged(&laptop, &server, pin).await;
+    assert_eq!(plan.teammates, [] as [String; 0]);
+    assert_eq!(plan.messages, 0);
+    let finished = laptop.remote.finish_home(&plan.id, false).await.unwrap();
+    assert_eq!(finished.phase, HomePhase::Moved);
+    assert_eq!(finished.home, Some(id(&server)));
+    assert_eq!(server.remote.home_status().unwrap().home, finished.home);
+    assert_eq!(
+        crate::room::roster(&laptop.log),
+        [] as [crate::contract::Persona; 0]
+    );
+    assert_eq!(
+        crate::room::roster(&server.log)
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["sol"]
+    );
+}
+
+#[tokio::test]
+async fn an_owner_can_prepare_during_a_roster_gap_but_a_revoked_owner_cannot() {
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
+    let plan = laptop.remote.preview_home(target).await.unwrap();
+    let links = server.room.links();
+    let peer = id(&laptop);
+    let features = || linked::FEATURES.iter().map(ToString::to_string).collect();
+    let hide = || {
+        links.set_roster(&peer, Vec::new(), features(), None);
+    };
+    let show = || {
+        links.set_roster(
+            &peer,
+            Vec::new(),
+            features(),
+            Some(crate::contract::LinkSide::On),
+        );
+    };
+    hide();
+    let owner = desktop(&server);
+    let mut first = std::pin::pin!(owner.allow_home(plan.clone()));
+    assert!(futures_util::poll!(&mut first).is_pending());
+    show();
+    assert!(first.await.unwrap().as_str().is_some_and(|s| s.len() == 64));
+
+    hide();
+    let mut second = std::pin::pin!(owner.allow_home(plan));
+    assert!(futures_util::poll!(&mut second).is_pending());
+    owner.pairing_cancel().cancel();
+    show();
+    assert!(second.await.is_err());
+    assert!(has_ada(&laptop) && !has_ada(&server));
 }

@@ -11,7 +11,7 @@ pub(super) struct Upload {
     secret: String,
     plan: HomePlan,
     bytes: Vec<u8>,
-    opened: Instant,
+    window: ConsentWindow,
     owner: CancellationToken,
     owner_id: String,
 }
@@ -76,6 +76,24 @@ impl Remote {
         owner_id: String,
         owner: CancellationToken,
     ) -> Result<String, String> {
+        // A laptop can already see this server before the first roster
+        // arrives here. An empty roster is a valid answer. Wait only for
+        // missing information, never for a refusal to change its mind.
+        let links = self.link_registry()?;
+        let peer = &plan.from.desk;
+        for delay in [40, 80, 160, 320, 640, 1200] {
+            if links.takes(peer, linked::SPACE_HOME).is_some() && links.theirs(peer).is_some() {
+                break;
+            }
+            self.check_owner(&plan, Some(&owner_id))?;
+            tokio::select! {
+                biased;
+                () = owner.cancelled() => return Err(DENIED.into()),
+                () = tokio::time::sleep(Duration::from_millis(delay)) => {}
+            }
+        }
+        // No consent is created while waiting. Check the whole plan,
+        // channel and owner again under the handoff lock.
         let _gate = self.home.gate.lock().await;
         self.check_owner(&plan, Some(&owner_id))?;
         if owner.is_cancelled() || self.certificate()?.is_some() || home_pending(&self.root) {
@@ -97,7 +115,7 @@ impl Remote {
             bytes: Vec::new(),
             owner,
             owner_id,
-            opened: Instant::now(),
+            window: ConsentWindow::new(WINDOW),
         });
         Ok(token)
     }
@@ -198,6 +216,15 @@ impl Remote {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(in crate::remote) fn sleep_through_upload(&self) {
+        lock(&self.home.upload)
+            .as_mut()
+            .unwrap()
+            .window
+            .simulate_sleep();
+    }
+
     fn stage_part(
         &self,
         peer: &HostPin,
@@ -213,7 +240,7 @@ impl Remote {
         let upload = pending.as_mut().ok_or(DENIED)?;
         let p = &upload.plan;
         if !crate::wire::same_secret(&upload.secret, permit)
-            || upload.opened.elapsed() > WINDOW
+            || upload.window.expired()
             || upload.owner.is_cancelled()
             || &p.from != peer
             || p.id != transfer
@@ -236,7 +263,7 @@ impl Remote {
             }
             let pack: Pack = serde_json::from_slice(&ready.bytes).map_err(|_| CHANGED)?;
             pack.preflight(&self.agents()?.log, &ready.plan)?;
-            if ready.owner.is_cancelled() {
+            if ready.owner.is_cancelled() || ready.window.expired() {
                 return Err(DENIED.into());
             }
             save(&self.root, CONTENT, &pack)?;

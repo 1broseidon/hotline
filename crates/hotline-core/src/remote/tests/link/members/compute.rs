@@ -9,7 +9,11 @@ use crate::contract::{ComputerState, HostPin, HostState, Persona};
 use crate::remote::ComputeRoute;
 use axum::http::{HeaderMap, Method};
 
-async fn configure(home: &Linked, root: &str, pin: Option<HostPin>) -> (Persona, String) {
+pub(super) async fn configure(
+    home: &Linked,
+    root: &str,
+    pin: Option<HostPin>,
+) -> (Persona, String) {
     let mut person = crate::room::roster(&home.log).remove(0);
     let computer = home
         .remote
@@ -22,7 +26,7 @@ async fn configure(home: &Linked, root: &str, pin: Option<HostPin>) -> (Persona,
     (person, workload)
 }
 
-async fn fake(desk: &Linked) -> tokio::task::JoinHandle<()> {
+pub(super) async fn fake(desk: &Linked) -> tokio::task::JoinHandle<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dir = desk.root.path();
     fixtures::fake_runtime(dir, listener.local_addr().unwrap().port());
@@ -56,7 +60,7 @@ async fn fake(desk: &Linked) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() })
 }
 
-async fn list(route: &ComputeRoute) -> Result<String, String> {
+pub(super) async fn list(route: &ComputeRoute) -> Result<String, String> {
     let mut headers = HeaderMap::new();
     headers.insert("authorization", "Bearer home-not-for-host".parse().unwrap());
     headers.insert("x-private", "private".parse().unwrap());

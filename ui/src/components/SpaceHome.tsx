@@ -151,7 +151,7 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 		</Row>
 		{(offline || status.phase === "unavailable") && <Footnote>New assignments wait for Home to reconnect. No other desk will take over.</Footnote>}
 		{expanded && moved && plan && <Footnote>
-			{name(plan.to.desk)} now runs this Space. Reconnect agents and approve computer access there. Files and logins stayed on {name(plan.from.desk)}. Both desks kept a backup.
+			{name(plan.to.desk)} now runs this Space. Reconnect agents on the server. Approve project access on each desk that shares a folder. Files and logins stayed on {name(plan.from.desk)}. Both desks kept a backup.
 		</Footnote>}
 		{expanded && !moved && !plan && !busy && <>
 			<Footnote>Home keeps your team available. Move it to an always-on server so this desk can sleep.</Footnote>
@@ -175,7 +175,7 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 						? "Copy goals, chat text, memory and schedules to the server. Files, attachments, logins and computer access stay here."
 						: "Moving stops these teammates here before they start on the server. Both desks keep a backup. You can’t undo this step."}</Footnote>
 					<Footnote>Reconnect agents on the server.{plan.schedules > 0 ? " Calendar schedules use the server’s time zone." : ""}</Footnote>
-					{consent && <SwitchRow title="Resume background work" detail={`${count(plan.background, "teammate")} · ${count(plan.schedules, "schedule")}`} disabled={busy} checked={approved} onChange={setApproved} />}
+					{consent && <SwitchRow title="Resume background work" detail={["Required to move", plan.background > 0 && count(plan.background, "teammate"), plan.schedules > 0 && count(plan.schedules, "schedule")].filter(Boolean).join(" · ")} disabled={busy} checked={approved} onChange={setApproved} />}
 				</>}
 			{!owner && !committed && <Footnote>Open the server as an owner in this window.</Footnote>}
 			<div className="set-row set-ask">

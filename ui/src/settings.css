@@ -1074,6 +1074,12 @@
 	.set-callout > .set-row {
 		margin: 0 calc(-1 * var(--set-over));
 	}
+	/* The move review has no status glyph. Its words stay on the page
+	 * column, with equal space around the switch and action buttons. */
+	.set-callout.set-home {
+		margin-inline: calc(-2 * var(--set-over));
+		padding-inline: calc(2 * var(--set-over));
+	}
 	.set-home .set-foot {
 		overflow-wrap: anywhere;
 		color: var(--ink-2);

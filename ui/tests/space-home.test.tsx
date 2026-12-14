@@ -83,11 +83,13 @@ test("review stays local, a verified copy stays inert, and resuming schedules ne
 	await press("Prepare copy");
 	expect(log.at(-1)).toEqual({ id: "local", cmd: "spaces.prepareHome", params: { plan, permit: "ticket" } });
 	expect(button("Move Home")?.disabled).toBe(true);
+	expect(container.textContent).toContain("Required to move · 1 teammate · 2 schedules");
 	await press("Resume background work");
 	await press("Move Home");
 	expect(log.at(-2)?.cmd).toBe("spaces.allowHome");
 	expect(log.at(-1)).toEqual({ id: "local", cmd: "spaces.finishHome", params: { transfer: plan.id, resumeBackground: true } });
 	expect(container.textContent).toContain("Powerhouse now runs");
+	expect(container.textContent).toContain("Approve project access on each desk that shares a folder");
 	await close();
 });
 

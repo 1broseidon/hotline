@@ -85,14 +85,13 @@ async fn two_starts_one_disk_and_a_private_bearer() {
     let (ada, work) = configure(&home, &root, None).await;
     let unavailable = home.remote.computer_route(&ada, &work).await.err().unwrap();
     assert!(unavailable.contains("No desk"), "{unavailable}");
-    assert!(host.remote.offer_space(&root, &pin, true).await.is_err());
     assert!(
         host.remote
-            .offer_space("some-other-space", &me, true)
+            .offer_space("some-other-space", true)
             .await
             .is_err()
     );
-    host.remote.offer_space(&root, &me, true).await.unwrap();
+    host.remote.offer_space(&root, true).await.unwrap();
     let check = home.remote.space_computers().await.unwrap();
     assert_eq!(
         check
@@ -164,7 +163,7 @@ async fn two_starts_one_disk_and_a_private_bearer() {
     host.remote.resume_hosted(&work).await.unwrap();
     let resumed = home.remote.computer_route(&ada, &work).await.unwrap();
     assert!(list(&resumed).await.is_ok());
-    host.remote.offer_space(&root, &me, false).await.unwrap();
+    host.remote.offer_space(&root, false).await.unwrap();
     assert!(list(&resumed).await.is_err());
     assert!(list(&restarted).await.is_err());
     assert_eq!(
@@ -183,9 +182,9 @@ async fn two_starts_one_disk_and_a_private_bearer() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_pin_waits_through_sleep_and_the_reservation_survives_reopening_home() {
-    let (home, host, me, pin, root) = pair().await;
+    let (home, host, _, pin, root) = pair().await;
     let runtime = fake(&host).await;
-    host.remote.offer_space(&root, &me, true).await.unwrap();
+    host.remote.offer_space(&root, true).await.unwrap();
     let (ada, work) = configure(&home, &root, Some(pin.clone())).await;
     let route = home.remote.computer_route(&ada, &work).await.unwrap();
     assert!(list(&route).await.is_ok());
@@ -236,7 +235,7 @@ async fn a_hosted_apple_container_serves_mcp_and_keeps_its_original_disk() {
     .unwrap();
     host.remote
         .install_host_runtime(Computer::with_path(host.root.path().as_os_str()));
-    host.remote.offer_space(&root, &me, true).await.unwrap();
+    host.remote.offer_space(&root, true).await.unwrap();
     let (ada, work) = configure(&home, &root, Some(pin.clone())).await;
     let result: Result<(), String> = async {
         let first = home.remote.computer_route(&ada, &work).await?;
@@ -275,7 +274,7 @@ async fn a_hosted_apple_container_serves_mcp_and_keeps_its_original_disk() {
         Ok(())
     }
     .await;
-    let shutdown = host.remote.offer_space(&root, &me, false).await;
+    let shutdown = host.remote.offer_space(&root, false).await;
     host.remote.discard_fixture(&work).await;
     shutdown.unwrap();
     result.unwrap();
@@ -335,7 +334,7 @@ async fn disk_probe(route: &ComputeRoute, write: bool) -> Result<(), String> {
 async fn losing_the_link_stops_work_even_if_the_host_stays_awake() {
     let (home, host, me, pin, root) = pair().await;
     let runtime = fake(&host).await;
-    host.remote.offer_space(&root, &me, true).await.unwrap();
+    host.remote.offer_space(&root, true).await.unwrap();
     let (ada, work) = configure(&home, &root, Some(pin.clone())).await;
     let first = home.remote.computer_route(&ada, &work).await.unwrap();
     assert!(list(&first).await.is_ok());
@@ -368,15 +367,11 @@ async fn losing_the_link_stops_work_even_if_the_host_stays_awake() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_placement_picker_can_select_the_workload_and_off_stops_it() {
-    let (home, host, me, pin, root) = pair().await;
+    let (home, host, _, pin, root) = pair().await;
     let runtime = fake(&host).await;
-    owner_command(
-        &host,
-        "spaces.offer",
-        json!({"root":root,"home":me,"enabled":true}),
-    )
-    .await
-    .unwrap();
+    owner_command(&host, "spaces.offer", json!({"root":root,"enabled":true}))
+        .await
+        .unwrap();
     let place = json!({"root":root,"personaId":"ada","enabled":true,"pin":pin});
     owner_command(&home, "spaces.place", place.clone())
         .await
@@ -414,5 +409,59 @@ async fn only_the_placement_picker_can_select_the_workload_and_off_stops_it() {
             .trim(),
         "stopped"
     );
+    runtime.abort();
+}
+
+/// Laszlo's case: a teammate lives on a server and its computer runs on
+/// the owner's desktop. The server places, starts and stops it; the
+/// desktop that is Home only offers the capacity.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_teammate_away_from_home_runs_its_computer_on_an_offered_desk() {
+    let (home, host, me, pin, root) = pair().await;
+    let runtime = fake(&home).await;
+    let before = host.remote.space_computers().await.unwrap();
+    assert_eq!(
+        before.hosts.iter().find(|h| h.id == me.desk).unwrap().state,
+        HostState::NotShared
+    );
+    home.remote.offer_space(&root, true).await.unwrap();
+    let view = host.remote.space_computers().await.unwrap();
+    assert_eq!(view.home, Some(me.desk.clone()));
+    assert_eq!(
+        view.teammates
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Bob"]
+    );
+    assert_eq!(
+        view.hosts.iter().find(|h| h.id == me.desk).unwrap().state,
+        HostState::Available
+    );
+    let (bob, work) = configure(&host, &root, Some(me.clone())).await;
+    // Home cannot start a computer for a teammate it does not hold.
+    assert!(home.remote.computer_route(&bob, &work).await.is_err());
+    let route = host.remote.computer_route(&bob, &work).await.unwrap();
+    assert!(list(&route).await.is_ok());
+    let hosting = home.remote.space_computers().await.unwrap();
+    assert_eq!(hosting.hosted.len(), 1);
+    assert!(hosting.hosted[0].running);
+    assert!(hosting.teammates.iter().all(|t| t.id != bob.id));
+    assert_eq!(
+        host.remote.space_computers().await.unwrap().teammates[0].host,
+        Some(me.desk.clone())
+    );
+    // The server's own capacity was never used.
+    assert!(!host.root.path().join("argv.log").exists());
+    assert_ne!(pin.desk, me.desk);
+    home.remote.offer_space(&root, false).await.unwrap();
+    assert!(list(&route).await.is_err());
+    assert_eq!(
+        fs::read_to_string(home.root.path().join("state"))
+            .unwrap()
+            .trim(),
+        "stopped"
+    );
+    assert!(host.remote.computer_route(&bob, &work).await.is_err());
     runtime.abort();
 }

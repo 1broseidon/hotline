@@ -192,7 +192,7 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
     })
     .await;
     let target = studio.remote.home_status().unwrap().servers.remove(0);
-    let plan = home::staged(&studio, &server, target.clone()).await;
+    let plan = home::staged(&studio, &server, target).await;
     studio.remote.finish_home(&plan.id, true).await.unwrap();
     until(
         "Bob appears back on the laptop as a remote teammate",
@@ -246,11 +246,7 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
     let (bob, work) = compute::configure(&t.home, &plan.root, None).await;
     assert_eq!(bob.id, "bob");
     assert!(t.home.remote.computer_route(&bob, &work).await.is_err());
-    t.studio
-        .remote
-        .offer_space(&plan.root, &target, true)
-        .await
-        .unwrap();
+    t.studio.remote.offer_space(&plan.root, true).await.unwrap();
     let route = t.home.remote.computer_route(&bob, &work).await.unwrap();
     assert!(compute::list(&route).await.unwrap().contains("tools"));
     assert_eq!(
@@ -259,7 +255,7 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
     );
     t.studio
         .remote
-        .offer_space(&plan.root, &target, false)
+        .offer_space(&plan.root, false)
         .await
         .unwrap();
     assert!(compute::list(&route).await.is_err());

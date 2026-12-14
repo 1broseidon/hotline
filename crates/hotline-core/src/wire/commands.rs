@@ -337,12 +337,8 @@ pub(crate) async fn run(
         }
         Command::SpacesAllowHome { .. } => Err("Approve this move from a paired desktop.".into()),
         Command::SpacesComputers {} => Ok(json!(remote(parts)?.space_computers().await?)),
-        Command::SpacesOffer {
-            root,
-            home,
-            enabled,
-        } => {
-            remote(parts)?.offer_space(&root, &home, enabled).await?;
+        Command::SpacesOffer { root, enabled } => {
+            remote(parts)?.offer_space(&root, enabled).await?;
             Ok(Value::Null)
         }
         Command::SpacesStopHosted { workload } => {

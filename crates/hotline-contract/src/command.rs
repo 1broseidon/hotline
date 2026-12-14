@@ -484,16 +484,12 @@ pub enum Command {
     },
     #[serde(rename = "spaces.cancelHome")]
     SpacesCancelHome { transfer: String },
-    /// Placement choices belong to the Home desk. Sharing capacity is
-    /// separately controlled by the desk that supplies it.
+    /// A teammate's placement belongs to the desk it lives on. Sharing
+    /// capacity with the Space is controlled by the desk that supplies it.
     #[serde(rename = "spaces.computers")]
     SpacesComputers {},
     #[serde(rename = "spaces.offer")]
-    SpacesOffer {
-        root: String,
-        home: HostPin,
-        enabled: bool,
-    },
+    SpacesOffer { root: String, enabled: bool },
     #[serde(rename = "spaces.place")]
     SpacesPlace {
         root: String,

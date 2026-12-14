@@ -5867,14 +5867,17 @@ model would choose to use the tools.
   server. Offering a physical desktop and resuming work there require its
   own window. Neither a phone nor an older owner grant can place work.
   The ordinary persona editor cannot mint or replace a workload id.
-- Both ends check the Space root, signed admissions, current Home, live
-  link generation, enabled communications and membership. The host also
-  checks the named teammate on Home's roster. New work needs an explicit
+- Both ends check the Space root, signed admissions of both desks, live
+  link generation, enabled communications, membership and that no Home
+  move is pending. The controller is the desk the teammate lives on; the
+  host checks the named teammate on that desk's linked roster. A phone
+  neither hosts nor controls. New work needs an explicit
   offer. A stop invalidates the handle and advances the disk epoch.
   Disconnect invalidates the route. A watcher stops the container, and a
   cold start retries any shutdown the previous process could not confirm.
 - An isolated computer runs arbitrary code inside the locally installed
-  0.13.0 container image. Only offer capacity to a Home you trust.
+  0.13.0 container image. An offer serves every admitted desk of the
+  Space, so offer capacity only to a Space whose desks you trust.
   A workload has 2 CPUs, 4 GiB of memory, private storage, no bind mounts,
   and no shared login, passkey, host browser or desktop viewer. Runtime
   isolation, networking and storage quotas remain the host's responsibility.
@@ -5882,7 +5885,8 @@ model would choose to use the tools.
   eight in this trial. No person-supplied image or host path crosses a link.
 - The tests in `remote/tests/link/members/compute.rs` exercise the real
   encrypted link and commands, including concurrent starts, interrupted
-  connections, changed admissions, missed stops and lost disks. The
+  connections, changed admissions, missed stops and lost disks, and a
+  teammate on a server running its computer on Home's offer. The
   opt-in Apple container test writes and reads a marker through MCP over
   a stop and restart. It also disconnects Home while the host stays up,
   waits for a confirmed stop, checks the original disk after reconnect

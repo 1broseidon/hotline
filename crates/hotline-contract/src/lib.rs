@@ -41,6 +41,7 @@ mod placement;
 mod remote;
 mod replies;
 mod session;
+mod space_tools;
 #[cfg(test)]
 mod tests;
 mod transcript;
@@ -64,5 +65,6 @@ pub use placement::*;
 pub use remote::*;
 pub use replies::*;
 pub use session::*;
+pub use space_tools::*;
 pub use transcript::*;
 pub use views::*;

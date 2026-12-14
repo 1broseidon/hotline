@@ -138,7 +138,9 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `mobile.attachment` | `{upload: {id, name, mimeType?, size, offset, data}}` | `{offset, complete}`; one base64 chunk of at most 32 KiB, in order from offset zero, of a file of at most 10 MB, kept for this phone alone (256 MB in all) until a `mobile.prompt` names its `id`. A paired phone only |
 | `mobile.push_register` | `{token, platform}` | none; where to notify this phone: an Expo push token, for `ios` or `android` ([Pushes](#pushes)). A paired phone only |
 | `persona.update` | `{id, patch}` | `PersonaSaved`: the teammate after the patch, once it is saved and, when it took something from the teammate's computer, its container stopped, with `told` `{senders, grew}` when the change grew what it reaches while senders' Always is in force for it; a restart the patch asks for goes on after the answer (see the patch rules below). A patch naming `allowedSenders` is refused, and so is one naming `modeId` ("Use the mode picker": a mode is `session.set_mode`'s alone) |
-| `persona.delete` | `{id}` | none — the agent is stopped, its exchanges stopped, its tape kept, and a computer it had on removed before the answer |
+| `persona.delete` | `{id}` | none — the agent is stopped, its exchanges stopped, its tape kept, and a computer it had on removed before the answer; an archived teammate is deleted the same way, without being restored first |
+| `persona.archive` | `{id}` | none — the teammate is kept whole and taken off the team: its agent stopped, its exchanges stopped, its own computer stopped with its disk kept, and `archivedAt` stamped on its record; archiving an archived teammate changes nothing. The roster view sends `removed` for it |
+| `persona.restore` | `{id}` | none — `archivedAt` is removed and the teammate is on the team as it was, pins and place included; its jobs resume from now with no missed runs made up. Desk and owner seats only |
 | `collaboration.revoke` | `{from, to}` | none — the person's Always for `from` to hand `to` work is taken away on every footing, and `to` is restarted so work it let in stops; a direction with no live Always takes nothing away and restarts nobody. Desk and owner seats only |
 | `persona.pin` | `{id, slot?}` | the desk's pinned ids, in order — pins the teammate at `slot` (0-based, shifting the rest along, past the end appends) or unpins it when `slot` is absent; a pinned teammate given a slot moves; a fourth pin is refused; owner or local desk only |
 | `persona.arrange` | `{ids}` | the desk's order of its team, as it now stands — the teammates in the order `ids` names, first to last (`teamOrder` below); an id that is no teammate on the desk, or a repeat, is dropped; an empty list leaves the desk unarranged; owner or local desk only |
@@ -612,6 +614,11 @@ does not prevent the remaining teammates from applying the change.
 kept before the desk removes it: a whole number from 1 to 3650, 30 by
 default, and a patch with anything else is refused
 ([agent-inbox.md](design/agent-inbox.md#what-is-kept)).
+`archiveAfterDays` is how many days a teammate may go with no activity
+before the desk archives it: a whole number from 1 to 3650, and unset, the
+default, is never. The desk never archives its lead, a pinned teammate, one
+with a job that has not ended, one with a question waiting on the person,
+or one at work.
 `linkPreviews` is `true` unless the person turned link previews off;
 `false` makes `link.preview` and `link.icon` answer `null` without the desk
 contacting any site ([security.md](security.md#link-previews)).
@@ -1065,7 +1072,7 @@ carries `"code": "forbidden"`.
 | `{"threadId": {kind, key}}` | that thread's fold, whatever its kind: the teammate's tape for a `dm`, and the stream of that name for a `side`, `pair`, `run`, `call` or `job` | each event; `ephemeral` for streaming deltas |
 | `{"side": id}` | that side thread's fold, headed by its `side` marker | each event; `ephemeral` for its streaming deltas |
 | `{"call": id}` | the call's `state` event, alone | each call event ([Voice calls](#voice-calls)) |
-| `{"view": "roster"}` | every living teammate's row | `event` for a changed row, `removed` for a tombstone |
+| `{"view": "roster"}` | every living teammate's row; an archived teammate has none | `event` for a changed row, and for a restored teammate's; `removed` for a tombstone, and for a teammate archived |
 | `{"schedules": id}` | that teammate's jobs as `ScheduleEntry`s: name, next run, last post, and `endedAt` for one that has ended | the whole list again as a `snapshot` whenever it changes; `removed` when the teammate is deleted |
 | `{"inbox": id}` | that teammate's `InboxView` ([The inbox](#the-inbox)) | the whole view again as a `snapshot` whenever an item it holds or sent changes; `removed` when the teammate is deleted. The phone seat may subscribe |
 | `{"loops": id}` | that teammate's `OpenLoop`s, as `loops.list` answers them ([Open loops](#open-loops)) | the whole list again as a `snapshot` whenever it changes, never one loop as an `event`; `removed` when the teammate is deleted. The phone seat may subscribe |
@@ -1557,7 +1564,9 @@ create confined in core rather than by what the phone's form leaves out,
 and read `backends.list` to know which harness to offer; the full
 `persona.create` — reach, path and computer included — is still refused.
 It may rename a teammate or change its goal through `mobile.persona_update`,
-and remove one with `persona.delete`; `persona.update`, which can reach a
+and remove one with `persona.delete` or archive one with `persona.archive`
+(`persona.restore` is refused: the phone lists no archived teammates to
+restore from); `persona.update`, which can reach a
 teammate's grants, is refused. It may set a teammate's model, and its effort
 but no other config (`session.set_config`); moving a teammate to another
 agent (`session.set_backend`) is refused, with "Change which agent a teammate
@@ -1572,13 +1581,13 @@ The phone's socket opens with a hello before any answer:
 ```json
 {"type": "hello", "protocolVersion": 2, "desktopId": "…", "mode": "team",
  "capabilities": ["personaCreate", "personaEdit", "schedules", "threads", "runs", "threads2",
-                  "lean", "thumbnails", "turnRetry", "asides"]}
+                  "lean", "thumbnails", "turnRetry", "asides", "personaArchive"]}
 ```
 
 `capabilities` names the optional features this desk supports, so a phone
 asks only for what the desk it reached understands. `personaCreate` is
 `mobile.persona_create`; `personaEdit` is `mobile.persona_update` and
-`persona.delete`; `turnRetry` is `session.retry`, so a phone offers Try
+`persona.delete`; `personaArchive` is `persona.archive`; `turnRetry` is `session.retry`, so a phone offers Try
 again on a failed turn only where the desk can run it; `asides` is
 `aside.list` and the roster's `asides` ([Asides](#asides)); `schedules` is the schedules view; `threads` is
 reading a thread between two teammates the way a tape is read; `threads2` is

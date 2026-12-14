@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { FoundDesk } from "../generated/contract";
 import type { Refused } from "../ui/Refusal";
 import type { Wire } from "../wire";
-import { SPACE_JOIN_NOTICE } from "./RemoteSection";
+import { SPACE_JOIN_NOTICE } from "./ConnectionSection";
 import { Group } from "./settings/Group";
 import { Footnote, OpenRow } from "./settings/Rows";
 
@@ -87,7 +87,7 @@ export function DiscoveredGroup({ rows, busy, said, onChoose }: { rows: FoundDes
 			))}
 			{said}
 			<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
-			<Footnote>For direct access, choose Finish setup in Desks.</Footnote>
+			<Footnote>For direct access, choose Finish setup in Devices.</Footnote>
 		</Group>
 	);
 }

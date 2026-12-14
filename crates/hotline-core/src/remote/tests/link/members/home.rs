@@ -135,6 +135,54 @@ async fn a_signed_move_keeps_identity_text_and_memory_but_no_local_grants() {
     assert_eq!(messages, server.log.load(&tape()));
 }
 
+/// An archived teammate does not hold a move: it travels with the team and
+/// arrives archived, with the stamp it had, its conversation and its memory,
+/// and on neither desk's roster. A question it left waiting cannot be
+/// answered while it is archived, so that does not hold the move either,
+/// and like every card it stays behind.
+#[tokio::test]
+async fn an_archived_teammate_moves_home_and_arrives_archived() {
+    let (laptop, server, _, target, _root) = super::fixture::pair().await;
+    history(&laptop);
+    laptop
+        .log
+        .append(
+            &tape(),
+            &json!({"kind":"human_action","id":"human:q1","ts":4,"actionId":"q1","reason":"Blue or green?","question":true,"status":"pending"}),
+        )
+        .unwrap();
+    assert_ne!(laptop.log.live_cards(&tape()).len(), 0);
+    let mut ada = crate::room::roster(&laptop.log).remove(0);
+    ada.archived_at = Some(1_700_000_000_000);
+    crate::room::append_persona(&laptop.log, &ada).unwrap();
+    assert!(!has_ada(&laptop));
+
+    let plan = laptop.remote.preview_home(target).await.unwrap();
+    assert_eq!(plan.teammates, ["Ada"]);
+    let token = permit(&server, &plan).await;
+    laptop
+        .remote
+        .prepare_home(plan.clone(), token)
+        .await
+        .unwrap();
+    let moved = laptop.remote.finish_home(&plan.id, true).await.unwrap();
+    assert_eq!(moved.phase, HomePhase::Moved);
+
+    assert!(!has_ada(&server), "it arrived on the team");
+    let kept = crate::room::archived(&server.log);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, "ada");
+    assert_eq!(kept[0].archived_at, Some(1_700_000_000_000));
+    let messages = server.log.load(&tape());
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert_eq!(server.log.live_cards(&tape()).len(), 0);
+    assert_eq!(
+        crate::store::loops::of(&server.log, "ada")[0].summary,
+        "Check the blue."
+    );
+    assert_eq!(crate::room::archived(&laptop.log).len(), 0);
+}
+
 #[tokio::test]
 async fn cancellation_and_a_changed_snapshot_never_retire_the_laptop() {
     let (laptop, server, _, target, _) = super::fixture::pair().await;

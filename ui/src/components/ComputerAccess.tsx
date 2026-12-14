@@ -1,6 +1,7 @@
 import { visibleWords } from "./deskWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useDesks, wireFor } from "../desks";
+import { memberKind, useSpaceMembers } from "../spaces";
 import type { DeskAccess, DeskGrant, DeskOperation, DeskPolicy, DeskTeammate } from "../generated/contract";
 import { pickDirectory } from "../native";
 import { Picker } from "../ui/Menu";
@@ -23,6 +24,18 @@ const folderName = (path: string) => visibleWords(path.split(/[\\/]/).at(-1) || 
 
 type Draft = { teammate: DeskTeammate | null; folder: string; writable: boolean; preview: boolean; policy: DeskPolicy };
 const blank: Draft = { teammate: null, folder: "", writable: false, preview: false, policy: "ask" };
+
+/**
+ * Settings › Tools › Project folders: a teammate on another desk working in
+ * one folder on this computer. Only a desktop in a Space with another desk
+ * has anyone to give a folder to.
+ */
+export function ProjectFolders() {
+	const list = useSpaceMembers();
+	const self = list?.desks.find((desk) => desk.self);
+	if (!list || !self || memberKind(list, self) !== "desktop" || list.desks.length < 2) return null;
+	return <ComputerAccess key={`access-${list.space.id}`} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />;
+}
 
 /** The receiving window owns all grants. A remote desk open in this same
  * window must never supply either the folder picker or the decision wire. */
@@ -85,7 +98,7 @@ export function ComputerAccess({ standing }: { standing: string }) {
 	};
 	const retry = <TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey>;
 	return (
-		<Group title="Computer access" where={ComputerWord()} count={grants.length || undefined}
+		<Group title="Project folders" where={ComputerWord()} count={grants.length || undefined}
 			action={problem || (draft && !current) ? retry : undefined}>
 			{problem && <Footnote tone="danger">{problem}</Footnote>}
 			{grants.map((grant) => {
@@ -179,7 +192,7 @@ function Question({ item }: { item: DeskOperation }) {
 		}
 	};
 	return (
-		<section className="access-question" aria-label={`Computer access for ${visibleWords(item.name)}`}>
+		<section className="access-question" aria-label={`Folder access for ${visibleWords(item.name)}`}>
 			<div className="access-byline"><strong>{visibleWords(item.name)}</strong> · {visibleWords(item.deskName)}<span>{item.pending ? "Asking" : "In progress"}</span></div>
 			<div className="access-request selectable">
 				<p>{verbs[item.action] ?? item.action} <bdi>{visibleWords(item.path || ".")}</bdi></p>

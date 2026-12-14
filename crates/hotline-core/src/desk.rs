@@ -1452,6 +1452,14 @@ impl RoomHandle for Desk {
         self.room.forget(persona_id);
     }
 
+    async fn archive(&self, persona_id: &str) -> Result<(), String> {
+        self.room.archive(persona_id).await
+    }
+
+    async fn restore(&self, persona_id: &str) -> Result<(), String> {
+        self.room.restore(persona_id).await
+    }
+
     async fn computer_capacity(&self) -> crate::contract::ComputerCapacity {
         self.room.computer_capacity().await
     }
@@ -2583,6 +2591,7 @@ mod tests {
             last_session_id: None,
             created_at: 1,
             updated_at: 1,
+            archived_at: None,
         }
     }
 

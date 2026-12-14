@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { McpPolicy, PolicyMode, SkillEntry, SkillPolicy } from "../../generated/contract";
 import type { McpServer } from "../../mcp";
+import { toolStates, useSpaceTools } from "../../spaceTools";
 import { Picker } from "../../ui/Menu";
+import { visibleWords } from "../deskWords";
 import { wire } from "../../wire";
 import { RowText } from "./rows";
 
@@ -84,6 +86,22 @@ export function McpRows({
 					))}
 		</>
 	);
+}
+
+/**
+ * The servers other desks in the Space share with this teammate, said
+ * read-only: the desk that runs a server chooses who uses it. With its MCP
+ * servers set to None it gets none of them either.
+ */
+export function SharedServerRows({ personaId, off }: { personaId: string; off: boolean }) {
+	const { view } = useSpaceTools(personaId);
+	const shared = view?.shared.filter((tool) => tool.teammates.includes(personaId)) ?? [];
+	return shared.map((tool) => (
+		<div key={`${tool.host}/${tool.id}`} className="group-row">
+			<RowText title={visibleWords(tool.name)}
+				value={off ? "Off while None" : `${visibleWords(tool.hostName)} · ${toolStates[tool.state]}`} />
+		</div>
+	));
 }
 
 const SKILL_GRANT_MODES: { id: PolicyMode; name: string; detail: string }[] = [

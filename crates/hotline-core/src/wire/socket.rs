@@ -786,6 +786,18 @@ async fn answered(
                 Refused::because(FORBIDDEN, "Allow hosting from the desk itself."),
             )
         }
+        // So does sharing a desktop's own servers, which sign in as its person.
+        Ok(Command::SpacesShareTool { shared: true, .. } | Command::SpacesGrantTool { .. })
+            if seat != Seat::Desk && phone.is_none_or(|p| p.desk_kind() != "server") =>
+        {
+            declined(
+                id,
+                Refused::because(
+                    FORBIDDEN,
+                    "Share this desktop’s servers from the desktop itself.",
+                ),
+            )
+        }
         Ok(Command::RemoteRelay { desk_id, .. })
             if !matches!(seat, Seat::Desk | Seat::DesktopOwner) =>
         {
@@ -1264,7 +1276,8 @@ fn replied(id: i64, result: Result<Value, String>, keep_null: bool) -> Value {
 /// the agents in its picker only where the desk says this, and a companion
 /// keeps to the models of the agent the teammate runs on now.
 /// `asides`: `aside.list` and the roster row's `asides`, what a teammate's
-/// threads told it without telling the person.
+/// threads told it without telling the person. `personaArchive`:
+/// `persona.archive`, putting a teammate away with everything it has kept.
 pub(crate) const PHONE_CAPABILITIES: &[&str] = &[
     "personaCreate",
     "personaEdit",
@@ -1277,6 +1290,7 @@ pub(crate) const PHONE_CAPABILITIES: &[&str] = &[
     "thumbnails",
     "turnRetry",
     "asides",
+    "personaArchive",
 ];
 
 /// The capability a client names in `client.hello` to be sent `link` events

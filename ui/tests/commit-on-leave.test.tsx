@@ -51,6 +51,8 @@ async function mount(personName: string) {
 				onKeepDays={async (days) => kept.push(days) > 0}
 				quietTurns={20}
 				onQuietTurns={async (turns) => limits.push(turns) > 0}
+				archiveAfterDays={null}
+				onArchiveAfter={() => {}}
 				linkPreviews
 				onLinkPreviews={() => {}}
 				onBackend={() => {}}

@@ -36,7 +36,7 @@ test("Settings leads the rail's dock, in the window's bottom-left corner", async
 				seen={{}}
 				onSelect={() => {}}
 				onEdit={() => {}}
-				onDelete={() => {}}
+				onArchive={() => {}} onDelete={() => {}}
 				onPin={() => {}}
 				onArrange={() => {}}
 				onLead={() => {}}

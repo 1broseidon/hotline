@@ -22,6 +22,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
 mod accounts;
+mod archive;
 mod call_turns;
 #[cfg(unix)]
 mod capture;
@@ -654,8 +655,7 @@ impl Fake {
     }
 
     /// The MCP servers the latest agent was handed beside Hotline's own.
-    #[cfg(target_os = "macos")]
-    pub(super) fn latest_mcps(&self) -> Vec<crate::mcp::McpServer> {
+    pub(crate) fn latest_mcps(&self) -> Vec<crate::mcp::McpServer> {
         lock(&self.mcps).last().cloned().unwrap_or_default()
     }
 
@@ -854,6 +854,7 @@ pub(crate) fn persona(id: &str) -> Persona {
         last_session_id: None,
         created_at: 1_700_000_000_000,
         updated_at: 1_700_000_000_000,
+        archived_at: None,
     }
 }
 

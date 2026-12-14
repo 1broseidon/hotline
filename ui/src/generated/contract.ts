@@ -819,7 +819,7 @@ expected?: LinkSpaces,
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
  * ask that says none, with words the older desk's person reads.
  */
-generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "spaces.home", "params": Record<symbol, never> } | { "cmd": "spaces.previewHome", "params": { target: HostPin, } } | { "cmd": "spaces.allowHome", "params": { plan: HomePlan, } } | { "cmd": "spaces.prepareHome", "params": { plan: HomePlan, permit: string, } } | { "cmd": "spaces.finishHome", "params": { transfer: string, resumeBackground: boolean, } } | { "cmd": "spaces.cancelHome", "params": { transfer: string, } } | { "cmd": "spaces.computers", "params": Record<symbol, never> } | { "cmd": "spaces.offer", "params": { root: string, enabled: boolean, } } | { "cmd": "spaces.place", "params": { root: string, personaId: string, workload?: string, pin?: HostPin, enabled: boolean, } } | { "cmd": "spaces.stopHosted", "params": { workload: string, } } | { "cmd": "spaces.resumeHosted", "params": { workload: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.grant", "params": { teammate: DeskTeammate, folder: string, writable: boolean, preview: boolean, policy: DeskPolicy, } } | { "cmd": "desks.revoke", "params": { grant: string, } } | { "cmd": "desks.decide", "params": { operation: string, allow: boolean, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "spaces.home", "params": Record<symbol, never> } | { "cmd": "spaces.previewHome", "params": { target: HostPin, } } | { "cmd": "spaces.allowHome", "params": { plan: HomePlan, } } | { "cmd": "spaces.prepareHome", "params": { plan: HomePlan, permit: string, } } | { "cmd": "spaces.finishHome", "params": { transfer: string, resumeBackground: boolean, } } | { "cmd": "spaces.cancelHome", "params": { transfer: string, } } | { "cmd": "spaces.computers", "params": Record<symbol, never> } | { "cmd": "spaces.offer", "params": { root: string, enabled: boolean, } } | { "cmd": "spaces.place", "params": { root: string, personaId: string, workload?: string, pin?: HostPin, enabled: boolean, } } | { "cmd": "spaces.stopHosted", "params": { workload: string, } } | { "cmd": "spaces.resumeHosted", "params": { workload: string, } } | { "cmd": "spaces.tools", "params": Record<symbol, never> } | { "cmd": "spaces.shareTool", "params": { server: string, shared: boolean, } } | { "cmd": "spaces.grantTool", "params": { tool: string, teammate: DeskTeammate, } } | { "cmd": "spaces.revokeTool", "params": { grant: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.grant", "params": { teammate: DeskTeammate, folder: string, writable: boolean, preview: boolean, policy: DeskPolicy, } } | { "cmd": "desks.revoke", "params": { grant: string, } } | { "cmd": "desks.decide", "params": { operation: string, allow: boolean, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -830,7 +830,7 @@ size?: number, } } | { "cmd": "avatar.read", "params": { personaId: string, hash
  * The picture at most this many px wide, still a PNG, rather than
  * as kept: what a list row or a bubble's face needs.
  */
-size?: number, } } | { "cmd": "avatar.generate", "params": { personaId: string, } } | { "cmd": "avatar.preview", "params": { seed: string, } } | { "cmd": "mobile.push_register", "params": { token: string, platform: string, } } | { "cmd": "mobile.persona_create", "params": { requestId: string, name: string, goal?: string, backendId?: string, modelId?: string, effortId?: string, } } | { "cmd": "mobile.persona_update", "params": { id: string, name?: string, goal?: string, } } | { "cmd": "mobile.persona_access", "params": { id: string, reach?: Reach, modeId?: string, backgroundWork?: boolean, } } | { "cmd": "mobile.persona_computer", "params": { id: string, enabled?: boolean, memory?: string, cpus?: number | null, } } | { "cmd": "persona.create", "params": { draft: PersonaDraft, } } | { "cmd": "persona.update", "params": { id: string, patch: Partial<Persona>, } } | { "cmd": "persona.delete", "params": { id: string, } } | { "cmd": "collaboration.revoke", "params": { from: string, to: string, } } | { "cmd": "persona.pin", "params": { id: string, slot?: number, } } | { "cmd": "persona.arrange", "params": { ids: Array<string>, } } | { "cmd": "persona.lead", "params": { id?: string, } } | { "cmd": "settings.update", "params": { patch: Record<string, unknown>, } } | { "cmd": "images.status", "params": Record<symbol, never> } | { "cmd": "websearch.status", "params": Record<symbol, never> } | { "cmd": "websearch.set_enabled", "params": { provider: WebSearchProvider, enabled: boolean, } } | { "cmd": "websearch.set_key", "params": { provider: WebSearchProvider, key?: string, } } | { "cmd": "websearch.set_url", "params": { provider: WebSearchProvider, url?: string, } } | { "cmd": "link.preview", "params": { url: string, } } | { "cmd": "link.icon", "params": { site: string, } } | { "cmd": "ping", "params": Record<symbol, never> } | { "cmd": "capabilities.options", "params": Record<symbol, never> } | { "cmd": "credential.create", "params": { providerId: string, label: string, secret: string, } } | { "cmd": "credential.login", "params": { providerId: string, } } | { "cmd": "credential.login_cancel", "params": { loginId: string, } } | { "cmd": "credential.connect_local", "params": { baseUrl: string, } } | { "cmd": "credential.custom_save", "params": { id?: string, draft: CustomProviderDraft, } } | { "cmd": "credential.custom_models", "params": { id?: string, baseUrl: string, secret?: string, } } | { "cmd": "credential.login_status", "params": { loginId: string, } } | { "cmd": "credential.refresh_models", "params": { providerId: string, } } | { "cmd": "credential.revoke", "params": { id: string, } } | { "cmd": "credential.rename", "params": { id: string, label: string, } } | { "cmd": "credential.delete", "params": { id: string, } } | { "cmd": "backends.list", "params": Record<symbol, never> } | { "cmd": "harness.updates", "params": Record<symbol, never> } | { "cmd": "harness.updates.check", "params": Record<symbol, never> } | { "cmd": "harness.update", "params": { backendId: string, } } | { "cmd": "skills.list", "params": { personaId?: string, } } | { "cmd": "skills.add", "params": { path: string, } } | { "cmd": "skills.remove", "params": { name: string, } } | { "cmd": "skills.offer", "params": { name: string, offered: boolean, } } | { "cmd": "credential.list", "params": Record<symbol, never> } | { "cmd": "mcp.auth_start", "params": { serverId: string, } } | { "cmd": "mcp.auth_callback", "params": { loginId: string, callbackUrl: string, } } | { "cmd": "mcp.auth_status", "params": { serverId: string, } } | { "cmd": "mcp.auth_reconnect", "params": { serverId: string, } } | { "cmd": "mcp.auth_sign_out", "params": { serverId: string, } } | { "cmd": "mcp.secret_set", "params": { serverId: string, url: string, secret: string, } } | { "cmd": "providers.list", "params": Record<symbol, never> } | { "cmd": "models.list", "params": Record<symbol, never> } | { "cmd": "models.catalog", "params": { providerId: string, } } | { "cmd": "models.manual_set", "params": { providerId: string, modelIds: Array<string>, } } | { "cmd": "models.efforts", "params": { modelId: string, } } | { "cmd": "agent.auth.start", "params": { personaId: string, methodId: string, } } | { "cmd": "agent.auth.poll", "params": { personaId: string, id: string, } } | { "cmd": "agent.auth.input", "params": { personaId: string, id: string, input: string, } } | { "cmd": "agent.auth.cancel", "params": { personaId: string, id: string, } } | { "cmd": "backend.auth.start", "params": { backendId: string, 
+size?: number, } } | { "cmd": "avatar.generate", "params": { personaId: string, } } | { "cmd": "avatar.preview", "params": { seed: string, } } | { "cmd": "mobile.push_register", "params": { token: string, platform: string, } } | { "cmd": "mobile.persona_create", "params": { requestId: string, name: string, goal?: string, backendId?: string, modelId?: string, effortId?: string, } } | { "cmd": "mobile.persona_update", "params": { id: string, name?: string, goal?: string, } } | { "cmd": "mobile.persona_access", "params": { id: string, reach?: Reach, modeId?: string, backgroundWork?: boolean, } } | { "cmd": "mobile.persona_computer", "params": { id: string, enabled?: boolean, memory?: string, cpus?: number | null, } } | { "cmd": "persona.create", "params": { draft: PersonaDraft, } } | { "cmd": "persona.update", "params": { id: string, patch: Partial<Persona>, } } | { "cmd": "persona.delete", "params": { id: string, } } | { "cmd": "persona.archive", "params": { id: string, } } | { "cmd": "persona.restore", "params": { id: string, } } | { "cmd": "collaboration.revoke", "params": { from: string, to: string, } } | { "cmd": "persona.pin", "params": { id: string, slot?: number, } } | { "cmd": "persona.arrange", "params": { ids: Array<string>, } } | { "cmd": "persona.lead", "params": { id?: string, } } | { "cmd": "settings.update", "params": { patch: Record<string, unknown>, } } | { "cmd": "images.status", "params": Record<symbol, never> } | { "cmd": "websearch.status", "params": Record<symbol, never> } | { "cmd": "websearch.set_enabled", "params": { provider: WebSearchProvider, enabled: boolean, } } | { "cmd": "websearch.set_key", "params": { provider: WebSearchProvider, key?: string, } } | { "cmd": "websearch.set_url", "params": { provider: WebSearchProvider, url?: string, } } | { "cmd": "link.preview", "params": { url: string, } } | { "cmd": "link.icon", "params": { site: string, } } | { "cmd": "ping", "params": Record<symbol, never> } | { "cmd": "capabilities.options", "params": Record<symbol, never> } | { "cmd": "credential.create", "params": { providerId: string, label: string, secret: string, } } | { "cmd": "credential.login", "params": { providerId: string, } } | { "cmd": "credential.login_cancel", "params": { loginId: string, } } | { "cmd": "credential.connect_local", "params": { baseUrl: string, } } | { "cmd": "credential.custom_save", "params": { id?: string, draft: CustomProviderDraft, } } | { "cmd": "credential.custom_models", "params": { id?: string, baseUrl: string, secret?: string, } } | { "cmd": "credential.login_status", "params": { loginId: string, } } | { "cmd": "credential.refresh_models", "params": { providerId: string, } } | { "cmd": "credential.revoke", "params": { id: string, } } | { "cmd": "credential.rename", "params": { id: string, label: string, } } | { "cmd": "credential.delete", "params": { id: string, } } | { "cmd": "backends.list", "params": Record<symbol, never> } | { "cmd": "harness.updates", "params": Record<symbol, never> } | { "cmd": "harness.updates.check", "params": Record<symbol, never> } | { "cmd": "harness.update", "params": { backendId: string, } } | { "cmd": "skills.list", "params": { personaId?: string, } } | { "cmd": "skills.add", "params": { path: string, } } | { "cmd": "skills.remove", "params": { name: string, } } | { "cmd": "skills.offer", "params": { name: string, offered: boolean, } } | { "cmd": "credential.list", "params": Record<symbol, never> } | { "cmd": "mcp.auth_start", "params": { serverId: string, } } | { "cmd": "mcp.auth_callback", "params": { loginId: string, callbackUrl: string, } } | { "cmd": "mcp.auth_status", "params": { serverId: string, } } | { "cmd": "mcp.auth_reconnect", "params": { serverId: string, } } | { "cmd": "mcp.auth_sign_out", "params": { serverId: string, } } | { "cmd": "mcp.secret_set", "params": { serverId: string, url: string, secret: string, } } | { "cmd": "providers.list", "params": Record<symbol, never> } | { "cmd": "models.list", "params": Record<symbol, never> } | { "cmd": "models.catalog", "params": { providerId: string, } } | { "cmd": "models.manual_set", "params": { providerId: string, modelIds: Array<string>, } } | { "cmd": "models.efforts", "params": { modelId: string, } } | { "cmd": "agent.auth.start", "params": { personaId: string, methodId: string, } } | { "cmd": "agent.auth.poll", "params": { personaId: string, id: string, } } | { "cmd": "agent.auth.input", "params": { personaId: string, id: string, input: string, } } | { "cmd": "agent.auth.cancel", "params": { personaId: string, id: string, } } | { "cmd": "backend.auth.start", "params": { backendId: string, 
 /**
  * The size of the terminal a terminal login is shown in, so the
  * agent draws its login to fit; the desk keeps it within bounds.
@@ -2195,6 +2195,20 @@ model: string | null,
 effort: string | null, capabilities: Capabilities, };
 
 /**
+ * One of this desk's servers. Sharing makes it visible; each teammate on
+ * another desk is chosen separately.
+ */
+export type LocalTool = { 
+/**
+ * The server's id in this desk's settings.
+ */
+server: string, name: string, 
+/**
+ * The server's id in the Space, while it is shared.
+ */
+id?: string | null, state: SpaceToolState, grants: Array<SpaceToolGrant>, };
+
+/**
  * Instructions for provider sign-in. Browser callback flows leave `user_code`
  * empty; device flows supply the code to enter at `verification_uri`.
  */
@@ -2639,7 +2653,16 @@ sessionCheckpoints: Array<SessionCheckpoint>,
  * Legacy v1 field. Read once into `sessionCheckpoints`; no longer
  * written.
  */
-lastSessionId?: string, createdAt: number, updatedAt: number, };
+lastSessionId?: string, createdAt: number, updatedAt: number, 
+/**
+ * When this teammate was archived, in milliseconds since the epoch;
+ * absent on a teammate who is not, and on every record from before the
+ * field. An archived teammate keeps its record, conversations, memory,
+ * files and grants, and is on no roster: its session is stopped and
+ * does not start, its jobs do not fire, colleagues cannot send it
+ * anything and it uses no computer, until `persona.restore`.
+ */
+archivedAt?: number, };
 
 /**
  * A teammate's computer settings.
@@ -2878,7 +2901,16 @@ sessionCheckpoints: Array<SessionCheckpoint>,
  * Legacy v1 field. Read once into `sessionCheckpoints`; no longer
  * written.
  */
-lastSessionId?: string, createdAt: number, updatedAt: number, };
+lastSessionId?: string, createdAt: number, updatedAt: number, 
+/**
+ * When this teammate was archived, in milliseconds since the epoch;
+ * absent on a teammate who is not, and on every record from before the
+ * field. An archived teammate keeps its record, conversations, memory,
+ * files and grants, and is on no roster: its session is stopped and
+ * does not start, its jobs do not fire, colleagues cannot send it
+ * anything and it uses no computer, until `persona.restore`.
+ */
+archivedAt?: number, };
 
 /**
  * A teammate's own voice: one of a speaking model's voices.
@@ -3659,6 +3691,19 @@ usedWith?: VariableUse, };
 export type SharedSecretKind = "variable" | "login" | "passkey";
 
 /**
+ * A server another desk runs, by the last word heard from that desk.
+ */
+export type SharedTool = { id: string, name: string, 
+/**
+ * The desk that runs it.
+ */
+host: string, hostName: string, state: SpaceToolState, 
+/**
+ * This desk's teammates the host has chosen, by id.
+ */
+teammates: Array<string>, };
+
+/**
  * Which side of a conversation with the user a line came from.
  */
 export type Side = "me" | "them";
@@ -3966,6 +4011,42 @@ export type SpaceRetired = { id: string, key: string, kind: SpaceMemberKind, };
  * pairing with this desk's membership.
  */
 export type SpaceTie = { windowKey?: string, };
+
+/**
+ * One teammate on another desk, chosen for one of this desk's servers.
+ */
+export type SpaceToolGrant = { id: string, deskId: string, personaId: string, name: string, deskName: string, 
+/**
+ * Its desk is connected and still holds the admission it was chosen under.
+ */
+live: boolean, };
+
+export type SpaceToolState = "ready" | "offline" | "signIn" | "needsUpdate";
+
+/**
+ * Settings → Tools → the Space, as one desk sees it.
+ */
+export type SpaceTools = { 
+/**
+ * The Space's name.
+ */
+space: string, root: string, 
+/**
+ * This desk's id.
+ */
+here: string, 
+/**
+ * This desk's own servers, shared or not.
+ */
+local: Array<LocalTool>, 
+/**
+ * Servers other desks share with the Space.
+ */
+shared: Array<SharedTool>, 
+/**
+ * Teammates on other desks that this desk can choose now.
+ */
+choices: Array<DeskTeammate>, };
 
 /**
  * A model the desk can turn speech into text with on its own machine, which

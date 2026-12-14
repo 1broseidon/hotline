@@ -179,7 +179,7 @@ describe("discovered desks on Add a desk", () => {
 		expect(rows).toEqual(["Grizzly", "Studio"]);
 		expect(text()).not.toContain("On this network");
 		// A nearby invitation never offers direct access. The desktop invitation stays first.
-		expect(text()).toContain("Settings › Desks › Pair a desktop");
+		expect(text()).toContain("Settings › Devices › Pair a desktop");
 		expect(text().indexOf("Paste an invitation")).toBeLessThan(text().indexOf("Nearby"));
 		expect(text()).toContain("Link teammates only");
 		expect(text()).toContain("Finish setup");

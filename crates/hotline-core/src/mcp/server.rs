@@ -2924,6 +2924,7 @@ mod tests {
             last_session_id: None,
             created_at: 1_700_000_000_000,
             updated_at: 1_700_000_000_000,
+            archived_at: None,
         }
     }
 

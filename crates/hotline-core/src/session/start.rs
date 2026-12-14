@@ -34,6 +34,7 @@ impl Room {
         say: bool,
     ) -> Result<SessionInfo, String> {
         let _working = self.working()?;
+        self.not_archived(persona_id)?;
         let capability = self.capability_lease(persona_id);
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;
@@ -438,7 +439,13 @@ impl Room {
     /// consent to collaborate is not authority this ends: only the person
     /// takes it away (see [`super::consent`]).
     pub fn invalidate(&self, persona_id: &str) -> Result<(), String> {
-        self.persona(persona_id)?;
+        // An archived teammate is closed already and is closed again here
+        // when it is removed; only a teammate the room does not keep is refused.
+        if let Err(unknown) = self.persona(persona_id)
+            && self.archived_persona(persona_id).is_none()
+        {
+            return Err(unknown);
+        }
         {
             let _lifecycle = lock(&self.lifecycle);
             self.capability_epoch(persona_id).invalidate();

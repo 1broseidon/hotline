@@ -942,3 +942,250 @@ async fn a_space_is_a_desk_identity_not_a_matching_name() {
     assert_eq!(read["ok"], true);
     assert!(read["result"].is_null());
 }
+
+/// The ids a fresh roster view lists, in its order.
+async fn ids_on_the_roster(client: &mut Client) -> Vec<String> {
+    let roster = client.subscribe(json!({ "view": "roster" })).await;
+    let snapshot = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, roster, "snapshot")
+        })
+        .await;
+    snapshot["snapshot"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["persona"]["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A teammate's record as the room stream holds it now.
+async fn record_in_the_room(client: &mut Client, persona_id: &str) -> Value {
+    let room = client.subscribe(json!("room")).await;
+    let snapshot = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, room, "snapshot")
+        })
+        .await;
+    snapshot["snapshot"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "persona" && event["id"] == persona_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+/// Archiving over the wire: the teammate leaves the roster view as a removed
+/// one does, a start and a message are refused with why, its reminder comes
+/// due and is not posted, and its record is kept with the stamp on it.
+/// Restoring is one command: the same id is listed again, the conversation
+/// is the one it had, and the reminder missed meanwhile is posted once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_is_archived_and_restored_over_the_wire_with_everything_it_had() {
+    let (_root, port) = open("archive").await;
+    let mut client = Client::connect(port, TOKEN).await;
+    let ada = made(&mut client, "Ada").await;
+    let bob = made(&mut client, "Bob").await;
+    let keyed = client
+        .call(
+            "credential.create",
+            json!({ "providerId": "anthropic", "label": "harness", "secret": "sk-ant-harness" }),
+        )
+        .await;
+    assert_eq!(keyed["ok"], true, "{keyed}");
+    let started = client
+        .call("session.start", json!({ "personaId": bob }))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    let reminder = client
+        .call(
+            "schedule.create",
+            json!({
+                "personaId": bob, "kind": "schedule", "when": now_ms() + 1_500,
+                "prompt": "Call Sam about the crane.", "reminder": true,
+            }),
+        )
+        .await;
+    assert_eq!(reminder["ok"], true, "{reminder}");
+    let before = record_in_the_room(&mut client, &bob).await;
+    assert!(before.get("archivedAt").is_none(), "{before}");
+
+    let roster = client.subscribe(json!({ "view": "roster" })).await;
+    let archived = client.call("persona.archive", json!({ "id": bob })).await;
+    assert_eq!(archived["ok"], true, "{archived}");
+    let removed = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, roster, "removed")
+        })
+        .await;
+    assert_eq!(removed["removed"], bob.as_str());
+    assert_eq!(
+        ids_on_the_roster(&mut client).await,
+        std::slice::from_ref(&ada)
+    );
+
+    let why =
+        "Bob is archived. Restore it from Archived, at the foot of the team list, to use it again.";
+    for (cmd, params) in [
+        ("session.start", json!({ "personaId": bob })),
+        (
+            "session.prompt",
+            json!({ "personaId": bob, "text": "Are you there?" }),
+        ),
+    ] {
+        let refused = client.call(cmd, params).await;
+        assert_eq!(refused["error"], why, "{cmd}: {refused}");
+    }
+
+    // The reminder's time passes while Bob is away.
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    let posted = |tape: &Value| {
+        tape.as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["text"] == "Call Sam about the crane.")
+            .count()
+    };
+    let tape = client.subscribe(json!({ "tape": bob })).await;
+    let away = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, tape, "snapshot")
+        })
+        .await;
+    assert_eq!(posted(&away["snapshot"]), 0, "{away}");
+    assert!(
+        away["snapshot"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["kind"] == "chapter"),
+        "the conversation it had is still read: {away}"
+    );
+    let kept = record_in_the_room(&mut client, &bob).await;
+    assert!(kept["archivedAt"].is_i64(), "{kept}");
+    let mut unstamped = kept.clone();
+    unstamped.as_object_mut().unwrap().remove("archivedAt");
+    assert_eq!(unstamped, before, "archiving changed more than the stamp");
+
+    let restored = client.call("persona.restore", json!({ "id": bob })).await;
+    assert_eq!(restored["ok"], true, "{restored}");
+    let back = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, roster, "event") && frame["event"]["persona"]["id"] == bob.as_str()
+        })
+        .await;
+    assert!(
+        back["event"]["persona"].get("archivedAt").is_none(),
+        "{back}"
+    );
+    assert_eq!(ids_on_the_roster(&mut client).await, [ada, bob.clone()]);
+    client
+        .next_where(Duration::from_secs(10), |frame| {
+            is_sub(frame, tape, "event") && frame["event"]["text"] == "Call Sam about the crane."
+        })
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let again = client.subscribe(json!({ "tape": bob })).await;
+    let now = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, again, "snapshot")
+        })
+        .await;
+    assert_eq!(posted(&now["snapshot"]), 1, "{now}");
+    let started = client
+        .call("session.start", json!({ "personaId": bob }))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+}
+
+/// A desk written before archiving, opened with "Archive a teammate after"
+/// set: every record without the stamp reads as a teammate on the team, and
+/// the desk's first look archives the one left quiet and leaves the lead, a
+/// pinned teammate and one with a job still to run. Nothing is said in
+/// anybody's conversation about it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quiet_teammate_is_archived_by_the_desk_and_those_still_in_use_are_left() {
+    let root = scratch("archive-quiet");
+    let log = hotline_core::log::Log::open(&root);
+    let room = hotline_core::log::StreamId::Room;
+    for id in ["lead", "pinned", "jobbed", "quiet"] {
+        log.append(
+            &room,
+            &json!({
+                "kind": "persona", "id": id, "name": id, "goal": "",
+                "backendId": "hotline", "cwd": root.join(id).to_string_lossy(),
+                "mcpPolicy": { "mode": "none", "serverIds": [] },
+                "sessionCheckpoints": [], "createdAt": 1, "updatedAt": 1
+            }),
+        )
+        .unwrap();
+    }
+    for (setting, value) in [
+        ("teamLead", json!("lead")),
+        ("pinnedTeammates", json!(["pinned"])),
+        ("archiveAfterDays", json!(14)),
+    ] {
+        log.append(
+            &room,
+            &json!({ "kind": "setting", "id": setting, "value": value }),
+        )
+        .unwrap();
+    }
+    log.append(
+        &room,
+        &json!({
+            "kind": "schedule", "id": "job-1", "personaId": "jobbed",
+            "when": now_ms() + 3_600_000, "prompt": "check the crane",
+            "operatorCreated": true, "nextAt": now_ms() + 3_600_000, "createdAt": 1,
+        }),
+    )
+    .unwrap();
+    drop(log);
+
+    let mut client = Client::connect(open_at(&root), TOKEN).await;
+    let roster = client.subscribe(json!({ "view": "roster" })).await;
+    let opened = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, roster, "snapshot")
+        })
+        .await;
+    assert_eq!(
+        opened["snapshot"].as_array().unwrap().len(),
+        4,
+        "a record from before the stamp is a teammate on the team: {opened}"
+    );
+
+    // The desk's first look is a few seconds after it opens.
+    let removed = client
+        .next_where(Duration::from_secs(30), |frame| {
+            is_sub(frame, roster, "removed")
+        })
+        .await;
+    assert_eq!(removed["removed"], "quiet");
+    assert_eq!(
+        ids_on_the_roster(&mut client).await,
+        ["lead", "pinned", "jobbed"]
+    );
+    assert!(
+        record_in_the_room(&mut client, "quiet").await["archivedAt"].is_i64(),
+        "the quiet teammate's record is kept"
+    );
+    let tape = client.subscribe(json!({ "tape": "quiet" })).await;
+    let said = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, tape, "snapshot")
+        })
+        .await;
+    assert_eq!(said["snapshot"], json!([]), "nothing announces it");
+}

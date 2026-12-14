@@ -1514,6 +1514,54 @@ using bounded named tools rather than the wire command table. No new
 `voice-dispatcher` tape is written; each fallback call keeps its own transcript
 ([ADR 0008](adr/0008-one-agent-thread-layer.md#5-voice-under-this-design)).
 
+### Archiving a teammate
+
+Somebody who makes a teammate for each task ends up with a team list too
+long to read, and until 0.53 the only way to shorten it was to delete, which
+loses the conversation. So a teammate can be archived (2026-12-14). Archiving
+is one stamp on its record in the room stream, `archivedAt`, absent on every
+other record and on every record from before it. Nothing else is touched: its
+tape, memory, folder, settings, picture, grants and jobs stay where they are.
+
+An archived teammate is on no roster. `room::roster` leaves it out, so every
+reader that asks who is on the team already treats it as away: the roster
+view sends `removed` for it, `list_teammates` does not name it, a
+colleague's `send` is refused with the reason, its session is stopped as
+removal stops one and does not start, it holds no pin and no place in the
+order while away, its own computer is stopped with its disk kept, and if it
+led the team the lead clears as it does at removal. Its jobs are kept and do
+not fire. Restoring removes the stamp and nothing else, so it is back as it
+was, pins and place included. Jobs resume by the rule a desk that slept
+already follows ([sessions.md](sessions.md)): a loop more than two hours past
+its time skips to its next one, a loop less late runs once, and a one-off
+runs once however late. There is no burst of missed runs.
+
+The desk can archive unasked: `archiveAfterDays` (never, unless the person
+chooses 2 weeks, 1 month or 3 months in Settings) archives a teammate nobody
+has used for that long, looked at when the desk opens and every minute after.
+It never takes the lead, a pinned teammate, one with a job that has not
+ended, one with a question waiting on the person, or one at work, and it
+tells nobody: the teammate is in the Archived list at the foot of the team.
+
+An archived conversation is read and nothing more. A card that was still
+waiting when its teammate was archived (a question, an approval, a
+credential, a passkey, cookies, a pause) rests as one quiet line with "Not
+answered" where its state goes and no key: the transcript decides it in the
+one place it decides a card waits, so no kind of card keeps a key. It counts
+nowhere as needing the person, since every such count is made from the
+roster, and it waits again once the teammate is restored.
+
+An archived teammate is deleted where it is: `persona.delete` takes it as it
+takes a living one, with the same cleanup. A Home move carries archived
+teammates with their stamp, so each arrives archived on the new Home; with
+the desk archiving unasked, refusing would have blocked moves for good. What
+an archived teammate left unfinished (inbox items, a waiting card) does not
+hold the move and does not travel. One whose own computer is still on does
+hold it, with the reason: restore it and turn the computer off first.
+
+What is not done yet: the phone shows no Archived list, and the window lists
+only the archived teammates of the desk on screen.
+
 ### Spaces
 
 A Space groups desks into one team. The Studio, mini and server can be
@@ -1605,7 +1653,7 @@ The window can show several desks; linking two of them lets their
 *teammates* see and message each other (ADR 0003). Connecting a window to a
 desk and linking two desks are different acts: the first is the person's
 client reaching a desk as an owner, the second a grant between the two
-desks themselves, made deliberately from Settings › Desks and ended from
+desks themselves, made deliberately from Settings › Devices and ended from
 either side.
 
 A link trusts the other desk's own Noise key, not a device key, and its
@@ -1689,7 +1737,7 @@ name with a slow amber arc going round it (`ui/src/calm.ts`). Away, the
 pill says "Can't reach desk"; unpaired, "Unpaired"; a core too old for the
 window, "Needs a newer Hotline". The pill is the one notice: the rail and
 the message box say nothing of the connection. A pane with no conversation
-has no pill and says nothing; Settings › Desks names each desk's state.
+has no pill and says nothing; Settings › Devices names each desk's state.
 Nothing flips for a blip, and coming back shows at once.
 
 ### Cards use the call without moving their authority into the model
@@ -1999,3 +2047,39 @@ view follows. Drafts, outstanding actions, calls, notifications and
 other threads stay with their original desk. If a confirmation is
 unavailable, open the teammate again from the Space roster. Older apps
 and single-desk pairings keep their existing navigation.
+
+### Sharing an MCP server with the Space
+
+A desk can share one of its own MCP servers with its Space in Settings →
+Tools. Sharing only shows the server to the other desks. Nobody can use
+it until the desk adds a teammate from another desk by name. Each
+server gets a new id in the Space. Its revision advances when its name
+or settings change. The desk's whole list has a revision too, which
+also advances when a teammate is added or removed or a server stops
+being shared. Two desks can share servers with the same name.
+The name then carries its desk's name in the teammate's session.
+
+The desk that runs a server keeps it. Its command, address, variables,
+keys and sign-ins never leave that desk. A teammate's desk connects to
+each granted server through a loopback door of its own, with a bearer
+for that one session. Both the native Hotline Agent and ACP agents use
+that door the way they use the computer gate. Each request crosses the
+existing encrypted link as a `hotline/tools` request under the
+separate `space-mcp-v1` capability. Project tools keep their own
+handler. The host checks the grant, the Space root, both admissions,
+communications and the live link on every list and call.
+
+Each desk asks the others for their shared servers when a link opens,
+when a host says its list changed, and once a minute. The last answer
+and each granted teammate's tool list are kept, so a session can start
+while the host is asleep. Calls then say the server is offline and
+nothing ran. A teammate restarts only when the servers it was started
+with no longer match what it is granted. A host going to sleep does
+not restart anyone. A teammate whose MCP servers are set to None gets
+no shared server either, and neither does a job run without MCP.
+
+Only finding servers and listing tools is retried. A call is sent once.
+Both desks record its id, the teammate, the asking desk, the host and
+the outcome. If the reply is lost, the teammate reads Outcome unknown
+with the call id, and must check what the server did before trying
+again. Phones do not see or use shared servers in this release.

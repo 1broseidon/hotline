@@ -56,6 +56,7 @@ fn room() -> (tempfile::TempDir, Arc<Room>, TeammateTools) {
         last_session_id: None,
         created_at: 1,
         updated_at: 1,
+        archived_at: None,
     };
     crate::room::append_persona(&log, &persona).unwrap();
     let room = Room::new(log, Arc::new(NoKeys));

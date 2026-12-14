@@ -12,7 +12,7 @@ import { Schedules } from "../Schedules";
 import { FolderRows, foldersNote } from "../Teammate";
 import { ComputerRows } from "./ComputerRows";
 import { ToldHint } from "./Always";
-import { McpRows, SkillRows } from "./GrantRows";
+import { McpRows, SharedServerRows, SkillRows } from "./GrantRows";
 import { InfoKey, NESTED, RowText } from "./rows";
 import { useTeammateSave } from "./save";
 import { SecretRows } from "./SecretRows";
@@ -211,6 +211,7 @@ function ToolsPage({ persona, session, roster, onShowCollaboration }: PageProps)
 			<h3 className="label">MCP servers</h3>
 			<div className="grouped">
 				<McpRows policy={persona.mcpPolicy} servers={servers} disabled={busy} onChange={(mcpPolicy) => save({ mcpPolicy })} />
+				<SharedServerRows personaId={persona.id} off={persona.mcpPolicy.mode === "none"} />
 			</div>
 			{told?.under === "tools" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 			<h3 className="label">Skills</h3>

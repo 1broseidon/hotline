@@ -265,6 +265,8 @@ export async function popupTeammateMenu(actions: {
 	/** Its chat in a window of its own, beside this one. */
 	onWindow(): void;
 	onEdit(): void;
+	/** Off the team and kept whole; it asks nothing first, since Restore undoes it. */
+	onArchive(): void;
 	onDelete(): void;
 	/** Pin or unpin, and while pinned, move along the row. Pin is disabled when the desk has its three. */
 	pin: { pinned: boolean; full: boolean; onToggle(): void; onLeft?(): void; onRight?(): void };
@@ -288,7 +290,24 @@ export async function popupTeammateMenu(actions: {
 				...(move?.onDown !== undefined ? [{ id: "move-down", text: "Move down", action: move.onDown }] : []),
 				{ id: "lead", text: lead.lead ? "Remove as lead" : "Make team lead", enabled: !(lead.lead && lead.alone), action: lead.onToggle },
 				{ item: "Separator" as const },
+				{ id: "archive", text: "Archive", action: actions.onArchive },
 				{ id: "delete", text: "Delete", action: actions.onDelete },
+			],
+		});
+		await menu.popup();
+	} catch {
+		// A browser tab has the page menu.
+	}
+}
+
+/** An archived teammate's menu: back on the team, or removed for good, which asks first as removing any teammate does. */
+export async function popupArchivedMenu(actions: { onRestore(): void; onDelete(): void }): Promise<void> {
+	try {
+		const menu = await Menu.new({
+			items: [
+				{ id: "restore", text: "Restore", action: actions.onRestore },
+				{ item: "Separator" as const },
+				{ id: "delete", text: "Delete…", action: actions.onDelete },
 			],
 		});
 		await menu.popup();

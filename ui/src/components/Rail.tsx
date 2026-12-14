@@ -20,6 +20,8 @@ import { useSpaceDesks } from "../spaces";
 import { useCalmAll } from "../calm";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
+import type { ArchivedTeammate } from "../room";
+import { ArchivedFold, useArchivedFold } from "./Archived";
 
 /**
  * Each teammate carries a vital sign rather than a status pill: the rail is
@@ -45,7 +47,13 @@ export function Rail({
 	seen,
 	onSelect,
 	onEdit,
+	onArchive,
 	onDelete,
+	archived = [],
+	archivedOpenId = null,
+	onOpenArchived,
+	onRestoreArchived,
+	onDeleteArchived,
 	onPin,
 	onArrange,
 	onLead,
@@ -73,7 +81,18 @@ export function Rail({
 	/** A teammate picked; `deskId` names its desk when that is not the desk on screen. */
 	onSelect(personaId: string, deskId?: string): void;
 	onEdit(personaId: string, deskId?: string): void;
+	/** Off the team and kept whole, until it is restored. */
+	onArchive(personaId: string, name: string, deskId?: string): void;
 	onDelete(personaId: string, name: string, deskId?: string): void;
+	/** The archived teammates of the desk on screen, folded at the list's foot. */
+	archived?: ArchivedTeammate[];
+	/** The archived teammate whose conversation is on screen. */
+	archivedOpenId?: string | null;
+	/** An archived teammate picked: its conversation opens to read. */
+	onOpenArchived?(personaId: string): void;
+	/** From an archived row's menu. */
+	onRestoreArchived?(personaId: string, name: string): void;
+	onDeleteArchived?(personaId: string, name: string): void;
 	/** Pin at a slot, or unpin with null. */
 	onPin(personaId: string, slot: number | null, deskId?: string): void;
 	/** The desk's whole order of the list under the pins, after a move. */
@@ -96,6 +115,7 @@ export function Rail({
 	updates?: ReactNode;
 }) {
 	const [tip, setTip] = useState<Tip | null>(null);
+	const [archivedUnfolded, toggleArchived, archivedPressed] = useArchivedFold(archived, archivedOpenId);
 	/* A pin moves along its desk's pins and a row along its desk's list (railDrag.ts). */
 	const list = useRef<HTMLDivElement>(null);
 	const dragOf = useRailDrag(list, () => setTip(null));
@@ -137,6 +157,22 @@ export function Rail({
 		const current = row.getAttribute("aria-current") === "true";
 		setTip({ name, line, face, entry, current, left: box.left, top: box.top, width: box.width, height: box.height });
 	};
+	const archivedFold =
+		loaded && onOpenArchived !== undefined && archived.length > 0 ? (
+			<ArchivedFold
+				archived={archived}
+				openId={archivedOpenId}
+				unfolded={archivedUnfolded}
+				pressed={archivedPressed}
+				onToggle={toggleArchived}
+				compact={compact}
+				face={compact ? FACE : 28}
+				onOpen={onOpenArchived}
+				onRestore={(id, name) => onRestoreArchived?.(id, name)}
+				onDelete={(id, name) => onDeleteArchived?.(id, name)}
+				onTip={showTip}
+			/>
+		) : null;
 	return (
 		<nav
 			aria-label="Team"
@@ -145,7 +181,7 @@ export function Rail({
 		>
 			<SpaceSwitcher compact={compact} />
 			{/* Down only: nothing in the list may make it scroll sideways (a busy face's turning ring did, on Windows). */}
-			<div ref={list} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-2 pt-1" onScroll={() => setTip(null)}>
+			<div ref={list} className="rail-list min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-2 pt-1" onScroll={() => setTip(null)}>
 				{pinned.length + rest.length === 0 ? (
 					compact || !loaded ? null :
 					<p className="px-2 py-3 text-sm text-ink-3">
@@ -180,6 +216,7 @@ export function Rail({
 											onSelect={() => onSelect(entry.persona.id, elsewhereId(row))}
 											onEdit={() => onEdit(entry.persona.id, elsewhereId(row))}
 											onWindow={() => void openChatWindow(row.deskId, entry.persona.id, entry.persona.name)}
+											onArchive={() => onArchive(entry.persona.id, entry.persona.name, elsewhereId(row))}
 											onDelete={() => onDelete(entry.persona.id, entry.persona.name, elsewhereId(row))}
 											alone={alone(row)}
 											onLead={() => onLead(entry.persona.id, entry.lead !== true, elsewhereId(row))}
@@ -214,6 +251,7 @@ export function Rail({
 									onSelect={() => onSelect(entry.persona.id, elsewhereId(row))}
 									onEdit={() => onEdit(entry.persona.id, elsewhereId(row))}
 									onWindow={() => void openChatWindow(row.deskId, entry.persona.id, entry.persona.name)}
+									onArchive={() => onArchive(entry.persona.id, entry.persona.name, elsewhereId(row))}
 									onDelete={() => onDelete(entry.persona.id, entry.persona.name, elsewhereId(row))}
 									onPin={() => onPin(entry.persona.id, pins, elsewhereId(row))}
 									onUp={moveTo(nudged(at, -1, ownRows.length))}
@@ -241,7 +279,11 @@ export function Rail({
 						{!compact && <span className="min-w-0 flex-1 truncate text-ink-2">Add teammate</span>}
 					</button>
 				)}
+				{/* Open, the archived are the list's last part and scroll with it as one list. */}
+				{archivedUnfolded && archivedFold}
 			</div>
+			{/* Closed, the fold is a row of its own under the list: teammates scroll above it and it covers none. */}
+			{!archivedUnfolded && archivedFold !== null && <div className="shrink-0 px-1 pb-2">{archivedFold}</div>}
 
 			{updates}
 			{deskCard}
@@ -284,6 +326,7 @@ function Row({
 	onSelect,
 	onEdit,
 	onWindow,
+	onArchive,
 	onDelete,
 	onPin,
 	onUp,
@@ -310,6 +353,7 @@ function Row({
 	onEdit(): void;
 	/** Opens its chat in a window of its own. */
 	onWindow(): void;
+	onArchive(): void;
 	onDelete(): void;
 	onPin(): void;
 	/** One place up or down its desk's list; absent at that end of it. */
@@ -376,6 +420,7 @@ function Row({
 					onOpen: onSelect,
 					onWindow,
 					onEdit,
+					onArchive,
 					onDelete,
 					pin: { pinned: false, full, onToggle: onPin },
 					move: { ...(onUp !== undefined ? { onUp } : {}), ...(onDown !== undefined ? { onDown } : {}) },
@@ -471,6 +516,7 @@ function PinTile({
 	onSelect,
 	onEdit,
 	onWindow,
+	onArchive,
 	onDelete,
 	onPin,
 	alone,
@@ -498,6 +544,7 @@ function PinTile({
 	onEdit(): void;
 	/** Opens its chat in a window of its own. */
 	onWindow(): void;
+	onArchive(): void;
 	onDelete(): void;
 	/** Moves it to a slot, or unpins it with null. */
 	onPin(slot: number | null): void;
@@ -556,6 +603,7 @@ function PinTile({
 					onOpen: onSelect,
 					onWindow,
 					onEdit,
+					onArchive,
 					onDelete,
 					pin: {
 						pinned: true,

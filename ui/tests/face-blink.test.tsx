@@ -142,7 +142,7 @@ test("a pinned face that blinks has a steady dot, and one with no eyes-shut pict
 					seen={{}}
 					onSelect={() => {}}
 					onEdit={() => {}}
-					onDelete={() => {}}
+					onArchive={() => {}} onDelete={() => {}}
 					onPin={() => {}}
 					onArrange={() => {}}
 					onLead={() => {}}

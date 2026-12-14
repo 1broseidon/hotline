@@ -35,6 +35,11 @@ struct Person {
     background: bool,
     created: i64,
     updated: i64,
+    /// When the teammate was archived, for one that moves archived and
+    /// arrives so. Left out for a teammate on the team, so a record with no
+    /// archived teammate is the record it was before archiving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archived: Option<i64>,
     chat: Vec<Value>,
     memory: Vec<Value>,
 }
@@ -105,6 +110,7 @@ impl Person {
             || self.name.chars().count() > 96
             || self.name.chars().any(char::is_control)
             || self.goal.len() > 256 * 1024
+            || self.archived.is_some_and(|at| at <= 0)
             || [self.model.as_deref(), self.effort.as_deref()]
                 .into_iter()
                 .flatten()
@@ -137,6 +143,7 @@ impl Person {
         persona.bubble.clone_from(&self.bubble);
         persona.created_at = self.created;
         persona.updated_at = self.updated;
+        persona.archived_at = self.archived;
         Ok(persona)
     }
 }
@@ -239,7 +246,11 @@ fn children(events: &[Value]) -> impl Iterator<Item = ThreadId> + '_ {
 
 pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
     let events = read(log, &StreamId::Room)?;
-    let roster = room::personas(&events);
+    // An archived teammate moves with the team and arrives archived: left
+    // behind, it would be lost with the desk it was on, and a desk that
+    // archives by itself could then never move.
+    let mut roster = room::personas(&events);
+    roster.extend(room::archived_personas(&events));
     let expected = |kind: &str| {
         events
             .iter()
@@ -294,24 +305,38 @@ pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
     }
     let mut people = Vec::new();
     for p in roster {
+        let archived = p.archived_at.is_some();
         if p.computer.as_ref().is_some_and(|c| c.enabled) {
-            return Err("Turn off teammates’ computers first. Their disks will stay on their original hosts.".into());
-        }
-        let inbox = read(log, &StreamId::Inbox(p.id.clone()))?;
-        let notes = read(log, &StreamId::Asides(p.id.clone()))?;
-        if inbox.iter().any(|v| {
-            crate::store::inbox::read(v).is_none_or(|i| {
-                i.held || i.fetching || i.state != crate::contract::InboxState::Closed
-            })
-        }) || notes
-            .iter()
-            .any(|v| crate::store::asides::read(v).is_none_or(|a| a.heard.is_none()))
-        {
-            return Err(NOT_IDLE.into());
+            return Err(if archived {
+                format!(
+                    "Restore {} and turn off its computer first. Its disk will stay on its original host.",
+                    linked::plain(&p.name, 64)
+                )
+            } else {
+                "Turn off teammates’ computers first. Their disks will stay on their original hosts.".into()
+            });
         }
         let tape = StreamId::Tape(p.id.clone());
-        if !log.live_cards(&tape).is_empty() {
-            return Err(NOT_IDLE.into());
+        // What waits on an archived teammate cannot be finished while it is
+        // archived, and none of it travels: a card, an open message and an
+        // unheard note are left out of the record whoever they belong to.
+        // So they hold a move only for a teammate on the team.
+        if !archived {
+            let inbox = read(log, &StreamId::Inbox(p.id.clone()))?;
+            let notes = read(log, &StreamId::Asides(p.id.clone()))?;
+            if inbox.iter().any(|v| {
+                crate::store::inbox::read(v).is_none_or(|i| {
+                    i.held || i.fetching || i.state != crate::contract::InboxState::Closed
+                })
+            }) || notes
+                .iter()
+                .any(|v| crate::store::asides::read(v).is_none_or(|a| a.heard.is_none()))
+            {
+                return Err(NOT_IDLE.into());
+            }
+            if !log.live_cards(&tape).is_empty() {
+                return Err(NOT_IDLE.into());
+            }
         }
         let chat = lines(&read(log, &tape)?, &ids)?;
         let memory = memories(&read(log, &StreamId::Loops(p.id.clone()))?)?;
@@ -329,6 +354,7 @@ pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
             background: p.background_work,
             created: p.created_at,
             updated: p.updated_at,
+            archived: p.archived_at,
             chat,
             memory,
         });

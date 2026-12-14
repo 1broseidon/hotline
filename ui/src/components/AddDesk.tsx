@@ -8,7 +8,7 @@ import { Refusal, type Refused } from "../ui/Refusal";
 import { Segmented } from "../ui/Segmented";
 import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { RelayFallback, unreachable } from "./RelayFallback";
-import { keepPairedRelay, SPACE_JOIN_NOTICE, spacedCode } from "./RemoteSection";
+import { keepPairedRelay, SPACE_JOIN_NOTICE, spacedCode } from "./ConnectionSection";
 import { Group } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
 import { FormFoot, FormRow, Footnote, PrimaryButton, Row, TextKey } from "./settings/Rows";
@@ -51,7 +51,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 	const [code, setCode] = useState<Confirmation | null>(null);
 	const [foundRefused, setFoundRefused] = useState<Refused | null>(null);
 	const space = useSpaceMembers()?.space.name;
-	const linkOnly = space ? `This links teammates only. To add the desk to ${space}, choose Add to ${space} in Desks.` : "This links teammates only. For direct access, choose Finish setup in Desks.";
+	const linkOnly = space ? `This links teammates only. To add the desk to ${space}, choose Add to ${space} in Devices.` : "This links teammates only. For direct access, choose Finish setup in Devices.";
 
 	// The local desk owns discovery, even when the selected teammate lives elsewhere.
 	const local = useDesks().some((desk) => desk.id === LOCAL_DESK) ? wireFor(LOCAL_DESK) : null;
@@ -125,7 +125,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 			setAddedRelay(
 				kept.status?.relay?.deskId === deskId
 					? `Added ${kept.relay.name} as a relay. Desks and phones can try it after a direct connection fails.`
-					: `Added ${kept.relay.name} as a relay. Choose it under Settings › Remote › Network.`,
+					: `Added ${kept.relay.name} as a relay. Choose it under Settings › Connection.`,
 			);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
@@ -153,7 +153,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 						/>
 						{code.deskId === undefined && (space ? <Footnote>{linkOnly}</Footnote> : <>
 							<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
-							<Footnote>For direct access, choose Finish setup in Desks.</Footnote>
+							<Footnote>For direct access, choose Finish setup in Devices.</Footnote>
 						</>)}
 						{refusal && <Refusal message={refusal} />}
 					</Group>
@@ -170,7 +170,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 									<span className="set-hint">{linkOnly}</span>
 								) : (
 									<>
-										<span className="set-hint selectable">On {finish?.name ?? "the other desk"}: Settings › Desks › Pair a desktop</span>
+										<span className="set-hint selectable">On {finish?.name ?? "the other desk"}: Settings › Devices › Pair a desktop</span>
 										<span className="set-hint selectable">On a server: <span className="set-mono">hotline pair --desktop --link</span></span>
 									</>
 								)}
@@ -186,7 +186,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 						{addedRelay && <Footnote tone="accent">{addedRelay}</Footnote>}
 						{refusal && <Refusal message={refusal} />}
 						{viaLink && !linking && unreachable(refusal ?? undefined) && (
-							<Footnote>On the other desk, choose a relay in Settings › Remote › Network, then make a new desktop invitation there.</Footnote>
+							<Footnote>On the other desk, choose a relay in Settings › Connection, then make a new desktop invitation there.</Footnote>
 						)}
 					</Group>
 				)}

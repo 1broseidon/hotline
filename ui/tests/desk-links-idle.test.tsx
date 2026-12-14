@@ -76,7 +76,7 @@ async function mountRail() {
 				seen={{ clementine: 1 }}
 				onSelect={() => {}}
 				onEdit={() => {}}
-				onDelete={() => {}}
+				onArchive={() => {}} onDelete={() => {}}
 				onPin={() => {}}
 				onArrange={() => {}}
 				onLead={() => {}}

@@ -123,6 +123,27 @@ and open it; closed, its edge stays in the window's left gutter so it
 can be pulled back out, and it returns at the width it had. Settings' sections stand in the same
 place at the same width.
 
+Archived teammates fold away at the rail's foot: one row, "Archived · N",
+its chevron in the faces' gutter and its word on the names' edge, in the
+third ink, there only while a teammate is archived and closed until pressed.
+Open, each is a row with its face dimmed, its name and "Archived 3 weeks
+ago", and no unread mark, vital or shortcut. A press opens its conversation
+to read, with one bar in the message box's shape and place: what was kept,
+and Restore, the pane's one filled key. Nothing else in the window names an
+archived teammate. In the faces-only rail the fold is the archive mark and
+each name waits on the hover card.
+
+Closed, the fold is a row of its own under the list: teammates scroll above
+it and it covers none, however many there are. Open, it is the list's last
+part, so teammates and archived rows are one list with one scroller and the
+fold's row scrolls with them; opened by a press, it comes to the middle of
+the rail. The settings and search pill stays where it is in both. An
+archived row's menu is Restore, a separator, Delete…: Restore puts it back
+without opening it, and Delete… asks as removing a teammate asks.
+
+In an archived conversation a card that was still waiting has no key, no
+note and no amber: it is the settled card's one line, saying "Not answered".
+
 A window narrower than 720px keeps the pane and shows the rail as faces
 only beside it, opened and closed from the same titlebar key; it is
 never dragged there, and there is no view of the rail alone and no back
@@ -141,7 +162,20 @@ row is the thing's name over one detail line (a key or a login, a command
 or a URL) and opens the thing's own page, with its fields and the way out
 (Remove, Sign out) at the foot. Nothing is edited on the row.
 
-The computer is two places. Settings › Computer is the room's word: the
+Settings' rail asks one question of every page: is it about the Space, or
+about this desk? The first group goes by the Space's own name (Space, for
+a desk in none) and holds Devices, Computers, Tools and Connection; This
+desk holds General, Providers, Voice, Skills, Secrets and Inbound; App
+holds Updates, Backup and About. A thing has one place: every desk and
+phone is on Devices, a phone once however it got there; who is paired
+with this desk is there too, and how they reach it is Connection.
+"Computer" means only a teammate's isolated computer; a teammate working
+in a folder on this Mac is Project folders, under Tools. No page or label
+says Room or Remote.
+
+The computer is two places. Settings › Computers is the Space's word:
+who has a computer and where it runs, which desks offer one, and then
+this desk's own part, the
 runtimes this machine could have as radio rows, the missing ones greyed
 with the sentence that names what is missing, and the image the desk
 wakes by default. The teammate's pane is that teammate's word: the switch,
@@ -548,6 +582,20 @@ there is one, and never in the row.
   or a shadow other than the float.
 
 ## Log
+
+- 2026-12-14 Archived (feat/archive-teammate): the fold at the rail's foot,
+  the read-only conversation with its Restore bar, Archive ahead of Remove
+  in a teammate's verbs and the rail's menu, and "Archive a teammate after"
+  in Settings › This desk › General › Conversations. Same day, after review:
+  the closed fold under the list and the open one in it, the archived row's
+  menu, and a waiting card at rest as "Not answered".
+
+- 2026-12-14 Settings around the Space (feat/space-settings): the rail's
+  groups are the Space by its name, This desk, and App. Desks and Remote's
+  device lists are one page, Devices, with one list of phones; Computer and
+  the Space's computers are Computers; Computer access is Project folders
+  under Tools; the rest of Remote is Connection, with Network's rows on the
+  page itself. No new component and no new CSS.
 
 - 2026-12-04 Settings v2 (feat/settings-v2): every Settings page is one
   anatomy in the right pane's vocabulary, replacing the cards and fold rows

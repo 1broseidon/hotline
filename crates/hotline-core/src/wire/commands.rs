@@ -19,8 +19,8 @@ use crate::{paths, room};
 use models::{remember_model, set_backend, set_config, set_model, welcome};
 use persona::{
     MobileDraft, apply_persona_update, arrange_personas, create_persona, delete_persona,
-    lead_persona, living, mobile_persona_access, mobile_persona_computer, mobile_persona_create,
-    mobile_persona_patch, pin_persona, set_mode,
+    kept_teammate, lead_persona, living, mobile_persona_access, mobile_persona_computer,
+    mobile_persona_create, mobile_persona_patch, pin_persona, set_mode,
 };
 use serde_json::{Map, Value, json};
 use settings::{update_settings, web_search_status};
@@ -370,6 +370,18 @@ pub(crate) async fn run(
             )
             .await
         }
+        Command::SpacesTools {} => Ok(json!(remote(parts)?.space_tools().await?)),
+        Command::SpacesShareTool { server, shared } => {
+            remote(parts)?.share_tool(&server, shared)?;
+            Ok(Value::Null)
+        }
+        Command::SpacesGrantTool { tool, teammate } => {
+            Ok(json!(remote(parts)?.grant_tool(&tool, &teammate)?))
+        }
+        Command::SpacesRevokeTool { grant } => {
+            remote(parts)?.revoke_tool(&grant)?;
+            Ok(Value::Null)
+        }
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
         Command::DesksGrant {
             teammate,
@@ -494,6 +506,8 @@ pub(crate) async fn run(
             }
             Ok(Value::Null)
         }
+        Command::PersonaArchive { id } => room.archive(&id).await.map(|()| Value::Null),
+        Command::PersonaRestore { id } => room.restore(&id).await.map(|()| Value::Null),
         Command::CollaborationRevoke { from, to } => {
             // Work the Always already let in stops with it: the receiver's
             // authority is revoked before the record is, and started again
@@ -807,7 +821,8 @@ pub(crate) async fn run(
             offset,
             size,
         } => {
-            living(log, &persona_id)?;
+            // A file in an archived teammate's conversation is still read.
+            kept_teammate(log, &persona_id)?;
             if let Some(edge) = size {
                 crate::sent::read_message_thumb(
                     log,
@@ -840,7 +855,8 @@ pub(crate) async fn run(
             offset,
             size,
         } => {
-            living(log, &persona_id)?;
+            // An archived teammate's face is still drawn, in the Archived list.
+            kept_teammate(log, &persona_id)?;
             match size {
                 Some(edge) => {
                     crate::session::avatar::read_thumb(log.root(), &persona_id, &hash, offset, edge)

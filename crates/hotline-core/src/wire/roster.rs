@@ -115,11 +115,26 @@ pub(super) async fn view(
                     let Ok(persona) = Persona::from_record(&event) else {
                         continue;
                     };
+                    // Archived, a teammate leaves the roster as a removed one
+                    // does, and a restore is its record without the stamp,
+                    // which lists it again below.
+                    if persona.archived_at.is_some() {
+                        let listed = personas.iter().any(|one| one.id == persona.id);
+                        personas.retain(|one| one.id != persona.id);
+                        watched.remove(&persona.id);
+                        if listed && !send(&sender, json!({ "sub": id, "removed": persona.id })) {
+                            return;
+                        }
+                        standing.settle(&log, &dirty);
+                        continue;
+                    }
                     watch(&log, &persona.id, &dirty, &mut watched);
                     dirty.mark(&persona.id);
-                    match personas.iter_mut().find(|current| current.id == persona.id) {
-                        Some(current) => *current = persona,
-                        None => personas.push(persona),
+                    if let Some(current) = personas.iter_mut().find(|current| current.id == persona.id) {
+                        *current = persona;
+                    } else {
+                        personas.push(persona);
+                        standing.settle(&log, &dirty);
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -209,6 +224,18 @@ impl Standing {
                 .filter(|event| event["kind"] == "collaboration_informed")
                 .collect(),
         }
+    }
+
+    /// Reads the pins and the order again, marking each row whose standing
+    /// moved: a teammate archived or restored changes who the stored lists
+    /// name without a setting being written.
+    fn settle(&mut self, log: &Log, dirty: &Dirty) {
+        let pins = room::pinned_teammates(log);
+        mark_moved(&self.pins, &pins, dirty);
+        self.pins = pins;
+        let order = room::team_order(log);
+        mark_moved(&self.order, &order, dirty);
+        self.order = order;
     }
 
     /// Takes in an Always record, marking its receiver's row. False when

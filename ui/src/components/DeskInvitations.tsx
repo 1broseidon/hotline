@@ -1,54 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { useDesks, wireFor } from "../desks";
 import type { PairingClaim, SealedPairing } from "../generated/contract";
 import { writeClipboard } from "../native";
 import { cancelPairing } from "../phonePairing";
 import { refreshSpaces } from "../spaces";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
 import type { Wire } from "../wire";
-import { SPACE_JOIN_NOTICE, spacedCode } from "./RemoteSection";
+import { SPACE_JOIN_NOTICE, spacedCode } from "./ConnectionSection";
+import type { RemoteAccess } from "./remoteAccess";
 import { Group } from "./settings/Group";
 import { Footnote, Glyph, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
 type Invite = { pairing: SealedPairing; kind: "desktop" | "desk" };
 
-/** Always this computer's listener, even while the person is talking to a teammate elsewhere. */
-export function DeskInvitations() {
-	const local = useDesks().find((desk) => desk.kind === "local");
-	const wire = local && wireFor(local.id);
+/**
+ * Always this computer's listener, even while the person is talking to a
+ * teammate elsewhere. It reads remote access through the page's one read
+ * (`remote`), so an invitation closes the moment that read sees it go off.
+ */
+export function DeskInvitations({ remote }: { remote: RemoteAccess }) {
+	const { wire, status } = remote;
 	const [allowed, setAllowed] = useState(false);
-	const [enabled, setEnabled] = useState<boolean | null>(null);
-	const [relayOnly, setRelayOnly] = useState(false);
-	const [problem, setProblem] = useState<Refused | null>(null);
 	// A seat paired before 0.53 keeps its existing links, but can't issue invitations.
 	useEffect(() => wire?.onConnection(() => setAllowed(wire.can("deskInvitations"))), [wire]);
-	useEffect(() => {
-		if (!wire || !allowed) return;
-		let active = true;
-		let reading = false;
-		const refresh = async () => {
-			if (reading) return;
-			reading = true;
-			try {
-				const status = await wire.command("remote.status", {});
-				if (!active) return;
-				setEnabled(status.enabled);
-				setRelayOnly(status.relay?.linksRelayOnly === true);
-				setProblem(status.enabled && status.error ? { message: "Check Remote access", detail: status.error } : null);
-			} catch (e) {
-				if (active) setProblem(refused("Couldn't read remote access", e));
-			} finally { reading = false; }
-		};
-		void refresh();
-		const timer = setInterval(() => void refresh(), 2000);
-		return () => { active = false; clearInterval(timer); };
-	}, [allowed, wire]);
-	if (!wire || !allowed || (enabled === null && !problem)) return null;
+	const problem: Refused | null = status
+		? status.enabled && status.error ? { message: "Check Remote access", detail: status.error } : null
+		: remote.error;
+	if (!wire || !allowed || (!status && !problem)) return null;
 	return (
 		<Group title="Invite from this desk">
-			{problem ? <Refusal {...problem} /> : !enabled ? (
-				<Footnote>Turn on Remote access in Settings › Remote to invite another computer.</Footnote>
-			) : <InviteActions wire={wire} relayOnly={relayOnly} />}
+			{problem ? <Refusal {...problem} /> : !status?.enabled ? (
+				<Footnote>Turn on Remote access in Settings › Connection to invite another computer.</Footnote>
+			) : <InviteActions wire={wire} relayOnly={status.relay?.linksRelayOnly === true} />}
 		</Group>
 	);
 }

@@ -749,3 +749,38 @@ fn a_space_member_record_reads_back_as_it_was_signed_and_its_commands_round_trip
     assert_eq!(read.members.desks[0].state, SpaceDeskState::NeedsUpdate);
     assert_eq!(serde_json::to_value(&read).unwrap(), answer);
 }
+
+/// Archiving adds one optional stamp to a teammate and two commands. A
+/// record from before it reads as a teammate that is not archived, and one
+/// that is not archived is written without the stamp, so an older reader and
+/// the room stream see the record they always did.
+#[test]
+fn archiving_is_an_additive_stamp_on_a_teammate_and_two_commands() {
+    let before = json!({
+        "id": "ada", "name": "Ada", "goal": "", "backendId": "hotline", "cwd": "/tmp/ada",
+        "mcpPolicy": {"mode": "none", "serverIds": []},
+        "sessionCheckpoints": [], "createdAt": 1, "updatedAt": 2,
+    });
+    let mut ada = Persona::from_record(&before).unwrap();
+    assert_eq!(ada.archived_at, None);
+    assert!(json!(ada).get("archivedAt").is_none());
+    ada.archived_at = Some(3);
+    let kept = json!(ada);
+    assert_eq!(kept["archivedAt"], 3);
+    assert_eq!(Persona::from_record(&kept).unwrap(), ada);
+
+    for (wire, command) in [
+        (
+            "persona.archive",
+            Command::PersonaArchive { id: "ada".into() },
+        ),
+        (
+            "persona.restore",
+            Command::PersonaRestore { id: "ada".into() },
+        ),
+    ] {
+        let frame = json!({"cmd": wire, "params": {"id": "ada"}});
+        assert_eq!(serde_json::to_value(&command).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<Command>(frame).unwrap(), command);
+    }
+}

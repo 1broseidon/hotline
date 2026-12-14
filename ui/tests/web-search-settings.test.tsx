@@ -46,7 +46,8 @@ beforeEach(() => {
 	sent = [];
 	providers = [hosted("parallel", "Parallel"), hosted("exa", "Exa"), { provider: "searxng", name: "SearXNG", enabled: false, hasKey: false, takesUrl: true }];
 	const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: Params) => {
-		sent.push({ cmd, params });
+		// The Space's part of Tools reads its own state; it is not web search's.
+		if (cmd !== "spaces.tools") sent.push({ cmd, params });
 		return desk(cmd, params);
 	}) as unknown as typeof wire.command);
 	restore = () => command.mockRestore();

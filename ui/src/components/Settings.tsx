@@ -29,7 +29,7 @@ import { SecretsSection } from "./Secrets";
 import { ShortcutsSection } from "./Shortcuts";
 import { SkillsSection } from "./Skills";
 import { UpdatesSection } from "./UpdatesSection";
-import { RemoteSection } from "./RemoteSection";
+import { ConnectionSection } from "./ConnectionSection";
 import { DesksSection } from "./DesksSection";
 import { AddDesk } from "./AddDesk";
 import { type Desk, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
@@ -69,33 +69,35 @@ export type SettingsSection =
 type Glyph = (props: { className?: string }) => ReactNode;
 
 /**
- * The rail's pages, in small groups, each with its glyph (owner 2026-12-04,
- * settings v2): who you are and where, what teammates run on, what reaches
- * in and out, and the app itself. Keyboard shortcuts stands in the dock.
+ * The rail's pages, in three groups, each page with its glyph (owner
+ * 2026-12-14, settings around the Space). One question places a page: is it
+ * about the Space, or about this desk? The Space's group goes by the
+ * Space's own name: its devices, its teammates' computers, its tools, and
+ * how it is reached. Then what this desk keeps for itself, and the app.
+ * The ids are older than the titles (`desks` is Devices, `computer` is
+ * Computers, `remote` is Connection): links, hotkeys and the menu open
+ * pages by id. Keyboard shortcuts stands in the dock.
  */
-const RAIL: { label?: string; items: { id: SettingsSection; title: string; glyph: Glyph }[] }[] = [
+const SPACE_GROUP = "space";
+const RAIL: { label: string; items: { id: SettingsSection; title: string; glyph: Glyph }[] }[] = [
 	{
+		label: SPACE_GROUP,
+		items: [
+			{ id: "desks", title: "Devices", glyph: DesksIcon },
+			{ id: "computer", title: "Computers", glyph: ComputerIcon },
+			{ id: "tools", title: "Tools", glyph: ToolsIcon },
+			{ id: "remote", title: "Connection", glyph: DeviceIcon },
+		],
+	},
+	{
+		label: "This desk",
 		items: [
 			{ id: "general", title: "General", glyph: SettingsIcon },
-			{ id: "desks", title: "Desks", glyph: DesksIcon },
-		],
-	},
-	{
-		label: "Teammates",
-		items: [
 			{ id: "providers", title: "Providers", glyph: SparkleIcon },
 			{ id: "voice", title: "Voice", glyph: VoiceIcon },
-			{ id: "tools", title: "Tools", glyph: ToolsIcon },
 			{ id: "skills", title: "Skills", glyph: SkillsIcon },
-			{ id: "computer", title: "Computer", glyph: ComputerIcon },
-		],
-	},
-	{
-		label: "Access",
-		items: [
 			{ id: "secrets", title: "Secrets", glyph: LockIcon },
 			{ id: "inbound", title: "Inbound", glyph: InboxIcon },
-			{ id: "remote", title: "Remote", glyph: DeviceIcon },
 		],
 	},
 	{
@@ -135,6 +137,9 @@ export function SettingsRail({
 }) {
 	const desks = useSpaceDesks();
 	const here = useActiveDesk();
+	const space = useActiveSpace();
+	// A desk in no Space yet still has the pages; their group says what they are for.
+	const spaceName = space && !space.ungrouped ? space.name : "Space";
 	const list = useRef<HTMLDivElement>(null);
 	// Up and down walk the pages, as a list does; Tab leaves the rail.
 	const walk = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -157,13 +162,13 @@ export function SettingsRail({
 			)}
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows walk the buttons inside; each is its own key. */}
 			<div ref={list} className="set-rail-list min-h-0 flex-1 overflow-y-auto px-2 pb-2" onKeyDown={walk}>
-				{RAIL.map((group) => (
-					<section key={group.label ?? "top"} className="set-rail-group" aria-label={group.label}>
-						{group.label !== undefined && (
-							<p className="set-rail-label" aria-hidden="true">
-								{group.label}
-							</p>
-						)}
+				{RAIL.map((group) => {
+					const label = group.label === SPACE_GROUP ? spaceName : group.label;
+					return (
+					<section key={group.label} className="set-rail-group" aria-label={label}>
+						<p className="set-rail-label" aria-hidden="true">
+							{label}
+						</p>
 						{group.items.map((one) => (
 							<button
 								key={one.id}
@@ -177,7 +182,8 @@ export function SettingsRail({
 							</button>
 						))}
 					</section>
-				))}
+					);
+				})}
 			</div>
 			<SettingsDock section={section} onSection={onSection} onBack={onBack} />
 		</nav>
@@ -355,11 +361,11 @@ export function Settings({
 	section: SettingsSection;
 	onSection?: (section: SettingsSection) => void;
 	onBack?: () => void;
-	/** Desks' page Add a desk is open in Desks' place (task-606). */
+	/** Add a desk is open in the Devices page's place (task-606). */
 	addingDesk?: DeskSetup;
-	/** Opens Add a desk under Desks. */
+	/** Opens Add a desk under Devices. */
 	onAddDesk?: (target?: DeskTarget) => void;
-	/** Add a desk's way back, to Desks. */
+	/** Add a desk's way back, to Devices. */
 	onDesksBack?: () => void;
 	/** Owner pairing finished; review Space membership separately. */
 	onDeskAdded?: (deskId: string) => void;
@@ -410,6 +416,8 @@ export function Settings({
 					onKeepDays={(days) => general("Couldn't save the days", { inboxKeepDays: days })}
 					quietTurns={settings.quietTurnsPerHour}
 					onQuietTurns={(turns) => general("Couldn't save the pause", { quietTurnsPerHour: turns })}
+					archiveAfterDays={settings.archiveAfterDays}
+					onArchiveAfter={(days) => void general("Couldn't change when teammates are archived", { archiveAfterDays: days })}
 					linkPreviews={settings.linkPreviews}
 					onLinkPreviews={(on) => general("Couldn't change link previews", { linkPreviews: on ? null : false })}
 					onBackend={(id) => general("Couldn't change the agent", { defaultBackendId: id })}
@@ -422,7 +430,7 @@ export function Settings({
 			);
 		case "desks":
 			return addingDesk && (addingDesk === true || "deskId" in addingDesk) ? (
-				<AddDesk finish={addingDesk === true ? undefined : addingDesk} back={{ label: "Desks", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
+				<AddDesk finish={addingDesk === true ? undefined : addingDesk} back={{ label: "Devices", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
 			) : (
 				<DesksSection review={addingDesk ? addingDesk.review : undefined} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
 			);
@@ -451,12 +459,12 @@ export function Settings({
 		case "inbound":
 			return <InboundSection team={team} scope={scope} onBack={onBack} />;
 		case "remote": {
-			// Even on another member's conversation the local desk hosts the Space QR.
-			const local = space && !space.ungrouped && !space.unverified && space.deskIds.includes(LOCAL_DESK) ? space : undefined;
+			// Connection is this computer's. On a desk of another Space, say where that desk's is set.
+			const local = space && !space.ungrouped && !space.unverified && space.deskIds.includes(LOCAL_DESK);
 			if (!local && here?.kind !== "local") {
-				return <ElsewhereRemoteNote deskId={here?.id} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} />;
+				return <ElsewhereConnectionNote deskId={here?.id} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} />;
 			}
-			return <RemoteSection key={local?.id} space={local} scope={scope} onBack={onBack} />;
+			return <ConnectionSection scope={scope} onBack={onBack} />;
 		}
 		case "updates":
 			return <UpdatesSection scope={scope} onBack={onBack} />;
@@ -497,15 +505,15 @@ function useScope(): Scope {
 }
 
 /**
- * Outside the local Space the page has no desk here to host a QR. Say
- * where that is done instead, on that desk: a server by these commands, a
- * desktop app on its own Remote page. Until its hello says which, the page
+ * Outside the local Space the page has no desk here to set. Say where its
+ * phones are paired instead, on that desk: a server by these commands, a
+ * desktop app on its own Devices page. Until its hello says which, the page
  * only says it is done there.
  */
-function ElsewhereRemoteNote({ deskId, deskName, scope, onBack }: { deskId: string | undefined; deskName: string; scope: Scope; onBack?: (() => void) | undefined }) {
+function ElsewhereConnectionNote({ deskId, deskName, scope, onBack }: { deskId: string | undefined; deskName: string; scope: Scope; onBack?: (() => void) | undefined }) {
 	const kind = useRemoteKind(deskId);
 	return (
-		<SettingsPage title="Remote" scope={scope?.desk} docs="server/pair/" onBack={onBack}>
+		<SettingsPage title="Connection" scope={scope?.desk} docs="server/pair/" onBack={onBack}>
 			<Group title={`On ${deskName === "" ? "that desk" : deskName}`}>
 				{kind === "server" ? (
 					<>
@@ -514,7 +522,7 @@ function ElsewhereRemoteNote({ deskId, deskName, scope, onBack }: { deskId: stri
 						<Row mono title="hotline revoke" detail="Remove one" />
 					</>
 				) : kind === "desktop" ? (
-					<Row title="Settings › Remote" detail="Pair or revoke phones" />
+					<Row title="Settings › Devices" detail="Pair or revoke phones" />
 				) : (
 					<Row title="Pair and revoke phones" detail="Only on that desk" />
 				)}

@@ -43,8 +43,8 @@ export type SettingsReturn = SettingsSection | "inbox";
  * line, opening its own page in the menu's place as Search does from the
  * menu: Folders, Computer, Secrets, Tools, Schedules (./teammate/Pages),
  * and the inbox. The verbs close it, as under the menu's tree: a fresh
- * chapter, the pin, and removing, which asks through the system dialog
- * like the rail does.
+ * chapter, the pin, archiving, which hides the teammate and keeps all it has,
+ * and removing, which asks through the system dialog like the rail does.
  */
 export function Teammate({
 	persona,
@@ -186,6 +186,20 @@ export function Teammate({
 			.command("chapter.start_fresh", { personaId: persona.id })
 			.catch((error: Error) => setRefusal(error.message))
 			.finally(() => setChapterBusy(false));
+	};
+
+	// Archiving asks nothing first: Restore, in the rail's Archived list, undoes it.
+	const archive = async () => {
+		if (busy) return;
+		setBusy(true);
+		setRefusal(null);
+		try {
+			await wire.command("persona.archive", { id: persona.id });
+			onDeleted();
+		} catch (error) {
+			setRefusal(error instanceof Error ? error.message : String(error));
+			setBusy(false);
+		}
 	};
 
 	const remove = async () => {
@@ -342,6 +356,15 @@ export function Teammate({
 						onClick={() => void togglePin()}
 					>
 						{pinned ? "Unpin" : "Pin to top"}
+					</button>
+					<button
+						type="button"
+						className="control"
+						disabled={busy}
+						title={`Hides ${persona.name} from the rail. Conversations, memory and files are kept.`}
+						onClick={() => void archive()}
+					>
+						Archive
 					</button>
 					<button type="button" className="control" data-danger disabled={busy} onClick={() => void remove()}>
 						Remove teammate…

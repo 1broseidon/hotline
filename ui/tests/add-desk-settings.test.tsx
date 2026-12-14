@@ -95,37 +95,37 @@ const current = () => container.querySelector('.set-rail-item[aria-current="true
 
 describe("Add a desk", () => {
 	/* Owner, 2026-12-11: "why does add a desk close the settings menu and show the agent rail".
-	 * It is a page under Settings › Desks, as Pair a relay is under Remote. */
-	test("from Settings › Desks stays in settings, with the settings rail, and its way back is to Desks", async () => {
+	 * It is a page under Settings › Desks, as Pair a relay is under Connection. */
+	test("from Settings › Devices stays in settings, with the settings rail, and its way back is to Devices", async () => {
 		setUp = true;
 		await act(async () => root!.render(<App />));
 		await settle();
 		await press(container.querySelector('button[aria-label="Settings"]'));
-		await press(byWords(".set-rail-item", "Desks"));
-		expect(title()).toBe("Desks");
+		await press(byWords(".set-rail-item", "Devices"));
+		expect(title()).toBe("Devices");
 
 		await press(byWords(".set-add", "Add a desk"));
 		expect(title()).toBe("Add a desk");
 		expect(settingsRail()).not.toBeNull();
 		expect(teamRail()).toBeNull();
-		expect(current()).toBe("Desks");
-		expect(container.querySelector(".set-back")?.textContent).toBe("Desks");
+		expect(current()).toBe("Devices");
+		expect(container.querySelector(".set-back")?.textContent).toBe("Devices");
 
 		await press(container.querySelector(".set-back"));
-		expect(title()).toBe("Desks");
+		expect(title()).toBe("Devices");
 		expect(settingsRail()).not.toBeNull();
 
 		// Cancel is the same way back; another section leaves the page behind.
 		await press(byWords(".set-add", "Add a desk"));
 		await press(byWords("button", "Cancel"));
-		expect(title()).toBe("Desks");
+		expect(title()).toBe("Devices");
 		await press(byWords(".set-add", "Add a desk"));
-		await press(byWords(".set-rail-item", "Remote"));
-		await press(byWords(".set-rail-item", "Desks"));
-		expect(title()).toBe("Desks");
+		await press(byWords(".set-rail-item", "Connection"));
+		await press(byWords(".set-rail-item", "Devices"));
+		expect(title()).toBe("Devices");
 	});
 
-	test("from the welcome opens Settings › Desks with Add a desk showing, and back from settings is the welcome", async () => {
+	test("from the welcome opens Settings › Devices with Add a desk showing, and back from settings is the welcome", async () => {
 		setUp = false;
 		await act(async () => root!.render(<App />));
 		await settle();
@@ -133,9 +133,9 @@ describe("Add a desk", () => {
 		await press(byWords("button", "Connect"));
 		expect(title()).toBe("Add a desk");
 		expect(settingsRail()).not.toBeNull();
-		expect(current()).toBe("Desks");
+		expect(current()).toBe("Devices");
 		await press(container.querySelector(".set-back"));
-		expect(title()).toBe("Desks");
+		expect(title()).toBe("Devices");
 		await press(container.querySelector('button[aria-label="Back to the team"]'));
 		expect(container.textContent).toContain("Welcome to Hotline");
 	});

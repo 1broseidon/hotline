@@ -171,7 +171,7 @@ describe("the rail", () => {
 					seen={{}}
 					onSelect={() => {}}
 					onEdit={() => {}}
-					onDelete={() => {}}
+					onArchive={() => {}} onDelete={() => {}}
 					onPin={() => {}}
 					onArrange={() => {}}
 					onLead={() => {}}

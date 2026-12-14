@@ -744,6 +744,16 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// kept for its id.
     fn forget(&self, persona_id: &str);
 
+    /// Archives a teammate: stopped and off the roster, with everything it
+    /// has kept (`Room::archive`).
+    async fn archive(&self, _persona_id: &str) -> Result<(), String> {
+        Err("This room cannot archive a teammate.".into())
+    }
+    /// Puts an archived teammate back on the roster (`Room::restore`).
+    async fn restore(&self, _persona_id: &str) -> Result<(), String> {
+        Err("This room cannot restore a teammate.".into())
+    }
+
     /// Test harnesses without a runtime return conservative, explicit defaults.
     async fn computer_capacity(&self) -> hotline_contract::ComputerCapacity {
         hotline_contract::ComputerCapacity {

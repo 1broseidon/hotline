@@ -171,6 +171,7 @@ fn room() -> (tempfile::TempDir, Arc<Room>, TeammateTools) {
         last_session_id: None,
         created_at: 1,
         updated_at: 1,
+        archived_at: None,
     };
     let mut record = serde_json::to_value(persona).unwrap();
     record["kind"] = json!("persona");

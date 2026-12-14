@@ -1,15 +1,17 @@
-//! Local capacity is offered explicitly to one Home. A remote claim
-//! occupies the single offered slot until the disk is known to be stopped.
+//! Local capacity is offered explicitly to one Space. Any admitted desk of
+//! it may place its own teammates here. A claim occupies the single running
+//! slot until the disk is known to be stopped.
 use super::*;
 use crate::computer::runtime::Runtime;
 
 const DISKS: usize = 8;
 
 impl Remote {
+    /// Turning an offer off never depends on the Space still being valid:
+    /// capacity can always be withdrawn.
     pub(crate) async fn offer_space(
         self: &Arc<Self>,
         root: &str,
-        home: &HostPin,
         enabled: bool,
     ) -> Result<(), String> {
         let target = if enabled {
@@ -17,12 +19,12 @@ impl Remote {
         } else {
             self.catalogue()?.offer.ok_or(INVALID)?
         };
-        if target.root != root || &target.home != home {
+        if target.root != root {
             return Err(INVALID.into());
         }
         self.edit_book(|b| {
             if !enabled {
-                if b.offer.as_ref() != Some(&target) {
+                if b.offer.as_ref().is_none_or(|o| o.root != target.root) {
                     return Err(INVALID.into());
                 }
                 b.fence = b.fence.checked_add(1).ok_or(STORAGE)?;
@@ -30,7 +32,10 @@ impl Remote {
                     disk.epoch = disk.epoch.checked_add(1).ok_or(STORAGE)?;
                 }
             }
-            b.offer = enabled.then_some(target);
+            b.offer = enabled.then_some(Offer {
+                home: None,
+                ..target
+            });
             Ok(())
         })?;
         if !enabled {
@@ -42,35 +47,37 @@ impl Remote {
 
     fn offered(&self, a: &Authority) -> Result<(), String> {
         self.authority(a, false)?;
-        if self.catalogue()?.offer.as_ref() != Some(a) {
+        if !self.catalogue()?.offer.is_some_and(|o| o.covers(a)) {
             return Err(DENIED.into());
         }
-        if a.home != a.host {
-            self.compute_peer(&a.home, &a.root)?;
+        if a.controller != a.host {
+            self.compute_peer(&a.controller, &a.root)?;
         }
         Ok(())
     }
 
     fn origin_generation(&self, a: &Authority) -> Result<u64, String> {
-        if a.home == a.host {
+        if a.controller == a.host {
             Ok(0)
         } else {
-            self.compute_peer(&a.home, &a.root)
+            self.compute_peer(&a.controller, &a.root)
         }
     }
 
+    /// The teammate must still live on the controlling desk, as that desk
+    /// last told this one over the link.
     fn can_host(&self, a: &Authority, who: &str) -> bool {
         if self.offered(a).is_err() {
             return false;
         }
-        if a.home == a.host {
+        if a.controller == a.host {
             return self
                 .agents()
                 .is_ok_and(|agents| crate::room::roster(&agents.log).iter().any(|p| p.id == who));
         }
         self.link_registry()
             .ok()
-            .and_then(|l| l.roster(&a.home.desk))
+            .and_then(|l| l.roster(&a.controller.desk))
             .is_some_and(|r| r.iter().any(|p| p.persona_id == who))
     }
 
@@ -280,7 +287,7 @@ impl Remote {
             return Err(DENIED.into());
         }
         let disk = self.edit_book(|book| {
-            if book.offer.as_ref() != Some(a) {
+            if !book.offer.as_ref().is_some_and(|o| o.covers(a)) {
                 return Err(DENIED.into());
             }
             if existing.is_none() && book.fence != epoch {
@@ -319,7 +326,7 @@ impl Remote {
                 disk.created,
                 |proof| {
                     self.edit_book(|b| {
-                        if b.offer.as_ref() != Some(a) {
+                        if !b.offer.as_ref().is_some_and(|o| o.covers(a)) {
                             return Err(DENIED.into());
                         }
                         proof.clone_into(&mut b.disks.get_mut(id).ok_or(STORAGE)?.proof);
@@ -338,7 +345,7 @@ impl Remote {
         }
         if self
             .edit_book(|b| {
-                if b.offer.as_ref() != Some(a) {
+                if !b.offer.as_ref().is_some_and(|o| o.covers(a)) {
                     return Err(DENIED.into());
                 }
                 let disk = b.disks.get_mut(id).ok_or(STORAGE)?;
@@ -436,13 +443,16 @@ impl Remote {
 
     pub(crate) async fn resume_hosted(&self, id: &str) -> Result<(), String> {
         let _host = self.compute.hosting.lock().await;
-        let a = self.here()?;
+        let here = self.here()?;
         self.edit_book(|b| {
-            if b.offer.as_ref() != Some(&a) {
+            if b.offer
+                .as_ref()
+                .is_none_or(|o| (&o.root, &o.host) != (&here.root, &here.host))
+            {
                 return Err(DENIED.into());
             }
             let d = b.disks.get_mut(id).ok_or(STORAGE)?;
-            if d.authority != a || d.started || !d.paused {
+            if !here.covers(&d.authority) || d.started || !d.paused {
                 return Err(INVALID.into());
             }
             d.epoch = d.epoch.checked_add(1).ok_or(STORAGE)?;

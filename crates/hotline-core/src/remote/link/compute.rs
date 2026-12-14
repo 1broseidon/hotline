@@ -1,6 +1,8 @@
-//! A Space computer has one controller and one place its disk lives.
-//! Placement is committed on Home before a start is transmitted. A lost
-//! reply, disabled host or missing disk can never send it somewhere else.
+//! A Space computer has one controller and one place its disk lives. The
+//! controller is the desk its teammate lives on; a host offers capacity to
+//! the whole Space, so any desk's teammate can use any offered desk.
+//! Placement is committed on the controller before a start is transmitted.
+//! A lost reply, disabled host or missing disk can never send it elsewhere.
 mod host;
 mod place;
 mod route;
@@ -21,24 +23,44 @@ const OFFLINE: &str = "Waiting for the assigned desk to reconnect. Its computer 
 const NO_HOST: &str = "No desk can host this computer yet. Offer a desk with a running container runtime, 2 CPUs and 4 GB of memory.";
 const INVALID: &str = "The Space or its members changed. Open Space computers again.";
 const STORAGE: &str = "The computer’s storage could not be verified. It has been left in place.";
-const DENIED: &str = "This desk has not offered a computer to this Home.";
-const NO_CONTROLLER: &str = "Manage Space computers on Home.";
+const DENIED: &str = "This desk has not offered a computer to this Space.";
 const HELD: &str = "This computer already has files on another desk. Its storage stays there.";
 const DISABLED: &str = "This Space computer is turned off.";
 
+/// Who may drive one hosted computer. Beta 5 named the controller `home`
+/// on disk and on the link; the name is kept so existing books still read.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Authority {
     root: String,
-    home: HostPin,
+    #[serde(rename = "home")]
+    controller: HostPin,
     host: HostPin,
+}
+
+/// Capacity offered to a Space, never to one desk in it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Offer {
+    root: String,
+    host: HostPin,
+    /// An earlier offer named one Home. It is read and no longer kept.
+    #[serde(default, skip_serializing)]
+    home: Option<HostPin>,
+}
+
+impl Offer {
+    fn covers(&self, a: &Authority) -> bool {
+        self.root == a.root && self.host == a.host
+    }
 }
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
     root: String,
-    home: HostPin,
+    #[serde(rename = "home")]
+    controller: HostPin,
     who: String,
     id: String,
     pin: Option<HostPin>,
@@ -49,7 +71,7 @@ impl Plan {
     fn assignment(&self) -> Option<Authority> {
         Some(Authority {
             root: self.root.clone(),
-            home: self.home.clone(),
+            controller: self.controller.clone(),
             host: self.assigned.clone()?,
         })
     }
@@ -75,7 +97,7 @@ struct Disk {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Book {
-    offer: Option<Authority>,
+    offer: Option<Offer>,
     /// Stop also fences a start in flight before the first reservation.
     #[serde(default)]
     fence: u64,
@@ -199,9 +221,13 @@ impl Remote {
         load(&self.root)
     }
 
-    fn compute_members(&self) -> Result<(Members, HostPin, HostPin), String> {
+    /// No new placement or start while Home is moving: the team that
+    /// controls a computer may be between desks.
+    fn compute_members(&self) -> Result<(Members, HostPin), String> {
+        if home_pending(&self.root) {
+            return Err(OFFLINE.into());
+        }
         let (_, members, key) = self.membership().ok_or(INVALID)?;
-        let home = self.home_member(&members).ok_or(NO_CONTROLLER)?;
         let me = pin(members.trusts(&key).ok_or(INVALID)?);
         if me.desk != self.status_desktop_id()
             || !members.comms
@@ -214,24 +240,37 @@ impl Remote {
         {
             return Err(INVALID.into());
         }
-        Ok((members, home, me))
+        Ok((members, me))
     }
 
-    fn here(&self) -> Result<Authority, String> {
-        let (members, home, host) = self.compute_members()?;
-        Ok(Authority {
+    fn here(&self) -> Result<Offer, String> {
+        let (members, host) = self.compute_members()?;
+        Ok(Offer {
             root: members.root().into(),
-            home,
             host,
+            home: None,
         })
     }
 
-    fn authority(&self, expected: &Authority, at_home: bool) -> Result<(), String> {
-        let (members, home, me) = self.compute_members()?;
+    /// Both ends must be admitted desks of this Space as it stands now, and
+    /// this desk must be the end the caller says it is.
+    fn authority(&self, expected: &Authority, at_controller: bool) -> Result<(), String> {
+        let (members, me) = self.compute_members()?;
+        let desk = |p: &HostPin| {
+            members
+                .desks
+                .iter()
+                .any(|m| m.kind != SpaceMemberKind::Phone && pin(m) == *p)
+        };
         if members.root() != expected.root
-            || home != expected.home
-            || me != *if at_home { &home } else { &expected.host }
-            || !members.desks.iter().any(|m| pin(m) == expected.host)
+            || me
+                != *if at_controller {
+                    &expected.controller
+                } else {
+                    &expected.host
+                }
+            || !desk(&expected.controller)
+            || !desk(&expected.host)
         {
             return Err(INVALID.into());
         }
@@ -336,10 +375,10 @@ impl ProjectChannel {
         remote.authority(a, false)?;
         let link = linked::confirmed_record(&remote.agents()?.log, desk).ok_or(INVALID)?;
         if a.root != self.root
-            || a.home.desk != desk
+            || a.controller.desk != desk
             || a.host.desk == desk
             || link.key.as_deref() != Some(&self.key)
-            || remote.compute_peer(&a.home, &a.root)? != self.generation
+            || remote.compute_peer(&a.controller, &a.root)? != self.generation
         {
             return Err(DENIED.into());
         }
@@ -348,7 +387,7 @@ impl ProjectChannel {
             .await?;
         if self.cancel.is_cancelled()
             || self.route.is_cancelled()
-            || remote.compute_peer(&a.home, &a.root)? != self.generation
+            || remote.compute_peer(&a.controller, &a.root)? != self.generation
         {
             return Err(OFFLINE.into());
         }

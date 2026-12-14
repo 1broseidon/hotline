@@ -323,7 +323,7 @@ pub(super) async fn mobile_persona_computer(
     });
     if computer.workload.is_some() && (memory.is_some() || cpus.is_some() || enabled != Some(false))
     {
-        return Err("Use Space computers on Home to change this computer.".into());
+        return Err("Change this computer in Settings → Desks → Space computers.".into());
     }
     if let Some(enabled) = enabled {
         computer.enabled = enabled;
@@ -483,7 +483,7 @@ pub(super) async fn apply_persona_update(
                 .computer
                 .is_some_and(|c| c.workload.is_some()))
     {
-        return Err("Use Space computers on Home to change this computer.".into());
+        return Err("Change this computer in Settings → Desks → Space computers.".into());
     }
     apply_persona_update_locked(log, room, id, patch, held).await
 }

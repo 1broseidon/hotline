@@ -229,7 +229,7 @@ impl Remote {
     }
 
     pub(super) fn host_generation(&self, a: &Authority) -> Result<u64, String> {
-        if a.home == a.host {
+        if a.controller == a.host {
             return Ok(0);
         }
         self.compute_peer(&a.host, &a.root)
@@ -246,7 +246,7 @@ impl Remote {
         self.authority(a, true)?;
         let generation = self.host_generation(a)?;
         let call = async {
-            if a.home == a.host {
+            if a.controller == a.host {
                 let cancel = CancellationToken::new();
                 let _guard = cancel.clone().drop_guard();
                 return self.host_request(a, who, id, action, cancel).await;

@@ -31,8 +31,8 @@ async function panel() {
 		],
 		hosted: [],
 		teammates: [
-			{ id: "jane", name: "Jane", workload: null, enabled: false, reason: null, pin: null, host: null },
-			{ id: "lucy", name: "Lucy", workload: "disk", enabled: true, reason: "Waiting for the assigned desk to reconnect.", pin: "mini", host: "mini" },
+			{ id: "jane", name: "Jane", workload: null, enabled: false, reason: null, pin: null, host: null, own: false },
+			{ id: "lucy", name: "Lucy", workload: "disk", enabled: true, reason: "Waiting for the assigned desk to reconnect.", pin: "mini", host: "mini", own: false },
 		],
 	};
 	const server: SpaceComputers = { ...device, here: "server", offering: true, hosted: [{ workload: "hosted", name: "Ada", running: true, paused: false }], teammates: [] };
@@ -95,22 +95,51 @@ test("offers, pause and resume follow the authenticated host while chat is on an
 	await press("Stop Ada on Powerhouse");
 	await press("Resume Ada on Powerhouse");
 	expect(writes()).toEqual([
-		{ here: "studio", cmd: "spaces.offer", params: { root: "root", home: { desk: "studio", admission: "a" }, enabled: true } },
+		{ here: "studio", cmd: "spaces.offer", params: { root: "root", enabled: true } },
 		{ here: "server", cmd: "spaces.stopHosted", params: { workload: "hosted" } },
 		{ here: "server", cmd: "spaces.resumeHosted", params: { workload: "hosted" } },
 	]);
 	await close();
 });
 
-test("a server answering for another Space cannot supply controls or a false Home", async () => {
-	const { press, server, device, writes, close, container } = await panel();
+test("a server answering for another Space supplies no controls and none of its teammates", async () => {
+	const { press, server, writes, close, container } = await panel();
 	server.root = "other";
-	device.home = "server";
-	server.home = "server";
+	server.teammates = [{ id: "laszlo", name: "Laszlo", workload: null, enabled: false, reason: null, pin: null, host: null, own: false }];
 	await press("Manage");
-	expect(container.textContent).toContain("Open Powerhouse");
 	expect(container.querySelector('[aria-label="Offer a computer on Powerhouse"]')).toBeNull();
-	expect(container.textContent).not.toContain("Jane");
+	expect(container.querySelector('[aria-label="Computer for Laszlo"]')).toBeNull();
+	expect(container.textContent).toContain("Teammates on Powerhouse, Mini are placed from there.");
 	expect(writes()).toHaveLength(0);
+	await close();
+});
+
+test("a teammate living on a server is placed by that server, on any desk the Space offers", async () => {
+	const { press, server, writes, close, container } = await panel();
+	server.teammates = [{ id: "laszlo", name: "Laszlo", workload: null, enabled: false, reason: null, pin: null, host: null, own: false }];
+	await press("Manage");
+	const groups = [...container.querySelectorAll("section, fieldset, [role=group]")].map((g) => g.textContent ?? "");
+	expect(groups.some((g) => g.includes("Laszlo") && !g.includes("Jane"))).toBe(true);
+	expect(container.textContent).toContain("Teammates on Mini are placed from there.");
+	await press("Computer for Laszlo");
+	await press("Studio");
+	expect(writes()).toEqual([{ here: "server", cmd: "spaces.place", params: { root: "root", personaId: "laszlo", pin: { desk: "studio", admission: "a" }, enabled: true } }]);
+	await close();
+});
+
+test("a teammate running its own computer switches to a Space computer in one choice", async () => {
+	const { press, server, writes, close, container } = await panel();
+	server.teammates = [{ id: "laszlo", name: "Laszlo", workload: null, enabled: false, reason: null, pin: null, host: null, own: true }];
+	await press("Manage");
+	expect(container.textContent).toContain("Its files stay on Powerhouse if you switch");
+	await press("Computer for Laszlo");
+	const items = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? "");
+	expect(items[0]).toStartWith("Own computer");
+	expect(items.some((item) => item.startsWith("Off"))).toBe(false);
+	await press("Own computer");
+	expect(writes()).toHaveLength(0);
+	await press("Computer for Laszlo");
+	await press("Studio");
+	expect(writes()).toEqual([{ here: "server", cmd: "spaces.place", params: { root: "root", personaId: "laszlo", pin: { desk: "studio", admission: "a" }, enabled: true } }]);
 	await close();
 });

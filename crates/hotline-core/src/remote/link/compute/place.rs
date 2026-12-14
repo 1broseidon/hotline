@@ -60,13 +60,24 @@ pub(crate) fn profile(workload: &str, enabled: bool) -> PersonaComputer {
     }
 }
 
+/// A teammate's own computer with the standard image and no folders can be
+/// swapped for a Space computer; its disk stays on this desk, unused. One
+/// with a custom image or folders carries choices a Space computer cannot.
+fn own_computer(persona: &Persona) -> bool {
+    persona
+        .computer
+        .as_ref()
+        .is_some_and(|c| c.workload.is_none() && c.enabled)
+}
+
 fn compatible(persona: &Persona) -> Option<String> {
     if persona.computer.as_ref().is_some_and(|c| {
         c.workload.is_none()
-            && (c.enabled || c.image.is_some() || c.mounts.as_ref().is_some_and(|m| !m.is_empty()))
+            && (c.image.is_some() || c.mounts.as_ref().is_some_and(|m| !m.is_empty()))
     }) {
         return Some(
-            "This teammate has a local computer. Its files and settings stay here.".into(),
+            "This teammate's own computer has a custom image or folders. Change it in the teammate's settings first."
+                .into(),
         );
     }
     if persona.folders.as_ref().is_some_and(|r| !r.is_empty())
@@ -82,15 +93,13 @@ fn compatible(persona: &Persona) -> Option<String> {
 }
 
 impl Remote {
-    fn owns_space(&self, root: &str) -> Result<HostPin, String> {
-        let (members, home, me) = self.compute_members()?;
-        if me != home {
-            return Err(NO_CONTROLLER.into());
-        }
+    /// A teammate's computer is placed by the desk the teammate lives on.
+    fn controls(&self, root: &str) -> Result<HostPin, String> {
+        let (members, me) = self.compute_members()?;
         if members.root() != root {
             return Err(INVALID.into());
         }
-        Ok(home)
+        Ok(me)
     }
 
     pub(crate) async fn plan_computer(
@@ -115,12 +124,12 @@ impl Remote {
         if !enabled {
             return Ok(profile(current.ok_or(STORAGE)?, false));
         }
-        let home = self.owns_space(root)?;
+        let controller = self.controls(root)?;
         if let Some(target) = &wanted {
             self.authority(
                 &Authority {
                     root: root.into(),
-                    home: home.clone(),
+                    controller: controller.clone(),
                     host: target.clone(),
                 },
                 true,
@@ -128,7 +137,9 @@ impl Remote {
         }
         let id = self.edit_book(|catalog| {
             if let Some(plan) = catalog.plans.get_mut(&person.id) {
-                if plan.root != root || plan.home != home || current.is_some_and(|id| plan.id != id)
+                if plan.root != root
+                    || plan.controller != controller
+                    || current.is_some_and(|id| plan.id != id)
                 {
                     return Err(INVALID.into());
                 }
@@ -148,7 +159,7 @@ impl Remote {
                 person.id.clone(),
                 Plan {
                     root: root.to_owned(),
-                    home,
+                    controller,
                     who: person.id.clone(),
                     id: id.clone(),
                     pin: wanted,
@@ -167,7 +178,7 @@ impl Remote {
             .remove(who)
             .filter(|p| p.id == id && p.who == who)
             .ok_or(STORAGE)?;
-        if plan.home != self.owns_space(&plan.root)? {
+        if plan.controller != self.controls(&plan.root)? {
             return Err(INVALID.into());
         }
         if live {
@@ -182,18 +193,14 @@ impl Remote {
         Ok(plan)
     }
 
-    async fn hosts(
-        self: &Arc<Self>,
-        members: &Members,
-        home: &HostPin,
-        me: &HostPin,
-    ) -> Vec<ComputeHost> {
-        let authority = self.here().ok();
+    /// Every desk of the Space as a host for this desk's teammates. A
+    /// phone never hosts and is not listed.
+    async fn hosts(self: &Arc<Self>, members: &Members, me: &HostPin) -> Vec<ComputeHost> {
         let host = |member: &Member| {
             let here = member.subject.id == me.desk;
             let auth = Authority {
                 root: members.root().into(),
-                home: home.clone(),
+                controller: me.clone(),
                 host: pin(member),
             };
             let mut view = ComputeHost {
@@ -202,16 +209,13 @@ impl Remote {
                 admission: member.admission.clone(),
                 state: HostState::Offline,
             };
-            let local = authority.clone();
             async move {
                 let id = Uuid::new_v4().to_string();
-                view.state = if here && let Some(a) = local {
-                    self.capacity_for(&a, &id)
+                view.state = if here {
+                    self.capacity_for(&auth, &id)
                         .await
                         .err()
                         .unwrap_or(HostState::Available)
-                } else if me != home {
-                    HostState::NotShared
                 } else if self
                     .link_registry()
                     .ok()
@@ -227,22 +231,32 @@ impl Remote {
                 view
             }
         };
-        join_all(members.desks.iter().map(host)).await
+        join_all(
+            members
+                .desks
+                .iter()
+                .filter(|m| m.kind != SpaceMemberKind::Phone)
+                .map(host),
+        )
+        .await
     }
 
     pub(crate) async fn space_computers(self: &Arc<Self>) -> Result<SpaceComputers, String> {
         let (space, members, key) = self.membership().ok_or(INVALID)?;
         let here = pin(members.trusts(&key).ok_or(INVALID)?);
         let home = self.home_member(&members);
-        let hosts = if let Some(home) = &home {
-            self.hosts(&members, home, &here).await
+        // While Home moves nothing is placed or started, and nothing probed.
+        let settled = self.compute_members().is_ok();
+        let hosts = if settled {
+            self.hosts(&members, &here).await
         } else {
             vec![]
         };
         let book = self.catalogue()?;
-        let offering = book.offer.as_ref().is_some_and(|a| {
-            a.host == here && a.root == members.root() && Some(&a.home) == home.as_ref()
-        });
+        let offering = book
+            .offer
+            .as_ref()
+            .is_some_and(|o| o.host == here && o.root == members.root());
         let hosted = book
             .disks
             .iter()
@@ -254,7 +268,7 @@ impl Remote {
             })
             .collect();
         let mut teammates = Vec::new();
-        if home.as_ref() == Some(&here) {
+        if settled {
             for persona in crate::room::roster(&self.agents()?.log) {
                 let workload = persona.computer.as_ref().and_then(|c| c.workload.clone());
                 let entry = book
@@ -305,12 +319,14 @@ impl Remote {
                         reason = choose(&hosts, pin, &here.desk).err();
                     }
                 }
+                let own = workload.is_none() && own_computer(&persona);
                 teammates.push(ComputerChoice {
                     id: persona.id,
                     name: persona.name,
                     enabled,
                     pin: pin.map(|v| v.desk.clone()),
                     host: assigned.map(|p| p.desk.clone()),
+                    own,
                     workload,
                     reason,
                 });
@@ -337,12 +353,12 @@ impl Remote {
             self.authority(&a, true)?;
             return Ok(a);
         }
-        let (members, home, me) = self.compute_members()?;
-        let hosts = self.hosts(&members, &home, &me).await;
-        let selected = choose(&hosts, plan.pin.as_ref(), &home.desk)?;
+        let (members, me) = self.compute_members()?;
+        let hosts = self.hosts(&members, &me).await;
+        let selected = choose(&hosts, plan.pin.as_ref(), &me.desk)?;
         let a = Authority {
             root: plan.root.clone(),
-            home,
+            controller: me,
             host: selected,
         };
         self.authority(&a, true)?;
@@ -474,6 +490,31 @@ mod tests {
             admission: format!("admit-{id}"),
             state,
         }
+    }
+
+    #[test]
+    fn an_offer_to_one_home_now_covers_the_whole_space() {
+        let pin = |d: &str| HostPin {
+            desk: d.into(),
+            admission: format!("admit-{d}"),
+        };
+        let old: Offer = serde_json::from_value(json!({
+            "root": "r", "home": pin("home"), "host": pin("host"),
+        }))
+        .unwrap();
+        assert!(!serde_json::to_string(&old).unwrap().contains("\"home\""));
+        for controller in ["home", "server", "host"] {
+            assert!(old.covers(&Authority {
+                root: "r".into(),
+                controller: pin(controller),
+                host: pin("host"),
+            }));
+        }
+        assert!(!old.covers(&Authority {
+            root: "other".into(),
+            controller: pin("home"),
+            host: pin("host"),
+        }));
     }
 
     #[test]

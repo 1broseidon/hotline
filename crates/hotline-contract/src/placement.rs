@@ -54,6 +54,10 @@ pub struct ComputerChoice {
     pub host: Option<String>,
     pub workload: Option<String>,
     pub reason: Option<String>,
+    /// The teammate runs its own computer on this desk. Placing a Space
+    /// computer replaces it; its files stay where they are.
+    #[serde(default)]
+    pub own: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

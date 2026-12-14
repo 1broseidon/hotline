@@ -1900,12 +1900,24 @@ simulator, a desktop window or a connected phone.
 ### An isolated computer belongs to one Space
 
 The placement picker appears under Desks after a second desk has
-joined. A previous host can still turn off its computer if its peer leaves. Merely opening Settings sends no capacity checks. Each desk can
-offer one slot to Home. The local window offers a desktop. A desktop
-owner can offer a headless server. Automatic prefers an offered peer and
-then Home. A pin waits for its exact member, including its admission.
+joined. A previous host can still turn off its computer if its peer
+leaves. Merely opening Settings sends no capacity checks. Each desk can
+offer one running slot to its Space. The local window offers a desktop.
+A desktop owner can offer a headless server. Automatic prefers an
+offered peer and then the teammate's own desk. A pin waits for its exact
+member, including its admission.
 
-Home saves the selected member before asking it to start. Once assigned,
+A teammate's computer is placed by the desk the teammate lives on, not by
+Home. Beta 5 first routed every placement through Home, so a teammate on
+a server could only reach a local runtime there; the Space's computers
+belong to the Space's whole roster. A desktop window lists its own
+teammates and those on the servers it owns, each placed through that
+server's wire, and names the other desktops whose teammates are placed
+from their own windows. No placement or start begins while Home is
+moving, because the controlling team may be between desks. An offer saved
+by Beta 5 for one Home now covers the Space.
+
+The controlling desk saves the selected member before asking it to start. Once assigned,
 the disk stays there even when stopped or unreachable. Choosing Automatic
 again keeps the disk. There is no automatic migration. The host can stop
 a workload locally and require a separate Resume before it runs again.

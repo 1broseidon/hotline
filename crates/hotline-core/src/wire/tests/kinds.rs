@@ -666,10 +666,6 @@ fn only_an_owning_desktop_can_offer_or_assign_space_computers() {
         },
         Command::SpacesOffer {
             root: "space".into(),
-            home: crate::contract::HostPin {
-                desk: "home".into(),
-                admission: "a".into(),
-            },
             enabled: true,
         },
         Command::SpacesStopHosted {

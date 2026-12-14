@@ -1514,6 +1514,40 @@ using bounded named tools rather than the wire command table. No new
 `voice-dispatcher` tape is written; each fallback call keeps its own transcript
 ([ADR 0008](adr/0008-one-agent-thread-layer.md#5-voice-under-this-design)).
 
+### Archiving a teammate
+
+Somebody who makes a teammate for each task ends up with a team list too
+long to read, and until 0.53 the only way to shorten it was to delete, which
+loses the conversation. So a teammate can be archived (2026-12-14). Archiving
+is one stamp on its record in the room stream, `archivedAt`, absent on every
+other record and on every record from before it. Nothing else is touched: its
+tape, memory, folder, settings, picture, grants and jobs stay where they are.
+
+An archived teammate is on no roster. `room::roster` leaves it out, so every
+reader that asks who is on the team already treats it as away: the roster
+view sends `removed` for it, `list_teammates` does not name it, a
+colleague's `send` is refused with the reason, its session is stopped as
+removal stops one and does not start, it holds no pin and no place in the
+order while away, its own computer is stopped with its disk kept, and if it
+led the team the lead clears as it does at removal. Its jobs are kept and do
+not fire. Restoring removes the stamp and nothing else, so it is back as it
+was, pins and place included. Jobs resume by the rule a desk that slept
+already follows ([sessions.md](sessions.md)): a loop more than two hours past
+its time skips to its next one, a loop less late runs once, and a one-off
+runs once however late. There is no burst of missed runs.
+
+The desk can archive unasked: `archiveAfterDays` (never, unless the person
+chooses 2 weeks, 1 month or 3 months in Settings) archives a teammate nobody
+has used for that long, looked at when the desk opens and every minute after.
+It never takes the lead, a pinned teammate, one with a job that has not
+ended, one with a question waiting on the person, or one at work, and it
+tells nobody: the teammate is in the Archived list at the foot of the team.
+
+What is not done yet: an archived teammate is not deleted directly (restore
+it first), a Home move is refused while any teammate is archived, the phone
+shows no Archived list, and the window lists only the archived teammates of
+the desk on screen.
+
 ### Spaces
 
 A Space groups desks into one team. The Studio, mini and server can be

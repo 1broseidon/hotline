@@ -123,6 +123,16 @@ and open it; closed, its edge stays in the window's left gutter so it
 can be pulled back out, and it returns at the width it had. Settings' sections stand in the same
 place at the same width.
 
+Archived teammates fold away at the rail's foot: one row, "Archived · N",
+its chevron in the faces' gutter and its word on the names' edge, in the
+third ink, there only while a teammate is archived and closed until pressed.
+Open, each is a row with its face dimmed, its name and "Archived 3 weeks
+ago", and no unread mark, vital or shortcut. A press opens its conversation
+to read, with one bar in the message box's shape and place: what was kept,
+and Restore, the pane's one filled key. Nothing else in the window names an
+archived teammate. In the faces-only rail the fold is the archive mark and
+each name waits on the hover card.
+
 A window narrower than 720px keeps the pane and shows the rail as faces
 only beside it, opened and closed from the same titlebar key; it is
 never dragged there, and there is no view of the rail alone and no back
@@ -548,6 +558,11 @@ there is one, and never in the row.
   or a shadow other than the float.
 
 ## Log
+
+- 2026-12-14 Archived (feat/archive-teammate): the fold at the rail's foot,
+  the read-only conversation with its Restore bar, Archive ahead of Remove
+  in a teammate's verbs and the rail's menu, and "Archive a teammate after"
+  in Settings › General › Conversations.
 
 - 2026-12-04 Settings v2 (feat/settings-v2): every Settings page is one
   anatomy in the right pane's vocabulary, replacing the cards and fold rows

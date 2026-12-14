@@ -24,7 +24,7 @@
 //!   teammate nothing has been said to or done by for that long, unless
 //!   [`Room::kept_in_view`] says it stays. Nothing announces it.
 
-use super::{Room, now_ms};
+use super::{Room, lock, now_ms};
 use crate::contract::{InboxState, Persona, SessionState};
 use crate::room;
 use crate::store::inbox as kept;
@@ -94,8 +94,16 @@ impl Room {
     }
 
     /// Refuses, by name, what was asked of an archived teammate, ahead of
-    /// its closed authority, which would not say why.
+    /// its closed authority, which would not say why. A teammate with a
+    /// session up is not archived, since archiving stops it and nothing
+    /// starts it again, so the room is read only for one that is down: a
+    /// message to a teammate at work pays nothing for this. It is the stamp
+    /// on the record that refuses, not the authority, which a desk that has
+    /// restarted holds open again.
     pub(super) fn not_archived(&self, persona_id: &str) -> Result<(), String> {
+        if lock(&self.sessions).contains_key(persona_id) {
+            return Ok(());
+        }
         match self.archived_persona(persona_id) {
             Some(archived) => Err(room::archived_words(&archived.name)),
             None => Ok(()),

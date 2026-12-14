@@ -92,6 +92,21 @@ async fn an_archived_teammate_is_stopped_and_kept_and_starts_again_once_restored
     // A press repeated after a lost answer is not an error.
     room.archive("ada").await.unwrap();
 
+    // A desk that has restarted holds every authority open again, and the
+    // stamp on the record alone still refuses, in the same words. Nothing is
+    // said into the conversation on the way.
+    room.capability_epoch("ada").activate();
+    assert_eq!(room.start("ada").await.unwrap_err(), refused);
+    assert_eq!(
+        room.prompt("ada", "and now?", None, None)
+            .await
+            .unwrap_err(),
+        refused
+    );
+    assert!(lock(&room.sessions).get("ada").is_none());
+    assert_eq!(settled(&room, "ada", 5).await.len(), said.len());
+    room.capability_epoch("ada").invalidate();
+
     room.restore("ada").await.unwrap();
     let back = room.persona("ada").unwrap();
     assert_eq!(

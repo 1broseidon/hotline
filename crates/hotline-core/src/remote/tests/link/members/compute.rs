@@ -424,8 +424,21 @@ async fn a_teammate_away_from_home_runs_its_computer_on_an_offered_desk() {
         before.hosts.iter().find(|h| h.id == me.desk).unwrap().state,
         HostState::NotShared
     );
+    // Bob first tried his own computer, on a desk with no runtime.
+    let mut own = crate::room::roster(&host.log).remove(0);
+    own.computer = Some(crate::contract::PersonaComputer {
+        enabled: true,
+        workload: None,
+        image: None,
+        memory: None,
+        cpus: None,
+        pids: None,
+        mounts: None,
+    });
+    crate::room::append_persona(&host.log, &own).unwrap();
     home.remote.offer_space(&root, true).await.unwrap();
     let view = host.remote.space_computers().await.unwrap();
+    assert!(view.teammates[0].own && view.teammates[0].reason.is_none());
     assert_eq!(view.home, Some(me.desk.clone()));
     assert_eq!(
         view.teammates

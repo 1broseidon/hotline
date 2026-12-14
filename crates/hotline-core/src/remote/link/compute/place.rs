@@ -60,13 +60,24 @@ pub(crate) fn profile(workload: &str, enabled: bool) -> PersonaComputer {
     }
 }
 
+/// A teammate's own computer with the standard image and no folders can be
+/// swapped for a Space computer; its disk stays on this desk, unused. One
+/// with a custom image or folders carries choices a Space computer cannot.
+fn own_computer(persona: &Persona) -> bool {
+    persona
+        .computer
+        .as_ref()
+        .is_some_and(|c| c.workload.is_none() && c.enabled)
+}
+
 fn compatible(persona: &Persona) -> Option<String> {
     if persona.computer.as_ref().is_some_and(|c| {
         c.workload.is_none()
-            && (c.enabled || c.image.is_some() || c.mounts.as_ref().is_some_and(|m| !m.is_empty()))
+            && (c.image.is_some() || c.mounts.as_ref().is_some_and(|m| !m.is_empty()))
     }) {
         return Some(
-            "This teammate has a local computer. Its files and settings stay here.".into(),
+            "This teammate's own computer has a custom image or folders. Change it in the teammate's settings first."
+                .into(),
         );
     }
     if persona.folders.as_ref().is_some_and(|r| !r.is_empty())
@@ -308,12 +319,14 @@ impl Remote {
                         reason = choose(&hosts, pin, &here.desk).err();
                     }
                 }
+                let own = workload.is_none() && own_computer(&persona);
                 teammates.push(ComputerChoice {
                     id: persona.id,
                     name: persona.name,
                     enabled,
                     pin: pin.map(|v| v.desk.clone()),
                     host: assigned.map(|p| p.desk.clone()),
+                    own,
                     workload,
                     reason,
                 });

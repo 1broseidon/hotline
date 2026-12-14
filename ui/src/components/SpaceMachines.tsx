@@ -90,7 +90,10 @@ export function SpaceMachines({ list, desks }: Props) {
 	const placement = (s: Scope, actor: ComputerChoice) => {
 		const person = visibleWords(actor.name);
 		const assigned = actor.host;
-		const choices: Choice[] = [{ id: "off", name: "Off" }, { id: "auto", name: "Automatic", detail: assigned ? `Keep files on ${name(assigned)}` : "Use an available desk" }];
+		const choices: Choice[] = actor.own
+			? [{ id: "own", name: "Own computer", detail: `Runs on ${name(s.view.here)}` }]
+			: [{ id: "off", name: "Off" }];
+		choices.push({ id: "auto", name: "Automatic", detail: assigned ? `Keep files on ${name(assigned)}` : "Use an available desk" });
 		for (const h of s.view.hosts) {
 			if ((!assigned || assigned === h.id) && known(h.id)?.admission === h.admission) {
 				choices.push({ id: `pin-${h.admission}`, name: name(h.id), detail: status[h.state], group: "Pin to desk" });
@@ -99,14 +102,17 @@ export function SpaceMachines({ list, desks }: Props) {
 		const select = (key: string) => {
 			const pin = s.view.hosts.find((h) => key === `pin-${h.admission}`);
 			if (!pin && key !== "off" && key !== "auto") return;
+			if (key === "off" && !actor.enabled) return;
 			void refresh(() => s.wire.command("spaces.place", {
 				root: s.view.root, personaId: actor.id, enabled: key !== "off",
 				...(actor.workload ? { workload: actor.workload } : {}), ...(pin ? { pin: target(pin) } : {}),
 			}));
 		};
 		const current = actor.pin && known(actor.pin);
-		const choice = !actor.enabled ? "off" : actor.pin ? (current ? `pin-${current.admission}` : "Unavailable") : "auto";
-		const detail = actor.reason ?? (assigned ? `Files on ${name(assigned)}` : actor.enabled ? "Assigned at first use" : undefined);
+		const choice = !actor.enabled ? (actor.own ? "own" : "off") : actor.pin ? (current ? `pin-${current.admission}` : "Unavailable") : "auto";
+		const detail = actor.reason ?? (assigned ? `Files on ${name(assigned)}`
+			: actor.enabled ? "Assigned at first use"
+			: actor.own ? `Its files stay on ${name(s.view.here)} if you switch` : undefined);
 		return (
 			<Row key={actor.id} title={person} detail={detail} tone={actor.enabled && actor.reason ? "warn" : undefined}>
 				<Picker value={choice} choices={choices} placeholder="Off" label={`Computer for ${person}`} updown

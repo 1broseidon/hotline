@@ -854,7 +854,12 @@ export type ComputerCapacity = { runtime: ComputerRuntime | null, cpus: number, 
 
 export type ComputerCapacitySource = "runtime" | "host" | "default";
 
-export type ComputerChoice = { id: string, name: string, enabled: boolean, pin: string | null, host: string | null, workload: string | null, reason: string | null, };
+export type ComputerChoice = { id: string, name: string, enabled: boolean, pin: string | null, host: string | null, workload: string | null, reason: string | null, 
+/**
+ * The teammate runs its own computer on this desk. Placing a Space
+ * computer replaces it; its files stay where they are.
+ */
+own: boolean, };
 
 /**
  * What a computer's move to split mode left for the person to decide:

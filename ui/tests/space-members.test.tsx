@@ -543,10 +543,23 @@ test("a phone paired with this desk and in the Space is one row, with both ways 
 		// The same id under another key is another phone: only the key the Space admitted is that member.
 		{ id: "iphone", name: "Impostor", role: "owner", pairedAt: Date.now(), publicKey: "another-key", kind: "phone" },
 	] };
-	const { root, group, press, button, sent, act } = await desksPage();
+	const list = dfamMembers();
+	members = { ...list, devices: [...list.devices, { id: "ipad", key: "ipad-key", name: "iPad mini", kind: "phone" }] };
+	const { container, root, group, press, button, sent, act } = await desksPage();
 	const phones = group("Phones")!;
-	expect([...phones.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["George's iPhone", "Pixel", "Impostor", "Link to"]);
-	expect(phones.querySelector(".spine-rule-count")?.textContent).toBe("3");
+	// At rest the group is only phones, and every one has a state, a name and one line under it.
+	const rows = [...phones.querySelectorAll(".set-row")];
+	expect(rows.map((row) => row.querySelector(".set-row-name")?.textContent)).toEqual(["George's iPhone", "Pixel", "Impostor", "iPad mini"]);
+	for (const row of rows) {
+		expect(row.querySelector(".set-glyph")).not.toBeNull();
+		expect(row.querySelector(".set-row-detail")?.textContent).toBeTruthy();
+	}
+	// In the Space but not paired here: the quiet ring, and the row says so.
+	expect(rowOf(phones, "iPad mini")!.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("off");
+	expect(rowOf(phones, "iPad mini")!.querySelector(".set-row-detail")?.textContent).toBe("Not linked to this desk");
+	expect(phones.querySelector(".spine-rule-count")?.textContent).toBe("4");
+	// The page's state line counts its desks (the Space's four and one not in it), then its phones.
+	expect(container.querySelector(".set-meta")?.textContent).toBe("5 desks · 4 phones · 1 needs update");
 	// Paired here only: revoked here. In the Space and paired here: one menu with both.
 	expect(button("Revoke", rowOf(phones, "Pixel")!)).toBeDefined();
 	expect(rowOf(phones, "George's iPhone")!.querySelectorAll("button")).toHaveLength(1);
@@ -559,21 +572,33 @@ test("a phone paired with this desk and in the Space is one row, with both ways 
 	await act(async () => root.unmount());
 });
 
-test("Home is a tag on its desk's row, and moving it is the row under that desk", async () => {
+test("Home is a tag on its desk's row, and moving it is in that row's menu, opening under the row", async () => {
 	home = { here: "studio", home: "studio", root: KEYS.studio, phase: "original", servers: [], backup: null, plan: null };
-	const { root, group, button, act } = await desksPage();
+	const { root, group, press, button, sent, act } = await desksPage();
 	const desks = group("Desks")!;
 	const tags = () => Object.fromEntries([...desks.querySelectorAll(".set-row")].map((row) => [row.querySelector(".set-row-name")?.textContent, row.querySelector(".set-tag")?.textContent ?? ""]));
 	expect(tags()["Mac Studio"]).toBe("This browser · Home");
 	expect(tags()["Powerhouse"]).toBe("Server");
-	// Home is not a group of its own, and its one row hangs from the desk that is Home.
+	// Home is said once at rest: no group of its own and no row of its own.
 	expect(group("Home")).toBeNull();
-	const names = [...desks.querySelectorAll(".set-row-name")].map((one) => one.textContent);
-	expect(names.indexOf("Home")).toBe(names.indexOf("Mac Studio") + 1);
+	const names = () => [...desks.querySelectorAll(".set-row-name")].map((one) => one.textContent);
+	expect(names()).not.toContain("Home");
+	expect(desks.textContent).not.toContain("Keeps your team available");
+	// The move is the Home desk's own menu, and opens under that desk's row.
+	await press(desks.querySelector('button[aria-label="More for Mac Studio"]'));
+	expect([...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)).toEqual(["Move Home…"]);
+	await press(document.querySelector('[role="menuitem"]'));
+	expect(sent("spaces.home").length).toBeGreaterThan(1);
+	expect(names().indexOf("Home")).toBe(names().indexOf("Mac Studio") + 1);
 	const row = rowOf(desks, "Home")!;
 	expect(row.hasAttribute("data-kid")).toBe(true);
-	expect(row.querySelector(".set-row-detail")?.textContent).toBe("Keeps your team available");
-	expect(button("Move…", row)).toBeDefined();
+	expect(desks.textContent).toContain("Home keeps your team available.");
+	// While it is open the menu does not offer it again; Done closes it back to the tag alone.
+	expect(desks.querySelector('button[aria-label="More for Mac Studio"]')).toBeNull();
+	await press(button("Done", row));
+	expect(names()).not.toContain("Home");
+	expect(tags()["Mac Studio"]).toBe("This browser · Home");
+	expect(desks.querySelector('button[aria-label="More for Mac Studio"]')).not.toBeNull();
 	await act(async () => root.unmount());
 });
 

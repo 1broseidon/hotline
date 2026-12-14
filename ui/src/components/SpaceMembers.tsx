@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { SpaceHome } from "./SpaceHome";
+import { type HomeRow, SpaceHome } from "./SpaceHome";
 import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
 import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
@@ -65,7 +65,7 @@ function readSeen(spaceId: string): string[] {
  * nothing of links, pairings or sides. A desk leaves the whole Space from its
  * row, in one of two ways; a phone from its own, in the one list of phones
  * the page draws (`phones`). The desk that is Home says so on its row, and
- * moving Home is the row under it. Under the Space's own name, one switch
+ * moving Home is in its menu, the move itself opening under it. Under the Space's own name, one switch
  * turns messages between the desks on or off for all of them, and never
  * answers a teammate's first-contact card. What changed, and which desk
  * signed it, is folded under Recent changes, and a change this desk did not
@@ -117,7 +117,8 @@ export function SpaceMembers({
 	const [earlier, setEarlier] = useState(false);
 	const [seen, setSeen] = useState(() => readSeen(list.space.id));
 	/** The desk that is Home, once the Home row under it has read which. */
-	const [home, setHome] = useState<string | null>(null);
+	const [homeIs, setHome] = useState<HomeRow | null>(null);
+	const home = homeIs?.desk ?? null;
 
 	const run = async (action: () => Promise<void>) => {
 		setRefusal(null);
@@ -227,6 +228,9 @@ export function SpaceMembers({
 		const entries: MenuEntry[] = [];
 		if (opens) entries.push({ kind: "item", id: "open", text: "Open", onSelect: () => openOnDesk(id, {}) });
 		if (link) entries.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.deskId) });
+		// Home is moved from the row of the desk that is Home.
+		const move = desk.deskId === home ? homeIs?.entry : undefined;
+		if (move) entries.push({ kind: "item", id: "home", text: move.text, disabled: move.disabled, onSelect: move.open });
 		if (!desk.self) {
 			if (entries.length > 0) entries.push({ kind: "rule" });
 			const ask = (lost: boolean) => askRemoval({ id: desk.deskId, key: desk.key, name, lost, phone: false });

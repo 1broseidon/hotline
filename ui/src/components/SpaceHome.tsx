@@ -10,9 +10,12 @@ type Props = {
 	list: SpaceList;
 	desks: readonly Desk[];
 	nameOf: (d: SpaceList["desks"][number]) => string;
-	/** Told which desk is Home while this row shows, so that desk's row can say so and this one stand under it. */
-	onHome?: (deskId: string | null) => void;
+	/** Told which desk is Home while this shows, and how its move opens, so that desk's row can say so and offer it. */
+	onHome?: (home: HomeRow | null) => void;
 };
+
+/** What the Home desk's own row carries: that it is Home, and the one entry that opens the move here under it. */
+export type HomeRow = { desk: string | null; entry?: { text: string; disabled: boolean; open(): void } | undefined };
 
 function same(a: HostPin, b: HostPin) {
 	return a.desk === b.desk && a.admission === b.admission;
@@ -69,13 +72,19 @@ export function SpaceHome({ list, desks, nameOf, onHome }: Props) {
 	const shown = !!status && !!here && status.here === here
 		&& !(status.phase === "original" && !list.desks.some((d) => memberKind(list, d) === "server"));
 	const home = shown ? (status?.home ?? null) : null;
+	// Under its own desk's row the desk already says it is Home. Nothing stands here until the move is opened or needs the person.
+	const under = onHome !== undefined && home !== null && list.desks.some((d) => d.deskId === home);
+	const phase = status?.phase;
+	const inMove = phase === "preparing" || phase === "ready" || phase === "committed";
+	const opens = shown && under && !inMove && !preview && !open && (home === here || (phase === "moved" && !!status?.plan));
+	const entry = opens ? (phase === "moved" ? "Home details" : "Move Home…") : null;
+	const waiting = !!progress;
+	const opener = useRef(() => {});
 	useEffect(() => {
-		onHome?.(home);
-		return () => onHome?.(null);
-	}, [home, onHome]);
+		onHome?.(shown ? { desk: home, entry: entry ? { text: entry, disabled: waiting, open: () => opener.current() } : undefined } : null);
+	}, [shown, home, entry, waiting, onHome]);
+	useEffect(() => () => onHome?.(null), [onHome]);
 	if (!shown || !status || !here) return null;
-	// Under its own desk's row the desk is already named, so the row says what Home is for.
-	const under = onHome !== undefined && list.desks.some((d) => d.deskId === status.home);
 	const local = wireFor(LOCAL_DESK);
 	const name = (id: string | null) => {
 		const d = list.desks.find((row) => row.deskId === id);
@@ -154,15 +163,16 @@ export function SpaceHome({ list, desks, nameOf, onHome }: Props) {
 		}
 	};
 
+	opener.current = toggle;
 	const action = moved ? "Details" : "Move…";
 	const target = plan && name(plan.to.desk);
 	const offline = list.desks.some((d) => d.deskId === status.home && d.state === "offline");
 	const consent = !!plan && (plan.background > 0 || plan.schedules > 0) && status.phase === "ready";
 	const owner = plan && servers.some((s) => s.deskId === plan.to.desk);
 	return <>
-		<Row kid={under} title="Home" detail={moving ? committed ? "Waiting for the server" : "Move in progress" : offline ? (under ? "Offline" : `${name(status.home)} · Offline`) : under ? "Keeps your team available" : name(status.home)} tone={!status.home || offline ? "warn" : undefined}>
+		{(!under || expanded) && <Row kid={under} title="Home" detail={moving ? committed ? "Waiting for the server" : "Move in progress" : offline ? (under ? "Offline" : `${name(status.home)} · Offline`) : under ? undefined : name(status.home)} tone={!status.home || offline ? "warn" : undefined}>
 			{canOpen && !moving && !preview && <TextKey disabled={busy} expanded={expanded} label={expanded ? "Close Home" : moved ? "Home details" : "Move Home"} onClick={toggle}>{expanded ? "Done" : action}</TextKey>}
-		</Row>
+		</Row>}
 		{(offline || status.phase === "unavailable") && <Footnote>New assignments wait for Home to reconnect. No other desk will take over.</Footnote>}
 		{expanded && moved && plan && <Footnote>
 			{name(plan.to.desk)} now runs this Space. Reconnect agents on the server. Approve project access on each desk that shares a folder. Files and logins stayed on {name(plan.from.desk)}. Both desks kept a backup.

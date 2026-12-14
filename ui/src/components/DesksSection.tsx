@@ -8,7 +8,7 @@ import { type Calm, useCalmAll } from "../calm";
 import { answerComms, linkComms, linkDesk, linkWords, OUTDATED, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import { refreshSpaces, useSpaceMembers, useSpaces, windowDeskId, type Space } from "../spaces";
 import { BringTogether, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
-import { PairedDesktops, Phones, type SpacePhones } from "./Phones";
+import { PairedDesktops, phoneRows, Phones, type SpacePhones } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
@@ -132,7 +132,9 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const outdated = list?.desks.filter((desk) => desk.state === "needsUpdate").length ?? 0;
 	const problems = [outdated > 0 ? `${outdated} ${outdated === 1 ? "needs" : "need"} update` : "", away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
 	const total = list ? list.desks.length + counted.length + elsewhere.filter((link) => !isMember(link.deskId)).length : desks.length + elsewhere.length;
-	const meta = [count(total, "desk"), ...problems].join(" · ");
+	// The page's phones are the ones its list draws: paired here or in the Space, each once.
+	const phoneTotal = phoneRows(remote.status?.devices ?? [], list?.devices ?? []).length;
+	const meta = [count(total, "desk"), phoneTotal > 0 ? count(phoneTotal, "phone") : "", ...problems].filter(Boolean).join(" · ");
 
 	/* Each side of a link has its own switch, kept on its own desk. Where this window holds an
 	 * owner seat on the other desk too, the one switch here is both sides; elsewhere it is this
@@ -382,7 +384,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 				{renderList(other, remaining)}
 			</Group>}
 			{!editingSpace && refusal !== null && <Refusal message={refusal} />}
-			<DeskInvitations />
+			<DeskInvitations remote={remote} />
 		</SettingsPage>
 	);
 

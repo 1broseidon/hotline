@@ -172,14 +172,23 @@ describe("Link a phone to a Space", () => {
 
 	test("a remote conversation uses the local QR and only connected owner desks in the same verified Space", async () => {
 		const remote = await openSpace(undefined, ["Offline", "Restricted", "Beta1", "Other", "Broken"]);
-		expect(text()).toContain("Space · Studio");
-		expect(text()).toContain("automatically gets owner access");
-		expect(text()).toMatch(/Owner access: [^,]+, Powerhouse, Broken/);
-		expect(text()).toContain("Not included yet: Offline, Restricted");
+		// At rest the group is only phones: what a code links to is said beside the code, once it is asked for.
+		for (const words of ["Link to", "Space · Studio", "Owner access:", "automatically gets owner access", "Not included yet"]) expect(text()).not.toContain(words);
+		expect(container.querySelector('[aria-label="Pairing code"]')).toBeNull();
+		// Phones, paired desktops and Invite from this desk stand on one read of remote access.
+		expect(text()).toContain("Invite from this desk");
+		expect(calls.filter((call) => call.cmd === "remote.status")).toHaveLength(1);
 		expect(container.querySelector('[aria-label="Mobile pairing"]')?.textContent).not.toContain("Other");
 		expect(remote).toEqual([]);
 		expect(calls.some((call) => call.cmd === "spaces.pair_phone")).toBe(false);
 		await click("Link a phone");
+		const callout = container.querySelector('[aria-label="Pairing code"]')!;
+		expect(callout.querySelector("img")).not.toBeNull();
+		expect(callout.textContent).toContain("Link toOne scanSpace · Studio");
+		expect(callout.textContent).toContain("automatically gets owner access");
+		expect(callout.textContent).toMatch(/Owner access: [^,]+, Powerhouse/);
+		// A desk left out is a plain note there: nothing the person must act on.
+		expect([...callout.querySelectorAll(".set-foot")].filter((foot) => /danger|accent|warn/.test(foot.className))).toHaveLength(0);
 		expect(remote).toEqual(["Powerhouse", "Broken"].map((desk) => ({ desk, cmd: "spaces.pair_phone", params: { id: space.id, deskId: desk, members: [] } })));
 		expect(calls.at(-1)).toEqual({ cmd: "spaces.pair_phone", params: { id: space.id, deskId: "local", members: [{ deskId: "Powerhouse", url: serverCode.url }] } });
 		expect(text()).toContain("Not included yet: Offline, Restricted, Beta1, Broken");
@@ -195,11 +204,23 @@ describe("Link a phone to a Space", () => {
 
 	test("this desk only issues the usual local QR without asking a member", async () => {
 		const remote = await openSpace();
-		await pick("Phone access", "This desk only");
-		expect(text()).not.toContain("automatically gets owner access");
 		await click("Link a phone");
-		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "phone", cancel: false } }]);
-		expect(remote).toEqual([]);
+		expect(container.querySelector("img")?.getAttribute("src")).toContain("root");
+		// Choosing the other answer closes the Space's code and its members', and asks for this desk's own.
+		await pick("Phone access", "This desk only");
+		expect(cancellations().map((c) => c.params["id"])).toEqual(["root"]);
+		expect(remote.at(-1)).toEqual({ desk: "Powerhouse", cmd: "remote.pairing", params: { id: "server", cancel: true } });
+		expect(pairingCalls().at(-1)).toEqual({ cmd: "remote.pairing", params: { kind: "phone", cancel: false } });
+		expect(container.querySelector("img")?.getAttribute("src")).toContain("invitation-test");
+		expect(text()).toContain("Link toOne deskThis desk only");
+		expect(text()).not.toContain("automatically gets owner access");
+		// The choice stands for the next code, which asks no member.
+		const asked = remote.length;
+		await click("Cancel");
+		expect(container.querySelector('[aria-label="Pairing code"]')).toBeNull();
+		await click("Link a phone");
+		expect(pairingCalls().at(-1)).toEqual({ cmd: "remote.pairing", params: { kind: "phone", cancel: false } });
+		expect(remote).toHaveLength(asked);
 	});
 
 	test("a host refusal cancels issued members and never echoes their URLs", async () => {
@@ -215,8 +236,8 @@ describe("Link a phone to a Space", () => {
 
 	test("at most 24 peers are previewed and asked for invitations", async () => {
 		const remote = await openSpace(undefined, Array.from({ length: 24 }, (_, index) => `Desk ${index + 1}`));
-		expect(text()).toContain("Not included yet: Desk 24");
 		await click("Link a phone");
+		expect(text()).toContain("Not included yet: Desk 24");
 		expect(remote).toHaveLength(24);
 		expect(calls.at(-1)?.params["members"]).toHaveLength(24);
 	});
@@ -378,11 +399,13 @@ describe("Connection and paired devices over the wire", () => {
 		respond = ({ cmd }) => cmd === "remote.status" ? { ...enabled, devices: [desktop] } : enabled;
 		await devices();
 		// A desktop is no phone: it is counted on its own folded row, and listed once that is opened.
-		expect(text()).toContain("Paired desktopsThey can open this desk1Show");
+		expect(text()).toContain("Paired desktopsDesktops that can open this desk1Show");
 		expect(text()).toContain("Phones0");
 		expect(text()).not.toContain("Studio");
 		await click("Show");
 		expect(text()).toContain("StudioPaired");
+		// Opened, each desktop is a row of the list like the desks above it: same text edge, no indent.
+		expect(container.querySelector(".set-row-kid")).toBeNull();
 		expect(text()).not.toContain("Pair a desktop");
 		expect(text()).not.toContain("Link teammates only");
 		expect(text()).not.toContain("Link a desk");
@@ -437,8 +460,8 @@ describe("Connection and paired devices over the wire", () => {
 		expect(polls()).toHaveLength(0);
 	});
 
-	// Remote access is turned off on Connection now, and leaving Devices for it is the unmount here.
-	for (const action of ["replace", "unmount"] as const) {
+	// Remote access is turned off on Connection or in another window: the page's one read of it is how Devices hears.
+	for (const action of ["disable", "replace", "unmount"] as const) {
 		test(`${action} cancels the sealed invitation and ignores its in-flight poll`, async () => {
 			const pending = deferred<unknown>();
 			const fallback = respond;
@@ -446,6 +469,12 @@ describe("Connection and paired devices over the wire", () => {
 			await devices();
 			await click("Link a phone");
 			await tick();
+			if (action === "disable") {
+				respond = (call) => call.cmd === "remote.status" ? { ...enabled, enabled: false } : call.params["id"] && !call.params["cancel"] ? pending.promise : fallback(call);
+				await tick();
+				expect(container.querySelector("img")).toBeNull();
+				expect(text()).toContain("Remote access is off");
+			}
 			if (action === "replace") await click("Link a phone");
 			if (action === "unmount") await unmount();
 			expect(cancellations()).toEqual([{ cmd: "remote.pairing", params: { id: "invitation-test", cancel: true } }]);

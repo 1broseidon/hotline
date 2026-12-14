@@ -6,7 +6,7 @@ import { cancelPairing } from "../phonePairing";
 import { refreshSpaces } from "../spaces";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
 import type { Wire } from "../wire";
-import { SPACE_JOIN_NOTICE, spacedCode } from "./RemoteSection";
+import { SPACE_JOIN_NOTICE, spacedCode } from "./ConnectionSection";
 import { Group } from "./settings/Group";
 import { Footnote, Glyph, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
@@ -47,7 +47,7 @@ export function DeskInvitations() {
 	return (
 		<Group title="Invite from this desk">
 			{problem ? <Refusal {...problem} /> : !enabled ? (
-				<Footnote>Turn on Remote access in Settings › Remote to invite another computer.</Footnote>
+				<Footnote>Turn on Remote access in Settings › Connection to invite another computer.</Footnote>
 			) : <InviteActions wire={wire} relayOnly={relayOnly} />}
 		</Group>
 	);

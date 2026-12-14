@@ -6,14 +6,20 @@ import { visibleWords } from "./deskWords";
 import { count } from "./settings/format";
 import { Footnote, PrimaryButton, Row, RowText, SwitchRow, TextKey } from "./settings/Rows";
 
-type Props = { list: SpaceList; desks: readonly Desk[]; nameOf: (d: SpaceList["desks"][number]) => string };
+type Props = {
+	list: SpaceList;
+	desks: readonly Desk[];
+	nameOf: (d: SpaceList["desks"][number]) => string;
+	/** Told which desk is Home while this row shows, so that desk's row can say so and this one stand under it. */
+	onHome?: (deskId: string | null) => void;
+};
 
 function same(a: HostPin, b: HostPin) {
 	return a.desk === b.desk && a.admission === b.admission;
 }
 
 const DENIED = "Home transfer was not approved on this server.";
-const CHANGED = "A desk changed. Reopen Desks to review the move.";
+const CHANGED = "A desk changed. Reopen Devices to review the move.";
 
 /** The user opens a particular server in this window. A different Space
  * can be active in chat. Check both admissions before sharing even names. */
@@ -30,9 +36,9 @@ async function approval(plan: HomePlan, current: () => boolean) {
 	return token;
 }
 
-/** Visiting Desks reads one local journal. No network probe, report of
+/** Visiting Devices reads one local journal. No network probe, report of
  * names or change of authority until the person opens the move. */
-export function SpaceHome({ list, desks, nameOf }: Props) {
+export function SpaceHome({ list, desks, nameOf, onHome }: Props) {
 	const [status, setStatus] = useState<HomeStatus>();
 	const [preview, setPreview] = useState<HomePlan>();
 	const [open, setOpen] = useState(false);
@@ -60,8 +66,16 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 		}).catch(() => { /* An older laptop has no Home controls. */ });
 		return () => { operation.current++; };
 	}, [standing]);
-	if (!status || !here || status.here !== here) return null;
-	if (status.phase === "original" && !list.desks.some((d) => memberKind(list, d) === "server")) return null;
+	const shown = !!status && !!here && status.here === here
+		&& !(status.phase === "original" && !list.desks.some((d) => memberKind(list, d) === "server"));
+	const home = shown ? (status?.home ?? null) : null;
+	useEffect(() => {
+		onHome?.(home);
+		return () => onHome?.(null);
+	}, [home, onHome]);
+	if (!shown || !status || !here) return null;
+	// Under its own desk's row the desk is already named, so the row says what Home is for.
+	const under = onHome !== undefined && list.desks.some((d) => d.deskId === status.home);
 	const local = wireFor(LOCAL_DESK);
 	const name = (id: string | null) => {
 		const d = list.desks.find((row) => row.deskId === id);
@@ -146,7 +160,7 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 	const consent = !!plan && (plan.background > 0 || plan.schedules > 0) && status.phase === "ready";
 	const owner = plan && servers.some((s) => s.deskId === plan.to.desk);
 	return <>
-		<Row title="Home" detail={moving ? committed ? "Waiting for the server" : "Move in progress" : offline ? `${name(status.home)} · Offline` : name(status.home)} tone={!status.home || offline ? "warn" : undefined}>
+		<Row kid={under} title="Home" detail={moving ? committed ? "Waiting for the server" : "Move in progress" : offline ? (under ? "Offline" : `${name(status.home)} · Offline`) : under ? "Keeps your team available" : name(status.home)} tone={!status.home || offline ? "warn" : undefined}>
 			{canOpen && !moving && !preview && <TextKey disabled={busy} expanded={expanded} label={expanded ? "Close Home" : moved ? "Home details" : "Move Home"} onClick={toggle}>{expanded ? "Done" : action}</TextKey>}
 		</Row>
 		{(offline || status.phase === "unavailable") && <Footnote>New assignments wait for Home to reconnect. No other desk will take over.</Footnote>}

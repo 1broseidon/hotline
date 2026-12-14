@@ -8,6 +8,8 @@ import { type Calm, useCalmAll } from "../calm";
 import { answerComms, linkComms, linkDesk, linkWords, OUTDATED, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import { refreshSpaces, useSpaceMembers, useSpaces, windowDeskId, type Space } from "../spaces";
 import { BringTogether, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
+import { PairedDesktops, Phones, type SpacePhones } from "./Phones";
+import { useRemoteAccess } from "./remoteAccess";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
@@ -29,7 +31,8 @@ type Confirmation =
 	| { deskId: string; action: "link"; expected: LinkSpaces };
 
 /**
- * The desks this window reaches (BRO-145): this computer's, and the desks on
+ * Devices: every desk and phone, once. The desks this window reaches
+ * (BRO-145) are this computer's, and the desks on
  * other computers it is paired with as owner, servers and desktop apps
  * alike. Forgetting one stops reaching it from here; that desk still lists
  * this computer until it is revoked there.
@@ -48,6 +51,10 @@ type Confirmation =
  * desks that are not in it keep the rows below, under Other desks, each with
  * the one way into the Space: pair it if this window has not, then add it,
  * after the person has read what its kind is granted.
+ *
+ * Phones are one list (Phones.tsx): the ones paired with this computer's
+ * desk and the ones in the Space, a phone that is both on one row. The
+ * desktops paired to open this desk fold at the foot of the desks.
  */
 export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(target?: DeskTarget): void; review?: string | undefined; scope?: Scope; onBack?: (() => void) | undefined }) {
 	const desks = useDesks();
@@ -80,6 +87,8 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const [linking, setLinking] = useState<string | null>(null);
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const [editingSpace, setEditingSpace] = useState(false);
+	// Who is paired is this computer's to say, whichever desk is open.
+	const remote = useRemoteAccess(desks.some((desk) => desk.id === LOCAL_DESK));
 	/* Each desk and link read calmly (calm.ts): a blip changes no word, no dot and no place in
 	 * the list; past the grace it reconnects, and only once it is away does it need the person. */
 	const calms = useCalmAll([
@@ -349,18 +358,25 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 			</section>
 		);
 	};
+	const desktops = <PairedDesktops remote={remote} />;
+	// A phone is linked to the whole Space only where this computer's desk is in a named one.
+	const phones = (members?: SpacePhones) => <Phones key={grouped ? home.id : ""} remote={remote} space={grouped ? home : undefined} members={members} />;
 	return (
-		<SettingsPage title="Desks" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
+		<SettingsPage title="Devices" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
 			{list ? (
-				<SpaceMembers list={list} desks={desks} links={links} options={options} lead={<>{spaceRows}{addAsk()}</>} note={added} onAddDesk={() => onAddDesk()} />
+				<SpaceMembers list={list} desks={desks} links={links} options={options} lead={addAsk()} spaceLead={spaceRows} note={added} after={desktops} phones={phones} onAddDesk={() => onAddDesk()} />
 			) : (
-				<Group title={grouped ? home.name : "Your desks"} count={here.length + linkedHere.length} action={options}>
-					{spaceRows}
-					{/* A Space linked desk by desk before the list: the one place its desks are made members together. */}
-					{grouped && <BringTogether space={home.name} standing={[...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />}
-					{renderList(here, linkedHere)}
-					<AddRow label="Add a desk" onAdd={() => onAddDesk()} />
-				</Group>
+				<>
+					<Group title="Desks" count={here.length + linkedHere.length} action={options}>
+						{spaceRows}
+						{/* A Space linked desk by desk before the list: the one place its desks are made members together. */}
+						{grouped && <BringTogether space={home.name} standing={[...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />}
+						{renderList(here, linkedHere)}
+						{desktops}
+						<AddRow label="Add a desk" onAdd={() => onAddDesk()} />
+					</Group>
+					{phones()}
+				</>
 			)}
 			{other.length + remaining.length > 0 && <Group title="Other desks" count={other.length + remaining.length}>
 				{renderList(other, remaining)}

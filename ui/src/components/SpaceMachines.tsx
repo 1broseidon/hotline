@@ -27,7 +27,7 @@ type Props = { list: SpaceList; desks: readonly Desk[] };
 async function read(here: string, servers: string[]): Promise<Snapshot> {
 	const wire = wireFor(LOCAL_DESK);
 	const view = await wire.command("spaces.computers", {});
-	if (!view?.root || !here || view.here !== here) throw new Error("Reopen Desks to check this Space.");
+	if (!view?.root || !here || view.here !== here) throw new Error("Reopen Computers to check this Space.");
 	const peers = await Promise.all(servers.filter((id) => view.hosts.some((h) => h.id === id)).map(async (id) => {
 		const server = wireFor(id);
 		const reply = await server.command("spaces.computers", {}).catch(() => null);
@@ -39,11 +39,11 @@ async function read(here: string, servers: string[]): Promise<Snapshot> {
 	return { local: { wire, view }, peers: peers.filter((s) => s !== null) };
 }
 
-/** Each desk places the teammates who live on it; this window reaches its
- * own desk and the servers it owns. No discovery or probes when the person
- * is just visiting Settings. */
+/** Settings › Computers for a Space: who has a computer and where it runs,
+ * then which desks offer one. Each desk places the teammates who live on it;
+ * this window reaches its own desk and the servers it owns, and asks them
+ * when the page opens. */
 export function SpaceMachines({ list, desks }: Props) {
-	const [open, setOpen] = useState(false);
 	const [snapshot, setSnapshot] = useState<Snapshot>();
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
@@ -71,11 +71,10 @@ export function SpaceMachines({ list, desks }: Props) {
 		}
 	}, [standing]);
 	useEffect(() => {
-		if (!open) return;
 		setSnapshot(undefined);
 		void refresh();
 		return () => { ticket.current++; };
-	}, [open, refresh]);
+	}, [refresh]);
 	const local = snapshot?.local.view;
 	const scopes = snapshot ? [snapshot.local, ...snapshot.peers] : [];
 	const placing = list.comms ? scopes.filter((s) => s.view.teammates.length > 0) : [];
@@ -145,24 +144,8 @@ export function SpaceMachines({ list, desks }: Props) {
 			</Fragment>
 		);
 	};
-	const more = <TextKey expanded={open} disabled={busy} onClick={() => setOpen(!open)}>{open ? "Done" : "Manage"}</TextKey>;
 	return <>
-		<Group title="Space computers" action={open && <TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey>}>
-			<Row title="Run computers across desks" detail="Give any teammate an isolated computer on a desk you offer">{more}</Row>
-			{open && problem && <Footnote tone="danger">{problem}</Footnote>}
-			{open && busy && !local && <Footnote>Checking desks…</Footnote>}
-			{open && local && <>
-				{!list.comms && <Footnote>Cross-desk communication is off. New computers are paused.</Footnote>}
-				{local.hosts.length === 0
-					? <Footnote tone="accent">Home is moving. New computers wait until it finishes.</Footnote>
-					: <Footnote>Each desk you offer runs one computer at a time for {visibleWords(list.space.name)}, with 2 CPUs and 4 GB of memory. Hosting shares no folders or logins.</Footnote>}
-				{scopes.map(host)}
-				{local.hosts.filter((h) => !scopes.some((s) => s.view.here === h.id)).map((h) => (
-					<Row key={h.admission} title={name(h.id)} detail={h.state === "notShared" ? "Offer from that desk" : status[h.state]} />
-				))}
-			</>}
-		</Group>
-		{open && placing.map((s, i) => (
+		{placing.map((s, i) => (
 			<Group key={s.view.here} title="Teammates" where={name(s.view.here)}>
 				{s.view.teammates.map((actor) => placement(s, actor))}
 				{i === placing.length - 1 && <Footnote>
@@ -171,5 +154,19 @@ export function SpaceMachines({ list, desks }: Props) {
 				</Footnote>}
 			</Group>
 		))}
+		<Group title="Desks" action={<TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey>}>
+			{problem && <Footnote tone="danger">{problem}</Footnote>}
+			{busy && !local && <Footnote>Checking desks…</Footnote>}
+			{local && <>
+				{scopes.map(host)}
+				{elsewhere.map((h) => (
+					<Row key={h.admission} title={name(h.id)} detail={h.state === "notShared" ? "Offer from that desk" : status[h.state]} />
+				))}
+				{!list.comms && <Footnote>Cross-desk communication is off. New computers are paused.</Footnote>}
+				{local.hosts.length === 0
+					? <Footnote tone="accent">Home is moving. New computers wait until it finishes.</Footnote>
+					: <Footnote>Each desk you offer runs one computer at a time for {visibleWords(list.space.name)}, with 2 CPUs and 4 GB of memory. Hosting shares no folders or logins.</Footnote>}
+			</>}
+		</Group>
 	</>;
 }

@@ -4,6 +4,10 @@ import { openLink, pinnedComputerImage } from "../../native";
 import { useCommitOnLeave } from "../../commitOnLeave";
 import { Picker } from "../../ui/Menu";
 import { wire } from "../../wire";
+import { useActiveDesk, useDesks } from "../../desks";
+import { deskTagName, useLinkNames } from "../../deskLinks";
+import { useSpaceMembers } from "../../spaces";
+import { SpaceMachines } from "../SpaceMachines";
 import { clockTime } from "./format";
 import { Group, type Scope } from "./Group";
 import { SettingsPage } from "./Page";
@@ -51,8 +55,10 @@ const CUSTOM_IMAGE = "custom";
 
 
 /**
- * Computer: which container runtime wakes a teammate's desktop, and which
- * image it wakes. Every runtime this machine could have is a row, the
+ * Computers: a teammate's isolated computer. In a Space of several desks,
+ * who has one and where it runs, then which desks offer one
+ * (SpaceMachines.tsx). Then this desk's own part: which container runtime
+ * wakes a teammate's desktop, and which image it wakes. Every runtime this machine could have is a row, the
  * missing ones greyed with two words for how, and an info key that opens
  * what the runtime said and what to do about it, so "no computer" is never
  * a mystery and never a paragraph. Automatic is the room's default and
@@ -221,10 +227,19 @@ export function ComputerSection({
 					: `${runsOn} · ${STATE_NAMES[chosenReport.state as Exclude<RuntimeState, "ready">].toLowerCase()}`;
 	const blocked = reports !== undefined && (chosen === "" ? readyName === undefined : chosenReport !== undefined && chosenReport.state !== "ready");
 	const where = scope?.desk;
+	const desks = useDesks();
+	const active = useActiveDesk();
+	const names = useLinkNames();
+	// Computers across desks are the Space's, as this computer's desk keeps its list. After the
+	// last peer leaves, keep a path to turn off an existing computer; a new laptop needs none.
+	const list = useSpaceMembers();
+	const self = list?.desks.find((desk) => desk.self);
+	const across = list !== null && self !== undefined
+		&& (list.desks.length > 1 || list.records.some((record) => record.type === "desk" && record.subject.key !== self.key));
 
 	if (choosing) {
 		return (
-			<SettingsPage title="Runtime" back={{ label: "Computer", onBack: () => setChoosing(false) }} meta={meta} scope={where} docs="setup/computer/">
+			<SettingsPage title="Runtime" back={{ label: "Computers", onBack: () => setChoosing(false) }} meta={meta} scope={where} docs="setup/computer/">
 				<Group title="Runtimes" count={reports === undefined ? undefined : `${ready.length} ready`}>
 					{reports === undefined ? (
 						<EmptyRow>Looking for a container runtime…</EmptyRow>
@@ -289,8 +304,10 @@ export function ComputerSection({
 	// The runtime and the image are the room's (`settings.update` on the
 	// active desk), and the runtimes and releases are the desk's to read.
 	return (
-		<SettingsPage title="Computer" meta={meta} scope={where} docs="setup/computer/" onBack={onBack}>
-			<Group title="Teammate computers">
+		<SettingsPage title="Computers" meta={meta} scope={where} docs="setup/computer/" onBack={onBack}>
+			{across && <SpaceMachines key={`computers-${list.space.id}`} list={list} desks={desks} />}
+			{/* The runtime and the image are one desk's: the one whose settings are open. */}
+			<Group title={!across ? "Teammate computers" : active?.kind === "remote" ? deskTagName(active, names) : "This desk"}>
 				<OpenRow
 					glyph={blocked ? <Glyph state="warn" label="No runtime ready" /> : undefined}
 					title="Runtime"

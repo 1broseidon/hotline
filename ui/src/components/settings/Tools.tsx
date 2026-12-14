@@ -15,6 +15,7 @@ import { beginReturn, cancelReturn, waitForReturn } from "../../signinReturn";
 import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
 import { type Back, SettingsPage } from "./Page";
+import { ProjectFolders } from "../ComputerAccess";
 import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SplitRow, Switch, SwitchRow, TextKey } from "./Rows";
 
 type AuthMode = "none" | "oauth" | "bearer" | "header";
@@ -237,6 +238,7 @@ export function ToolsSection({
 				{added !== null && <Footnote tone="accent">{added}</Footnote>}
 			</Group>
 			<WebSearchGroup web={web} onOpen={setSearch} />
+			<ProjectFolders />
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>
 	);

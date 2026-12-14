@@ -72,9 +72,10 @@ export function useArchive({
 		},
 		[leave, sayRefused],
 	);
-	const restore = useCallback(async (personaId: string) => {
+	/* From its conversation's bar, the teammate restored is opened; from its row's menu it only goes back to the team. */
+	const restore = useCallback(async (personaId: string, open = true) => {
 		await wire.command("persona.restore", { id: personaId });
-		setRestored(personaId);
+		if (open) setRestored(personaId);
 	}, []);
 
 	return { archived, open, openId: open?.persona.id ?? null, show, archive, restore };

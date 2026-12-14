@@ -9,13 +9,20 @@ Object.assign(globalThis, { window: { matchMedia: query } });
 
 // The shell's menu is kept, to be pressed by the test.
 type TeammateMenu = { onArchive(): void };
+type ArchivedMenu = { onRestore(): void; onDelete(): void };
 let menu: TeammateMenu | null = null;
+let archivedMenu: ArchivedMenu | null = null;
+let confirmed: string[] = [];
 const native = await import("../src/native");
 mock.module("../src/native", () => ({
 	...native,
 	popupTeammateMenu: async (actions: TeammateMenu) => {
 		menu = actions;
 	},
+	popupArchivedMenu: async (actions: ArchivedMenu) => {
+		archivedMenu = actions;
+	},
+	confirmRemove: async (name: string) => confirmed.push(name) > 0,
 }));
 const { App } = await import("../src/App");
 const { replaceDesks } = await import("../src/desks");
@@ -94,6 +101,9 @@ class FakeCore {
 			} else if ((target as { view?: string }).view === "roster") {
 				this.roster = id;
 				this.say({ sub: id, snapshot: [entry("a"), entry("b")] });
+			} else if ((target as { threadId?: { key?: string } }).threadId?.key === "c") {
+				// C was archived with a question still waiting.
+				this.say({ sub: id, snapshot: [{ kind: "human_action", id: "human:q1", ts: 1, actionId: "q1", reason: "Blue or green?", question: true, status: "pending" }] });
 			} else {
 				this.say({ sub: id, snapshot: [] });
 			}
@@ -112,6 +122,9 @@ class FakeCore {
 			this.say({ sub: this.room, event: { kind: "persona", ...persona(params.id) } });
 			this.say({ id, ok: true, result: null });
 			this.say({ sub: this.roster, event: entry(params.id) });
+		} else if (frame["cmd"] === "persona.delete" && params.id !== undefined) {
+			this.say({ sub: this.room, event: { kind: "persona", id: params.id, deleted: true } });
+			this.say({ id, ok: true, result: null });
 		} else {
 			this.say({ id, ok: false, error: "Not in this test." });
 		}
@@ -132,7 +145,9 @@ beforeEach(async () => {
 	FakeCore.commands = [];
 	FakeCore.subscribed = [];
 	menu = null;
-	({ teardown } = installDom({ ResizeObserver: NoResize, WebSocket: FakeCore }));
+	archivedMenu = null;
+	confirmed = [];
+	({ teardown } = installDom({ ResizeObserver: NoResize, WebSocket: FakeCore, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} }));
 	replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "ws://core", token: "t" }]);
 	act = (await import("react")).act;
 	const { createRoot } = await import("react-dom/client");
@@ -182,11 +197,15 @@ test("the rail folds the archived teammates away at its foot, with a count, unti
 	expect(fold()?.getAttribute("aria-label")).toBe("Archived, 1");
 	expect(fold()?.getAttribute("aria-expanded")).toBe("false");
 	expect(archivedRows()).toHaveLength(0);
-	// The fold is the list's last thing, under the new teammate row.
-	expect(container.querySelector(".rail-list")?.lastElementChild?.className).toBe("rail-archived");
+	// Closed, the fold is a row under the list, so teammates scroll above it and it covers none.
+	expect(container.querySelector(".rail-list .rail-archived")).toBeNull();
+	expect(container.querySelector(".rail-list")?.nextElementSibling?.querySelector(".rail-archived")).not.toBeNull();
 
 	await press(fold());
 	expect(archivedRows().map((node) => node.getAttribute("aria-label"))).toEqual(["C, archived 3 weeks ago"]);
+	// Open, it is the list's last part: one list, one scroller.
+	expect(container.querySelector(".rail-list")?.lastElementChild?.className).toBe("rail-archived");
+	expect(container.querySelectorAll(".rail-archived")).toHaveLength(1);
 	// Calm: an archived row is no teammate row, so it has no unread mark, no shortcut and no place in the badge's count.
 	expect(archivedRows()[0]?.hasAttribute("data-teammate-row")).toBe(false);
 });
@@ -226,6 +245,9 @@ test("an archived teammate's conversation is read with one Restore bar where the
 	// Its own conversation is what is read, and there is nothing to type in.
 	expect(FakeCore.subscribed).toContainEqual({ threadId: { kind: "dm", key: "c" } });
 	expect(pane?.querySelector("textarea")).toBeNull();
+	// The question it left waiting is its one resting line: no keys, no note, no amber card.
+	expect(pane?.querySelector(".ask-settled")?.textContent).toBe("Blue or green?CNot answered");
+	expect(pane?.querySelector(".card-live")).toBeNull();
 	const bar = pane?.querySelector<HTMLElement>(".restore-bar");
 	expect(bar?.textContent).toBe("C is archivedConversations, memory and files are kept.Restore");
 	expect([...(pane?.querySelectorAll("button") ?? [])].map((node) => node.textContent)).toEqual(["Restore"]);
@@ -238,6 +260,49 @@ test("an archived teammate's conversation is read with one Restore bar where the
 	// The last archived teammate restored, the fold is gone.
 	expect(fold()).toBeNull();
 	expect(container.querySelector("section.conversation")?.getAttribute("aria-label")).toBe("Conversation with C");
+});
+
+test("an archived row's menu restores it without opening it, or deletes it once the person has said so", async () => {
+	await act(async () => {
+		root!.render(<App />);
+	});
+	await settle();
+	await press(row("A"));
+	await press(fold());
+	const open = async () => {
+		await act(async () => {
+			archivedRows()[0]!.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		});
+	};
+	await open();
+	await act(async () => {
+		archivedMenu!.onDelete();
+	});
+	await settle();
+	expect(confirmed).toEqual(["C"]);
+	expect(FakeCore.commands.filter((one) => one.cmd.startsWith("persona."))).toEqual([{ cmd: "persona.delete", params: { id: "c" } }]);
+	expect(fold()).toBeNull();
+	expect(rows()).toEqual(["A", "B"]);
+	expect(row("A").getAttribute("aria-current")).toBe("true");
+});
+
+test("Restore in an archived row's menu puts it back on the team and leaves the screen where it was", async () => {
+	await act(async () => {
+		root!.render(<App />);
+	});
+	await settle();
+	await press(row("A"));
+	await press(fold());
+	await act(async () => {
+		archivedRows()[0]!.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+	});
+	await act(async () => {
+		archivedMenu!.onRestore();
+	});
+	await settle();
+	expect(FakeCore.commands.filter((one) => one.cmd.startsWith("persona."))).toEqual([{ cmd: "persona.restore", params: { id: "c" } }]);
+	expect(rows()).toEqual(["A", "B", "C"]);
+	expect(row("A").getAttribute("aria-current")).toBe("true");
 });
 
 test("picking a teammate puts an archived conversation away", async () => {

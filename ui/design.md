@@ -133,6 +133,17 @@ and Restore, the pane's one filled key. Nothing else in the window names an
 archived teammate. In the faces-only rail the fold is the archive mark and
 each name waits on the hover card.
 
+Closed, the fold is a row of its own under the list: teammates scroll above
+it and it covers none, however many there are. Open, it is the list's last
+part, so teammates and archived rows are one list with one scroller and the
+fold's row scrolls with them; opened by a press, it comes to the middle of
+the rail. The settings and search pill stays where it is in both. An
+archived row's menu is Restore, a separator, Delete…: Restore puts it back
+without opening it, and Delete… asks as removing a teammate asks.
+
+In an archived conversation a card that was still waiting has no key, no
+note and no amber: it is the settled card's one line, saying "Not answered".
+
 A window narrower than 720px keeps the pane and shows the rail as faces
 only beside it, opened and closed from the same titlebar key; it is
 never dragged there, and there is no view of the rail alone and no back
@@ -575,7 +586,9 @@ there is one, and never in the row.
 - 2026-12-14 Archived (feat/archive-teammate): the fold at the rail's foot,
   the read-only conversation with its Restore bar, Archive ahead of Remove
   in a teammate's verbs and the rail's menu, and "Archive a teammate after"
-  in Settings › This desk › General › Conversations.
+  in Settings › This desk › General › Conversations. Same day, after review:
+  the closed fold under the list and the open one in it, the archived row's
+  menu, and a waiting card at rest as "Not answered".
 
 - 2026-12-14 Settings around the Space (feat/space-settings): the rail's
   groups are the Space by its name, This desk, and App. Desks and Remote's

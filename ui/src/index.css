@@ -4048,8 +4048,10 @@
 	.rail-add:hover {
 		color: var(--ink);
 	}
-	/* The list is a column, so the Archived fold stands at its foot however
-	 * few teammates are over it, and scrolls with them once there are many. */
+	/* The list is a column, so the Archived fold, once open, stands at its
+	 * foot however few teammates are over it, and scrolls with them as one
+	 * list once there are many. Closed, the fold is not in the list at all:
+	 * it is a row under it (Rail.tsx), so teammates scroll above it. */
 	.rail-list {
 		display: flex;
 		flex-direction: column;

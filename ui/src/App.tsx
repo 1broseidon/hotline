@@ -761,6 +761,8 @@ export function App() {
 				archived={archive.archived}
 				archivedOpenId={archive.openId}
 				{...(chatWindow === null ? { onOpenArchived: archive.show } : {})}
+				onRestoreArchived={(id, name) => void archive.restore(id, false).catch(sayRefused(`Couldn't restore ${name}`))}
+				onDeleteArchived={(id, name) => void removeTeammate(id, name)}
 				onPin={(id, slot, deskId) => void pinTeammate(id, slot, deskId)}
 				onArrange={(ids, deskId) => void arrangeTeam(ids, deskId)}
 				onLead={(id, lead, deskId) => void leadTeammate(id, lead, deskId)}

@@ -21,7 +21,7 @@ import { useCalmAll } from "../calm";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
 import type { ArchivedTeammate } from "../room";
-import { ArchivedFold } from "./Archived";
+import { ArchivedFold, useArchivedFold } from "./Archived";
 
 /**
  * Each teammate carries a vital sign rather than a status pill: the rail is
@@ -52,6 +52,8 @@ export function Rail({
 	archived = [],
 	archivedOpenId = null,
 	onOpenArchived,
+	onRestoreArchived,
+	onDeleteArchived,
 	onPin,
 	onArrange,
 	onLead,
@@ -88,6 +90,9 @@ export function Rail({
 	archivedOpenId?: string | null;
 	/** An archived teammate picked: its conversation opens to read. */
 	onOpenArchived?(personaId: string): void;
+	/** From an archived row's menu. */
+	onRestoreArchived?(personaId: string, name: string): void;
+	onDeleteArchived?(personaId: string, name: string): void;
 	/** Pin at a slot, or unpin with null. */
 	onPin(personaId: string, slot: number | null, deskId?: string): void;
 	/** The desk's whole order of the list under the pins, after a move. */
@@ -110,6 +115,7 @@ export function Rail({
 	updates?: ReactNode;
 }) {
 	const [tip, setTip] = useState<Tip | null>(null);
+	const [archivedUnfolded, toggleArchived, archivedPressed] = useArchivedFold(archived, archivedOpenId);
 	/* A pin moves along its desk's pins and a row along its desk's list (railDrag.ts). */
 	const list = useRef<HTMLDivElement>(null);
 	const dragOf = useRailDrag(list, () => setTip(null));
@@ -151,6 +157,22 @@ export function Rail({
 		const current = row.getAttribute("aria-current") === "true";
 		setTip({ name, line, face, entry, current, left: box.left, top: box.top, width: box.width, height: box.height });
 	};
+	const archivedFold =
+		loaded && onOpenArchived !== undefined && archived.length > 0 ? (
+			<ArchivedFold
+				archived={archived}
+				openId={archivedOpenId}
+				unfolded={archivedUnfolded}
+				pressed={archivedPressed}
+				onToggle={toggleArchived}
+				compact={compact}
+				face={compact ? FACE : 28}
+				onOpen={onOpenArchived}
+				onRestore={(id, name) => onRestoreArchived?.(id, name)}
+				onDelete={(id, name) => onDeleteArchived?.(id, name)}
+				onTip={showTip}
+			/>
+		) : null;
 	return (
 		<nav
 			aria-label="Team"
@@ -257,10 +279,11 @@ export function Rail({
 						{!compact && <span className="min-w-0 flex-1 truncate text-ink-2">Add teammate</span>}
 					</button>
 				)}
-				{loaded && onOpenArchived !== undefined && (
-					<ArchivedFold archived={archived} openId={archivedOpenId} compact={compact} face={compact ? FACE : 28} onOpen={onOpenArchived} onTip={showTip} />
-				)}
+				{/* Open, the archived are the list's last part and scroll with it as one list. */}
+				{archivedUnfolded && archivedFold}
 			</div>
+			{/* Closed, the fold is a row of its own under the list: teammates scroll above it and it covers none. */}
+			{!archivedUnfolded && archivedFold !== null && <div className="shrink-0 px-1 pb-2">{archivedFold}</div>}
 
 			{updates}
 			{deskCard}

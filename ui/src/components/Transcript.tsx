@@ -39,7 +39,8 @@ import { Plan } from "./transcript/Plan";
 import { CredentialAsk } from "./transcript/CredentialAsk";
 import { CookieAskCard } from "./transcript/CookieAskCard";
 import { SecretUseAsk } from "./transcript/SecretUseAsk";
-import { ExchangePaused, HumanAction, PasskeyAskCard, Permission, QuietPaused } from "./transcript/Asks";
+import { ExchangePaused, HumanAction, PasskeyAskCard, Permission, QuietPaused, SettledAsk } from "./transcript/Asks";
+import { askLine, waits } from "./transcript/AskCard";
 import { ComputerFrame } from "./transcript/ComputerFrame";
 import { AnswerUnderFace, AsideLine } from "./transcript/AsideLine";
 import { heightOf } from "./transcript/rowWindow";
@@ -127,6 +128,7 @@ export function Transcript({
 	more = false,
 	onEarlier,
 	opener = false,
+	readOnly = false,
 }: {
 	personaId: string;
 	/**
@@ -134,6 +136,13 @@ export function Transcript({
 	 * tape is left blank for it rather than drawing its own face and goal.
 	 */
 	opener?: boolean;
+	/**
+	 * The conversation is kept to be read and nobody is there to hear an
+	 * answer (an archived teammate's): a card still waiting is drawn as its
+	 * one resting line, "Not answered", with no keys, and a failed turn
+	 * offers no second run.
+	 */
+	readOnly?: boolean;
 	/** Which thread this is, so a card is answered to it; the teammate's main conversation when unset. */
 	thread?: ThreadId;
 	name: string;
@@ -687,7 +696,8 @@ export function Transcript({
 						bottom={run.bottom}
 						people={people}
 						{...(onRetryMessage && event.kind === "notice" ? { onRetry: retries(event.id) } : {})}
-						{...(thread === undefined && event.kind === "notice" && failedLast(events, event.id) ? { onRunAgain: runAgain } : {})}
+						{...(thread === undefined && !readOnly && event.kind === "notice" && failedLast(events, event.id) ? { onRunAgain: runAgain } : {})}
+						readOnly={readOnly}
 						reactions={reacted.on.get(event.id)}
 						{...(onReply !== undefined ? { onReply } : {})}
 						{...(onReact !== undefined ? { onReact } : {})}
@@ -839,7 +849,10 @@ const Row = memo(function Row({
 	onOpenScreen,
 	onProviders,
 	onJump,
+	readOnly = false,
 }: {
+	/** No card here can be answered: one still waiting is its resting line. */
+	readOnly?: boolean;
 	personaId: string;
 	thread: ThreadId;
 	/** Whose tape this is: the teammate, so a card can speak of it in the third person. */
@@ -870,6 +883,8 @@ const Row = memo(function Row({
 	const run: Run = { top, bottom };
 	const worn = { theirs: event.kind === "user" || event.kind === "agent" ? event.reactions : undefined, yours: reactions };
 	const who = { id: personaId, name: ownerName, hash: people?.get(personaId)?.hash };
+	// Every kind of card that waits is caught here, ahead of its own drawing, so none keeps a key.
+	if (readOnly && waits(event, Date.now())) return <SettledAsk state="Not answered" what={askLine(event, ownerName)} who={ownerName} />;
 	if ((event.kind === "permission" || event.kind === "human_action" || event.kind === "passkey_ask" || event.kind === "credential_ask") && event.from?.kind === "call") {
 		const origin = event.from;
 		return (

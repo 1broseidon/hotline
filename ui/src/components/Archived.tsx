@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type MutableRefObject, type ReactNode, useEffect, useRef, useState } from "react";
+import { popupArchivedMenu } from "../native";
 import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, WarningIcon } from "../icons";
 import { archivedAgo, type ArchivedTeammate } from "../room";
 import { glowOf } from "../bubbles";
@@ -19,18 +20,35 @@ import { Transcript } from "./Transcript";
  * dimmed, its name and how long ago it was archived; a press opens its
  * conversation to read, with Restore where the message box was. No unread
  * mark, no vital and no shortcut: nothing here asks for attention.
+ *
+ * Where it stands is the rail's (Rail.tsx): closed, it is a row of its own
+ * under the list, so teammates scroll above it and it covers none; open, it
+ * is the list's last part and scrolls with the teammates as one list.
  */
 export function ArchivedFold({
 	archived,
 	openId,
+	unfolded,
+	pressed,
+	onToggle,
 	compact,
 	face: size,
 	onOpen,
+	onRestore,
+	onDelete,
 	onTip,
 }: {
 	archived: ArchivedTeammate[];
 	/** The archived teammate whose conversation is on screen, if one is. */
 	openId: string | null;
+	unfolded: boolean;
+	/** Set while a press on the fold is being answered (useArchivedFold). */
+	pressed: MutableRefObject<boolean>;
+	onToggle(): void;
+	/** From a row's menu: back on the team, without opening it. */
+	onRestore(personaId: string, name: string): void;
+	/** From a row's menu: removed for good, once the person has said so. */
+	onDelete(personaId: string, name: string): void;
 	/** Faces only: the fold is a mark, and each name waits on the rail's hover card. */
 	compact: boolean;
 	/** The face's size: a row's, or the faces-only rail's, where the hover card draws it again over the row's. */
@@ -39,22 +57,29 @@ export function ArchivedFold({
 	/** The rail's hover card, for a face in the faces-only rail. */
 	onTip(row: HTMLElement | null, name?: string, line?: string, face?: ReactNode): void;
 }) {
-	const [unfolded, setUnfolded] = useState(false);
-	// A row on screen is never folded out of sight: the fold opens for the one that is open.
-	const shown = openId !== null && archived.some((one) => one.persona.id === openId);
+	// A press moves the fold between the list and the row under it, which
+	// draws it anew: the press is the hook's to remember, so the key that
+	// was pressed keeps the keyboard, and a fold opened in a list longer
+	// than the rail comes up to the middle, its first rows under it and the
+	// team still over it.
+	const head = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
-		if (shown) setUnfolded(true);
-	}, [shown]);
+		if (!pressed.current) return;
+		pressed.current = false;
+		head.current?.focus({ preventScroll: true });
+		if (unfolded) head.current?.scrollIntoView?.({ block: "center" });
+	}, [unfolded, pressed]);
 	if (archived.length === 0) return null;
 	return (
 		<section className="rail-archived" aria-label="Archived">
 			<button
+				ref={head}
 				type="button"
 				className="rail-fold"
 				aria-expanded={unfolded}
 				aria-label={`Archived, ${archived.length}`}
 				title={compact ? `Archived · ${archived.length}` : undefined}
-				onClick={() => setUnfolded((was) => !was)}
+				onClick={onToggle}
 			>
 				{compact ? (
 					<ArchiveIcon />
@@ -84,6 +109,10 @@ export function ArchivedFold({
 							aria-current={persona.id === openId ? "true" : undefined}
 							aria-label={`${persona.name}, archived ${archivedAgo(archivedAt)}`}
 							onClick={() => onOpen(persona.id)}
+							onContextMenu={(event) => {
+								event.preventDefault();
+								void popupArchivedMenu({ onRestore: () => onRestore(persona.id, persona.name), onDelete: () => onDelete(persona.id, persona.name) });
+							}}
 							{...(compact
 								? {
 										onMouseEnter: (event) => onTip(event.currentTarget, persona.name, line, face),
@@ -105,6 +134,24 @@ export function ArchivedFold({
 				})}
 		</section>
 	);
+}
+
+/**
+ * Whether the fold is open. Closed until pressed, and a row on screen is
+ * never folded out of sight: it opens for the one whose conversation is open.
+ */
+export function useArchivedFold(archived: ArchivedTeammate[], openId: string | null): [boolean, () => void, MutableRefObject<boolean>] {
+	const [unfolded, setUnfolded] = useState(false);
+	const pressed = useRef(false);
+	const shown = openId !== null && archived.some((one) => one.persona.id === openId);
+	useEffect(() => {
+		if (shown) setUnfolded(true);
+	}, [shown]);
+	const toggle = () => {
+		pressed.current = true;
+		setUnfolded((was) => !was);
+	};
+	return [unfolded && archived.length > 0, toggle, pressed];
 }
 
 /**
@@ -177,6 +224,7 @@ export function ArchivedConversation({
 					more={more}
 					onEarlier={earlier}
 					opener={!loaded}
+					readOnly
 				/>
 				<div className="relative shrink-0 px-6 pb-4">
 					<div className="restore-bar mx-auto w-full max-w-[43rem]">

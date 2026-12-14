@@ -18,7 +18,7 @@ function lapsed(event: TranscriptEvent, now: number): boolean {
 }
 
 /** Whether a card still waits on the person. */
-function waits(event: TranscriptEvent, now: number): event is Ask {
+export function waits(event: TranscriptEvent, now: number): event is Ask {
 	if (lapsed(event, now)) return false;
 	switch (event.kind) {
 		case "permission":

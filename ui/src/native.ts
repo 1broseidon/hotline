@@ -300,6 +300,22 @@ export async function popupTeammateMenu(actions: {
 	}
 }
 
+/** An archived teammate's menu: back on the team, or removed for good, which asks first as removing any teammate does. */
+export async function popupArchivedMenu(actions: { onRestore(): void; onDelete(): void }): Promise<void> {
+	try {
+		const menu = await Menu.new({
+			items: [
+				{ id: "restore", text: "Restore", action: actions.onRestore },
+				{ item: "Separator" as const },
+				{ id: "delete", text: "Delete…", action: actions.onDelete },
+			],
+		});
+		await menu.popup();
+	} catch {
+		// A browser tab has the page menu.
+	}
+}
+
 /**
  * A bubble's own menu, for a right-click with nothing selected: what the
  * hover bar offers, as the platform's menu. React is a submenu of the same

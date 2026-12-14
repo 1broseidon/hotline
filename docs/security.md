@@ -5916,3 +5916,10 @@ model would choose to use the tools.
   authorization, rollback before retirement, a missing acknowledgment,
   a partial import, stale restore attempts, the old Home returning and
   a paired client reading the moved history.
+- A missing row alone cannot redirect phone traffic. The read-only
+  `spaces.chatMove` command checks the local completion journal, signed
+  appointment, current member keys and imported or retired persona
+  marker. A paired owner must obtain matching replies from both live
+  endpoints of the same Space. Neither reply can introduce a new address
+  or authorize a write. A missing, edited or reused row, revoked admission,
+  changed connection or incomplete move cancels the redirect.

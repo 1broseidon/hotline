@@ -24,6 +24,7 @@ import type {
 	DeskAccess,
 	SpaceComputers,
 	HomeStatus,
+	HomeChat,
 	HomePlan,
 	DeskGrant,
 	DeskDiscovery,
@@ -179,6 +180,7 @@ type Results = {
 	/** A converting desktop's own commands to a desk it is paired with; the window never sends them. */
 	"spaces.convert_proof": SpaceJoinOffer;
 	"spaces.tie": SpaceTie;
+	"spaces.chatMove": HomeChat | null;
 	"spaces.home": HomeStatus;
 	"spaces.previewHome": HomePlan;
 	"spaces.allowHome": string;

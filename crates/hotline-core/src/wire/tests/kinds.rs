@@ -555,6 +555,19 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
         expected: None,
     };
     let members = Command::SpacesMembers {};
+    let chat = Command::SpacesChatMove {
+        persona_id: "ada".into(),
+    };
+    for seat in [
+        Seat::Desk,
+        Seat::DesktopOwner,
+        Seat::PhoneOwner,
+        Seat::Phone,
+        Seat::Owner,
+        Seat::Link,
+    ] {
+        assert_eq!(seat.permits(&members), seat.permits(&chat));
+    }
     let tie = Command::SpacesTie {
         desk_id: "desk".into(),
         root: None,

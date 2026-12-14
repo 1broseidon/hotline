@@ -99,7 +99,7 @@ impl Seat {
             // The list is read by the desk, a member's desktop and the
             // person's phone: never a companion, nor a grant from before
             // kinds.
-            Command::SpacesMembers {} => {
+            Command::SpacesMembers {} | Command::SpacesChatMove { .. } => {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
             _ => {}
@@ -393,6 +393,7 @@ impl Seat {
                 .is_some_and(|remote| remote.has_space_members())
         {
             capabilities.push(SPACE_MEMBERS);
+            capabilities.push("spaceChatMove");
         }
         if (self.is_owner() || self == Seat::Desk)
             && let Some(voice) = &parts.voice
@@ -524,6 +525,7 @@ pub(super) fn new_in_053(command: &Command) -> bool {
                 ..
             }
             | Command::SpacesStatus {}
+            | Command::SpacesChatMove { .. }
             | Command::SpacesComputers {}
             | Command::SpacesOffer { .. }
             | Command::SpacesPlace { .. }

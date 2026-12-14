@@ -291,6 +291,63 @@ impl Remote {
         Ok(generation)
     }
 
+    /// A roster can report a retirement before the acceptance reply is
+    /// back. Let an in-flight move finish, then require a local record on
+    /// *each* endpoint. The observer's certificate alone is insufficient.
+    pub(crate) async fn chat_move(&self, who: &str) -> Option<crate::contract::HomeChat> {
+        if !crate::paths::valid_persona_id(who) {
+            return None;
+        }
+        let _gate = tokio::time::timeout(Duration::from_secs(3), self.home.gate.lock())
+            .await
+            .ok()?;
+        let record = self.journal().ok()??;
+        let source = match record.phase {
+            Phase::Done => true,
+            Phase::Active => false,
+            _ => return None,
+        };
+        if !record.ids.iter().any(|id| id == who) || home_pending(&self.root) {
+            return None;
+        }
+        let (space, members, key) = self.membership()?;
+        let cert = self.certificate().ok()??;
+        if !members.comms || cert.appointment != Appointment::from(&record.plan) {
+            return None;
+        }
+        cert.check(&members).ok()?;
+        let (from, to) = cert.appointment.check(&members).ok()?;
+        let endpoint = if source { from } else { to };
+        if key != endpoint.subject.key || self.status_desktop_id() != endpoint.subject.id {
+            return None;
+        }
+        // The room is folded by id. Only follow the imported row while
+        // it still holds the original marker. Edits, deletion or reuse
+        // of the id all require reopening from the roster.
+        let events = self
+            .agents()
+            .ok()?
+            .log
+            .try_load_strict(&crate::log::StreamId::Room)
+            .ok()?;
+        let marker = events
+            .iter()
+            .find(|e| e["kind"] == "persona" && e["id"] == who)?;
+        if marker["homeMove"] != record.plan.id || (marker["deleted"] == true) != source {
+            return None;
+        }
+        Some(crate::contract::HomeChat {
+            transfer: record.plan.id,
+            space: space.id,
+            root: record.plan.root,
+            persona_id: who.into(),
+            from: from.subject.id.clone(),
+            from_key: from.subject.key.clone(),
+            to: to.subject.id.clone(),
+            to_key: to.subject.key.clone(),
+        })
+    }
+
     pub(crate) fn home_status(&self) -> Result<HomeStatus, String> {
         let (_, members, key) = self.membership().ok_or(INVALID)?;
         let here = pin(members.trusts(&key).ok_or(INVALID)?);

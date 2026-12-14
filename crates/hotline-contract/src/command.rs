@@ -341,6 +341,9 @@ pub enum Command {
     /// phone owner.
     #[serde(rename = "spaces.members")]
     SpacesMembers {},
+    /// A completed Home move for one conversation, confirmed on both desks.
+    #[serde(rename = "spaces.chatMove")]
+    SpacesChatMove { persona_id: String },
     /// Removes a desk or a device from the Space, by its id. `compromised`
     /// keeps nothing it added: those leave with it. With `dryRun` nothing
     /// is removed and the answer is a `SpaceRemoval`. The desk's own seat

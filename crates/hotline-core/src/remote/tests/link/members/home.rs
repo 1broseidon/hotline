@@ -400,6 +400,9 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
     .await
     .unwrap();
     assert_eq!(ready["phase"], "ready");
+    let route = json!({"id":21,"cmd":"spaces.chatMove","params":{"personaId":"ada"}});
+    assert!(wire_reply(&mut mobile, &route).await["result"].is_null());
+    assert!(wire_reply(&mut observer, &route).await["result"].is_null());
     assert_eq!(wire_reply(&mut window, &approval).await["result"], "staged");
     let moved = super::fixture::owner_command(
         &laptop,
@@ -409,6 +412,20 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
     .await
     .unwrap();
     assert_eq!(moved["phase"], "moved");
+    let route = json!({"id":22,"cmd":"spaces.chatMove","params":{"personaId":"ada"}});
+    let left = wire_reply(&mut mobile, &route).await;
+    let right = wire_reply(&mut observer, &route).await;
+    assert_eq!(left["ok"], true);
+    assert_eq!(left["result"], right["result"]);
+    let proof = &left["result"];
+    assert_eq!(proof["transfer"], plan["id"]);
+    assert_eq!(proof["fromKey"], desk_key(&laptop));
+    assert_eq!(proof["toKey"], desk_key(&server));
+    assert_eq!(proof["from"], id(&laptop));
+    assert_eq!(proof["to"], id(&server));
+    assert_eq!(proof["personaId"], "ada");
+    assert_eq!(proof.as_object().unwrap().len(), 8);
+    assert!(server.remote.chat_move("bob").await.is_none());
     let after = snapshot(&mut observer, 4, json!({"tape":"ada"})).await;
     assert!(after.iter().any(|e| {
         e["id"] == "user-1"
@@ -456,6 +473,7 @@ async fn the_third_desk_gets_only_the_appointment_and_never_elects_itself() {
         peer.remote.home_status().unwrap().home.as_ref() == Some(&home)
     })
     .await;
+    assert!(peer.remote.chat_move("ada").await.is_none());
     let row = peer.remote.home_status().unwrap();
     assert_eq!(row.phase, HomePhase::Moved);
     assert!(row.plan.is_none() && row.backup.is_none());
@@ -542,6 +560,7 @@ async fn a_missing_appointment_cannot_promote_the_retired_home() {
     for desk in [&laptop, &server] {
         let receipt = desk.root.path().join("space-home.json");
         std::fs::rename(&receipt, desk.root.path().join("missing-proof")).unwrap();
+        assert!(desk.remote.chat_move("ada").await.is_none());
         let status = desk.remote.home_status().unwrap();
         assert_eq!(status.phase, HomePhase::Unavailable);
         assert!(status.home.is_none() && status.servers.is_empty());
@@ -549,4 +568,29 @@ async fn a_missing_appointment_cannot_promote_the_retired_home() {
         assert!(placement.home.is_none());
     }
     assert!(!has_ada(&laptop) && has_ada(&server));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recreated_persona_cannot_inherit_a_chat_move() {
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
+    let plan = staged(&laptop, &server, target).await;
+    laptop.remote.finish_home(&plan.id, true).await.unwrap();
+    let mut arrived = crate::room::roster(&server.log)
+        .into_iter()
+        .find(|p| p.id == "ada")
+        .unwrap();
+    assert!(server.remote.chat_move("ada").await.is_some());
+    arrived.name = "Ada edited".into();
+    crate::room::append_persona(&server.log, &arrived).unwrap();
+    assert!(server.remote.chat_move("ada").await.is_none());
+    server
+        .log
+        .append(
+            &StreamId::Room,
+            &json!({"kind":"persona", "id":"ada", "deleted":true}),
+        )
+        .unwrap();
+    assert!(server.remote.chat_move("ada").await.is_none());
+    crate::room::append_persona(&server.log, &arrived).unwrap();
+    assert!(server.remote.chat_move("ada").await.is_none());
 }

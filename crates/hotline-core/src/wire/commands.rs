@@ -314,6 +314,9 @@ pub(crate) async fn run(
         Command::SpacesConvertProof { .. } | Command::SpacesTie { .. } => {
             Err("This command requires a paired desktop.".into())
         }
+        Command::SpacesChatMove { persona_id } => {
+            Ok(json!(remote(parts)?.chat_move(&persona_id).await))
+        }
         Command::SpacesHome {} => Ok(json!(remote(parts)?.home_status()?)),
         Command::SpacesPreviewHome { target } => {
             Ok(json!(remote(parts)?.preview_home(target).await?))

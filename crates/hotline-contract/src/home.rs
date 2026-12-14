@@ -46,3 +46,19 @@ pub struct HomeStatus {
     pub servers: Vec<HostPin>,
     pub backup: Option<String>,
 }
+
+/// Two clients of the same signed Space compare these receipts to keep
+/// the current conversation open. This is never an invitation or a grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct HomeChat {
+    pub transfer: String,
+    pub space: String,
+    pub root: String,
+    pub persona_id: String,
+    pub from: String,
+    pub from_key: String,
+    pub to: String,
+    pub to_key: String,
+}

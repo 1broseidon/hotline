@@ -1944,3 +1944,11 @@ to finish that same move. Neither a reconnect nor another desk elects
 a replacement. Keep both desks and their memberships intact throughout.
 An earlier backup is for recovery of data, never for restarting a second
 copy of the team. Take new backups after the transfer.
+
+A phone with both desks already paired as owner can keep a direct chat
+open through the move. As the old roster drops that teammate, the phone
+asks each desk to confirm the same completed transfer. Only the chat
+view follows. Drafts, outstanding actions, calls, notifications and
+other threads stay with their original desk. If a confirmation is
+unavailable, open the teammate again from the Space roster. Older apps
+and single-desk pairings keep their existing navigation.

@@ -1,35 +1,13 @@
 //! Real Space and encrypted links. All but the opt-in container trial
 //! replace only the local runtime executable and its loopback MCP peer.
-use super::*;
+use super::{
+    fixture::{owner_command, pair},
+    *,
+};
 use crate::computer::{Computer, fixtures};
 use crate::contract::{ComputerState, HostPin, HostState, Persona};
 use crate::remote::ComputeRoute;
 use axum::http::{HeaderMap, Method};
-
-pub(super) async fn pair() -> (Linked, Linked, HostPin, HostPin, String) {
-    let home = desk("ada", "Ada").await;
-    crate::spaces::ensure(&home.log).unwrap();
-    home.remote.found_members().unwrap();
-    let host = server("bob", "Bob").await;
-    linked_by(&home, &host).await;
-    until("host and Home have live signed rosters", || {
-        knows_on(&home, &id(&host), "Bob") && knows_on(&host, &id(&home), "Ada")
-    })
-    .await;
-    let view = home.remote.space_computers().await.unwrap();
-    assert_eq!(view.home, Some(id(&home)));
-    assert!(!view.offering);
-    let member = |desk: &Linked| {
-        let row = view.hosts.iter().find(|m| m.id == id(desk)).unwrap();
-        HostPin {
-            desk: row.id.clone(),
-            admission: row.admission.clone(),
-        }
-    };
-    let p = member(&host);
-    let me = member(&home);
-    (home, host, me, p, view.root)
-}
 
 async fn configure(home: &Linked, root: &str, pin: Option<HostPin>) -> (Persona, String) {
     let mut person = crate::room::roster(&home.log).remove(0);
@@ -255,7 +233,7 @@ async fn a_hosted_apple_container_serves_mcp_and_keeps_its_original_disk() {
     host.remote
         .install_host_runtime(Computer::with_path(host.root.path().as_os_str()));
     host.remote.offer_space(&root, &me, true).await.unwrap();
-    let (ada, work) = configure(&home, &root, Some(pin)).await;
+    let (ada, work) = configure(&home, &root, Some(pin.clone())).await;
     let result: Result<(), String> = async {
         let first = home.remote.computer_route(&ada, &work).await?;
         disk_probe(&first, true).await?;
@@ -265,6 +243,31 @@ async fn a_hosted_apple_container_serves_mcp_and_keeps_its_original_disk() {
         if list(&first).await.is_ok() {
             return Err("old handle was still live".into());
         }
+        let sleeping = put_to_sleep(home, &[&pin.desk]).await;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !host.remote.fixture_stopped(&work) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .map_err(|_| "Host did not confirm shutdown after losing Home.")?;
+        if list(&again).await.is_ok() {
+            return Err("disconnected handle was still live".into());
+        }
+        let home = sleeping.wake().await;
+        tokio::time::timeout(ANSWER, async {
+            while !knows_on(&host, &me.desk, "Ada") || !knows_on(&home, &pin.desk, "Bob") {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .map_err(|_| "Home did not reconnect.")?;
+        let returned = home.remote.computer_route(&ada, &work).await?;
+        disk_probe(&returned, false).await?;
+        if list(&again).await.is_ok() {
+            return Err("stale handle revived on reconnect".into());
+        }
+        home.room.computer_stop("ada").await?;
         Ok(())
     }
     .await;
@@ -357,18 +360,6 @@ async fn losing_the_link_stops_work_even_if_the_host_stays_awake() {
     );
     home.room.computer_stop("ada").await.unwrap();
     runtime.abort();
-}
-
-pub(super) async fn owner_command(
-    desk: &Linked,
-    cmd: &str,
-    params: Value,
-) -> Result<Value, String> {
-    let agents = desk.remote.agents().unwrap();
-    let mut parts = agents.parts.clone();
-    parts.remote = Arc::downgrade(&desk.remote);
-    let command = serde_json::from_value(json!({"cmd":cmd,"params":params})).unwrap();
-    crate::wire::commands::run(command, &desk.log, &agents.room, &parts).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

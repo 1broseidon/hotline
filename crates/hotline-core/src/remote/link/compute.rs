@@ -130,6 +130,15 @@ impl Remote {
         assert!(self.compute.machines.set(runtime).is_ok());
     }
     #[cfg(target_os = "macos")]
+    pub(in crate::remote) fn fixture_stopped(&self, workload: &str) -> bool {
+        self.catalogue()
+            .unwrap()
+            .disks
+            .get(workload)
+            .is_some_and(|disk| disk.created && !disk.started)
+    }
+
+    #[cfg(target_os = "macos")]
     pub(in crate::remote) async fn discard_fixture(&self, workload: &str) {
         let Some(disk) = self.catalogue().unwrap().disks.remove(workload) else {
             return;

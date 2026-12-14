@@ -182,12 +182,45 @@ impl UserCall<'_> {
         Ok(answer["result"].take())
     }
 
-    async fn discover(&self, desk: &linked::Record) -> Option<Value> {
+    /// Both desks can dial on wake. A published roster can be replaced
+    /// between listing peers and asking for projects. Only discovery may
+    /// cross that handover. Each attempt rechecks the current membership.
+    async fn listing(&self, desk: &str) -> Option<Value> {
+        let links = &self.room.links;
         let input = Input::List {};
-        let result = self
-            .request(&input, &desk.desk_id, &input.operation(self.turn))
+        let mut delay = [40, 80, 160, 320].into_iter();
+        loop {
+            let changes = links.changes(desk);
+            let next = changes.notified();
+            let generation = links.live_generation(desk);
+            if generation.is_some() && links.takes(desk, linked::DESK_MCP).is_some() {
+                match self
+                    .request(&input, desk, &input.operation(self.turn))
+                    .await
+                {
+                    Ok(result) => return Some(result),
+                    Err(e) if e == OFFLINE && links.live_generation(desk) != generation => {}
+                    Err(_) => return None,
+                }
+            }
+            if !self.lease.is_current() {
+                return None;
+            }
+            let pause = delay.next()?;
+            tokio::select! {
+                ()=self.stop.cancelled()=>return None,
+                ()=next=>{},
+                ()=tokio::time::sleep(Duration::from_millis(pause))=>{
+                    links.live_generation(desk)?;
+                }
+            }
+        }
+    }
+
+    async fn discover(&self, desk: &linked::Record) -> Option<Value> {
+        let result = tokio::time::timeout(Duration::from_secs(3), self.listing(&desk.desk_id))
             .await
-            .ok()?;
+            .ok()??;
         let meta = &result["_meta"];
         let grant = meta["grant"].as_str().filter(|s| hands::uuid(s))?;
         let policy: DeskPolicy = serde_json::from_value(meta["policy"].clone()).ok()?;

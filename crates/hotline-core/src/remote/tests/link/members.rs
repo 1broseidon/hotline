@@ -985,5 +985,6 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
 
 #[cfg(unix)]
 mod compute;
+mod fixture;
 mod home;
 mod project;

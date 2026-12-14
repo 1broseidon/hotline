@@ -1456,6 +1456,15 @@ async fn check_approval_restart(backend: &str, approval: &str) {
     let mut socket = desk(port).await;
     let bob = create_on(&mut socket, 1, "Bob", backend).await;
     let bob = bob["id"].as_str().unwrap();
+    let ada = create_on(&mut socket, 4, "Ada", backend).await;
+    let ada = ada["id"].as_str().unwrap();
+    let saved = |id: &str| room::roster(&log).into_iter().find(|p| p.id == id).unwrap();
+    let old_mode = saved(ada).mode_id;
+    let mut second = idle(ada);
+    second.state = SessionState::Ready;
+    second.session_id = Some("s-2".to_string());
+    second.current_mode_id = Some("ask".to_string());
+    quiet.set_info(second);
     let mut live = idle(bob);
     live.state = SessionState::Ready;
     live.session_id = Some("s-1".to_string());
@@ -1470,7 +1479,8 @@ async fn check_approval_restart(backend: &str, approval: &str) {
         json!({ "personaId": bob, "modeId": approval }),
     )
     .await;
-    let kept = room::roster(&log).into_iter().next().unwrap();
+    assert_eq!(saved(ada).mode_id, old_mode);
+    let kept = saved(bob);
     assert_eq!(kept.mode_id.as_deref(), Some(approval));
     assert_eq!(quiet.reattached(), [bob.to_string()]);
 
@@ -1484,7 +1494,8 @@ async fn check_approval_restart(backend: &str, approval: &str) {
     )
     .await;
     assert_eq!(quiet.reattached(), [bob.to_string(), bob.to_string()]);
-    let kept = room::roster(&log).into_iter().next().unwrap();
+    assert_eq!(saved(ada).mode_id, old_mode);
+    let kept = saved(bob);
     assert_eq!(kept.mode_id.as_deref(), Some("plan"));
 }
 

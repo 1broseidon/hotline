@@ -24,10 +24,13 @@ struct Trial {
 
 impl Trial {
     async fn new() -> Self {
+        Self::for_persona(persona("bob")).await
+    }
+
+    async fn for_persona(mut bob: crate::contract::Persona) -> Self {
         let studio = desk("ada", "Ada").await;
         let root = tempfile::tempdir().unwrap();
         let log = Log::open(root.path());
-        let mut bob = persona("bob");
         bob.name = "Bob".into();
         bob.cwd = root.path().join("decoy").display().to_string();
         fs::create_dir_all(&bob.cwd).unwrap();
@@ -342,7 +345,34 @@ async fn desk_teammate_path_grant_and_direct_turn_are_all_required() {
     t.home.room.cancel("bob").unwrap();
 }
 
+#[cfg(target_os = "macos")]
+mod clients;
+mod continuity;
+mod in_process;
 mod processes;
+
+#[tokio::test]
+async fn the_native_agy_approval_mode_cannot_widen_a_remote_project_grant() {
+    let mut bob = persona("bob");
+    bob.backend_id = "antigravity-acp".into();
+    bob.mode_id = Some(crate::driver::acp::modes::AGY_APPROVE.into());
+    let t = Trial::for_persona(bob).await;
+    let read_only = t.allow(DeskPolicy::Always, false);
+    let tools = t.begin().await;
+    assert!(tools.call("use_desk", &t.read(&read_only)).await.is_ok());
+    assert!(tools.call("use_desk", &t.edit(&read_only)).await.is_err());
+    let ask = t.allow(DeskPolicy::Ask, true);
+    let edit = t.edit(&ask);
+    let action = tokio::spawn(async move { tools.call("use_desk", &edit).await });
+    let pending = t.waiting().await;
+    t.studio.remote.decide_project(&pending, false).unwrap();
+    assert!(action.await.unwrap().is_err());
+    assert_eq!(
+        fs::read_to_string(t.project.path().join(FILE)).unwrap(),
+        ".padding(8)"
+    );
+    t.home.room.cancel("bob").unwrap();
+}
 
 #[tokio::test]
 async fn dropping_a_member_with_a_pending_edit_also_retires_the_grant() {

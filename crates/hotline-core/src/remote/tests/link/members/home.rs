@@ -59,7 +59,7 @@ async fn staged(laptop: &Linked, server: &Linked, target: HostPin) -> HomePlan {
 
 #[tokio::test]
 async fn a_signed_move_keeps_identity_text_and_memory_but_no_local_grants() {
-    let (laptop, server, _, target, root) = super::compute::pair().await;
+    let (laptop, server, _, target, root) = super::fixture::pair().await;
     history(&laptop);
     let old = crate::room::roster(&laptop.log).remove(0);
     let plan = staged(&laptop, &server, target).await;
@@ -125,7 +125,7 @@ async fn a_signed_move_keeps_identity_text_and_memory_but_no_local_grants() {
 
 #[tokio::test]
 async fn cancellation_and_a_changed_snapshot_never_retire_the_laptop() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     let plan = staged(&laptop, &server, target.clone()).await;
     history(&laptop);
     assert!(laptop.remote.finish_home(&plan.id).await.is_err());
@@ -142,7 +142,7 @@ async fn cancellation_and_a_changed_snapshot_never_retire_the_laptop() {
 
 #[tokio::test]
 async fn a_replayed_or_cancelled_owner_ticket_and_a_foreign_root_cannot_stage() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     let plan = laptop.remote.preview_home(target).await.unwrap();
     let mut wrong = plan.clone();
     wrong.root.push('!');
@@ -170,7 +170,7 @@ async fn a_replayed_or_cancelled_owner_ticket_and_a_foreign_root_cannot_stage() 
 
 #[tokio::test]
 async fn server_collisions_leave_both_people_untouched() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     let mut other = persona("ada");
     other.name = "Already here".into();
     enrol(&server.log, &other);
@@ -194,7 +194,7 @@ async fn server_collisions_leave_both_people_untouched() {
 
 #[tokio::test]
 async fn cold_restart_between_retirement_and_acceptance_fires_one_reminder() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     let old = crate::room::roster(&laptop.log).remove(0);
     let (from, to) = (id(&laptop), id(&server));
     let job = laptop
@@ -259,7 +259,7 @@ async fn cold_restart_between_retirement_and_acceptance_fires_one_reminder() {
 
 #[tokio::test]
 async fn revoked_desktop_approval_blocks_retirement_and_allows_discard() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     let plan = staged(&laptop, &server, target).await;
     let grant = desktop(&server);
     server.remote.revoke(&grant.id).unwrap();
@@ -270,7 +270,7 @@ async fn revoked_desktop_approval_blocks_retirement_and_allows_discard() {
 
 #[tokio::test]
 async fn a_pair_transcript_is_carried_without_its_private_driver_log() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     let mut other = persona("pip");
     other.name = "Pip".to_string();
     enrol(&laptop.log, &other);
@@ -297,7 +297,7 @@ async fn a_pair_transcript_is_carried_without_its_private_driver_log() {
 
 #[tokio::test]
 async fn an_unreadable_schedule_never_becomes_an_empty_schedule_list() {
-    let (laptop, _server, _, target, _) = super::compute::pair().await;
+    let (laptop, _server, _, target, _) = super::fixture::pair().await;
     laptop
         .log
         .append(
@@ -338,7 +338,7 @@ async fn snapshot(conn: &mut client::Connection, n: i64, sub: Value) -> Vec<Valu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairing() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     history(&laptop);
     let space = crate::spaces::ensure(&laptop.log).unwrap();
     let pair = laptop
@@ -368,7 +368,7 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
         .await
         .unwrap();
     let plan =
-        super::compute::owner_command(&laptop, "spaces.previewHome", json!({"target":target}))
+        super::fixture::owner_command(&laptop, "spaces.previewHome", json!({"target":target}))
             .await
             .unwrap();
     let approval = json!({"id":2,"cmd":"spaces.allowHome","params":{"plan":plan}});
@@ -383,7 +383,7 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
     );
     let ticket = wire_reply(&mut window, &approval).await;
     assert_eq!(ticket["ok"], true);
-    let ready = super::compute::owner_command(
+    let ready = super::fixture::owner_command(
         &laptop,
         "spaces.prepareHome",
         json!({"plan":plan,"permit":ticket["result"]}),
@@ -393,7 +393,7 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
     assert_eq!(ready["phase"], "ready");
     assert_eq!(wire_reply(&mut window, &approval).await["result"], "staged");
     let moved =
-        super::compute::owner_command(&laptop, "spaces.finishHome", json!({"transfer":plan["id"]}))
+        super::fixture::owner_command(&laptop, "spaces.finishHome", json!({"transfer":plan["id"]}))
             .await
             .unwrap();
     assert_eq!(moved["phase"], "moved");
@@ -466,7 +466,7 @@ async fn the_third_desk_gets_only_the_appointment_and_never_elects_itself() {
 
 #[tokio::test]
 async fn an_interrupted_import_finishes_the_exact_prefix_then_replays_only_the_receipt() {
-    let (laptop, server, _, target, _) = super::compute::pair().await;
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
     history(&laptop);
     let plan = staged(&laptop, &server, target).await;
     let (old, new) = (id(&laptop), id(&server));
@@ -510,7 +510,7 @@ async fn an_interrupted_import_finishes_the_exact_prefix_then_replays_only_the_r
 
 #[tokio::test]
 async fn incoming_work_cannot_be_left_behind_unnoticed() {
-    let (laptop, _server, _, target, _) = super::compute::pair().await;
+    let (laptop, _server, _, target, _) = super::fixture::pair().await;
     laptop
         .log
         .append(

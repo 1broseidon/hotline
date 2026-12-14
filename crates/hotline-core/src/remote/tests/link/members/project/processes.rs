@@ -179,7 +179,23 @@ async fn run_home(preview: bool) {
     bob.cwd = home_project.to_str().unwrap().to_owned();
     enrol(&log, &bob);
     let gate = Arc::new(Semaphore::new(0));
-    let model = Fake::new(answers("Bob").gated(gate.clone()));
+    let message = if preview {
+        "I changed the padding on Studio from 8 to 16 points. Both previews are above."
+    } else {
+        "I changed the padding in the Studio copy."
+    };
+    let script = Scripted::turns(vec![vec![
+        Update::Message {
+            kind: MessageKind::Agent,
+            id: "studio-answer".into(),
+            text: message.into(),
+        },
+        Update::Turn {
+            stop_reason: "end_turn".into(),
+            usage: None,
+        },
+    ]]);
+    let model = Fake::new(script.gated(gate.clone()));
     let home = serve_with(
         root,
         Arc::new(MemoryStore::default()),
@@ -312,10 +328,6 @@ async fn run_home(preview: bool) {
         fs::read_to_string(home_project.join(FILE)).unwrap(),
         crate::hands::preview::SAMPLE
     );
-    if preview && std::env::var_os("HOTLINE_TEST_IOS_DOCUMENTS").is_some() {
-        // Let the native client's attachment fetch finish while the desk serves.
-        tokio::time::sleep(Duration::from_secs(5)).await;
-    }
     reply(&json!("checked"));
     assert_eq!(next(), "revoked");
     assert!(
@@ -335,6 +347,10 @@ async fn run_home(preview: bool) {
     adapter.cancel().await.ok();
     gate.add_permits(10);
     until("turn closed", || home.room.desk_turn("bob").is_err()).await;
+    if preview && std::env::var_os("HOTLINE_TEST_IOS_DOCUMENTS").is_some() {
+        // Let the client fetch both attachments and the final reply before disconnecting.
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
     reply(&json!("done"));
 }
 

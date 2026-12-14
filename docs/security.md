@@ -5848,6 +5848,17 @@ runtime. It measures the rendered heading before and after the edit and
 checks the subscription on a separate, paired phone connection. A test
 driver controls the turn so no inference account is needed.
 
+The agent trials exercise the same grant and a second copy of the file
+on Home. The normal suite drives the in-process Rig agent against a
+loopback model. On macOS the opt-in `codex_uses_only_the_granted_copy`
+and `claude_uses_only_the_granted_copy` tests in `project/clients.rs`
+use installed ACP clients. Set `HOTLINE_TEST_ADAPTER` to the absolute
+JavaScript entry point of the corresponding local adapter and run that
+one ignored test. The client gets a disposable profile and local model
+responses, with network access limited to loopback. These tests exercise
+tool arguments, routing and results. They cannot establish how a paid
+model would choose to use the tools.
+
 ### Space computer placement
 
 - Default off for hosts and teammates. A paired desktop can configure a
@@ -5871,7 +5882,9 @@ driver controls the turn so no inference account is needed.
   encrypted link and commands, including concurrent starts, interrupted
   connections, changed admissions, missed stops and lost disks. The
   opt-in Apple container test writes and reads a marker through MCP over
-  a stop and restart, then removes only its own verified fixture.
+  a stop and restart. It also disconnects Home while the host stays up,
+  waits for a confirmed stop, checks the original disk after reconnect
+  and removes only its own verified fixture.
 
 ### Moving Home
 

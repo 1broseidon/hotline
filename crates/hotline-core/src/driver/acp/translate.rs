@@ -458,7 +458,11 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
             let launched = live
                 .launched_always_approve
                 .load(Ordering::SeqCst)
-                .then_some(super::modes::RUN_EVERYTHING);
+                .then_some(if live.backend_id == super::antigravity::ANTIGRAVITY {
+                    super::modes::AGY_APPROVE
+                } else {
+                    super::modes::RUN_EVERYTHING
+                });
             session.info.current_mode_id = super::modes::current(
                 &live.backend_id,
                 launched,

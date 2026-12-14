@@ -686,6 +686,13 @@ impl ChildAgent {
         self.live.forget_subagents();
         let mut disposition = Disposition::of(modes.as_ref(), configs.as_deref());
         super::modes::add(&self.backend_id, &mut disposition.modes);
+        if self.backend_id == super::antigravity::ANTIGRAVITY {
+            let native = lock(&self.launch)
+                .as_ref()
+                .and_then(super::plan::agy_usage::sessions_agy)
+                .is_some();
+            super::modes::agy_choices(&mut disposition.modes, native);
+        }
         // Kept for the agent at Auto: the level is this teammate's launch's.
         super::efforts::add(&self.backend_id, &mut disposition.configs, None);
         super::models::remember(&self.root, &self.backend_id, &disposition.offer());

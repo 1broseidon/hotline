@@ -213,6 +213,12 @@ pub fn offer(root: &Path, backend_id: &str) -> Option<BackendOffer> {
     read(root)
         .get(backend_id)
         .map(Seen::offered)
+        .map(|mut offer| {
+            if backend_id == super::antigravity::ANTIGRAVITY {
+                super::modes::agy_choices(&mut offer.modes, registry::agy().is_some());
+            }
+            offer
+        })
         .filter(|offer| !offer.is_empty())
 }
 
@@ -381,8 +387,11 @@ impl Listing {
     }
 
     pub(crate) fn modes(&self, backend_id: &str) -> Option<Vec<ConfigChoice>> {
-        let modes = &self.seen.get(backend_id)?.modes;
-        (!modes.is_empty()).then(|| modes.clone())
+        let mut modes = self.seen.get(backend_id)?.modes.clone();
+        if backend_id == super::antigravity::ANTIGRAVITY {
+            super::modes::agy_choices(&mut modes, registry::agy().is_some());
+        }
+        (!modes.is_empty()).then_some(modes)
     }
 
     pub(crate) fn needs_sign_in(&self, backend_id: &str) -> bool {

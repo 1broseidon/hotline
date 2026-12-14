@@ -1431,6 +1431,15 @@ async fn codex_fast_works_from_an_on_off_switch() {
 #[tokio::test]
 async fn a_live_grok_build_teammate_moving_into_always_approve_is_started_again() {
     use crate::driver::acp::modes::RUN_EVERYTHING;
+    check_approval_restart("cursor", RUN_EVERYTHING).await;
+}
+
+#[tokio::test]
+async fn agy_always_approve_restarts_in_both_directions() {
+    check_approval_restart("antigravity-acp", crate::driver::acp::modes::AGY_APPROVE).await;
+}
+
+async fn check_approval_restart(backend: &str, approval: &str) {
     let mode = |id: &str| ConfigChoice {
         id: id.to_string(),
         name: id.to_string(),
@@ -1443,19 +1452,14 @@ async fn a_live_grok_build_teammate_moving_into_always_approve_is_started_again(
         speeds: None,
     };
     let quiet = Arc::new(Quiet::new());
-    let (_root, log, port) = door_with("cursor-run-everything", quiet.clone());
+    let (_root, log, port) = door_with(backend, quiet.clone());
     let mut socket = desk(port).await;
-    let bob = create_on(&mut socket, 1, "Bob", "cursor").await;
+    let bob = create_on(&mut socket, 1, "Bob", backend).await;
     let bob = bob["id"].as_str().unwrap();
     let mut live = idle(bob);
     live.state = SessionState::Ready;
     live.session_id = Some("s-1".to_string());
-    live.modes = vec![
-        mode("agent"),
-        mode("plan"),
-        mode("ask"),
-        mode(RUN_EVERYTHING),
-    ];
+    live.modes = vec![mode("agent"), mode("plan"), mode("ask"), mode(approval)];
     live.current_mode_id = Some("agent".to_string());
     quiet.set_info(live.clone());
 
@@ -1463,14 +1467,14 @@ async fn a_live_grok_build_teammate_moving_into_always_approve_is_started_again(
         &mut socket,
         2,
         "session.set_mode",
-        json!({ "personaId": bob, "modeId": RUN_EVERYTHING }),
+        json!({ "personaId": bob, "modeId": approval }),
     )
     .await;
     let kept = room::roster(&log).into_iter().next().unwrap();
-    assert_eq!(kept.mode_id.as_deref(), Some(RUN_EVERYTHING));
+    assert_eq!(kept.mode_id.as_deref(), Some(approval));
     assert_eq!(quiet.reattached(), [bob.to_string()]);
 
-    live.current_mode_id = Some(RUN_EVERYTHING.to_string());
+    live.current_mode_id = Some(approval.to_string());
     quiet.set_info(live);
     command(
         &mut socket,

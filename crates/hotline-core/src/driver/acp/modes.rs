@@ -21,9 +21,28 @@
 //! The mode id is the one Cursor's Run Everything had, so a teammate that
 //! was on Cursor in it is in Always approve on Grok Build with nothing moved.
 
+use super::antigravity::ANTIGRAVITY;
 use super::grok_build::GROK_BUILD;
+use super::plan::agy_usage::sessions_agy;
 use super::registry::Launch;
 use crate::contract::ConfigChoice;
+
+/// Native agy 1.5.27 accepts this flag after acp but reports the same
+/// default, accept-edits and plan modes either way. Reserve a separate ID
+/// so an existing choice on Grok or the packaged adapter cannot opt in.
+pub(crate) const AGY_APPROVE: &str = "agy-always-approve";
+const AGY_FLAG: &str = "--dangerously-skip-permissions";
+
+pub(super) fn agy_choices(modes: &mut Vec<ConfigChoice>, native: bool) {
+    modes.retain(|choice| choice.id != AGY_APPROVE);
+    if native && !modes.is_empty() {
+        modes.push(launch_mode(
+            AGY_APPROVE,
+            "Always approve",
+            "Antigravity approves all tool requests without asking",
+        ));
+    }
+}
 
 /// The mode id Hotline gives Grok Build's always-approve.
 pub const RUN_EVERYTHING: &str = "run-everything";
@@ -72,7 +91,8 @@ pub(crate) fn add(backend_id: &str, modes: &mut Vec<ConfigChoice>) {
 
 /// Whether moving into or out of this mode starts the agent again.
 pub fn relaunches(backend_id: &str, mode_id: &str) -> bool {
-    backend_id == GROK_BUILD && (mode_id == RUN_EVERYTHING || mode_id == ASK_FIRST)
+    (backend_id == GROK_BUILD && (mode_id == RUN_EVERYTHING || mode_id == ASK_FIRST))
+        || (backend_id == ANTIGRAVITY && mode_id == AGY_APPROVE)
 }
 
 /// The legacy Cursor CLI's ACP server, which reads `--force` before `acp`.
@@ -83,6 +103,15 @@ fn cursor_cli(launch: &Launch) -> bool {
 /// The launch for a teammate in `mode_id`: Grok Build in Always approve has
 /// `agent --always-approve stdio`, or the legacy Cursor CLI `--force acp`.
 pub(crate) fn launch_for(backend_id: &str, mode_id: Option<&str>, mut launch: Launch) -> Launch {
+    if backend_id == ANTIGRAVITY {
+        if sessions_agy(&launch).is_some() {
+            launch.args.retain(|arg| arg != AGY_FLAG);
+            if mode_id == Some(AGY_APPROVE) {
+                launch.args.push(AGY_FLAG.to_string());
+            }
+        }
+        return launch;
+    }
     if backend_id != GROK_BUILD
         || mode_id != Some(RUN_EVERYTHING)
         || launched_in(backend_id, Some(&launch)).is_some()
@@ -100,6 +129,11 @@ pub(crate) fn launch_for(backend_id: &str, mode_id: Option<&str>, mut launch: La
 /// The mode a session started with `launch` is in, when the launch says it
 /// rather than the session.
 pub(crate) fn launched_in(backend_id: &str, launch: Option<&Launch>) -> Option<&'static str> {
+    if backend_id == ANTIGRAVITY {
+        return launch
+            .filter(|l| sessions_agy(l).is_some() && l.args.iter().any(|arg| arg == AGY_FLAG))
+            .map(|_| AGY_APPROVE);
+    }
     (backend_id == GROK_BUILD
         && launch.is_some_and(|launch| {
             launch
@@ -119,7 +153,10 @@ pub(crate) fn session_meta(
     launch: Option<&Launch>,
 ) -> Option<agent_client_protocol::v1::schema::Meta> {
     let launch = launch?;
-    if launched_in(backend_id, Some(launch)).is_none() || cursor_cli(launch) {
+    if backend_id != GROK_BUILD
+        || launched_in(backend_id, Some(launch)).is_none()
+        || cursor_cli(launch)
+    {
         return None;
     }
     let mut meta = agent_client_protocol::v1::schema::Meta::new();
@@ -139,6 +176,10 @@ pub(crate) fn current(
     reported: Option<String>,
     listed: &[ConfigChoice],
 ) -> Option<String> {
+    // A mode notification cannot switch off a process-wide agy flag.
+    if backend_id == ANTIGRAVITY && launched == Some(AGY_APPROVE) {
+        return Some(AGY_APPROVE.into());
+    }
     if let Some(launched) = launched
         && !reported
             .as_deref()
@@ -229,6 +270,78 @@ mod tests {
 
     fn ids(modes: &[ConfigChoice]) -> Vec<&str> {
         modes.iter().map(|one| one.id.as_str()).collect()
+    }
+
+    #[test]
+    fn agy_approval_is_opt_in_and_only_on_the_native_cli() {
+        let mut native = cursor();
+        native.command = "/opt/bin/agy".into();
+        for mode in [
+            None,
+            Some("default"),
+            Some("accept-edits"),
+            Some("plan"),
+            Some(RUN_EVERYTHING),
+        ] {
+            assert_eq!(launch_for(ANTIGRAVITY, mode, native.clone()).args, ["acp"]);
+        }
+        let approved = launch_for(ANTIGRAVITY, Some(AGY_APPROVE), native);
+        assert_eq!(approved.args, ["acp", AGY_FLAG]);
+        assert_eq!(launched_in(ANTIGRAVITY, Some(&approved)), Some(AGY_APPROVE));
+        assert!(session_meta(ANTIGRAVITY, Some(&approved)).is_none());
+        let again = launch_for(ANTIGRAVITY, Some(AGY_APPROVE), approved);
+        assert_eq!(again.args, ["acp", AGY_FLAG]);
+        assert_eq!(
+            launch_for(ANTIGRAVITY, Some("default"), again).args,
+            ["acp"]
+        );
+        let mut adapter = cursor();
+        adapter.command = "agy-acp-server".into();
+        assert_eq!(
+            launch_for(ANTIGRAVITY, Some(AGY_APPROVE), adapter).args,
+            ["acp"]
+        );
+        assert_eq!(
+            launch_for(GROK_BUILD, Some(AGY_APPROVE), grok()).args,
+            grok().args
+        );
+    }
+
+    #[test]
+    fn agy_default_report_cannot_hide_the_flag_or_enable_it() {
+        let mut modes = vec![mode("default"), mode("accept-edits"), mode("plan")];
+        agy_choices(&mut modes, true);
+        agy_choices(&mut modes, true);
+        assert_eq!(
+            ids(&modes),
+            ["default", "accept-edits", "plan", AGY_APPROVE]
+        );
+        for reported in ["default", "plan", "accept-edits"] {
+            let shown = current(
+                ANTIGRAVITY,
+                Some(AGY_APPROVE),
+                Some(reported.into()),
+                &modes,
+            );
+            assert_eq!(shown.as_deref(), Some(AGY_APPROVE));
+            assert!(relaunch_for(
+                ANTIGRAVITY,
+                Some(AGY_APPROVE),
+                shown.as_deref(),
+                reported
+            ));
+            assert!(relaunch_for(ANTIGRAVITY, None, Some(reported), AGY_APPROVE));
+        }
+        assert_eq!(
+            current(ANTIGRAVITY, None, Some(AGY_APPROVE.into()), &modes),
+            None
+        );
+        assert_eq!(
+            after_failure(ANTIGRAVITY, None, None, Some(AGY_APPROVE), &modes),
+            None
+        );
+        agy_choices(&mut modes, false);
+        assert_eq!(ids(&modes), ["default", "accept-edits", "plan"]);
     }
 
     #[test]

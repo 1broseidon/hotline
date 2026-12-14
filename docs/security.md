@@ -3599,6 +3599,23 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
 
 
+### Native Antigravity approval
+
+With the native Antigravity CLI, **Always approve** is an explicit choice
+per teammate in the mode picker. By default Hotline starts `agy acp`.
+Choosing this mode adds `--dangerously-skip-permissions`, so the CLI can
+use its tools without stopping for approval. This gives a mistaken action
+the same reach as the CLI. Hotline's own grants remain in force. The
+packaged Antigravity adapter does not receive this flag.
+
+The CLI reports Default at session creation even with the flag (verified
+on 1.5.27). The picker follows the launch while the flag is present.
+Changing into or out of Always approve restarts the process. Hotline sends
+no synthetic mode ID to the CLI, and the shared mode list never makes that
+choice for a second teammate. See `driver::acp::modes::tests`,
+`agy_approval_survives_the_default_handshake_only_for_the_selected_teammate`
+and `agy_always_approve_restarts_in_both_directions`.
+
 ### Moving a teammate to another agent
 
 `session.set_backend` moves the record, then the switch lands or goes back
@@ -3612,8 +3629,8 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   (`modes-chosen.json`: agent and mode by teammate); a mode the agent
   reported, or any other writer's, is never restored. Once the agent it went
   back to is up, if its process was started in a mode that approves
-  everything (`launched_mode`: Grok Build's Always approve, not Ask first,
-  and not one the agent's own settings barred), the conversation is told
+  everything (`launched_mode` for Grok Build or native Antigravity),
+  the conversation is told
   again that permission cards are skipped. An agent is never sent a mode id
   its session did not list: an agent that lists none is sent none, and its
   default stands. Grok Build's Always approve and Ask first are Hotline's own

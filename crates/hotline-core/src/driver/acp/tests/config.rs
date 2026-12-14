@@ -883,3 +883,52 @@ async fn a_muse_that_lists_its_own_effort_is_set_on_it() {
         super::super::models::offer(&root, "muse-acp").as_ref()
     ));
 }
+
+/// Native agy reports "default" with or without the flag. Never send it
+/// Hotline's launch option as if it were one of its ACP modes.
+#[tokio::test(flavor = "multi_thread")]
+async fn agy_approval_survives_the_default_handshake_only_for_the_selected_teammate() {
+    use crate::driver::acp::{
+        antigravity::ANTIGRAVITY,
+        modes::{self, AGY_APPROVE},
+        registry::Launch,
+    };
+    let held = room("agy-mode-room");
+    let root = scratch("agy-mode");
+    for (who, choice) in [("selected", Some(AGY_APPROVE)), ("other", None)] {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let driver = ChildAgent::new(
+            root.clone(),
+            ANTIGRAVITY.into(),
+            "you are Ada".into(),
+            TeammateTools::new(&held, who),
+        );
+        tokio::spawn(agent_recording(asked.clone(), true));
+        let mut ada = persona(&scratch_cwd(), Vec::new());
+        ada.id = who.into();
+        ada.backend_id = ANTIGRAVITY.into();
+        ada.mode_id = choice.map(str::to_owned);
+        *lock(&driver.launch) = Some(modes::launch_for(
+            ANTIGRAVITY,
+            choice,
+            Launch {
+                command: "agy".into(),
+                args: vec!["acp".into()],
+                env: Vec::new(),
+            },
+        ));
+        let info = driver.handshake(&ada, client_transport()).await.unwrap();
+        assert_eq!(
+            info.current_mode_id.as_deref(),
+            Some(choice.unwrap_or("default"))
+        );
+        assert!(info.modes.iter().any(|m| m.id == AGY_APPROVE));
+        assert!(
+            !asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.starts_with("mode = "))
+        );
+    }
+}

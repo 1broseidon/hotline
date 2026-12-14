@@ -5879,18 +5879,55 @@ model would choose to use the tools.
   0.13.0 container image. An offer serves every admitted desk of the
   Space, so offer capacity only to a Space whose desks you trust.
   A workload has 2 CPUs, 4 GiB of memory, private storage, no bind mounts,
-  and no shared login, passkey, host browser or desktop viewer. Runtime
+  and no shared login, passkey or host browser. Runtime
   isolation, networking and storage quotas remain the host's responsibility.
   A runtime outage can delay shutdown. The host retains each disk, up to
   eight in this trial. No person-supplied image or host path crosses a link.
+- The screen and files of a Space computer cross the link only as
+  `hotline/computer` requests under the same authority as its MCP calls,
+  and only between desks that both advertise `space-screen-v1`. The host
+  checks the offer, the roster, the link generation and the running
+  handle before and after every request. What crosses: the viewer's
+  input messages, the container's frames and state messages, file panel
+  requests, file bytes and a screenshot. The container's port and bearer
+  stay on the host. Every path a caller sends goes to the container's own
+  file routes, which confine it to the computer's home; none is opened
+  on the host, and no caller-supplied URL or header is used. An upload
+  is staged in the host's `viewer-uploads` directory under a name the
+  host chooses and removed when it lands or its screen ends.
+- The seats that may open a Space computer's screen are those that may
+  open a local one: an owner or companion over the sealed
+  `/v2/computer/{persona}/ws`, and the desk's own window, which redeems
+  a single-use token that lasts 30 seconds on the loopback door. The
+  link seat itself cannot open a viewer; a linked desk reaches a screen
+  only as the controller of that teammate. The host passes only
+  `control` and `ping` to the container until that viewer has taken
+  control, and the container applies its own check as before.
+- Bounds: one input message 64 KiB, 256 a turn and 256 KiB waiting on
+  the controller; one frame or message 16 MiB, 4 MiB queued on the host
+  before it stops reading the container, 2 MiB held on the controller;
+  parts of 480 KiB and answers of 900 KiB so no link frame nears 1 MiB;
+  four viewers or files being sent a computer, each closed after 45
+  seconds without a request; an upload 50 MiB; `send_file` keeps its own limit. A file
+  listing too large for one answer is refused, not cut.
 - The tests in `remote/tests/link/members/compute.rs` exercise the real
   encrypted link and commands, including concurrent starts, interrupted
   connections, changed admissions, missed stops and lost disks, and a
   teammate on a server running its computer on Home's offer. The
   opt-in Apple container test writes and reads a marker through MCP over
-  a stop and restart. It also disconnects Home while the host stays up,
+  a stop and restart, and reads one frame of the real screen and a
+  screenshot through the link. It also disconnects Home while the host stays up,
   waits for a confirmed stop, checks the original disk after reconnect
   and removes only its own verified fixture.
+- The tests in `remote/tests/link/members/compute/screen.rs` run a
+  viewer on the controller against a container that only the host can
+  reach. They cover frame order, input held until control is taken, a
+  file larger than one link message and one over the limit, the file
+  panel with paths outside the home, a screenshot, a screen ending on
+  stop, pause, withdrawn offer, a changed roster and a lost link on
+  either side, an old handle, a forged request from another desk,
+  teammate or Space, a slow viewer, a host without the feature, and the
+  paired and local windows end to end.
 
 ### Moving Home
 

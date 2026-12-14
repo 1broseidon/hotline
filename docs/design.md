@@ -1610,8 +1610,8 @@ either side.
 
 A link trusts the other desk's own Noise key, not a device key, and its
 channel uses the link seat. It accepts only the federation commands and
-ping. Desks advertise `desk-mcp-v1`, `space-computer-v1` and
-`space-home-v1` separately. Announcing support grants no access.
+ping. Desks advertise `desk-mcp-v1`, `space-computer-v1`,
+`space-screen-v1` and `space-home-v1` separately. Announcing support grants no access.
 Each protocol checks its own local authorization. An older roster
 can keep delivering messages without offering any of these tools.
 The desk that made the link dials the other's
@@ -1928,6 +1928,41 @@ bounded MCP requests over the encrypted desk link. The host supplies the
 container's loopback address and bearer. A newly connected session
 acquires a fresh handle. A missing disk requires investigation, so a
 retry never substitutes an empty computer.
+
+A Space computer's screen, files and `send_file` behave as they do for a
+computer on the teammate's own desk. The controlling desk serves the
+same viewer socket to the same seats and relays it to the host over the
+desk link; the host alone holds the container's port and bearer and
+opens the container's screen socket and file routes itself. The viewer's
+protocol bytes are unchanged, so the phone and the desktop window need
+no second protocol.
+
+The link is request and response with a 1 MiB frame and a budget of 20
+frames a second, so the screen is a numbered exchange, not a second
+socket. The controller sends each turn with the input typed since the
+last one; the host applies input in turn order and answers with the
+frames waiting, in parts of at most 480 KiB. One exchange waits on the
+host for up to 20 seconds so a new frame leaves at once, and a newer one
+releases it. Measured on one Mac over a loopback link in a debug build,
+a frame reaches the viewer in a median of 18 ms and a key reaches the
+container in a median of 17 ms, 87 ms at worst; the ignored test
+`a_frame_and_a_key_cross_a_loopback_link_at_an_interactive_pace` repeats
+the measurement. Requests leave at most once every 70 ms, which bounds a
+large frame or file at about 6 MiB a second.
+
+Frames are differences, so none is dropped on the way. When a viewer is
+slow the controller stops asking, the host stops reading the container's
+socket at 4 MiB queued, and the container falls back to a full frame, as
+it does for a slow local viewer. The host honours input only after that
+viewer took control. A screen belongs to one start of the computer: a
+stop, a pause, a withdrawn offer, a new link generation, or the teammate
+leaving the controlling desk ends it, and its handle opens nothing
+afterwards. A window that cannot reach the computer says why in one
+sentence and tries again quietly. A host from before `space-screen-v1`
+is said to need a Hotline update.
+
+When the controlling desk is also the host, the window opens the
+container's own page as it does for any local computer.
 
 ### Moving Home to a server
 

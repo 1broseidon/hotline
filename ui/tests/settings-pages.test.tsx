@@ -171,14 +171,15 @@ async function eachScreen(check: (name: string) => void) {
 		["inbound", "source", 'button[aria-label="hotline repo details"]'],
 		["secrets", "add", ".set-add", "Add a secret"],
 		["computer", "runtime", ".set-open", "Runtime"],
-		["remote", "network", ".set-open", "Network"],
+		["remote", "public address", ".set-open", "Public address"],
+		["remote", "relay", ".set-add", "Pair a relay"],
 		["general", "agent", ".set-open", "Agent"],
 		["voice", "models", ".set-open", "model"],
 	];
 	for (const [section, sub, selector, text] of subs) {
 		await draw(null);
 		await draw(<Settings section={section as (typeof PAGES)[number]} />);
-		// A desk elsewhere's Remote is the note of where it pairs: no page under it.
+		// A desk elsewhere's Connection is the note of where it pairs: no page under it.
 		if (section === "remote" && container.querySelector(".set-open") === null) continue;
 		await press(selector, text);
 		check(`${section} › ${sub}`);
@@ -367,10 +368,9 @@ describe("a detail page says its facts one way: the name at the left, the value 
 		expect(fact("One-time code")).toBeUndefined();
 	});
 
-	test("Remote's addresses each say what they are and can be copied", async () => {
+	test("Connection's addresses each say what they are and can be copied", async () => {
 		replaceDesks([LOCAL]);
 		await draw(<Settings section="remote" />);
-		await press(".set-open", "Network");
 		const row = [...container.querySelectorAll(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === "192.0.2.1:9451")!;
 		expect(row.querySelector('button[aria-label="Copy 192.0.2.1:9451"]')?.textContent).toBe("Copy");
 	});
@@ -379,7 +379,7 @@ describe("a detail page says its facts one way: the name at the left, the value 
 describe("state that needs the person stands first, on the warn glyph", () => {
 	test("a phone that needs re-pairing leads its list", async () => {
 		replaceDesks([LOCAL]);
-		await draw(<Settings section="remote" />);
+		await draw(<Settings section="desks" />);
 		const phones = [...container.querySelectorAll("section.set-group")].find((group) => group.querySelector(".spine-rule-title")?.textContent === "Phones")!;
 		const first = phones.querySelector(".set-row")!;
 		expect(first.querySelector(".set-row-name")?.textContent).toBe("iPad");

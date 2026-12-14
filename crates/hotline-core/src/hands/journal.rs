@@ -13,11 +13,16 @@ pub(crate) struct Journal(Connection);
 
 impl Journal {
     pub(crate) fn open(root: &Path) -> Result<Self, String> {
+        Self::at(root, "desk-operations.sqlite3")
+    }
+
+    /// The same record in a file of its own, for calls that are not project
+    /// operations (a Space's shared MCP servers), so neither crowds out the
+    /// other's recent history.
+    pub(crate) fn at(root: &Path, file: &str) -> Result<Self, String> {
         // Resolve the parent first (for example macOS /var -> /private/var),
         // keeping NOFOLLOW on the database itself.
-        let path = dunce::canonicalize(root)
-            .map_err(|_| FAILED)?
-            .join("desk-operations.sqlite3");
+        let path = dunce::canonicalize(root).map_err(|_| FAILED)?.join(file);
         let db = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_NOFOLLOW
@@ -122,6 +127,34 @@ impl Journal {
         .map_err(|_| FAILED)?
         .collect::<Result<_, _>>()
         .map_err(|_| FAILED.into())
+    }
+}
+
+#[cfg(test)]
+impl Journal {
+    pub(crate) fn state_of(&self, id: &str, incoming: bool) -> Option<String> {
+        self.0
+            .query_row(
+                "SELECT state FROM operations WHERE id=?1 AND incoming=?2",
+                params![id, incoming],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Every record's state on one side, oldest first.
+    pub(crate) fn states(&self, incoming: bool) -> Vec<String> {
+        let mut query = self
+            .0
+            .prepare("SELECT state FROM operations WHERE incoming=?1 ORDER BY rowid")
+            .unwrap();
+        query
+            .query_map(params![incoming], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
     }
 }
 

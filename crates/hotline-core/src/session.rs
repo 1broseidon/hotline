@@ -102,6 +102,7 @@ mod secret_uses;
 mod secrets;
 mod send_trace;
 mod sides;
+mod space_tools;
 mod start;
 pub(crate) mod switch;
 pub(crate) use sides::{newest_line, preview_line};

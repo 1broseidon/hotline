@@ -81,7 +81,7 @@ async function readDeskLinks(): Promise<void> {
  * The other side of each link to a desk this window also holds an owner seat
  * on (a server paired as owner, "Connected, as owner"): that desk's own
  * switch for this computer's desk, as that desk says it, by its desk id.
- * Asked for only while Settings › Desks shows the links.
+ * Asked for only while Settings › Devices shows the links.
  */
 let sides: Readonly<Record<string, boolean>> = {};
 const sideListeners = new Set<() => void>();

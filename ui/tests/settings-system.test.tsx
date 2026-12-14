@@ -328,7 +328,7 @@ describe("a budget's page", () => {
 
 describe("an address phones reach", () => {
 	test("says what kind it is only when its range says so", async () => {
-		const { addressKind } = await import("../src/components/RemoteSection");
+		const { addressKind } = await import("../src/components/ConnectionSection");
 		expect(addressKind("192.168.1.20:9451")).toBe("Local network");
 		expect(addressKind("10.0.0.4")).toBe("Local network");
 		expect(addressKind("172.20.1.1:9451")).toBe("Local network");
@@ -359,12 +359,16 @@ describe("the rail", () => {
 		const opened: string[] = [];
 		replaceDesks([LOCAL]);
 		await draw(<SettingsRail section="about" onSection={(one) => opened.push(one)} onBack={() => {}} />);
-		expect(items().map((one) => one.textContent)).toEqual(["General", "Desks", "Providers", "Voice", "Tools", "Skills", "Computer", "Secrets", "Inbound", "Remote", "Updates", "Backup", "About"]);
+		// What is the Space's stands first, then what this desk keeps, then the app.
+		expect(items().map((one) => one.textContent)).toEqual(["Devices", "Computers", "Tools", "Connection", "General", "Providers", "Voice", "Skills", "Secrets", "Inbound", "Updates", "Backup", "About"]);
 		expect(items().every((one) => one.querySelector("svg") !== null)).toBe(true);
-		expect([...container.querySelectorAll(".set-rail-label")].map((one) => one.textContent)).toEqual(["Teammates", "Access", "App"]);
+		// A desk in no Space yet says only Space; no page or group is called Remote or Room.
+		expect([...container.querySelectorAll(".set-rail-label")].map((one) => one.textContent)).toEqual(["Space", "This desk", "App"]);
+		expect(container.textContent).not.toMatch(/Remote|Room|Desks/);
 		expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("About");
-		await act(async () => items()[1]!.click());
-		expect(opened).toEqual(["desks"]);
+		// The ids are the ones links, hotkeys and the menu open: Devices is `desks`, Computers `computer`, Connection `remote`.
+		for (const index of [0, 1, 2, 3]) await act(async () => items()[index]!.click());
+		expect(opened).toEqual(["desks", "computer", "tools", "remote"]);
 	});
 
 	test("up and down walk the pages", async () => {
@@ -373,7 +377,7 @@ describe("the rail", () => {
 		await draw(<SettingsRail section="general" onSection={(one) => opened.push(one)} onBack={() => {}} />);
 		items()[0]!.focus();
 		await act(async () => items()[0]!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
-		expect(opened).toEqual(["desks"]);
+		expect(opened).toEqual(["computer"]);
 	});
 });
 
@@ -406,6 +410,9 @@ describe("the desk switcher", () => {
 		replaceDesks([LOCAL, SERVER, AWAY, GONE]);
 		setActiveDesk(SERVER.id);
 		await mount();
+		// The rail's first group goes by the Space the open desk is in, and is named so for a screen reader.
+		expect(container.querySelector(".set-rail-label")?.textContent).toBe("Personal");
+		expect(container.querySelector(".set-rail-group")?.getAttribute("aria-label")).toBe("Personal");
 		const line = container.querySelector<HTMLButtonElement>(".desk-switch")!;
 		expect(line.textContent).toBe("s223265");
 		expect(line.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("open");

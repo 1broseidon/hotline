@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { DeskLink, SpaceMembersAnswer } from "../src/generated/contract";
+import type { DeskLink, HomeStatus, RemoteStatus, SpaceComputers, SpaceMembersAnswer } from "../src/generated/contract";
 import { installDom } from "./dom";
 import { DFAM, KEYS, dfamMembers } from "./spaceMembersFixture";
 
@@ -7,7 +7,7 @@ import { DFAM, KEYS, dfamMembers } from "./spaceMembersFixture";
  * Space-wide membership (0.53.0-beta.4; owner: "I add a desk to a Space once.
  * It then works with every other desk in the Space by itself. I only know I'm
  * in the Space, never per computer."). Where this computer's desk answers
- * `spaces.members`, Settings › Desks is drawn from that list: a row is a
+ * `spaces.members`, Settings › Devices is drawn from that list: a row is a
  * member in one of three states, and none of the words for a link or a
  * pairing half made is ever on it. A desk outside the list keeps its row
  * under Other desks, with the one way in. No list, a refusal, or a server's
@@ -41,6 +41,11 @@ let keeps: { id: string; name: string; kind: string }[];
 let unconverted: { deskId: string; name: string; kind: string }[];
 let addFrom: string | undefined;
 let preview: string;
+/** What `remote.status` answers; null is a desk that has not said. */
+let remoteStatus: RemoteStatus | null;
+/** What `spaces.home` and `spaces.computers` answer; null is a desk with neither to say. */
+let home: HomeStatus | null;
+let computers: SpaceComputers | null;
 
 beforeEach(() => {
 	({ dom, teardown } = installDom());
@@ -54,6 +59,9 @@ beforeEach(() => {
 	unconverted = [];
 	addFrom = undefined;
 	preview = "reviewed";
+	remoteStatus = null;
+	home = null;
+	computers = null;
 });
 
 afterEach(async () => {
@@ -64,7 +72,7 @@ afterEach(async () => {
 });
 
 /** The Studio's window: its own desk, Powerhouse and Mini opened as owner, and grizzly, paired here and in no Space. */
-async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) => void = () => {}, review?: string) {
+async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) => void = () => {}, review?: string, page: "devices" | "computers" | "tools" = "devices") {
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
 	const remote = (id: string, name: string) => ({ id, name, kind: "remote" as const, origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state: "open" as const });
 	replaceDesks([
@@ -83,6 +91,9 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 		}
 		if (cmd === "spaces.status") return DFAM;
 		if (cmd === "desks.links") return links;
+		if (cmd === "remote.status") return remoteStatus;
+		if (cmd === "spaces.home") return home;
+		if (cmd === "spaces.computers") return computers;
 		if (cmd === "spaces.remove" && params.dryRun) return { falls: params.compromised ? falls : [], keeps };
 		if (cmd === "spaces.remove" && members && !(members instanceof Error)) {
 			const gone = (id: string, key: string) => (params.id === id && params.key === key) || (params.compromised && falls.some((one) => one.id === id));
@@ -105,10 +116,16 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { DesksSection } = await import("../src/components/DesksSection");
+	const { ComputerSection } = await import("../src/components/settings/Computer");
+	const { ToolsSection } = await import("../src/components/settings/Tools");
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	await act(async () => root.render(<DesksSection onAddDesk={onAddDesk} review={review} />));
+	await act(async () => root.render(
+		page === "devices" ? <DesksSection onAddDesk={onAddDesk} review={review} />
+			: page === "computers" ? <ComputerSection runtime={null} image={null} onRuntime={() => {}} onImage={async () => true} />
+				: <ToolsSection servers={[]} />,
+	));
 	const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
 	await settle();
 	const group = (name: string) => container.querySelector<HTMLElement>(`section[aria-label="${name}"]`);
@@ -130,7 +147,7 @@ const rowOf = (within: ParentNode | null, name: string) => [...(within?.querySel
 
 test("the Space is drawn from its member list: a row a desk, in one of three states, this computer marked, and nothing said of links", async () => {
 	const { root, act, group, menu } = await desksPage();
-	const space = group("DFAM")!;
+	const space = group("Desks")!;
 	expect(space.querySelector(".spine-rule-count")?.textContent).toBe("4");
 	const signal = (name: string) => {
 		const row = rowOf(space, name)!;
@@ -158,7 +175,7 @@ test("a desk outside the list stands under Other desks with the one way in, pair
 	const { container, root, group, button, press, sent, act } = await desksPage((route) => routes.push(route));
 	const other = group("Other desks")!;
 	expect([...other.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["grizzly", "otter", "Allow cross-desk communications"]);
-	expect(group("DFAM")!.textContent).not.toContain("Add to DFAM");
+	expect(group("Desks")!.textContent).not.toContain("Add to DFAM");
 	for (const words of ["Finish setup", "Link teammates", "Join Space"]) expect(container.textContent).not.toContain(words);
 	// Linked and not paired here: pairing comes first.
 	await press(button("Add to DFAM", rowOf(other, "otter")!));
@@ -166,14 +183,14 @@ test("a desk outside the list stands under Other desks with the one way in, pair
 	// Paired here: the question says its kind and what the kind is granted, at the head of the Space.
 	await press(button("Add to DFAM", rowOf(other, "grizzly")!));
 	const ask = group("Add grizzly to DFAM")!;
-	expect(group("DFAM")!.contains(ask)).toBe(true);
+	expect(group("Desks")!.contains(ask)).toBe(true);
 	expect(ask.textContent).toContain("Add grizzly to DFAM as a server?");
 	expect(ask.textContent).toContain("Desktops and phones can open it; its teammates message the others");
 	expect(ask.textContent).not.toContain("Link");
 	expect(sent("desks.link")).toEqual([]);
 	await press(button("Add", ask));
 	expect(sent("desks.link")).toEqual([{ deskId: "grizzly", expected: { local: DFAM.id, peer: null } }]);
-	expect(group("DFAM")!.querySelector(".set-foot")?.textContent).toBe("grizzly is now in DFAM. It will connect to the other desks by itself.");
+	expect(group("Desks")!.querySelector(".set-foot")?.textContent).toBe("grizzly is now in DFAM. It will connect to the other desks by itself.");
 	await press(container.querySelector('button[aria-label="More for grizzly"]'));
 	expect([...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)).toEqual(["Forget…"]);
 	await act(async () => root.unmount());
@@ -202,7 +219,7 @@ test("Remove asks first, in words, then removes the desk from the whole Space", 
 	await press((await menu("Powerhouse")).find((one) => one.textContent === "Remove from DFAM…"));
 	await press(button("Remove", group("Remove Powerhouse")!));
 	expect(removed()).toEqual([{ key: KEYS.powerhouse, id: "powerhouse" }]);
-	expect(rowOf(group("DFAM"), "Powerhouse")).toBeUndefined();
+	expect(rowOf(group("Desks"), "Powerhouse")).toBeUndefined();
 	await act(async () => root.unmount());
 });
 
@@ -216,7 +233,7 @@ test("removing a desk that added others says in one line that they stay, and lis
 	expect(sent("spaces.remove")).toEqual([{ key: KEYS.beastie, id: "beastie", dryRun: true }]);
 	await press(button("Remove", ask));
 	expect(sent("spaces.remove").at(-1)).toEqual({ key: KEYS.beastie, id: "beastie" });
-	expect(rowOf(group("DFAM"), "Mini")).not.toBeUndefined();
+	expect(rowOf(group("Desks"), "Mini")).not.toBeUndefined();
 	await act(async () => root.unmount());
 });
 
@@ -231,7 +248,7 @@ test("removing a desk as lost or compromised lists what goes with it before anyt
 	expect(sent("spaces.remove")).toEqual([{ key: KEYS.beastie, id: "beastie", compromised: true, dryRun: true }]);
 	await press(button("Remove all 2", ask));
 	expect(sent("spaces.remove")).toEqual([{ key: KEYS.beastie, id: "beastie", compromised: true, dryRun: true }, { key: KEYS.beastie, id: "beastie", compromised: true }]);
-	expect(rowOf(group("DFAM"), "Mini")).toBeUndefined();
+	expect(rowOf(group("Desks"), "Mini")).toBeUndefined();
 	await act(async () => root.unmount());
 });
 
@@ -259,15 +276,15 @@ test("desks that share an id have separate confirmations and only the chosen row
 	members.desks.push({ deskId: "powerhouse", key: "different-key", name: "Cabin", state: "offline", self: false, kind: "server" });
 	const { root, group, button, press, menu, sent, act } = await desksPage();
 	await press((await menu("Cabin")).find((one) => one.textContent === "Remove from DFAM…"));
-	expect(rowOf(group("DFAM"), "Powerhouse")).toBeDefined();
+	expect(rowOf(group("Desks"), "Powerhouse")).toBeDefined();
 	await press(button("Remove", group("Remove Cabin")!));
 	expect(sent("spaces.remove")).toEqual([{ id: "powerhouse", key: "different-key", dryRun: true }, { id: "powerhouse", key: "different-key" }]);
-	expect(rowOf(group("DFAM"), "Powerhouse")).toBeDefined();
-	expect(rowOf(group("DFAM"), "Cabin")).toBeUndefined();
+	expect(rowOf(group("Desks"), "Powerhouse")).toBeDefined();
+	expect(rowOf(group("Desks"), "Cabin")).toBeUndefined();
 	await act(async () => root.unmount());
 });
 
-test("a phone is listed under the Space and removed from all of it", async () => {
+test("a phone of the Space is listed with the phones and removed from all of it", async () => {
 	const { root, group, press, button, sent, act } = await desksPage();
 	const phones = group("Phones")!;
 	expect([...phones.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["George's iPhone"]);
@@ -309,7 +326,7 @@ test("one switch turns cross-desk communications on or off for the whole Space",
 
 test("Recent changes is folded, and opens on who did what to whom, with the key beside the name, newest first", async () => {
 	const { root, group, press, button, act } = await desksPage();
-	const all = group("All of DFAM")!;
+	const all = group("DFAM")!;
 	const lines = () => [...all.querySelectorAll(".set-row")].slice(2).map((row) => [row.querySelector(".set-row-name")?.textContent, row.querySelector(".set-tag")?.textContent]);
 	expect(lines()).toEqual([]);
 	expect(rowOf(all, "Recent changes")!.querySelector(".set-row-detail")?.textContent).toStartWith("Beastie added Mini · ");
@@ -328,14 +345,14 @@ test("Recent changes is folded, and opens on who did what to whom, with the key 
 
 test("a change another desk made is said once at the head of the Space until dismissed, and stays dismissed", async () => {
 	const first = await desksPage();
-	const notice = rowOf(first.group("DFAM"), "Mini was added to DFAM by Beastie")!;
+	const notice = rowOf(first.group("Desks"), "Mini was added to DFAM by Beastie")!;
 	expect(notice.querySelector(".set-tag")?.textContent).toBe("m1N1k3yQ");
-	expect(first.group("DFAM")!.querySelector(".set-row")).toBe(notice);
+	expect(first.group("Desks")!.querySelector(".set-row")).toBe(notice);
 	await first.press(first.button("Dismiss", notice));
-	expect(first.group("DFAM")!.textContent).not.toContain("was added to DFAM");
+	expect(first.group("Desks")!.textContent).not.toContain("was added to DFAM");
 	await first.act(async () => first.root.unmount());
 	const again = await desksPage();
-	expect(again.group("DFAM")!.textContent).not.toContain("was added to DFAM");
+	expect(again.group("Desks")!.textContent).not.toContain("was added to DFAM");
 	await again.act(async () => again.root.unmount());
 });
 
@@ -343,7 +360,7 @@ test("linked desks of the Space that are not members yet are brought in together
 	unconverted = [{ deskId: "mini-old", name: "Old Mini", kind: "desktop" }, { deskId: "vault", name: "vault.example.net", kind: "server" }];
 	const { root, group, button, press, sent, act } = await desksPage();
 	const card = group("Bring DFAM together")!;
-	expect(group("DFAM")!.contains(card)).toBe(true);
+	expect(group("Desks")!.contains(card)).toBe(true);
 	expect(card.textContent).toContain("2 linked desks not in DFAM yet");
 	expect([...card.querySelectorAll(".set-row")].slice(1).map((row) => [row.querySelector(".set-row-name")?.textContent, row.querySelector(".set-tag")?.textContent, row.querySelector(".set-row-detail")?.textContent])).toEqual([
 		["Old Mini", "Desktop", "It gets full access to every desk in DFAM, and they to it"],
@@ -380,7 +397,7 @@ test("a linked desk that is then paired here is asked about once, with its kind,
 	// Back from pairing it: the link it already has means no second link is asked for.
 	const { root, group, button, press, sent, act } = await desksPage(() => {}, "grizzly");
 	const ask = group("Add grizzly to DFAM")!;
-	expect(group("DFAM")!.contains(ask)).toBe(true);
+	expect(group("Desks")!.contains(ask)).toBe(true);
 	expect(ask.textContent).toContain("Add grizzly to DFAM as a server?");
 	expect(ask.textContent).toContain("Desktops and phones can open it; its teammates message the others");
 	expect(group("Bring DFAM together")).toBeNull();
@@ -398,14 +415,14 @@ test("a Space linked desk by desk before the list offers to be brought together 
 	unconverted = [{ deskId: "powerhouse", name: "Powerhouse", kind: "server" }, { deskId: "mini", name: "Mini", kind: "server" }];
 	const { root, group, button, press, sent, act } = await desksPage();
 	const card = group("Bring DFAM together")!;
-	expect(group("DFAM")!.contains(card)).toBe(true);
+	expect(group("Desks")!.contains(card)).toBe(true);
 	expect(card.textContent).toContain("2 linked desks not in DFAM yet");
 	members = dfamMembers();
 	unconverted = [];
 	await press(button("Bring together", card));
 	expect(sent("spaces.convert").filter((one) => !(one as { dryRun?: boolean }).dryRun)).toEqual([{ expected: "reviewed" }]);
 	// The list the conversion founded is what the page is drawn from next.
-	expect(group("All of DFAM")).not.toBeNull();
+	expect(group("DFAM")).not.toBeNull();
 	expect(group("Bring DFAM together")).toBeNull();
 	await act(async () => root.unmount());
 });
@@ -415,7 +432,7 @@ test("a desk whose linked desk already brought the Space together is told where 
 	links = [link({ deskId: "powerhouse", name: "Powerhouse", state: "connected", asked: false, takesMessages: true })];
 	addFrom = "Powerhouse";
 	const { root, group, button, sent, act } = await desksPage();
-	const row = rowOf(group("DFAM"), "Add this desk from Powerhouse")!;
+	const row = rowOf(group("Desks"), "Add this desk from Powerhouse")!;
 	expect(row.querySelector(".set-row-detail")?.textContent).toBe("DFAM was brought together there");
 	expect(row.querySelector("button")).toBeNull();
 	expect(group("Bring DFAM together")).toBeNull();
@@ -433,7 +450,7 @@ test("no list, a refusal, or a server's own window leaves the page as it was", a
 		links = [link({ deskId: "grizzly", name: "grizzly", state: "connected", asked: false, takesMessages: true })];
 		const { container, root, group, menu, act } = await desksPage();
 		expect(group("Phones")).toBeNull();
-		expect(group("All of DFAM")).toBeNull();
+		expect(group("DFAM")).toBeNull();
 		expect(container.textContent).not.toContain("Add to DFAM");
 		expect(container.textContent).toContain("Connected · Linked");
 		expect(container.querySelector('input[aria-label^="Allow cross-desk communications with grizzly"]')).not.toBeNull();
@@ -445,33 +462,159 @@ test("no list, a refusal, or a server's own window leaves the page as it was", a
 	}
 });
 
-test("a laptop and phone with no other desks need no placement or folder controls", async () => {
+test("a laptop and phone with no other desks need no placement or folder controls, on any page", async () => {
 	const list = dfamMembers();
-	members = {
-		...list,
-		desks: list.desks.filter((d) => d.self),
-		records: list.records.filter((r) => r.type !== "desk" || r.subject.key === KEYS.studio),
-		log: [],
+	const alone = () => {
+		members = {
+			...list,
+			desks: list.desks.filter((d) => d.self),
+			records: list.records.filter((r) => r.type !== "desk" || r.subject.key === KEYS.studio),
+			log: [],
+		};
+		links = [];
 	};
-	links = [];
-	const { group, button, sent, root, act } = await desksPage();
-	expect(group("DFAM")).not.toBeNull();
-	expect(group("Phones")).not.toBeNull();
-	expect(button("Add a desk")).toBeDefined();
-	expect(group("Computer access")).toBeNull();
-	expect(group("Space computers")).toBeNull();
-	for (const cmd of ["spaces.home", "spaces.computers", "desks.access"]) expect(sent(cmd)).toHaveLength(0);
-	await act(async () => root.unmount());
+	alone();
+	const devices = await desksPage();
+	expect(devices.group("Desks")).not.toBeNull();
+	expect(devices.group("DFAM")).not.toBeNull();
+	expect(devices.group("Phones")).not.toBeNull();
+	expect(devices.button("Add a desk")).toBeDefined();
+	await devices.act(async () => devices.root.unmount());
+	for (const restore of restores.splice(0).reverse()) restore();
+	alone();
+	const computers = await desksPage(() => {}, undefined, "computers");
+	// One desk: Computers is this desk's runtime and image, and no placement.
+	expect(computers.group("Teammate computers")).not.toBeNull();
+	expect(computers.group("Teammates")).toBeNull();
+	expect(computers.group("Desks")).toBeNull();
+	await computers.act(async () => computers.root.unmount());
+	for (const restore of restores.splice(0).reverse()) restore();
+	alone();
+	const tools = await desksPage(() => {}, undefined, "tools");
+	expect(tools.group("MCP servers")).not.toBeNull();
+	expect(tools.group("Project folders")).toBeNull();
+	for (const cmd of ["spaces.home", "spaces.computers", "desks.access"]) expect(tools.sent(cmd)).toHaveLength(0);
+	await tools.act(async () => tools.root.unmount());
 });
 
 test("a previous host can still manage its computer after the last peer leaves", async () => {
 	const list = dfamMembers();
-	members = { ...list, desks: list.desks.filter((d) => d.self), log: [] };
-	links = [];
-	const { group, sent, root, act } = await desksPage();
-	expect(group("Space computers")).not.toBeNull();
-	expect(group("Computer access")).toBeNull();
-	expect(sent("spaces.computers")).toHaveLength(0);
-	expect(sent("spaces.home").length).toBeGreaterThan(0);
+	const left = () => {
+		members = { ...list, desks: list.desks.filter((d) => d.self), log: [] };
+		links = [];
+	};
+	left();
+	const devices = await desksPage();
+	// Home is read on Devices, where a lost one is seen; computers are asked about only on their own page.
+	expect(devices.sent("spaces.home").length).toBeGreaterThan(0);
+	expect(devices.sent("spaces.computers")).toHaveLength(0);
+	await devices.act(async () => devices.root.unmount());
+	for (const restore of restores.splice(0).reverse()) restore();
+	left();
+	const computers = await desksPage(() => {}, undefined, "computers");
+	expect(computers.group("Desks")).not.toBeNull();
+	expect(computers.sent("spaces.computers").length).toBeGreaterThan(0);
+	await computers.act(async () => computers.root.unmount());
+	for (const restore of restores.splice(0).reverse()) restore();
+	left();
+	const tools = await desksPage(() => {}, undefined, "tools");
+	expect(tools.group("Project folders")).toBeNull();
+	expect(tools.sent("desks.access")).toHaveLength(0);
+	await tools.act(async () => tools.root.unmount());
+});
+
+test("a desktop in a Space with another desk gives project folders under Tools, and Devices asks for none", async () => {
+	const devices = await desksPage();
+	expect(devices.group("Project folders")).toBeNull();
+	expect(devices.group("Computer access")).toBeNull();
+	expect(devices.sent("desks.access")).toHaveLength(0);
+	expect(devices.sent("spaces.computers")).toHaveLength(0);
+	await devices.act(async () => devices.root.unmount());
+	for (const restore of restores.splice(0).reverse()) restore();
+	const tools = await desksPage(() => {}, undefined, "tools");
+	expect(tools.sent("desks.access").length).toBeGreaterThan(0);
+	await tools.act(async () => tools.root.unmount());
+});
+
+test("a phone paired with this desk and in the Space is one row, with both ways to take it away", async () => {
+	remoteStatus = { enabled: true, host: "all", endpoint: null, endpoints: [], addresses: [], error: null, relay: null, publicUrl: null, devices: [
+		{ id: "iphone", name: "George's iPhone", role: "owner", pairedAt: Date.now(), publicKey: KEYS.phone, kind: "phone" },
+		{ id: "pixel", name: "Pixel", role: "companion", pairedAt: Date.now(), publicKey: "pixel-key", kind: "phone" },
+		// The same id under another key is another phone: only the key the Space admitted is that member.
+		{ id: "iphone", name: "Impostor", role: "owner", pairedAt: Date.now(), publicKey: "another-key", kind: "phone" },
+	] };
+	const list = dfamMembers();
+	members = { ...list, devices: [...list.devices, { id: "ipad", key: "ipad-key", name: "iPad mini", kind: "phone" }] };
+	const { container, root, group, press, button, sent, act } = await desksPage();
+	const phones = group("Phones")!;
+	// At rest the group is only phones, and every one has a state, a name and one line under it.
+	const rows = [...phones.querySelectorAll(".set-row")];
+	expect(rows.map((row) => row.querySelector(".set-row-name")?.textContent)).toEqual(["George's iPhone", "Pixel", "Impostor", "iPad mini"]);
+	for (const row of rows) {
+		expect(row.querySelector(".set-glyph")).not.toBeNull();
+		expect(row.querySelector(".set-row-detail")?.textContent).toBeTruthy();
+	}
+	// In the Space but not paired here: the quiet ring, and the row says so.
+	expect(rowOf(phones, "iPad mini")!.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("off");
+	expect(rowOf(phones, "iPad mini")!.querySelector(".set-row-detail")?.textContent).toBe("Not linked to this desk");
+	expect(phones.querySelector(".spine-rule-count")?.textContent).toBe("4");
+	// The page's state line counts its desks (the Space's four and one not in it), then its phones.
+	expect(container.querySelector(".set-meta")?.textContent).toBe("5 desks · 4 phones · 1 needs update");
+	// Paired here only: revoked here. In the Space and paired here: one menu with both.
+	expect(button("Revoke", rowOf(phones, "Pixel")!)).toBeDefined();
+	expect(rowOf(phones, "George's iPhone")!.querySelectorAll("button")).toHaveLength(1);
+	await press(phones.querySelector('button[aria-label="More for George\'s iPhone"]'));
+	expect([...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)).toEqual(["Revoke on this desk…", "Remove from DFAM…"]);
+	await press([...document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent === "Remove from DFAM…"));
+	expect(group("Remove George's iPhone")!.textContent).toContain("Remove George's iPhone from DFAM?");
+	await press(button("Remove", group("Remove George's iPhone")!));
+	expect(sent("spaces.remove")).toEqual([{ key: KEYS.phone, id: "iphone" }]);
+	await act(async () => root.unmount());
+});
+
+test("Home is a tag on its desk's row, and moving it is in that row's menu, opening under the row", async () => {
+	home = { here: "studio", home: "studio", root: KEYS.studio, phase: "original", servers: [], backup: null, plan: null };
+	const { root, group, press, button, sent, act } = await desksPage();
+	const desks = group("Desks")!;
+	const tags = () => Object.fromEntries([...desks.querySelectorAll(".set-row")].map((row) => [row.querySelector(".set-row-name")?.textContent, row.querySelector(".set-tag")?.textContent ?? ""]));
+	expect(tags()["Mac Studio"]).toBe("This browser · Home");
+	expect(tags()["Powerhouse"]).toBe("Server");
+	// Home is said once at rest: no group of its own and no row of its own.
+	expect(group("Home")).toBeNull();
+	const names = () => [...desks.querySelectorAll(".set-row-name")].map((one) => one.textContent);
+	expect(names()).not.toContain("Home");
+	expect(desks.textContent).not.toContain("Keeps your team available");
+	// The move is the Home desk's own menu, and opens under that desk's row.
+	await press(desks.querySelector('button[aria-label="More for Mac Studio"]'));
+	expect([...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)).toEqual(["Move Home…"]);
+	await press(document.querySelector('[role="menuitem"]'));
+	expect(sent("spaces.home").length).toBeGreaterThan(1);
+	expect(names().indexOf("Home")).toBe(names().indexOf("Mac Studio") + 1);
+	const row = rowOf(desks, "Home")!;
+	expect(row.hasAttribute("data-kid")).toBe(true);
+	expect(desks.textContent).toContain("Home keeps your team available.");
+	// While it is open the menu does not offer it again; Done closes it back to the tag alone.
+	expect(desks.querySelector('button[aria-label="More for Mac Studio"]')).toBeNull();
+	await press(button("Done", row));
+	expect(names()).not.toContain("Home");
+	expect(tags()["Mac Studio"]).toBe("This browser · Home");
+	expect(desks.querySelector('button[aria-label="More for Mac Studio"]')).not.toBeNull();
+	await act(async () => root.unmount());
+});
+
+test("Computers reads teammates first, then the desks that offer one, then this desk's runtime and image", async () => {
+	const host = (id: string, key: string, name: string) => ({ id, admission: key, state: "available" as const, name });
+	computers = {
+		here: "studio", home: "studio", offering: true, root: KEYS.studio, space: "DFAM", hosted: [],
+		hosts: [host("studio", KEYS.studio, "Mac Studio"), host("powerhouse", KEYS.powerhouse, "Powerhouse")],
+		teammates: [{ id: "jane", name: "Jane", workload: null, enabled: false, reason: null, pin: null, host: null, own: false }],
+	};
+	const { container, root, group, act } = await desksPage(() => {}, undefined, "computers");
+	expect(container.querySelector(".set-title")?.textContent).toBe("Computers");
+	expect([...container.querySelectorAll("section.set-group")].map((one) => one.getAttribute("aria-label"))).toEqual(["Teammates", "Desks", "This desk"]);
+	expect(group("Teammates")!.querySelector('[aria-label="Computer for Jane"]')).not.toBeNull();
+	expect(group("Desks")!.querySelector('[aria-label="Offer a computer on Mac Studio"]')).not.toBeNull();
+	expect([...group("This desk")!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Runtime", "Image", "Releases"]);
+	expect(container.textContent).not.toContain("Manage");
 	await act(async () => root.unmount());
 });

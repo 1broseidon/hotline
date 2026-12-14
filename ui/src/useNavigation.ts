@@ -82,15 +82,15 @@ export function useNavigation() {
 		arriving = { pane: null, settings: false };
 	}, []);
 	const [settingsSection, showSection] = useState<SettingsSection>(() => arrival?.section ?? "general");
-	/* Add a desk, a page under Settings › Desks (task-606), as Pair a relay is
-	 * under Remote: the settings rail stays, and its way back is to Desks. Like
-	 * Remote's pages it is left behind when another section or the pane is. */
+	/* Add a desk, a page under Settings › Devices (task-606), as Pair a relay is
+	 * under Connection: the settings rail stays, and its way back is to Devices. Like
+	 * Connection's pages it is left behind when another section or the pane is. */
 	const [addingDesk, setAddingDesk] = useState<DeskSetup>(false);
 	const setSettingsSection = useCallback((section: SettingsSection) => {
 		setAddingDesk(false);
 		showSection(section);
 	}, []);
-	/** Opens Settings › Desks › Add a desk, from settings or from the welcome. */
+	/** Opens Settings › Devices › Add a desk, from settings or from the welcome. */
 	const addDesk = useCallback((target?: DeskTarget) => {
 		showSection("desks");
 		setAddingDesk(target ?? true);

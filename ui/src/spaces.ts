@@ -174,7 +174,7 @@ export function useSpaceWatch() {
  * The Space's member list (0.53.0-beta.4), as this computer's desk keeps it:
  * the desks and phones in the Space, what changed and who signed it, and the
  * one switch for messages between its desks. The window draws Settings ›
- * Desks from it, and groups the desks it shows by it, only where this
+ * Devices from it, and groups the desks it shows by it, only where this
  * computer's desk is a desktop in the Space: a server admits and removes
  * nobody, and a Space of servers alone keeps its desk-by-desk pairing. No
  * list (an ungrouped desk, a desk from before the list, a refusal) is null,

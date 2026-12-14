@@ -1639,7 +1639,7 @@ The window can show several desks; linking two of them lets their
 *teammates* see and message each other (ADR 0003). Connecting a window to a
 desk and linking two desks are different acts: the first is the person's
 client reaching a desk as an owner, the second a grant between the two
-desks themselves, made deliberately from Settings › Desks and ended from
+desks themselves, made deliberately from Settings › Devices and ended from
 either side.
 
 A link trusts the other desk's own Noise key, not a device key, and its
@@ -1723,7 +1723,7 @@ name with a slow amber arc going round it (`ui/src/calm.ts`). Away, the
 pill says "Can't reach desk"; unpaired, "Unpaired"; a core too old for the
 window, "Needs a newer Hotline". The pill is the one notice: the rail and
 the message box say nothing of the connection. A pane with no conversation
-has no pill and says nothing; Settings › Desks names each desk's state.
+has no pill and says nothing; Settings › Devices names each desk's state.
 Nothing flips for a blip, and coming back shows at once.
 
 ### Cards use the call without moving their authority into the model
@@ -1998,3 +1998,39 @@ view follows. Drafts, outstanding actions, calls, notifications and
 other threads stay with their original desk. If a confirmation is
 unavailable, open the teammate again from the Space roster. Older apps
 and single-desk pairings keep their existing navigation.
+
+### Sharing an MCP server with the Space
+
+A desk can share one of its own MCP servers with its Space in Settings →
+Tools. Sharing only shows the server to the other desks. Nobody can use
+it until the desk adds a teammate from another desk by name. Each
+server gets a new id in the Space. Its revision advances when its name
+or settings change. The desk's whole list has a revision too, which
+also advances when a teammate is added or removed or a server stops
+being shared. Two desks can share servers with the same name.
+The name then carries its desk's name in the teammate's session.
+
+The desk that runs a server keeps it. Its command, address, variables,
+keys and sign-ins never leave that desk. A teammate's desk connects to
+each granted server through a loopback door of its own, with a bearer
+for that one session. Both the native Hotline Agent and ACP agents use
+that door the way they use the computer gate. Each request crosses the
+existing encrypted link as a `hotline/tools` request under the
+separate `space-mcp-v1` capability. Project tools keep their own
+handler. The host checks the grant, the Space root, both admissions,
+communications and the live link on every list and call.
+
+Each desk asks the others for their shared servers when a link opens,
+when a host says its list changed, and once a minute. The last answer
+and each granted teammate's tool list are kept, so a session can start
+while the host is asleep. Calls then say the server is offline and
+nothing ran. A teammate restarts only when the servers it was started
+with no longer match what it is granted. A host going to sleep does
+not restart anyone. A teammate whose MCP servers are set to None gets
+no shared server either, and neither does a job run without MCP.
+
+Only finding servers and listing tools is retried. A call is sent once.
+Both desks record its id, the teammate, the asking desk, the host and
+the outcome. If the reply is lost, the teammate reads Outcome unknown
+with the call id, and must check what the server did before trying
+again. Phones do not see or use shared servers in this release.

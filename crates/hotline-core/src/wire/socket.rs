@@ -786,6 +786,18 @@ async fn answered(
                 Refused::because(FORBIDDEN, "Allow hosting from the desk itself."),
             )
         }
+        // So does sharing a desktop's own servers, which sign in as its person.
+        Ok(Command::SpacesShareTool { shared: true, .. } | Command::SpacesGrantTool { .. })
+            if seat != Seat::Desk && phone.is_none_or(|p| p.desk_kind() != "server") =>
+        {
+            declined(
+                id,
+                Refused::because(
+                    FORBIDDEN,
+                    "Share this desktop’s servers from the desktop itself.",
+                ),
+            )
+        }
         Ok(Command::RemoteRelay { desk_id, .. })
             if !matches!(seat, Seat::Desk | Seat::DesktopOwner) =>
         {

@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { SpaceHome } from "./SpaceHome";
-import { SpaceMachines } from "./SpaceMachines";
-import { ComputerAccess } from "./ComputerAccess";
+import { type HomeRow, SpaceHome } from "./SpaceHome";
+import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
 import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
@@ -60,15 +59,17 @@ function readSeen(spaceId: string): string[] {
 }
 
 /**
- * Settings › Desks for a Space with a member list (0.53.0-beta.4): the
+ * Settings › Devices for a Space with a member list (0.53.0-beta.4): the
  * person adds a desk to the Space once, and it works with every other desk
  * there by itself. So a row is a member, in one of three states, and says
  * nothing of links, pairings or sides. A desk leaves the whole Space from its
- * row, in one of two ways; a phone from its own. One switch turns messages
- * between the desks on or off for all of them, and never answers a
- * teammate's first-contact card. What changed, and which desk signed it, is
- * folded under Recent changes, and a change this desk did not make is said
- * once at the head of the list until the person has seen it.
+ * row, in one of two ways; a phone from its own, in the one list of phones
+ * the page draws (`phones`). The desk that is Home says so on its row, and
+ * moving Home is in its menu, the move itself opening under it. Under the Space's own name, one switch
+ * turns messages between the desks on or off for all of them, and never
+ * answers a teammate's first-contact card. What changed, and which desk
+ * signed it, is folded under Recent changes, and a change this desk did not
+ * make is said once at the head of the list until the person has seen it.
  */
 export function SpaceMembers({
 	list,
@@ -76,7 +77,10 @@ export function SpaceMembers({
 	links,
 	options,
 	lead,
+	spaceLead,
 	note,
+	after,
+	phones,
 	onAddDesk,
 }: {
 	list: SpaceList;
@@ -85,19 +89,22 @@ export function SpaceMembers({
 	links: readonly DeskLink[];
 	/** The Space's own key at its rule's end. */
 	options: ReactNode;
-	/** What the page asks first: the Space being renamed or left, a desk being added. */
+	/** What the desks ask first: a desk being added. */
 	lead?: ReactNode;
+	/** What the Space asks first: its name being changed, or leaving it. */
+	spaceLead?: ReactNode;
 	/** What the last add came to, in a sentence. */
 	note?: string | null | undefined;
+	/** Rows at the foot of the desks, before Add a desk. */
+	after?: ReactNode;
+	/** Draws the page's one list of phones, given the Space's own. */
+	phones(members: SpacePhones): ReactNode;
 	onAddDesk(): void;
 }) {
 	const space = list.space.name;
 	const self = list.desks.find((desk) => desk.self);
 	const desktop = self && memberKind(list, self) === "desktop";
-	// After the last peer leaves, keep a path to turn off an existing
-	// computer and see a lost Home. A new laptop needs neither control.
-	const shared = list.desks.length > 1;
-	const hadPeer = !shared && list.records.some((r) => r.type === "desk" && r.subject.key !== self?.key);
+	// After the last server leaves, keep a path to see a lost Home. A new laptop needs no such control.
 	const hasServer = list.desks.some((d) => memberKind(list, d) === "server");
 	const hadServer = !hasServer && list.records.some((r) => r.type === "desk" && r.subject.kind === "server");
 	const [asking, setAsking] = useState<Asking | null>(null);
@@ -109,6 +116,9 @@ export function SpaceMembers({
 	const [changes, setChanges] = useState(false);
 	const [earlier, setEarlier] = useState(false);
 	const [seen, setSeen] = useState(() => readSeen(list.space.id));
+	/** The desk that is Home, once the Home row under it has read which. */
+	const [homeIs, setHome] = useState<HomeRow | null>(null);
+	const home = homeIs?.desk ?? null;
 
 	const run = async (action: () => Promise<void>) => {
 		setRefusal(null);
@@ -218,6 +228,9 @@ export function SpaceMembers({
 		const entries: MenuEntry[] = [];
 		if (opens) entries.push({ kind: "item", id: "open", text: "Open", onSelect: () => openOnDesk(id, {}) });
 		if (link) entries.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.deskId) });
+		// Home is moved from the row of the desk that is Home.
+		const move = desk.deskId === home ? homeIs?.entry : undefined;
+		if (move) entries.push({ kind: "item", id: "home", text: move.text, disabled: move.disabled, onSelect: move.open });
 		if (!desk.self) {
 			if (entries.length > 0) entries.push({ kind: "rule" });
 			const ask = (lost: boolean) => askRemoval({ id: desk.deskId, key: desk.key, name, lost, phone: false });
@@ -229,7 +242,7 @@ export function SpaceMembers({
 				key={desk.key}
 				glyph={<Glyph state={state.glyph} label={state.label} />}
 				title={name}
-				tag={desk.self ? ComputerWord() : kind && KIND[kind]}
+				tag={[desk.self ? ComputerWord() : kind && KIND[kind], desk.deskId === home ? "Home" : undefined].filter(Boolean).join(" · ")}
 				detail={[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}
 				tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
 				tone={state.tone}
@@ -269,12 +282,14 @@ export function SpaceMembers({
 	const first = unseen[0];
 	const shownLog = earlier ? newest : newest.slice(0, 8);
 
+	// Home's row stands under the desk that is Home, and first until it has said which.
+	const homeRow = desktop && (hasServer || hadServer) && <SpaceHome key={`home-${list.space.id}`} list={list} desks={desks} nameOf={nameOf} onHome={setHome} />;
+	const homeListed = ordered.some((desk) => desk.deskId === home);
+
 	return (
 		<>
-			<Group title={space} count={list.desks.length} action={options}>
+			<Group title="Desks" count={list.desks.length}>
 				{lead}
-				{desktop && (hasServer || hadServer) &&
-					<SpaceHome key={`home-${list.space.id}`} list={list} desks={desks} nameOf={nameOf} />}
 				<BringTogether space={space} standing={[...list.desks.map((desk) => desk.deskId), "|", ...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />
 				{first && (
 					<Row
@@ -287,28 +302,20 @@ export function SpaceMembers({
 						</TextKey>
 					</Row>
 				)}
-				{ordered.map(deskRow)}
+				{/* One list, so Home's row keeps what it is doing as it moves under its desk. */}
+				{[!homeListed && homeRow, ...ordered.flatMap((desk) => [deskRow(desk), desk.deskId === home && homeRow])]}
+				{after}
 				<AddRow label="Add a desk" onAdd={onAddDesk} />
 				{note && <Footnote tone="accent">{note}</Footnote>}
 			</Group>
-			{list.devices.length > 0 && (
-				<Group title="Phones" count={list.devices.length}>
-					{list.devices.map((phone) =>
-						asking?.key === phone.key && asking.id === phone.id ? (
-							removal(asking)
-						) : (
-							<Row key={phone.key} title={phone.name} tip={keyCode(phone.key)} detail={list.devices.some((other) => other.id === phone.id && other.key !== phone.key) ? keyCode(phone.key) : undefined}>
-								<TextKey danger label={`Remove ${phone.name} from ${space}`} onClick={() => askRemoval({ id: phone.id, key: phone.key, name: phone.name, lost: false, phone: true })}>
-									Remove…
-								</TextKey>
-							</Row>
-						),
-					)}
-				</Group>
-			)}
-			{desktop && shared && <ComputerAccess key={`access-${list.space.id}`} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />}
-			{self && (shared || hadPeer) && <SpaceMachines key={`computers-${list.space.id}`} list={list} desks={desks} />}
-			<Group title={`All of ${space}`}>
+			{phones({
+				space,
+				phones: list.devices,
+				asking: (phone) => (asking?.key === phone.key && asking.id === phone.id ? removal(asking) : null),
+				onRemove: (phone) => askRemoval({ id: phone.id, key: phone.key, name: phone.name, lost: false, phone: true }),
+			})}
+			<Group title={space} action={options}>
+				{spaceLead}
 				<SwitchRow
 					title="Allow cross-desk communications"
 					detail={list.comms ? `Teammates message across every desk in ${space}` : "Nothing in or out"}

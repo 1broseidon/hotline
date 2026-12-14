@@ -163,7 +163,7 @@ describe("Add a desk", () => {
 		const words = container.textContent ?? "";
 		expect(words).not.toMatch(/window|Open a desk here|Link desks|joins the other desk’s Space/);
 		expect(words).toContain("On a server: hotline pair --desktop --link");
-		expect(words).toContain("Settings › Desks › Pair a desktop");
+		expect(words).toContain("Settings › Devices › Pair a desktop");
 		expect(words).toContain("Works once, for two minutes");
 		expect(container.querySelector("#desk-link")).not.toBeNull();
 		await click("Pair over SSH");
@@ -226,7 +226,7 @@ describe("Add a desk", () => {
 		replaceDesks([local, grizzly]);
 		setActiveDesk("grizzly");
 		await pairFrom([local, grizzly], "hotline://pair?p=relay");
-		expect(said()).toBe("Added Muskox as a relay. Choose it under Settings › Remote › Network.");
+		expect(said()).toBe("Added Muskox as a relay. Choose it under Settings › Connection.");
 		expect(chosen).toBe("grizzly");
 		expect(core(local).calls.some((call) => call.cmd === "remote.relay")).toBe(false);
 		expect(core(grizzly).calls.map((call) => call.cmd)).toEqual(["client.hello"]);

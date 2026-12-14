@@ -242,6 +242,9 @@ pub struct Remote {
     root: PathBuf,
     access: Mutex<link::Access>,
     compute: link::Compute,
+    /// MCP servers this desk shares with its Space, and those it has heard
+    /// other desks share.
+    shares: link::Shares,
     home: link::Handoff,
     identity: CredentialFile,
     noise_identity: CredentialFile,
@@ -805,6 +808,7 @@ impl Remote {
             prompts: AsyncMutex::new(()),
             sending: Mutex::default(),
             access: Mutex::default(),
+            shares: link::Shares::default(),
             taken: Mutex::default(),
             browser_drivers: Mutex::default(),
             agents,
@@ -949,6 +953,7 @@ impl Remote {
         // on: the other desk is the one being reached.
         self.restore_links();
         self.keep_sweeping();
+        self.keep_sharing_tools();
         if self.served.is_some() {
             self.restore_served().await;
             return;

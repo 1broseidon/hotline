@@ -70,10 +70,13 @@ async function panel() {
 	return { press, writes: () => sent.filter((m) => m.cmd !== "spaces.computers"), sent, close, server, device, container };
 }
 
-test("no automatic probes, a single placement picker, and no move once a disk is assigned", async () => {
+test("opening reads each desk once and writes nothing, a single placement picker, and no move once a disk is assigned", async () => {
 	const { press, writes, sent, container, close } = await panel();
-	expect(sent).toHaveLength(0);
-	await press("Manage");
+	// On its own page it loads as it opens: its own desk and the server it owns, asked once each, and no other.
+	expect(sent.map((m) => [m.here, m.cmd])).toEqual([["studio", "spaces.computers"], ["server", "spaces.computers"]]);
+	expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Manage")).toBe(false);
+	// Teammates stand first, then the desks that offer a computer.
+	expect([...container.querySelectorAll("section")].map((g) => g.getAttribute("aria-label"))).toEqual(["Teammates", "Desks"]);
 	expect(container.textContent).toContain("Waiting for the assigned desk");
 	await press("Computer for Jane");
 	await press("Automatic");
@@ -90,7 +93,6 @@ test("no automatic probes, a single placement picker, and no move once a disk is
 
 test("offers, pause and resume follow the authenticated host while chat is on another Space", async () => {
 	const { press, writes, close } = await panel();
-	await press("Manage");
 	await press("Offer a computer on Studio");
 	await press("Stop Ada on Powerhouse");
 	await press("Resume Ada on Powerhouse");
@@ -106,7 +108,7 @@ test("a server answering for another Space supplies no controls and none of its 
 	const { press, server, writes, close, container } = await panel();
 	server.root = "other";
 	server.teammates = [{ id: "laszlo", name: "Laszlo", workload: null, enabled: false, reason: null, pin: null, host: null, own: false }];
-	await press("Manage");
+	await press("Refresh");
 	expect(container.querySelector('[aria-label="Offer a computer on Powerhouse"]')).toBeNull();
 	expect(container.querySelector('[aria-label="Computer for Laszlo"]')).toBeNull();
 	expect(container.textContent).toContain("Teammates on Powerhouse, Mini are placed from there.");
@@ -117,7 +119,7 @@ test("a server answering for another Space supplies no controls and none of its 
 test("a teammate living on a server is placed by that server, on any desk the Space offers", async () => {
 	const { press, server, writes, close, container } = await panel();
 	server.teammates = [{ id: "laszlo", name: "Laszlo", workload: null, enabled: false, reason: null, pin: null, host: null, own: false }];
-	await press("Manage");
+	await press("Refresh");
 	const groups = [...container.querySelectorAll("section, fieldset, [role=group]")].map((g) => g.textContent ?? "");
 	expect(groups.some((g) => g.includes("Laszlo") && !g.includes("Jane"))).toBe(true);
 	expect(container.textContent).toContain("Teammates on Mini are placed from there.");
@@ -130,7 +132,7 @@ test("a teammate living on a server is placed by that server, on any desk the Sp
 test("a teammate running its own computer switches to a Space computer in one choice", async () => {
 	const { press, server, writes, close, container } = await panel();
 	server.teammates = [{ id: "laszlo", name: "Laszlo", workload: null, enabled: false, reason: null, pin: null, host: null, own: true }];
-	await press("Manage");
+	await press("Refresh");
 	expect(container.textContent).toContain("Its files stay on Powerhouse if you switch");
 	await press("Computer for Laszlo");
 	const items = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? "");

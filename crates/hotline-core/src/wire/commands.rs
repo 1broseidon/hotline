@@ -370,6 +370,18 @@ pub(crate) async fn run(
             )
             .await
         }
+        Command::SpacesTools {} => Ok(json!(remote(parts)?.space_tools().await?)),
+        Command::SpacesShareTool { server, shared } => {
+            remote(parts)?.share_tool(&server, shared)?;
+            Ok(Value::Null)
+        }
+        Command::SpacesGrantTool { tool, teammate } => {
+            Ok(json!(remote(parts)?.grant_tool(&tool, &teammate)?))
+        }
+        Command::SpacesRevokeTool { grant } => {
+            remote(parts)?.revoke_tool(&grant)?;
+            Ok(Value::Null)
+        }
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
         Command::DesksGrant {
             teammate,

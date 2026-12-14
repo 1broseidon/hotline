@@ -655,8 +655,7 @@ impl Fake {
     }
 
     /// The MCP servers the latest agent was handed beside Hotline's own.
-    #[cfg(target_os = "macos")]
-    pub(super) fn latest_mcps(&self) -> Vec<crate::mcp::McpServer> {
+    pub(crate) fn latest_mcps(&self) -> Vec<crate::mcp::McpServer> {
         lock(&self.mcps).last().cloned().unwrap_or_default()
     }
 

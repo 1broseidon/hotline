@@ -38,6 +38,8 @@ mod project;
 pub(super) use project::Access;
 pub(crate) use project::ProjectChannel;
 mod space;
+mod tools;
+pub(super) use tools::Shares;
 
 use super::backoff::Dialled;
 use super::client::{Client, OpenError};

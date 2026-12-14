@@ -9,7 +9,7 @@ import { installDom } from "./dom";
 // file after this one too: it loads with one in place.
 const boot = installDom();
 const { DesksSection } = await import("../src/components/DesksSection");
-const { RemoteSection } = await import("../src/components/RemoteSection");
+const { ConnectionSection } = await import("../src/components/ConnectionSection");
 const { RelayFallback } = await import("../src/components/RelayFallback");
 const { replaceDesks, wireFor } = await import("../src/desks");
 await boot.teardown();
@@ -114,7 +114,7 @@ function core(cmd: string, params: Record<string, unknown>) {
 	throw new Error(`Unexpected command ${cmd}`);
 }
 /** The desktop's own core answers on its own connection, which `wire` reaches while it is the active desk. */
-async function mount(node = <RemoteSection />) {
+async function mount(node = <ConnectionSection />) {
 	const own = wireFor(local.id);
 	if (!spied.has(own)) {
 		spied.add(own);
@@ -135,8 +135,6 @@ async function openMenu(label: string) {
 	return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
 }
 function offer() { return container.querySelector('[aria-label="Relay only"]'); }
-/** The relay and the relay servers are on Remote's Network page. */
-async function network() { await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("Network"))!.click()); }
 
 /** The server's bridge opens: its hello says what it runs, the window's hello is taken, and the roster answers. */
 async function helloFromServer(serves: string[] | undefined) {
@@ -176,7 +174,7 @@ describe("the relay fallback", () => {
 		chosen = "grizzly";
 		refuse = "remote.relay";
 		await mount(<RelayFallback inviting />);
-		expect(text()).toContain("Settings › Desks › Link teammates only");
+		expect(text()).toContain("Settings › Devices › Link teammates only");
 		const items = await openMenu("Relay to this computer");
 		await settle(() => items.find((item) => item.textContent?.includes("Muskox"))!.click());
 		expect(chosen).toBe("grizzly");
@@ -197,13 +195,13 @@ describe("the relay fallback", () => {
 });
 
 describe("the Relay picker", () => {
-	for (const page of ["fallback", "network"]) {
+	for (const page of ["fallback", "connection"]) {
 		test(`${page}: teammate links can require the selected relay and return to automatic`, async () => {
 			replaceDesks([local]);
 			relays = [muskox];
 			chosen = "muskox";
 			if (page === "fallback") await mount(<RelayFallback />);
-			else { await mount(); await network(); }
+			else await mount();
 			for (const only of [true, false]) {
 				const choices = await openMenu("Teammate links");
 				await settle(() => choices[only ? 1 : 0]!.click());
@@ -219,7 +217,7 @@ describe("the Relay picker", () => {
 		await mount();
 		await settle(() => wireFor("grizzly").connect());
 		await helloFromServer(["agents", "relay"]);
-		await network();
+
 		const items = await openMenu("Relay");
 		expect(items.map((item) => item.textContent)).toEqual(["None", "Grizzly", "MuskoxRelay"]);
 		await settle(() => items[2]!.click());
@@ -237,10 +235,10 @@ describe("the Relay picker", () => {
 
 	const relayLink = `hotline://pair?p=${btoa(JSON.stringify({ role: "relay" })).replace(/=+$/, "")}`;
 
-	test("Network never spends an owner invitation as a relay", async () => {
+	test("Connection never spends an owner invitation as a relay", async () => {
 		replaceDesks([local]);
 		await mount();
-		await network();
+
 		await click("Pair a relay");
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
 		const link = `hotline://pair?p=${btoa(JSON.stringify({ role: "owner", kind: "desktop" }))}`;
@@ -250,15 +248,15 @@ describe("the Relay picker", () => {
 		});
 		await click("Pair");
 		expect(shell).toEqual([]);
-		expect(text()).toContain("Use a relay link here. Add a desk in Settings › Desks.");
+		expect(text()).toContain("Use a relay link here. Add a desk in Settings › Devices.");
 	});
 
 	test("Add a relay pairs from the relay link and stands in on it", async () => {
 		replaceDesks([local]);
 		await mount();
-		await network();
+
 		expect(container.querySelector('[aria-label="Relay"]')).toBeNull();
-		// Pairing one is a page under Network; done, it comes back to Network.
+		// Pairing one is a page under Connection; done, it comes back to Connection.
 		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-add")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
 		expect(text()).toContain("hotline pair --relay --link");
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
@@ -275,7 +273,7 @@ describe("the Relay picker", () => {
 	test("a relay paired but refused as the relay still lists the paired one, and its page says so", async () => {
 		replaceDesks([local]);
 		await mount();
-		await network();
+
 		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-add")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
 		await settle(() => {
@@ -298,7 +296,7 @@ describe("the Relay picker", () => {
 		replaceDesks([local]);
 		relays = [muskox];
 		await mount();
-		await network();
+
 		refuse = "remote.relays";
 		refusals = 1;
 		await click("Forget");
@@ -313,7 +311,7 @@ describe("the Relay picker", () => {
 		relays = [muskox];
 		chosen = "muskox";
 		await mount();
-		await network();
+
 		// Forget is asked again in place before it goes.
 		await click("Forget");
 		await settle(() => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
@@ -336,7 +334,7 @@ describe("the offer to keep a server only as a relay", () => {
 		await click("Use as relay");
 		expect(shell).toEqual([{ cmd: "desk_move_to_relay", params: { deskId: "grizzly" } }]);
 		expect(offer()).toBeNull();
-		await network();
+
 		const items = await openMenu("Relay");
 		// Grizzly still runs agents, so it is labelled by this desktop's grant, not as a relay only.
 		expect(items.map((item) => item.textContent)).toEqual(["None", "GrizzlyRelay"]);
@@ -352,7 +350,7 @@ describe("the offer to keep a server only as a relay", () => {
 		await click("Use as relay");
 		expect(shell).toEqual([{ cmd: "desk_move_to_relay", params: { deskId: "grizzly" } }]);
 		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't move to relay");
-		await network();
+
 		const items = await openMenu("Relay");
 		expect(items.map((item) => item.textContent)).toEqual(["None", "GrizzlyRelay"]);
 	});

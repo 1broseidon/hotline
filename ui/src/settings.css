@@ -1251,6 +1251,15 @@
 		border-radius: var(--radius-control);
 		background: oklch(100% 0 0);
 	}
+	/* In the callout with what the code links to: the QR stands on the
+	 * rows' text edge, and the last note keeps the box's own foot. */
+	.set-callout > .set-pairing {
+		margin-bottom: 0;
+		padding-inline: 0;
+	}
+	.set-callout > .set-pairing ~ .set-foot:last-child {
+		padding-bottom: 16px;
+	}
 	.set-pairing-words {
 		display: flex;
 		min-width: 0;

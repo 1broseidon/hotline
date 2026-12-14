@@ -463,6 +463,20 @@ pub enum Command {
     /// lists it.
     #[serde(rename = "desks.rename")]
     DesksRename { desk_id: String, name: String },
+    /// Home moves require both a local window and a desktop owner’s
+    /// authenticated connection to the destination server.
+    #[serde(rename = "spaces.home")]
+    SpacesHome {},
+    #[serde(rename = "spaces.previewHome")]
+    SpacesPreviewHome { target: HostPin },
+    #[serde(rename = "spaces.allowHome")]
+    SpacesAllowHome { plan: Box<HomePlan> },
+    #[serde(rename = "spaces.prepareHome")]
+    SpacesPrepareHome { plan: Box<HomePlan>, permit: String },
+    #[serde(rename = "spaces.finishHome")]
+    SpacesFinishHome { transfer: String },
+    #[serde(rename = "spaces.cancelHome")]
+    SpacesCancelHome { transfer: String },
     /// Placement choices belong to the Home desk. Sharing capacity is
     /// separately controlled by the desk that supplies it.
     #[serde(rename = "spaces.computers")]

@@ -1914,3 +1914,30 @@ container's loopback address and bearer. A newly connected session
 acquires a fresh handle. A missing disk requires investigation, so a
 retry never substitutes an empty computer.
 
+### Moving Home to a server
+
+A single laptop remains a complete installation. The first desktop in a
+Space can promote a connected Hotline Server in Settings → Desks. Open
+the server as an owner first. The server checks the same plan over that
+owner connection and its live Space link. Review the named teammates and
+counts, prepare an inactive copy, then cancel it or choose Move Home.
+Both desks must be idle for the switch. A change to the reviewed team or
+its conversation history requires a fresh review.
+
+The move includes the originating desktop's teammates, their identities,
+conversation text, chapter boundaries, remembered tasks and schedules.
+Other desks keep their own teams. Reconnect providers on the server.
+Workspace files, account sessions, attached files, access to desks and
+running computers stay on their original machines. Attachments appear
+as text markers. Review the server's time zone before agreeing to resume
+scheduled work. Finish pending conversations, approvals and handoffs
+before beginning. Stop using any assigned computers before the move.
+
+A prepared copy can be discarded. After confirmation the old Home saves
+a local backup and retires its teammates before the server can start them.
+The server saves its own backup before importing. A lost connection can
+leave the team paused. Reconnect the original pair and choose Resume
+to finish that same move. Neither a reconnect nor another desk elects
+a replacement. Keep both desks and their memberships intact throughout.
+An earlier backup is for recovery of data, never for restarting a second
+copy of the team. Take new backups after the transfer.

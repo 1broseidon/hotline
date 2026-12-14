@@ -143,7 +143,7 @@ impl Remote {
     }
 }
 
-fn pin(m: &Member) -> HostPin {
+pub(super) fn pin(m: &Member) -> HostPin {
     HostPin {
         desk: m.subject.id.clone(),
         admission: m.admission.clone(),
@@ -190,14 +190,6 @@ impl Remote {
         load(&self.root)
     }
 
-    pub(in crate::remote::link) fn home_member(&self, members: &Members) -> Option<HostPin> {
-        members
-            .desks
-            .iter()
-            .find(|m| m.admission == members.root())
-            .map(pin)
-    }
-
     fn compute_members(&self) -> Result<(Members, HostPin, HostPin), String> {
         let (_, members, key) = self.membership().ok_or(INVALID)?;
         let home = self.home_member(&members).ok_or(NO_CONTROLLER)?;
@@ -237,7 +229,14 @@ impl Remote {
         Ok(())
     }
 
-    fn compute_peer(&self, peer: &HostPin, root: &str) -> Result<u64, String> {
+    pub(super) fn compute_peer(&self, peer: &HostPin, root: &str) -> Result<u64, String> {
+        if home_pending(&self.root) {
+            return Err(OFFLINE.into());
+        }
+        self.live_space_peer(peer, root)
+    }
+
+    pub(super) fn live_space_peer(&self, peer: &HostPin, root: &str) -> Result<u64, String> {
         let links = self.link_registry()?;
         let desk = &peer.desk;
         let (_, members, _) = self.membership().ok_or(INVALID)?;

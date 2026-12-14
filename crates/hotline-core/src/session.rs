@@ -1135,6 +1135,7 @@ impl Room {
         computers: Computer,
         vault: Option<Arc<Vault>>,
     ) -> Arc<Self> {
+        crate::remote::load_home_fence(&log);
         let push = crate::push::Push::new(log.root());
         let indexer = match Indexer::open(&log) {
             Ok(indexer) => Some(indexer),
@@ -1281,7 +1282,26 @@ impl Room {
         room
     }
 
+    /// Import bypasses the ordinary tape writer. Catch the search cache
+    /// up before the first connected window asks about a moved teammate.
+    pub(crate) fn index_moved(&self, ids: &[String]) {
+        if let Some(indexer) = lock(&self.indexer).as_mut() {
+            for id in ids {
+                if let Err(e) = indexer.reindex(id) {
+                    eprintln!("The moved conversation still needs indexing: {e}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn home_changed(&self) {
+        self.schedule_changed.notify_one();
+    }
+
     fn working(&self) -> Result<tokio::sync::OwnedRwLockReadGuard<()>, String> {
+        if crate::remote::home_pending(self.log.root()) {
+            return Err("Home is moving. Finish the move in Settings → Desks.".into());
+        }
         if self.closing() {
             return Err("Hotline is restarting. Try again in a moment.".to_string());
         }

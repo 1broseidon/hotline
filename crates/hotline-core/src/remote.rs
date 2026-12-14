@@ -12,7 +12,7 @@ mod found;
 #[cfg(test)]
 pub(crate) use found::fake;
 mod link;
-pub(crate) use link::{ComputeRoute, ProjectChannel};
+pub(crate) use link::{ComputeRoute, ProjectChannel, guard_home_restore, load_home_fence};
 pub mod members;
 mod network;
 mod relay;
@@ -242,6 +242,7 @@ pub struct Remote {
     root: PathBuf,
     access: Mutex<link::Access>,
     compute: link::Compute,
+    home: link::Handoff,
     identity: CredentialFile,
     noise_identity: CredentialFile,
     /// The Ed25519 key this desk signs Space member records with.
@@ -775,6 +776,7 @@ impl Remote {
         let sign_identity = files.file(root.join("remote-sign-identity.json"));
         let remote = Arc::new(Self {
             compute: link::Compute::default(),
+            home: link::Handoff::default(),
             root: root.to_path_buf(),
             identity,
             noise_identity,
@@ -935,6 +937,9 @@ impl Remote {
         Ok(self.status())
     }
     pub async fn restore(self: &Arc<Self>) {
+        if let Err(error) = self.recover_home().await {
+            eprintln!("[home] Home is still waiting for recovery. {error}");
+        }
         // An interrupted start may have left an unowned computer on.
         // Recover its disk locally before accepting new capacity.
         if let Err(e) = self.stop_unwanted().await {
@@ -1217,3 +1222,9 @@ pub(crate) fn desktop_name() -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// The durable barrier outlives a crash between journaled writes.
+/// In doubt a desk waits for recovery rather than running a job twice.
+pub(crate) fn home_pending(root: &Path) -> bool {
+    root.join("home-move.pending").try_exists().unwrap_or(true)
+}

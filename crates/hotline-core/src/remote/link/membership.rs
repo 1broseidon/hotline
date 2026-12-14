@@ -754,7 +754,17 @@ impl Remote {
                 (!known.is_empty()).then(|| (member.clone(), known))
             })
             .collect();
-        let now = (digest, reach);
+        let home = if links.takes(desk_id, linked::SPACE_HOME) == Some(true) {
+            self.advertise_home(&members)
+        } else {
+            None
+        };
+        let stamp = if home.is_some() {
+            format!("{digest}:moved")
+        } else {
+            digest
+        };
+        let now = (stamp, reach);
         if sent.as_ref() == Some(&now) {
             return Vec::new();
         }
@@ -766,6 +776,11 @@ impl Remote {
             && let Some(last) = frames.last_mut()
         {
             last["reach"] = json!(now.1);
+        }
+        if let Some(proof) = home
+            && let Some(last) = frames.last_mut()
+        {
+            last["home"] = proof;
         }
         *sent = Some(now);
         frames
@@ -782,6 +797,7 @@ impl Remote {
         root: Option<&str>,
         records: Vec<SpaceMemberRecord>,
         reach: Option<MemberReach>,
+        proof: Option<&Value>,
         heard: &mut VecDeque<tokio::time::Instant>,
     ) {
         let Ok(links) = self.link_registry() else {
@@ -812,6 +828,9 @@ impl Remote {
             return;
         };
         links.members_dropped(change.dropped);
+        if let Some(proof) = proof {
+            self.accept_home_proof(proof);
+        }
         // Before the new desks are linked with, so each has somewhere to
         // be dialled from the start.
         self.take_hints(reach);

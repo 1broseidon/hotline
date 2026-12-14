@@ -314,6 +314,20 @@ pub(crate) async fn run(
         Command::SpacesConvertProof { .. } | Command::SpacesTie { .. } => {
             Err("This command requires a paired desktop.".into())
         }
+        Command::SpacesHome {} => Ok(json!(remote(parts)?.home_status()?)),
+        Command::SpacesPreviewHome { target } => {
+            Ok(json!(remote(parts)?.preview_home(target).await?))
+        }
+        Command::SpacesPrepareHome { plan, permit } => {
+            Ok(json!(remote(parts)?.prepare_home(*plan, permit).await?))
+        }
+        Command::SpacesFinishHome { transfer } => {
+            Ok(json!(remote(parts)?.finish_home(&transfer).await?))
+        }
+        Command::SpacesCancelHome { transfer } => {
+            Ok(json!(remote(parts)?.cancel_home(&transfer).await?))
+        }
+        Command::SpacesAllowHome { .. } => Err("Approve this move from a paired desktop.".into()),
         Command::SpacesComputers {} => Ok(json!(remote(parts)?.space_computers().await?)),
         Command::SpacesOffer {
             root,

@@ -1070,6 +1070,9 @@ async fn answered(
                     },
                     Some(phone),
                 ) if seat == Seat::DesktopOwner => phone.admit_space_phone(id, desk_id, public_key),
+                (Command::SpacesAllowHome { plan }, Some(phone)) if seat == Seat::DesktopOwner => {
+                    phone.allow_home(plan.as_ref().clone()).await
+                }
                 (Command::SpacesConvertProof { desk_id }, Some(phone))
                     if seat == Seat::DesktopOwner =>
                 {

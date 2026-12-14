@@ -25,6 +25,7 @@ use crate::log::Log;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(crate) use restore::pending;
 pub use restore::{Staged, apply, stage};
 
 /// What a backup's file name ends in.
@@ -160,7 +161,7 @@ pub fn file_name() -> String {
 /// anything in the room could not be read, since the restore would then
 /// remove what it does not hold. One the person asks for is made, and what it
 /// could not read is named first in what it left out.
-fn write_backup(log: &Log, path: &Path, whole: bool) -> Result<BackupMade, String> {
+pub(crate) fn write_backup(log: &Log, path: &Path, whole: bool) -> Result<BackupMade, String> {
     let snapshot = snapshot::take(log)?;
     if whole && !snapshot.unreadable.is_empty() {
         const NAMED: usize = 5;

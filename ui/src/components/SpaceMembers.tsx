@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { SpaceHome } from "./SpaceHome";
 import { SpaceMachines } from "./SpaceMachines";
 import { ComputerAccess } from "./ComputerAccess";
 import { activeDeskId, type Desk } from "../desks";
@@ -265,6 +266,8 @@ export function SpaceMembers({
 		<>
 			<Group title={space} count={list.desks.length} action={options}>
 				{lead}
+				{self && memberKind(list, self) === "desktop" && list.desks.some((d) => memberKind(list, d) === "server") &&
+					<SpaceHome key={`home-${list.space.id}`} list={list} desks={desks} nameOf={nameOf} />}
 				<BringTogether space={space} standing={[...list.desks.map((desk) => desk.deskId), "|", ...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />
 				{first && (
 					<Row
@@ -296,8 +299,8 @@ export function SpaceMembers({
 					)}
 				</Group>
 			)}
-			{self && memberKind(list, self) === "desktop" && <ComputerAccess key={list.space.id} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />}
-			{self && list.desks.length > 1 && <SpaceMachines key={list.space.id} list={list} desks={desks} />}
+			{self && memberKind(list, self) === "desktop" && <ComputerAccess key={`access-${list.space.id}`} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />}
+			{self && list.desks.length > 1 && <SpaceMachines key={`computers-${list.space.id}`} list={list} desks={desks} />}
 			<Group title={`All of ${space}`}>
 				<SwitchRow
 					title="Allow cross-desk communications"

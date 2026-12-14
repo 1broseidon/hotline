@@ -55,12 +55,13 @@ pub use tape::{open_epoch, segments_of};
 use hotline_contract::{ThreadId, ThreadKind};
 use hotline_support::paths::{room_path, transcripts_dir};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::fs::OpenOptions;
 use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use tokio::sync::broadcast;
 
 /// How far behind a subscriber may fall before it starts missing events.
@@ -140,9 +141,75 @@ pub struct Log {
     /// started, the idle sweep, a colleague's delivery — and this is where
     /// they become one.
     writer: Arc<Mutex<cache::Cache>>,
+    moving: Arc<AtomicBool>,
+    importing: Arc<AtomicBool>,
+    /// Once retired, an identity cannot be revived by a stale writer on
+    /// this desk. None inside the cell means a recovery fence failed to load.
+    retired: Arc<OnceLock<Option<HashSet<String>>>>,
+}
+
+/// A Home move holds the room idle and seals the log against concurrent
+/// edits from paired windows until the snapshot or cutover is complete.
+/// Reading remains available. Only this guard may append during the move.
+pub struct MoveWriter<'a>(&'a Log);
+
+impl MoveWriter<'_> {
+    pub fn append(&self, stream: &StreamId, event: &Value) -> io::Result<()> {
+        self.0.append_inner(stream, event, true).map(|_| ())
+    }
+}
+
+impl Drop for MoveWriter<'_> {
+    fn drop(&mut self) {
+        self.0.moving.store(false, Ordering::Release);
+    }
 }
 
 impl Log {
+    /// Called before startup and under the move guard at retirement.
+    pub fn fence_retired(&self, ids: Option<&[String]>) {
+        self.retired
+            .get_or_init(|| ids.map(|list| list.iter().cloned().collect()));
+    }
+
+    fn is_retired(&self, stream: &StreamId, event: &Value) -> bool {
+        let Some(fence) = self.retired.get() else {
+            return false;
+        };
+        let Some(ids) = fence else { return true };
+        match stream {
+            StreamId::Room => {
+                event["id"].as_str().is_some_and(|id| ids.contains(id))
+                    || (event["kind"] == "schedule"
+                        && event["personaId"]
+                            .as_str()
+                            .is_some_and(|id| ids.contains(id)))
+            }
+            StreamId::Tape(id)
+            | StreamId::Job(id)
+            | StreamId::Loops(id)
+            | StreamId::Inbox(id)
+            | StreamId::Asides(id) => ids.contains(id),
+            StreamId::Pair(key) => hotline_support::paths::thread_participants(key)
+                .is_some_and(|(a, b)| ids.contains(a) || ids.contains(b)),
+            _ => false,
+        }
+    }
+
+    /// Persisted import intent can outlive a MoveWriter. Keep partial
+    /// streams read-only until recovery has verified the complete copy.
+    pub fn hold_import(&self, on: bool) {
+        self.importing.store(on, Ordering::Release);
+    }
+
+    pub fn begin_move(&self) -> io::Result<MoveWriter<'_>> {
+        let _writer = self.lock_cache();
+        if self.moving.swap(true, Ordering::AcqRel) {
+            return Err(io::Error::other("A Home move is in progress."));
+        }
+        Ok(MoveWriter(self))
+    }
+
     /// Opening touches nothing: a stream's file is made when something is
     /// appended to it, and an empty data directory is a room with no history
     /// rather than an error.
@@ -155,6 +222,9 @@ impl Log {
             parses: Arc::default(),
             subscribers: Arc::new(Mutex::new(HashMap::new())),
             writer: Arc::new(Mutex::new(cache::Cache::default())),
+            moving: Arc::default(),
+            importing: Arc::default(),
+            retired: Arc::default(),
         }
     }
 
@@ -641,7 +711,28 @@ impl Log {
     /// Adds one event to the end of the stream, then hands it to whoever is
     /// listening.
     pub fn append(&self, stream: &StreamId, event: &Value) -> io::Result<Appended> {
+        self.append_inner(stream, event, false)
+    }
+
+    fn append_inner(
+        &self,
+        stream: &StreamId,
+        event: &Value,
+        exclusive: bool,
+    ) -> io::Result<Appended> {
         let mut cache = self.lock_cache();
+        if !exclusive && self.is_retired(stream, event) {
+            return Err(io::Error::other(
+                "This teammate moved. Reconnect to the new Home.",
+            ));
+        }
+        if !exclusive
+            && (self.moving.load(Ordering::Acquire) || self.importing.load(Ordering::Acquire))
+        {
+            return Err(io::Error::other(
+                "This desk is moving Home. Try again when the move finishes.",
+            ));
+        }
         let (file, epoch) = self.writable_file(stream)?;
         let offset = fs::metadata(&file).map_or(0, |file| file.len());
         let bytes = format!("{event}\n").into_bytes();

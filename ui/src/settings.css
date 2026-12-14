@@ -1074,6 +1074,19 @@
 	.set-callout > .set-row {
 		margin: 0 calc(-1 * var(--set-over));
 	}
+	.set-home .set-foot {
+		overflow-wrap: anywhere;
+		color: var(--ink-2);
+	}
+	.set-home > .set-row:first-child {
+		padding-bottom: 0;
+	}
+	.set-home > .set-foot + .set-row {
+		margin-top: 8px;
+	}
+	.set-home .set-row-name {
+		overflow-wrap: anywhere;
+	}
 	.set-callout + .set-row::before,
 	.set-row + .set-callout > .set-row:first-child::before {
 		display: none;

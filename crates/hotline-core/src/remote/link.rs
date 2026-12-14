@@ -25,6 +25,9 @@
 //! refusal from the desk that was linked with means it ended the link, and
 //! the desk that made it ends it too; the other way it only stops dialling
 //! back, as a desk too old to know its key would refuse it too.
+mod home;
+pub(super) use home::Handoff;
+pub(crate) use home::{guard_home_restore, load_home_fence};
 mod compute;
 pub(super) use compute::Compute;
 pub(crate) use compute::Route as ComputeRoute;
@@ -1502,7 +1505,7 @@ async fn session<S>(
                                 .await,
                             );
                             if let Some((records, reach)) = list {
-                                remote.members_heard(&key, members_root.as_deref(), records, reach, &mut members_heard);
+                                remote.members_heard(&key, members_root.as_deref(), records, reach, received["params"].get("home"), &mut members_heard);
                             }
                             list_moved |= members_sent.is_none() && received["cmd"] == "federation.roster";
                         }

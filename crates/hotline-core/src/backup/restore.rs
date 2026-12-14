@@ -56,6 +56,10 @@ use std::path::{Path, PathBuf};
 /// The restore's own folder in the room.
 pub(super) const WORK: &str = ".restore";
 const PLAN: &str = "plan.json";
+
+pub(crate) fn pending(root: &Path) -> bool {
+    root.join(WORK).join(PLAN).try_exists().unwrap_or(true)
+}
 const INCOMING: &str = "incoming";
 const OUTGOING: &str = "outgoing";
 /// Written once this desk's own records are in the incoming room stream.
@@ -172,6 +176,7 @@ fn stage_into(
             .map_err(|error| unwritable(root, &error))?;
     }
 
+    crate::remote::guard_home_restore(root, &room_path)?;
     restore_local_inboxes(&incoming).map_err(|error| unwritable(root, &error))?;
 
     // The way back: this desk as it is now, written and read back whole
@@ -398,6 +403,7 @@ fn check_plan(root: &Path, work: &Path, plan: &Plan) -> Result<(), String> {
     if !work.join(INCOMING).join("room.jsonl").is_file() {
         return Err("it has no room stream to restore".into());
     }
+    crate::remote::guard_home_restore(root, &work.join(INCOMING).join("room.jsonl"))?;
     let safety = Path::new(&plan.safety_backup);
     let backups = super::absolute(root).join(BACKUPS_DIR);
     if !safety.starts_with(&backups) || !safety.is_file() {

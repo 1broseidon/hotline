@@ -93,6 +93,7 @@ impl Seat {
         match command {
             Command::SpacesSyncPhone {} => return self == Seat::PhoneOwner,
             Command::SpacesAdmitPhone { .. }
+            | Command::SpacesAllowHome { .. }
             | Command::SpacesConvertProof { .. }
             | Command::SpacesTie { .. } => return self == Seat::DesktopOwner,
             // The list is read by the desk, a member's desktop and the
@@ -478,7 +479,12 @@ pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";
 pub(super) fn local_desk_only(command: &Command) -> bool {
     matches!(
         command,
-        Command::DesksAccess {}
+        Command::SpacesHome {}
+            | Command::SpacesPreviewHome { .. }
+            | Command::SpacesPrepareHome { .. }
+            | Command::SpacesFinishHome { .. }
+            | Command::SpacesCancelHome { .. }
+            | Command::DesksAccess {}
             | Command::DesksGrant { .. }
             | Command::DesksRevoke { .. }
             | Command::DesksDecide { .. }

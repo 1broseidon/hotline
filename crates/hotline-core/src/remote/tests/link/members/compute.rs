@@ -6,7 +6,7 @@ use crate::contract::{ComputerState, HostPin, HostState, Persona};
 use crate::remote::ComputeRoute;
 use axum::http::{HeaderMap, Method};
 
-async fn pair() -> (Linked, Linked, HostPin, HostPin, String) {
+pub(super) async fn pair() -> (Linked, Linked, HostPin, HostPin, String) {
     let home = desk("ada", "Ada").await;
     crate::spaces::ensure(&home.log).unwrap();
     home.remote.found_members().unwrap();
@@ -359,7 +359,11 @@ async fn losing_the_link_stops_work_even_if_the_host_stays_awake() {
     runtime.abort();
 }
 
-async fn owner_command(desk: &Linked, cmd: &str, params: Value) -> Result<Value, String> {
+pub(super) async fn owner_command(
+    desk: &Linked,
+    cmd: &str,
+    params: Value,
+) -> Result<Value, String> {
     let agents = desk.remote.agents().unwrap();
     let mut parts = agents.parts.clone();
     parts.remote = Arc::downgrade(&desk.remote);

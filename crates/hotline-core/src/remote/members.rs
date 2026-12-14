@@ -82,7 +82,7 @@ impl Remote {
     /// replaced: an unreadable one is an error, and a desk that has pinned a
     /// Space's root and lost the key must have its secret store restored,
     /// because every desk of that Space knows it by the old one.
-    fn signing_key(&self) -> Result<Ed25519KeyPair, String> {
+    pub(super) fn signing_key(&self) -> Result<Ed25519KeyPair, String> {
         // First use is serialized as the Noise identity's is.
         let _state = lock(&self.state);
         let bytes = if let Some(bytes) = self.sign_identity.read().map_err(message)? {

@@ -112,6 +112,12 @@ impl ProjectChannel {
         if target != self.remote.status_desktop_id() || !hands::uuid(turn) {
             return Err(DENIED.into());
         }
+        if request["method"] == "hotline/home" {
+            return self.home_request(desk, who, turn, request).await;
+        }
+        if home_pending(&self.remote.root) {
+            return Err("Home is moving.".into());
+        }
         if request["method"] == "hotline/computer" {
             return self.space_computer(desk, who, turn, request).await;
         }

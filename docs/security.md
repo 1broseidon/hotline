@@ -5873,3 +5873,33 @@ driver controls the turn so no inference account is needed.
   opt-in Apple container test writes and reads a marker through MCP over
   a stop and restart, then removes only its own verified fixture.
 
+### Moving Home
+
+- An idle founding desktop can nominate a single admitted server in the
+  same Space. The server checks a current desktop owner, an authenticated
+  link from that same desk and an expiring permit tied to a reviewed plan.
+  The link carries a bounded, hashed snapshot. Its text may contain
+  private information a person or teammate wrote. Move it only to a
+  server trusted to store the conversations. Local backups can contain
+  more information than the transfer and must be protected on both desks.
+- Import rebuilds typed records into fresh workspaces. It accepts no
+  credentials, grants, tools, machine paths, agent sessions, old run
+  permissions or executable requests from the archive. Conversation
+  text and job prompts remain untrusted. Only an explicit decision can
+  move enabled schedules. The receiving desk handles all new approvals.
+- Before issuing a signed release the source fences later writes to the
+  migrated identities, retires them and their jobs, and syncs the log.
+  The server accepts the exact appointment once. On restart it checks
+  the already written prefix and continues under an import barrier. Both
+  signatures bind the Space, member admissions, move id and content
+  digest. Observers receive the certificate alone. If the server goes
+  away, no other desk inherits the work.
+- The ordinary restore flow checks the post-move receipt at staging and
+  application. Never clone an old data directory to recover Home or
+  remove a pending marker. A lost member key or destroyed disk during
+  cutover can require manual recovery. This protocol assumes honest
+  desk software and durable local storage on both trusted machines.
+- The tests in `remote/tests/link/members/home.rs` cover changed records,
+  authorization, rollback before retirement, a missing acknowledgment,
+  a partial import, stale restore attempts, the old Home returning and
+  a paired client reading the moved history.

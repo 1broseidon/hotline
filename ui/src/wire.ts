@@ -23,6 +23,8 @@ import type {
 	Credential,
 	DeskAccess,
 	SpaceComputers,
+	HomeStatus,
+	HomePlan,
 	DeskGrant,
 	DeskDiscovery,
 	DeskLink,
@@ -177,6 +179,12 @@ type Results = {
 	/** A converting desktop's own commands to a desk it is paired with; the window never sends them. */
 	"spaces.convert_proof": SpaceJoinOffer;
 	"spaces.tie": SpaceTie;
+	"spaces.home": HomeStatus;
+	"spaces.previewHome": HomePlan;
+	"spaces.allowHome": string;
+	"spaces.prepareHome": HomeStatus;
+	"spaces.finishHome": HomeStatus;
+	"spaces.cancelHome": HomeStatus;
 	"spaces.computers": SpaceComputers;
 	"spaces.place": PersonaSaved;
 	"spaces.offer": null;

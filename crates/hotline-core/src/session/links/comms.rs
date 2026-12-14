@@ -57,7 +57,9 @@ impl Room {
     /// while held after a restore, which keeps its own holds whatever the
     /// switch says.
     pub(crate) fn link_side(&self, desk_id: &str) -> Option<LinkSide> {
-        if self.held_after_restore() {
+        // During a Home transfer the control channel must still carry its
+        // signed release. Ordinary work and the roster are held separately.
+        if crate::backup::held(self.log.root()) {
             return None;
         }
         Some(linked::confirmed_record(&self.log, desk_id)?.side(now_ms()))

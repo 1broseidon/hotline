@@ -674,3 +674,63 @@ fn only_an_owning_desktop_can_offer_or_assign_space_computers() {
         }
     }
 }
+
+#[test]
+fn only_the_local_window_can_move_home_and_only_a_desktop_owner_can_approve_the_server() {
+    use crate::contract::{HomePlan, HostPin};
+    let target = HostPin {
+        desk: "server".into(),
+        admission: "b".into(),
+    };
+    let plan = Box::new(HomePlan {
+        id: "once".into(),
+        root: "a".into(),
+        from: HostPin {
+            desk: "desk".into(),
+            admission: "a".into(),
+        },
+        to: target.clone(),
+        digest: "hash".into(),
+        bytes: 1,
+        teammates: vec![],
+        messages: 0,
+        memories: 0,
+        schedules: 0,
+        background: 0,
+    });
+    for seat in [
+        Seat::Phone,
+        Seat::PhoneOwner,
+        Seat::Owner,
+        Seat::Link,
+        Seat::Desk,
+        Seat::DesktopOwner,
+    ] {
+        for command in [
+            Command::SpacesHome {},
+            Command::SpacesPreviewHome {
+                target: target.clone(),
+            },
+            Command::SpacesPrepareHome {
+                plan: plan.clone(),
+                permit: "once".into(),
+            },
+            Command::SpacesFinishHome {
+                transfer: "once".into(),
+            },
+            Command::SpacesCancelHome {
+                transfer: "once".into(),
+            },
+        ] {
+            assert_eq!(
+                seat.permits(&command),
+                seat == Seat::Desk,
+                "{seat:?} {command:?}"
+            );
+        }
+        assert_eq!(
+            seat.permits(&Command::SpacesAllowHome { plan: plan.clone() }),
+            seat == Seat::DesktopOwner
+        );
+    }
+}

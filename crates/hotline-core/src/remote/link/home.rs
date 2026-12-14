@@ -1,0 +1,414 @@
+//! One planned change of Home, from the founding desktop to an
+//! owner-paired server. A single signed appointment changes the placement
+//! authority. The server cannot start until that desktop has stopped.
+mod memory;
+mod transfer;
+mod transport;
+use super::compute::pin;
+use super::*;
+use crate::contract::{HomePhase, HomePlan, HomeStatus, HostPin, SpaceMemberKind};
+use crate::credentials::private_read;
+use crate::members::{Member, Members};
+use crate::remote::members::verify;
+use memory::Pack;
+
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+const INVALID: &str = "The Space or its Home changed. Review the move again.";
+const OFFLINE: &str = "Reconnect both desks to continue the move.";
+const IO: &str = "The move could not be saved safely. Check storage on both desks.";
+const CHANGED: &str = "Work changed after the review. Cancel this move and review it again.";
+const BUSY: &str = "Another Home move is in progress.";
+const DENIED: &str = "Home transfer was not approved on this server.";
+const UPDATE: &str = "Both desks need a version of Hotline that supports moving Home.";
+const STATE: &str = "home-move.json";
+const CONTENT: &str = "home-contents.json";
+const ACTIVE: &str = "space-home.json";
+const BARRIER: &str = "home-move.pending";
+
+#[derive(Default)]
+pub(in crate::remote) struct Handoff {
+    gate: AsyncMutex<()>,
+    upload: Mutex<Option<transport::Upload>>,
+    #[cfg(test)]
+    pub(in crate::remote) cut_install: std::sync::atomic::AtomicBool,
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// Only these five fields are signed or relayed to a third desk. Names,
+/// history, owner approvals and recovery data stay between the two peers.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Appointment {
+    root: String,
+    from: HostPin,
+    to: HostPin,
+    id: String,
+    digest: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Certificate {
+    appointment: Appointment,
+    released: String,
+    accepted: String,
+}
+
+impl From<&HomePlan> for Appointment {
+    fn from(p: &HomePlan) -> Self {
+        Self {
+            root: p.root.clone(),
+            from: p.from.clone(),
+            to: p.to.clone(),
+            id: p.id.clone(),
+            digest: p.digest.clone(),
+        }
+    }
+}
+
+impl Appointment {
+    fn bytes(&self, role: &str) -> Vec<u8> {
+        let mut bytes = format!("hotline-space-home-v1/{role}\0").into_bytes();
+        bytes.extend(serde_json::to_vec(self).expect("string fields"));
+        bytes
+    }
+
+    fn check<'a>(&self, members: &'a Members) -> Result<(&'a Member, &'a Member), String> {
+        let source = members
+            .desks
+            .iter()
+            .find(|m| m.admission == members.root() && pin(m) == self.from)
+            .ok_or(INVALID)?;
+        let target = members
+            .desks
+            .iter()
+            .find(|m| pin(m) == self.to)
+            .ok_or(INVALID)?;
+        if members.root() != self.root
+            || source.kind != SpaceMemberKind::Desktop
+            || target.kind != SpaceMemberKind::Server
+            || !crate::hands::uuid(&self.id)
+            || self.digest.len() != 64
+            || !self.digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || self.from.desk == self.to.desk
+            || source.subject.sign_key.is_none()
+            || target.subject.sign_key.is_none()
+        {
+            return Err(INVALID.into());
+        }
+        Ok((source, target))
+    }
+
+    fn check_release(&self, members: &Members, sig: &str) -> Result<(), String> {
+        let (source, _) = self.check(members)?;
+        if !verify(
+            source.subject.sign_key.as_deref().ok_or(INVALID)?,
+            &self.bytes("release"),
+            sig,
+        ) {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    }
+}
+
+impl Certificate {
+    fn check(&self, members: &Members) -> Result<(), String> {
+        self.appointment.check_release(members, &self.released)?;
+        let (_, target) = self.appointment.check(members)?;
+        if !verify(
+            target.subject.sign_key.as_deref().ok_or(INVALID)?,
+            &self.appointment.bytes("accept"),
+            &self.accepted,
+        ) {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    }
+}
+
+/// Both endpoints only move forward once retirement starts. An
+/// unacknowledged release can only be resent to that same admission.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Phase {
+    Sending,
+    Prepared,
+    Retiring,
+    Released,
+    Done,
+    Staged,
+    Applying,
+    Active,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Journal {
+    phase: Phase,
+    plan: HomePlan,
+    backup: Option<String>,
+    release: Option<String>,
+    owner: Option<String>,
+    ids: Vec<String>,
+}
+
+impl Journal {
+    fn new(plan: HomePlan, phase: Phase) -> Self {
+        Self {
+            plan,
+            phase,
+            backup: None,
+            release: None,
+            owner: None,
+            ids: Vec::new(),
+        }
+    }
+}
+
+fn get<T: serde::de::DeserializeOwned>(root: &Path, name: &str) -> Result<Option<T>, String> {
+    match private_read(&root.join(name)) {
+        Ok(file) => serde_json::from_reader(file)
+            .map(Some)
+            .map_err(|_| IO.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(IO.into()),
+    }
+}
+
+fn save(root: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
+    atomic_write(
+        &root.join(name),
+        &serde_json::to_vec(value).map_err(|_| IO)?,
+    )
+    .map_err(|_| IO.into())
+}
+
+fn clear(root: &Path, name: &str) -> Result<(), String> {
+    match fs::remove_file(root.join(name)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(IO.into()),
+    }
+}
+
+impl Remote {
+    fn journal(&self) -> Result<Option<Journal>, String> {
+        get(&self.root, STATE)
+    }
+    fn save_move(&self, record: &Journal) -> Result<(), String> {
+        save(&self.root, STATE, record)
+    }
+    fn payload(&self, plan: &HomePlan) -> Result<Pack, String> {
+        let pack: Pack = get(&self.root, CONTENT)?.ok_or(IO)?;
+        pack.check(plan)?;
+        Ok(pack)
+    }
+    fn certificate(&self) -> Result<Option<Certificate>, String> {
+        get(&self.root, ACTIVE)
+    }
+    fn sign_home(&self, plan: &HomePlan, role: &str) -> Result<String, String> {
+        Ok(URL_SAFE_NO_PAD.encode(
+            self.signing_key()?
+                .sign(&Appointment::from(plan).bytes(role)),
+        ))
+    }
+
+    fn home_sessions(&self) -> Result<Arc<crate::session::Room>, String> {
+        self.agents()?
+            .parts
+            .sessions
+            .upgrade()
+            .ok_or_else(|| INVALID.to_string())
+    }
+
+    pub(super) fn home_member(&self, members: &Members) -> Option<HostPin> {
+        if home_pending(&self.root) {
+            return None;
+        }
+        if let Some(c) = self.certificate().ok()?
+            && c.appointment.root == members.root()
+        {
+            c.check(members).ok()?;
+            return Some(c.appointment.to);
+        }
+        members
+            .desks
+            .iter()
+            .find(|m| m.admission == members.root())
+            .map(pin)
+    }
+
+    fn check_plan(&self, plan: &HomePlan, source: bool) -> Result<Members, String> {
+        let (_, members, key) = self.membership().ok_or(INVALID)?;
+        let me = pin(members.trusts(&key).ok_or(INVALID)?);
+        let a = Appointment::from(plan);
+        a.check(&members)?;
+        if !members.comms
+            || me.desk != self.status_desktop_id()
+            || plan.bytes as usize > MAX_BYTES
+            || plan.bytes == 0
+            || plan.teammates.len() > 200
+            || plan.teammates.iter().any(|s| s.chars().count() > 64)
+            || crate::backup::held(&self.root)
+            || crate::backup::pending(&self.root)
+            || self.home_sessions()?.closing()
+            || me != *if source { &a.from } else { &a.to }
+            || source == self.served.is_some()
+        {
+            return Err(INVALID.into());
+        }
+        if let Some(c) = self.certificate()?
+            && c.appointment != a
+        {
+            return Err(INVALID.into());
+        }
+        Ok(members)
+    }
+
+    fn home_peer(&self, peer: &HostPin, root: &str) -> Result<u64, String> {
+        let generation = self.live_space_peer(peer, root).map_err(|_| OFFLINE)?;
+        if self.link_registry()?.takes(&peer.desk, linked::SPACE_HOME) != Some(true) {
+            return Err(UPDATE.into());
+        }
+        Ok(generation)
+    }
+
+    pub(crate) fn home_status(&self) -> Result<HomeStatus, String> {
+        let (_, members, key) = self.membership().ok_or(INVALID)?;
+        let here = pin(members.trusts(&key).ok_or(INVALID)?);
+        let home = self.home_member(&members);
+        let journal = self.journal()?;
+        if journal
+            .as_ref()
+            .is_some_and(|j| j.plan.root != members.root())
+        {
+            return Err(INVALID.into());
+        }
+        let phase = match journal.as_ref().map(|j| j.phase) {
+            Some(Phase::Sending | Phase::Staged) => HomePhase::Preparing,
+            Some(Phase::Prepared) => HomePhase::Ready,
+            Some(Phase::Retiring | Phase::Released | Phase::Applying) => HomePhase::Committed,
+            _ if home.is_none() => HomePhase::Unavailable,
+            Some(Phase::Done | Phase::Active) => HomePhase::Moved,
+            _ if home.as_ref().is_some_and(|h| h.admission != members.root()) => HomePhase::Moved,
+            _ => HomePhase::Original,
+        };
+        let servers = if home.as_ref() == Some(&here) && phase == HomePhase::Original {
+            members
+                .desks
+                .iter()
+                .filter(|m| m.kind == SpaceMemberKind::Server)
+                .map(pin)
+                .filter(|p| self.home_peer(p, members.root()).is_ok())
+                .collect()
+        } else {
+            vec![]
+        };
+        Ok(HomeStatus {
+            root: members.root().into(),
+            here: here.desk,
+            home: home.map(|h| h.desk),
+            phase,
+            servers,
+            backup: journal.as_ref().and_then(|j| j.backup.clone()),
+            plan: journal.map(|j| j.plan),
+        })
+    }
+}
+
+impl Remote {
+    fn announce_home(&self) {
+        if let Ok(links) = self.link_registry()
+            && let Some((_, members, _)) = self.membership()
+        {
+            for m in &members.desks {
+                links.nudge(&m.subject.id);
+            }
+        }
+    }
+
+    pub(super) fn advertise_home(&self, members: &Members) -> Option<Value> {
+        if home_pending(&self.root) {
+            return None;
+        }
+        let proof = self.certificate().ok()??;
+        proof.check(members).ok()?;
+        Some(json!(proof))
+    }
+
+    /// An observer learns the two-party appointment, never the data.
+    /// Neither endpoint will accept a relayed proof in lieu of its own
+    /// transaction, and a duplicate cannot replace an existing decision.
+    pub(super) fn accept_home_proof(&self, raw: &Value) {
+        let Some((_, members, key)) = self.membership() else {
+            return;
+        };
+        let Some(me) = members.trusts(&key) else {
+            return;
+        };
+        let Ok(proof) = serde_json::from_value::<Certificate>(raw.clone()) else {
+            return;
+        };
+        let a = &proof.appointment;
+        if a.to.desk == me.subject.id
+            || a.from.desk == me.subject.id
+            || !matches!(self.certificate(), Ok(None))
+            || proof.check(&members).is_err()
+        {
+            return;
+        }
+        if save(&self.root, ACTIVE, &proof).is_ok() {
+            self.announce_home();
+        }
+    }
+}
+
+/// A restore can replace the room, but never this desk's private journal.
+/// Refuse older archives on either endpoint, even if the user restarts in
+/// between staging the restore and promoting the server.
+fn receipt(plan: &HomePlan) -> Value {
+    json!({"kind":"home_receipt","id":format!("home-{}",plan.id),"digest":plan.digest})
+}
+
+pub(crate) fn guard_home_restore(root: &Path, incoming: &Path) -> Result<(), String> {
+    const MOVING: &str = "Finish the Home move before restoring this desk.";
+    if home_pending(root) {
+        return Err(MOVING.into());
+    }
+    let Some(j) = get::<Journal>(root, STATE)? else {
+        return Ok(());
+    };
+    if !matches!(j.phase, Phase::Active | Phase::Done) {
+        return Err(MOVING.into());
+    }
+    let text = fs::read_to_string(incoming).map_err(|_| IO)?;
+    let events = crate::log::fold(crate::log::parse_lines(&text));
+    if !events.contains(&receipt(&j.plan))
+        || (j.phase == Phase::Done
+            && events.iter().any(|e| {
+                e["deleted"] != true
+                    && e["id"]
+                        .as_str()
+                        .is_some_and(|id| j.ids.iter().any(|s| s == id))
+            }))
+    {
+        return Err("Choose a backup made on this desk after moving Home. An older copy could restart the same teammate twice.".into());
+    }
+    Ok(())
+}
+
+/// An already-open editor can still hold a full copy of the old persona.
+/// No ordinary append on this desk may bring it back, even after restart.
+pub(crate) fn load_home_fence(log: &crate::log::Log) {
+    match get::<Journal>(log.root(), STATE) {
+        Ok(Some(j)) if matches!(j.phase, Phase::Retiring | Phase::Released | Phase::Done) => {
+            log.fence_retired(Some(&j.ids));
+        }
+        Ok(Some(j)) if matches!(j.phase, Phase::Applying) => log.hold_import(true),
+        Err(_) => log.fence_retired(None),
+        _ => {}
+    }
+}

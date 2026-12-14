@@ -471,6 +471,8 @@ pub enum Command {
         teammate: DeskTeammate,
         folder: String,
         writable: bool,
+        #[serde(default)]
+        preview: bool,
         policy: DeskPolicy,
     },
     #[serde(rename = "desks.revoke")]

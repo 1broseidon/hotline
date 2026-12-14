@@ -42,6 +42,12 @@ pub(crate) enum Source {
     /// A path in the teammate's workspace, or anywhere under machine reach.
     Workspace(String),
     GeneratedImage(String),
+    /// Returned by a locally approved, isolated simulator. No public
+    /// send_file argument constructs this variant.
+    DeskPreview {
+        jpeg: Vec<u8>,
+        turn: String,
+    },
     /// A path on its computer.
     Computer(String),
     /// Its computer's screen now, or one window of it, or one region.
@@ -84,7 +90,16 @@ impl Room {
         self.may_send(thread)?;
         let generated = matches!(&source, Source::GeneratedImage(_));
         let workspace = matches!(&source, Source::Workspace(_));
+        let mut original_turn = None;
         let taken = match source {
+            Source::DeskPreview { jpeg, turn } => {
+                original_turn = Some(turn);
+                Taken {
+                    name: "preview.jpg".to_owned(),
+                    bytes: jpeg,
+                    origin: "a shared project’s iPhone simulator".to_owned(),
+                }
+            }
             Source::GeneratedImage(path) => {
                 from_workspace(&persona, self.log.root(), &path, capability.clone(), false).await?
             }
@@ -172,6 +187,15 @@ impl Room {
         {
             sent::discard(root, persona_id, &id);
             return Err(refused);
+        }
+        if let Some(original) = original_turn
+            && self
+                .desk_turn(persona_id)
+                .ok()
+                .is_none_or(|(turn, stop)| turn != original || stop.is_cancelled())
+        {
+            sent::discard(root, persona_id, &id);
+            return Err(crate::hands::DENIED.to_owned());
         }
         if let Err(refused) = self.post_file(persona_id, thread, id.clone(), caption, attachment) {
             sent::discard(root, persona_id, &id);

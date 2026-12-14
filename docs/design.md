@@ -1884,3 +1884,12 @@ search. Edits require a separate switch. An exact replacement must have
 one match. A local activity view offers a one-time decision or Stop while
 a request runs. The two journals retain operation ids and outcomes so a
 lost response can be reconciled. The same edit in one turn has one id.
+
+On macOS the owner can also allow a SwiftUI preview. It always asks,
+including on an otherwise automatic grant. An approved request renders a
+single declarative file in a disposable simulator. The same conversation
+receives its screenshot as an ordinary attachment. The preview format in
+`examples/desk-preview/Header.swift` accepts literal text, simple stacks,
+spacing, type styles, dividers, spacers and padding. An unsupported file
+gets an explanation. The agent cannot point the request at another
+simulator, a desktop window or a connected phone.

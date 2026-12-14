@@ -598,6 +598,7 @@ fn only_the_local_window_grants_and_only_a_link_carries_desk_calls() {
             },
             folder: "project".into(),
             writable: true,
+            preview: false,
             policy: crate::contract::DeskPolicy::Always,
         },
         Command::DesksRevoke { grant: "x".into() },

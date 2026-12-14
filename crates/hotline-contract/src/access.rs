@@ -36,6 +36,8 @@ pub struct DeskGrant {
     pub desk_name: String,
     pub folder: String,
     pub writable: bool,
+    #[serde(default)]
+    pub preview: bool,
     pub policy: DeskPolicy,
 }
 
@@ -59,6 +61,7 @@ pub struct DeskOperation {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskAccess {
+    pub preview_available: bool,
     pub choices: Vec<DeskTeammate>,
     pub grants: Vec<DeskGrant>,
     pub active: Vec<DeskOperation>,

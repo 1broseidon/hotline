@@ -259,6 +259,7 @@ impl Remote {
                 .collect()
         };
         Ok(DeskAccess {
+            preview_available: hands::preview::available(),
             choices,
             grants,
             active,
@@ -271,8 +272,12 @@ impl Remote {
         choice: &DeskTeammate,
         path: &str,
         writable: bool,
+        preview: bool,
         policy: DeskPolicy,
     ) -> Result<DeskGrant, String> {
+        if preview && !hands::preview::available() {
+            return Err("SwiftUI previews require a Mac with Xcode.".to_owned());
+        }
         let (_, binding) = self
             .desk_choices()?
             .into_iter()
@@ -287,6 +292,7 @@ impl Remote {
             desk_name: choice.desk_name.clone(),
             folder,
             writable,
+            preview,
             policy,
         };
         let mut access = lock(&self.access);

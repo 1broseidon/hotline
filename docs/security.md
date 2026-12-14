@@ -5830,3 +5830,20 @@ files, links and oversized content. These exclusions do not detect secrets
 embedded in ordinary source files. Grants and the operation journal stay in
 the local data directory outside the backup allowlist. Content a teammate
 receives can become part of its ordinary conversation history.
+
+SwiftUI preview is opt-in on macOS. Each preview requires another local
+decision. A bounded parser reconstructs a small set of SwiftUI layout
+expressions and encodes text as Unicode scalars. The local compiler
+receives that synthetic app in an empty directory with an empty inherited
+environment, a private module cache and an ad hoc signature. No source
+file from the project is compiled as supplied. The app runs in a fresh
+device set. Only that set and that generated device ID can be captured or
+removed. The preview worker expects an in-app readiness marker before
+taking the picture. The caller validates and normalizes the result again.
+
+The two-process test in `remote/tests/link/members/project/processes.rs`
+also checks that an identically named file at the sender stays unchanged.
+Run its opt-in simulator case on a Mac with Xcode and the iPhone 16 Pro
+runtime. It measures the rendered heading before and after the edit and
+checks the subscription on a separate, paired phone connection. A test
+driver controls the turn so no inference account is needed.

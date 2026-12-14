@@ -4,7 +4,7 @@ import type { Handlers } from "../src/wire";
 import { installDom } from "./dom";
 
 const teammate: DeskTeammate = { deskId: "powerhouse", deskName: "Powerhouse", personaId: "jane", name: "Jane", stamp: "first" };
-const grant: DeskGrant = { ...teammate, id: "access", policy: "ask", folder: "/Projects/Handbook", writable: false };
+const grant: DeskGrant = { ...teammate, id: "access", policy: "ask", preview: false, folder: "/Projects/Handbook", writable: false };
 const edit: DeskOperation = {
 	id: "one", grant: grant.id, name: "Jane", deskName: "Powerhouse", action: "edit", folder: grant.folder,
 	path: "Title.swift", detail: "With\n.padding(8)", replacement: ".padding(16)", pending: true,
@@ -28,7 +28,7 @@ async function settings(initial: DeskGrant[] = []) {
 	setActiveDesk("powerhouse");
 	const local = wireFor(LOCAL_DESK);
 	const other = wireFor("powerhouse");
-	const data: DeskAccess = { choices: [teammate], grants: initial, recent: [], active: [] };
+	const data: DeskAccess = { previewAvailable: true, choices: [teammate], grants: initial, recent: [], active: [] };
 	let watch: Handlers<DeskOperation> | undefined;
 	const sent: { cmd: string; params: unknown }[] = [];
 	const localSend = spyOn(local, "command").mockImplementation((async (cmd: string, params: unknown) => {
@@ -78,7 +78,7 @@ test("a local folder starts read-only, asks each time and is revoked locally eve
 	await press("Choose…");
 	expect(sent).toEqual([]);
 	await press("Give access");
-	expect(sent).toEqual([{ cmd: "desks.grant", params: { teammate, folder: grant.folder, policy: "ask", writable: false } }]);
+	expect(sent).toEqual([{ cmd: "desks.grant", params: { teammate, folder: grant.folder, policy: "ask", writable: false, preview: false } }]);
 	await press("Access for Jane");
 	await press("Revoke access");
 	expect(sent.at(-1)).toEqual({ cmd: "desks.revoke", params: { grant: grant.id } });
@@ -114,5 +114,20 @@ test("an edit shows both literal sides, resolves once and stops by operation eve
 	]);
 	await show([]);
 	expect(container.querySelector("aside")).toBeNull();
+	await close();
+});
+
+test("the preview switch is independent of edits and the local prompt discloses who receives the screenshot", async () => {
+	const { press, sent, container, show, close } = await settings([grant]);
+	await press("Access for Jane");
+	await press("Change access…");
+	const preview = container.querySelector<HTMLInputElement>('input[aria-label="SwiftUI previews"]')!;
+	expect(preview.checked).toBe(false);
+	const { act } = await import("react");
+	await act(async () => preview.click());
+	await press("Save changes");
+	expect(sent[0]?.params).toEqual({ teammate, folder: grant.folder, policy: "ask", writable: false, preview: true });
+	await show([{ ...edit, action: "preview", detail: "", replacement: null }]);
+	expect(container.querySelector("aside")?.textContent).toContain("teammate and your chat");
 	await close();
 });

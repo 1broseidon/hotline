@@ -10,6 +10,7 @@ use crate::{
     },
     linked::{self, CallError},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -44,7 +45,7 @@ impl Room {
         who: &str,
         lease: &CapabilityLease,
         args: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, Option<String>), String> {
         lease.check()?;
         let (turn, stop) = self.desk_turn(who)?;
         if self.held_after_restore() || !hands::uuid(&turn) {
@@ -59,8 +60,46 @@ impl Room {
             lease,
             stop,
         };
+        let mut preview = None;
         let value = if let Some((desk, grant)) = input.destination() {
-            call.execute(&input, desk, grant).await?
+            let mut answer = call.execute(&input, desk, grant).await?;
+            if matches!(input, Input::Preview { .. }) {
+                let data = answer["jpeg"].take();
+                let bytes = STANDARD
+                    .decode(data.as_str().ok_or(INVALID)?)
+                    .map_err(|_| INVALID)?;
+                if bytes.len() > 600 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+                    return Err(INVALID.into());
+                }
+                let permit = crate::images::DECODERS
+                    .acquire()
+                    .await
+                    .map_err(|_| INVALID)?;
+                let jpeg = tokio::task::spawn_blocking(move || crate::images::normalize(&bytes))
+                    .await
+                    .map_err(|_| INVALID)?
+                    .map_err(|_| INVALID)?;
+                drop(permit);
+                lease.check()?;
+                if call.stop.is_cancelled() {
+                    return Err(DENIED.into());
+                }
+                preview = Some(STANDARD.encode(&jpeg));
+                self.send_file(
+                    who,
+                    super::files::Source::DeskPreview {
+                        jpeg,
+                        turn: turn.clone(),
+                    },
+                    "SwiftUI preview · iPhone simulator",
+                    Some(lease.clone()),
+                    &crate::contract::ThreadId::dm(who),
+                )
+                .await?;
+                answer.as_object_mut().ok_or(INVALID)?.remove("jpeg");
+                answer["postedToChat"] = json!(true);
+            }
+            answer
         } else {
             let space = crate::spaces::stored(&self.log)?.ok_or(OFFLINE)?;
             let desks = linked::records(&self.log);
@@ -79,7 +118,7 @@ impl Room {
         if call.stop.is_cancelled() {
             return Err(DENIED.into());
         }
-        Ok(value)
+        Ok((value, preview))
     }
 }
 
@@ -100,6 +139,8 @@ impl UserCall<'_> {
         let generation = self.room.live_desk(desk).ok_or(OFFLINE)?;
         let until = if matches!(input, Input::List {}) {
             Duration::from_secs(3)
+        } else if matches!(input, Input::Preview { .. }) {
+            Duration::from_secs(220)
         } else {
             Duration::from_secs(75)
         };
@@ -124,6 +165,12 @@ impl UserCall<'_> {
         }
         let mut answer = response.map_err(|e| match e {
             // Never echo arbitrary error text from a peer as an instruction.
+            CallError::Refused(reason) if reason == hands::preview::UNSUPPORTED => {
+                hands::preview::UNSUPPORTED
+            }
+            CallError::Refused(reason) if reason == hands::preview::UNAVAILABLE => {
+                hands::preview::UNAVAILABLE
+            }
             CallError::Refused(_) => {
                 "The desk refused the operation. Check its access settings and request status."
             }
@@ -149,8 +196,13 @@ impl UserCall<'_> {
             .as_array()?
             .iter()
             .filter_map(|tool| tool["name"].as_str())
-            .filter(|name| matches!(*name, "ls" | "read" | "search" | "edit" | "status"))
-            .take(5)
+            .filter(|name| {
+                matches!(
+                    *name,
+                    "ls" | "read" | "search" | "edit" | "status" | "preview"
+                )
+            })
+            .take(6)
             .collect::<Vec<_>>();
         if actions.is_empty() {
             return None;
@@ -195,6 +247,15 @@ impl UserCall<'_> {
             }
             journal.reconcile(operation, desk, self.who, grant, state)?;
             json!({"desk":desk,"operation":operation,"state":state})
+        } else if let Input::Preview { path, .. } = input {
+            if result["target"]["desk"] != desk
+                || result["target"]["grant"] != grant
+                || result["path"] != *path
+                || !result["jpeg"].is_string()
+            {
+                return Err(INVALID.into());
+            }
+            json!({"desk":desk,"operation":id,"path":path,"action":"preview","jpeg":result["jpeg"]})
         } else {
             let receipt: crate::tools::desk::Receipt =
                 serde_json::from_value(result).map_err(|_| INVALID)?;

@@ -3,6 +3,7 @@
 //! its caller, a local path outside its project, or a command to execute.
 //! A single stable descriptor keeps remote discovery off session startup.
 pub(crate) mod journal;
+pub(crate) mod preview;
 
 use crate::tools::desk::Action;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,11 @@ pub(crate) fn uuid(id: &str) -> bool {
 pub(crate) enum Input {
     List {},
     Ls {
+        desk: String,
+        grant: String,
+        path: String,
+    },
+    Preview {
         desk: String,
         grant: String,
         path: String,
@@ -58,6 +64,7 @@ impl Input {
         match self {
             Self::List {} => None,
             Self::Ls { desk, grant, .. }
+            | Self::Preview { desk, grant, .. }
             | Self::Read { desk, grant, .. }
             | Self::Search { desk, grant, .. }
             | Self::Edit { desk, grant, .. }
@@ -70,6 +77,7 @@ impl Input {
             Self::List {} => "list",
             Self::Ls { .. } => "ls",
             Self::Read { .. } => "read",
+            Self::Preview { .. } => "preview",
             Self::Search { .. } => "search",
             Self::Edit { .. } => "edit",
             Self::Status { .. } => "status",
@@ -80,6 +88,7 @@ impl Input {
         match self {
             Self::List {} | Self::Status { .. } => "",
             Self::Ls { path, .. }
+            | Self::Preview { path, .. }
             | Self::Read { path, .. }
             | Self::Search { path, .. }
             | Self::Edit { path, .. } => path,
@@ -97,7 +106,7 @@ impl Input {
     pub(crate) fn project_action(self) -> Result<Action, String> {
         Ok(match self {
             Self::Ls { .. } => Action::List {},
-            Self::Read { .. } => Action::Read {},
+            Self::Read { .. } | Self::Preview { .. } => Action::Read {},
             Self::Search { pattern, .. } => Action::Search { pattern },
             Self::Edit {
                 old_text, new_text, ..
@@ -133,6 +142,9 @@ impl Input {
             Self::Search { pattern, .. } => !pattern.is_empty() && pattern.len() <= 1000,
             Self::Status { operation, .. } => uuid(operation),
             Self::Read { .. } => !path.is_empty(),
+            Self::Preview { .. } => std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("swift")),
             _ => true,
         };
         if !valid {
@@ -202,16 +214,17 @@ impl Message {
 
 /// Build the fixed schema from trusted names only. A peer cannot inject
 /// instructions into the home agent's tool descriptions.
-pub(crate) fn definitions(writable: bool) -> Vec<Value> {
+pub(crate) fn definitions(writable: bool, preview: bool) -> Vec<Value> {
     let mut tools = Vec::new();
     for (name, extra) in [
         ("ls", &["path"][..]),
         ("read", &["path"]),
+        ("preview", &["path"]),
         ("search", &["path", "pattern"]),
         ("edit", &["path", "old_text", "new_text"]),
         ("status", &["operation"]),
     ] {
-        if name == "edit" && !writable {
+        if (name == "edit" && !writable) || (name == "preview" && !preview) {
             continue;
         }
         let fields = std::iter::once("grant")

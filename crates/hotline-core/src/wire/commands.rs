@@ -319,9 +319,10 @@ pub(crate) async fn run(
             teammate,
             folder,
             writable,
+            preview,
             policy,
         } => Ok(json!(
-            remote(parts)?.grant_project(&teammate, &folder, writable, policy)?
+            remote(parts)?.grant_project(&teammate, &folder, writable, preview, policy)?
         )),
         Command::DesksRevoke { grant } => {
             remote(parts)?.revoke_project(&grant)?;

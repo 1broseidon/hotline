@@ -63,7 +63,7 @@ impl ProjectChannel {
         {
             return Err(DENIED.into());
         }
-        let pending = grant.policy == DeskPolicy::Ask;
+        let pending = grant.policy == DeskPolicy::Ask || matches!(input, Input::Preview { .. });
         let view = DeskOperation {
             id: id.into(),
             grant: grant.id.clone(),
@@ -125,13 +125,14 @@ impl ProjectChannel {
                 .and_then(|p| p.to_str())
                 .ok_or(DENIED)?;
             return Ok(
-                json!({"jsonrpc":"2.0","id":id,"result":{"tools":hands::definitions(g.view.writable),
+                json!({"jsonrpc":"2.0","id":id,"result":{"tools":hands::definitions(g.view.writable, g.view.preview && hands::preview::available()),
                 "_meta":{"grant":g.view.id,"project":project,"policy":g.view.policy}}}),
             );
         }
         let grant = grant.ok_or(DENIED)?;
         if input.destination() != Some((target, &grant.view.id))
             || (!grant.view.writable && matches!(input, Input::Edit { .. }))
+            || (!grant.view.preview && matches!(input, Input::Preview { .. }))
         {
             return Err(DENIED.into());
         }
@@ -195,6 +196,7 @@ impl ProjectChannel {
             writable: grant.view.writable,
             lease: pending.lease.clone(),
         };
+        let preview = matches!(input, Input::Preview { .. });
         let write = matches!(input, Input::Edit { .. });
         let req = Request {
             target,
@@ -219,6 +221,22 @@ impl ProjectChannel {
                     .into(),
             );
         };
+        let result = if preview {
+            let source = receipt.text.as_deref().ok_or(INVALID)?;
+            let rendered = tokio::select! {
+                biased;
+                () = self.route.cancelled() => Err(DENIED.to_owned()),
+                () = pending.stop.cancelled() => Err(DENIED.to_owned()),
+                result = hands::preview::render(source) => result,
+            };
+            let jpeg = rendered.inspect_err(|_| {
+                let _ = journal.finish(id, "failed");
+            })?;
+            json!({"target":receipt.target,"path":receipt.path,
+                "jpeg":base64::engine::general_purpose::STANDARD.encode(jpeg)})
+        } else {
+            json!(receipt)
+        };
         journal.finish(id, "done")?;
         if !pending.lease.is_current()
             || pending.stop.is_cancelled()
@@ -228,6 +246,6 @@ impl ProjectChannel {
         {
             return Err(DENIED.into());
         }
-        Ok(hands::result(id, json!(receipt)))
+        Ok(hands::result(id, result))
     }
 }

@@ -8,7 +8,7 @@ import { Group } from "./settings/Group";
 import { AddRow, Footnote, Glyph, MoreKey, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
 
 const policies = [{ id: "ask", name: "Ask every time" }, { id: "always", name: "Always allow" }];
-const verbs: Record<string, string> = { read: "Read", ls: "List files in", search: "Search", edit: "Edit" };
+const verbs: Record<string, string> = { read: "Read", ls: "List files in", search: "Search", edit: "Edit", preview: "Build and share a preview of" };
 const states: Record<string, string> = { done: "Completed", denied: "Declined", failed: "Failed", cancelled: "Stopped", uncertain: "Check the result" };
 
 // A desk name, file name or edit could itself contain layout controls.
@@ -26,8 +26,8 @@ const who = (row: DeskGrant | DeskTeammate) => JSON.stringify([row.deskId, row.p
 const identity = (row: DeskTeammate) => JSON.stringify([who(row), row.stamp]);
 const folderName = (path: string) => visibleWords(path.split(/[\\/]/).at(-1) || path);
 
-type Draft = { teammate: DeskTeammate | null; folder: string; writable: boolean; policy: DeskPolicy };
-const blank: Draft = { teammate: null, folder: "", writable: false, policy: "ask" };
+type Draft = { teammate: DeskTeammate | null; folder: string; writable: boolean; preview: boolean; policy: DeskPolicy };
+const blank: Draft = { teammate: null, folder: "", writable: false, preview: false, policy: "ask" };
 
 /** The receiving window owns all grants. A remote desk open in this same
  * window must never supply either the folder picker or the decision wire. */
@@ -99,11 +99,11 @@ export function ComputerAccess({ standing }: { standing: string }) {
 				return (
 					<Row key={grant.id} glyph={<Glyph state={live ? "on" : "off"} label={live ? "Available" : "Unavailable"} />}
 						title={visibleWords(grant.name)} tag={visibleWords(grant.deskName)}
-						detail={`${folderName(grant.folder)} · ${grant.writable ? "Read and edit" : "Read only"} · ${live ? policy : "Unavailable"}`}
+						detail={`${folderName(grant.folder)} · ${grant.writable ? "Read and edit" : "Read only"}${grant.preview ? " · Previews" : ""} · ${live ? policy : "Unavailable"}`}
 						tip={visibleWords(grant.folder)}>
 						<MoreKey label={`Access for ${visibleWords(grant.name)}`} entries={[
 							{ kind: "item", id: "edit", text: "Change access…", disabled: busy || !live,
-								onSelect: () => live && setDraft({ teammate: live, folder: grant.folder, writable: grant.writable, policy: grant.policy }) },
+								onSelect: () => live && setDraft({ teammate: live, folder: grant.folder, writable: grant.writable, preview: grant.preview, policy: grant.policy }) },
 							{ kind: "item", id: "revoke", text: "Revoke access", danger: true, disabled: busy,
 								onSelect: () => void change(() => local().command("desks.revoke", { grant: grant.id })) },
 						]} />
@@ -133,7 +133,11 @@ export function ComputerAccess({ standing }: { standing: string }) {
 							</Row>
 							<SwitchRow title="Allow edits" detail="Read, list and search are included." checked={draft.writable} disabled={busy}
 								onChange={(writable) => setDraft({ ...draft, writable })} />
-							<Row title="Approval">
+							{data?.previewAvailable && (
+								<SwitchRow title="SwiftUI previews" detail="Always ask before building and sharing a simulator image."
+									checked={draft.preview} disabled={busy} onChange={(preview) => setDraft({ ...draft, preview })} />
+							)}
+							<Row title="File approval">
 								<Picker updown label="Approval" placeholder="Ask every time" disabled={busy} value={draft.policy} choices={policies}
 									onChange={(id) => setDraft({ ...draft, policy: id === "always" ? "always" : "ask" })} />
 							</Row>
@@ -185,6 +189,7 @@ function Question({ item }: { item: DeskOperation }) {
 			<div className="access-request selectable">
 				<p>{verbs[item.action] ?? item.action} <bdi>{visibleWords(item.path || ".")}</bdi></p>
 				<p className="access-folder">{visibleWords(item.folder)}</p>
+				{item.action === "preview" && <p>A temporary iPhone simulator will show the view. Its screenshot goes to the teammate and your chat.</p>}
 				{item.action === "edit" ? (
 					<><p>Replace</p><pre>{visibleWords(item.detail)}</pre><p>With</p><pre>{item.replacement ? visibleWords(item.replacement) : "(delete)"}</pre></>
 				) : item.detail && <pre>{visibleWords(item.detail)}</pre>}

@@ -74,6 +74,7 @@ impl Trial {
                 &choice,
                 self.project.path().to_str().unwrap(),
                 writable,
+                false,
                 policy,
             )
             .unwrap()

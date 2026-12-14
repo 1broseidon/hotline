@@ -29,7 +29,7 @@ async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
     assert_eq!(access["ok"], true, "{access}");
     assert_eq!(
         access["result"],
-        json!({"choices":[],"active":[],"grants":[],"recent":[]})
+        json!({"previewAvailable":cfg!(target_os="macos") && Path::new("/usr/bin/xcrun").exists(),"choices":[],"active":[],"grants":[],"recent":[]})
     );
     let sub = client.subscribe(json!({"view":"computerAccess"})).await;
     let first = client

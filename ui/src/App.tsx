@@ -47,6 +47,8 @@ import { openOnDesk, useNavigation } from "./useNavigation";
 import { useSeen } from "./useSeen";
 import { useWindowHotkeys } from "./useWindowHotkeys";
 import { chatWindow } from "./chatWindow";
+import { useArchive } from "./useArchive";
+import { ArchivedConversation } from "./components/Archived";
 
 
 /* Settings is opened now and then, not at launch: it loads on first open,
@@ -507,6 +509,16 @@ export function App() {
 		[setSelectedId, setSpaces, sayRefused],
 	);
 
+	/* Leaves the teammate on screen, or only `personaId` if it is the one, and whatever stood in the conversation's place. */
+	const leave = useCallback(
+		(personaId?: string) => {
+			setSelectedId((open) => (personaId === undefined || open === personaId ? null : open));
+			if (personaId === undefined) setPane(null);
+		},
+		[setSelectedId, setPane],
+	);
+	const archive = useArchive({ roster, selectedId, conversationPlace: pane === null, select, leave, sayRefused });
+
 	/* Right-clicking chrome should not offer Reload. Fields and a live
 	 * selection keep the system's own menu. A teammate row handles its own. */
 	useEffect(() => {
@@ -744,7 +756,11 @@ export function App() {
 					select(id);
 					openPage({ kind: "settings" });
 				}}
+				onArchive={(id, name, deskId) => void archive.archive(id, name, deskId)}
 				onDelete={(id, name, deskId) => void removeTeammate(id, name, deskId)}
+				archived={archive.archived}
+				archivedOpenId={archive.openId}
+				{...(chatWindow === null ? { onOpenArchived: archive.show } : {})}
 				onPin={(id, slot, deskId) => void pinTeammate(id, slot, deskId)}
 				onArrange={(ids, deskId) => void arrangeTeam(ids, deskId)}
 				onLead={(id, lead, deskId) => void leadTeammate(id, lead, deskId)}
@@ -837,6 +853,8 @@ export function App() {
 						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm, unpaired, awayName, behind)} reconnecting={!unpaired && !behind && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
+				) : archive.open !== null ? (
+					<ArchivedConversation key={archive.open.persona.id} teammate={archive.open} roster={roster} onRestore={() => archive.restore(archive.open?.persona.id ?? "")} />
 				) : empty ? (
 					<EmptyRoom onNew={newTeammate} />
 				) : (

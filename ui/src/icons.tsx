@@ -327,6 +327,13 @@ export const ClockIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/** Archived: a lidded box, what is kept and put away. */
+export const ArchiveIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M2.75 3.75h10.5v2.5H2.75zM3.75 6.25v5.5a1 1 0 0 0 1 1h6.5a1 1 0 0 0 1-1v-5.5M6.5 9h3" />
+	</Icon>
+);
+
 /** A teammate's inbox: a tray, what was sent to it and what it sent. */
 export const InboxIcon = ({ className }: IconProps) => (
 	<Icon className={className}>

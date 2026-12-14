@@ -77,7 +77,7 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 				seen={{ clementine: 10 }}
 				onSelect={(id, deskId) => picked.push([id, deskId])}
 				onEdit={() => {}}
-				onDelete={() => {}}
+				onArchive={() => {}} onDelete={() => {}}
 				onPin={() => {}}
 				onArrange={() => {}}
 				onLead={() => {}}
@@ -146,7 +146,7 @@ test("a teammate of another desk has its picture read from that desk, not the on
 					seen={{}}
 					onSelect={() => {}}
 					onEdit={() => {}}
-					onDelete={() => {}}
+					onArchive={() => {}} onDelete={() => {}}
 					onPin={() => {}}
 					onArrange={() => {}}
 					onLead={() => {}}
@@ -192,7 +192,7 @@ test("in the faces-only rail a face grows out over its own row to the right: the
 					seen={{ huck: 10 }}
 					onSelect={() => {}}
 					onEdit={() => {}}
-					onDelete={() => {}}
+					onArchive={() => {}} onDelete={() => {}}
 					onPin={() => {}}
 					onArrange={() => {}}
 					onLead={() => {}}

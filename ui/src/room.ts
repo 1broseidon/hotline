@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { Calendar, CalendarDay, ScheduledJob } from "./generated/contract";
+import type { Calendar, CalendarDay, Persona, ScheduledJob } from "./generated/contract";
 import { mcpServersFrom, type McpServer } from "./mcp";
 import { linkNamesFrom } from "./deskLinks";
 import { activeDeskId, wireFor } from "./desks";
@@ -48,7 +48,12 @@ type RoomItem = {
 	name?: string;
 	called?: string;
 	askedAt?: number;
+	/** On a `persona`: when it was archived, while it is. */
+	archivedAt?: number;
 };
+
+/** A teammate the desk keeps and no roster lists, and when it was archived. */
+export type ArchivedTeammate = { persona: Persona; archivedAt: number };
 
 /**
  * One subscription to the room for the whole window, shared by every hook
@@ -69,11 +74,13 @@ type RoomState = {
 	readEpoch: { ready: boolean };
 	/** The desk's links (`desk_link`), by id: an ask from one waits on the person where it has `askedAt`. */
 	links: Map<string, RoomItem>;
+	/** The archived teammates, the one archived last first. */
+	archived: ArchivedTeammate[];
 };
 
 /** One desk's room, folded. Each desk in the window has its own. */
 function roomOf(connection: ReturnType<typeof wireFor>) {
-	let state: RoomState = { settings: new Map(), jobs: [], modelsRevision: 0, cookiesRevision: 0, readEpoch: { ready: false }, links: new Map() };
+	let state: RoomState = { settings: new Map(), jobs: [], modelsRevision: 0, cookiesRevision: 0, readEpoch: { ready: false }, links: new Map(), archived: NONE_ARCHIVED };
 	const listeners = new Set<() => void>();
 	let readers = 0;
 	let unsub: (() => void) | null = null;
@@ -90,7 +97,7 @@ function roomOf(connection: ReturnType<typeof wireFor>) {
 		const unsubscribe = connection.subscribe<RoomItem>("room", {
 			snapshot: (items) => set({
 				settings: takeKind(items, "setting"), jobs: takeJobs(items),
-				readEpoch: { ready: true }, links: takeKind(items, "desk_link"),
+				readEpoch: { ready: true }, links: takeKind(items, "desk_link"), archived: takeArchived(items),
 			}),
 			event: (item) => {
 				const next: Partial<RoomState> = {};
@@ -114,6 +121,12 @@ function roomOf(connection: ReturnType<typeof wireFor>) {
 					const links = new Map(state.links);
 					links.set(item.id, item);
 					next.links = links;
+				}
+				if (item.kind === "persona" && typeof item.id === "string") {
+					// Only an archive, a restore or a removal of an archived teammate moves this list; a teammate on the team is the roster's.
+					const without = state.archived.filter((one) => one.persona.id !== item.id);
+					const one = archivedFrom(item);
+					if (one !== null || without.length !== state.archived.length) next.archived = one === null ? without : sortArchived([one, ...without]);
 				}
 				if (item.kind === "cookie_lend" || item.kind === "cookie_sources" || item.kind === "cookie-imports") {
 					next.cookiesRevision = state.cookiesRevision + 1;
@@ -227,6 +240,8 @@ export function useRoomSettings(): {
 	chapterIdleHours: number;
 	inboxKeepDays: number;
 	quietTurnsPerHour: number;
+	/** Days of no activity after which a teammate is archived; null is never. */
+	archiveAfterDays: number | null;
 	linkPreviews: boolean;
 	defaultBackendId: string;
 	defaultModelId: string | null;
@@ -247,6 +262,7 @@ export function useRoomSettings(): {
 		chapterIdleHours: numberSetting(events.get("chapterIdleHours"), DEFAULT_IDLE_HOURS),
 		inboxKeepDays: numberSetting(events.get("inboxKeepDays"), DEFAULT_KEEP_DAYS),
 		quietTurnsPerHour: numberSetting(events.get("quietTurnsPerHour"), DEFAULT_QUIET_TURNS),
+		archiveAfterDays: numberSetting(events.get("archiveAfterDays"), 0) || null,
 		linkPreviews: booleanSetting(events.get("linkPreviews"), true),
 		defaultBackendId: stringSetting(events.get("defaultBackendId"), "hotline"),
 		defaultModelId: optionalStringSetting(events.get("defaultModelId")),
@@ -295,6 +311,49 @@ function changesModels(item: RoomItem): boolean {
  */
 export function useRoomJobs(): ScheduledJob[] {
 	return useRoom(pickJobs);
+}
+
+const pickArchived = (state: RoomState) => state.archived;
+/**
+ * The archived teammates of the desk on screen, the one archived last first.
+ * They are records on the room stream and on no roster, so the window reads
+ * them from the fold it already keeps.
+ */
+export function useArchivedTeammates(): ArchivedTeammate[] {
+	return useRoom(pickArchived);
+}
+
+const NONE_ARCHIVED: ArchivedTeammate[] = [];
+
+/** A teammate's record while it is archived, or null for one on the team or removed. */
+function archivedFrom(item: RoomItem): ArchivedTeammate | null {
+	if (item.kind !== "persona" || item.deleted || typeof item.archivedAt !== "number") return null;
+	if (typeof item.id !== "string" || item.id === "" || typeof item.name !== "string") return null;
+	return { persona: item as unknown as Persona, archivedAt: item.archivedAt };
+}
+
+function takeArchived(items: RoomItem[]): ArchivedTeammate[] {
+	const latest = takeKind(items, "persona");
+	const archived = [...latest.values()].flatMap((item) => archivedFrom(item) ?? []);
+	return archived.length === 0 ? NONE_ARCHIVED : sortArchived(archived);
+}
+
+function sortArchived(archived: ArchivedTeammate[]): ArchivedTeammate[] {
+	return archived.sort((a, b) => b.archivedAt - a.archivedAt || a.persona.name.localeCompare(b.persona.name));
+}
+
+/**
+ * How long ago a teammate was archived, in the largest unit that still
+ * reads: "today", "yesterday", "3 days ago", "3 weeks ago", "2 months ago".
+ */
+export function archivedAgo(at: number, now = Date.now()): string {
+	const days = Math.floor(Math.max(0, now - at) / 86_400_000);
+	if (days < 1) return "today";
+	if (days < 2) return "yesterday";
+	if (days < 14) return `${days} days ago`;
+	if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
+	if (days < 365) return `${Math.floor(days / 30)} months ago`;
+	return days < 730 ? "a year ago" : `${Math.floor(days / 365)} years ago`;
 }
 
 /** A linked desk's ask to turn a desk's side of "Allow cross-desk communications" on: the desk whose card it is, the asking desk, its name there, and when it asked. */

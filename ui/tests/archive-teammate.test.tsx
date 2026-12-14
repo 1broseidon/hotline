@@ -1,0 +1,273 @@
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import type { Root } from "react-dom/client";
+import { installDom } from "./dom";
+
+// Loading the window's modules reads the platform and the media queries it
+// watches from `window`, before any test has a DOM.
+const query = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+Object.assign(globalThis, { window: { matchMedia: query } });
+
+// The shell's menu is kept, to be pressed by the test.
+type TeammateMenu = { onArchive(): void };
+let menu: TeammateMenu | null = null;
+const native = await import("../src/native");
+mock.module("../src/native", () => ({
+	...native,
+	popupTeammateMenu: async (actions: TeammateMenu) => {
+		menu = actions;
+	},
+}));
+const { App } = await import("../src/App");
+const { replaceDesks } = await import("../src/desks");
+const { archivedAgo } = await import("../src/room");
+
+class NoResize {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+}
+
+const DAY = 86_400_000;
+
+const persona = (id: string) => ({
+	id,
+	name: id.toUpperCase(),
+	goal: "",
+	backendId: "hotline",
+	cwd: "/work",
+	mcpPolicy: { mode: "all", serverIds: [] },
+	skillPolicy: { mode: "all", names: [] },
+	backgroundWork: false,
+	sessionCheckpoints: [],
+	createdAt: 0,
+	updatedAt: 0,
+});
+
+const entry = (id: string) => ({
+	persona: persona(id),
+	session: {
+		personaId: id,
+		state: "idle",
+		contextRestored: false,
+		models: [],
+		modes: [],
+		configs: [],
+		slashCommands: [],
+		capabilities: { activeInput: false, loadSession: false, resume: false, fork: false, mcpHttp: false, image: false, additionalDirectories: false },
+	},
+	waiting: false,
+	drawing: false,
+});
+
+/**
+ * A core with teammates A and B on its roster and C archived three weeks
+ * ago. Archiving takes a teammate off the roster and stamps its record on
+ * the room, and restoring does the reverse, as the desk does.
+ */
+class FakeCore {
+	static readonly OPEN = 1;
+	static commands: { cmd: string; params: unknown }[] = [];
+	static subscribed: unknown[] = [];
+	readyState = 1;
+	onopen: (() => void) | null = null;
+	onmessage: ((message: { data: string }) => void) | null = null;
+	onclose: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	private roster: unknown = null;
+	private room: unknown = null;
+	constructor(readonly url: string) {
+		setTimeout(() => this.onopen?.(), 0);
+	}
+	private say(answer: Record<string, unknown>) {
+		setTimeout(() => this.onmessage?.({ data: JSON.stringify(answer) }), 0);
+	}
+	send(data: string) {
+		const frame = JSON.parse(data) as Record<string, unknown>;
+		const id = frame["id"];
+		if ("sub" in frame) {
+			const target = frame["sub"];
+			FakeCore.subscribed.push(target);
+			this.say({ id, ok: true });
+			if (target === "room") {
+				this.room = id;
+				this.say({ sub: id, snapshot: [{ kind: "persona", ...persona("c"), archivedAt: Date.now() - 22 * DAY }] });
+			} else if ((target as { view?: string }).view === "roster") {
+				this.roster = id;
+				this.say({ sub: id, snapshot: [entry("a"), entry("b")] });
+			} else {
+				this.say({ sub: id, snapshot: [] });
+			}
+			return;
+		}
+		if (!("cmd" in frame)) return;
+		const params = frame["params"] as { id?: string };
+		FakeCore.commands.push({ cmd: frame["cmd"] as string, params });
+		if (frame["cmd"] === "client.hello") {
+			this.say({ id, ok: true, result: { capabilities: ["threads", "threads2"] } });
+		} else if (frame["cmd"] === "persona.archive" && params.id !== undefined) {
+			this.say({ sub: this.room, event: { kind: "persona", ...persona(params.id), archivedAt: Date.now() } });
+			this.say({ sub: this.roster, removed: params.id });
+			this.say({ id, ok: true, result: null });
+		} else if (frame["cmd"] === "persona.restore" && params.id !== undefined) {
+			this.say({ sub: this.room, event: { kind: "persona", ...persona(params.id) } });
+			this.say({ id, ok: true, result: null });
+			this.say({ sub: this.roster, event: entry(params.id) });
+		} else {
+			this.say({ id, ok: false, error: "Not in this test." });
+		}
+	}
+	close() {
+		if (this.readyState === 3) return;
+		this.readyState = 3;
+		this.onclose?.();
+	}
+}
+
+let act: typeof import("react").act;
+let root: Root | null;
+let container: HTMLDivElement;
+let teardown: () => Promise<void>;
+
+beforeEach(async () => {
+	FakeCore.commands = [];
+	FakeCore.subscribed = [];
+	menu = null;
+	({ teardown } = installDom({ ResizeObserver: NoResize, WebSocket: FakeCore }));
+	replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "ws://core", token: "t" }]);
+	act = (await import("react")).act;
+	const { createRoot } = await import("react-dom/client");
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+});
+afterEach(async () => {
+	await act(async () => {
+		root?.unmount();
+		root = null;
+	});
+	replaceDesks([]);
+	await teardown();
+});
+
+async function settle() {
+	for (let turn = 0; turn < 5; turn++) {
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		});
+	}
+}
+
+const rows = () => [...container.querySelectorAll<HTMLButtonElement>("[data-teammate-row]")].map((node) => node.getAttribute("aria-label"));
+const row = (name: string) => {
+	const found = [...container.querySelectorAll<HTMLButtonElement>("[data-teammate-row]")].find((node) => node.getAttribute("aria-label")?.startsWith(name));
+	if (found === undefined) throw new Error(`no rail row for ${name}`);
+	return found;
+};
+const fold = () => container.querySelector<HTMLButtonElement>(".rail-fold");
+const archivedRows = () => [...container.querySelectorAll<HTMLButtonElement>("[data-archived]")];
+const press = async (node: HTMLElement | null | undefined) => {
+	if (node === null || node === undefined) throw new Error("nothing to press");
+	await act(async () => {
+		node.click();
+	});
+	await settle();
+};
+
+test("the rail folds the archived teammates away at its foot, with a count, until the fold is pressed", async () => {
+	await act(async () => {
+		root!.render(<App />);
+	});
+	await settle();
+	expect(rows()).toEqual(["A", "B"]);
+	expect(fold()?.getAttribute("aria-label")).toBe("Archived, 1");
+	expect(fold()?.getAttribute("aria-expanded")).toBe("false");
+	expect(archivedRows()).toHaveLength(0);
+	// The fold is the list's last thing, under the new teammate row.
+	expect(container.querySelector(".rail-list")?.lastElementChild?.className).toBe("rail-archived");
+
+	await press(fold());
+	expect(archivedRows().map((node) => node.getAttribute("aria-label"))).toEqual(["C, archived 3 weeks ago"]);
+	// Calm: an archived row is no teammate row, so it has no unread mark, no shortcut and no place in the badge's count.
+	expect(archivedRows()[0]?.hasAttribute("data-teammate-row")).toBe(false);
+});
+
+test("Archive in the rail's menu takes a teammate off the team into the fold, and asks nothing first", async () => {
+	await act(async () => {
+		root!.render(<App />);
+	});
+	await settle();
+	await press(row("A"));
+	await act(async () => {
+		row("A").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+	});
+	await act(async () => {
+		menu!.onArchive();
+	});
+	await settle();
+	expect(FakeCore.commands.filter((one) => one.cmd.startsWith("persona."))).toEqual([{ cmd: "persona.archive", params: { id: "a" } }]);
+	expect(rows()).toEqual(["B"]);
+	expect(fold()?.getAttribute("aria-label")).toBe("Archived, 2");
+	// Nobody is on screen in its place, and the fold stays closed.
+	expect(container.querySelector("[aria-current='true']")).toBeNull();
+	expect(archivedRows()).toHaveLength(0);
+});
+
+test("an archived teammate's conversation is read with one Restore bar where the message box would be, and Restore puts it back on the team, open", async () => {
+	await act(async () => {
+		root!.render(<App />);
+	});
+	await settle();
+	await press(fold());
+	await press(archivedRows()[0]);
+
+	const pane = container.querySelector<HTMLElement>("section.conversation");
+	expect(pane?.getAttribute("aria-label")).toBe("Archived conversation with C");
+	expect(pane?.querySelector(".name-pill-words")?.textContent).toBe("CArchived 3 weeks ago");
+	// Its own conversation is what is read, and there is nothing to type in.
+	expect(FakeCore.subscribed).toContainEqual({ threadId: { kind: "dm", key: "c" } });
+	expect(pane?.querySelector("textarea")).toBeNull();
+	const bar = pane?.querySelector<HTMLElement>(".restore-bar");
+	expect(bar?.textContent).toBe("C is archivedConversations, memory and files are kept.Restore");
+	expect([...(pane?.querySelectorAll("button") ?? [])].map((node) => node.textContent)).toEqual(["Restore"]);
+	expect(archivedRows()[0]?.getAttribute("aria-current")).toBe("true");
+
+	await press(bar?.querySelector("button"));
+	expect(FakeCore.commands.filter((one) => one.cmd.startsWith("persona."))).toEqual([{ cmd: "persona.restore", params: { id: "c" } }]);
+	expect(rows()).toEqual(["A", "B", "C"]);
+	expect(row("C").getAttribute("aria-current")).toBe("true");
+	// The last archived teammate restored, the fold is gone.
+	expect(fold()).toBeNull();
+	expect(container.querySelector("section.conversation")?.getAttribute("aria-label")).toBe("Conversation with C");
+});
+
+test("picking a teammate puts an archived conversation away", async () => {
+	await act(async () => {
+		root!.render(<App />);
+	});
+	await settle();
+	await press(fold());
+	await press(archivedRows()[0]);
+	await press(row("B"));
+	expect(container.querySelector("section.conversation")?.getAttribute("aria-label")).toBe("Conversation with B");
+	expect(archivedRows()[0]?.hasAttribute("aria-current")).toBe(false);
+});
+
+test("how long ago a teammate was archived is said in the largest unit that reads", () => {
+	const now = 1_000 * DAY;
+	const ago = (days: number) => archivedAgo(now - days * DAY, now);
+	expect([0.5, 1, 3, 13, 14, 22, 59, 60, 200, 400, 800].map(ago)).toEqual([
+		"today",
+		"yesterday",
+		"3 days ago",
+		"13 days ago",
+		"2 weeks ago",
+		"3 weeks ago",
+		"8 weeks ago",
+		"2 months ago",
+		"6 months ago",
+		"a year ago",
+		"2 years ago",
+	]);
+	// A clock set back never reads as the future.
+	expect(archivedAgo(now + DAY, now)).toBe("today");
+});

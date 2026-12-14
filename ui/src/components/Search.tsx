@@ -132,6 +132,8 @@ export function TeamSearch({
 	const groups: { personaId: string; hits: Hit[] }[] = [];
 	for (const hit of hits ?? []) {
 		const who = personaOf(hit, selectedId ?? "");
+		// A line of an archived teammate's is kept and indexed, and is not shown: it is off the team until restored.
+		if (!names.has(who)) continue;
 		const group = groups.find((one) => one.personaId === who);
 		if (group) group.hits.push(hit);
 		else groups.push({ personaId: who, hits: [hit] });
@@ -228,7 +230,7 @@ export function TeamSearch({
 			)}
 			{needle !== "" && searchError && <p role="alert" className="px-3 py-2 text-sm text-ink-3">{searchError}</p>}
 			{needle !== "" && !searchError && hits === null && <p className="px-3 py-2 text-sm text-ink-3">Searching…</p>}
-			{needle !== "" && hits !== null && hits.length === 0 && people.length === 0 && <p className="px-3 py-2 text-sm text-ink-3">Nothing matches that yet.</p>}
+			{needle !== "" && hits !== null && groups.length === 0 && people.length === 0 && <p className="px-3 py-2 text-sm text-ink-3">Nothing matches that yet.</p>}
 			{groups.map((group) => (
 				<div key={group.personaId}>
 					<p className="team-results-head">{names.get(group.personaId) ?? "A teammate"}</p>

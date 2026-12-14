@@ -410,6 +410,8 @@ export function Settings({
 					onKeepDays={(days) => general("Couldn't save the days", { inboxKeepDays: days })}
 					quietTurns={settings.quietTurnsPerHour}
 					onQuietTurns={(turns) => general("Couldn't save the pause", { quietTurnsPerHour: turns })}
+					archiveAfterDays={settings.archiveAfterDays}
+					onArchiveAfter={(days) => void general("Couldn't change when teammates are archived", { archiveAfterDays: days })}
 					linkPreviews={settings.linkPreviews}
 					onLinkPreviews={(on) => general("Couldn't change link previews", { linkPreviews: on ? null : false })}
 					onBackend={(id) => general("Couldn't change the agent", { defaultBackendId: id })}

@@ -235,6 +235,9 @@ type Results = {
 	/** The record as written, and who now hands it work further unasked when the change grew its access. */
 	"persona.update": PersonaSaved;
 	"persona.delete": null;
+	/** Archived: kept whole, on no roster, at no work, until restored. */
+	"persona.archive": null;
+	"persona.restore": null;
 	"collaboration.revoke": null;
 	"persona.pin": string[];
 	/** The desk's order of its team, as it now stands. */

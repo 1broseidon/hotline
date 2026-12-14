@@ -126,7 +126,7 @@ test("a linked desk's teammates stay their colour through flaps and the grace, a
 			seen={{ clementine: 1 }}
 			onSelect={() => {}}
 			onEdit={() => {}}
-			onDelete={() => {}}
+			onArchive={() => {}} onDelete={() => {}}
 			onPin={() => {}}
 			onArrange={() => {}}
 			onLead={() => {}}
@@ -245,7 +245,7 @@ test("a remote desk on screen whose bridge socket stays open while the desk is a
 		return (
 			<>
 				<NamePill entry={entry("fig")} title="Fig" line={conversationLine("open", entry("fig"), calm, unpaired)} reconnecting={!unpaired && calm === "reconnecting"} hint="Settings" onPress={() => {}} />
-				<Rail entries={[entry("fig")]} selectedId="fig" seen={{ fig: 1 }} onSelect={() => {}} onEdit={() => {}} onDelete={() => {}} onPin={() => {}} onArrange={() => {}} onLead={() => {}} onNew={() => {}} settings={null} search={null} deskKey={null} />
+				<Rail entries={[entry("fig")]} selectedId="fig" seen={{ fig: 1 }} onSelect={() => {}} onEdit={() => {}} onArchive={() => {}} onDelete={() => {}} onPin={() => {}} onArrange={() => {}} onLead={() => {}} onNew={() => {}} settings={null} search={null} deskKey={null} />
 			</>
 		);
 	}

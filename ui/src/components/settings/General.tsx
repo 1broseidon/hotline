@@ -22,6 +22,13 @@ const MAX_KEEP_DAYS = 3650;
 /** The quiet turns a teammate may begin in an hour before it is paused: the desk takes 1 to 1000 (`quietTurnsPerHour`). */
 const MIN_QUIET_TURNS = 1;
 const MAX_QUIET_TURNS = 1000;
+/** How long a teammate may go with no activity before the desk archives it (`archiveAfterDays`); never unless chosen. */
+const ARCHIVE_AFTER = [
+	{ id: "", name: "Never" },
+	{ id: "14", name: "2 weeks" },
+	{ id: "30", name: "1 month" },
+	{ id: "90", name: "3 months" },
+];
 
 export function GeneralSection({
 	personName,
@@ -36,6 +43,8 @@ export function GeneralSection({
 	onKeepDays,
 	quietTurns,
 	onQuietTurns,
+	archiveAfterDays,
+	onArchiveAfter,
 	linkPreviews,
 	onLinkPreviews,
 	onBackend,
@@ -58,6 +67,9 @@ export function GeneralSection({
 	onKeepDays(days: number): Promise<boolean>;
 	quietTurns: number;
 	onQuietTurns(turns: number): Promise<boolean>;
+	/** Days with no activity after which the desk archives a teammate; null is never. */
+	archiveAfterDays: number | null;
+	onArchiveAfter(days: number | null): void;
 	linkPreviews: boolean;
 	onLinkPreviews(on: boolean): void;
 	onBackend(id: string): void;
@@ -220,6 +232,18 @@ export function GeneralSection({
 				{/* A teammate that begins this many quiet turns in an hour is paused with a card: to the person, times it works without them. */}
 				<Row title="Pause a teammate after" detail="Turns an hour without you" htmlFor="setting-quiet-turns">
 					<NumberField id="setting-quiet-turns" value={turns} min={MIN_QUIET_TURNS} max={MAX_QUIET_TURNS} placeholder={String(DEFAULT_QUIET_TURNS)} onChange={commitTurns} />
+				</Row>
+				{/* The desk archives a teammate nobody has used for this long: never its lead, a pinned one, one with a schedule, one waiting on the person or one at work. */}
+				<Row title="Archive a teammate after" detail="Time with no activity">
+					<Picker
+						updown
+						value={archiveAfterDays === null ? "" : String(archiveAfterDays)}
+						// A number of days another window chose is shown as it is, beside the usual choices.
+						choices={archiveAfterDays === null || ARCHIVE_AFTER.some((one) => one.id === String(archiveAfterDays)) ? ARCHIVE_AFTER : [...ARCHIVE_AFTER, { id: String(archiveAfterDays), name: `${archiveAfterDays} days` }]}
+						placeholder="Never"
+						label="Archive a teammate after"
+						onChange={(id) => onArchiveAfter(id === "" ? null : Number(id))}
+					/>
 				</Row>
 				{/* Off, the desk contacts no site an agent linked to: no card, picture or icon. */}
 				<SwitchRow title="Link previews" checked={linkPreviews} switchTip="Cards, pictures, icons" onChange={onLinkPreviews} />

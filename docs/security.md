@@ -5933,3 +5933,56 @@ model would choose to use the tools.
   endpoints of the same Space. Neither reply can introduce a new address
   or authorize a write. A missing, edited or reused row, revoked admission,
   changed connection or incomplete move cancels the redirect.
+
+### Shared MCP servers
+
+- Default off. A desk shares nothing until its window turns a server on
+  in Settings → Tools, and sharing grants no one. Each teammate on
+  another desk is added by name, bound to the Space id, the root, this
+  desk's admission and that desk's key and admission. The desk's own
+  window makes these changes. A desktop owner can manage a server's
+  sharing. A phone, a viewing owner and a linked desk cannot.
+- Enforcement is on the host. Every list and call checks the share and
+  the grant against the current Space, root and both admissions, a
+  current revision, communications on and the request's own live link.
+  Removing a member, a new admission, unsharing, removing the teammate
+  or removing the server from Settings closes access. A running call
+  stops when its share or grant goes or its link closes. The teammate's
+  desk then restarts the session without that server.
+  A host reads tool lists only after this check. The asking desk
+  accepts only a catalog and tool list in the expected shape, with
+  bounded names, descriptions and schemas.
+- What crosses the link is the shared id, name, revision, state and the
+  ids of the asking desk's granted teammates; then tool names,
+  descriptions and schemas; then a call's arguments and a bounded
+  result of text and at most four images. The command, address,
+  variables, headers, keys and sign-ins stay with the host. Errors from
+  the server are replaced with fixed sentences, because its own words
+  can name its command or address. The journals hold ids, desk and
+  teammate ids, the tool name and outcome, not arguments or results.
+- Residual risk. A granted teammate's agent can do anything the server's
+  tools allow with the host's account, without asking for each call.
+  Add only teammates whose desk, runtime and provider you trust with
+  that account. Results enter the teammate's conversation and its
+  provider. Tool descriptions and results are untrusted text. The host
+  trusts the linked desk to name its own teammate, as it does for
+  project tools. A lost reply leaves the call's outcome unknown; check
+  the server before repeating it.
+- Tests. `remote/tests/link/members/tools.rs` runs the real encrypted
+  link with the `hotline-mcp-echo` fixture:
+  `a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through`,
+  `revoking_or_unsharing_restarts_the_teammate_without_it_and_closes_the_door`,
+  `a_lost_reply_reads_outcome_unknown_and_the_call_runs_once`,
+  `a_removed_desk_loses_its_teammates_grants_for_good` and
+  `a_teammate_with_its_mcp_servers_off_starts_without_shared_ones`.
+  `remote/link/tools/tests.rs` covers another Space, a re-added desk and
+  the request and catalog shapes in
+  `a_grant_counts_only_in_its_own_space_under_both_current_admissions`,
+  `a_share_counts_only_under_the_space_and_admission_it_was_made_in`,
+  `a_question_over_the_link_names_one_action_and_nothing_else`,
+  `a_catalog_from_another_desk_is_refused_whole_unless_it_is_what_a_desk_sends`
+  and `a_tool_from_another_desk_is_shown_only_in_the_shape_an_agent_can_use`.
+  `a_result_fits_one_link_frame_whatever_the_server_returns` bounds
+  results, and
+  `only_an_owning_desktop_can_see_share_or_grant_its_servers_to_the_space`
+  covers seats.

@@ -60,12 +60,17 @@ pub const FEATURES: &[&str] = &[
     DESK_MCP,
     SPACE_COMPUTE,
     SPACE_HOME,
+    SPACE_MCP,
 ];
 
 /// Understands desk MCP requests. This advertises no local grant.
 pub const DESK_MCP: &str = "desk-mcp-v1";
 pub const SPACE_COMPUTE: &str = "space-computer-v1";
 pub const SPACE_HOME: &str = "space-home-v1";
+/// Understands a Space's shared MCP servers: their catalog, the tools a
+/// granted teammate may list, and calls. Separate from desk projects and
+/// Space computers, and it too advertises no grant.
+pub const SPACE_MCP: &str = "space-mcp-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";

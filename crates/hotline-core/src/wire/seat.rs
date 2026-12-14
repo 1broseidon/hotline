@@ -531,6 +531,10 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             | Command::SpacesPlace { .. }
             | Command::SpacesStopHosted { .. }
             | Command::SpacesResumeHosted { .. }
+            | Command::SpacesTools {}
+            | Command::SpacesShareTool { .. }
+            | Command::SpacesGrantTool { .. }
+            | Command::SpacesRevokeTool { .. }
             | Command::SpacesRename { .. }
             | Command::SpacesLeave { .. }
             | Command::SpacesPairPhone { .. }
@@ -562,6 +566,11 @@ pub(super) fn desk_only(command: &Command) -> bool {
             | Command::SpacesPlace { .. }
             | Command::SpacesStopHosted { .. }
             | Command::SpacesResumeHosted { .. }
+            // Which of its servers a desk shares, and with whom.
+            | Command::SpacesTools {}
+            | Command::SpacesShareTool { .. }
+            | Command::SpacesGrantTool { .. }
+            | Command::SpacesRevokeTool { .. }
             | Command::SpacesRename { .. }
             | Command::SpacesLeave { .. }
             | Command::SpacesPairPhone { .. }

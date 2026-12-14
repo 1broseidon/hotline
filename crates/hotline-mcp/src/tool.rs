@@ -218,6 +218,12 @@ impl McpTool {
         &self.server_name
     }
 
+    /// The tool's own name on its server, without the prefix: what a desk
+    /// sharing the server tells another, which prefixes it there.
+    pub fn remote_name(&self) -> &str {
+        &self.remote_name
+    }
+
     /// Forward the call and return the result's content. Errors as `Err`.
     pub async fn call(&self, arguments: Value) -> Result<CallContent, CallError> {
         if let Some(capability) = &self.capability

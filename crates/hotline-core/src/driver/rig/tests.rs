@@ -771,25 +771,6 @@ async fn a_responses_only_copilot_model_takes_the_responses_route() {
     let _ = std::fs::remove_dir_all(&older);
 }
 
-fn echo_command() -> String {
-    // A unit test is not told where its bins are, only an integration
-    // test is; but it runs from under the profile directory the bins are
-    // in: from `deps/` before cargo 1.100, `build/<package>/<hash>/out/`
-    // since. The nearest directory up that holds the bin is that one.
-    let name = format!("hotline-mcp-echo{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            exe.ancestors()
-                .skip(1)
-                .map(|dir| dir.join(&name))
-                .find(|path| path.is_file())
-        })
-        .expect("hotline-mcp-echo should have been built with this test")
-        .to_string_lossy()
-        .into_owned()
-}
-
 /// The failing call returns the error to the model as before, and says
 /// nothing to the conversation: the ledger already carries it.
 #[tokio::test]
@@ -802,7 +783,7 @@ async fn a_dead_mcp_transport_fails_the_call_and_nothing_else() {
             id: "echo".into(),
             name: "Echo".into(),
             transport: McpTransport::Stdio {
-                command: echo_command(),
+                command: crate::test_support::echo_command(),
                 args: Vec::new(),
                 env: HashMap::new(),
             },
@@ -847,7 +828,7 @@ async fn a_granted_tool_is_read_and_called_through_the_fixed_pair() {
             id: "echo".into(),
             name: "Echo".into(),
             transport: McpTransport::Stdio {
-                command: echo_command(),
+                command: crate::test_support::echo_command(),
                 args: Vec::new(),
                 env: HashMap::new(),
             },

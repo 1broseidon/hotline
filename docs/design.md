@@ -1543,10 +1543,24 @@ It never takes the lead, a pinned teammate, one with a job that has not
 ended, one with a question waiting on the person, or one at work, and it
 tells nobody: the teammate is in the Archived list at the foot of the team.
 
-What is not done yet: an archived teammate is not deleted directly (restore
-it first), a Home move is refused while any teammate is archived, the phone
-shows no Archived list, and the window lists only the archived teammates of
-the desk on screen.
+An archived conversation is read and nothing more. A card that was still
+waiting when its teammate was archived (a question, an approval, a
+credential, a passkey, cookies, a pause) rests as one quiet line with "Not
+answered" where its state goes and no key: the transcript decides it in the
+one place it decides a card waits, so no kind of card keeps a key. It counts
+nowhere as needing the person, since every such count is made from the
+roster, and it waits again once the teammate is restored.
+
+An archived teammate is deleted where it is: `persona.delete` takes it as it
+takes a living one, with the same cleanup. A Home move carries archived
+teammates with their stamp, so each arrives archived on the new Home; with
+the desk archiving unasked, refusing would have blocked moves for good. What
+an archived teammate left unfinished (inbox items, a waiting card) does not
+hold the move and does not travel. One whose own computer is still on does
+hold it, with the reason: restore it and turn the computer off first.
+
+What is not done yet: the phone shows no Archived list, and the window lists
+only the archived teammates of the desk on screen.
 
 ### Spaces
 

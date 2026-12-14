@@ -260,6 +260,14 @@ pub struct Persona {
     pub last_session_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When this teammate was archived, in milliseconds since the epoch;
+    /// absent on a teammate who is not, and on every record from before the
+    /// field. An archived teammate keeps its record, conversations, memory,
+    /// files and grants, and is on no roster: its session is stopped and
+    /// does not start, its jobs do not fire, colleagues cannot send it
+    /// anything and it uses no computer, until `persona.restore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<i64>,
 }
 
 /// `allowedSenders` as every client is served it on a teammate: `[]`,

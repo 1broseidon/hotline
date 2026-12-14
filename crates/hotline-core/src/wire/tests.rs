@@ -580,6 +580,14 @@ impl RoomHandle for CoreHandle {
         self.room.forget(persona_id);
     }
 
+    async fn archive(&self, persona_id: &str) -> Result<(), String> {
+        self.room.archive(persona_id).await
+    }
+
+    async fn restore(&self, persona_id: &str) -> Result<(), String> {
+        self.room.restore(persona_id).await
+    }
+
     async fn computer_runtimes(&self) -> Vec<crate::contract::RuntimeReport> {
         self.room.computer_runtimes().await
     }

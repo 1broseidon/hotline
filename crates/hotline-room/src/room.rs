@@ -7,7 +7,8 @@
 //!
 //! - `persona` carries a teammate's record — the [`Persona`] fields beside the
 //!   kind, `id` being the teammate's — and [`roster`] is every one of them
-//!   that is not deleted.
+//!   that is neither deleted nor archived. An archived teammate's record
+//!   stays, with `archivedAt` on it, and [`archived`] is those.
 //! - `setting` carries one preference, `id` naming it and `value` holding it,
 //!   and [`settings`] is those laid over the room's defaults.
 //! - `schedule` carries a job — who to wake, when, with what prompt — and
@@ -157,6 +158,17 @@ pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
                 format!("The times a teammate may work an hour without you are a whole number from 1 to {MAX_QUIET_TURNS}.")
             });
     }
+    if key == ARCHIVE_AFTER_DAYS {
+        return value
+            .as_i64()
+            .filter(|days| (1..=MAX_ARCHIVE_AFTER_DAYS).contains(days))
+            .map(Value::from)
+            .ok_or_else(|| {
+                format!(
+                    "A teammate is archived after a whole number of days, from 1 to {MAX_ARCHIVE_AFTER_DAYS}. Clear the setting for never."
+                )
+            });
+    }
     if matches!(key, "images" | "spending") && !value.is_object() {
         return Err(format!("The {key} setting must be an object."));
     }
@@ -212,6 +224,20 @@ pub const MAX_KEEP_DAYS: i64 = 3650;
 pub const QUIET_TURNS_PER_HOUR: &str = "quietTurnsPerHour";
 pub const DEFAULT_QUIET_TURNS: i64 = 20;
 pub const MAX_QUIET_TURNS: i64 = 1000;
+
+/// After how many days with nothing said or done a teammate is archived by
+/// the desk itself (`archiveAfterDays`, the person's to choose in Settings).
+/// Unset is never, the default; at most [`MAX_ARCHIVE_AFTER_DAYS`].
+pub const ARCHIVE_AFTER_DAYS: &str = "archiveAfterDays";
+pub const MAX_ARCHIVE_AFTER_DAYS: i64 = 3650;
+
+/// The days of quiet after which a teammate is archived, or none for never.
+pub fn archive_after_days(log: &Log) -> Option<i64> {
+    settings(log)
+        .get(ARCHIVE_AFTER_DAYS)
+        .and_then(Value::as_i64)
+        .filter(|days| (1..=MAX_ARCHIVE_AFTER_DAYS).contains(days))
+}
 
 /// A setting that is a list of teammate ids, each once, in the order given.
 fn unique_ids<'a>(value: &'a Value, what: &str) -> Result<Vec<&'a str>, String> {
@@ -401,11 +427,43 @@ pub fn room_event(kind: &str, body: Value) -> Value {
 /// Read in place: the room's fold is cached, and the watches that ask this
 /// every few seconds for every teammate would otherwise copy every line the
 /// room holds each time.
+///
+/// An archived teammate is not on the team: everything that asks who is
+/// here — a session starting, a job firing, a colleague sending, a roster a
+/// client draws — reads this and so finds nobody by that id. Its record is
+/// read through [`archived`].
 pub fn roster(log: &Log) -> Vec<Persona> {
     log.read(&StreamId::Room, personas)
 }
 
 pub fn personas(events: &[Value]) -> Vec<Persona> {
+    kept_personas(events)
+        .into_iter()
+        .filter(|persona| persona.archived_at.is_none())
+        .collect()
+}
+
+/// The archived teammates, in the order they first appeared on the stream.
+pub fn archived(log: &Log) -> Vec<Persona> {
+    log.read(&StreamId::Room, archived_personas)
+}
+
+pub fn archived_personas(events: &[Value]) -> Vec<Persona> {
+    kept_personas(events)
+        .into_iter()
+        .filter(|persona| persona.archived_at.is_some())
+        .collect()
+}
+
+/// What a command about an archived teammate is refused with.
+pub fn archived_words(name: &str) -> String {
+    format!(
+        "{name} is archived. Restore it from Archived, at the foot of the team list, to use it again."
+    )
+}
+
+/// Every teammate the room keeps a record of, on the team or archived.
+fn kept_personas(events: &[Value]) -> Vec<Persona> {
     events
         .iter()
         .filter(|event| is_kind(event, "persona") && !is_deleted(event))
@@ -915,6 +973,7 @@ mod tests {
             last_session_id: None,
             created_at: 1_700_000_000_000,
             updated_at: 1_700_000_000_000,
+            archived_at: None,
         }
     }
 
@@ -1134,6 +1193,94 @@ mod tests {
             .map(|event| event["id"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(ids, ["ada", "bob"]);
+    }
+
+    /// An archived teammate keeps its record and is on no roster; the same
+    /// record without the stamp is the teammate back, in the place it had.
+    #[test]
+    fn an_archived_teammate_is_kept_and_is_not_on_the_roster() {
+        let log = scratch("archived");
+        let ada = persona("ada", "Ada");
+        let bob = persona("bob", "Bob");
+        append(&log, &persona_event(&ada));
+        append(&log, &persona_event(&bob));
+
+        let mut away = ada.clone();
+        away.archived_at = Some(1_700_000_002_000);
+        append(&log, &persona_event(&away));
+        assert_eq!(roster(&log), std::slice::from_ref(&bob));
+        assert_eq!(archived(&log), [away]);
+        assert_eq!(teammate_schedules(&log, "ada").unwrap(), None);
+
+        append(&log, &persona_event(&ada));
+        assert_eq!(roster(&log), [ada, bob]);
+        assert_eq!(archived(&log), []);
+    }
+
+    /// The stamp is absent from a teammate who is not archived, so a record
+    /// is written as it was before the field, and one from before it reads
+    /// as a teammate on the team.
+    #[test]
+    fn a_record_from_before_archiving_reads_as_not_archived() {
+        let log = scratch("archived-older-record");
+        let event = persona_event(&persona("ada", "Ada"));
+        assert!(event.get("archivedAt").is_none());
+        append(&log, &event);
+        assert_eq!(roster(&log)[0].archived_at, None);
+        assert_eq!(archived(&log), []);
+    }
+
+    /// A pin, a place and the lead are read against the team, so an archived
+    /// teammate holds none of them while it is away, and the stored pin and
+    /// place are its own again once it is back.
+    #[test]
+    fn an_archived_teammate_holds_no_pin_place_or_lead_while_away() {
+        let log = scratch("archived-standing");
+        let ada = persona("ada", "Ada");
+        for one in [&ada, &persona("bob", "Bob"), &persona("cy", "Cy")] {
+            append(&log, &persona_event(one));
+        }
+        append(&log, &setting("pinnedTeammates", json!(["ada", "bob"])));
+        append(&log, &setting(TEAM_ORDER, json!(["cy", "ada", "bob"])));
+        write_lead(&log, Some("ada")).unwrap();
+
+        let mut away = ada.clone();
+        away.archived_at = Some(1_700_000_002_000);
+        append(&log, &persona_event(&away));
+        assert_eq!(pinned_teammates(&log), ["bob"]);
+        assert_eq!(team_order(&log), ["cy", "bob"]);
+        assert_eq!(settle_lead(&log).unwrap(), None);
+
+        append(&log, &persona_event(&ada));
+        assert_eq!(pinned_teammates(&log), ["ada", "bob"]);
+        assert_eq!(team_order(&log), ["cy", "ada", "bob"]);
+        assert_eq!(
+            team_lead(&log),
+            None,
+            "the lead is the person's to give again"
+        );
+    }
+
+    #[test]
+    fn archiving_after_quiet_is_never_or_a_whole_number_of_days() {
+        let log = scratch("archive-after");
+        assert_eq!(archive_after_days(&log), None);
+        for days in [1, 14, 30, 90, MAX_ARCHIVE_AFTER_DAYS] {
+            assert_eq!(
+                normalize_setting(ARCHIVE_AFTER_DAYS, &json!(days)).unwrap(),
+                json!(days)
+            );
+        }
+        for bad in [json!(0), json!(-1), json!(1.5), json!("14"), json!(3651)] {
+            assert!(
+                normalize_setting(ARCHIVE_AFTER_DAYS, &bad).is_err(),
+                "{bad}"
+            );
+        }
+        append(&log, &setting(ARCHIVE_AFTER_DAYS, json!(30)));
+        assert_eq!(archive_after_days(&log), Some(30));
+        append(&log, &tombstone("setting", ARCHIVE_AFTER_DAYS));
+        assert_eq!(archive_after_days(&log), None);
     }
 
     /// Set up is read off the stream, so a delete cannot undo it and a

@@ -135,6 +135,7 @@ pub(crate) fn drafted_persona(
         last_session_id: None,
         created_at: stamped,
         updated_at: stamped,
+        archived_at: None,
     };
     Ok(persona)
 }
@@ -183,6 +184,14 @@ pub(super) async fn mobile_persona_create(
         .find(|persona| persona.id == id)
     {
         return Ok(existing.served());
+    }
+    // The id is a teammate's record's for good: a create must not write
+    // over one that is archived.
+    if let Some(archived) = room::archived(log)
+        .into_iter()
+        .find(|persona| persona.id == id)
+    {
+        return Err(room::archived_words(&archived.name));
     }
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -1048,9 +1057,21 @@ fn write_ids(log: &Log, setting: &str, ids: &[String]) -> Result<(), String> {
     append(log, &event)
 }
 
+/// A teammate on the team. An archived one is refused by name, since the
+/// person can restore it.
 pub(in crate::wire) fn living(log: &Log, id: &str) -> Result<Persona, String> {
+    let found = kept_teammate(log, id)?;
+    if found.archived_at.is_some() {
+        return Err(room::archived_words(&found.name));
+    }
+    Ok(found)
+}
+
+/// A teammate the room keeps a record of, on the team or archived.
+pub(in crate::wire) fn kept_teammate(log: &Log, id: &str) -> Result<Persona, String> {
     room::roster(log)
         .into_iter()
+        .chain(room::archived(log))
         .find(|persona| persona.id == id)
         .ok_or_else(|| format!("There is no teammate {id}."))
 }

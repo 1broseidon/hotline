@@ -103,6 +103,7 @@ fn persona(id: &str, cwd: &str) -> Persona {
         last_session_id: None,
         created_at: 1,
         updated_at: 1,
+        archived_at: None,
     }
 }
 

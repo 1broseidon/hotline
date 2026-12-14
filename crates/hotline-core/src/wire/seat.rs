@@ -159,7 +159,11 @@ impl Seat {
             // Who a teammate is — its name and its goal — the person owns
             // anywhere too, through the narrow `mobile.persona_update`; and
             // letting one go takes nothing a teammate could use, so the
-            // phone may `persona.delete` as the desk does.
+            // phone may `persona.delete` as the desk does, and
+            // `persona.archive`, which lets go of less. `persona.restore`
+            // stays with the person's own seats: it puts back a teammate's
+            // whole standing reach, and a phone's roster does not list the
+            // archived to choose one from.
             //
             // What stays at the desk is the standing grant rather than the
             // single answer: how far a teammate reaches, which tools and
@@ -202,6 +206,7 @@ impl Seat {
                     // Name and goal only, confined by the command's shape.
                     | Command::MobilePersonaUpdate { .. }
                     | Command::PersonaDelete { .. }
+                    | Command::PersonaArchive { .. }
                     // Which harnesses this desk can run and whether each is
                     // ready. Read-only, and carries no credential.
                     | Command::BackendsList { .. }

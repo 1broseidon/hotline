@@ -34,6 +34,7 @@ impl Room {
         say: bool,
     ) -> Result<SessionInfo, String> {
         let _working = self.working()?;
+        self.not_archived(persona_id)?;
         let capability = self.capability_lease(persona_id);
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;

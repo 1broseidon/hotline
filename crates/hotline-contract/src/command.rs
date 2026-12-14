@@ -755,6 +755,16 @@ pub enum Command {
     },
     #[serde(rename = "persona.delete")]
     PersonaDelete { id: String },
+    /// Archives a teammate: it leaves every roster and is stopped, and
+    /// everything it has is kept (`Persona::archived_at`). The person's own
+    /// seats and a companion phone, which may delete one.
+    #[serde(rename = "persona.archive")]
+    PersonaArchive { id: String },
+    /// Puts an archived teammate back on the roster as it was. Its jobs go
+    /// on from now by the clock's rule for missed times. The person's own
+    /// seats only.
+    #[serde(rename = "persona.restore")]
+    PersonaRestore { id: String },
     /// Takes the person's Always for `from` to hand `to` work away, on every
     /// agent it covered: the next request asks again. The person's own
     /// seats only; a companion phone is refused.

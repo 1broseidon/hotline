@@ -10,7 +10,8 @@
 //! Missed times, while Hotline was closed, the machine asleep or background
 //! work off, fire once when the desk can rather than catching up a pile of
 //! them — the teammate should do the work now, not replay every interval it
-//! slept through. A loop's run that could only start more than two hours
+//! slept through. An archived teammate's jobs wait the same way, and meet
+//! the same rule when it is restored. A loop's run that could only start more than two hours
 //! after its time ([`LATE_RUN_LIMIT`]) is not run at all: the loop moves on
 //! to its next time and the job keeps the skip (`skipped`). A one-shot runs
 //! however late, since it has no next time to wait for.
@@ -460,10 +461,21 @@ fn persona_exists(log: &Log, persona_id: &str) -> bool {
         .any(|persona| persona.id == persona_id)
 }
 
+/// An archived teammate's jobs are kept and do not fire: the clock neither
+/// runs them nor waits on their times, and never clears them away as a
+/// removed teammate's. Restoring the teammate wakes the clock, and a time
+/// missed meanwhile is met by the one rule for missed times (the module).
+fn archived(log: &Log, persona_id: &str) -> bool {
+    room::archived(log)
+        .iter()
+        .any(|persona| persona.id == persona_id)
+}
+
 fn should_consider(log: &Log, job: &ScheduledJob) -> bool {
-    job.operator_created
-        || background_work_allowed(log, &job.persona_id)
-        || !persona_exists(log, &job.persona_id)
+    !archived(log, &job.persona_id)
+        && (job.operator_created
+            || background_work_allowed(log, &job.persona_id)
+            || !persona_exists(log, &job.persona_id))
 }
 
 /// The jobs to fire at `now`: none while the desk is held after a restore of
@@ -569,6 +581,9 @@ fn fire(room: &Arc<Room>, job: ScheduledJob) {
     else {
         return;
     };
+    if archived(&room.log, &current.persona_id) {
+        return;
+    }
     if !persona_exists(&room.log, &current.persona_id) {
         tombstone_if_live(room, &current.id);
         return;

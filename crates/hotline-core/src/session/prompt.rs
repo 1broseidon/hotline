@@ -217,6 +217,7 @@ impl Room {
         attachments: Option<Vec<Attachment>>,
     ) -> Result<(), String> {
         let _working = self.working()?;
+        self.not_archived(persona_id)?;
         let told = match &about_item {
             None => None,
             Some(named) => Some(self.follow_up_line(persona_id, named)?),

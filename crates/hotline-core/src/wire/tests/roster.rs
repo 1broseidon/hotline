@@ -52,6 +52,123 @@ async fn the_roster_is_one_row_per_living_teammate_and_a_tombstone_takes_one_awa
     assert_eq!(removed, json!({ "sub": 3, "removed": bob["id"] }));
 }
 
+/// Archived, a teammate leaves the roster as a removed one does, which is
+/// all a client from before archiving needs to read, and the pins close up
+/// behind it. Restored, its row is sent again with the pin it had.
+#[tokio::test]
+async fn an_archived_teammate_leaves_the_roster_view_and_a_restored_one_is_listed_again() {
+    let (_root, log, port, _room) = core_door("roster-archive");
+    let mut socket = desk(port).await;
+    let (ada, bob) = (json!({ "id": "ada" }), json!({ "id": "bob" }));
+    for (id, who, slot) in [(3, &ada, 0), (4, &bob, 1)] {
+        ask(
+            &mut socket,
+            json!({ "id": id, "cmd": "persona.pin", "params": { "id": who["id"], "slot": slot } }),
+        )
+        .await;
+        assert_eq!(
+            heard_where(&mut socket, |f| f["id"] == id).await["ok"],
+            true
+        );
+    }
+    ask(&mut socket, json!({ "id": 5, "sub": { "view": "roster" } })).await;
+    let snapshot = heard_where(&mut socket, |frame| frame["snapshot"].is_array()).await;
+    assert_eq!(snapshot["snapshot"][1]["pin"], 1, "{snapshot}");
+
+    ask(
+        &mut socket,
+        json!({ "id": 6, "cmd": "persona.archive", "params": { "id": ada["id"] } }),
+    )
+    .await;
+    let [answer, removed, closed_up] = heard_each(
+        &mut socket,
+        [&|f| f["id"] == 6, &|f| f["removed"].is_string(), &|f| {
+            f["event"]["persona"]["id"] == bob["id"] && f["event"]["pin"] == 0
+        }],
+    )
+    .await;
+    assert_eq!(answer, json!({ "id": 6, "ok": true }));
+    assert_eq!(removed, json!({ "sub": 5, "removed": ada["id"] }));
+    assert_eq!(closed_up["event"]["pin"], 0);
+    assert_eq!(room::archived(&log)[0].name, "Ada");
+
+    // A second window opening now is sent the roster without it.
+    let mut second = desk(port).await;
+    ask(&mut second, json!({ "id": 1, "sub": { "view": "roster" } })).await;
+    let snapshot = heard_where(&mut second, |frame| frame["snapshot"].is_array()).await;
+    let rows = snapshot["snapshot"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{snapshot}");
+    assert_eq!(rows[0]["persona"]["id"], bob["id"]);
+
+    ask(
+        &mut socket,
+        json!({ "id": 7, "cmd": "persona.restore", "params": { "id": ada["id"] } }),
+    )
+    .await;
+    for heard_by in [&mut socket, &mut second] {
+        let back = heard_where(heard_by, |f| {
+            f["event"]["persona"]["id"] == ada["id"] && f["event"]["pin"] == 0
+        })
+        .await;
+        assert_eq!(back["event"]["persona"]["name"], "Ada");
+        assert!(
+            back["event"]["persona"].get("archivedAt").is_none(),
+            "{back}"
+        );
+    }
+}
+
+/// What is asked of an archived teammate is refused with why, and with how
+/// to have it back.
+#[tokio::test]
+async fn a_command_for_an_archived_teammate_says_it_is_archived() {
+    let (_root, _log, port, _room) = core_door("archived-refusals");
+    let mut socket = desk(port).await;
+    let ada = json!({ "id": "ada" });
+    ask(
+        &mut socket,
+        json!({ "id": 3, "cmd": "persona.archive", "params": { "id": ada["id"] } }),
+    )
+    .await;
+    assert_eq!(heard_where(&mut socket, |f| f["id"] == 3).await["ok"], true);
+
+    let why = room::archived_words("Ada");
+    for (id, cmd, params) in [
+        (4, "session.start", json!({ "personaId": ada["id"] })),
+        (
+            5,
+            "session.prompt",
+            json!({ "personaId": ada["id"], "text": "hello" }),
+        ),
+        (
+            6,
+            "persona.update",
+            json!({ "id": ada["id"], "patch": { "name": "Ada Lovelace" } }),
+        ),
+        (7, "persona.pin", json!({ "id": ada["id"] })),
+        (8, "persona.lead", json!({ "id": ada["id"] })),
+        (9, "persona.delete", json!({ "id": ada["id"] })),
+    ] {
+        ask(
+            &mut socket,
+            json!({ "id": id, "cmd": cmd, "params": params }),
+        )
+        .await;
+        let refused = heard_where(&mut socket, |f| f["id"] == id).await;
+        assert_eq!(refused["error"], why.as_str(), "{cmd}: {refused}");
+    }
+    ask(
+        &mut socket,
+        json!({ "id": 10, "sub": { "schedules": ada["id"] } }),
+    )
+    .await;
+    assert_eq!(
+        heard_where(&mut socket, |f| f["id"] == 10).await["ok"],
+        false,
+        "an archived teammate's jobs are not a list a client reads"
+    );
+}
+
 #[tokio::test]
 async fn pinning_orders_the_desks_pins_and_the_roster_rows_carry_their_slot() {
     let (_root, log, port) = door("pins");
@@ -330,6 +447,33 @@ async fn deleting_the_lead_clears_it_unless_one_teammate_is_left_to_lead() {
     ask(&mut socket, delete(5, &cy)).await;
     assert_eq!(heard_where(&mut socket, |f| f["id"] == 5).await["ok"], true);
     assert_eq!(room::team_lead(&log).as_deref(), bob["id"].as_str());
+}
+
+/// Archiving lets go of less than deleting, which a companion phone may
+/// do, so it may archive. Restoring puts a teammate's whole standing reach
+/// back, and is the person's own seats'.
+#[test]
+fn a_phone_may_archive_a_teammate_and_only_the_persons_own_seats_restore_one() {
+    let archive = Command::PersonaArchive {
+        id: "ada".to_string(),
+    };
+    let restore = Command::PersonaRestore {
+        id: "ada".to_string(),
+    };
+    for own in [
+        Seat::Desk,
+        Seat::Owner,
+        Seat::PhoneOwner,
+        Seat::DesktopOwner,
+    ] {
+        assert!(own.permits(&archive), "{own:?}");
+        assert!(own.permits(&restore), "{own:?}");
+    }
+    assert!(Seat::Phone.permits(&archive));
+    assert!(!Seat::Phone.permits(&restore));
+    for other in [&archive, &restore] {
+        assert!(!Seat::Link.permits(other));
+    }
 }
 
 #[test]

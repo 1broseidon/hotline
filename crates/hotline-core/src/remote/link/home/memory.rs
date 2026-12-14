@@ -17,6 +17,8 @@ const TOO_MUCH: &str =
     "This move is larger than the current transfer limit. Everything is still on this desk.";
 pub(super) const NOT_IDLE: &str =
     "Finish open requests, deliveries and running jobs, then review the move again.";
+const ARCHIVED: &str =
+    "Restore or delete the archived teammates first. An archived teammate does not move yet.";
 const MAX_THREADS: usize = 4096;
 const MAX_PEOPLE: usize = 200;
 
@@ -239,6 +241,11 @@ fn children(events: &[Value]) -> impl Iterator<Item = ThreadId> + '_ {
 
 pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
     let events = read(log, &StreamId::Room)?;
+    // The portable record has no place for an archived teammate, and one
+    // left behind would be lost with the desk it was on.
+    if !room::archived_personas(&events).is_empty() {
+        return Err(ARCHIVED.into());
+    }
     let roster = room::personas(&events);
     let expected = |kind: &str| {
         events

@@ -417,9 +417,19 @@ impl Room {
         named.dedup_by(|a, b| a.id == b.id);
         match named.len() {
             1 => Ok(named.remove(0)),
-            0 => Err(format!(
-                "There is no teammate called '{wanted}' in this room. list_teammates says who is here."
-            )),
+            0 => Err(
+                match room::archived(&self.log).into_iter().find(|persona| {
+                    persona.id == wanted || persona.name.eq_ignore_ascii_case(wanted)
+                }) {
+                    Some(archived) => format!(
+                        "{} is archived, so nothing can be sent to it. The person can restore it. list_teammates says who is here.",
+                        archived.name
+                    ),
+                    None => format!(
+                        "There is no teammate called '{wanted}' in this room. list_teammates says who is here."
+                    ),
+                },
+            ),
             _ => {
                 let choices: Vec<String> = named
                     .iter()

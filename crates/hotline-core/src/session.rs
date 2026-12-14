@@ -32,6 +32,7 @@
 //! work before a live session is rebuilt.
 
 mod agent;
+mod archive;
 mod asides;
 mod asking;
 pub(crate) mod avatar;
@@ -2008,11 +2009,16 @@ impl Room {
         Ok(crate::contract::ProcessOutput { command, tail })
     }
 
+    /// A teammate on the team. An archived one is not, and the error says
+    /// so by name, since the person can restore it.
     fn persona(&self, persona_id: &str) -> Result<Persona, String> {
         room::roster(&self.log)
             .into_iter()
             .find(|persona| persona.id == persona_id)
-            .ok_or_else(|| "There is no such teammate in this room.".to_string())
+            .ok_or_else(|| match self.archived_persona(persona_id) {
+                Some(archived) => room::archived_words(&archived.name),
+                None => "There is no such teammate in this room.".to_string(),
+            })
     }
 
     fn reach_of(&self, persona_id: &str) -> Reach {

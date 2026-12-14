@@ -14,6 +14,7 @@ import { activeDeskId, wireFor } from "../../desks";
 import { beginReturn, cancelReturn, waitForReturn } from "../../signinReturn";
 import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
+import { SpaceToolsGroups } from "./SpaceTools";
 import { type Back, SettingsPage } from "./Page";
 import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SplitRow, Switch, SwitchRow, TextKey } from "./Rows";
 
@@ -123,7 +124,8 @@ function needsYou(server: McpServer): boolean {
  * per server opens its page, where it is edited and, at the foot, removed;
  * adding is a page of its own. Then web search, a switch per provider, and
  * a page per provider for its key. Which teammate may use a server is a
- * different question, answered on that teammate.
+ * different question, answered on that teammate. In a Space, which servers
+ * are shared and with whom on other desks (`SpaceToolsGroups`).
  */
 export function ToolsSection({
 	servers,
@@ -236,6 +238,7 @@ export function ToolsSection({
 				<Footnote>Allowed per teammate</Footnote>
 				{added !== null && <Footnote tone="accent">{added}</Footnote>}
 			</Group>
+			<SpaceToolsGroups servers={servers} team={team} />
 			<WebSearchGroup web={web} onOpen={setSearch} />
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>

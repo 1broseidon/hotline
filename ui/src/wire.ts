@@ -23,6 +23,8 @@ import type {
 	Credential,
 	DeskAccess,
 	SpaceComputers,
+	SpaceToolGrant,
+	SpaceTools,
 	HomeStatus,
 	HomeChat,
 	HomePlan,
@@ -192,6 +194,11 @@ type Results = {
 	"spaces.offer": null;
 	"spaces.stopHosted": null;
 	"spaces.resumeHosted": null;
+	/** Settings → Tools → the Space: this desk's servers, whom it shares them with, and other desks' shared with teammates here. */
+	"spaces.tools": SpaceTools;
+	"spaces.shareTool": null;
+	"spaces.grantTool": SpaceToolGrant;
+	"spaces.revokeTool": null;
 	"desks.access": DeskAccess;
 	"desks.grant": DeskGrant;
 	"desks.revoke": null;

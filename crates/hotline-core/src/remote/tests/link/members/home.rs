@@ -151,7 +151,7 @@ async fn an_archived_teammate_moves_home_and_arrives_archived() {
             &json!({"kind":"human_action","id":"human:q1","ts":4,"actionId":"q1","reason":"Blue or green?","question":true,"status":"pending"}),
         )
         .unwrap();
-    assert!(!laptop.log.live_cards(&tape()).is_empty());
+    assert_ne!(laptop.log.live_cards(&tape()).len(), 0);
     let mut ada = crate::room::roster(&laptop.log).remove(0);
     ada.archived_at = Some(1_700_000_000_000);
     crate::room::append_persona(&laptop.log, &ada).unwrap();
@@ -175,12 +175,12 @@ async fn an_archived_teammate_moves_home_and_arrives_archived() {
     assert_eq!(kept[0].archived_at, Some(1_700_000_000_000));
     let messages = server.log.load(&tape());
     assert_eq!(messages.len(), 3, "{messages:?}");
-    assert!(server.log.live_cards(&tape()).is_empty());
+    assert_eq!(server.log.live_cards(&tape()).len(), 0);
     assert_eq!(
         crate::store::loops::of(&server.log, "ada")[0].summary,
         "Check the blue."
     );
-    assert!(crate::room::archived(&laptop.log).is_empty());
+    assert_eq!(crate::room::archived(&laptop.log).len(), 0);
 }
 
 #[tokio::test]

@@ -697,7 +697,7 @@ async fn a_stdio_child_dropped_after_the_first_call_says_so_once() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stdio_servers_own_children_die_with_the_connection() {
-    let root = scratch("orphan");
+    let root = scratch("orphan with spaces");
     let pidfile = root.join("child.pid");
     let wrapper = McpServer {
         id: "wrapper".to_string(),
@@ -706,11 +706,10 @@ async fn a_stdio_servers_own_children_die_with_the_connection() {
             command: "sh".to_string(),
             args: vec![
                 "-c".to_string(),
-                format!(
-                    "sleep 600 & echo $! > {}; exec {}",
-                    pidfile.display(),
-                    echo_command()
-                ),
+                r#"sleep 600 & echo $! > "$1"; exec "$2""#.to_string(),
+                "wrapper".to_string(),
+                pidfile.display().to_string(),
+                echo_command(),
             ],
             env: std::collections::HashMap::new(),
         },

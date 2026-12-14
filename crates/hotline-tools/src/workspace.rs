@@ -62,6 +62,8 @@ struct WorkspaceInner {
     /// Which directory the root `dir` holds is, under workspace reach.
     identity: Option<DirectoryId>,
     capability: Option<CapabilityLease>,
+    /// A linked desk serves smaller files and never consults the overflow directory.
+    project_limit: Option<usize>,
 }
 
 /// One granted folder, held as its own cap-std handle so a path resolved in
@@ -184,6 +186,7 @@ impl Workspace {
                 folders,
                 identity: opened,
                 capability,
+                project_limit: None,
             }),
         })
     }
@@ -590,7 +593,7 @@ impl Workspace {
                 Ok((dir, relative, root.to_path_buf()))
             }
             Err(error) => {
-                if self.inner.reach != Reach::Workspace {
+                if self.inner.project_limit.is_some() || self.inner.reach != Reach::Workspace {
                     return Err(error);
                 }
                 self.resolve_overflow(requested, allow_root)
@@ -867,6 +870,7 @@ impl Workspace {
             Some(MAX_SEARCH_FILE_BYTES),
             args.include_hidden.unwrap_or(false),
         ) {
+            self.check_capability()?;
             let Ok(entry) = entry else { continue };
             if !entry.file_type().is_some_and(|kind| kind.is_file()) {
                 continue;
@@ -1019,9 +1023,10 @@ impl Workspace {
         } else {
             content.replacen(&args.old_text, &args.new_text, 1)
         };
-        if edited.len() > MAX_WRITE_BYTES {
+        let limit = self.inner.project_limit.unwrap_or(MAX_WRITE_BYTES);
+        if edited.len() > limit {
             return Err(ToolError::new(format!(
-                "The edited file would exceed the {MAX_WRITE_BYTES}-byte write limit."
+                "The edited file would exceed the {limit}-byte write limit."
             )));
         }
         let after = edited.into_bytes();
@@ -1089,14 +1094,15 @@ impl Workspace {
             )));
         }
 
+        let limit = self.inner.project_limit.unwrap_or(MAX_WRITE_BYTES);
         let mut file = dir.open(relative)?;
         let mut bytes = Vec::new();
         Read::by_ref(&mut file)
-            .take(MAX_WRITE_BYTES as u64 + 1)
+            .take(limit as u64 + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_WRITE_BYTES {
+        if bytes.len() > limit {
             return Err(ToolError::new(format!(
-                "{} exceeds the {MAX_WRITE_BYTES}-byte mutation limit.",
+                "{} exceeds the {limit}-byte mutation limit.",
                 display_relative(relative)
             )));
         }
@@ -1147,6 +1153,7 @@ impl Workspace {
             if let Some(permissions) = permissions {
                 parent_dir.set_permissions(&temporary_name, permissions)?;
             }
+            self.check_capability()?;
             parent_dir.rename(&temporary_name, &parent_dir, file_name)?;
             Ok(())
         })();

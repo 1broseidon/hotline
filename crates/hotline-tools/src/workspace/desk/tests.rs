@@ -184,3 +184,53 @@ fn empty_authority_never_matches_even_when_both_sides_agree() {
     g.target.grant.clear();
     assert!(g.apply(&g.caller, edit(&g)).is_err());
 }
+
+#[test]
+fn browsing_and_search_use_the_same_directory_and_lease_as_edits() {
+    let (base, g) = setup();
+    fs::write(base.path().join("server/ios/Decoy.swift"), ORIGINAL).unwrap();
+    let list = |path: &str| {
+        g.apply(
+            &g.caller,
+            Request {
+                path: path.to_string(),
+                action: Action::List {},
+                ..read(&g)
+            },
+        )
+    };
+    let search = |path: &str| {
+        g.apply(
+            &g.caller,
+            Request {
+                path: path.to_string(),
+                action: Action::Search {
+                    pattern: ORIGINAL.into(),
+                },
+                ..read(&g)
+            },
+        )
+    };
+    assert_eq!(list(".").unwrap().text.as_deref(), Some(FILE));
+    assert_eq!(
+        search(".").unwrap().text.unwrap(),
+        format!("{FILE}:1:{ORIGINAL}")
+    );
+    assert!(list("../").is_err());
+    assert!(search("/").is_err());
+    g.lease.revoke();
+    assert!(list(".").is_err());
+    assert!(search(".").is_err());
+}
+
+#[test]
+fn a_small_edit_cannot_open_or_create_an_oversized_project_file() {
+    let (_base, g) = setup();
+    let p = g.root.join(FILE);
+    for extra in [super::LIMIT - ORIGINAL.len(), super::LIMIT] {
+        let contents = format!("{ORIGINAL}{}", "x".repeat(extra));
+        fs::write(&p, &contents).unwrap();
+        assert!(g.apply(&g.caller, edit(&g)).is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), contents);
+    }
+}

@@ -2,7 +2,10 @@
 //! is enabled here. The receiving desk supplies the verified caller, local
 //! grant and lease separately from anything a model can put in a request.
 
-use super::{EditFileArgs, Place, Reach, Workspace, normalize_relative_path};
+use super::{
+    EditFileArgs, ListDirectoryArgs, Place, Reach, SearchFilesArgs, Workspace,
+    normalize_relative_path,
+};
 use crate::{ToolError, capability::CapabilityLease};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -36,6 +39,8 @@ pub struct Request {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Read {},
+    List {},
+    Search { pattern: String },
     Edit { old_text: String, new_text: String },
 }
 
@@ -89,10 +94,14 @@ impl ProjectGrant {
             return Err(denied());
         }
 
-        let relative = normalize_relative_path(&path, false)?;
+        if path.len() > 1024 || path.chars().any(char::is_control) {
+            return Err(denied());
+        }
+        let directory = matches!(action, Action::List {} | Action::Search { .. });
+        let relative = normalize_relative_path(&path, directory)?;
         // Reopen against the granted directory identity on every request.
         // Neither operation uses the workspace's overflow file namespace.
-        let workspace = Workspace::open_with_capability(
+        let mut workspace = Workspace::open_with_capability(
             self.root.clone(),
             Reach::Workspace,
             self.root.clone(),
@@ -101,7 +110,22 @@ impl ProjectGrant {
             Some(self.lease.clone()),
         )
         .map_err(|_| denied())?;
+        std::sync::Arc::get_mut(&mut workspace.inner)
+            .ok_or_else(denied)?
+            .project_limit = Some(LIMIT);
         let text = match action {
+            Action::List {} => Some(workspace.list_directory(ListDirectoryArgs {
+                path: Some(path.clone()),
+            })?),
+            Action::Search { pattern } => Some(workspace.search_files(SearchFilesArgs {
+                pattern,
+                path: Some(path.clone()),
+                literal: Some(true),
+                case_insensitive: None,
+                include_hidden: Some(false),
+                glob: None,
+                max_results: Some(25),
+            })?),
             Action::Read {} => {
                 let bytes = workspace
                     .read_optional(Place::Root, &relative)?
@@ -115,7 +139,11 @@ impl ProjectGrant {
                 Some(text)
             }
             Action::Edit { old_text, new_text } => {
-                if old_text.len() > LIMIT || new_text.len() > LIMIT {
+                if old_text.contains('\0')
+                    || new_text.contains('\0')
+                    || old_text.len() > LIMIT
+                    || new_text.len() > LIMIT
+                {
                     return Err(ToolError::new("Edit exceeds 64 KiB."));
                 }
                 let change = workspace.prepare_edit(EditFileArgs {
@@ -128,6 +156,13 @@ impl ProjectGrant {
                 None
             }
         };
+        workspace.check_capability()?;
+        if text
+            .as_ref()
+            .is_some_and(|t| t.len() > LIMIT || t.contains('\0'))
+        {
+            return Err(ToolError::new("Choose text of at most 64 KiB."));
+        }
         Ok(Receipt { target, path, text })
     }
 }

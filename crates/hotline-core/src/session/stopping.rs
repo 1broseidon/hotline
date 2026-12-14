@@ -65,7 +65,7 @@ pub struct Stopped {
 }
 
 impl Room {
-    pub(super) fn closing(&self) -> bool {
+    pub(crate) fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
     }
 
@@ -119,6 +119,12 @@ impl Room {
             eprintln!(
                 "[stop] work was still holding the room after it was stopped; syncing anyway"
             );
+        }
+        let controller = lock(&self.space_controller).upgrade();
+        if let Some(remote) = controller
+            && let Err(error) = remote.stop_unwanted().await
+        {
+            eprintln!("[stop] an isolated computer still needs attention: {error}");
         }
         self.sync_all();
         Stopped {

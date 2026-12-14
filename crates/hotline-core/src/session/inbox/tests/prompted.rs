@@ -164,6 +164,7 @@ async fn a_credential_request_raised_in_a_quiet_turn_one_item_woke_names_it() {
     let log = scratch("prompted-credential");
     let mut bob = named("bob", "Bob", Some(Reach::Machine));
     bob.computer = Some(PersonaComputer {
+        workload: None,
         enabled: true,
         cpus: None,
         memory: None,

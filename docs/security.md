@@ -5847,3 +5847,29 @@ Run its opt-in simulator case on a Mac with Xcode and the iPhone 16 Pro
 runtime. It measures the rendered heading before and after the edit and
 checks the subscription on a separate, paired phone connection. A test
 driver controls the turn so no inference account is needed.
+
+### Space computer placement
+
+- Default off for hosts and teammates. A paired desktop can configure a
+  server. Offering a physical desktop and resuming work there require its
+  own window. Neither a phone nor an older owner grant can place work.
+  The ordinary persona editor cannot mint or replace a workload id.
+- Both ends check the Space root, signed admissions, current Home, live
+  link generation, enabled communications and membership. The host also
+  checks the named teammate on Home's roster. New work needs an explicit
+  offer. A stop invalidates the handle and advances the disk epoch.
+  Disconnect invalidates the route. A watcher stops the container, and a
+  cold start retries any shutdown the previous process could not confirm.
+- An isolated computer runs arbitrary code inside the locally installed
+  0.13.0 container image. Only offer capacity to a Home you trust.
+  A workload has 2 CPUs, 4 GiB of memory, private storage, no bind mounts,
+  and no shared login, passkey, host browser or desktop viewer. Runtime
+  isolation, networking and storage quotas remain the host's responsibility.
+  A runtime outage can delay shutdown. The host retains each disk, up to
+  eight in this trial. No person-supplied image or host path crosses a link.
+- The tests in `remote/tests/link/members/compute.rs` exercise the real
+  encrypted link and commands, including concurrent starts, interrupted
+  connections, changed admissions, missed stops and lost disks. The
+  opt-in Apple container test writes and reads a marker through MCP over
+  a stop and restart, then removes only its own verified fixture.
+

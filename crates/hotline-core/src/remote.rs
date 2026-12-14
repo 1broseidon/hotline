@@ -12,7 +12,7 @@ mod found;
 #[cfg(test)]
 pub(crate) use found::fake;
 mod link;
-pub(crate) use link::ProjectChannel;
+pub(crate) use link::{ComputeRoute, ProjectChannel};
 pub mod members;
 mod network;
 mod relay;
@@ -241,6 +241,7 @@ struct Receipt {
 pub struct Remote {
     root: PathBuf,
     access: Mutex<link::Access>,
+    compute: link::Compute,
     identity: CredentialFile,
     noise_identity: CredentialFile,
     /// The Ed25519 key this desk signs Space member records with.
@@ -772,7 +773,8 @@ impl Remote {
         let identity = files.file(root.join("remote-identity.json"));
         let noise_identity = files.file(root.join("remote-noise-identity.json"));
         let sign_identity = files.file(root.join("remote-sign-identity.json"));
-        Ok(Arc::new(Self {
+        let remote = Arc::new(Self {
+            compute: link::Compute::default(),
             root: root.to_path_buf(),
             identity,
             noise_identity,
@@ -808,7 +810,15 @@ impl Remote {
             found: found::Found::new(),
             #[cfg(test)]
             link_dials: Mutex::default(),
-        }))
+        });
+        if let Some(session) = remote
+            .agents
+            .as_ref()
+            .and_then(|a| a.parts.sessions.upgrade())
+        {
+            session.connect_controller(Arc::downgrade(&remote));
+        }
+        Ok(remote)
     }
     /// The generation this desk says it is.
     pub(crate) fn generation(&self) -> u32 {
@@ -925,6 +935,11 @@ impl Remote {
         Ok(self.status())
     }
     pub async fn restore(self: &Arc<Self>) {
+        // An interrupted start may have left an unowned computer on.
+        // Recover its disk locally before accepting new capacity.
+        if let Err(e) = self.stop_unwanted().await {
+            eprintln!("A hosted computer still needs attention. {e}");
+        }
         // A desk dials the links it made whether or not its own listener is
         // on: the other desk is the one being reached.
         self.restore_links();

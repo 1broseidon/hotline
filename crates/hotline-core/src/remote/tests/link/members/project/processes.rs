@@ -403,9 +403,10 @@ async fn trial(test: &str, preview: bool) {
         let activity = studio.remote.watch_access();
         tokio::time::timeout(Duration::from_secs(180), async {
             loop {
-                if server.child.try_wait().unwrap().is_some() {
-                    panic!("the server exited before {action}");
-                }
+                assert!(
+                    server.child.try_wait().unwrap().is_none(),
+                    "the server exited before {action}"
+                );
                 if activity
                     .borrow()
                     .iter()

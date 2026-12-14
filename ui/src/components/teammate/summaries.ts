@@ -43,7 +43,7 @@ export function reachSummary(persona: Pick<Persona, "id" | "cwd" | "folders" | "
 }
 
 /** "On" or "Off": whether it has a computer of its own. */
-export const computerSummary = (persona: Pick<Persona, "computer">): string => (persona.computer?.enabled === true ? "On" : "Off");
+export const computerSummary = (persona: Pick<Persona, "computer">): string => (persona.computer?.enabled === true ? (persona.computer.workload ? "Space" : "On") : "Off");
 
 /** "2 given", or "None given": the stored secrets it may use. */
 export function secretsSummary(persona: Pick<Persona, "secretGrants" | "secrets">): string {

@@ -1169,6 +1169,7 @@ async fn computer_room_with(
     let mut ada = persona("ada");
     ada.cwd = cwd.to_string_lossy().into_owned();
     ada.computer = Some(PersonaComputer {
+        workload: None,
         cpus: None,
         enabled: true,
         image: pinned.then(|| format!("hotline-computer:{tag}")),

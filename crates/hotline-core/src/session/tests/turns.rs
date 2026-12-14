@@ -743,6 +743,7 @@ async fn a_computer_that_cannot_start_leaves_the_teammate_answering_without_one(
         .to_string_lossy()
         .into_owned();
     ada.computer = Some(PersonaComputer {
+        workload: None,
         cpus: None,
         enabled: true,
         image: None,

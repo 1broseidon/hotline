@@ -220,6 +220,7 @@ impl Desk {
     /// Remote is opened over the desk, so whoever opens it adds it.
     pub fn parts(&self) -> crate::wire::Parts {
         crate::wire::Parts {
+            sessions: Arc::downgrade(&self.room),
             voice: Some(self.voice.clone()),
             remote: Weak::new(),
             links: Some(self.room.links()),

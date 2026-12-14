@@ -171,7 +171,12 @@ function ComputerPage({ persona, roster, onShowCollaboration }: PageProps) {
 	const { busy, refusal, save, told } = useTeammateSave(persona, roster);
 	return (
 		<Body refusal={refusal}>
-			<ComputerRows personaId={persona.id} computer={persona.computer} disabled={busy} onChange={(computer) => save({ computer })} />
+			{persona.computer?.workload ? (
+				<>
+					<h3 className="label">Space computer · {persona.computer.enabled ? "On" : "Off"}</h3>
+					<p className="hint">Manage this computer in Settings → Desks → Space computers. Its files stay on its host desk. Shared folders and saved credentials stay here.</p>
+				</>
+			) : <ComputerRows personaId={persona.id} computer={persona.computer} disabled={busy} onChange={(computer) => save({ computer })} />}
 			{told?.under === "computer" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 		</Body>
 	);

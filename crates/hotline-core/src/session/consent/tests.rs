@@ -24,6 +24,7 @@ fn bob() -> Persona {
         server_ids: vec!["docs".into()],
     };
     bob.computer = Some(PersonaComputer {
+        workload: None,
         enabled: true,
         image: None,
         memory: None,

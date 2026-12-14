@@ -25,6 +25,9 @@
 //! refusal from the desk that was linked with means it ended the link, and
 //! the desk that made it ends it too; the other way it only stops dialling
 //! back, as a desk too old to know its key would refuse it too.
+mod compute;
+pub(super) use compute::Compute;
+pub(crate) use compute::Route as ComputeRoute;
 mod membership;
 mod project;
 pub(super) use project::Access;

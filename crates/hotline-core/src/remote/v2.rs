@@ -787,6 +787,9 @@ impl Remote {
                 };
                 remote.sweep_unconfirmed(now());
                 remote.sweep_space_grants();
+                // Retry shutdown after a runtime outage. A stopped handle
+                // cannot be reused while waiting for the runtime.
+                let _ = remote.stop_unwanted().await;
             }
         });
     }

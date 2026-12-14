@@ -87,6 +87,7 @@ fn persona(id: &str, cwd: &str) -> Persona {
         web_search_policy: None,
         folders: None,
         computer: Some(PersonaComputer {
+            workload: None,
             enabled: true,
             image: Some("hotline-computer:test".into()),
             memory: None,
@@ -1093,6 +1094,7 @@ fn a_computer_tool_is_named_computer_underscore_underscore() {
 fn the_image_is_the_teammates_else_the_rooms_else_the_pin() {
     let mut ada = persona("ada", "/tmp");
     ada.computer = Some(PersonaComputer {
+        workload: None,
         enabled: true,
         image: None,
         memory: None,
@@ -1107,6 +1109,7 @@ fn the_image_is_the_teammates_else_the_rooms_else_the_pin() {
         "room/image:1"
     );
     ada.computer = Some(PersonaComputer {
+        workload: None,
         enabled: true,
         image: Some("  own/image:2  ".into()),
         memory: None,

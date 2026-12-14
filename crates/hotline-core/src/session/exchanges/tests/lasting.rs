@@ -188,6 +188,7 @@ async fn a_request_outlives_its_recipients_session_rebuilt_for_a_computer_or_a_s
         enrol(&log, &persona("ada"));
         let mut bob = persona("bob");
         bob.computer = Some(PersonaComputer {
+            workload: None,
             cpus: None,
             enabled: true,
             image: None,

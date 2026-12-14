@@ -314,6 +314,44 @@ pub(crate) async fn run(
         Command::SpacesConvertProof { .. } | Command::SpacesTie { .. } => {
             Err("This command requires a paired desktop.".into())
         }
+        Command::SpacesComputers {} => Ok(json!(remote(parts)?.space_computers().await?)),
+        Command::SpacesOffer {
+            root,
+            home,
+            enabled,
+        } => {
+            remote(parts)?.offer_space(&root, &home, enabled).await?;
+            Ok(Value::Null)
+        }
+        Command::SpacesStopHosted { workload } => {
+            remote(parts)?.pause_hosted(&workload).await?;
+            Ok(Value::Null)
+        }
+        Command::SpacesResumeHosted { workload } => {
+            remote(parts)?.resume_hosted(&workload).await?;
+            Ok(Value::Null)
+        }
+        Command::SpacesPlace {
+            root,
+            persona_id,
+            workload,
+            pin,
+            enabled,
+        } => {
+            let held = room.policy_update_lock().lock_owned().await;
+            let current = persona::living(log, &persona_id)?;
+            let computer = remote(parts)?
+                .plan_computer(&root, &current, workload.as_deref(), pin, enabled)
+                .await?;
+            persona::apply_persona_update_locked(
+                log,
+                room,
+                &persona_id,
+                &json!({"computer":computer}),
+                held,
+            )
+            .await
+        }
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
         Command::DesksGrant {
             teammate,

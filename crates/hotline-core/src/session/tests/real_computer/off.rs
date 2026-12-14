@@ -289,6 +289,7 @@ async fn turning_a_real_computer_off_stops_it_before_the_answer_and_on_brings_th
     teammate.reach = Some(crate::contract::Reach::Workspace);
     teammate.cwd = work.to_string_lossy().into_owned();
     teammate.computer = Some(PersonaComputer {
+        workload: None,
         cpus: None,
         enabled: true,
         image: Some(image.clone()),

@@ -1,0 +1,419 @@
+//! Real Space and encrypted links. All but the opt-in container trial
+//! replace only the local runtime executable and its loopback MCP peer.
+use super::*;
+use crate::computer::{Computer, fixtures};
+use crate::contract::{ComputerState, HostPin, HostState, Persona};
+use crate::remote::ComputeRoute;
+use axum::http::{HeaderMap, Method};
+
+async fn pair() -> (Linked, Linked, HostPin, HostPin, String) {
+    let home = desk("ada", "Ada").await;
+    crate::spaces::ensure(&home.log).unwrap();
+    home.remote.found_members().unwrap();
+    let host = server("bob", "Bob").await;
+    linked_by(&home, &host).await;
+    until("host and Home have live signed rosters", || {
+        knows_on(&home, &id(&host), "Bob") && knows_on(&host, &id(&home), "Ada")
+    })
+    .await;
+    let view = home.remote.space_computers().await.unwrap();
+    assert_eq!(view.home, Some(id(&home)));
+    assert!(!view.offering);
+    let member = |desk: &Linked| {
+        let row = view.hosts.iter().find(|m| m.id == id(desk)).unwrap();
+        HostPin {
+            desk: row.id.clone(),
+            admission: row.admission.clone(),
+        }
+    };
+    let p = member(&host);
+    let me = member(&home);
+    (home, host, me, p, view.root)
+}
+
+async fn configure(home: &Linked, root: &str, pin: Option<HostPin>) -> (Persona, String) {
+    let mut person = crate::room::roster(&home.log).remove(0);
+    let computer = home
+        .remote
+        .plan_computer(root, &person, None, pin, true)
+        .await
+        .unwrap();
+    let workload = computer.workload.clone().unwrap();
+    person.computer = Some(computer);
+    crate::room::append_persona(&home.log, &person).unwrap();
+    (person, workload)
+}
+
+async fn fake(desk: &Linked) -> tokio::task::JoinHandle<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dir = desk.root.path();
+    fixtures::fake_runtime(dir, listener.local_addr().unwrap().port());
+    let script = fs::read_to_string(dir.join("docker")).unwrap().replace(
+        "info) echo '[]'",
+        r#"info) echo '{"NCPU":4,"MemTotal":8589934592}'"#,
+    );
+    fixtures::write_script(dir, "docker", &script);
+    fs::write(dir.join("state"), "absent").unwrap();
+    desk.remote
+        .install_host_runtime(Computer::with_path(dir.as_os_str()));
+    let token = dir.join("state.envtoken");
+    let app = axum::Router::new()
+        .route("/health", axum::routing::get(|| async { "OK" }))
+        .route(
+            "/mcp",
+            axum::routing::post(move |headers: HeaderMap, body: String| async move {
+                let value: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(
+                    headers["authorization"].to_str().unwrap(),
+                    format!("Bearer {}", fs::read_to_string(&token).unwrap())
+                );
+                assert_eq!(value["method"], "tools/list");
+                assert!(headers.get("x-private").is_none());
+                (
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    json!({"jsonrpc":"2.0","id":value["id"],"result":{"tools":[]}}).to_string(),
+                )
+            }),
+        );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() })
+}
+
+async fn list(route: &ComputeRoute) -> Result<String, String> {
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", "Bearer home-not-for-host".parse().unwrap());
+    headers.insert("x-private", "private".parse().unwrap());
+    let reply = route
+        .dispatch(
+            &Method::POST,
+            &headers,
+            br#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        )
+        .await?;
+    assert!(reply.status().is_success());
+    let bytes = axum::body::to_bytes(reply.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).map_err(message)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_starts_one_disk_and_a_private_bearer() {
+    let (home, host, me, pin, root) = pair().await;
+    let runtime = fake(&host).await;
+    let (ada, work) = configure(&home, &root, None).await;
+    let unavailable = home.remote.computer_route(&ada, &work).await.err().unwrap();
+    assert!(unavailable.contains("No desk"), "{unavailable}");
+    assert!(host.remote.offer_space(&root, &pin, true).await.is_err());
+    assert!(
+        host.remote
+            .offer_space("some-other-space", &me, true)
+            .await
+            .is_err()
+    );
+    host.remote.offer_space(&root, &me, true).await.unwrap();
+    let check = home.remote.space_computers().await.unwrap();
+    assert_eq!(
+        check
+            .hosts
+            .iter()
+            .find(|h| h.id == id(&host))
+            .unwrap()
+            .state,
+        HostState::Available
+    );
+    let (one, two) = tokio::join!(
+        home.remote.computer_route(&ada, &work),
+        home.remote.computer_route(&ada, &work)
+    );
+    let one = one.unwrap();
+    let two = two.unwrap();
+    assert!(list(&one).await.unwrap().contains("tools"));
+    assert_eq!(
+        home.room.computer_status("ada").await.unwrap().state,
+        ComputerState::Running
+    );
+    let status = home.room.computer_status("ada").await.unwrap();
+    assert!(status.viewer.is_none() && status.url.is_none());
+    assert!(
+        home.remote
+            .plan_computer(&root, &ada, Some(&work), Some(me.clone()), true)
+            .await
+            .is_err()
+    );
+    assert!(
+        home.remote
+            .computer_route(&ada, &Uuid::new_v4().to_string())
+            .await
+            .is_err()
+    );
+    let commands = || fs::read_to_string(host.root.path().join("argv.log")).unwrap();
+    assert_eq!(
+        commands()
+            .lines()
+            .filter(|l| l.starts_with("create "))
+            .count(),
+        1
+    );
+    assert!(!commands().contains("hotline-nix-glibc"));
+    assert!(!commands().contains(&ada.cwd));
+    home.room.computer_stop("ada").await.unwrap();
+    assert!(list(&two).await.is_err());
+    let restarted = home.remote.computer_route(&ada, &work).await.unwrap();
+    assert!(list(&restarted).await.is_ok());
+    assert!(list(&one).await.is_err());
+    assert_eq!(
+        commands()
+            .lines()
+            .filter(|l| l.starts_with("create "))
+            .count(),
+        1
+    );
+    assert!(!commands().lines().any(|l| l.starts_with("rm ")));
+    host.remote.pause_hosted(&work).await.unwrap();
+    assert!(list(&restarted).await.is_err());
+    assert!(home.remote.computer_route(&ada, &work).await.is_err());
+    assert!(
+        home.remote.space_computers().await.unwrap().teammates[0]
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("paused"))
+    );
+    assert!(host.remote.space_computers().await.unwrap().hosted[0].paused);
+    host.remote.resume_hosted(&work).await.unwrap();
+    let resumed = home.remote.computer_route(&ada, &work).await.unwrap();
+    assert!(list(&resumed).await.is_ok());
+    host.remote.offer_space(&root, &me, false).await.unwrap();
+    assert!(list(&resumed).await.is_err());
+    assert!(list(&restarted).await.is_err());
+    assert_eq!(
+        fs::read_to_string(host.root.path().join("state"))
+            .unwrap()
+            .trim(),
+        "stopped"
+    );
+    assert!(home.remote.computer_route(&ada, &work).await.is_err());
+    assert_eq!(
+        home.remote.space_computers().await.unwrap().teammates[0].host,
+        Some(pin.desk)
+    );
+    runtime.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pin_waits_through_sleep_and_the_reservation_survives_reopening_home() {
+    let (home, host, me, pin, root) = pair().await;
+    let runtime = fake(&host).await;
+    host.remote.offer_space(&root, &me, true).await.unwrap();
+    let (ada, work) = configure(&home, &root, Some(pin.clone())).await;
+    let route = home.remote.computer_route(&ada, &work).await.unwrap();
+    assert!(list(&route).await.is_ok());
+    home.room.computer_stop("ada").await.unwrap();
+    runtime.abort();
+    let sleeping = put_to_sleep(host, &[&id(&home)]).await;
+    until("offline pin", || {
+        home.room.links().live_generation(&pin.desk).is_none()
+    })
+    .await;
+    assert!(home.remote.computer_route(&ada, &work).await.is_err());
+    assert!(list(&route).await.is_err());
+    let view = home.remote.space_computers().await.unwrap();
+    assert_eq!(view.teammates[0].pin, Some(pin.desk.clone()));
+    assert!(
+        view.teammates[0]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("reconnect")
+    );
+    let home = put_to_sleep(home, &[&pin.desk]).await.wake().await;
+    assert!(home.remote.computer_route(&ada, &work).await.is_err());
+    let host = sleeping.wake_server().await;
+    until("pin is back", || knows_on(&home, &id(&host), "Bob")).await;
+    let runtime = fake(&host).await;
+    // The test runtime rebooted with its disk absent. The original
+    // assignment must be retained. Recreating it would lose stored work.
+    assert!(home.remote.computer_route(&ada, &work).await.is_err());
+    assert_eq!(
+        home.remote.space_computers().await.unwrap().teammates[0].host,
+        Some(pin.desk)
+    );
+    let args = fs::read_to_string(host.root.path().join("argv.log")).unwrap();
+    assert_eq!(args.lines().filter(|l| l.starts_with("create ")).count(), 1);
+    runtime.abort();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the locally installed 0.13.0 Apple container image and an isolated test workload"]
+async fn a_hosted_apple_container_serves_mcp_and_keeps_its_original_disk() {
+    let (home, host, me, pin, root) = pair().await;
+    std::os::unix::fs::symlink(
+        "/usr/local/bin/container",
+        host.root.path().join("container"),
+    )
+    .unwrap();
+    host.remote
+        .install_host_runtime(Computer::with_path(host.root.path().as_os_str()));
+    host.remote.offer_space(&root, &me, true).await.unwrap();
+    let (ada, work) = configure(&home, &root, Some(pin)).await;
+    let result: Result<(), String> = async {
+        let first = home.remote.computer_route(&ada, &work).await?;
+        disk_probe(&first, true).await?;
+        home.room.computer_stop("ada").await?;
+        let again = home.remote.computer_route(&ada, &work).await?;
+        disk_probe(&again, false).await?;
+        if list(&first).await.is_ok() {
+            return Err("old handle was still live".into());
+        }
+        Ok(())
+    }
+    .await;
+    let shutdown = host.remote.offer_space(&root, &me, false).await;
+    host.remote.discard_fixture(&work).await;
+    shutdown.unwrap();
+    result.unwrap();
+}
+
+#[cfg(target_os = "macos")]
+async fn disk_probe(route: &ComputeRoute, write: bool) -> Result<(), String> {
+    let mut headers = HeaderMap::new();
+    let command = if write {
+        "printf 'retained-%s' 'PrivateDisk' > ~/proof && echo saved"
+    } else {
+        "cat ~/proof"
+    };
+    for body in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"trial","version":"1"}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"shell","arguments":{"action":"exec","command":command,"wait_ms":5000}}}),
+    ] {
+        let reply = route
+            .dispatch(&Method::POST, &headers, body.to_string().as_bytes())
+            .await?;
+        if !reply.status().is_success() {
+            return Err(format!(
+                "{} failed with HTTP {}",
+                body["method"],
+                reply.status()
+            ));
+        }
+        if let Some(session) = reply.headers().get("mcp-session-id") {
+            headers.insert("mcp-session-id", session.clone());
+        }
+        headers.insert("mcp-protocol-version", "2025-06-18".parse().unwrap());
+        let bytes = axum::body::to_bytes(reply.into_body(), 1024 * 1024)
+            .await
+            .map_err(message)?;
+        let s = String::from_utf8_lossy(&bytes);
+        let want = match body["id"].as_i64() {
+            Some(1) => "protocolVersion",
+            Some(2) => "shell",
+            Some(3) if write => "saved",
+            Some(3) => "retained-PrivateDisk",
+            _ => continue,
+        };
+        if !s.contains(want) {
+            return Err(format!(
+                "{} did not return the expected marker ({} bytes)",
+                body["method"],
+                bytes.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn losing_the_link_stops_work_even_if_the_host_stays_awake() {
+    let (home, host, me, pin, root) = pair().await;
+    let runtime = fake(&host).await;
+    host.remote.offer_space(&root, &me, true).await.unwrap();
+    let (ada, work) = configure(&home, &root, Some(pin.clone())).await;
+    let first = home.remote.computer_route(&ada, &work).await.unwrap();
+    assert!(list(&first).await.is_ok());
+    let sleeping = put_to_sleep(home, &[&pin.desk]).await;
+    let state = host.root.path().join("state");
+    until("computer stops when Home disappears", || {
+        fs::read_to_string(&state).unwrap_or_default().trim() == "stopped"
+    })
+    .await;
+    assert!(list(&first).await.is_err());
+    let home = sleeping.wake().await;
+    until("Home reconnected", || {
+        knows_on(&host, &me.desk, "Ada") && knows_on(&home, &pin.desk, "Bob")
+    })
+    .await;
+    let again = home.remote.computer_route(&ada, &work).await.unwrap();
+    assert!(list(&again).await.is_ok());
+    assert!(list(&first).await.is_err());
+    assert_eq!(
+        fs::read_to_string(host.root.path().join("argv.log"))
+            .unwrap()
+            .lines()
+            .filter(|l| l.starts_with("create "))
+            .count(),
+        1
+    );
+    home.room.computer_stop("ada").await.unwrap();
+    runtime.abort();
+}
+
+async fn owner_command(desk: &Linked, cmd: &str, params: Value) -> Result<Value, String> {
+    let agents = desk.remote.agents().unwrap();
+    let mut parts = agents.parts.clone();
+    parts.remote = Arc::downgrade(&desk.remote);
+    let command = serde_json::from_value(json!({"cmd":cmd,"params":params})).unwrap();
+    crate::wire::commands::run(command, &desk.log, &agents.room, &parts).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_placement_picker_can_select_the_workload_and_off_stops_it() {
+    let (home, host, me, pin, root) = pair().await;
+    let runtime = fake(&host).await;
+    owner_command(
+        &host,
+        "spaces.offer",
+        json!({"root":root,"home":me,"enabled":true}),
+    )
+    .await
+    .unwrap();
+    let place = json!({"root":root,"personaId":"ada","enabled":true,"pin":pin});
+    owner_command(&home, "spaces.place", place.clone())
+        .await
+        .unwrap();
+    let view = owner_command(&home, "spaces.computers", json!({}))
+        .await
+        .unwrap();
+    let work = view["teammates"][0]["workload"].as_str().unwrap();
+    assert!(owner_command(&home, "spaces.place", place).await.is_err());
+    assert!(
+        owner_command(
+            &home,
+            "persona.update",
+            json!({"id":"ada","patch":{"computer":{"enabled":true}}})
+        )
+        .await
+        .is_err()
+    );
+    let ada = crate::room::roster(&home.log).remove(0);
+    assert!(home.room.computer_up("ada", |_| {}).await.is_err());
+    let route = home.remote.computer_route(&ada, work).await.unwrap();
+    assert!(list(&route).await.is_ok());
+    owner_command(
+        &home,
+        "spaces.place",
+        json!({"root":root,"personaId":"ada","enabled":false,"workload":work}),
+    )
+    .await
+    .unwrap();
+    assert!(list(&route).await.is_err());
+    assert!(home.remote.computer_route(&ada, work).await.is_err());
+    assert_eq!(
+        fs::read_to_string(host.root.path().join("state"))
+            .unwrap()
+            .trim(),
+        "stopped"
+    );
+    runtime.abort();
+}

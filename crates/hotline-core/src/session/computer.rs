@@ -4,7 +4,45 @@
 
 use super::*;
 
+fn workload(persona: &Persona) -> Option<&str> {
+    persona.computer.as_ref()?.workload.as_deref()
+}
+
 impl Room {
+    pub(crate) fn connect_controller(&self, controller: Weak<crate::remote::Remote>) {
+        *lock(&self.space_controller) = controller;
+    }
+
+    fn controller(&self) -> Result<Arc<crate::remote::Remote>, String> {
+        lock(&self.space_controller)
+            .upgrade()
+            .ok_or_else(|| "Waiting for Home to reconnect.".into())
+    }
+
+    async fn space_grant(
+        &self,
+        persona: &Persona,
+        id: &str,
+        driving: &Driving,
+    ) -> Result<Vec<mcp::McpServer>, String> {
+        let lease = driving.lease.clone();
+        lease.check()?;
+        let route = self.controller()?.computer_route(persona, id).await?;
+        lease.check()?;
+        let gate = crate::computer::gate::serve_space(
+            route,
+            self.computer_leases.clone(),
+            &persona.id,
+            driving.holder.clone(),
+            move || lease.is_current(),
+        )
+        .await
+        .map_err(|_| "The Space computer could not be connected.")?;
+        Ok(vec![crate::computer::mcp_server(
+            &crate::computer::Ready::new(gate.url, gate.token),
+        )])
+    }
+
     /// What this start does about the teammate's computer.
     ///
     /// The computer is brought up on its own task. When it is up without a
@@ -24,6 +62,12 @@ impl Room {
             .is_some_and(|computer| computer.enabled)
         {
             return ComputerAtStart::NotWanted;
+        }
+        if let Some(id) = workload(persona) {
+            return match self.space_grant(persona, id, driving).await {
+                Ok(grant) => ComputerAtStart::Attached(grant),
+                Err(reason) => ComputerAtStart::Unavailable(reason),
+            };
         }
         // A computer opens its folders by path; refused here, the teammate
         // starts without one and is told why.
@@ -289,6 +333,9 @@ impl Room {
         {
             return Ok(Vec::new());
         }
+        if let Some(id) = workload(persona) {
+            return self.space_grant(persona, id, driving).await;
+        }
         self.computer_overlap(persona)?;
         let ready = self
             .computer_up(&persona.id, self.pull_reporter(&persona.id))
@@ -402,6 +449,9 @@ impl Room {
         let persona = room::personas(&events)
             .into_iter()
             .find(|persona| persona.id == persona_id);
+        if let Some(id) = persona.as_ref().and_then(workload) {
+            return self.controller()?.assignment_status(persona_id, id).await;
+        }
         let mut status = self
             .computers
             .status(
@@ -445,6 +495,12 @@ impl Room {
     /// no session running the container simply goes, and the next start
     /// makes the new one.
     pub async fn computer_update(self: &Arc<Self>, persona_id: &str) -> Result<(), String> {
+        if self
+            .persona(persona_id)
+            .is_ok_and(|p| workload(&p).is_some())
+        {
+            return Err("Manage this computer under Settings → Desks → Space computers. Its disk stays on the host.".into());
+        }
         let persona = self.persona(persona_id)?;
         self.computer_links.forget_update_failure(persona_id);
         let old = self.computer_status(persona_id).await?.release;
@@ -512,6 +568,12 @@ impl Room {
     }
 
     pub async fn computer_restart(self: &Arc<Self>, persona_id: &str) -> Result<(), String> {
+        if self
+            .persona(persona_id)
+            .is_ok_and(|p| workload(&p).is_some())
+        {
+            return Err("Manage this computer under Settings → Desks → Space computers. Its disk stays on the host.".into());
+        }
         self.persona(persona_id)?;
         if !lock(&self.sessions).contains_key(persona_id) {
             return self.computer_stop(persona_id).await;
@@ -673,6 +735,22 @@ impl Room {
     }
 
     pub async fn computer_stop(&self, persona_id: &str) -> Result<(), String> {
+        if self
+            .persona(persona_id)
+            .is_ok_and(|p| workload(&p).is_some())
+        {
+            return self
+                .controller()?
+                .stop_assignment(persona_id)
+                .await
+                .and_then(|ok| {
+                    if ok {
+                        Ok(())
+                    } else {
+                        Err("The Space computer assignment is missing.".into())
+                    }
+                });
+        }
         self.computers
             .stop(
                 persona_id,
@@ -705,6 +783,11 @@ impl Room {
         persona_id: &str,
         taken: crate::computer::Taken,
     ) -> Result<(), String> {
+        if let Ok(controller) = self.controller()
+            && controller.stop_assignment(persona_id).await?
+        {
+            return Ok(());
+        }
         self.computer_taken_away_within(persona_id, taken, TAKEN_AWAY_WAIT)
             .await
     }
@@ -796,6 +879,12 @@ impl Room {
     }
 
     pub async fn computer_remove(&self, persona_id: &str) -> Result<(), String> {
+        if self
+            .persona(persona_id)
+            .is_ok_and(|p| workload(&p).is_some())
+        {
+            return Err("Manage this computer under Settings → Desks → Space computers. Its disk stays on the host.".into());
+        }
         self.computers
             .remove(
                 persona_id,

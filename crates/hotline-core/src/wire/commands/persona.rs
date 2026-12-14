@@ -89,6 +89,13 @@ pub(crate) fn drafted_persona(
         let worn = face::own_bubble(seed).name;
         (worn != face::own_bubble(&id).name).then(|| worn.to_string())
     });
+    if draft
+        .computer
+        .as_ref()
+        .is_some_and(|c| c.workload.is_some())
+    {
+        return Err("Choose a Space computer after adding the teammate.".into());
+    }
     let persona = Persona {
         cwd_identity,
         node: None,
@@ -306,6 +313,7 @@ pub(super) async fn mobile_persona_computer(
         }
     }
     let mut computer = persona.computer.unwrap_or(PersonaComputer {
+        workload: None,
         enabled: false,
         image: None,
         memory: None,
@@ -313,6 +321,10 @@ pub(super) async fn mobile_persona_computer(
         pids: None,
         mounts: None,
     });
+    if computer.workload.is_some() && (memory.is_some() || cpus.is_some() || enabled != Some(false))
+    {
+        return Err("Use Space computers on Home to change this computer.".into());
+    }
     if let Some(enabled) = enabled {
         computer.enabled = enabled;
     }
@@ -465,6 +477,14 @@ pub(super) async fn apply_persona_update(
         return Err(USE_MODE_PICKER.to_string());
     }
     let held = room.policy_update_lock().lock_owned().await;
+    if let Some(next) = patch.get("computer")
+        && (next.get("workload").is_some()
+            || living(log, id)?
+                .computer
+                .is_some_and(|c| c.workload.is_some()))
+    {
+        return Err("Use Space computers on Home to change this computer.".into());
+    }
     apply_persona_update_locked(log, room, id, patch, held).await
 }
 
@@ -508,7 +528,7 @@ pub(super) async fn apply_persona_update(
 /// teammate's session as any start is, a failure included. A phone gives up
 /// on an answer after twenty seconds, and a computer coming up takes longer
 /// than that.
-async fn apply_persona_update_locked(
+pub(super) async fn apply_persona_update_locked(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
     id: &str,
@@ -693,6 +713,22 @@ pub(super) fn update_persona(
 
     let mut updated: Persona = serde_json::from_value(record)
         .map_err(|error| format!("That patch does not leave a teammate behind: {error}."))?;
+    if updated
+        .computer
+        .as_ref()
+        .is_some_and(|c| c.workload.is_some() && c.enabled)
+        && ((updated.folders != previous.folders
+            && updated.folders.as_ref().is_some_and(|v| !v.is_empty()))
+            || (updated.secret_grants != previous.secret_grants
+                && updated
+                    .secret_grants
+                    .as_ref()
+                    .is_some_and(|v| !v.is_empty()))
+            || (updated.secrets != previous.secrets
+                && updated.secrets.as_ref().is_some_and(|v| !v.is_empty())))
+    {
+        return Err("Turn off the Space computer before sharing folders or credentials.".into());
+    }
     if patch.get("cwd").is_some() {
         (updated.cwd, updated.cwd_identity) = kept_cwd(std::mem::take(&mut updated.cwd))?;
     }

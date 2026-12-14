@@ -51,10 +51,19 @@ const TEAMMATES_MAX: usize = 200;
 /// `members`, its Space's member list (`federation.members`), which only a
 /// member of that list is ever sent.
 /// A desk older than a word says nothing of it, and is sent none of it.
-pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK, MEMBERS, DESK_MCP];
+pub const FEATURES: &[&str] = &[
+    "asides",
+    INBOX,
+    COMMS,
+    DIALS_BACK,
+    MEMBERS,
+    DESK_MCP,
+    SPACE_COMPUTE,
+];
 
 /// Understands desk MCP requests. This advertises no local grant.
 pub const DESK_MCP: &str = "desk-mcp-v1";
+pub const SPACE_COMPUTE: &str = "space-computer-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";

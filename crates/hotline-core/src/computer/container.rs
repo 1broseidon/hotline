@@ -60,6 +60,18 @@ pub(super) fn create_args(
     cwd: &str,
     persona: &Persona,
 ) -> Result<Vec<String>, String> {
+    creation(runtime, name, image, &persona.id, Some((cwd, persona)))
+}
+
+/// Space computers have isolated disks and no host directory. Sharing
+/// creation flags keeps the same image hardening for the two kinds.
+pub(super) fn creation(
+    runtime: Runtime,
+    name: &str,
+    image: &str,
+    id: &str,
+    local: Option<(&str, &Persona)>,
+) -> Result<Vec<String>, String> {
     let mut args = vec![
         "create".to_string(),
         "--name".to_string(),
@@ -86,11 +98,14 @@ pub(super) fn create_args(
             "--security-opt".into(),
             "no-new-privileges".into(),
             "--pids-limit".into(),
-            pids_of(persona),
+            local.map_or_else(|| DEFAULT_PIDS.to_string(), |(_, p)| pids_of(p)),
         ]);
     }
-    let memory = memory_of(persona)?;
-    let cpus = cpus_of(persona, runtime)?;
+    let (memory, cpus) = if let Some((_, p)) = local {
+        (memory_of(p)?, cpus_of(p, runtime)?)
+    } else {
+        (DEFAULT_MEMORY.to_owned(), Some("2".to_owned()))
+    };
     args.extend([
         "--memory".into(),
         memory.clone(),
@@ -105,17 +120,25 @@ pub(super) fn create_args(
     if runtime != Runtime::AppleContainer {
         args.extend([
             "-v".into(),
-            format!("{}:{HOME_MOUNT}", home_volume(&persona.id)),
+            format!("{}:{HOME_MOUNT}", home_volume(id)),
             "-v".into(),
-            format!("{NIX_VOLUME}:{NIX_MOUNT}"),
+            if local.is_some() {
+                format!("{NIX_VOLUME}:{NIX_MOUNT}")
+            } else {
+                format!("hotline-store-{id}:{NIX_MOUNT}")
+            },
             "-v".into(),
-            format!("{}:{SCRATCH_MOUNT}", scratch_volume(&persona.id)),
+            format!("{}:{SCRATCH_MOUNT}", scratch_volume(id)),
         ]);
     }
-    for mount in mount_args(persona)? {
-        args.extend(["-v".into(), mount]);
-    }
-    let folders = folder_mount_args(persona)?;
+    let folders = if let Some((_, persona)) = local {
+        for mount in mount_args(persona)? {
+            args.extend(["-v".into(), mount]);
+        }
+        folder_mount_args(persona)?
+    } else {
+        Vec::new()
+    };
     for mount in &folders {
         args.extend(["-v".into(), mount.clone()]);
     }
@@ -137,10 +160,11 @@ pub(super) fn create_args(
         format!("{LIMITS_ENV}={}", limits_record(&memory, cpus.as_deref())),
         "--label".into(),
         format!("{RELEASE_LABEL}={}", release_of(image)),
-        "-v".into(),
-        format!("{cwd}:{WORKSPACE_MOUNT}"),
-        image.into(),
     ]);
+    if let Some((cwd, _)) = local {
+        args.extend(["-v".into(), format!("{cwd}:{WORKSPACE_MOUNT}")]);
+    }
+    args.push(image.into());
     Ok(args)
 }
 

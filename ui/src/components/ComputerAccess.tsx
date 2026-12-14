@@ -1,3 +1,4 @@
+import { visibleWords } from "./deskWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useDesks, wireFor } from "../desks";
 import type { DeskAccess, DeskGrant, DeskOperation, DeskPolicy, DeskTeammate } from "../generated/contract";
@@ -10,12 +11,6 @@ import { AddRow, Footnote, Glyph, MoreKey, PrimaryButton, Row, SwitchRow, TextKe
 const policies = [{ id: "ask", name: "Ask every time" }, { id: "always", name: "Always allow" }];
 const verbs: Record<string, string> = { read: "Read", ls: "List files in", search: "Search", edit: "Edit", preview: "Build and share a preview of" };
 const states: Record<string, string> = { done: "Completed", denied: "Declined", failed: "Failed", cancelled: "Stopped", uncertain: "Check the result" };
-
-// A desk name, file name or edit could itself contain layout controls.
-// Show their codepoints instead of letting them reorder the question.
-function visibleWords(words: string): string {
-	return words.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu, (letter) => `⟨U+${letter.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}⟩`);
-}
 
 function local() {
 	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) throw new Error("Open this computer’s desk to manage access.");

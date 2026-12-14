@@ -362,6 +362,7 @@ pub(crate) struct Gate {
 }
 
 struct Shared {
+    space: Option<crate::remote::ComputeRoute>,
     client: reqwest::Client,
     origin: String,
     /// The computer's MCP path, the one path the gate forwards.
@@ -382,10 +383,49 @@ pub(crate) async fn serve(
     holder: Holder,
     alive: impl Fn() -> bool + Send + Sync + 'static,
 ) -> std::io::Result<Gate> {
-    let parsed = url::Url::parse(&upstream.url)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    let origin = parsed.origin().ascii_serialization();
-    let path = parsed.path().to_string();
+    listen(Upstream::Here(upstream), leases, persona_id, holder, alive).await
+}
+
+enum Upstream<'a> {
+    Here(&'a super::Ready),
+    Space(crate::remote::ComputeRoute),
+}
+
+pub(crate) async fn serve_space(
+    upstream: crate::remote::ComputeRoute,
+    leases: Arc<Leases>,
+    persona_id: &str,
+    holder: Holder,
+    alive: impl Fn() -> bool + Send + Sync + 'static,
+) -> std::io::Result<Gate> {
+    listen(Upstream::Space(upstream), leases, persona_id, holder, alive).await
+}
+
+async fn listen(
+    upstream: Upstream<'_>,
+    leases: Arc<Leases>,
+    persona_id: &str,
+    holder: Holder,
+    alive: impl Fn() -> bool + Send + Sync + 'static,
+) -> std::io::Result<Gate> {
+    let (space, origin, path, bearer) = match upstream {
+        Upstream::Here(upstream) => {
+            let parsed = url::Url::parse(&upstream.url)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+            (
+                None,
+                parsed.origin().ascii_serialization(),
+                parsed.path().to_string(),
+                upstream.token.clone(),
+            )
+        }
+        Upstream::Space(route) => (
+            Some(route),
+            String::new(),
+            "/mcp".to_string(),
+            String::new(),
+        ),
+    };
     let token = uuid::Uuid::new_v4().to_string();
     let alive: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(alive);
     let state = Arc::new(Shared {
@@ -394,7 +434,8 @@ pub(crate) async fn serve(
             .map_err(|error| std::io::Error::other(error.to_string()))?,
         origin,
         path: path.clone(),
-        token: upstream.token.clone(),
+        space,
+        token: bearer,
         leases: leases.clone(),
         persona_id: persona_id.to_string(),
         holder: holder.clone(),
@@ -550,7 +591,7 @@ fn asks(body: &[u8]) -> Asks {
 }
 
 /// Whether no object anywhere in `body` gives a key twice.
-fn unique_keys(body: &[u8]) -> bool {
+pub(crate) fn unique_keys(body: &[u8]) -> bool {
     use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 
     struct Unique;
@@ -702,6 +743,23 @@ async fn forward(State(state): State<Arc<Shared>>, request: Request) -> Response
     // thread parked or stopped while its call queued must not reach it.
     if !(state.alive)() {
         return ended();
+    }
+    if let Some(route) = &state.space {
+        if parts.method == Method::GET {
+            // This transport supplies only request/response MCP.
+            return answer(StatusCode::METHOD_NOT_ALLOWED, json!({"error":"Use POST."}));
+        }
+        let closed = async {
+            while (state.alive)() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        return tokio::select! {
+            biased;
+            ()=closed=>ended(),
+            response=route.dispatch(&parts.method,&parts.headers,&bytes)=>response.unwrap_or_else(|_|answer(StatusCode::BAD_GATEWAY,
+                json!({"error":"The assigned desk did not answer. Check before repeating work."})))
+        };
     }
     let target = format!("{}{}", state.origin, state.path);
     let mut headers = HeaderMap::new();
@@ -1417,6 +1475,7 @@ mod tests {
     ) -> Arc<Shared> {
         let parsed = url::Url::parse(&computer.url).unwrap();
         Arc::new(Shared {
+            space: None,
             client: super::super::door_client().build().unwrap(),
             origin: parsed.origin().ascii_serialization(),
             path: parsed.path().to_string(),

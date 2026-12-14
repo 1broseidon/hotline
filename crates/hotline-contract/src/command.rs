@@ -463,6 +463,28 @@ pub enum Command {
     /// lists it.
     #[serde(rename = "desks.rename")]
     DesksRename { desk_id: String, name: String },
+    /// Placement choices belong to the Home desk. Sharing capacity is
+    /// separately controlled by the desk that supplies it.
+    #[serde(rename = "spaces.computers")]
+    SpacesComputers {},
+    #[serde(rename = "spaces.offer")]
+    SpacesOffer {
+        root: String,
+        home: HostPin,
+        enabled: bool,
+    },
+    #[serde(rename = "spaces.place")]
+    SpacesPlace {
+        root: String,
+        persona_id: String,
+        workload: Option<String>,
+        pin: Option<HostPin>,
+        enabled: bool,
+    },
+    #[serde(rename = "spaces.stopHosted")]
+    SpacesStopHosted { workload: String },
+    #[serde(rename = "spaces.resumeHosted")]
+    SpacesResumeHosted { workload: String },
     /// A folder grant and its requests are visible only in the local window.
     #[serde(rename = "desks.access")]
     DesksAccess {},

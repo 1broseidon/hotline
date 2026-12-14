@@ -639,3 +639,38 @@ fn only_the_local_window_grants_and_only_a_link_carries_desk_calls() {
     }
     assert!(Seat::Link.permits(&command));
 }
+
+#[test]
+fn only_an_owning_desktop_can_offer_or_assign_space_computers() {
+    for command in [
+        Command::SpacesComputers {},
+        Command::SpacesPlace {
+            root: "space".into(),
+            persona_id: "ada".into(),
+            workload: None,
+            pin: None,
+            enabled: true,
+        },
+        Command::SpacesOffer {
+            root: "space".into(),
+            home: crate::contract::HostPin {
+                desk: "home".into(),
+                admission: "a".into(),
+            },
+            enabled: true,
+        },
+        Command::SpacesStopHosted {
+            workload: "one".into(),
+        },
+        Command::SpacesResumeHosted {
+            workload: "one".into(),
+        },
+    ] {
+        for seat in [Seat::Desk, Seat::DesktopOwner] {
+            assert!(seat.permits(&command), "{seat:?} {command:?}");
+        }
+        for seat in [Seat::Phone, Seat::PhoneOwner, Seat::Owner, Seat::Link] {
+            assert!(!seat.permits(&command), "{seat:?} {command:?}");
+        }
+    }
+}

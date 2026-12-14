@@ -13,6 +13,7 @@
 //! `hotline restore` on a server all make and read the same file.
 
 mod archive;
+pub(crate) use archive::free_bytes;
 mod foreign;
 mod restore;
 mod snapshot;

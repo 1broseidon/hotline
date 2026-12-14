@@ -112,6 +112,9 @@ impl ProjectChannel {
         if target != self.remote.status_desktop_id() || !hands::uuid(turn) {
             return Err(DENIED.into());
         }
+        if request["method"] == "hotline/computer" {
+            return self.space_computer(desk, who, turn, request).await;
+        }
         let request: hands::Message = serde_json::from_value(request).map_err(|_| INVALID)?;
         let input = request.read(target)?;
         let id = &request.id;

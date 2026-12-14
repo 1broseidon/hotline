@@ -12,6 +12,10 @@ use ts_rs::TS;
 #[ts(export, export_to = "contract.ts", optional_fields)]
 pub struct PersonaComputer {
     pub enabled: bool,
+    /// The placement record for a Space computer. This marker survives
+    /// restores so a missing assignment can never cause a local start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload: Option<String>,
     /// Image override. Defaults to the app's version-pinned image.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,

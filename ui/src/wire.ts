@@ -22,6 +22,7 @@ import type {
 	CookieSources,
 	Credential,
 	DeskAccess,
+	SpaceComputers,
 	DeskGrant,
 	DeskDiscovery,
 	DeskLink,
@@ -176,6 +177,11 @@ type Results = {
 	/** A converting desktop's own commands to a desk it is paired with; the window never sends them. */
 	"spaces.convert_proof": SpaceJoinOffer;
 	"spaces.tie": SpaceTie;
+	"spaces.computers": SpaceComputers;
+	"spaces.place": PersonaSaved;
+	"spaces.offer": null;
+	"spaces.stopHosted": null;
+	"spaces.resumeHosted": null;
 	"desks.access": DeskAccess;
 	"desks.grant": DeskGrant;
 	"desks.revoke": null;

@@ -650,7 +650,7 @@ fn check_room_for(into: &Path, size: u64) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-pub(super) fn free_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs is a plain C struct of integers, for which all zeros is
@@ -671,7 +671,7 @@ pub(super) fn free_bytes(path: &Path) -> Option<u64> {
 /// The space this user may still write on the disk holding `path`, a folder,
 /// quotas counted, as Windows reports it.
 #[cfg(windows)]
-pub(super) fn free_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(path: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<u16> = path
@@ -695,7 +695,7 @@ pub(super) fn free_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(super) fn free_bytes(_path: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(_path: &Path) -> Option<u64> {
     None
 }
 

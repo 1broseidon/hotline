@@ -11,6 +11,7 @@ async fn capture_phone_answer_settles_both_seats_once_and_other_value_commands_a
     let mut ada = persona("ada");
     ada.name = "Pork Chop".into();
     ada.computer = Some(PersonaComputer {
+        workload: None,
         enabled: true,
         cpus: None,
         memory: None,
@@ -120,6 +121,7 @@ async fn a_companion_cannot_grant_a_saved_key() {
     let log = Log::open(root.path());
     let mut ada = persona("ada");
     ada.computer = Some(PersonaComputer {
+        workload: None,
         enabled: true,
         cpus: None,
         memory: None,

@@ -45,6 +45,7 @@ fn the_preamble_names_the_granted_folders_and_who_enforces_them() {
     assert!(child.contains("your harness's own tools keep their own permissions"));
     assert!(!child.contains("Your computer has them"));
     ada.computer = Some(PersonaComputer {
+        workload: None,
         cpus: None,
         enabled: true,
         image: None,
@@ -141,6 +142,7 @@ fn the_preamble_says_who_where_how_far_and_when() {
         "it is told only when it has one, so it is not told when: {browsing}"
     );
     ada.computer = Some(PersonaComputer {
+        workload: None,
         cpus: None,
         enabled: true,
         image: None,

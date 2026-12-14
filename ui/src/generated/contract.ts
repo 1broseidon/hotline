@@ -819,7 +819,7 @@ expected?: LinkSpaces,
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
  * ask that says none, with words the older desk's person reads.
  */
-generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.grant", "params": { teammate: DeskTeammate, folder: string, writable: boolean, preview: boolean, policy: DeskPolicy, } } | { "cmd": "desks.revoke", "params": { grant: string, } } | { "cmd": "desks.decide", "params": { operation: string, allow: boolean, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "spaces.computers", "params": Record<symbol, never> } | { "cmd": "spaces.offer", "params": { root: string, home: HostPin, enabled: boolean, } } | { "cmd": "spaces.place", "params": { root: string, personaId: string, workload?: string, pin?: HostPin, enabled: boolean, } } | { "cmd": "spaces.stopHosted", "params": { workload: string, } } | { "cmd": "spaces.resumeHosted", "params": { workload: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.grant", "params": { teammate: DeskTeammate, folder: string, writable: boolean, preview: boolean, policy: DeskPolicy, } } | { "cmd": "desks.revoke", "params": { grant: string, } } | { "cmd": "desks.decide", "params": { operation: string, allow: boolean, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -844,6 +844,8 @@ cols?: number, rows?: number, } } | { "cmd": "backend.auth.poll", "params": { ba
  */
 export type CommsAnswer = { side?: LinkSide, };
 
+export type ComputeHost = { id: string, name: string, admission: string, state: HostState, };
+
 /**
  * The resources available to a teammate's computer. Runtime limits take
  * precedence over host resources; the source makes fallback explicit.
@@ -851,6 +853,8 @@ export type CommsAnswer = { side?: LinkSide, };
 export type ComputerCapacity = { runtime: ComputerRuntime | null, cpus: number, memoryBytes: number, source: ComputerCapacitySource, };
 
 export type ComputerCapacitySource = "runtime" | "host" | "default";
+
+export type ComputerChoice = { id: string, name: string, enabled: boolean, pin: string | null, host: string | null, workload: string | null, reason: string | null, };
 
 /**
  * What a computer's move to split mode left for the person to decide:
@@ -1540,6 +1544,12 @@ blocked: boolean,
  * change (including the bare binary when running a development build).
  */
 blockedReason?: string, };
+
+export type HostPin = { desk: string, admission: string, };
+
+export type HostState = "available" | "inUse" | "occupied" | "paused" | "offline" | "unsupported" | "notShared" | "runtimeNeeded" | "full" | "storageUnavailable";
+
+export type HostedComputer = { workload: string, name: string, running: boolean, paused: boolean, };
 
 export type HumanActionStatus = "pending" | "done" | "dismissed" | "expired" | "withdrawn";
 
@@ -2619,6 +2629,11 @@ lastSessionId?: string, createdAt: number, updatedAt: number, };
  * token, container state, last activity — is process state, not config.
  */
 export type PersonaComputer = { enabled: boolean, 
+/**
+ * The placement record for a Space computer. This marker survives
+ * restores so a missing assignment can never cause a local start.
+ */
+workload?: string, 
 /**
  * Image override. Defaults to the app's version-pinned image.
  */
@@ -3737,6 +3752,8 @@ export type SnapshotAnswer = "clean" | "delete" | "keep";
  * A desk's Space. The display name is not an identity or a grant.
  */
 export type Space = { id: string, name: string, };
+
+export type SpaceComputers = { space: string, root: string, home: string | null, here: string, offering: boolean, hosts: Array<ComputeHost>, teammates: Array<ComputerChoice>, hosted: Array<HostedComputer>, };
 
 /**
  * What `spaces.convert` with `dryRun` answers.

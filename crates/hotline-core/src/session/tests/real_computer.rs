@@ -605,6 +605,7 @@ async fn the_desk_and_a_real_computer_keep_secrets_together() {
     teammate.reach = Some(crate::contract::Reach::Workspace);
     teammate.cwd = work.to_string_lossy().into_owned();
     teammate.computer = Some(PersonaComputer {
+        workload: None,
         cpus: None,
         enabled: true,
         image: Some(legacy_image.clone()),

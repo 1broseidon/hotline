@@ -774,6 +774,16 @@ async fn answered(
         Ok(command) if !seat.permits(&command) => {
             declined(id, Refused::because(FORBIDDEN, seat.refusal(&command)))
         }
+        // A paired owner manages a headless server. Offering a desktop's
+        // capacity or resuming its paused work requires its own window.
+        Ok(Command::SpacesOffer { enabled: true, .. } | Command::SpacesResumeHosted { .. })
+            if seat != Seat::Desk && phone.is_none_or(|p| p.desk_kind() != "server") =>
+        {
+            declined(
+                id,
+                Refused::because(FORBIDDEN, "Allow hosting from the desk itself."),
+            )
+        }
         Ok(Command::RemoteRelay { desk_id, .. })
             if !matches!(seat, Seat::Desk | Seat::DesktopOwner) =>
         {

@@ -807,6 +807,7 @@ pub struct Room {
     drawn: Mutex<HashMap<String, Vec<files::Drawn>>>,
     /// Where each teammate's computer set-up, update and swap stand: one
     /// phase per teammate (see [`computer::ComputerPhase`]).
+    space_controller: Mutex<std::sync::Weak<crate::remote::Remote>>,
     computer_links: ComputerLinks,
     keys: Arc<dyn ProviderKeys>,
     agents: Arc<dyn Agents>,
@@ -1171,6 +1172,7 @@ impl Room {
             restarts_owed: Mutex::new(HashSet::new()),
             agent_switches: Mutex::new(HashMap::new()),
             switch_tokens: std::sync::atomic::AtomicU64::new(0),
+            space_controller: Mutex::default(),
             computer_links: ComputerLinks::default(),
             info_changes: broadcast::channel(BROADCAST_DEPTH).0,
             drawing: Mutex::new(HashSet::new()),

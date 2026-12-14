@@ -642,6 +642,7 @@ mod tests {
         }];
         ada.last_session_id = Some("main".to_string());
         ada.computer = Some(PersonaComputer {
+            workload: None,
             cpus: None,
             enabled: true,
             image: None,

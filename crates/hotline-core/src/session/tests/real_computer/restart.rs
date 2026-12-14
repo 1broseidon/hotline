@@ -364,6 +364,7 @@ async fn first(root: &Path) {
     teammate.reach = Some(crate::contract::Reach::Workspace);
     teammate.cwd = work.to_string_lossy().into_owned();
     teammate.computer = Some(PersonaComputer {
+        workload: None,
         cpus: None,
         enabled: true,
         image: Some(image.clone()),

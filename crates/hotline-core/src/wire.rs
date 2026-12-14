@@ -77,6 +77,8 @@ pub struct Agents {
 /// alive in return.
 #[derive(Clone, Default)]
 pub struct Parts {
+    /// Binds the Space controller without keeping a desk alive on shutdown.
+    pub sessions: Weak<crate::session::Room>,
     pub voice: Option<Arc<crate::voice::Calls>>,
     pub remote: Weak<crate::remote::Remote>,
     /// The live half of this desk's links (ADR 0003): which linked desks are

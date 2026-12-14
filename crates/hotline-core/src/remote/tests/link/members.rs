@@ -983,4 +983,6 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
     assert!(studio.remote.member(&desk_key(&elsewhere)).is_none());
 }
 
+#[cfg(unix)]
+mod compute;
 mod project;

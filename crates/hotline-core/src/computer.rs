@@ -10,6 +10,7 @@
 mod capacity;
 mod container;
 pub mod runtime;
+pub(crate) mod space;
 
 use crate::contract::{
     ComputerCapacity, ComputerReleases, ComputerState, ComputerStatus, Persona, RuntimeReport,
@@ -629,6 +630,13 @@ impl Computer {
     ) -> Result<Ready, String> {
         let _turn = self.turn_of(persona_id).lock_owned().await;
         let persona = record()?;
+        if persona
+            .computer
+            .as_ref()
+            .is_some_and(|c| c.workload.is_some())
+        {
+            return Err("A Space computer has its own storage. Local mounts, passkeys and cookie sharing are unavailable.".into());
+        }
         if !persona
             .computer
             .as_ref()

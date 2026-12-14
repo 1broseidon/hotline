@@ -1893,3 +1893,24 @@ receives its screenshot as an ordinary attachment. The preview format in
 spacing, type styles, dividers, spacers and padding. An unsupported file
 gets an explanation. The agent cannot point the request at another
 simulator, a desktop window or a connected phone.
+
+### An isolated computer belongs to one Space
+
+The placement picker appears under Desks when the Space has more than
+one desk. Merely opening Settings sends no capacity checks. Each desk can
+offer one slot to Home. The local window offers a desktop. A desktop
+owner can offer a headless server. Automatic prefers an offered peer and
+then Home. A pin waits for its exact member, including its admission.
+
+Home saves the selected member before asking it to start. Once assigned,
+the disk stays there even when stopped or unreachable. Choosing Automatic
+again keeps the disk. There is no automatic migration. The host can stop
+a workload locally and require a separate Resume before it runs again.
+Capacity and access to a desk's projects are independent decisions.
+
+The session keeps its normal local computer gate. The gate carries
+bounded MCP requests over the encrypted desk link. The host supplies the
+container's loopback address and bearer. A newly connected session
+acquires a fresh handle. A missing disk requires investigation, so a
+retry never substitutes an empty computer.
+

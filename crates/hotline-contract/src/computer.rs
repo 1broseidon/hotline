@@ -136,6 +136,8 @@ pub struct ComputerStatus {
     pub url: Option<String>,
     /// The web desktop, `http://127.0.0.1:<host port for 8787>/#<token>`:
     /// the viewer page the computer serves, with its bearer in the fragment.
+    /// For a Space computer on another desk it is the window's own page,
+    /// `computer.html#desk=local&persona=<id>`, which holds no bearer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer: Option<String>,
     /// The release the running computer reported with its guide. Absent

@@ -15,7 +15,9 @@ import { wire } from "./wire";
  * On a desk on a server the container is not reachable from here, and the
  * desk keeps its viewer address to itself. The window opens its own viewer
  * page instead (computerViewer.ts), which reaches the screen through the
- * desk's bridge.
+ * desk's bridge. This computer's desk names that same page itself,
+ * `computer.html#desk=local&persona=…`, for a teammate's Space computer
+ * that runs on another desk of the Space.
  */
 
 /** How often a pane that shows the desktop asks whether it is still there. */

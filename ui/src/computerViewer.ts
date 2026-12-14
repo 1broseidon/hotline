@@ -16,6 +16,12 @@ import { ScreenPainter, driveFrom } from "./screenSocket";
  * `move`, `button`, `wheel`, `key` and `paste`. It opens watching, and
  * nothing it does reaches the desktop until the person takes the screen.
  *
+ * A Space computer runs on another desk of the Space, and the desk the
+ * teammate lives on reaches its screen for the viewer. When it cannot, that
+ * desk says why in one message, `{"t":"waiting","reason":…}`, and closes;
+ * the bar shows that sentence in place of "Reconnecting…" until a screen
+ * opens. The teammate's own desk is `desk=local`: its door, not a bridge.
+ *
  * Files go by the desk rather than the container: `{"type":"files", id, op}`
  * requests (list, download, upload_start/chunk/finish/cancel) are answered
  * by the desk with `{"type":"files", id, ok, result|error}`, in chunks of at
@@ -53,6 +59,8 @@ type Machine = { holder: "none" | "agent" | "person"; running: number; completed
 let socket: WebSocket | null = null;
 let connected = false;
 let driving = false;
+/** Why the desk cannot show the screen now, as it last said; null once it can. */
+let waiting: string | null = null;
 let machine: Machine = { holder: "none", running: 0, completed: 0, failed: 0 };
 let quiet: ReturnType<typeof setTimeout> | undefined;
 let hands: { x: number; y: number } | null = null;
@@ -100,7 +108,7 @@ function render() {
 	paste.hidden = back.hidden = hint.hidden = !(connected && driving);
 	browse.hidden = !connected;
 	if (!connected) {
-		status.textContent = "Reconnecting…";
+		status.textContent = waiting ?? "Reconnecting…";
 		sub.textContent = "";
 		return;
 	}
@@ -151,22 +159,29 @@ function dial({ origin, token }: { origin: string; token: string }) {
 	socket = new WebSocket(`${base}/computer/${encodeURIComponent(persona)}/ws`, [`hotline-viewer.${token}`]);
 	socket.binaryType = "arraybuffer";
 	// A fresh socket is a machine that has not been told who is driving.
+	// After a desk said to wait, an open socket is not yet a screen: the
+	// bar keeps the sentence until something of the screen arrives.
 	socket.onopen = () => {
-		connected = true;
-		render();
-		if (driving) send({ t: "control", take: true });
+		if (waiting === null) arrived();
 	};
 	socket.onclose = () => {
-		for (const waiting of asked.values()) waiting.reject(new Error("The connection to the computer dropped."));
+		for (const pending of asked.values()) pending.reject(new Error("The connection to the computer dropped."));
 		asked.clear();
 		connected = false;
 		driving = false;
 		render();
-		setTimeout(connect, 1000);
+		setTimeout(connect, waiting === null ? 1000 : WAITING_RETRY_MS);
 	};
 	socket.onmessage = (event) => {
 		if (typeof event.data === "string") {
 			const message = JSON.parse(event.data);
+			if (message.t === "waiting") {
+				waiting = String(message.reason);
+				connected = false;
+				render();
+				return;
+			}
+			if (!connected) arrived();
 			if (message.type === "files") {
 				answered(message);
 				return;
@@ -186,8 +201,20 @@ function dial({ origin, token }: { origin: string; token: string }) {
 			}
 			return;
 		}
+		if (!connected) arrived();
 		draw(event.data as ArrayBuffer);
 	};
+}
+
+/** How long before asking again a desk that said to wait: its answer will be the same for a while. */
+const WAITING_RETRY_MS = 4000;
+
+/** The screen is there: on a socket's opening, or on the first of it after a wait. */
+function arrived() {
+	waiting = null;
+	connected = true;
+	render();
+	if (driving) send({ t: "control", take: true });
 }
 
 const painter = new ScreenPainter(canvas, fit);

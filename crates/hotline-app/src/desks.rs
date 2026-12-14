@@ -1026,7 +1026,8 @@ pub async fn desk_pair_ssh(
     claimed
 }
 
-/// Where a desk's bridge is now, and a token that opens one teammate's
+/// Where a desk's bridge is now (for `local`, this desk's own door), and a
+/// token that opens one teammate's
 /// computer screen on it once, within 30 s (BRO-148), with `kind`
 /// `browser` its desk browser's screen (task-390), or with `kind` `sites`
 /// and a `site` that site of its protected computer's signed-in browser. A viewer asks for one on
@@ -1049,6 +1050,16 @@ pub fn desk_viewer_token(
             .site_token(&persona_id, site.as_deref().unwrap_or_default())
             .ok_or("A site's screen opens one site, by its host.")?;
         return Ok(json!({ "origin": bridge.origin, "token": token }));
+    }
+    // This computer's own desk: a teammate's Space computer on another
+    // desk of the Space, which this desk reaches for its window.
+    if desk_id == "local" {
+        let remote = host.remote.get().filter(|_| kind.is_none());
+        let remote = remote.ok_or("This desk's window opens a teammate's computer only.")?;
+        return Ok(json!({
+            "origin": host.local.0,
+            "token": remote.local_viewer_token(&persona_id),
+        }));
     }
     let viewer = match kind.as_deref() {
         None => hotline_core::remote::bridge::Viewer::Computer,

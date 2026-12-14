@@ -86,7 +86,7 @@ test("review stays local, a verified copy stays inert, and resuming schedules ne
 	await press("Resume background work");
 	await press("Move Home");
 	expect(log.at(-2)?.cmd).toBe("spaces.allowHome");
-	expect(log.at(-1)).toEqual({ id: "local", cmd: "spaces.finishHome", params: { transfer: plan.id } });
+	expect(log.at(-1)).toEqual({ id: "local", cmd: "spaces.finishHome", params: { transfer: plan.id, resumeBackground: true } });
 	expect(container.textContent).toContain("Powerhouse now runs");
 	await close();
 });
@@ -117,9 +117,10 @@ test("an interrupted copy cannot silently become a commitment", async () => {
 });
 
 test("after retirement the only action is to resume the same transfer", async () => {
-	const { press, button, log, close } = await panel("committed");
+	const { press, button, log, close, plan } = await panel("committed");
 	expect(button("Cancel")).toBeUndefined();
 	await press("Resume");
 	expect(log.map((e) => e.cmd)).toEqual(["spaces.home", "spaces.finishHome"]);
+	expect(log.at(-1)?.params).toEqual({ transfer: plan.id, resumeBackground: false });
 	await close();
 });

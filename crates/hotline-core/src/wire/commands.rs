@@ -321,9 +321,14 @@ pub(crate) async fn run(
         Command::SpacesPrepareHome { plan, permit } => {
             Ok(json!(remote(parts)?.prepare_home(*plan, permit).await?))
         }
-        Command::SpacesFinishHome { transfer } => {
-            Ok(json!(remote(parts)?.finish_home(&transfer).await?))
-        }
+        Command::SpacesFinishHome {
+            transfer,
+            resume_background,
+        } => Ok(json!(
+            remote(parts)?
+                .finish_home(&transfer, resume_background)
+                .await?
+        )),
         Command::SpacesCancelHome { transfer } => {
             Ok(json!(remote(parts)?.cancel_home(&transfer).await?))
         }

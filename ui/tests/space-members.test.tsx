@@ -444,3 +444,34 @@ test("no list, a refusal, or a server's own window leaves the page as it was", a
 		replaceDesks([]);
 	}
 });
+
+test("a laptop and phone with no other desks need no placement or folder controls", async () => {
+	const list = dfamMembers();
+	members = {
+		...list,
+		desks: list.desks.filter((d) => d.self),
+		records: list.records.filter((r) => r.type !== "desk" || r.subject.key === KEYS.studio),
+		log: [],
+	};
+	links = [];
+	const { group, button, sent, root, act } = await desksPage();
+	expect(group("DFAM")).not.toBeNull();
+	expect(group("Phones")).not.toBeNull();
+	expect(button("Add a desk")).toBeDefined();
+	expect(group("Computer access")).toBeNull();
+	expect(group("Space computers")).toBeNull();
+	for (const cmd of ["spaces.home", "spaces.computers", "desks.access"]) expect(sent(cmd)).toHaveLength(0);
+	await act(async () => root.unmount());
+});
+
+test("a previous host can still manage its computer after the last peer leaves", async () => {
+	const list = dfamMembers();
+	members = { ...list, desks: list.desks.filter((d) => d.self), log: [] };
+	links = [];
+	const { group, sent, root, act } = await desksPage();
+	expect(group("Space computers")).not.toBeNull();
+	expect(group("Computer access")).toBeNull();
+	expect(sent("spaces.computers")).toHaveLength(0);
+	expect(sent("spaces.home").length).toBeGreaterThan(0);
+	await act(async () => root.unmount());
+});

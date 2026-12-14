@@ -66,7 +66,7 @@ async fn a_signed_move_keeps_identity_text_and_memory_but_no_local_grants() {
     assert_eq!(plan.root, root);
     assert_eq!(plan.teammates, ["Ada"]);
     assert_eq!((plan.messages, plan.memories), (2, 2));
-    let moved = laptop.remote.finish_home(&plan.id).await.unwrap();
+    let moved = laptop.remote.finish_home(&plan.id, true).await.unwrap();
     assert_eq!(moved.phase, HomePhase::Moved);
     assert_eq!(moved.home, Some(id(&server)));
     let active = server.remote.home_status().unwrap();
@@ -119,7 +119,7 @@ async fn a_signed_move_keeps_identity_text_and_memory_but_no_local_grants() {
         crate::store::loops::of(&server.log, "ada")[0].summary,
         "Check the blue."
     );
-    laptop.remote.finish_home(&plan.id).await.unwrap();
+    laptop.remote.finish_home(&plan.id, true).await.unwrap();
     assert_eq!(messages, server.log.load(&tape()));
 }
 
@@ -128,12 +128,12 @@ async fn cancellation_and_a_changed_snapshot_never_retire_the_laptop() {
     let (laptop, server, _, target, _) = super::fixture::pair().await;
     let plan = staged(&laptop, &server, target.clone()).await;
     history(&laptop);
-    assert!(laptop.remote.finish_home(&plan.id).await.is_err());
+    assert!(laptop.remote.finish_home(&plan.id, true).await.is_err());
     assert!(has_ada(&laptop) && !has_ada(&server));
     assert_eq!(server.log.load(&tape()), [] as [serde_json::Value; 0]);
     let cancelled = laptop.remote.cancel_home(&plan.id).await.unwrap();
     assert_eq!(cancelled.phase, HomePhase::Original);
-    assert!(laptop.remote.finish_home(&plan.id).await.is_err());
+    assert!(laptop.remote.finish_home(&plan.id, true).await.is_err());
     let fresh = staged(&laptop, &server, target).await;
     assert_ne!(plan.digest, fresh.digest);
     laptop.remote.cancel_home(&fresh.id).await.unwrap();
@@ -189,7 +189,7 @@ async fn server_collisions_leave_both_people_untouched() {
             .iter()
             .any(|p| p.name == "Already here")
     );
-    assert!(laptop.remote.finish_home(&plan.id).await.is_err());
+    assert!(laptop.remote.finish_home(&plan.id, true).await.is_err());
 }
 
 #[tokio::test]
@@ -216,6 +216,15 @@ async fn cold_restart_between_retirement_and_acceptance_fires_one_reminder() {
         .unwrap();
     let plan = staged(&laptop, &server, target).await;
     assert_eq!(plan.schedules, 1);
+    // The wire must enforce this even for a client that omits the switch.
+    let error =
+        super::fixture::owner_command(&laptop, "spaces.finishHome", json!({"transfer":plan.id}))
+            .await
+            .unwrap_err();
+    assert!(error.contains("background work"), "{error}");
+    assert!(has_ada(&laptop) && !has_ada(&server));
+    assert_eq!(laptop.room.schedule_list()[0].id, job.id);
+    assert_eq!(laptop.remote.home_status().unwrap().phase, HomePhase::Ready);
     laptop.remote.retire_for_trial(&plan.id).await.unwrap();
     assert!(!has_ada(&laptop) && !has_ada(&server));
     assert_eq!(
@@ -228,14 +237,14 @@ async fn cold_restart_between_retirement_and_acceptance_fires_one_reminder() {
     until("staged server reappears", || knows_on(&laptop, &to, "Bob")).await;
     assert!(!has_ada(&laptop) && !has_ada(&server));
     assert!(crate::room::append_persona(&laptop.log, &old).is_err());
-    laptop.remote.finish_home(&plan.id).await.unwrap();
+    laptop.remote.finish_home(&plan.id, false).await.unwrap();
     assert!(!has_ada(&laptop) && has_ada(&server));
     assert_eq!(
         laptop.room.schedule_list(),
         [] as [hotline_contract::ScheduledJob; 0]
     );
     assert_eq!(server.room.schedule_list()[0].id, job.id);
-    laptop.remote.finish_home(&plan.id).await.unwrap();
+    laptop.remote.finish_home(&plan.id, true).await.unwrap();
     let server = put_to_sleep(server, &[&from]).await.wake_server().await;
     assert!(has_ada(&server));
     assert_eq!(server.remote.home_status().unwrap().home, Some(to));
@@ -263,7 +272,7 @@ async fn revoked_desktop_approval_blocks_retirement_and_allows_discard() {
     let plan = staged(&laptop, &server, target).await;
     let grant = desktop(&server);
     server.remote.revoke(&grant.id).unwrap();
-    assert!(laptop.remote.finish_home(&plan.id).await.is_err());
+    assert!(laptop.remote.finish_home(&plan.id, true).await.is_err());
     assert!(has_ada(&laptop) && !has_ada(&server));
     laptop.remote.cancel_home(&plan.id).await.unwrap();
 }
@@ -286,7 +295,7 @@ async fn a_pair_transcript_is_carried_without_its_private_driver_log() {
         .unwrap();
     let plan = staged(&laptop, &server, target).await;
     assert_eq!(plan.teammates.len(), 2);
-    laptop.remote.finish_home(&plan.id).await.unwrap();
+    laptop.remote.finish_home(&plan.id, true).await.unwrap();
     let pair = server.log.load(&stream);
     assert_eq!(pair[0]["text"], "Blue birds");
     assert!(pair[0].get("sessionId").is_none());
@@ -392,10 +401,13 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
     .unwrap();
     assert_eq!(ready["phase"], "ready");
     assert_eq!(wire_reply(&mut window, &approval).await["result"], "staged");
-    let moved =
-        super::fixture::owner_command(&laptop, "spaces.finishHome", json!({"transfer":plan["id"]}))
-            .await
-            .unwrap();
+    let moved = super::fixture::owner_command(
+        &laptop,
+        "spaces.finishHome",
+        json!({"transfer":plan["id"], "resumeBackground":true}),
+    )
+    .await
+    .unwrap();
     assert_eq!(moved["phase"], "moved");
     let after = snapshot(&mut observer, 4, json!({"tape":"ada"})).await;
     assert!(after.iter().any(|e| {
@@ -439,7 +451,7 @@ async fn the_third_desk_gets_only_the_appointment_and_never_elects_itself() {
         .unwrap();
     let plan = staged(&laptop, &server, target).await;
     assert_eq!(peer.remote.home_status().unwrap().home, Some(id(&laptop)));
-    laptop.remote.finish_home(&plan.id).await.unwrap();
+    laptop.remote.finish_home(&plan.id, true).await.unwrap();
     until("third desk hears the co-signed appointment", || {
         peer.remote.home_status().unwrap().home.as_ref() == Some(&home)
     })
@@ -475,7 +487,7 @@ async fn an_interrupted_import_finishes_the_exact_prefix_then_replays_only_the_r
         .home
         .cut_install
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    assert!(laptop.remote.finish_home(&plan.id).await.is_err());
+    assert!(laptop.remote.finish_home(&plan.id, true).await.is_err());
     assert!(!has_ada(&laptop) && !has_ada(&server));
     assert_eq!(server.log.load(&tape()).len(), 1);
     assert!(
@@ -502,7 +514,7 @@ async fn an_interrupted_import_finishes_the_exact_prefix_then_replays_only_the_r
         knows_on(&laptop, &new, "Ada")
     })
     .await;
-    laptop.remote.finish_home(&plan.id).await.unwrap();
+    laptop.remote.finish_home(&plan.id, true).await.unwrap();
     assert_eq!(after, server.log.load(&tape()));
     assert_eq!(server.remote.home_status().unwrap().home, Some(new));
     assert_eq!(laptop.remote.home_status().unwrap().phase, HomePhase::Moved);
@@ -520,4 +532,21 @@ async fn incoming_work_cannot_be_left_behind_unnoticed() {
         .unwrap();
     assert!(laptop.remote.preview_home(target).await.is_err());
     assert!(has_ada(&laptop));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_appointment_cannot_promote_the_retired_home() {
+    let (laptop, server, _, target, _) = super::fixture::pair().await;
+    let plan = staged(&laptop, &server, target).await;
+    laptop.remote.finish_home(&plan.id, true).await.unwrap();
+    for desk in [&laptop, &server] {
+        let receipt = desk.root.path().join("space-home.json");
+        std::fs::rename(&receipt, desk.root.path().join("missing-proof")).unwrap();
+        let status = desk.remote.home_status().unwrap();
+        assert_eq!(status.phase, HomePhase::Unavailable);
+        assert!(status.home.is_none() && status.servers.is_empty());
+        let placement = desk.remote.space_computers().await.unwrap();
+        assert!(placement.home.is_none());
+    }
+    assert!(!has_ada(&laptop) && has_ada(&server));
 }

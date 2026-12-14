@@ -93,6 +93,13 @@ export function SpaceMembers({
 }) {
 	const space = list.space.name;
 	const self = list.desks.find((desk) => desk.self);
+	const desktop = self && memberKind(list, self) === "desktop";
+	// After the last peer leaves, keep a path to turn off an existing
+	// computer and see a lost Home. A new laptop needs neither control.
+	const shared = list.desks.length > 1;
+	const hadPeer = !shared && list.records.some((r) => r.type === "desk" && r.subject.key !== self?.key);
+	const hasServer = list.desks.some((d) => memberKind(list, d) === "server");
+	const hadServer = !hasServer && list.records.some((r) => r.type === "desk" && r.subject.kind === "server");
 	const [asking, setAsking] = useState<Asking | null>(null);
 	const [read, setRead] = useState<SpaceRemovalRead | null>(null);
 	const wanted = useRef<Asking | null>(null);
@@ -266,7 +273,7 @@ export function SpaceMembers({
 		<>
 			<Group title={space} count={list.desks.length} action={options}>
 				{lead}
-				{self && memberKind(list, self) === "desktop" && list.desks.some((d) => memberKind(list, d) === "server") &&
+				{desktop && (hasServer || hadServer) &&
 					<SpaceHome key={`home-${list.space.id}`} list={list} desks={desks} nameOf={nameOf} />}
 				<BringTogether space={space} standing={[...list.desks.map((desk) => desk.deskId), "|", ...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />
 				{first && (
@@ -299,8 +306,8 @@ export function SpaceMembers({
 					)}
 				</Group>
 			)}
-			{self && memberKind(list, self) === "desktop" && <ComputerAccess key={`access-${list.space.id}`} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />}
-			{self && list.desks.length > 1 && <SpaceMachines key={`computers-${list.space.id}`} list={list} desks={desks} />}
+			{desktop && shared && <ComputerAccess key={`access-${list.space.id}`} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />}
+			{self && (shared || hadPeer) && <SpaceMachines key={`computers-${list.space.id}`} list={list} desks={desks} />}
 			<Group title={`All of ${space}`}>
 				<SwitchRow
 					title="Allow cross-desk communications"

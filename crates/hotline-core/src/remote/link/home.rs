@@ -234,6 +234,21 @@ impl Remote {
             c.check(members).ok()?;
             return Some(c.appointment.to);
         }
+        // A missing certificate after retirement is a storage failure.
+        // The original desk cannot use it to appoint itself again.
+        if self.journal().ok()?.is_some_and(|j| {
+            j.plan.root == members.root()
+                && matches!(
+                    j.phase,
+                    Phase::Retiring
+                        | Phase::Released
+                        | Phase::Done
+                        | Phase::Applying
+                        | Phase::Active
+                )
+        }) {
+            return None;
+        }
         members
             .desks
             .iter()

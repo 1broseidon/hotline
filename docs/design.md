@@ -1610,10 +1610,11 @@ either side.
 
 A link trusts the other desk's own Noise key, not a device key, and its
 channel uses the link seat. It accepts only the federation commands and
-ping. The experimental `project-read-v1` feature signals protocol support.
-It gives no access by itself. Only the test harness can issue a one-use
-approval for a specific text file on a desktop. The receiving desk reads
-the file directly without launching another agent. The desk that made the link dials the other's
+ping. Desks advertise `desk-mcp-v1`, `space-computer-v1` and
+`space-home-v1` separately. Announcing support grants no access.
+Each protocol checks its own local authorization. An older roster
+can keep delivering messages without offering any of these tools.
+The desk that made the link dials the other's
 `/v2/link`, directly or through its relay, and redials until the link ends
 (quickly at first, every five minutes once the other desk has been away five);
 the channel then carries both directions, so a laptop behind NAT is never
@@ -1867,7 +1868,9 @@ signed membership, that session has a single `use_desk` tool. The native
 Hotline Agent receives it in process. ACP agents reach the same handler over
 their authenticated local MCP connection. Starting the session does no
 network discovery. A list request asks available desks concurrently for
-the projects shared with this teammate.
+the projects shared with this teammate. A simultaneous reconnect can
+replace a channel during discovery. Only the project list retries across
+that change. A file edit is never replayed on a new connection.
 
 A desk is a gateway to the tools it already owns. The two desks carry a
 bounded subset of MCP as JSON-RPC inside their established encrypted link.
@@ -1896,8 +1899,8 @@ simulator, a desktop window or a connected phone.
 
 ### An isolated computer belongs to one Space
 
-The placement picker appears under Desks when the Space has more than
-one desk. Merely opening Settings sends no capacity checks. Each desk can
+The placement picker appears under Desks after a second desk has
+joined. A previous host can still turn off its computer if its peer leaves. Merely opening Settings sends no capacity checks. Each desk can
 offer one slot to Home. The local window offers a desktop. A desktop
 owner can offer a headless server. Automatic prefers an offered peer and
 then Home. A pin waits for its exact member, including its admission.

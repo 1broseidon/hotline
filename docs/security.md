@@ -2762,21 +2762,15 @@ it lets a colleague use another's tools.
   the authenticated refusal. Every frame on the channel is answered by
   `wire::federation` under `Seat::Link`, through `Seat::permits`: a ping and
   `federation.roster`, `federation.deliver`, `federation.unlink`,
-  `federation.members`, `federation.project_read` and `federation.ask_comms`
+  `federation.members`, `federation.mcp` and `federation.ask_comms`
   for the desk the channel proved. Every other command and every subscription is
   `forbidden`, and the desk and owner seats may not send a federation
   command.
-- **Experimental project reads.** Only the test harness can issue a grant.
-  No user interface, agent tool or wire command can create one. The desktop
-  checks the live channel generation, Noise key, Space root, current admission,
-  communication switches, roster entry and grant before and after reading.
-  A grant lasts up to 60 seconds and allows one successful return of UTF-8
-  text up to 64 KiB from one filename under the approved directory identity.
-  A reconnect requires a new grant. The home desk asserts the teammate ID.
-  The link does not prove the origin of a turn or authenticate an individual
-  model. Keep grants unavailable to users until the home core binds requests
-  to direct user turns and the target has a local approval and revoke flow.
-  See `remote/tests/link/members.rs` and `wire/tests/kinds.rs`.
+- **Remote tools.** The restricted MCP dispatcher separates project
+  operations, isolated computers and Home transfers. Each has a separate
+  authorization path. See [Project tools across a Space](#project-tools-across-a-space),
+  [Space computer placement](#space-computer-placement) and
+  [Moving Home](#moving-home).
 - **Roster and delivery.** A published roster is cut to `LinkedTeammate`'s fields
   (`linked::plausible`), and its `features` to the words this desk knows. A
   delivered request or aside is refused at `Room::federation_deliver`
@@ -5898,15 +5892,19 @@ model would choose to use the tools.
 - Import rebuilds typed records into fresh workspaces. It accepts no
   credentials, grants, tools, machine paths, agent sessions, old run
   permissions or executable requests from the archive. Conversation
-  text and job prompts remain untrusted. Only an explicit decision can
-  move enabled schedules. The receiving desk handles all new approvals.
+  text and job prompts remain untrusted. The original desktop requires
+  explicit consent for background work and unfinished schedules before
+  retiring anyone. A retry after retirement can only finish that same
+  decision. The receiving desk handles all new approvals.
 - Before issuing a signed release the source fences later writes to the
   migrated identities, retires them and their jobs, and syncs the log.
   The server accepts the exact appointment once. On restart it checks
   the already written prefix and continues under an import barrier. Both
   signatures bind the Space, member admissions, move id and content
   digest. Observers receive the certificate alone. If the server goes
-  away, no other desk inherits the work.
+  away, no other desk inherits the work. Where the move is recorded,
+  losing the certificate blocks placement instead of restoring authority
+  to the original desktop.
 - The ordinary restore flow checks the post-move receipt at staging and
   application. Never clone an old data directory to recover Home or
   remove a pending marker. A lost member key or destroyed disk during

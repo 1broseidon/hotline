@@ -61,6 +61,7 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 		return () => { operation.current++; };
 	}, [standing]);
 	if (!status || !here || status.here !== here) return null;
+	if (status.phase === "original" && !list.desks.some((d) => memberKind(list, d) === "server")) return null;
 	const local = wireFor(LOCAL_DESK);
 	const name = (id: string | null) => {
 		const d = list.desks.find((row) => row.deskId === id);
@@ -134,7 +135,7 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 				const needsOwner = status.phase === "ready" || (committed && error === DENIED);
 				if (needsOwner && await approval(plan, current) !== "staged") throw new Error(CHANGED);
 				if (!current()) return;
-				return local.command("spaces.finishHome", { transfer: plan.id });
+				return local.command("spaces.finishHome", { transfer: plan.id, resumeBackground: approved });
 			});
 		}
 	};

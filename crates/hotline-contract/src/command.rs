@@ -474,7 +474,11 @@ pub enum Command {
     #[serde(rename = "spaces.prepareHome")]
     SpacesPrepareHome { plan: Box<HomePlan>, permit: String },
     #[serde(rename = "spaces.finishHome")]
-    SpacesFinishHome { transfer: String },
+    SpacesFinishHome {
+        transfer: String,
+        #[serde(default)]
+        resume_background: bool,
+    },
     #[serde(rename = "spaces.cancelHome")]
     SpacesCancelHome { transfer: String },
     /// Placement choices belong to the Home desk. Sharing capacity is

@@ -158,7 +158,11 @@ impl Remote {
         Ok(())
     }
 
-    pub(crate) async fn finish_home(self: &Arc<Self>, id: &str) -> Result<HomeStatus, String> {
+    pub(crate) async fn finish_home(
+        self: &Arc<Self>,
+        id: &str,
+        resume_background: bool,
+    ) -> Result<HomeStatus, String> {
         let _gate = self.home.gate.lock().await;
         let mut record = self.transfer(id)?;
         if record.phase == Phase::Done {
@@ -167,6 +171,14 @@ impl Remote {
             return self.home_status();
         }
         if record.phase == Phase::Prepared {
+            // Only the prepared transition can retire work. A retry
+            // after retirement has to finish the original decision.
+            if !resume_background && (record.plan.background > 0 || record.plan.schedules > 0) {
+                return Err(
+                    "Confirm that background work may resume on the server before moving Home."
+                        .into(),
+                );
+            }
             self.confirm_staged(&record.plan).await?;
         }
         if matches!(record.phase, Phase::Prepared | Phase::Retiring) {

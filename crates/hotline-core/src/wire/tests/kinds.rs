@@ -717,6 +717,7 @@ fn only_the_local_window_can_move_home_and_only_a_desktop_owner_can_approve_the_
             },
             Command::SpacesFinishHome {
                 transfer: "once".into(),
+                resume_background: false,
             },
             Command::SpacesCancelHome {
                 transfer: "once".into(),

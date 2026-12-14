@@ -3,7 +3,7 @@
 //! chose on another desk calls it through a door on that desk, and nobody
 //! else gets through.
 use super::*;
-use crate::contract::{SpaceToolState, SpaceTools};
+use crate::contract::{PolicyMode, SpaceToolState, SpaceTools};
 use crate::hands::journal::Journal;
 use crate::log::StreamId;
 use crate::mcp::{HttpAuth, McpTransport};
@@ -32,11 +32,12 @@ struct Trial {
 }
 
 /// A served desk with one teammate whose agents the test can read.
-async fn served(id: &str, name: &str) -> (Linked, Arc<Fake>) {
+async fn served(id: &str, name: &str, mcp: PolicyMode) -> (Linked, Arc<Fake>) {
     let root = tempfile::tempdir().unwrap();
     let log = Log::open(root.path());
     let mut teammate = persona(id);
     teammate.name = name.into();
+    teammate.mcp_policy.mode = mcp;
     enrol(&log, &teammate);
     let model = Fake::new(answers(name));
     let desk = serve_with(
@@ -51,6 +52,11 @@ async fn served(id: &str, name: &str) -> (Linked, Arc<Fake>) {
 
 impl Trial {
     async fn new() -> Self {
+        Self::with(PolicyMode::All).await
+    }
+
+    /// The trial with Cleo's own MCP servers set to `mcp`.
+    async fn with(mcp: PolicyMode) -> Self {
         let scratch = tempfile::tempdir().unwrap();
         let calls = scratch.path().join("calls");
         let studio = desk("ada", "Ada").await;
@@ -66,7 +72,7 @@ impl Trial {
             )
             .unwrap();
         let powerhouse = server("bob", "Bob").await;
-        let (beastie, cleo) = served("cleo", "Cleo").await;
+        let (beastie, cleo) = served("cleo", "Cleo", mcp).await;
         linked_by(&studio, &powerhouse).await;
         linked_by(&studio, &beastie).await;
         until("both servers know Studio's teammate", || {
@@ -454,5 +460,16 @@ async fn a_removed_desk_loses_its_teammates_grants_for_good() {
         view.is_none_or(|view| view.shared.is_empty())
     })
     .await;
+    assert_eq!(t.ran(), [] as [String; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_teammate_with_its_mcp_servers_off_starts_without_shared_ones() {
+    let t = Trial::with(PolicyMode::None).await;
+    t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+    t.beastie.room.start("cleo").await.unwrap();
+    let names: Vec<String> = t.cleo.latest_mcps().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, [] as [String; 0]);
     assert_eq!(t.ran(), [] as [String; 0]);
 }

@@ -259,8 +259,10 @@ leg_linux_locked() {
 leg_bare_path() {
   local runner
   runner="CARGO_TARGET_$(echo "$HOST" | tr 'a-z-' 'A-Z_')_RUNNER"
+  # Cargo splits the runner on whitespace, then resolves a relative path
+  # from the invocation directory. Keep spaces in the checkout out of it.
   cargo test --workspace --locked --test '*' --no-run &&
-    env "$runner=$ROOT/scripts/precheck-runner-env" \
+    env "$runner=./scripts/precheck-runner-env" \
       PRECHECK_TOOLCHAIN_BIN="$(rustc --print sysroot)/bin" \
       cargo test --workspace --locked --test '*'
 }

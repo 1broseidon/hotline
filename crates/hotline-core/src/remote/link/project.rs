@@ -25,13 +25,13 @@ const BUSY: &str = "This computer is busy. Check the operation status before con
 /// admissions are bound, so even re-adding the same keys grants nothing.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Binding {
-    space: String,
-    root: String,
-    local: String,
-    admission: String,
-    key: String,
-    target: String,
+pub(super) struct Binding {
+    pub(super) space: String,
+    pub(super) root: String,
+    pub(super) local: String,
+    pub(super) admission: String,
+    pub(super) key: String,
+    pub(super) target: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -150,15 +150,28 @@ fn folder(path: &str, data: &Path) -> Result<(String, String), String> {
 }
 
 impl Remote {
-    /// Return only peers with a live, signed Space channel. A legacy
-    /// invitation or a phone owner pairing is insufficient.
+    /// Only a desktop lends its folders.
     fn desk_binding(&self, desk: &str, key: &str, root: &str) -> Option<Binding> {
+        let (binding, here) = self.member_binding(desk, key, root, linked::DESK_MCP)?;
+        (here == SpaceMemberKind::Desktop).then_some(binding)
+    }
+
+    /// Return only peers with a live, signed Space channel that takes
+    /// `feature`, with this desk's own kind of member. A legacy invitation
+    /// or a phone owner pairing is insufficient.
+    pub(super) fn member_binding(
+        &self,
+        desk: &str,
+        key: &str,
+        root: &str,
+        feature: &str,
+    ) -> Option<(Binding, SpaceMemberKind)> {
         let agents = self.agents().ok()?;
         let links = agents.parts.links.as_ref()?;
         if agents.room.link_side(desk) != Some(LinkSide::On)
             || links.theirs(desk) != Some(LinkSide::On)
             || links.members_root(desk).as_deref() != Some(root)
-            || links.takes(desk, linked::DESK_MCP) != Some(true)
+            || links.takes(desk, feature) != Some(true)
             || linked::confirmed_record(&agents.log, desk)?.key.as_deref() != Some(key)
         {
             return None;
@@ -168,7 +181,7 @@ impl Remote {
         let local = members.trusts(&me)?;
         if !members.comms
             || members.root() != root
-            || local.kind != SpaceMemberKind::Desktop
+            || local.kind == SpaceMemberKind::Phone
             || member.kind == SpaceMemberKind::Phone
             || member.subject.id != desk
             || key == me
@@ -176,14 +189,17 @@ impl Remote {
         {
             return None;
         }
-        Some(Binding {
-            space: space.id,
-            root: root.into(),
-            local: local.admission.clone(),
-            admission: member.admission.clone(),
-            key: key.into(),
-            target: local.subject.id.clone(),
-        })
+        Some((
+            Binding {
+                space: space.id,
+                root: root.into(),
+                local: local.admission.clone(),
+                admission: member.admission.clone(),
+                key: key.into(),
+                target: local.subject.id.clone(),
+            },
+            local.kind,
+        ))
     }
 
     fn desk_choices(&self) -> Result<Vec<(DeskTeammate, Binding)>, String> {

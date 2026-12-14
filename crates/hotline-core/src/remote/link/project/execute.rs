@@ -119,6 +119,9 @@ impl ProjectChannel {
         if request["method"] == "hotline/home" {
             return self.home_request(desk, who, turn, request).await;
         }
+        if request["method"] == "hotline/tools" {
+            return self.space_tools(desk, who, request).await;
+        }
         if home_pending(&self.remote.root) {
             return Err("Home is moving.".into());
         }

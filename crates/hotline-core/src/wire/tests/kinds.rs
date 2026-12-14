@@ -689,6 +689,38 @@ fn only_an_owning_desktop_can_offer_or_assign_space_computers() {
 }
 
 #[test]
+fn only_an_owning_desktop_can_see_share_or_grant_its_servers_to_the_space() {
+    let teammate = crate::contract::DeskTeammate {
+        desk_id: "beastie".into(),
+        persona_id: "cleo".into(),
+        name: "Cleo".into(),
+        desk_name: "Beastie".into(),
+        stamp: "stamp".into(),
+    };
+    for command in [
+        Command::SpacesTools {},
+        Command::SpacesShareTool {
+            server: "linear".into(),
+            shared: true,
+        },
+        Command::SpacesGrantTool {
+            tool: "shared".into(),
+            teammate,
+        },
+        Command::SpacesRevokeTool {
+            grant: "grant".into(),
+        },
+    ] {
+        for seat in [Seat::Desk, Seat::DesktopOwner] {
+            assert!(seat.permits(&command), "{seat:?} {command:?}");
+        }
+        for seat in [Seat::Phone, Seat::PhoneOwner, Seat::Owner, Seat::Link] {
+            assert!(!seat.permits(&command), "{seat:?} {command:?}");
+        }
+    }
+}
+
+#[test]
 fn only_the_local_window_can_move_home_and_only_a_desktop_owner_can_approve_the_server() {
     use crate::contract::{HomePlan, HostPin};
     let target = HostPin {

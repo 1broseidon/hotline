@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{ToolError, capability::CapabilityLease};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 /// Stable identities from the authenticated session, never tool arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +63,74 @@ pub struct ProjectGrant {
 
 const LIMIT: usize = 64 * 1024;
 
+/// Apply the same exclusions to named files, directory listings and search.
+/// Source files can still contain secrets. Only share a reviewed project.
+pub(super) fn shareable(path: &Path) -> bool {
+    path.components().all(|part| match part {
+        Component::CurDir => true,
+        Component::Normal(name) => name.to_str().is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            !name.starts_with('.')
+                && !name.contains([':', '\\'])
+                && !name.chars().any(char::is_control)
+                && !matches!(
+                    name.as_str(),
+                    "id_rsa"
+                        | "id_dsa"
+                        | "id_ed25519"
+                        | "id_ecdsa"
+                        | "credentials"
+                        | "auth.json"
+                        | "secrets"
+                        | "keychains"
+                        | "authorized_keys"
+                        | "google-services.json"
+                        | "googleservice-info.plist"
+                        | "kubeconfig"
+                )
+                && ![
+                    ".key",
+                    ".pem",
+                    ".p8",
+                    ".p12",
+                    ".jks",
+                    ".keystore",
+                    ".kdbx",
+                    ".pfx",
+                    ".mobileprovision",
+                    ".env",
+                    ".keychain-db",
+                    ".sqlite",
+                    ".sqlite3",
+                    ".db",
+                ]
+                .iter()
+                .any(|ext| name.ends_with(ext))
+                && ![
+                    "credentials.",
+                    "secrets.",
+                    "service-account.",
+                    "client_secret",
+                ]
+                .iter()
+                .any(|s| name.starts_with(s))
+        }),
+        _ => false,
+    })
+}
+
+/// Another link to a private file is not a project source file.
+pub(super) fn regular(meta: &cap_std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return false;
+        }
+    }
+    meta.is_file() && meta.len() <= LIMIT as u64
+}
+
 impl ProjectGrant {
     /// Called with the receiving desk's current grant and a lease tied to
     /// both membership and this permission. No fallback to the home folder.
@@ -99,6 +167,9 @@ impl ProjectGrant {
         }
         let directory = matches!(action, Action::List {} | Action::Search { .. });
         let relative = normalize_relative_path(&path, directory)?;
+        if !shareable(&relative) {
+            return Err(denied());
+        }
         // Reopen against the granted directory identity on every request.
         // Neither operation uses the workspace's overflow file namespace.
         let mut workspace = Workspace::open_with_capability(
@@ -113,6 +184,16 @@ impl ProjectGrant {
         std::sync::Arc::get_mut(&mut workspace.inner)
             .ok_or_else(denied)?
             .project_limit = Some(LIMIT);
+        let root = workspace.dir(Place::Root);
+        // Never follow an alias to a different file than the one reviewed.
+        let mut here = PathBuf::new();
+        for part in relative.components() {
+            here.push(part);
+            let meta = root.symlink_metadata(&here).map_err(|_| denied())?;
+            if !meta.is_dir() && !regular(&meta) {
+                return Err(denied());
+            }
+        }
         let text = match action {
             Action::List {} => Some(workspace.list_directory(ListDirectoryArgs {
                 path: Some(path.clone()),

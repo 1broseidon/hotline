@@ -234,3 +234,58 @@ fn a_small_edit_cannot_open_or_create_an_oversized_project_file() {
         assert_eq!(fs::read_to_string(&p).unwrap(), contents);
     }
 }
+
+#[test]
+fn listing_and_search_cannot_reveal_what_a_read_cannot_see() {
+    let (base, g) = setup();
+    fs::create_dir_all(g.root.join(".ssh")).unwrap();
+    let mut excluded = vec![
+        ".ssh/id_rsa",
+        ".env",
+        "credentials.json",
+        "certificate.p12",
+        "secret.key",
+    ];
+    for name in &excluded {
+        fs::write(g.root.join(name), ORIGINAL).unwrap();
+    }
+    if cfg!(unix) {
+        fs::hard_link(
+            base.path().join("server/ios").join(FILE),
+            g.root.join("outside.swift"),
+        )
+        .unwrap();
+        excluded.push("outside.swift");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(".ssh", g.root.join("alias")).unwrap();
+        excluded.push("alias/id_rsa");
+    }
+    for name in excluded {
+        for mut req in [read(&g), edit(&g)] {
+            req.path = name.into();
+            assert!(g.apply(&g.caller, req).is_err(), "{name}");
+        }
+    }
+    let call = |action| {
+        g.apply(
+            &g.caller,
+            Request {
+                action,
+                path: ".".into(),
+                ..read(&g)
+            },
+        )
+        .unwrap()
+        .text
+        .unwrap()
+    };
+    assert_eq!(call(Action::List {}), FILE);
+    assert_eq!(
+        call(Action::Search {
+            pattern: ORIGINAL.into()
+        }),
+        format!("{FILE}:1:{ORIGINAL}")
+    );
+}

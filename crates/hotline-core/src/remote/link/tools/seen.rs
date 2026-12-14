@@ -10,6 +10,15 @@ const HEARD: &str = "space-tools-heard.json";
 /// A catalog is asked again on each new channel, when its host says it
 /// moved, and at least this often besides.
 const REFRESH: Duration = Duration::from_secs(60);
+/// A host that did not answer, or refused, is asked again this much later,
+/// not on every tick: a desk that is asleep, leaving or not yet a member
+/// would otherwise be sent a request every two seconds for as long as its
+/// channel stays open.
+const RETRY: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(15)
+};
 const ASK_WITHIN: Duration = Duration::from_secs(5);
 pub(super) const LIST_WITHIN: Duration = Duration::from_secs(15);
 const MOST_GRANTED: usize = 200;
@@ -24,8 +33,9 @@ pub(in crate::remote) struct Seen {
 
 #[derive(Default)]
 struct Watch {
-    /// The channel generation each host's catalog was heard on, and when.
-    asked: HashMap<String, (u64, std::time::Instant)>,
+    /// The channel generation each host was last asked on, when, and
+    /// whether it answered with a catalog.
+    asked: HashMap<String, (u64, std::time::Instant, bool)>,
     stale: HashSet<String>,
     /// The granted servers each teammate's running start was given. Only a
     /// start that has them can be out of date, so only it restarts.
@@ -109,6 +119,9 @@ impl Remote {
             .ok()
             .and_then(|file| serde_json::from_reader(file).ok())
             .unwrap_or_default();
+        // What is on disk now. A tick that changes nothing writes nothing:
+        // this runs every two seconds on every desk for as long as it is up.
+        let before = serde_json::to_value(&heard).ok();
         if heard.root != standing.root {
             heard = Heard {
                 root: standing.root.clone(),
@@ -119,6 +132,9 @@ impl Remote {
         heard
             .hosts
             .retain(|desk, host| standing.member(&host.key) == Some((&host.admission, desk)));
+        if path.exists() && before.is_some() && serde_json::to_value(&heard).ok() == before {
+            return;
+        }
         if let Ok(bytes) = serde_json::to_vec(&heard)
             && atomic_write(&path, &bytes).is_err()
         {
@@ -145,8 +161,9 @@ impl Remote {
                 .filter(|(desk, _, _, generation)| {
                     let stale = watch.stale.remove(desk);
                     stale
-                        || watch.asked.get(desk).is_none_or(|(asked, at)| {
-                            asked != generation || at.elapsed() >= REFRESH
+                        || watch.asked.get(desk).is_none_or(|(asked, at, answered)| {
+                            asked != generation
+                                || at.elapsed() >= if *answered { REFRESH } else { RETRY }
                         })
                 })
                 .collect()
@@ -159,6 +176,11 @@ impl Remote {
         ))
         .await;
         for (desk, key, generation, catalog) in heard {
+            // Every attempt is written down first, so one that fails waits
+            // its turn like any other.
+            lock(&self.shares.seen.watch)
+                .asked
+                .insert(desk.clone(), (generation, std::time::Instant::now(), false));
             let Some(catalog) = catalog else { continue };
             let Some((admission, _)) = standing.member(&key) else {
                 continue;
@@ -209,7 +231,7 @@ impl Remote {
             });
             lock(&self.shares.seen.watch)
                 .asked
-                .insert(desk.clone(), (generation, std::time::Instant::now()));
+                .insert(desk.clone(), (generation, std::time::Instant::now(), true));
             // Each granted teammate's tools, listed now while the host is
             // here, so a session that starts while it sleeps has them.
             let missing: Vec<(String, u64, String)> = {

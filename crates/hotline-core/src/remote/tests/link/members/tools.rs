@@ -473,3 +473,27 @@ async fn a_teammate_with_its_mcp_servers_off_starts_without_shared_ones() {
     assert_eq!(names, [] as [String; 0]);
     assert_eq!(t.ran(), [] as [String; 0]);
 }
+
+/// Every desk in a Space runs this loop for as long as it is up. With
+/// nothing changing, it must leave the disk alone: a server on an SD card
+/// would otherwise take a write every two seconds for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_space_at_rest_writes_nothing_about_shared_servers() {
+    let t = Trial::new().await;
+    t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+    Trial::until_heard(&t.powerhouse, None).await;
+    let written = |desk: &Linked| {
+        ["space-tools-heard.json", "space-tools.json"].map(|name| {
+            fs::metadata(desk.root.path().join(name))
+                .and_then(|m| m.modified())
+                .ok()
+        })
+    };
+    // Let anything still settling land, then watch several ticks go by.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let before = [&t.studio, &t.powerhouse, &t.beastie].map(written);
+    assert!(before[2][0].is_some(), "Beastie kept what it heard");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!([&t.studio, &t.powerhouse, &t.beastie].map(written), before);
+}

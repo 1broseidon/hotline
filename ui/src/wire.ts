@@ -21,6 +21,8 @@ import type {
 	CookieSite,
 	CookieSources,
 	Credential,
+	DeskAccess,
+	DeskGrant,
 	DeskDiscovery,
 	DeskLink,
 	Space,
@@ -174,6 +176,11 @@ type Results = {
 	/** A converting desktop's own commands to a desk it is paired with; the window never sends them. */
 	"spaces.convert_proof": SpaceJoinOffer;
 	"spaces.tie": SpaceTie;
+	"desks.access": DeskAccess;
+	"desks.grant": DeskGrant;
+	"desks.revoke": null;
+	"desks.stop": null;
+	"desks.decide": null;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */
@@ -197,6 +204,7 @@ type Results = {
 	"federation.unlink": null;
 	"federation.ask_comms": null;
 	"federation.members": null;
+	"federation.mcp": never;
     "agent.auth.start": { id: string };
     "agent.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string };
     "agent.auth.input": null;

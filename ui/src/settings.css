@@ -1445,3 +1445,63 @@
 		max-width: none;
 	}
 }
+
+/* A local action can be waiting even while the person looks at another desk.
+ * Keep the question out of the composer, with both decisions always visible. */
+@layer components {
+	.access-footer {
+		scroll-margin-block: 32px;
+	}
+	.access-stack {
+		position: fixed;
+		top: 48px;
+		right: 16px;
+		width: min(380px, 100vw - 32px);
+		max-height: calc(100dvh - 64px);
+		z-index: 50;
+		overflow: auto;
+		overscroll-behavior: contain;
+		border: var(--hairline) solid var(--line-strong);
+		background: var(--pop);
+		color: var(--ink);
+		box-shadow: var(--shadow-float);
+		border-radius: var(--radius-pane);
+	}
+	.access-question {
+		padding: 16px;
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
+	}
+	.access-question + .access-question {
+		border-top: var(--hairline) solid var(--line);
+	}
+	.access-byline {
+		color: var(--ink-2);
+		margin-bottom: 8px;
+	}
+	.access-byline strong {
+		color: var(--ink);
+	}
+	.access-byline > span {
+		float: right;
+		font: var(--text-xs) var(--font-mono);
+		color: var(--accent-ink);
+	}
+	.access-request {
+		max-height: min(320px, 100dvh - 220px);
+		overflow: auto;
+		overscroll-behavior: contain;
+	}
+	.access-folder {
+		margin: 2px 0 8px;
+		color: var(--ink-2);
+	}
+	.access-request pre {
+		margin: 4px 0 8px;
+		padding: 8px 10px;
+		white-space: pre-wrap;
+		font: var(--text-xs)/1.5 var(--font-mono);
+		border-radius: var(--radius-control);
+		background: var(--canvas);
+	}
+}

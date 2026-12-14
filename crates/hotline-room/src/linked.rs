@@ -51,10 +51,10 @@ const TEAMMATES_MAX: usize = 200;
 /// `members`, its Space's member list (`federation.members`), which only a
 /// member of that list is ever sent.
 /// A desk older than a word says nothing of it, and is sent none of it.
-pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK, MEMBERS, PROJECT_READ];
+pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK, MEMBERS, DESK_MCP];
 
-/// Understands a scoped read request. This advertises no local grant.
-pub const PROJECT_READ: &str = "project-read-v1";
+/// Understands desk MCP requests. This advertises no local grant.
+pub const DESK_MCP: &str = "desk-mcp-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";
@@ -522,6 +522,34 @@ pub struct Call {
     pub cmd: &'static str,
     pub params: Value,
     pub answer: oneshot::Sender<Result<Value, CallError>>,
+}
+
+/// If an interrupted session stops waiting for a tool, cancel that exact
+/// request on that exact connection. A busy queue must not silently lose
+/// cancellation, so in that case close this generation of the channel.
+struct PendingTool {
+    sender: mpsc::Sender<Call>,
+    stop: CancellationToken,
+    cancel: Option<Value>,
+}
+
+impl Drop for PendingTool {
+    fn drop(&mut self) {
+        if let Some(params) = self.cancel.take() {
+            let (answer, _) = oneshot::channel();
+            if self
+                .sender
+                .try_send(Call {
+                    cmd: "federation.mcp",
+                    params,
+                    answer,
+                })
+                .is_err()
+            {
+                self.stop.cancel();
+            }
+        }
+    }
 }
 
 /// Every linked desk's live half: whether its channel is open, the calls
@@ -1097,6 +1125,48 @@ impl Links {
         if let Some(peer) = peer {
             peer.cancel.cancel();
         }
+    }
+
+    /// A non-queueable, cancellable operation on one generation. Never
+    /// follow a reconnect. The caller owns the deadline and the turn lease.
+    pub async fn desk_request(
+        &self,
+        desk: &str,
+        generation: u64,
+        teammate: &str,
+        turn: &str,
+        request: Value,
+    ) -> Result<Value, CallError> {
+        let (sender, stop) = {
+            let peers = self.peers();
+            let live = peers
+                .get(desk)
+                .and_then(|p| p.live.as_ref())
+                .filter(|live| live.generation == generation && !live.stop.is_cancelled())
+                .ok_or(CallError::Offline)?;
+            (live.calls.clone(), live.stop.clone())
+        };
+        let envelope =
+            |rpc: Value| json!({"teammate":teammate,"target":desk,"turn":turn,"request":rpc});
+        let cancel = envelope(
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":request["id"]}}),
+        );
+        let (answer, answered) = oneshot::channel();
+        sender
+            .try_send(Call {
+                cmd: "federation.mcp",
+                params: envelope(request),
+                answer,
+            })
+            .map_err(|_| CallError::Offline)?;
+        let mut pending = PendingTool {
+            sender,
+            stop,
+            cancel: Some(cancel),
+        };
+        let response = answered.await.map_err(|_| CallError::Offline)?;
+        pending.cancel = None;
+        response
     }
 
     /// Asks the other desk something and waits for its answer, or for the

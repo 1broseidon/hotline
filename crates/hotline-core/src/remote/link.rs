@@ -7,8 +7,8 @@
 //! messages have passed, the channel is symmetric. Either side sends
 //! `{id, cmd, params}` and answers the other's by id; a linked desk's
 //! commands are answered by `wire::federation` under `Seat::Link`, which
-//! admits only ping and federation commands. Project reads additionally
-//! require a one-use local approval on this channel.
+//! admits only ping and federation commands. Desk tools require an
+//! additional local grant for this peer and teammate.
 //!
 //! The channel is durable by being dialed again: a dial that fails waits
 //! with jittered backoff and tries again, for as long as the link exists,
@@ -27,7 +27,7 @@
 //! back, as a desk too old to know its key would refuse it too.
 mod membership;
 mod project;
-pub(super) use project::Approval;
+pub(super) use project::Access;
 pub(crate) use project::ProjectChannel;
 mod space;
 
@@ -1416,6 +1416,10 @@ async fn session<S>(
     let mut members_sent = None;
     let mut members_heard = std::collections::VecDeque::new();
     let mut looks = 0u32;
+    // A permission prompt must never hold up the roster, cancellations,
+    // pings or tool calls in the opposite direction. Dropping the set when
+    // this channel closes drops outstanding approvals with it.
+    let mut operations = project::Operations::default();
     let why = 'session: loop {
         let mut frames = Vec::new();
         // Whether to look at what of the list this desk has to send: when
@@ -1426,6 +1430,9 @@ async fn session<S>(
             biased;
             () = cancel.cancelled() => break None,
             () = route.cancelled() => break None,
+            done = operations.next(), if operations.busy() => {
+                frames.extend(done);
+            }
             _ = roster.tick() => {
                 frames.extend(publish(&mut next));
                 looks += 1;
@@ -1439,7 +1446,12 @@ async fn session<S>(
                 let Some(call) = call else { break None };
                 frames.extend(publish(&mut next));
                 next += 1;
-                answers.insert(next, call.answer);
+                answers.retain(|_, answer| !answer.is_closed());
+                if !call.answer.is_closed() {
+                    answers.insert(next, call.answer);
+                } else if call.cmd == "federation.mcp" && call.params["request"]["method"] != "notifications/cancelled" {
+                    continue;
+                }
                 frames.push(json!({"id": next, "cmd": call.cmd, "params": call.params}));
             }
             _ = ping.tick() => {
@@ -1472,20 +1484,25 @@ async fn session<S>(
                     heard = tokio::time::Instant::now();
                     let Ok(received) = serde_json::from_str::<Value>(&text) else { continue };
                     if received.get("ok").is_none() {
-                        let mut list = None;
-                        frames.extend(
-                            crate::wire::federation_from(&received, &desk_id, &room,
-                            members_root.as_deref().map(|root| ProjectChannel {
-                                remote: &remote, generation, key: &key, root, cancel: &cancel, route,
-                            }), &mut |records, reach| {
-                                list = Some((records, reach));
-                            })
-                            .await,
-                        );
-                        if let Some((records, reach)) = list {
-                            remote.members_heard(&key, members_root.as_deref(), records, reach, &mut members_heard);
+                        if received["cmd"] == "federation.mcp" && let Some(root) = &members_root {
+                            let peer = ProjectChannel {
+                                remote: remote.clone(), generation, key: key.clone(), root: root.clone(),
+                                cancel: cancel.clone(), route: route.clone(),
+                            };
+                            frames.extend(operations.receive(received, &desk_id, room.clone(), peer));
+                        } else {
+                            let mut list = None;
+                            frames.extend(
+                                crate::wire::federation_from(&received, &desk_id, &room, None, &mut |records, reach| {
+                                    list = Some((records, reach));
+                                })
+                                .await,
+                            );
+                            if let Some((records, reach)) = list {
+                                remote.members_heard(&key, members_root.as_deref(), records, reach, &mut members_heard);
+                            }
+                            list_moved |= members_sent.is_none() && received["cmd"] == "federation.roster";
                         }
-                        list_moved |= members_sent.is_none() && received["cmd"] == "federation.roster";
                     } else if let Some(answer) = received["id"].as_i64().and_then(|id| answers.remove(&id)) {
                         let _ = answer.send(if received["ok"] == true {
                             Ok(received.get("result").cloned().unwrap_or(Value::Null))
@@ -1525,6 +1542,8 @@ async fn session<S>(
             break Some("The other desk stopped reading.".to_string());
         }
     };
+    cancel.cancel();
+    drop(operations);
     links.closed(&desk_id, Some(generation), why);
     for (_, answer) in answers {
         let _ = answer.send(Err(CallError::Offline));

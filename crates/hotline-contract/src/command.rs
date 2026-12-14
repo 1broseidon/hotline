@@ -463,6 +463,22 @@ pub enum Command {
     /// lists it.
     #[serde(rename = "desks.rename")]
     DesksRename { desk_id: String, name: String },
+    /// A folder grant and its requests are visible only in the local window.
+    #[serde(rename = "desks.access")]
+    DesksAccess {},
+    #[serde(rename = "desks.grant")]
+    DesksGrant {
+        teammate: DeskTeammate,
+        folder: String,
+        writable: bool,
+        policy: DeskPolicy,
+    },
+    #[serde(rename = "desks.revoke")]
+    DesksRevoke { grant: String },
+    #[serde(rename = "desks.decide")]
+    DesksDecide { operation: String, allow: bool },
+    #[serde(rename = "desks.stop")]
+    DesksStop { operation: String },
     /// Federation: a linked desk's teammates, as it publishes them. Only a
     /// linked desk's seat sends the `federation.*` commands, and they are
     /// all it may send. The first one on a channel is its hello: `features`
@@ -491,14 +507,15 @@ pub enum Command {
     /// to one of theirs, for the exchange queue.
     #[serde(rename = "federation.deliver")]
     FederationDeliver { delivery: LinkedDelivery },
-    /// One text read, subject to a separate local approval on the receiving
-    /// desktop. The source desk and Space come from the sealed link.
-    #[serde(rename = "federation.project_read")]
-    FederationProjectRead {
+    /// One MCP JSON-RPC message inside the authenticated link. The home
+    /// core binds the teammate and turn outside the tool arguments.
+    #[serde(rename = "federation.mcp")]
+    FederationMcp {
         teammate: String,
         target: String,
-        grant: String,
-        path: String,
+        turn: String,
+        #[ts(type = "unknown")]
+        request: Value,
     },
     /// Federation: the other desk ended the link.
     #[serde(rename = "federation.unlink")]

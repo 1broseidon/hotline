@@ -314,6 +314,27 @@ pub(crate) async fn run(
         Command::SpacesConvertProof { .. } | Command::SpacesTie { .. } => {
             Err("This command requires a paired desktop.".into())
         }
+        Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
+        Command::DesksGrant {
+            teammate,
+            folder,
+            writable,
+            policy,
+        } => Ok(json!(
+            remote(parts)?.grant_project(&teammate, &folder, writable, policy)?
+        )),
+        Command::DesksRevoke { grant } => {
+            remote(parts)?.revoke_project(&grant)?;
+            Ok(Value::Null)
+        }
+        Command::DesksDecide { operation, allow } => {
+            remote(parts)?.decide_project(&operation, allow)?;
+            Ok(Value::Null)
+        }
+        Command::DesksStop { operation } => {
+            remote(parts)?.stop_project(&operation)?;
+            Ok(Value::Null)
+        }
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
         Command::DesksLink { desk_id, expected } => {
             Ok(json!(remote(parts)?.link(&desk_id, expected).await?))
@@ -348,7 +369,7 @@ pub(crate) async fn run(
         | Command::FederationDeliver { .. }
         | Command::FederationUnlink {}
         | Command::FederationAskComms {}
-        | Command::FederationProjectRead { .. }
+        | Command::FederationMcp { .. }
         | Command::FederationMembers { .. } => Err("Only a linked desk sends that.".into()),
         // All authentication traffic needs socket ownership checked by the wire.
         Command::AgentAuthStart { .. }

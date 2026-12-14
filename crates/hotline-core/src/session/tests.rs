@@ -267,7 +267,7 @@ impl Scripted {
         self
     }
 
-    pub(super) fn gated(mut self, gate: Arc<Semaphore>) -> Self {
+    pub(crate) fn gated(mut self, gate: Arc<Semaphore>) -> Self {
         self.gate = Some(gate);
         self
     }

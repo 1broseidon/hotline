@@ -819,7 +819,7 @@ expected?: LinkSpaces,
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
  * ask that says none, with words the older desk's person reads.
  */
-generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.project_read", "params": { teammate: string, target: string, grant: string, path: string, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.grant", "params": { teammate: DeskTeammate, folder: string, writable: boolean, policy: DeskPolicy, } } | { "cmd": "desks.revoke", "params": { grant: string, } } | { "cmd": "desks.decide", "params": { operation: string, allow: boolean, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -1266,11 +1266,18 @@ thread: string, kind: ThreadKind, request?: string, };
  */
 export type DeltaKind = "text" | "thought";
 
+export type DeskAccess = { choices: Array<DeskTeammate>, grants: Array<DeskGrant>, active: Array<DeskOperation>, recent: Array<DeskOutcome>, };
+
 /**
  * One look for desks on the network (`desks.discover`): what it has heard
  * so far, and whether it still listens.
  */
 export type DeskDiscovery = { id: string, desks: Array<FoundDesk>, listening: boolean, };
+
+/**
+ * A scope has a fresh id even when replacing a grant to the same teammate.
+ */
+export type DeskGrant = { id: string, deskId: string, personaId: string, name: string, deskName: string, folder: string, writable: boolean, policy: DeskPolicy, };
 
 /**
  * One linked desk, for `desks.links`.
@@ -1334,6 +1341,18 @@ asked: boolean, };
  * How a link is doing, as the Desks section shows it.
  */
 export type DeskLinkState = "connected" | "offline" | "outdated";
+
+export type DeskOperation = { id: string, grant: string, action: string, name: string, deskName: string, folder: string, path: string, detail: string, replacement: string | null, pending: boolean, };
+
+export type DeskOutcome = { id: string, grant: string, action: string, state: string, at: number, };
+
+export type DeskPolicy = "ask" | "always";
+
+/**
+ * A selection from a current, authenticated roster. If either admission
+ * changes while the chooser is open, the desk must ask for a new selection.
+ */
+export type DeskTeammate = { deskId: string, personaId: string, name: string, deskName: string, stamp: string, };
 
 export type DeviceRole = "owner" | "companion" | "relay";
 
@@ -4748,7 +4767,7 @@ refuse?: Array<string>, };
 /**
  * The views the core maintains. One so far.
  */
-export type ViewName = "roster";
+export type ViewName = "roster" | "computerAccess";
 
 /**
  * A page's size in CSS pixels.

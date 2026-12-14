@@ -1,3 +1,4 @@
+import { ComputerActivity } from "./components/ComputerAccess";
 import { useSpaceNotices } from "./components/SpaceSwitcher";
 import { spaceDesks, switchSpace, useActiveSpace, useSpaces, useSpaceWatch } from "./spaces";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -701,6 +702,7 @@ export function App() {
 			)}
 			{platform() === "linux" && <WindowEdges />}
 			<ServerFiles />
+			{chatWindow === null && <ComputerActivity />}
 			{welcome && pane === null ? (
 				// A room never set up is the welcome alone: no rail, nothing to pick in it yet.
 				<div className="flex min-h-0 flex-1 p-2 pt-0">

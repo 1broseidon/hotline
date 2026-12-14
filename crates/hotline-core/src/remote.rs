@@ -240,7 +240,7 @@ struct Receipt {
 
 pub struct Remote {
     root: PathBuf,
-    project_reads: Mutex<HashMap<String, Arc<link::Approval>>>,
+    access: Mutex<link::Access>,
     identity: CredentialFile,
     noise_identity: CredentialFile,
     /// The Ed25519 key this desk signs Space member records with.
@@ -800,7 +800,7 @@ impl Remote {
             lifecycle: AsyncMutex::new(()),
             prompts: AsyncMutex::new(()),
             sending: Mutex::default(),
-            project_reads: Mutex::default(),
+            access: Mutex::default(),
             taken: Mutex::default(),
             browser_drivers: Mutex::default(),
             agents,

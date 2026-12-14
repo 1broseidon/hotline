@@ -416,6 +416,9 @@ impl Seat {
     }
 
     pub fn permits_sub(self, target: &Target) -> bool {
+        if matches!(target, Target::View(ViewName::ComputerAccess)) {
+            return self == Seat::Desk;
+        }
         match self {
             Seat::Desk | Seat::Owner | Seat::PhoneOwner | Seat::DesktopOwner => true,
             Seat::Link => false,
@@ -475,7 +478,12 @@ pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";
 pub(super) fn local_desk_only(command: &Command) -> bool {
     matches!(
         command,
-        Command::DesksDiscover { .. }
+        Command::DesksAccess {}
+            | Command::DesksGrant { .. }
+            | Command::DesksRevoke { .. }
+            | Command::DesksDecide { .. }
+            | Command::DesksStop { .. }
+            | Command::DesksDiscover { .. }
             | Command::DesksLinkFound { .. }
             | Command::DesksLinkSettle { .. }
             // Making members of the desks an older pairing reaches widens
@@ -632,7 +640,7 @@ fn federation_command(command: &Command) -> bool {
             | Command::FederationDeliver { .. }
             | Command::FederationUnlink {}
             | Command::FederationAskComms {}
-            | Command::FederationProjectRead { .. }
+            | Command::FederationMcp { .. }
             | Command::FederationMembers { .. }
     )
 }

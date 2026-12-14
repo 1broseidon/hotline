@@ -57,6 +57,7 @@ pub(crate) mod jobs;
 mod loops;
 pub(crate) use hotline_room::tool_ledger as ledger;
 mod calls;
+mod hands;
 mod lifecycle;
 mod links;
 mod marks;

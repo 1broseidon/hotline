@@ -23,6 +23,7 @@
 //! why the core's store tests (`store/tests.rs`) feed its own output through
 //! these types and back out again.
 
+mod access;
 mod asides;
 mod backup;
 mod capture;
@@ -43,6 +44,7 @@ mod tests;
 mod transcript;
 mod views;
 
+pub use access::*;
 pub use asides::*;
 pub use backup::*;
 pub use capture::*;

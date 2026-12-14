@@ -95,6 +95,17 @@ fn the_desk_seat_may_do_everything_the_room_can_do() {
         id: "ada".to_string()
     }));
     assert!(Seat::Desk.permits_sub(&Target::Room));
+    let active = Target::View(ViewName::ComputerAccess);
+    assert!(Seat::Desk.permits_sub(&active));
+    for remote in [
+        Seat::Owner,
+        Seat::PhoneOwner,
+        Seat::DesktopOwner,
+        Seat::Phone,
+        Seat::Link,
+    ] {
+        assert!(!remote.permits_sub(&active));
+    }
     assert!(Seat::Desk.permits_sub(&Target::View(ViewName::Roster)));
 }
 

@@ -66,6 +66,8 @@ use std::sync::{Arc, Mutex};
 /// What the DM keeps from the door of a turn to its end.
 pub(super) struct Hold {
     source: Option<Source>,
+    /// Only the person's own new text can open a desk tool turn.
+    direct: Option<String>,
     work_for: WorkFor,
     reach: Reach,
     /// Whether the line came from a voice, which decides how the reply is said.
@@ -164,6 +166,19 @@ impl Occupant for Session {
         if let Some(said) = wired.said.clone() {
             lock(&session.unread).push(said);
         }
+        let direct = wired.said.clone().filter(|_| {
+            wired.person == Some(super::marks::Person::Words)
+                && !wired.spoken
+                && wired.voice.is_none()
+                && !wired.retry
+                && wired.from.is_none()
+                && wired.request.is_none()
+                && !wired.back
+                && !wired.quiet
+                && !wired.wake
+                && !wired.pick_up
+                && wired.unprompted.is_none()
+        });
         let from_voice = wired.spoken;
         let reaction = wired.person == Some(super::marks::Person::Reaction);
         // Work that came back, or the agent's own work between turns, begins
@@ -297,6 +312,7 @@ impl Occupant for Session {
         room.set_state(session, SessionState::Thinking, work_for.item().is_some());
         Begin::Go(Hold {
             source: Some(source),
+            direct,
             work_for,
             reach,
             from_voice,
@@ -314,6 +330,9 @@ impl Occupant for Session {
     async fn turn(self: &Arc<Self>, room: &Arc<Room>, held: &mut Hold) -> Driven {
         let source = held.source.take().expect("a turn is taken once");
         let _posting = room.open_posting(&self.thread(), None);
+        if let Some(message) = held.direct.take() {
+            room.bind_desk_turn(&self.thread(), message);
+        }
         room.set_work_for(&self.thread(), held.work_for.clone());
         if held.quiet {
             let thread = self.thread();

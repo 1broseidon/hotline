@@ -585,12 +585,47 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
 }
 
 #[test]
-fn project_reads_are_not_owner_or_phone_commands() {
-    let command = Command::FederationProjectRead {
+fn only_the_local_window_grants_and_only_a_link_carries_desk_calls() {
+    let local = [
+        Command::DesksAccess {},
+        Command::DesksGrant {
+            teammate: crate::contract::DeskTeammate {
+                desk_id: "server".into(),
+                persona_id: "bob".into(),
+                name: "Bob".into(),
+                desk_name: "Home".into(),
+                stamp: "stamp".into(),
+            },
+            folder: "project".into(),
+            writable: true,
+            policy: crate::contract::DeskPolicy::Always,
+        },
+        Command::DesksRevoke { grant: "x".into() },
+        Command::DesksDecide {
+            operation: "x".into(),
+            allow: true,
+        },
+        Command::DesksStop {
+            operation: "x".into(),
+        },
+    ];
+    for op in local {
+        assert!(Seat::Desk.permits(&op));
+        for seat in [
+            Seat::Owner,
+            Seat::DesktopOwner,
+            Seat::PhoneOwner,
+            Seat::Phone,
+            Seat::Link,
+        ] {
+            assert!(!seat.permits(&op));
+        }
+    }
+    let command = Command::FederationMcp {
         teammate: "bob".into(),
         target: "studio".into(),
-        grant: "once".into(),
-        path: "Header.swift".into(),
+        turn: "once".into(),
+        request: serde_json::Value::Null,
     };
     for seat in [
         Seat::Desk,

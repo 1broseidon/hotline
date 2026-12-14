@@ -177,6 +177,29 @@ pub(super) fn subscribe(
             subscriptions.insert(id, tokio::spawn(view));
             return Ok(());
         }
+        Target::View(ViewName::ComputerAccess) => {
+            let mut activity = parts
+                .remote
+                .upgrade()
+                .ok_or_else(|| "Computer access is unavailable.".to_owned())?
+                .watch_access();
+            reply(sender, id, Ok(Value::Null));
+            let out = sender.clone();
+            subscriptions.insert(
+                id,
+                tokio::spawn(async move {
+                    loop {
+                        let snapshot = activity.borrow_and_update().clone();
+                        if !send(&out, json!({"sub":id, "snapshot":snapshot}))
+                            || activity.changed().await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                }),
+            );
+            return Ok(());
+        }
         Target::View(ViewName::Roster) => {
             reply(sender, id, Ok(Value::Null));
             let room_events = log.subscribe(&StreamId::Room);

@@ -5802,3 +5802,31 @@ nothing of the account.
 | The Grok CLI is greeted and asked only its billing, then its account's use when billing is unknown; never a sign-in or a session; it exits when its stdin closes, or is killed when its time is up | `driver/acp/plan/grok_cli.rs` `the_cli_is_greeted_then_asked_its_billing_and_nothing_else`, `grok_build_2_is_asked_its_account_usage_once_billing_is_unknown`, `a_cli_that_never_answers_is_killed_when_its_time_is_up` |
 | A Grok CLI that cannot say gives no plan, and nothing else is asked: the desk reads no Grok sign-in | `driver/acp/plan.rs` `grok_is_read_from_its_cli_only` |
 | The room reads only the logins its teammates run on, each once a round and not while its reading is fresh; Hotline Agent's is never read | `session/tests/plan.rs` `the_desk_reads_each_login_its_teammates_run_on` |
+
+## Project tools across a Space
+
+An authenticated peer attests to its own teammate and the original user
+message id. Only consent to a peer whose runtime you trust. The receiving
+desk can verify a desk key and a current, signed admission. It cannot prove
+which model is running inside that desk. The home runtime allows a direct,
+live conversation turn and rejects a job, inbox wake, retry, call thread,
+subagent and delegated work. Its capability ends on interruption. A
+harness's permission mode, including Antigravity Always approve, has no
+authority over another desk's local consent.
+
+Membership alone confers no project access. The grant binds both admissions,
+Space root, both desk identities, the teammate and the original folder's
+filesystem identity. Approval commands and the activity view are restricted
+to the receiving local desktop, including when the UI is viewing a server.
+Removing a member or replacing an admission invalidates its grants. A
+stopped connection cannot transfer a question to its successor. The
+operation log stores identifiers and status, omitting filenames and
+contents. An interruption after a write may leave the outcome uncertain.
+Check status or inspect the file before attempting a different edit.
+
+Share a project only if its source is suitable for the requesting agent and
+its provider. The file adapter rejects hidden paths, common credential
+files, links and oversized content. These exclusions do not detect secrets
+embedded in ordinary source files. Grants and the operation journal stay in
+the local data directory outside the backup allowlist. Content a teammate
+receives can become part of its ordinary conversation history.

@@ -205,6 +205,9 @@ pub struct ScheduleEntry {
 #[ts(export, export_to = "contract.ts")]
 pub enum ViewName {
     Roster,
+    /// Pending and running operations on this computer. Local desktop only.
+    #[serde(rename = "computerAccess")]
+    ComputerAccess,
 }
 
 /// One row of the roster view: who the teammate is, the last thing either

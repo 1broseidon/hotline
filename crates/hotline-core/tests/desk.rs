@@ -81,6 +81,7 @@ mod desk {
     mod accounts;
     mod avatars;
     mod capture;
+    mod computer_access;
     mod connections;
     mod cookie_asks;
     mod cookie_lends;

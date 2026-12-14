@@ -758,6 +758,7 @@ impl Room {
     /// A restart's cut is a Stop that is not the person's: the session's
     /// `cut` is left unset, so an answer it cuts fails as uncertain.
     pub(super) fn cut_turn(&self, session: &Session, how: Cut) {
+        self.end_desk_turn(&ThreadId::dm(&session.persona_id));
         let persona_id = session.persona_id.as_str();
         let dropped: Vec<Wired> = {
             let mut turns = lock(&session.turns);

@@ -1349,7 +1349,7 @@ pub(crate) async fn federation_from(
     frame: &Value,
     desk_id: &str,
     room: &Arc<dyn RoomHandle>,
-    project: Option<crate::remote::ProjectChannel<'_>>,
+    project: Option<crate::remote::ProjectChannel>,
     members: &mut (dyn FnMut(Vec<crate::contract::SpaceMemberRecord>, Option<MemberReach>) + Send),
 ) -> Option<Value> {
     let id = frame.get("id").and_then(Value::as_i64)?;
@@ -1399,14 +1399,18 @@ pub(crate) async fn federation_from(
         Command::FederationAskComms {} => room.federation_ask_comms(desk_id),
         Command::FederationDeliver { delivery } => room.federation_deliver(desk_id, delivery).await,
         Command::FederationUnlink {} => room.unlinked(desk_id).await.map(|()| Value::Null),
-        Command::FederationProjectRead {
+        Command::FederationMcp {
             teammate,
             target,
-            grant,
-            path,
+            turn,
+            request,
         } => match project {
-            Some(channel) => channel.read(desk_id, teammate, target, grant, path).await,
-            None => return Some(forbidden()),
+            Some(channel) if frame["params"].as_object().is_some_and(|p| p.len() == 4) => {
+                channel
+                    .mcp(desk_id, &teammate, &target, &turn, request)
+                    .await
+            }
+            _ => return Some(forbidden()),
         },
         Command::FederationMembers { records, reach } => {
             members(records, reach);

@@ -1859,3 +1859,28 @@ survive a closed desk. The card and its answers are the same for a desk
 browser and a computer; only where the cookies land and what Open Browser
 opens differ. The phone answers through the same commands; its own card is a
 separate item. Every outcome reaches the teammate without a value.
+
+## Project tools on another desk
+
+A teammate has one conversation and one running session. In a Space with
+signed membership, that session has a single `use_desk` tool. The native
+Hotline Agent receives it in process. ACP agents reach the same handler over
+their authenticated local MCP connection. Starting the session does no
+network discovery. A list request asks available desks concurrently for
+the projects shared with this teammate.
+
+A desk is a gateway to the tools it already owns. The two desks carry a
+bounded subset of MCP as JSON-RPC inside their established encrypted link.
+It has no public listener, additional bearer token, extra model or transcript
+on the receiving side. A request identifies one tool and one project.
+The receiver supplies its own directory handle and rechecks access. A
+long approval runs independently of link maintenance. Disconnecting a
+generation cancels its requests and discards outstanding questions.
+
+Settings → Desks → Computer access belongs to the local desktop. A grant
+covers one folder for one teammate on one named peer. Changing the grant
+retires its previous id. Reads include a directory listing and literal
+search. Edits require a separate switch. An exact replacement must have
+one match. A local activity view offers a one-time decision or Stop while
+a request runs. The two journals retain operation ids and outcomes so a
+lost response can be reconciled. The same edit in one turn has one id.

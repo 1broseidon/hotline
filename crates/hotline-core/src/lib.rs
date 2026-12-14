@@ -26,6 +26,7 @@ use hotline_support::{fence, images, lines, process, thumbs};
 pub mod desk;
 pub mod driver;
 pub mod glance;
+mod hands;
 pub mod imagegen;
 pub(crate) mod keyproxy;
 pub(crate) mod link_preview;

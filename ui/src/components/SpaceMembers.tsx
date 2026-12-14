@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ComputerAccess } from "./ComputerAccess";
 import { activeDeskId, type Desk } from "../desks";
 import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
@@ -294,6 +295,7 @@ export function SpaceMembers({
 					)}
 				</Group>
 			)}
+			{self && memberKind(list, self) === "desktop" && <ComputerAccess key={list.space.id} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />}
 			<Group title={`All of ${space}`}>
 				<SwitchRow
 					title="Allow cross-desk communications"

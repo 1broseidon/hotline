@@ -56,6 +56,7 @@ pub(crate) const POST_KIND: &str = "Set `kind` to `decision`, `problem`, or `res
 
 /// What a turn of a thread's agent may post, and whether it has.
 pub(super) struct Posting {
+    direct: Option<DeskTurn>,
     pub(super) answered_for: Option<super::ownership::WorkFor>,
     pub(super) work_for: super::ownership::WorkFor,
     pub(super) credential_sites: std::collections::HashSet<String>,
@@ -73,6 +74,49 @@ pub(super) struct Posting {
     /// A file is a work result even when its closing words are short prose.
     pub(super) file_sent: bool,
     pub(super) files: Vec<super::call_files::CallFile>,
+}
+
+/// The direct line's authority ends with the posting, even when the
+/// driver drops an outstanding tool future, parks or is interrupted.
+struct DeskTurn {
+    message: String,
+    stop: tokio_util::sync::CancellationToken,
+}
+
+impl Drop for DeskTurn {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+impl Room {
+    pub(super) fn bind_desk_turn(&self, thread: &ThreadId, message: String) {
+        if let Some(posting) = lock(&self.posting).get_mut(thread) {
+            posting.direct = Some(DeskTurn {
+                message,
+                stop: tokio_util::sync::CancellationToken::new(),
+            });
+        }
+    }
+
+    pub(super) fn end_desk_turn(&self, thread: &ThreadId) {
+        if let Some(posting) = lock(&self.posting).get_mut(thread) {
+            posting.direct = None;
+        }
+    }
+
+    pub(crate) fn desk_turn(
+        &self,
+        persona: &str,
+    ) -> Result<(String, tokio_util::sync::CancellationToken), String> {
+        lock(&self.posting)
+            .get(&ThreadId::dm(persona))
+            .and_then(|p| p.direct.as_ref())
+            .map(|t| (t.message.clone(), t.stop.child_token()))
+            .ok_or_else(|| {
+                "Computer access requires a new message from the person in this chat.".to_string()
+            })
+    }
 }
 
 /// The turn in flight on a thread, as [`Room::take_post`] finds it.
@@ -139,6 +183,7 @@ impl Room {
         lock(&self.posting).insert(
             thread.clone(),
             Posting {
+                direct: None,
                 answered_for: None,
                 work_for: crate::session::ownership::WorkFor::Person,
                 credential_sites: std::collections::HashSet::new(),
@@ -277,6 +322,9 @@ impl Room {
     /// person has spoken into it. Nothing for a thread with no turn open.
     pub(super) fn set_quiet(&self, thread: &ThreadId, quiet: bool) {
         if let Some(turn) = lock(&self.posting).get_mut(thread) {
+            if quiet {
+                turn.direct = None;
+            }
             turn.quiet = quiet;
         }
     }
@@ -286,6 +334,7 @@ impl Room {
     /// could be about any of.
     pub(super) fn quiet_turn(&self, thread: &ThreadId, items: &[String]) {
         if let Some(turn) = lock(&self.posting).get_mut(thread) {
+            turn.direct = None;
             turn.quiet = true;
             turn.woken_by = match items {
                 [one] => Some(one.clone()),

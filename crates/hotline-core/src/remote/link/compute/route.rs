@@ -27,6 +27,7 @@ pub(super) struct Response {
     data: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct Route {
     pub(super) remote: Weak<Remote>,
     pub(super) assignment: Authority,
@@ -92,6 +93,19 @@ fn checked(body: &[u8]) -> Result<Value, String> {
 }
 
 impl Route {
+    /// Exactly this admission, plan and link generation, as they stand now.
+    pub(super) fn live(&self) -> Result<Arc<Remote>, String> {
+        let remote = self.remote.upgrade().ok_or(OFFLINE)?;
+        remote.authority(&self.assignment, true)?;
+        let plan = remote.plan_for(&self.who, &self.id, true)?;
+        if plan.assignment().as_ref() != Some(&self.assignment)
+            || remote.host_generation(&self.assignment)? != self.generation
+        {
+            return Err(OFFLINE.into());
+        }
+        Ok(remote)
+    }
+
     /// Exactly this admission, running instance and link generation. An
     /// old job handle cannot be adopted by a reconnected desk.
     pub(crate) async fn dispatch(
@@ -100,18 +114,7 @@ impl Route {
         headers: &HeaderMap,
         body: &[u8],
     ) -> Result<axum::response::Response, String> {
-        let remote = self.remote.upgrade().ok_or(OFFLINE)?;
-        let ok = || -> Result<(), String> {
-            remote.authority(&self.assignment, true)?;
-            let plan = remote.plan_for(&self.who, &self.id, true)?;
-            if plan.assignment().as_ref() != Some(&self.assignment)
-                || remote.host_generation(&self.assignment)? != self.generation
-            {
-                return Err(OFFLINE.into());
-            }
-            Ok(())
-        };
-        ok()?;
+        let remote = self.live()?;
         let close = method == Method::DELETE;
         if !close {
             checked(body)?;
@@ -137,7 +140,7 @@ impl Route {
                 Duration::from_secs(125),
             )
             .await?;
-        ok()?;
+        self.live()?;
         let response = answer.payload.ok_or(OFFLINE)?;
         let status = StatusCode::from_u16(response.status).map_err(|_| OFFLINE)?;
         if !(status.is_success() || status.is_client_error() || status.is_server_error()) {

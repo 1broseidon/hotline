@@ -7,7 +7,11 @@ use super::{
 use crate::computer::{Computer, fixtures};
 use crate::contract::{ComputerState, HostPin, HostState, Persona};
 use crate::remote::ComputeRoute;
+#[cfg(target_os = "macos")]
+use crate::remote::ScreenFrame;
 use axum::http::{HeaderMap, Method};
+
+mod screen;
 
 pub(super) async fn configure(
     home: &Linked,
@@ -27,37 +31,7 @@ pub(super) async fn configure(
 }
 
 pub(super) async fn fake(desk: &Linked) -> tokio::task::JoinHandle<()> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let dir = desk.root.path();
-    fixtures::fake_runtime(dir, listener.local_addr().unwrap().port());
-    let script = fs::read_to_string(dir.join("docker")).unwrap().replace(
-        "info) echo '[]'",
-        r#"info) echo '{"NCPU":4,"MemTotal":8589934592}'"#,
-    );
-    fixtures::write_script(dir, "docker", &script);
-    fs::write(dir.join("state"), "absent").unwrap();
-    desk.remote
-        .install_host_runtime(Computer::with_path(dir.as_os_str()));
-    let token = dir.join("state.envtoken");
-    let app = axum::Router::new()
-        .route("/health", axum::routing::get(|| async { "OK" }))
-        .route(
-            "/mcp",
-            axum::routing::post(move |headers: HeaderMap, body: String| async move {
-                let value: Value = serde_json::from_str(&body).unwrap();
-                assert_eq!(
-                    headers["authorization"].to_str().unwrap(),
-                    format!("Bearer {}", fs::read_to_string(&token).unwrap())
-                );
-                assert_eq!(value["method"], "tools/list");
-                assert!(headers.get("x-private").is_none());
-                (
-                    [(axum::http::header::CONTENT_TYPE, "application/json")],
-                    json!({"jsonrpc":"2.0","id":value["id"],"result":{"tools":[]}}).to_string(),
-                )
-            }),
-        );
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() })
+    screen::container(desk).await.0
 }
 
 pub(super) async fn list(route: &ComputeRoute) -> Result<String, String> {
@@ -113,8 +87,14 @@ async fn two_starts_one_disk_and_a_private_bearer() {
         home.room.computer_status("ada").await.unwrap().state,
         ComputerState::Running
     );
+    // This desk's own window is sent to its own viewer page; the address
+    // names no container, port or bearer.
     let status = home.room.computer_status("ada").await.unwrap();
-    assert!(status.viewer.is_none() && status.url.is_none());
+    assert_eq!(
+        status.viewer.as_deref(),
+        Some("computer.html#desk=local&persona=ada")
+    );
+    assert!(status.url.is_none());
     assert!(
         home.remote
             .plan_computer(&root, &ada, Some(&work), Some(me.clone()), true)
@@ -240,6 +220,7 @@ async fn a_hosted_apple_container_serves_mcp_and_keeps_its_original_disk() {
     let result: Result<(), String> = async {
         let first = home.remote.computer_route(&ada, &work).await?;
         disk_probe(&first, true).await?;
+        screen_probe(&home).await?;
         home.room.computer_stop("ada").await?;
         let again = home.remote.computer_route(&ada, &work).await?;
         disk_probe(&again, false).await?;
@@ -278,6 +259,41 @@ async fn a_hosted_apple_container_serves_mcp_and_keeps_its_original_disk() {
     host.remote.discard_fixture(&work).await;
     shutdown.unwrap();
     result.unwrap();
+}
+
+/// The real container's screen socket, opened by the host and read on the
+/// desk that controls the teammate: one frame, and a screenshot.
+#[cfg(target_os = "macos")]
+async fn screen_probe(home: &Linked) -> Result<(), String> {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    let mut viewer = home.remote.open_viewer("ada").await?;
+    let frame = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match viewer.frames.recv().await {
+                Some(ScreenFrame::Binary(frame)) => break Ok(frame),
+                Some(ScreenFrame::Text(_)) => {}
+                None => break Err("The screen closed before its first frame."),
+            }
+        }
+    })
+    .await
+    .map_err(|_| "No frame of the real screen arrived.")??;
+    if frame.get(12..20) != Some(PNG) {
+        return Err(format!("A frame of {} bytes held no picture.", frame.len()));
+    }
+    let shot = home.remote.space_screenshot("ada", None, None).await?;
+    if !shot.starts_with(PNG) {
+        return Err(format!(
+            "A screenshot of {} bytes was no picture.",
+            shot.len()
+        ));
+    }
+    eprintln!(
+        "real screen: a frame of {} bytes, a screenshot of {} bytes",
+        frame.len(),
+        shot.len()
+    );
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

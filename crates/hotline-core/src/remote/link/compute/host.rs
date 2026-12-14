@@ -240,6 +240,33 @@ impl Remote {
                     ..Report::new(HostState::InUse)
                 })
             }
+            Action::Screen { handle, call } => {
+                if !self.can_host(a, who) {
+                    return Err(DENIED.into());
+                }
+                let generation = self.origin_generation(a)?;
+                let (ready, stop, sessions) = lock(&self.compute.running)
+                    .get(id)
+                    .filter(|r| r.generation == generation && r.handle == handle)
+                    .map(|r| (r.endpoint.clone(), r.stop.clone(), r.sessions.clone()))
+                    .ok_or(OFFLINE)?;
+                let reply = tokio::select! {
+                    biased;
+                    ()=cancel.cancelled()=>return Err(OFFLINE.into()),
+                    ()=stop.cancelled()=>return Err(OFFLINE.into()),
+                    reply=self.screen_call(&ready,&stop,&sessions,call)=>reply?,
+                };
+                if !self.can_host(a, who)
+                    || self.origin_generation(a)? != generation
+                    || stop.is_cancelled()
+                {
+                    return Err(DENIED.into());
+                }
+                Ok(Report {
+                    screen: Some(reply),
+                    ..Report::new(HostState::InUse)
+                })
+            }
         }
     }
 
@@ -369,6 +396,7 @@ impl Remote {
                 handle: handle.clone(),
                 endpoint: ready.map_err(|_| UNAVAILABLE)?,
                 stop: stop.clone(),
+                sessions: screen::Sessions::default(),
             },
         );
         self.watch_disk(a.clone(), id.to_owned(), who.to_owned(), generation, stop);

@@ -2,9 +2,7 @@ use super::*;
 use crate::contract::{ComputerState, ComputerStatus};
 use futures_util::future::join_all;
 
-const CHECK: Duration = Duration::from_secs(7);
-
-fn why(state: HostState) -> &'static str {
+pub(super) fn why(state: HostState) -> &'static str {
     match state {
         HostState::Available => "",
         HostState::Offline => OFFLINE,
@@ -406,14 +404,16 @@ impl Remote {
             return Err(OFFLINE.into());
         }
         self.plan_for(who, id, true)?;
-        Ok(Route {
+        let route = Route {
             remote: Arc::downgrade(self),
             assignment: a,
             generation,
             who: who.clone(),
             id: id.to_owned(),
             handle,
-        })
+        };
+        lock(&self.compute.routes).insert(who.clone(), route.clone());
+        Ok(route)
     }
 
     pub(crate) async fn stop_assignment(self: &Arc<Self>, who: &str) -> Result<bool, String> {
@@ -426,6 +426,7 @@ impl Remote {
             return Ok(false);
         }
         let _placement = self.compute.placing.lock().await;
+        lock(&self.compute.routes).remove(who);
         let Some(plan) = self.catalogue()?.plans.remove(who) else {
             return Ok(false);
         };
@@ -448,17 +449,45 @@ impl Remote {
         Ok(true)
     }
 
+    /// Where this desk's own window finds the running computer's screen,
+    /// when it can be shown: the container's page while it runs here, and
+    /// the window's own viewer page while it runs on a desk that relays its
+    /// screen. Neither leaves this machine (`wire/socket.rs`).
+    fn viewer_of(&self, a: &Authority, who: &str, id: &str) -> Option<String> {
+        let handle = lock(&self.compute.routes)
+            .get(who)
+            .filter(|r| r.id == id && r.assignment == *a)
+            .map(|r| r.handle.clone())?;
+        if a.controller == a.host {
+            let running = lock(&self.compute.running);
+            let ready = &running.get(id).filter(|r| r.handle == handle)?.endpoint;
+            return Some(format!(
+                "http://127.0.0.1:{}/#{}",
+                screen::port(ready)?,
+                ready.token
+            ));
+        }
+        (self
+            .link_registry()
+            .ok()?
+            .takes(&a.host.desk, linked::SPACE_SCREEN)
+            == Some(true))
+        .then(|| format!("computer.html#desk=local&persona={who}"))
+    }
+
     pub(crate) async fn assignment_status(
         self: &Arc<Self>,
         who: &str,
         id: &str,
     ) -> Result<ComputerStatus, String> {
         let plan = self.plan_for(who, id, false)?;
+        let mut viewer = None;
         let state = match plan.assignment() {
             None => ComputerState::Stopped,
             Some(a) => {
                 let report = self.host_call(&a, who, id, Action::Inspect, CHECK).await?;
                 if report.state == HostState::InUse {
+                    viewer = self.viewer_of(&a, who, id);
                     ComputerState::Running
                 } else {
                     ComputerState::Stopped
@@ -468,7 +497,7 @@ impl Remote {
         Ok(ComputerStatus {
             state,
             url: None,
-            viewer: None,
+            viewer,
             release: None,
             available: None,
             update_failed: None,

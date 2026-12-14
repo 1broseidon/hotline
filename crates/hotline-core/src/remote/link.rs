@@ -32,7 +32,9 @@ pub(super) use home::Handoff;
 pub(crate) use home::{guard_home_restore, load_home_fence};
 mod compute;
 pub(super) use compute::Compute;
-pub(crate) use compute::Route as ComputeRoute;
+#[cfg(test)]
+pub(super) use compute::Viewer as ScreenViewer;
+pub(crate) use compute::{Frame as ScreenFrame, Route as ComputeRoute};
 mod membership;
 mod project;
 pub(super) use project::Access;

@@ -60,7 +60,7 @@ impl Viewer {
 }
 
 #[derive(Default)]
-struct ViewerTokens(HashMap<String, ViewerToken>);
+pub(super) struct ViewerTokens(HashMap<String, ViewerToken>);
 struct ViewerToken {
     persona: String,
     viewer: Viewer,
@@ -69,7 +69,7 @@ struct ViewerToken {
     expires: Instant,
 }
 impl ViewerTokens {
-    fn mint(&mut self, persona: &str, viewer: Viewer) -> String {
+    pub(super) fn mint(&mut self, persona: &str, viewer: Viewer) -> String {
         self.mint_for(persona, viewer, None)
     }
 
@@ -91,7 +91,12 @@ impl ViewerTokens {
 
     /// Spends the token on the screen it was minted for, answering the
     /// site it names when it is a site's.
-    fn redeem(&mut self, token: &str, persona: &str, viewer: Viewer) -> Result<Option<String>, ()> {
+    pub(super) fn redeem(
+        &mut self,
+        token: &str,
+        persona: &str,
+        viewer: Viewer,
+    ) -> Result<Option<String>, ()> {
         let now = Instant::now();
         self.0.retain(|_, token| token.expires > now);
         let minted = self.0.get(token).ok_or(())?;

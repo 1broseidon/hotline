@@ -6,7 +6,12 @@
 mod host;
 mod place;
 mod route;
+mod screen;
+mod view;
 pub(crate) use route::Route;
+pub(crate) use view::Frame;
+#[cfg(test)]
+pub(in crate::remote) use view::Viewer;
 
 use super::*;
 use crate::computer::{Computer, Ready};
@@ -18,6 +23,8 @@ use crate::credentials::private_read;
 use crate::members::{Member, Members};
 use std::collections::BTreeMap;
 
+/// How long a host has to say how it is.
+const CHECK: Duration = Duration::from_secs(7);
 const UNAVAILABLE: &str = "The Space computer is unavailable. Its files stay on the assigned desk.";
 const OFFLINE: &str = "Waiting for the assigned desk to reconnect. Its computer will stay there.";
 const NO_HOST: &str = "No desk can host this computer yet. Offer a desk with a running container runtime, 2 CPUs and 4 GB of memory.";
@@ -26,6 +33,9 @@ const STORAGE: &str = "The computer’s storage could not be verified. It has be
 const DENIED: &str = "This desk has not offered a computer to this Space.";
 const HELD: &str = "This computer already has files on another desk. Its storage stays there.";
 const DISABLED: &str = "This Space computer is turned off.";
+const STOPPED: &str =
+    "This Space computer is not running. It starts with the teammate’s next turn.";
+const UPDATE_HOST: &str = "The desk hosting this computer needs a Hotline update before its screen and files can be reached.";
 
 /// Who may drive one hosted computer. Beta 5 named the controller `home`
 /// on disk and on the link; the name is kept so existing books still read.
@@ -110,6 +120,8 @@ struct Running {
     handle: String,
     endpoint: Ready,
     stop: CancellationToken,
+    /// Open screens and file sessions. They end with this entry.
+    sessions: screen::Sessions,
 }
 
 impl Drop for Running {
@@ -125,6 +137,13 @@ pub(in crate::remote) struct Compute {
     machines: std::sync::OnceLock<Computer>,
     running: Mutex<HashMap<String, Running>>,
     client: std::sync::OnceLock<reqwest::Client>,
+    /// The running handle each of this desk's teammates last started, for
+    /// its viewers and `send_file`. The host checks it on every use.
+    routes: Mutex<HashMap<String, Route>>,
+    /// When the next screen or file request may leave for a host.
+    pace: Mutex<Option<tokio::time::Instant>>,
+    /// Tokens this desk's own window opens a Space computer's screen with.
+    viewers: Mutex<crate::remote::bridge::ViewerTokens>,
 }
 
 impl Default for Compute {
@@ -136,6 +155,9 @@ impl Default for Compute {
             machines: std::sync::OnceLock::new(),
             running: Mutex::default(),
             client: std::sync::OnceLock::new(),
+            routes: Mutex::default(),
+            pace: Mutex::default(),
+            viewers: Mutex::default(),
         }
     }
 }
@@ -321,6 +343,11 @@ enum Action {
         handle: String,
         packet: route::Packet,
     },
+    /// Only sent to a host that said `space-screen-v1`.
+    Screen {
+        handle: String,
+        call: screen::Call,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -340,6 +367,9 @@ struct Report {
     handle: Option<String>,
     #[serde(default)]
     payload: Option<route::Response>,
+    /// Absent from every answer a desk older than screens can be sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    screen: Option<screen::Reply>,
 }
 
 impl Report {
@@ -349,6 +379,7 @@ impl Report {
             epoch: 0,
             handle: None,
             payload: None,
+            screen: None,
         }
     }
 }

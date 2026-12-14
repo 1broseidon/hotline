@@ -645,6 +645,49 @@ pub(super) async fn sealed_session<S>(
     }
 }
 
+/// What a viewer sends inside its sealed frame.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    r#type: String,
+    data: String,
+}
+
+/// A Space computer's screen is served by the desk hosting it, across the
+/// link or on this desk (`link/compute/view.rs`), in the same envelopes
+/// and to the same seats as a computer of this desk's own.
+async fn space_computer<S>(remote: Arc<Remote>, phone: super::channel::Channel<S>, persona: &str)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let (sink, stream) = phone.split();
+    let incoming = stream.filter_map(|message| async move {
+        match message {
+            Ok(Message::Text(text)) => Some(
+                serde_json::from_str::<Input>(&text)
+                    .ok()
+                    .filter(|input| input.r#type == "text")
+                    .map(|input| input.data),
+            ),
+            Ok(Message::Ping(_) | Message::Pong(_)) => None,
+            _ => Some(None),
+        }
+    });
+    let outgoing = sink.with(|frame: super::ScreenFrame| async move {
+        let value = match frame {
+            super::ScreenFrame::Text(text) => json!({"type":"text", "data":text}),
+            super::ScreenFrame::Binary(bytes) => {
+                json!({"type":"binary", "data":STANDARD.encode(bytes)})
+            }
+        };
+        Ok::<_, tokio_tungstenite::tungstenite::Error>(Message::text(value.to_string()))
+    });
+    remote
+        .serve_viewer(persona, Box::pin(incoming), Box::pin(outgoing))
+        .await;
+}
+
 /// A viewer uses the very same sealed connection, but its plaintext frame is
 /// an envelope: {"type":"text","data":"…"} or {"type":"binary","data":"<base64>"}.
 /// Inputs are text envelopes only. Container addresses and bearers never leave.
@@ -660,15 +703,12 @@ async fn sealed_computer<S>(
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Input {
-        r#type: String,
-        data: String,
-    }
     let Ok(Agents { log, room, .. }) = remote.agents() else {
         return;
     };
+    if site.is_none() && remote.space_workload(persona).is_some() {
+        return space_computer(remote, phone, persona).await;
+    }
     let Ok(status) = room.computer_status(persona).await else {
         return;
     };

@@ -4,6 +4,12 @@
 use super::*;
 use tokio::task::{Id, JoinSet};
 
+/// Requests one channel answers at once. A viewer of a Space computer
+/// holds one while its screen is still, and a second for an instant with
+/// each burst of input; two viewers, their file panels and a file being
+/// sent must still leave the teammate's own tools room.
+const RUNNING: usize = 16;
+
 #[derive(Default)]
 pub(in crate::remote::link) struct Operations {
     tasks: JoinSet<Option<Value>>,
@@ -52,7 +58,7 @@ impl Operations {
         let Some(op) = rpc["id"].as_str().filter(|s| hands::uuid(s)) else {
             return invalid();
         };
-        if self.running.len() >= 8 || self.running.values().any(|(old, _)| old == op) {
+        if self.running.len() >= RUNNING || self.running.values().any(|(old, _)| old == op) {
             return Some(json!({"id":id, "ok":false, "error":BUSY}));
         }
         let op = op.to_owned();

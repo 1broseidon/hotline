@@ -27,56 +27,35 @@ impl Drop for Relay {
 }
 impl Relay {
     pub fn start(port: u16, token: String, root: PathBuf) -> Result<Self, String> {
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(5))
-            .read_timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| "The computer's file relay could not start.")?;
+        let files = std::sync::Arc::new(tokio::sync::Mutex::new(Files::new(
+            port, token, root, None,
+        )?));
+        Ok(Self::over(move |request| {
+            let files = files.clone();
+            async move { files.lock().await.answer(request).await }
+        }))
+    }
+    /// One request at a time, each answered by `answer`: this desk's own
+    /// computer, or a Space computer's host across the link.
+    pub fn over<F, A>(mut answer: F) -> Self
+    where
+        F: FnMut(Value) -> A + Send + 'static,
+        A: Future<Output = Value> + Send,
+    {
         let (requests, mut incoming) = mpsc::channel::<Value>(4);
         let (outgoing, replies) = mpsc::channel(4);
         let worker = tokio::spawn(async move {
-            let mut state = Files {
-                http,
-                base: format!("http://127.0.0.1:{port}"),
-                token,
-                root,
-                uploads: HashMap::new(),
-                downloads: HashMap::new(),
-            };
             while let Some(value) = incoming.recv().await {
-                let id = value.get("id").cloned().unwrap_or(Value::Null);
-                let result = match serde_json::from_value::<Request>(value) {
-                    Ok(request)
-                        if request.kind == "files"
-                            && (id.is_string() || id.is_i64() || id.is_u64()) =>
-                    {
-                        if let Ok(result) =
-                            tokio::time::timeout(Duration::from_secs(25), state.handle(request.op))
-                                .await
-                        {
-                            result
-                        } else {
-                            // A cancelled write may have advanced its file. Do not
-                            // let a retry reuse an offset we can no longer confirm.
-                            state.uploads.clear();
-                            state.downloads.clear();
-                            Err("The computer's file request timed out. Restart unfinished transfers and check the destination before retrying an upload.".into())
-                        }
-                    }
-                    _ => Err("Invalid computer file request.".into()),
-                };
-                if outgoing.send(reply(id, result)).await.is_err() {
+                if outgoing.send(answer(value).await).await.is_err() {
                     break;
                 }
             }
         });
-        Ok(Self {
+        Self {
             requests,
             replies,
             worker,
-        })
+        }
     }
     /// Never let file IO or a burst stop the screen/control forwarding loop.
     pub fn enqueue(&self, request: Value) -> Option<Value> {
@@ -89,7 +68,7 @@ impl Relay {
         })
     }
 }
-fn reply(id: Value, result: Result<Value, String>) -> Value {
+pub(super) fn reply(id: Value, result: Result<Value, String>) -> Value {
     match result {
         Ok(result) => json!({"type":"files","id":id,"ok":true,"result":result}),
         Err(error) => json!({"type":"files","id":id,"ok":false,"error":error}),
@@ -174,15 +153,63 @@ impl Download {
         Ok(bytes)
     }
 }
-struct Files {
+pub(super) struct Files {
     http: reqwest::Client,
     base: String,
     token: String,
     root: PathBuf,
+    /// The most one upload may stage on this desk, where another desk asks.
+    limit: Option<u64>,
     uploads: HashMap<String, Upload>,
     downloads: HashMap<String, Download>,
 }
 impl Files {
+    pub(super) fn new(
+        port: u16,
+        token: String,
+        root: PathBuf,
+        limit: Option<u64>,
+    ) -> Result<Self, String> {
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| "The computer's file relay could not start.")?;
+        Ok(Self {
+            http,
+            base: format!("http://127.0.0.1:{port}"),
+            token,
+            root,
+            limit,
+            uploads: HashMap::new(),
+            downloads: HashMap::new(),
+        })
+    }
+    /// One `{"type":"files", id, op, …}` request, answered whatever it asks.
+    pub(super) async fn answer(&mut self, value: Value) -> Value {
+        let id = value.get("id").cloned().unwrap_or(Value::Null);
+        let result = match serde_json::from_value::<Request>(value) {
+            Ok(request)
+                if request.kind == "files" && (id.is_string() || id.is_i64() || id.is_u64()) =>
+            {
+                if let Ok(result) =
+                    tokio::time::timeout(Duration::from_secs(25), self.handle(request.op)).await
+                {
+                    result
+                } else {
+                    // A cancelled write may have advanced its file. Do not
+                    // let a retry reuse an offset we can no longer confirm.
+                    self.uploads.clear();
+                    self.downloads.clear();
+                    Err("The computer's file request timed out. Restart unfinished transfers and check the destination before retrying an upload.".into())
+                }
+            }
+            _ => Err("Invalid computer file request.".into()),
+        };
+        reply(id, result)
+    }
     fn request(&self, method: reqwest::Method, route: &str, path: &str) -> reqwest::RequestBuilder {
         let mut url = url::Url::parse(&format!("{}{route}", self.base)).expect("loopback file URL");
         url.query_pairs_mut().append_pair("path", path);
@@ -288,6 +315,13 @@ impl Files {
                 let bytes = STANDARD.decode(data).map_err(|_| "Invalid upload data.")?;
                 if bytes.len() > CHUNK {
                     return Err("Send at most 512 KiB per upload chunk.".into());
+                }
+                if self
+                    .limit
+                    .is_some_and(|limit| upload.offset + bytes.len() as u64 > limit)
+                {
+                    self.uploads.remove(&upload_id);
+                    return Err("That file is larger than a Space computer takes at once.".into());
                 }
                 if upload.file.write_all(&bytes).await.is_err() {
                     self.uploads.remove(&upload_id);

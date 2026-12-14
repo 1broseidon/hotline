@@ -59,6 +59,13 @@ pub(crate) enum Source {
     Browser,
 }
 
+/// Where a teammate's computer is sent from: its container on this desk, or
+/// the desk that controls its Space computer.
+enum Sending {
+    Here(Ready),
+    Space(std::sync::Arc<crate::remote::Remote>),
+}
+
 /// A file as it came off its source.
 pub(super) struct Taken {
     pub(super) name: String,
@@ -107,13 +114,19 @@ impl Room {
                 from_workspace(&persona, self.log.root(), &path, capability.clone(), false).await?
             }
             Source::Computer(path) => {
-                let ready = self.computer_to_send_from(&persona, thread).await?;
+                let from = self.computer_to_send_from(&persona, thread).await?;
                 let path = computer::files::on_computer(&path);
                 let name = file_name(&path);
-                let bytes = computer::files::download(&ready, &path, sent::MAX_BYTES, |size| {
-                    sent::too_large(&name, size)
-                })
-                .await?;
+                let too_large = |size| sent::too_large(&name, size);
+                let bytes = match from {
+                    Sending::Here(ready) => {
+                        computer::files::download(&ready, &path, sent::MAX_BYTES, too_large).await
+                    }
+                    Sending::Space(desk) => {
+                        desk.space_download(&persona.id, &path, sent::MAX_BYTES, too_large)
+                            .await
+                    }
+                }?;
                 Taken {
                     name,
                     bytes,
@@ -126,8 +139,15 @@ impl Room {
                 origin: "its desk browser".to_string(),
             },
             Source::Screen { window, region } => {
-                let ready = self.computer_to_send_from(&persona, thread).await?;
-                let bytes = computer::files::screenshot(&ready, window.as_deref(), region).await?;
+                let bytes = match self.computer_to_send_from(&persona, thread).await? {
+                    Sending::Here(ready) => {
+                        computer::files::screenshot(&ready, window.as_deref(), region).await
+                    }
+                    Sending::Space(desk) => {
+                        desk.space_screenshot(&persona.id, window.as_deref(), region)
+                            .await
+                    }
+                }?;
                 Taken {
                     name: "screenshot.png".to_string(),
                     bytes,
@@ -306,12 +326,14 @@ impl Room {
     }
 
     /// The computer `persona`, as it reaches on `thread`, sends from: none
-    /// for a job made without the computer.
+    /// for a job made without the computer. A Space computer is reached
+    /// through the desk that controls it, wherever it runs, and says for
+    /// itself why it cannot be when it cannot.
     async fn computer_to_send_from(
         &self,
         persona: &Persona,
         thread: &ThreadId,
-    ) -> Result<Ready, String> {
+    ) -> Result<Sending, String> {
         if thread.kind == ThreadKind::Job
             && !persona
                 .computer
@@ -323,7 +345,14 @@ impl Room {
                     .to_string(),
             );
         }
-        self.computers.running(&persona.id).await.ok_or_else(|| {
+        if persona
+            .computer
+            .as_ref()
+            .is_some_and(|computer| computer.workload.is_some())
+        {
+            return self.controller().map(Sending::Space);
+        }
+        self.computers.running(&persona.id).await.map(Sending::Here).ok_or_else(|| {
             "Your computer is not running, so there is nothing on it to send. `computer_status` says where it is.".to_string()
         })
     }

@@ -11,8 +11,12 @@ pub mod floor;
 mod found;
 #[cfg(test)]
 pub(crate) use found::fake;
+#[cfg(test)]
+use link::ScreenViewer;
 mod link;
-pub(crate) use link::{ComputeRoute, ProjectChannel, guard_home_restore, load_home_fence};
+pub(crate) use link::{
+    ComputeRoute, ProjectChannel, ScreenFrame, guard_home_restore, load_home_fence,
+};
 pub mod members;
 mod network;
 mod relay;

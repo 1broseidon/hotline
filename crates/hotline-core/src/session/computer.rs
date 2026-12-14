@@ -13,7 +13,7 @@ impl Room {
         *lock(&self.space_controller) = controller;
     }
 
-    fn controller(&self) -> Result<Arc<crate::remote::Remote>, String> {
+    pub(super) fn controller(&self) -> Result<Arc<crate::remote::Remote>, String> {
         lock(&self.space_controller)
             .upgrade()
             .ok_or_else(|| "Waiting for Home to reconnect.".into())

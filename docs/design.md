@@ -1609,9 +1609,11 @@ desks themselves, made deliberately from Settings › Desks and ended from
 either side.
 
 A link trusts the other desk's own Noise key, not a device key, and its
-channel is answered under the link seat: a linked desk publishes its
-teammates and delivers messages, and every other command and subscription
-is refused before it runs. The desk that made the link dials the other's
+channel uses the link seat. It accepts only the federation commands and
+ping. The experimental `project-read-v1` feature signals protocol support.
+It gives no access by itself. Only the test harness can issue a one-use
+approval for a specific text file on a desktop. The receiving desk reads
+the file directly without launching another agent. The desk that made the link dials the other's
 `/v2/link`, directly or through its relay, and redials until the link ends
 (quickly at first, every five minutes once the other desk has been away five);
 the channel then carries both directions, so a laptop behind NAT is never

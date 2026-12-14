@@ -2761,10 +2761,23 @@ it lets a colleague use another's tools.
   Noise payload, and under the existing admission limits; any other key gets
   the authenticated refusal. Every frame on the channel is answered by
   `wire::federation` under `Seat::Link`, through `Seat::permits`: a ping and
-  `federation.roster`, `federation.deliver`, `federation.unlink` and
-  `federation.ask_comms`, for the desk the channel proved; every other command and every subscription is
+  `federation.roster`, `federation.deliver`, `federation.unlink`,
+  `federation.members`, `federation.project_read` and `federation.ask_comms`
+  for the desk the channel proved. Every other command and every subscription is
   `forbidden`, and the desk and owner seats may not send a federation
-  command. A published roster is cut to `LinkedTeammate`'s fields
+  command.
+- **Experimental project reads.** Only the test harness can issue a grant.
+  No user interface, agent tool or wire command can create one. The desktop
+  checks the live channel generation, Noise key, Space root, current admission,
+  communication switches, roster entry and grant before and after reading.
+  A grant lasts up to 60 seconds and allows one successful return of UTF-8
+  text up to 64 KiB from one filename under the approved directory identity.
+  A reconnect requires a new grant. The home desk asserts the teammate ID.
+  The link does not prove the origin of a turn or authenticate an individual
+  model. Keep grants unavailable to users until the home core binds requests
+  to direct user turns and the target has a local approval and revoke flow.
+  See `remote/tests/link/members.rs` and `wire/tests/kinds.rs`.
+- **Roster and delivery.** A published roster is cut to `LinkedTeammate`'s fields
   (`linked::plausible`), and its `features` to the words this desk knows. A
   delivered request or aside is refused at `Room::federation_deliver`
   (`session/links.rs`) and nothing is queued or kept. An item passes one

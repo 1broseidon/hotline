@@ -33,8 +33,8 @@ pub enum Seat {
     DesktopOwner,
     /// A companion retains the existing phone permissions.
     Phone,
-    /// A linked desk (ADR 0003): its roster and messages for the exchange
-    /// queue, and nothing else. Never seated on a socket of the wire; its
+    /// A linked desk (ADR 0003) can send only ping and federation commands.
+    /// Never seated on a socket of the wire. Its
     /// frames are answered by [`federation`](super::federation).
     Link,
 }
@@ -632,6 +632,7 @@ fn federation_command(command: &Command) -> bool {
             | Command::FederationDeliver { .. }
             | Command::FederationUnlink {}
             | Command::FederationAskComms {}
+            | Command::FederationProjectRead { .. }
             | Command::FederationMembers { .. }
     )
 }

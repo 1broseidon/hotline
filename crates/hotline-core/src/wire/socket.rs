@@ -1334,7 +1334,7 @@ pub(crate) async fn federation(
     desk_id: &str,
     room: &Arc<dyn RoomHandle>,
 ) -> Option<Value> {
-    federation_from(frame, desk_id, room, &mut |_, _| {}).await
+    federation_from(frame, desk_id, room, None, &mut |_, _| {}).await
 }
 
 /// Where a linked desk says it reaches other members of the Space, by
@@ -1349,6 +1349,7 @@ pub(crate) async fn federation_from(
     frame: &Value,
     desk_id: &str,
     room: &Arc<dyn RoomHandle>,
+    project: Option<crate::remote::ProjectChannel<'_>>,
     members: &mut (dyn FnMut(Vec<crate::contract::SpaceMemberRecord>, Option<MemberReach>) + Send),
 ) -> Option<Value> {
     let id = frame.get("id").and_then(Value::as_i64)?;
@@ -1398,6 +1399,15 @@ pub(crate) async fn federation_from(
         Command::FederationAskComms {} => room.federation_ask_comms(desk_id),
         Command::FederationDeliver { delivery } => room.federation_deliver(desk_id, delivery).await,
         Command::FederationUnlink {} => room.unlinked(desk_id).await.map(|()| Value::Null),
+        Command::FederationProjectRead {
+            teammate,
+            target,
+            grant,
+            path,
+        } => match project {
+            Some(channel) => channel.read(desk_id, teammate, target, grant, path).await,
+            None => return Some(forbidden()),
+        },
         Command::FederationMembers { records, reach } => {
             members(records, reach);
             Ok(Value::Null)

@@ -7,7 +7,8 @@
 //! messages have passed, the channel is symmetric. Either side sends
 //! `{id, cmd, params}` and answers the other's by id; a linked desk's
 //! commands are answered by `wire::federation` under `Seat::Link`, which
-//! permits its roster, its messages and nothing else.
+//! admits only ping and federation commands. Project reads additionally
+//! require a one-use local approval on this channel.
 //!
 //! The channel is durable by being dialed again: a dial that fails waits
 //! with jittered backoff and tries again, for as long as the link exists,
@@ -25,6 +26,9 @@
 //! the desk that made it ends it too; the other way it only stops dialling
 //! back, as a desk too old to know its key would refuse it too.
 mod membership;
+mod project;
+pub(super) use project::Approval;
+pub(crate) use project::ProjectChannel;
 mod space;
 
 use super::backoff::Dialled;
@@ -1470,7 +1474,10 @@ async fn session<S>(
                     if received.get("ok").is_none() {
                         let mut list = None;
                         frames.extend(
-                            crate::wire::federation_from(&received, &desk_id, &room, &mut |records, reach| {
+                            crate::wire::federation_from(&received, &desk_id, &room,
+                            members_root.as_deref().map(|root| ProjectChannel {
+                                remote: &remote, generation, key: &key, root, cancel: &cancel, route,
+                            }), &mut |records, reach| {
                                 list = Some((records, reach));
                             })
                             .await,

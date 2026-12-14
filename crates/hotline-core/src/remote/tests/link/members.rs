@@ -977,3 +977,111 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
     assert_eq!(crate::store::inbox::of(&elsewhere.log, "dana").len(), 0);
     assert!(studio.remote.member(&desk_key(&elsewhere)).is_none());
 }
+
+#[tokio::test]
+async fn project_read_is_one_approved_file_for_one_peer_on_a_real_space_link() {
+    let (studio, home, other) = studio_and_two_servers().await;
+    let target = id(&studio);
+    let source = id(&home);
+    until("both sides have the new roster", || {
+        knows_on(&studio, &source, "Bob")
+            && knows_on(&home, &target, "Ada")
+            && knows_on(&studio, &id(&other), "Cleo")
+    })
+    .await;
+    assert_eq!(
+        home.room.links().takes(&target, linked::PROJECT_READ),
+        Some(true)
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let decoy = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Header.swift");
+    fs::write(&path, "studio version").unwrap();
+    fs::write(decoy.path().join("Header.swift"), "home version").unwrap();
+    fs::write(folder.path().join("Other.swift"), "unshared").unwrap();
+    let approve = || {
+        studio
+            .remote
+            .approve_test_read(&source, "bob", &path)
+            .unwrap()
+    };
+    let ask = |desk: &Linked, grant: &str, who: &str, file: &str, destination: &str| {
+        let links = desk.room.links();
+        let params = json!({"teammate":who,"target":destination,"grant":grant,"path":file});
+        let to = target.clone();
+        async move { links.call(&to, "federation.project_read", params).await }
+    };
+    assert!(
+        ask(&home, "missing", "bob", "Header.swift", &target)
+            .await
+            .is_err()
+    );
+    let grant = approve();
+    for (caller, who, file, dest) in [
+        (&other, "bob", "Header.swift", &target),
+        (&home, "cleo", "Header.swift", &target),
+        (&home, "bob", "Other.swift", &target),
+        (&home, "bob", "../Header.swift", &target),
+        (&home, "bob", "Header.swift", &source),
+    ] {
+        assert!(matches!(
+            ask(caller, &grant, who, file, dest).await,
+            Err(linked::CallError::Refused(_))
+        ));
+    }
+    let receipt = ask(&home, &grant, "bob", "Header.swift", &target)
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt,
+        json!({"target":{"desk":target,"grant":grant},"path":"Header.swift","text":"studio version"})
+    );
+    assert!(
+        ask(&home, &grant, "bob", "Header.swift", &target)
+            .await
+            .is_err()
+    );
+    let revoked = approve();
+    lock(&studio.remote.project_reads)[&revoked]
+        .project
+        .lease
+        .revoke();
+    assert!(
+        ask(&home, &revoked, "bob", "Header.swift", &target)
+            .await
+            .is_err()
+    );
+    let old = approve();
+    let links = studio.room.links();
+    let generation = links.live_generation(&source).unwrap();
+    links.reopen(&source);
+    until("the same member has a fresh channel", || {
+        links
+            .live_generation(&source)
+            .is_some_and(|next| next != generation)
+            && knows_on(&studio, &source, "Bob")
+            && knows_on(&home, &target, "Ada")
+            && links.takes(&source, linked::PROJECT_READ) == Some(true)
+    })
+    .await;
+    assert!(matches!(
+        ask(&home, &old, "bob", "Header.swift", &target).await,
+        Err(linked::CallError::Refused(_))
+    ));
+    assert!(
+        ask(&home, &approve(), "bob", "Header.swift", &target)
+            .await
+            .is_ok()
+    );
+    let paused = approve();
+    studio.remote.space_set_comms(false).unwrap();
+    assert!(
+        ask(&home, &paused, "bob", "Header.swift", &target)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(decoy.path().join("Header.swift")).unwrap(),
+        "home version"
+    );
+}

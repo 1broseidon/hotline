@@ -583,3 +583,23 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
     assert!(Seat::DesktopOwner.permits(&tie) && Seat::DesktopOwner.permits(&proof));
     assert!(!Seat::Desk.permits(&tie) && !Seat::Desk.permits(&proof));
 }
+
+#[test]
+fn project_reads_are_not_owner_or_phone_commands() {
+    let command = Command::FederationProjectRead {
+        teammate: "bob".into(),
+        target: "studio".into(),
+        grant: "once".into(),
+        path: "Header.swift".into(),
+    };
+    for seat in [
+        Seat::Desk,
+        Seat::Owner,
+        Seat::DesktopOwner,
+        Seat::PhoneOwner,
+        Seat::Phone,
+    ] {
+        assert!(!seat.permits(&command));
+    }
+    assert!(Seat::Link.permits(&command));
+}

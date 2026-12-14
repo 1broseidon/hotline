@@ -348,6 +348,7 @@ pub(crate) async fn run(
         | Command::FederationDeliver { .. }
         | Command::FederationUnlink {}
         | Command::FederationAskComms {}
+        | Command::FederationProjectRead { .. }
         | Command::FederationMembers { .. } => Err("Only a linked desk sends that.".into()),
         // All authentication traffic needs socket ownership checked by the wire.
         Command::AgentAuthStart { .. }

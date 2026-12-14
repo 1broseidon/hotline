@@ -491,6 +491,15 @@ pub enum Command {
     /// to one of theirs, for the exchange queue.
     #[serde(rename = "federation.deliver")]
     FederationDeliver { delivery: LinkedDelivery },
+    /// One text read, subject to a separate local approval on the receiving
+    /// desktop. The source desk and Space come from the sealed link.
+    #[serde(rename = "federation.project_read")]
+    FederationProjectRead {
+        teammate: String,
+        target: String,
+        grant: String,
+        path: String,
+    },
     /// Federation: the other desk ended the link.
     #[serde(rename = "federation.unlink")]
     FederationUnlink {},

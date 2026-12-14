@@ -51,7 +51,10 @@ const TEAMMATES_MAX: usize = 200;
 /// `members`, its Space's member list (`federation.members`), which only a
 /// member of that list is ever sent.
 /// A desk older than a word says nothing of it, and is sent none of it.
-pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK, MEMBERS];
+pub const FEATURES: &[&str] = &["asides", INBOX, COMMS, DIALS_BACK, MEMBERS, PROJECT_READ];
+
+/// Understands a scoped read request. This advertises no local grant.
+pub const PROJECT_READ: &str = "project-read-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";
@@ -837,6 +840,13 @@ impl Links {
             .as_ref()?
             .members_root
             .clone()
+    }
+
+    /// A one-use permission belongs only to the channel on which it was issued.
+    pub fn live_generation(&self, desk_id: &str) -> Option<u64> {
+        let peers = self.peers();
+        let live = peers.get(desk_id)?.live.as_ref()?;
+        (!live.stop.is_cancelled()).then_some(live.generation)
     }
 
     /// Closes the channel open now with `desk_id`, keeping the link: its

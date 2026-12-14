@@ -12,6 +12,7 @@ mod found;
 #[cfg(test)]
 pub(crate) use found::fake;
 mod link;
+pub(crate) use link::ProjectChannel;
 pub mod members;
 mod network;
 mod relay;
@@ -239,6 +240,7 @@ struct Receipt {
 
 pub struct Remote {
     root: PathBuf,
+    project_reads: Mutex<HashMap<String, Arc<link::Approval>>>,
     identity: CredentialFile,
     noise_identity: CredentialFile,
     /// The Ed25519 key this desk signs Space member records with.
@@ -798,6 +800,7 @@ impl Remote {
             lifecycle: AsyncMutex::new(()),
             prompts: AsyncMutex::new(()),
             sending: Mutex::default(),
+            project_reads: Mutex::default(),
             taken: Mutex::default(),
             browser_drivers: Mutex::default(),
             agents,

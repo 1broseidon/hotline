@@ -229,7 +229,7 @@ impl Remote {
     /// This desk's Space, its member list and this desk's own key, while
     /// the list admits this desk. A desk that was removed, or never joined,
     /// reads nobody as a member.
-    fn membership(&self) -> Option<(Space, Members, String)> {
+    pub(super) fn membership(&self) -> Option<(Space, Members, String)> {
         let log = &self.agents().ok()?.log;
         let space = crate::spaces::stored(log).ok()??;
         let members = list::members(log, &verify).ok()??;

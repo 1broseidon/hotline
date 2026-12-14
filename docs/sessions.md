@@ -1700,7 +1700,7 @@ it again, so a folder taken away is never still mounted. The received folder
 Hotline grants a teammate is not bound
 ([Files between teammates](#files-between-teammates)).
 
-In the window, Settings › Computer writes `computerRuntime` (blank is
+In the window, Settings › Computers writes `computerRuntime` (blank is
 automatic) and `computerImage`; the teammate's pane writes
 `persona.computer` and shows `computer.status` as the Desktop row under
 the Computer switch. That row opens to the image, memory and process

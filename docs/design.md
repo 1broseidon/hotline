@@ -1605,7 +1605,7 @@ The window can show several desks; linking two of them lets their
 *teammates* see and message each other (ADR 0003). Connecting a window to a
 desk and linking two desks are different acts: the first is the person's
 client reaching a desk as an owner, the second a grant between the two
-desks themselves, made deliberately from Settings › Desks and ended from
+desks themselves, made deliberately from Settings › Devices and ended from
 either side.
 
 A link trusts the other desk's own Noise key, not a device key, and its
@@ -1689,7 +1689,7 @@ name with a slow amber arc going round it (`ui/src/calm.ts`). Away, the
 pill says "Can't reach desk"; unpaired, "Unpaired"; a core too old for the
 window, "Needs a newer Hotline". The pill is the one notice: the rail and
 the message box say nothing of the connection. A pane with no conversation
-has no pill and says nothing; Settings › Desks names each desk's state.
+has no pill and says nothing; Settings › Devices names each desk's state.
 Nothing flips for a blip, and coming back shows at once.
 
 ### Cards use the call without moving their authority into the model

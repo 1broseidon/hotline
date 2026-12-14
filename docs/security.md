@@ -2709,7 +2709,7 @@ it lets a colleague use another's tools.
   only once the person links two desks; nothing older (the previous edition's
   fleet, an owner pairing, an old `link` record) is read as one. A teammate on
   a linked desk starts with no standing grant on any teammate here.
-- **Grant source:** `desks.link` from Settings › Desks, on the desk that makes
+- **Grant source:** `desks.link` from Settings › Devices, on the desk that makes
   the link, which asks the other desk's `desks.link_accept` over the owner
   seat the person already holds there. Both are owner or local desk commands.
   The grant is the other desk's own Noise key, kept on the dialled desk's
@@ -4160,7 +4160,7 @@ one capability with its own authority, enforcement and limits.
   desk's phone sync and Space code leave out any desk whose key the list
   holds removed.
 - **Notice.** When an admission or removal this desk did not sign takes
-  effect, Settings › Desks says so at the head of the Space until it is
+  effect, Settings › Devices says so at the head of the Space until it is
   dismissed, and the desk sends the owner's phones a notification that names no teammate and follows the same rule
   as any other: none while the person is at the desk.
 - **Bounds.** 16 desks and 16 devices a Space; 1,024 admissions and
@@ -4238,7 +4238,7 @@ one capability with its own authority, enforcement and limits.
 ## A desktop's public address (BRO-265)
 
 - **Default and grant source:** none. An owner or the local desk may keep one
-  https origin in Settings › Remote for a tunnel, reverse proxy or forwarded
+  https origin in Settings › Connection for a tunnel, reverse proxy or forwarded
   port. It grants nothing: it is only advertised, while Remote is on, in the
   hello (after the computer's own addresses, and named `publicEndpoint`) and
   in the pairing QR as `x`, a fallback after the network address `u`. A phone

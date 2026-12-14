@@ -141,7 +141,20 @@ row is the thing's name over one detail line (a key or a login, a command
 or a URL) and opens the thing's own page, with its fields and the way out
 (Remove, Sign out) at the foot. Nothing is edited on the row.
 
-The computer is two places. Settings › Computer is the room's word: the
+Settings' rail asks one question of every page: is it about the Space, or
+about this desk? The first group goes by the Space's own name (Space, for
+a desk in none) and holds Devices, Computers, Tools and Connection; This
+desk holds General, Providers, Voice, Skills, Secrets and Inbound; App
+holds Updates, Backup and About. A thing has one place: every desk and
+phone is on Devices, a phone once however it got there; who is paired
+with this desk is there too, and how they reach it is Connection.
+"Computer" means only a teammate's isolated computer; a teammate working
+in a folder on this Mac is Project folders, under Tools. No page or label
+says Room or Remote.
+
+The computer is two places. Settings › Computers is the Space's word:
+who has a computer and where it runs, which desks offer one, and then
+this desk's own part, the
 runtimes this machine could have as radio rows, the missing ones greyed
 with the sentence that names what is missing, and the image the desk
 wakes by default. The teammate's pane is that teammate's word: the switch,
@@ -549,6 +562,12 @@ there is one, and never in the row.
 
 ## Log
 
+- 2026-12-14 Settings around the Space (feat/space-settings): the rail's
+  groups are the Space by its name, This desk, and App. Desks and Remote's
+  device lists are one page, Devices, with one list of phones; Computer and
+  the Space's computers are Computers; Computer access is Project folders
+  under Tools; the rest of Remote is Connection, with Network's rows on the
+  page itself. No new component and no new CSS.
 - 2026-12-04 Settings v2 (feat/settings-v2): every Settings page is one
   anatomy in the right pane's vocabulary, replacing the cards and fold rows
   above for Settings (the teammate's page, New teammate and the welcome keep

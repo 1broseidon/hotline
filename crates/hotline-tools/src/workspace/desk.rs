@@ -128,7 +128,51 @@ pub(super) fn regular(meta: &cap_std::fs::Metadata) -> bool {
             return false;
         }
     }
-    meta.is_file() && meta.len() <= LIMIT as u64
+    meta.is_file() && plain(meta) && meta.len() <= LIMIT as u64
+}
+
+// A directory entry on Windows lacks nNumberOfLinks. The handle's
+// count refers to the precise file we read, even during a rename.
+pub(super) fn opened(file: &cap_std::fs::File) -> std::io::Result<bool> {
+    #[cfg(windows)]
+    {
+        let handle = file.try_clone()?.into_std();
+        if winapi_util::file::information(handle)?.number_of_links() != 1 {
+            return Ok(false);
+        }
+    }
+    Ok(regular(&file.metadata()?))
+}
+
+pub(super) fn listed(entry: &cap_std::fs::DirEntry) -> std::io::Result<bool> {
+    let kind = entry.file_type()?;
+    if !shareable(Path::new(&entry.file_name())) || kind.is_symlink() {
+        return Ok(false);
+    }
+    let info = entry.metadata()?;
+    if kind.is_dir() {
+        return Ok(info.is_dir() && plain(&info));
+    }
+    #[cfg(windows)]
+    {
+        // An inaccessible file is absent from this view.
+        Ok(regular(&info) && entry.open().and_then(|f| opened(&f)).unwrap_or(false))
+    }
+    #[cfg(not(windows))]
+    Ok(regular(&info))
+}
+
+#[cfg(windows)]
+fn plain(meta: &cap_std::fs::Metadata) -> bool {
+    use cap_std::fs::MetadataExt;
+    // Includes junctions in addition to ordinary symbolic links.
+    const REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & REPARSE_POINT == 0
+}
+
+#[cfg(not(windows))]
+fn plain(_: &cap_std::fs::Metadata) -> bool {
+    true
 }
 
 impl ProjectGrant {
@@ -190,7 +234,7 @@ impl ProjectGrant {
         for part in relative.components() {
             here.push(part);
             let meta = root.symlink_metadata(&here).map_err(|_| denied())?;
-            if !meta.is_dir() && !regular(&meta) {
+            if !(meta.is_dir() && plain(&meta) || regular(&meta)) {
                 return Err(denied());
             }
         }

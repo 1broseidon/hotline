@@ -26,6 +26,11 @@ tempfile = "3"
 # Canonical paths without Windows' \\?\ prefix, for paths a person or a message will show.
 dunce = "1.0.5"
 
+# Windows directory listings lack a hard link count. Check the same open
+# file handle used by the workspace before returning names or contents.
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 

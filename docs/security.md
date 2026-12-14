@@ -5820,7 +5820,9 @@ Check status or inspect the file before attempting a different edit.
 
 Share a project only if its source is suitable for the requesting agent and
 its provider. The file adapter rejects hidden paths, common credential
-files, links and oversized content. These exclusions do not detect secrets
+files, links and oversized content. Unix checks link counts on the file.
+Windows also checks the opened handle because directory entries omit
+that count, and rejects reparse points. These exclusions do not detect secrets
 embedded in ordinary source files. Grants and the operation journal stay in
 the local data directory outside the backup allowlist. Content a teammate
 receives can become part of its ordinary conversation history.

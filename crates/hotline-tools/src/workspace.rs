@@ -822,11 +822,7 @@ impl Workspace {
         let mut entries = Vec::new();
         for entry in directory.entries()? {
             let entry = entry?;
-            if self.inner.project_limit.is_some()
-                && (!desk::shareable(Path::new(&entry.file_name()))
-                    || entry.file_type()?.is_symlink()
-                    || (!entry.file_type()?.is_dir() && !desk::regular(&entry.metadata()?)))
-            {
+            if self.inner.project_limit.is_some() && !desk::listed(&entry)? {
                 continue;
             }
             let mut name = entry.file_name().to_string_lossy().into_owned();
@@ -894,7 +890,7 @@ impl Workspace {
             let Ok(file) = dir.open(relative) else {
                 continue;
             };
-            if self.inner.project_limit.is_some() && !desk::regular(&file.metadata()?) {
+            if self.inner.project_limit.is_some() && !desk::opened(&file)? {
                 continue;
             }
             let shown_path = self.shown(&root, relative);
@@ -1108,7 +1104,7 @@ impl Workspace {
 
         let limit = self.inner.project_limit.unwrap_or(MAX_WRITE_BYTES);
         let mut file = dir.open(relative)?;
-        if self.inner.project_limit.is_some() && !desk::regular(&file.metadata()?) {
+        if self.inner.project_limit.is_some() && !desk::opened(&file)? {
             return Err(ToolError::permission_denied(
                 "Choose a regular project file.",
             ));

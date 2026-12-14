@@ -249,14 +249,12 @@ fn listing_and_search_cannot_reveal_what_a_read_cannot_see() {
     for name in &excluded {
         fs::write(g.root.join(name), ORIGINAL).unwrap();
     }
-    if cfg!(unix) {
-        fs::hard_link(
-            base.path().join("server/ios").join(FILE),
-            g.root.join("outside.swift"),
-        )
-        .unwrap();
-        excluded.push("outside.swift");
-    }
+    fs::hard_link(
+        base.path().join("server/ios").join(FILE),
+        g.root.join("outside.swift"),
+    )
+    .unwrap();
+    excluded.push("outside.swift");
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(".ssh", g.root.join("alias")).unwrap();

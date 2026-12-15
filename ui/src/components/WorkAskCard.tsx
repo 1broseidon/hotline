@@ -125,7 +125,8 @@ export function WorkAskCard({ ask: { on, ask, key }, desk, own = false }: { ask:
 				</span>
 				<span className="ask-reach">{reachWords(ask.reach, desk, here)}</span>
 			</p>
-			{ask.directory != null && (
+			{/* Its own folder is already said above; its long path says nothing more. */}
+			{ask.directory != null && ask.reach !== "workspace" && (
 				<p className="ask-in">
 					in <span className="selectable">{visibleWords(ask.directory)}</span>
 				</p>

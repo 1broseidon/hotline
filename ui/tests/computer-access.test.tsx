@@ -135,9 +135,9 @@ test("recent activity says who ran what, with the whole command and its director
 	// A row whose text is gone keeps its action's words.
 	expect(words[3]).toContain("Jane · Read a file");
 	expect(words[3]).toContain("Failed");
-	// Work in a teammate's own folder opens with that folder as where it ran.
+	// Work in a teammate's own folder is said by the row's tag, so its long path is not repeated.
 	await press("Show what Jane ran");
-	expect(container.querySelector(".set-ran .ask-in")?.textContent).toBe("in ~/Library/Application Support/Hotline/workspaces/mini%2Fjane");
+	expect(container.querySelector(".set-ran .ask-in")).toBeNull();
 	await close();
 });
 
@@ -259,13 +259,13 @@ test("the card says in a quiet second line whether the work stays in the teammat
 	const head = () => [...(container.querySelector(".ask-head")?.children ?? [])].map((part) => [part.className, part.textContent]);
 	const well = () => [...container.querySelectorAll(".ask-row")].map((row) => row.textContent);
 	const folder = "~/Library/Application Support/Hotline/workspaces/powerhouse%2Flaszlo";
-	// Whole machine off: its own folder, which the card names over the well.
+	// Whole machine off: its own folder, said once; the folder's long path is not shown.
 	await show({ reach: "workspace", directory: folder });
 	expect(head()).toEqual([
 		["ask-headline", "Laszlo on Powerhouse wants to work on Mac Studio"],
 		["ask-reach", "In its own folder"],
 	]);
-	expect(container.querySelector(".ask-in")?.textContent).toBe(`in ${folder}`);
+	expect(container.querySelector(".ask-in")).toBeNull();
 	// A listing of that folder is the folder, not the home folder.
 	await show({ reach: "workspace", directory: folder, action: "ls", text: "." });
 	expect(well()).toEqual(["List."]);

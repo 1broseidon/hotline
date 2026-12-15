@@ -71,7 +71,7 @@ function Outcome({ event }: { event: DeskOutcome }) {
 			</Row>
 			{open && (
 				<div className="set-ran">
-					{event.directory != null && <p className="ask-in">in <span className="selectable">{visibleWords(event.directory)}</span></p>}
+					{event.directory != null && event.reach !== "workspace" && <p className="ask-in">in <span className="selectable">{visibleWords(event.directory)}</span></p>}
 					<p className="ask-command"><span className="ask-prompt" aria-hidden="true">{mark}</span><span className="selectable">{text}</span></p>
 				</div>
 			)}

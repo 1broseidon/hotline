@@ -23,6 +23,7 @@ import type {
 	Credential,
 	DeskAccess,
 	SpaceComputers,
+	ComputerPlace,
 	SpaceToolGrant,
 	SpaceTools,
 	HomeStatus,
@@ -190,6 +191,7 @@ type Results = {
 	"spaces.finishHome": HomeStatus;
 	"spaces.cancelHome": HomeStatus;
 	"spaces.computers": SpaceComputers;
+	"spaces.placement": ComputerPlace;
 	"spaces.place": PersonaSaved;
 	"spaces.offer": null;
 	"spaces.stopHosted": null;

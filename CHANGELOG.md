@@ -17,6 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - The Linux server installer accepts `--server --track beta`. Stable remains the default.
 - Spaces group desks in the team list. Member desks link automatically within their Space. Leaving keeps local teammates and history. Rejoining does not restore old approvals or undelivered mail.
 - Desktop invitations, nearby desk discovery and an optional relay route for teammate links under Settings → Remote → Network.
+- A teammate's computer can run on another desk in its Space. Turn on Run teammates' computers here in Settings → Computers; each teammate's Computer settings then offer Runs on, Automatic or a desk by name.
 
 ### Changed
 

@@ -34,7 +34,7 @@ mod compute;
 pub(super) use compute::Compute;
 #[cfg(test)]
 pub(super) use compute::Viewer as ScreenViewer;
-pub(crate) use compute::{Frame as ScreenFrame, Route as ComputeRoute};
+pub(crate) use compute::{Frame as ScreenFrame, Route as ComputeRoute, Wanted};
 mod membership;
 mod project;
 pub(super) use project::Access;
@@ -1390,6 +1390,11 @@ async fn session<S>(
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
     let mut heard = tokio::time::Instant::now();
+    // The frame whose answer is being timed, for the link's round trip:
+    // this channel's first roster, then each ping. Both are sent anyway, so
+    // measuring adds no frame, and the figure is kept in memory only.
+    let mut timed: Option<(i64, tokio::time::Instant)> = None;
+    let mut measured = false;
     // The roster goes before anything else that crosses: a message names its
     // sender, and the other desk takes only senders it has been shown. It is
     // the channel's hello too: its `features` say what this desk takes, and
@@ -1447,6 +1452,10 @@ async fn session<S>(
             }
             _ = roster.tick() => {
                 frames.extend(publish(&mut next));
+                if !measured && !frames.is_empty() {
+                    measured = true;
+                    timed = Some((next, tokio::time::Instant::now()));
+                }
                 looks += 1;
                 list_moved = looks.is_multiple_of(LIST_EVERY);
             }
@@ -1471,6 +1480,7 @@ async fn session<S>(
                     break Some("The other desk stopped answering.".to_string());
                 }
                 next += 1;
+                timed = Some((next, tokio::time::Instant::now()));
                 frames.push(json!({"id": next, "cmd": "ping"}));
             }
             message = channel.next() => match message {
@@ -1515,6 +1525,8 @@ async fn session<S>(
                             }
                             list_moved |= members_sent.is_none() && received["cmd"] == "federation.roster";
                         }
+                    } else if let Some((_, sent)) = timed.take_if(|(id, _)| received["id"].as_i64() == Some(*id)) {
+                        links.heard_back(&desk_id, generation, sent.elapsed());
                     } else if let Some(answer) = received["id"].as_i64().and_then(|id| answers.remove(&id)) {
                         let _ = answer.send(if received["ok"] == true {
                             Ok(received.get("result").cloned().unwrap_or(Value::Null))

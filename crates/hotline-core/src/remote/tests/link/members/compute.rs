@@ -6,25 +6,37 @@ use super::{
 };
 use crate::computer::{Computer, fixtures};
 use crate::contract::{ComputerState, HostPin, HostState, Persona};
-use crate::remote::ComputeRoute;
 #[cfg(target_os = "macos")]
 use crate::remote::ScreenFrame;
+use crate::remote::{ComputeRoute, Wanted};
 use axum::http::{HeaderMap, Method};
 
 mod answer;
+mod placing;
 mod screen;
 
+/// A desk with no container runtime of its own, whatever machine the test
+/// runs on, so Automatic looks to the Space.
+pub(super) fn no_runtime(desk: &Linked) {
+    desk.remote
+        .install_host_runtime(Computer::with_path(desk.root.path().join("no-runtime")));
+}
+
+/// Places the desk's first teammate on `pin`, or by Automatic on a desk
+/// that cannot run a computer itself while another desk offers.
 pub(super) async fn configure(
     home: &Linked,
     root: &str,
     pin: Option<HostPin>,
 ) -> (Persona, String) {
     let mut person = crate::room::roster(&home.log).remove(0);
+    let wanted = pin.map_or(Wanted::Automatic, Wanted::Desk);
     let computer = home
         .remote
-        .plan_computer(root, &person, None, pin, true)
+        .plan_computer(root, &person, None, wanted, true)
         .await
-        .unwrap();
+        .unwrap()
+        .computer;
     let workload = computer.workload.clone().unwrap();
     person.computer = Some(computer);
     crate::room::append_persona(&home.log, &person).unwrap();
@@ -57,7 +69,10 @@ pub(super) async fn list(route: &ComputeRoute) -> Result<String, String> {
 async fn two_starts_one_disk_and_a_private_bearer() {
     let (home, host, me, pin, root) = pair().await;
     let runtime = fake(&host).await;
+    no_runtime(&home);
+    host.remote.offer_space(&root, true).await.unwrap();
     let (ada, work) = configure(&home, &root, None).await;
+    host.remote.offer_space(&root, false).await.unwrap();
     let unavailable = home.remote.computer_route(&ada, &work).await.err().unwrap();
     assert!(unavailable.contains("No desk"), "{unavailable}");
     assert!(
@@ -96,12 +111,14 @@ async fn two_starts_one_disk_and_a_private_bearer() {
         Some("computer.html#desk=local&persona=ada")
     );
     assert!(status.url.is_none());
+    // A desk that does not offer cannot be chosen, and the computer stays.
     assert!(
         home.remote
-            .plan_computer(&root, &ada, Some(&work), Some(me.clone()), true)
+            .plan_computer(&root, &ada, Some(&work), Wanted::Desk(me.clone()), true)
             .await
             .is_err()
     );
+    assert!(list(&one).await.is_ok());
     assert!(
         home.remote
             .computer_route(&ada, &Uuid::new_v4().to_string())
@@ -135,7 +152,10 @@ async fn two_starts_one_disk_and_a_private_bearer() {
     assert!(list(&restarted).await.is_err());
     assert!(home.remote.computer_route(&ada, &work).await.is_err());
     assert!(
-        home.remote.space_computers().await.unwrap().teammates[0]
+        home.remote
+            .computer_place("ada")
+            .await
+            .unwrap()
             .reason
             .as_deref()
             .is_some_and(|r| r.contains("paused"))
@@ -155,7 +175,7 @@ async fn two_starts_one_disk_and_a_private_bearer() {
     );
     assert!(home.remote.computer_route(&ada, &work).await.is_err());
     assert_eq!(
-        home.remote.space_computers().await.unwrap().teammates[0].host,
+        home.remote.computer_place("ada").await.unwrap().on,
         Some(pin.desk)
     );
     runtime.abort();
@@ -178,15 +198,13 @@ async fn a_pin_waits_through_sleep_and_the_reservation_survives_reopening_home()
     .await;
     assert!(home.remote.computer_route(&ada, &work).await.is_err());
     assert!(list(&route).await.is_err());
-    let view = home.remote.space_computers().await.unwrap();
-    assert_eq!(view.teammates[0].pin, Some(pin.desk.clone()));
-    assert!(
-        view.teammates[0]
-            .reason
-            .as_deref()
-            .unwrap()
-            .contains("reconnect")
-    );
+    let view = home.remote.computer_place("ada").await.unwrap();
+    assert_eq!(view.chosen, Some(pin.desk.clone()));
+    assert!(view.reason.as_deref().unwrap().contains("reconnect"));
+    // The desk that keeps its files is still listed, as offline.
+    let kept = view.desks.iter().find(|d| d.id == pin.desk).unwrap();
+    assert!(kept.files);
+    assert_eq!(kept.state, HostState::Offline);
     let home = put_to_sleep(home, &[&pin.desk]).await.wake().await;
     assert!(home.remote.computer_route(&ada, &work).await.is_err());
     let host = sleeping.wake_server().await;
@@ -196,7 +214,7 @@ async fn a_pin_waits_through_sleep_and_the_reservation_survives_reopening_home()
     // assignment must be retained. Recreating it would lose stored work.
     assert!(home.remote.computer_route(&ada, &work).await.is_err());
     assert_eq!(
-        home.remote.space_computers().await.unwrap().teammates[0].host,
+        home.remote.computer_place("ada").await.unwrap().on,
         Some(pin.desk)
     );
     let args = fs::read_to_string(host.root.path().join("argv.log")).unwrap();
@@ -393,10 +411,11 @@ async fn only_the_placement_picker_can_select_the_workload_and_off_stops_it() {
     owner_command(&home, "spaces.place", place.clone())
         .await
         .unwrap();
-    let view = owner_command(&home, "spaces.computers", json!({}))
+    let view = owner_command(&home, "spaces.placement", json!({"personaId":"ada"}))
         .await
         .unwrap();
-    let work = view["teammates"][0]["workload"].as_str().unwrap();
+    let work = view["workload"].as_str().unwrap();
+    // A placement names the computer it changes; one that names none is stale.
     assert!(owner_command(&home, "spaces.place", place).await.is_err());
     assert!(
         owner_command(
@@ -442,6 +461,7 @@ async fn a_teammate_away_from_home_runs_its_computer_on_an_offered_desk() {
         HostState::NotShared
     );
     // Bob first tried his own computer, on a desk with no runtime.
+    no_runtime(&host);
     let mut own = crate::room::roster(&host.log).remove(0);
     own.computer = Some(crate::contract::PersonaComputer {
         enabled: true,
@@ -455,15 +475,12 @@ async fn a_teammate_away_from_home_runs_its_computer_on_an_offered_desk() {
     crate::room::append_persona(&host.log, &own).unwrap();
     home.remote.offer_space(&root, true).await.unwrap();
     let view = host.remote.space_computers().await.unwrap();
-    assert!(view.teammates[0].own && view.teammates[0].reason.is_none());
-    assert_eq!(view.home, Some(me.desk.clone()));
+    let place = host.remote.computer_place("bob").await.unwrap();
     assert_eq!(
-        view.teammates
-            .iter()
-            .map(|t| t.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Bob"]
+        (place.workload, place.chosen, place.on, place.reason),
+        (None, None, Some(pin.desk.clone()), None)
     );
+    assert_eq!(view.home, Some(me.desk.clone()));
     assert_eq!(
         view.hosts.iter().find(|h| h.id == me.desk).unwrap().state,
         HostState::Available
@@ -476,9 +493,11 @@ async fn a_teammate_away_from_home_runs_its_computer_on_an_offered_desk() {
     let hosting = home.remote.space_computers().await.unwrap();
     assert_eq!(hosting.hosted.len(), 1);
     assert!(hosting.hosted[0].running);
-    assert!(hosting.teammates.iter().all(|t| t.id != bob.id));
+    // A hosted computer is named by the desk it belongs to, never by its teammate.
+    assert_eq!(hosting.hosted[0].controller, pin.desk);
+    assert!(!json!(hosting).to_string().contains("Bob"));
     assert_eq!(
-        host.remote.space_computers().await.unwrap().teammates[0].host,
+        host.remote.computer_place("bob").await.unwrap().on,
         Some(me.desk.clone())
     );
     // The server's own capacity was never used.

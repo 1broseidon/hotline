@@ -33,7 +33,13 @@ async fn serve_with(
     model: Arc<Fake>,
 ) -> Linked {
     let log = Log::open(root.path());
-    let room = Room::with_agents(log.clone(), Arc::new(DeskKeys), model);
+    // No test desk finds the container runtime of the machine it runs on.
+    let room = Room::with_agents_and_computers(
+        log.clone(),
+        Arc::new(DeskKeys),
+        model,
+        crate::computer::Computer::with_path(root.path().join("no-runtime")),
+    );
     let desk = Arc::new(Desk::with_room(log.clone(), room.clone()));
     let listen = listener.local_addr().unwrap();
     let options = ServeOptions {

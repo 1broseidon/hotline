@@ -108,6 +108,22 @@ export async function confirmRemove(name: string): Promise<boolean> {
 	}
 }
 
+/**
+ * Asked before a teammate's computer changes desk by hand. Its files do
+ * not move: it starts fresh on the new desk, or, when it ran there before
+ * (`back`), with the files it left there.
+ */
+export async function confirmComputerMove(name: string, to: string, from: string, back: boolean): Promise<boolean> {
+	const line = back
+		? `${name}’s computer will run on ${to} again, with the files it left there. Its files on ${from} stay there.`
+		: `${name}’s computer will start fresh on ${to}. Its files stay on ${from}.`;
+	try {
+		return await ask(line, { title: "Hotline", kind: "warning" });
+	} catch {
+		return false;
+	}
+}
+
 export async function confirmRemovePicture(name: string): Promise<boolean> {
 	try {
 		return await ask(`Remove ${name}'s picture? Their initial takes its place.`, {

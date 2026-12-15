@@ -5868,6 +5868,21 @@ model would choose to use the tools.
   server. Offering a physical desktop and resuming work there require its
   own window. Neither a phone nor an older owner grant can place work.
   The ordinary persona editor cannot mint or replace a workload id.
+- Where a teammate's computer runs is chosen by its controlling desk, from
+  the desk itself or a paired desktop: `spaces.place` and `spaces.placement` are
+  refused to a phone (`wire/seat.rs`). Automatic and a desk chosen by
+  hand end in the same plan, and a plan gives a controller nothing on a
+  host: the host checks its own offer and capacity again on every start
+  (`a_peer_cannot_place_a_computer_on_a_desk_that_does_not_offer`). A
+  desk is changed only by hand. The controller confirms the new desk can
+  take the computer before it stops the old one, and files are never
+  copied between desks; the old host keeps its disk.
+- Automatic ranks hosts by the round trip the controller timed itself on
+  its own link and by the room a host reports. A host that reports more
+  room than it has can win a tie among desks the Space already trusts
+  to run its computers, and nothing else: it gains no authority, and its
+  own start still decides. Room is sent only to a controller that
+  advertises `space-room-v1`.
 - Both ends check the Space root, signed admissions of both desks, live
   link generation, enabled communications, membership and that no Home
   move is pending. The controller is the desk the teammate lives on; the

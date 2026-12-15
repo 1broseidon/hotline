@@ -244,7 +244,7 @@ function Menu({
 	);
 }
 
-export type Choice = { id: string; name: string; detail?: string; group?: string };
+export type Choice = { id: string; name: string; detail?: string; group?: string; /** Listed, and not to be chosen now; its detail says why. */ disabled?: boolean };
 
 /**
  * A pull-down: a button naming the current choice, and the menu of the
@@ -290,6 +290,7 @@ export function Picker({
 			id: choice.id,
 			text: choice.name,
 			...(choice.detail !== undefined ? { detail: choice.detail } : {}),
+			...(choice.disabled === true ? { disabled: true } : {}),
 			checked: choice.id === value,
 			onSelect: () => onChange(choice.id),
 		});

@@ -499,7 +499,7 @@ impl Room {
             .persona(persona_id)
             .is_ok_and(|p| workload(&p).is_some())
         {
-            return Err("Manage this computer under Settings → Desks → Space computers. Its disk stays on the host.".into());
+            return Err("Choose where this computer runs in the teammate’s settings, under Computer. Its disk stays on the desk it runs on.".into());
         }
         let persona = self.persona(persona_id)?;
         self.computer_links.forget_update_failure(persona_id);
@@ -572,7 +572,7 @@ impl Room {
             .persona(persona_id)
             .is_ok_and(|p| workload(&p).is_some())
         {
-            return Err("Manage this computer under Settings → Desks → Space computers. Its disk stays on the host.".into());
+            return Err("Choose where this computer runs in the teammate’s settings, under Computer. Its disk stays on the desk it runs on.".into());
         }
         self.persona(persona_id)?;
         if !lock(&self.sessions).contains_key(persona_id) {
@@ -883,7 +883,7 @@ impl Room {
             .persona(persona_id)
             .is_ok_and(|p| workload(&p).is_some())
         {
-            return Err("Manage this computer under Settings → Desks → Space computers. Its disk stays on the host.".into());
+            return Err("Choose where this computer runs in the teammate’s settings, under Computer. Its disk stays on the desk it runs on.".into());
         }
         self.computers
             .remove(

@@ -1,28 +1,34 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, type Desk, wireFor } from "../desks";
 import { memberKind, type SpaceList } from "../spaces";
-import type { ComputeHost, ComputerChoice, HostState, SpaceComputers } from "../generated/contract";
-import { type Choice, Picker } from "../ui/Menu";
+import type { HostState, SpaceComputers } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 import { Group } from "./settings/Group";
-import { Footnote, Row, SwitchRow, TextKey } from "./settings/Rows";
+import { computerWord } from "./settings/format";
+import { Footnote, Row, SwitchRow, TextKey, Value } from "./settings/Rows";
 
-const status: Record<HostState, string> = {
-	available: "Ready", inUse: "In use", occupied: "In use", offline: "Offline",
-	unsupported: "Update Hotline or its computer image", notShared: "Off",
-	paused: "Paused here", runtimeNeeded: "Start a container runtime",
-	full: "Needs capacity", storageUnavailable: "Check storage",
+/** How another desk stands as a place to run computers, in a few plain words. */
+const STATUS: Record<HostState, string> = {
+	available: "Runs computers", inUse: "Runs computers · 1 running", occupied: "Runs computers · 1 running",
+	paused: "Runs computers", notShared: "Not offered", offline: "Offline", unsupported: "Needs an update",
+	runtimeNeeded: "Cannot run computers", full: "Full", storageUnavailable: "Low on storage",
 };
 
-function target(h: ComputeHost) {
-	return { desk: h.id, admission: h.admission };
+/** Why a desk that offers cannot run a computer yet, as its switch's line. */
+function blocked(state: HostState | undefined, where: string): string | undefined {
+	switch (state) {
+		case "runtimeNeeded": return `Start a container runtime on ${where} to run computers there.`;
+		case "unsupported": return `The 0.13.0 computer image is needed on ${where}.`;
+		case "full": return `A computer needs 2 CPUs and 4 GB of memory on ${where}.`;
+		case "storageUnavailable": return `Storage on ${where} could not be checked.`;
+		default: return undefined;
+	}
 }
 
 /** The ids for the window, the signed desk and its admission are distinct.
  * Capture the exact wire before a click, even when the active chat moves. */
 type Scope = { wire: ReturnType<typeof wireFor>; view: SpaceComputers };
 type Snapshot = { local: Scope; peers: Scope[] };
-type Props = { list: SpaceList; desks: readonly Desk[] };
 
 async function read(here: string, servers: string[]): Promise<Snapshot> {
 	const wire = wireFor(LOCAL_DESK);
@@ -39,20 +45,24 @@ async function read(here: string, servers: string[]): Promise<Snapshot> {
 	return { local: { wire, view }, peers: peers.filter((s) => s !== null) };
 }
 
-/** Settings › Computers for a Space: who has a computer and where it runs,
- * then which desks offer one. Each desk places the teammates who live on it;
- * this window reaches its own desk and the servers it owns, and asks them
- * when the page opens. */
-export function SpaceMachines({ list, desks }: Props) {
+/**
+ * The Space's desks as places to run computers, read when Settings ›
+ * Computers opens and after each change: this window's own desk, and the
+ * servers it owns, which have no window of their own to be set from. It
+ * holds no teammate: where a teammate's computer runs is that teammate's
+ * settings (teammate/RunsOn.tsx).
+ */
+export function useSpaceComputers(list: SpaceList | null, desks: readonly Desk[]) {
 	const [snapshot, setSnapshot] = useState<Snapshot>();
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
 	const ticket = useRef(0);
-	const here = list.desks.find((d) => d.self)?.deskId ?? "";
-	const servers = list.desks.filter((d) => !d.self && memberKind(list, d) === "server"
+	const here = list?.desks.find((d) => d.self)?.deskId ?? "";
+	const servers = list === null ? [] : list.desks.filter((d) => !d.self && memberKind(list, d) === "server"
 		&& desks.some((row) => row.kind === "remote" && row.state === "open" && row.id === d.deskId)).map((d) => d.deskId);
-	const standing = JSON.stringify([here, servers, list.comms, ...list.desks.map((d) => [d.key, d.state])]);
+	const standing = list === null ? "" : JSON.stringify([here, servers, list.space.id, list.comms, ...list.desks.map((d) => [d.key, d.state])]);
 	const refresh = useCallback(async (save?: () => Promise<unknown>) => {
+		if (standing === "") return;
 		const current = ++ticket.current;
 		setBusy(true);
 		setProblem("");
@@ -76,97 +86,95 @@ export function SpaceMachines({ list, desks }: Props) {
 		return () => { ticket.current++; };
 	}, [refresh]);
 	const local = snapshot?.local.view;
-	const scopes = snapshot ? [snapshot.local, ...snapshot.peers] : [];
-	const placing = list.comms ? scopes.filter((s) => s.view.teammates.length > 0) : [];
-	const elsewhere = local?.hosts.filter((h) => !scopes.some((s) => s.view.here === h.id)) ?? [];
-	const known = (id: string | null) => local?.hosts.find((h) => h.id === id);
 	const name = (id: string | null) => {
-		const desk = known(id);
+		const desk = local?.hosts.find((h) => h.id === id);
 		if (!desk) return "Unavailable desk";
 		const words = visibleWords(desk.name);
 		return local?.hosts.some((h) => h.id !== id && visibleWords(h.name) === words) ? `${words} · ${desk.admission.slice(0, 6)}` : words;
 	};
-	const placement = (s: Scope, actor: ComputerChoice) => {
-		const person = visibleWords(actor.name);
-		const assigned = actor.host;
-		const choices: Choice[] = actor.own
-			? [{ id: "own", name: "Own computer", detail: `Runs on ${name(s.view.here)}` }]
-			: [{ id: "off", name: "Off" }];
-		choices.push({ id: "auto", name: "Automatic", detail: assigned ? `Keep files on ${name(assigned)}` : "Use an available desk" });
-		for (const h of s.view.hosts) {
-			if ((!assigned || assigned === h.id) && known(h.id)?.admission === h.admission) {
-				choices.push({ id: `pin-${h.admission}`, name: name(h.id), detail: status[h.state], group: "Pin to desk" });
-			}
-		}
-		const select = (key: string) => {
-			const pin = s.view.hosts.find((h) => key === `pin-${h.admission}`);
-			if (!pin && key !== "off" && key !== "auto") return;
-			if (key === "off" && !actor.enabled) return;
-			void refresh(() => s.wire.command("spaces.place", {
-				root: s.view.root, personaId: actor.id, enabled: key !== "off",
-				...(actor.workload ? { workload: actor.workload } : {}), ...(pin ? { pin: target(pin) } : {}),
-			}));
-		};
-		const current = actor.pin && known(actor.pin);
-		const choice = !actor.enabled ? (actor.own ? "own" : "off") : actor.pin ? (current ? `pin-${current.admission}` : "Unavailable") : "auto";
-		const detail = actor.reason ?? (assigned ? `Files on ${name(assigned)}`
-			: actor.enabled ? "Assigned at first use"
-			: actor.own ? `Its files stay on ${name(s.view.here)} if you switch` : undefined);
-		return (
-			<Row key={actor.id} title={person} detail={detail} tone={actor.enabled && actor.reason ? "warn" : undefined}>
-				<Picker value={choice} choices={choices} placeholder="Off" label={`Computer for ${person}`} updown
-					disabled={busy || (!actor.enabled && !!actor.reason)} onChange={select} />
-			</Row>
-		);
-	};
-	const host = ({ wire, view }: Scope) => {
-		const h = known(view.here);
-		if (!h) return null;
-		const words = name(h.id);
-		const state = view.hosts.find((row) => row.id === h.id)?.state;
-		return (
-			<Fragment key={view.here}>
-				<SwitchRow title={words} tag={h.id === here ? "This desk" : "Server"}
-					label={`Offer a computer on ${words}`} disabled={busy || (!list.comms && !view.offering)}
-					detail={view.offering && state ? status[state] : undefined} checked={view.offering}
-					onChange={(enabled) => void refresh(() => wire.command("spaces.offer", { root: view.root, enabled }))} />
-				{view.hosted.map((d) => {
-					const resume = d.paused && !d.running;
-					const person = visibleWords(d.name);
-					const action = resume ? "Resume" : "Stop";
-					return (
-						<Row kid key={d.workload} title={person} detail={d.running ? "Running" : d.paused ? "Paused here" : "Files saved"}>
-							{(d.running || resume) && <TextKey label={`${action} ${person} on ${words}`} disabled={busy || (resume && (!view.offering || !list.comms))}
-								onClick={() => void refresh(() => wire.command(resume ? "spaces.resumeHosted" : "spaces.stopHosted", { workload: d.workload }))}>{action}</TextKey>}
-						</Row>
-					);
-				})}
-			</Fragment>
-		);
-	};
+	return { snapshot, busy, problem, refresh, name, space: list === null ? "" : visibleWords(list.space.name), comms: list?.comms ?? false };
+}
+
+type Hosts = ReturnType<typeof useSpaceComputers>;
+
+/** The computers a desk is running or has paused for other desks, each named by the desk it belongs to, with its one key. */
+function Hosted({ hosts, scope, where }: { hosts: Hosts; scope: Scope; where: string }) {
+	const { busy, refresh, name, comms } = hosts;
+	const kept = scope.view.hosted.length;
 	return <>
-		{placing.map((s, i) => (
-			<Group key={s.view.here} title="Teammates" where={name(s.view.here)}>
-				{s.view.teammates.map((actor) => placement(s, actor))}
-				{i === placing.length - 1 && <Footnote>
-					Automatic picks an available desk on first use. Files stay on that desk, even when the computer is off.
-					{elsewhere.length > 0 && ` Teammates on ${elsewhere.map((h) => name(h.id)).join(", ")} are placed from there.`}
-				</Footnote>}
-			</Group>
-		))}
-		<Group title="Desks" action={<TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey>}>
-			{problem && <Footnote tone="danger">{problem}</Footnote>}
-			{busy && !local && <Footnote>Checking desks…</Footnote>}
-			{local && <>
-				{scopes.map(host)}
-				{elsewhere.map((h) => (
-					<Row key={h.admission} title={name(h.id)} detail={h.state === "notShared" ? "Offer from that desk" : status[h.state]} />
-				))}
-				{!list.comms && <Footnote>Cross-desk communication is off. New computers are paused.</Footnote>}
-				{local.hosts.length === 0
-					? <Footnote tone="accent">Home is moving. New computers wait until it finishes.</Footnote>
-					: <Footnote>Each desk you offer runs one computer at a time for {visibleWords(list.space.name)}, with 2 CPUs and 4 GB of memory. Hosting shares no folders or logins.</Footnote>}
-			</>}
-		</Group>
+		{scope.view.hosted.filter((d) => d.running || d.paused).map((d) => {
+			const resume = d.paused && !d.running;
+			const action = resume ? "Resume" : "Stop";
+			const from = name(d.controller);
+			return (
+				<Row kid key={d.workload} title={`Computer from ${from}`} detail={d.running ? "Running" : "Paused here"}>
+					<TextKey label={`${action} the computer from ${from} on ${where}`} disabled={busy || (resume && (!scope.view.offering || !comms))}
+						onClick={() => void refresh(() => scope.wire.command(resume ? "spaces.resumeHosted" : "spaces.stopHosted", { workload: d.workload }))}>{action}</TextKey>
+				</Row>
+			);
+		})}
+		{kept > 0 && <Row kid title="Files kept" detail="Each computer's files stay here while it is off"><Value mono>{kept}</Value></Row>}
 	</>;
+}
+
+/**
+ * This desk's one switch, first in its group on Settings › Computers:
+ * whether teammates on the Space's other desks may run their computers
+ * here. Under it, what it is running for them now.
+ */
+export function HostRows({ hosts }: { hosts: Hosts }) {
+	const scope = hosts.snapshot?.local;
+	if (!scope) return hosts.problem ? <Footnote tone="danger">{hosts.problem}</Footnote> : null;
+	const { view, wire } = scope;
+	const where = computerWord();
+	const state = view.hosts.find((h) => h.id === view.here)?.state;
+	const trouble = view.offering ? blocked(state, where) : undefined;
+	return <>
+		<SwitchRow title="Run teammates’ computers here" checked={view.offering}
+			detail={trouble ?? `Teammates on other desks in ${hosts.space} can run their computers on ${where}.`} tone={trouble ? "warn" : undefined}
+			disabled={hosts.busy || (!hosts.comms && !view.offering)}
+			onChange={(enabled) => void hosts.refresh(() => wire.command("spaces.offer", { root: view.root, enabled }))} />
+		<Hosted hosts={hosts} scope={scope} where={where} />
+	</>;
+}
+
+/**
+ * The Space's other desks, one row each: its name, its kind, and how it
+ * stands as a place to run computers. Each desk sets its own switch, so
+ * these rows only say; a server this window owns has no window of its
+ * own, and is the one row with a switch.
+ */
+export function SpaceDesks({ hosts, list }: { hosts: Hosts; list: SpaceList }) {
+	const { snapshot, busy, problem, refresh, name, space, comms } = hosts;
+	const local = snapshot?.local.view;
+	const others = local?.hosts.filter((h) => h.id !== local.here) ?? [];
+	const kind = (id: string) => {
+		const desk = list.desks.find((d) => d.deskId === id);
+		return desk && memberKind(list, desk) === "server" ? "Server" : "Desktop";
+	};
+	// The last other desk left: this desk's own switch is all there is to say.
+	if (local && local.hosts.length > 0 && others.length === 0) return null;
+	return (
+		<Group title={`In ${space}`} action={<TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey>}>
+			{busy && !local && <Footnote>Checking desks…</Footnote>}
+			{others.map((h) => {
+				const owned = snapshot?.peers.find((s) => s.view.here === h.id);
+				const words = name(h.id);
+				if (!owned) return <Row key={h.admission} title={words} tag={kind(h.id)}><Value tone="quiet">{STATUS[h.state]}</Value></Row>;
+				const trouble = owned.view.offering ? blocked(h.state, words) : undefined;
+				return (
+					<Fragment key={h.admission}>
+						<SwitchRow title={words} tag="Server" label={`Run teammates’ computers on ${words}`} checked={owned.view.offering}
+							detail={trouble ?? (owned.view.offering ? STATUS[h.state] : undefined)} tone={trouble ? "warn" : undefined}
+							disabled={busy || (!comms && !owned.view.offering)}
+							onChange={(enabled) => void refresh(() => owned.wire.command("spaces.offer", { root: owned.view.root, enabled }))} />
+						<Hosted hosts={hosts} scope={owned} where={words} />
+					</Fragment>
+				);
+			})}
+			{local && !problem && local.hosts.length === 0 && <Footnote tone="accent">Home is moving. Computers wait until it finishes.</Footnote>}
+			{!comms && <Footnote>Cross-desk communication is off. No computer starts on another desk.</Footnote>}
+			{local && others.length > 0 && <Footnote>A desk runs one computer at a time for {space}, with 2 CPUs and 4 GB of memory. It shares no folders or sign-ins.</Footnote>}
+		</Group>
+	);
 }

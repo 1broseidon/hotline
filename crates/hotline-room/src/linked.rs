@@ -63,6 +63,7 @@ pub const FEATURES: &[&str] = &[
     SPACE_SCREEN,
     SPACE_ANSWER,
     SPACE_MCP,
+    SPACE_ROOM,
 ];
 
 /// Understands desk MCP requests. This advertises no local grant.
@@ -74,6 +75,9 @@ pub const SPACE_SCREEN: &str = "space-screen-v1";
 /// Takes a Space computer's tool answer in parts when it is larger than
 /// one packet. A host sends parts only to a controller that says this.
 pub const SPACE_ANSWER: &str = "space-answer-v1";
+/// Reads how many more computers a host can keep in the host's answer to a
+/// check. A host says it only to a controller that says this.
+pub const SPACE_ROOM: &str = "space-room-v1";
 /// Understands a Space's shared MCP servers: their catalog, the tools a
 /// granted teammate may list, and calls. Separate from desk projects and
 /// Space computers, and it too advertises no grant.
@@ -691,6 +695,9 @@ struct Live {
     /// The root of the Space's member list both desks said they hold, in
     /// this channel's prelude: the list crosses the channel only under it.
     members_root: Option<String>,
+    /// How long the other desk took to answer this channel's own frames,
+    /// smoothed. Kept in memory with the channel and never written.
+    latency: Option<std::time::Duration>,
 }
 
 /// A channel between two linked desks, as it opens on one of them.
@@ -773,6 +780,7 @@ impl Links {
                 ours: false,
                 stop: CancellationToken::new(),
                 members_root: None,
+                latency: None,
             });
             peer.error = None;
             peer.outdated = false;
@@ -825,6 +833,7 @@ impl Links {
             ours: opening.ours,
             stop: opening.stop,
             members_root: opening.members_root,
+            latency: None,
         });
         peer.error = None;
         peer.outdated = false;
@@ -891,6 +900,35 @@ impl Links {
             .as_ref()?
             .members_root
             .clone()
+    }
+
+    /// One more round trip on the channel open now with `desk_id`: how long
+    /// that desk took to answer a frame the channel sends anyway (its first
+    /// roster, then each ping). The first is taken as it is; each later one
+    /// moves the figure an eighth of the way, so one slow answer does not
+    /// reorder desks. A sample from a channel since replaced is dropped.
+    pub fn heard_back(&self, desk_id: &str, generation: u64, sample: std::time::Duration) {
+        if let Some(live) = self
+            .peers()
+            .get_mut(desk_id)
+            .and_then(|peer| peer.live.as_mut())
+            .filter(|live| live.generation == generation)
+        {
+            live.latency = Some(match live.latency {
+                Some(smoothed) => (smoothed * 7 + sample) / 8,
+                None => sample,
+            });
+        }
+    }
+
+    /// The smoothed round trip to `desk_id` on the channel open now; none
+    /// while none is open or nothing on it has been answered yet.
+    pub fn latency(&self, desk_id: &str) -> Option<std::time::Duration> {
+        let peers = self.peers();
+        let live = peers.get(desk_id)?.live.as_ref()?;
+        (!live.stop.is_cancelled())
+            .then_some(live.latency)
+            .flatten()
     }
 
     /// A one-use permission belongs only to the channel on which it was issued.

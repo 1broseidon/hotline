@@ -3,11 +3,14 @@
 //! the whole Space, so any desk's teammate can use any offered desk.
 //! Placement is committed on the controller before a start is transmitted.
 //! A lost reply, disabled host or missing disk can never send it elsewhere.
+//! Only the person moves a computer: a change of desk made by hand starts
+//! on the new desk and leaves the disk where it was.
 mod host;
 mod place;
 mod route;
 mod screen;
 mod view;
+pub(crate) use place::Wanted;
 pub(crate) use route::Route;
 pub(crate) use view::Frame;
 #[cfg(test)]
@@ -16,22 +19,22 @@ pub(in crate::remote) use view::Viewer;
 use super::*;
 use crate::computer::{Computer, Ready};
 use crate::contract::{
-    ComputeHost, ComputerChoice, ComputerRuntime, HostPin, HostState, HostedComputer, LinkSide,
-    Persona, PersonaComputer, SpaceComputers, SpaceMemberKind,
+    ComputeHost, ComputerPlace, ComputerRuntime, HostPin, HostState, HostedComputer, LinkSide,
+    Persona, PersonaComputer, PlaceDesk, SpaceComputers, SpaceMemberKind,
 };
 use crate::credentials::private_read;
 use crate::members::{Member, Members};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How long a host has to say how it is.
 const CHECK: Duration = Duration::from_secs(7);
 const UNAVAILABLE: &str = "The Space computer is unavailable. Its files stay on the assigned desk.";
 const OFFLINE: &str = "Waiting for the assigned desk to reconnect. Its computer will stay there.";
-const NO_HOST: &str = "No desk can host this computer yet. Offer a desk with a running container runtime, 2 CPUs and 4 GB of memory.";
-const INVALID: &str = "The Space or its members changed. Open Space computers again.";
+const NO_HOST: &str = "No desk can run this computer yet. A desk needs “Run teammates’ computers here” turned on, a running container runtime, 2 CPUs and 4 GB of memory.";
+const INVALID: &str =
+    "The Space or its members changed. Open the teammate’s Computer settings again.";
 const STORAGE: &str = "The computer’s storage could not be verified. It has been left in place.";
 const DENIED: &str = "This desk has not offered a computer to this Space.";
-const HELD: &str = "This computer already has files on another desk. Its storage stays there.";
 const DISABLED: &str = "This Space computer is turned off.";
 const STOPPED: &str =
     "This Space computer is not running. It starts with the teammate’s next turn.";
@@ -113,6 +116,15 @@ struct Book {
     fence: u64,
     plans: BTreeMap<String, Plan>,
     disks: BTreeMap<String, Disk>,
+    /// Where each teammate's computer ran before its desk was changed by
+    /// hand, one plan a desk. Each disk is still on its host, and choosing
+    /// that desk again returns to it. Absent until a computer is moved, so
+    /// a book nobody moved a computer in reads as it always did.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    earlier: BTreeMap<String, Vec<Plan>>,
+    /// Teammates whose own desk was chosen by hand, not by Automatic.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    by_hand: BTreeSet<String>,
 }
 
 struct Running {
@@ -175,6 +187,30 @@ impl Compute {
 impl Remote {
     pub(in crate::remote) fn install_host_runtime(&self, runtime: Computer) {
         assert!(self.compute.machines.set(runtime).is_ok());
+    }
+
+    /// A desk of this desk's Space, as a placement names it.
+    pub(in crate::remote) fn member_pin(&self, desk: &str) -> HostPin {
+        let (_, members, _) = self.membership().unwrap();
+        pin(members.desks.iter().find(|m| m.subject.id == desk).unwrap())
+    }
+
+    /// What `host` answers this desk's check about its room.
+    pub(in crate::remote) async fn check_places(
+        self: &Arc<Self>,
+        host: &HostPin,
+        root: &str,
+    ) -> Option<u8> {
+        let authority = Authority {
+            root: root.into(),
+            controller: self.member_pin(&self.status_desktop_id()),
+            host: host.clone(),
+        };
+        let id = Uuid::new_v4().to_string();
+        self.host_call(&authority, "space", &id, Action::Check, CHECK)
+            .await
+            .unwrap()
+            .places
     }
     #[cfg(target_os = "macos")]
     pub(in crate::remote) fn fixture_stopped(&self, workload: &str) -> bool {
@@ -380,6 +416,11 @@ struct Report {
     /// Absent from every answer a desk older than screens can be sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     screen: Option<screen::Reply>,
+    /// How many more computers this host can keep, in its answer to a
+    /// check. Sent only to a controller that said `space-room-v1`, so a
+    /// desk from before it is never sent a field it would refuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    places: Option<u8>,
 }
 
 impl Report {
@@ -390,6 +431,7 @@ impl Report {
             handle: None,
             payload: None,
             screen: None,
+            places: None,
         }
     }
 }

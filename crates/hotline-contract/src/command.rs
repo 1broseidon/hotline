@@ -490,12 +490,20 @@ pub enum Command {
     SpacesComputers {},
     #[serde(rename = "spaces.offer")]
     SpacesOffer { root: String, enabled: bool },
+    /// Where one teammate's computer runs and the desks it could run on.
+    #[serde(rename = "spaces.placement")]
+    SpacesPlacement { persona_id: String },
+    /// `pin` is a desk chosen by hand and `here` the teammate's own desk
+    /// chosen by hand; neither is Automatic, which keeps a computer where
+    /// it is and chooses only for one that is nowhere yet.
     #[serde(rename = "spaces.place")]
     SpacesPlace {
         root: String,
         persona_id: String,
         workload: Option<String>,
         pin: Option<HostPin>,
+        #[serde(default)]
+        here: bool,
         enabled: bool,
     },
     #[serde(rename = "spaces.stopHosted")]

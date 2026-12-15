@@ -13,7 +13,9 @@ import { FolderRows, foldersNote } from "../Teammate";
 import { ComputerRows } from "./ComputerRows";
 import { ToldHint } from "./Always";
 import { McpRows, SharedServerRows, SkillRows } from "./GrantRows";
-import { InfoKey, NESTED, RowText } from "./rows";
+import { COMPUTER_ABOUT, InfoKey, NESTED, RowText, SwitchRow } from "./rows";
+import { elsewhere, RunsOnRow, useComputerPlace } from "./RunsOn";
+import { wire } from "../../wire";
 import { useTeammateSave } from "./save";
 import { SecretRows } from "./SecretRows";
 import { workspaceName } from "./summaries";
@@ -166,17 +168,63 @@ function FoldersPage({ persona, session, roster, onShowCollaboration }: PageProp
 	);
 }
 
-/** Its computer: the switch, the desktop and what it is built with (ComputerRows). */
+/**
+ * Its computer: the switch, then, in a Space where another desk can run
+ * it, the desk it runs on (RunsOn.tsx), then the desktop and what it is
+ * built with (ComputerRows) while it runs on its own desk. On another
+ * desk it is that desk's standard computer, so the page is the switch,
+ * the desk, and one line about what that means. Where it runs is the
+ * desk's to decide and to save (`spaces.place`), never this page's patch.
+ */
 function ComputerPage({ persona, roster, onShowCollaboration }: PageProps) {
-	const { busy, refusal, save, told } = useTeammateSave(persona, roster);
+	const { busy, setBusy, refusal, setRefusal, save, told } = useTeammateSave(persona, roster);
+	const { place, read } = useComputerPlace(persona);
+	const computer = persona.computer;
+	const choosing = elsewhere(place);
+	const send = async (to: { pin?: { desk: string; admission: string }; here: boolean }, enabled: boolean): Promise<boolean> => {
+		if (place === null) return false;
+		setBusy(true);
+		setRefusal(null);
+		try {
+			await wire.command("spaces.place", { root: place.root, personaId: persona.id, enabled, ...(computer?.workload ? { workload: computer.workload } : {}), ...to });
+			return true;
+		} catch (error) {
+			setRefusal(error instanceof Error ? error.message : String(error));
+			return false;
+		} finally {
+			setBusy(false);
+			read();
+		}
+	};
+	// What is chosen now, for a change that keeps it: the switch.
+	const chosen = (): { pin?: { desk: string; admission: string }; here: boolean } => {
+		const desk = place?.desks.find((one) => one.id === place.chosen);
+		if (!desk || !place) return { here: false };
+		return desk.id === place.here && !computer?.workload ? { here: true } : { pin: { desk: desk.id, admission: desk.admission }, here: false };
+	};
+	const runsOn = choosing && computer?.enabled === true
+		? <RunsOnRow persona={persona} place={place} disabled={busy} onPlace={(to) => void send(to, true)} />
+		: null;
 	return (
 		<Body refusal={refusal}>
-			{persona.computer?.workload ? (
+			{computer?.workload ? (
 				<>
-					<h3 className="label">Space computer · {persona.computer.enabled ? "On" : "Off"}</h3>
-					<p className="hint">Manage this computer in Settings → Desks → Space computers. Its files stay on its host desk. Shared folders and saved credentials stay here.</p>
+					<div className="grouped">
+						<SwitchRow title="A computer of its own" about={COMPUTER_ABOUT} checked={computer.enabled} disabled={busy || place === null}
+							onChange={(on) => void send(chosen(), on)} />
+						{runsOn}
+					</div>
+					<p className="group-hint">
+						{place === null
+							? "Its computer runs on another desk in the Space. Change that from a desktop."
+							: "On another desk it has 2 CPUs and 4 GB of memory, and no mounted folders."}
+					</p>
 				</>
-			) : <ComputerRows personaId={persona.id} computer={persona.computer} disabled={busy} onChange={(computer) => save({ computer })} />}
+			) : (
+				<ComputerRows personaId={persona.id} computer={computer} disabled={busy} place={runsOn}
+					// Turning one on where another desk could run it is the desk's choice of where.
+					onChange={(next) => (next.enabled && computer?.enabled !== true && choosing ? send(chosen(), true) : save({ computer: next }))} />
+			)}
 			{told?.under === "computer" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 		</Body>
 	);

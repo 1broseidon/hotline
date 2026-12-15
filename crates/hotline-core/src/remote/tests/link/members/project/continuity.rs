@@ -243,7 +243,12 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
     t.studio.remote.revoke_project(&grant.id).unwrap();
 
     let runtime = compute::fake(&t.studio).await;
-    let (bob, work) = compute::configure(&t.home, &plan.root, None).await;
+    // Chosen by hand: Automatic keeps a computer on the desk it lives on.
+    let studio = t
+        .home
+        .remote
+        .member_pin(&t.studio.remote.status_desktop_id());
+    let (bob, work) = compute::configure(&t.home, &plan.root, Some(studio)).await;
     assert_eq!(bob.id, "bob");
     assert!(t.home.remote.computer_route(&bob, &work).await.is_err());
     t.studio.remote.offer_space(&plan.root, true).await.unwrap();

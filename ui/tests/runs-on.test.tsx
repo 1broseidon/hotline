@@ -146,10 +146,10 @@ test("a desk chosen by hand is what the picker shows, and the line says where th
 	place = space({ workload: "disk", chosen: "studio", on: "studio", desks: [desk("macbook", "MacBook Pro", "available"), desk("studio", "Mac Studio", "inUse", true), desk("mini", "Mini", "available")] });
 	await open(kit({ enabled: true, workload: "disk" }));
 	expect(picker()?.textContent).toBe("Mac Studio");
-	expect(hint()).toBe("On Mac Studio now. Its files are kept there.");
-	// On another desk it is that desk's standard computer: no size or folders to set here.
+	// On another desk it is that desk's standard computer: no size or folders to set here, and one line says so.
+	expect(hint()).toBe("On Mac Studio now. Its files are kept there. It has 2 CPUs and 4 GB of memory, and no mounted folders.");
 	expect(container.textContent).not.toContain("Mounted folders");
-	expect(container.textContent).toContain("On another desk it has 2 CPUs and 4 GB of memory, and no mounted folders.");
+	expect(container.querySelectorAll(".group-hint")).toHaveLength(1);
 });
 
 test("changing desk asks first in one line, and declining sends nothing", async () => {

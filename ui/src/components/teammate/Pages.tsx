@@ -21,6 +21,9 @@ import { SecretRows } from "./SecretRows";
 import { workspaceName } from "./summaries";
 import { ToolLedger } from "./ToolLedger";
 
+/** What a computer the Space runs is: one size on every desk, and nothing of the desk's. */
+const SPACE_SIZE = "It has 2 CPUs and 4 GB of memory, and no mounted folders.";
+
 /** Each page's title in its band's "← Title", and the words its page is named by after the teammate's ("Ada's folders"). */
 export const SECTION_TITLES: Record<SettingsSection, string> = {
 	folders: "Folders",
@@ -203,7 +206,8 @@ function ComputerPage({ persona, roster, onShowCollaboration }: PageProps) {
 		return desk.id === place.here && !computer?.workload ? { here: true } : { pin: { desk: desk.id, admission: desk.admission }, here: false };
 	};
 	const runsOn = choosing && computer?.enabled === true
-		? <RunsOnRow persona={persona} place={place} disabled={busy} onPlace={(to) => void send(to, true)} />
+		? <RunsOnRow persona={persona} place={place} disabled={busy} onPlace={(to) => void send(to, true)}
+			{...(computer.workload ? { note: SPACE_SIZE } : {})} />
 		: null;
 	return (
 		<Body refusal={refusal}>
@@ -214,11 +218,11 @@ function ComputerPage({ persona, roster, onShowCollaboration }: PageProps) {
 							onChange={(on) => void send(chosen(), on)} />
 						{runsOn}
 					</div>
-					<p className="group-hint">
-						{place === null
-							? "Its computer runs on another desk in the Space. Change that from a desktop."
-							: "On another desk it has 2 CPUs and 4 GB of memory, and no mounted folders."}
-					</p>
+					{runsOn === null && (
+						<p className="group-hint">
+							{place === null ? "Its computer runs on another desk in the Space. Change that from a desktop." : SPACE_SIZE}
+						</p>
+					)}
 				</>
 			) : (
 				<ComputerRows personaId={persona.id} computer={computer} disabled={busy} place={runsOn}

@@ -63,10 +63,12 @@ function whereLine(place: ComputerPlace, local: boolean): string {
  * old one. Under the row, where it is now; a sentence from the desk about
  * a host that is away takes that line's place.
  */
-export function RunsOnRow({ persona, place, disabled, onPlace }: {
+export function RunsOnRow({ persona, place, disabled, note, onPlace }: {
 	persona: Persona;
 	place: ComputerPlace;
 	disabled: boolean;
+	/** A further sentence for the line under the row, when nothing is wrong. */
+	note?: string;
 	/** Sends the choice: a desk by hand, this desk by hand, or neither for Automatic. */
 	onPlace(to: { pin?: { desk: string; admission: string }; here: boolean }): void;
 }) {
@@ -104,7 +106,7 @@ export function RunsOnRow({ persona, place, disabled, onPlace }: {
 					disabled={disabled} onChange={(id) => void select(id)} />
 			</div>
 			<p className={`group-hint pb-2.5${trouble ? " text-danger" : ""}`} role={trouble ? "status" : undefined}>
-				{trouble ?? whereLine(place, local)}
+				{trouble ?? `${whereLine(place, local)}${note ? ` ${note}` : ""}`}
 			</p>
 		</>
 	);

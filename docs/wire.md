@@ -1609,7 +1609,10 @@ calls, the voice capabilities ([Voice calls](#voice-calls)). The desk's own
 window, the owner's phone and a desktop paired as owner get `deskAsks`
 (the `deskAsks` view and `desks.answer`: the cards of teammates on other
 desks asking to work on this one; a card's `action` is the tool, `shell`,
-`ls`, `read`, `grep`, `glob`, `write` or `edit`). A paired desktop's `desks.answer`
+`ls`, `read`, `grep`, `glob`, `write` or `edit`, and its `reach` says
+where it would run, `workspace` in the teammate's own folder or `machine`
+anywhere on the desk; a Recent activity row in `desks.access` carries the
+same `reach`). A paired desktop's `desks.answer`
 takes `deny` and `once` only, and nothing for an ask its own teammate
 made. `desks.work` (`{mode}`: `always`, `ask` or `never`; no `mode`
 reads it) is the one setting, the desk's window's and the owner's

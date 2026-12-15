@@ -1,22 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { HOTLINE } from "../agents";
+import { useSpaceMembers } from "../spaces";
 import { Picker } from "../ui/Menu";
 import { wire, type RosterEntry } from "../wire";
 import { asksOnceLine, pausedSenders, useSenderName } from "./teammate/Always";
-import { MACHINE_ABOUT, SwitchRow } from "./teammate/rows";
+import { MACHINE_ABOUT, OTHER_DESKS_ABOUT, SwitchRow } from "./teammate/rows";
 import { useTeammateSave } from "./teammate/save";
 
 /**
  * What the teammate may do on the agent it runs on, on the Agent page under
  * the effort (owner, 2026-12-09: it was apart from the agent, under
- * Settings). Hotline Agent's is its reach, Whole machine or its workspace;
- * an ACP agent's is the mode it offers, its sandbox being the harness's own.
- * An agent that offers no modes has nothing here. A refusal is said the
- * way the page says a model's: in the conversation's line (`onSaid`).
+ * Settings). Hotline Agent's is its reach, Whole machine or its workspace,
+ * here and on the other desks of its Space; an ACP agent's is the mode it
+ * offers, its sandbox being the harness's own, and, while its Space has
+ * another desk, the same reach for its work on those desks alone. An agent
+ * with neither has nothing here. A refusal is said the way the page says a
+ * model's: in the conversation's line (`onSaid`).
  */
 export function AgentPermissions({ entry, roster, harness, onSaid }: { entry: RosterEntry; roster: RosterEntry[]; harness: string; onSaid(said: string | null): void }) {
 	const { persona, session } = entry;
 	const { busy, refusal, save } = useTeammateSave(persona);
+	const space = useSpaceMembers();
 	const nameOf = useSenderName(roster);
 	// Whole machine moved here: who will ask once on the new footing.
 	const [machineMoved, setMachineMoved] = useState(false);
@@ -60,12 +64,14 @@ export function AgentPermissions({ entry, roster, harness, onSaid }: { entry: Ro
 	// offered here with the teammate's own choice current. One chosen at rest
 	// is kept on the teammate and set on its next session before the first
 	// prompt. A choice is made in the picker's menu, never in one press.
-	if (session.modes.length === 0) return null;
+	// Its reach is for other desks only, so it shows while there are some.
+	const otherDesks = space !== null && space.desks.length > 1;
+	if (session.modes.length === 0 && !otherDesks) return null;
 	const modeLabel = session.modeLabel ?? "Mode";
 	return (
 		<div className="agent-permissions">
 			<h3 className="menu-label">Permissions</h3>
-			<div className="group-row">
+			{session.modes.length > 0 && <div className="group-row">
 				<span className="group-row-text">
 					<span className="group-row-title">{modeLabel}</span>
 					<span className="group-row-detail">Managed by {harness}</span>
@@ -81,7 +87,19 @@ export function AgentPermissions({ entry, roster, harness, onSaid }: { entry: Ro
 						void wire.command("session.set_mode", { personaId: persona.id, modeId }).catch((error: Error) => onSaid(error.message));
 					}}
 				/>
-			</div>
+			</div>}
+			{otherDesks && (
+				<SwitchRow
+					title="Whole machine on other desks"
+					about={OTHER_DESKS_ABOUT}
+					checked={persona.reach === "machine"}
+					disabled={busy}
+					onChange={(on) => {
+						onSaid(null);
+						void save({ reach: on ? "machine" : "workspace" });
+					}}
+				/>
+			)}
 		</div>
 	);
 }

@@ -3,7 +3,10 @@ import { ChevronDownIcon, ChevronRightIcon, InfoIcon } from "../../icons";
 
 /** The words for the access switches, shared with the new-teammate form so both say the same thing. */
 export const MACHINE_ABOUT =
-	"On gives built-in tools this account's full access and lets it delegate without asking. Off isolates supported built-in tools from unrelated host files and other workspaces, except installed runtimes. Network and granted MCP access remain available.";
+	"On gives built-in tools this account's full access and lets it delegate without asking. Off isolates supported built-in tools from unrelated host files and other workspaces, except installed runtimes. Network and granted MCP access remain available. On other desks of the Space the same holds: on, it may work anywhere there; off, it works in a folder of its own on each desk. That desk still decides whether it may work there at all.";
+/** The same switch for a teammate on another agent, whose access on this desk is its harness's: it reaches only the desks it works on. */
+export const OTHER_DESKS_ABOUT =
+	"On lets it work anywhere on another desk of the Space, with that desk's shell. Off keeps its work there in a folder of its own, with a shell confined to that folder. That desk still decides whether it may work there at all. On this desk its access stays its mode.";
 export const BACKGROUND_ABOUT =
 	"It may set its own schedules and wake itself, including after you stop a session. Off pauses the ones it made; jobs you add here run either way.";
 export const COMPUTER_ABOUT =

@@ -431,7 +431,7 @@ pub(crate) fn desk_call_fits(name: &str, input: &Value) -> bool {
     let mut tools = descriptors()
         .into_iter()
         .chain([lead_descriptor(), browser_descriptor()])
-        .chain(desk_descriptors())
+        .chain(desk_descriptors(crate::contract::Reach::Workspace))
         .chain(
             work_descriptors()
                 .into_iter()
@@ -516,36 +516,46 @@ fn work_descriptors() -> Vec<Tool> {
 
 /// The tools for working on another desk of the Space: `desk_list`, and
 /// the seven tools of the desk's own loop under `desk_` names, each with
-/// its own arguments and one more, the desk it runs on.
-fn desk_descriptors() -> Vec<Tool> {
+/// its own arguments and one more, the desk it runs on. Each says where it
+/// works there under the teammate's `reach`, as the desk applies it: with
+/// Whole machine off inside a folder of the teammate's own on that desk,
+/// with it on anywhere.
+fn desk_descriptors(reach: crate::contract::Reach) -> Vec<Tool> {
     const ASKED: &str = "The person may be asked to allow it and has five minutes: wait for the answer, and if it is no, nobody answers or the desk cannot be reached, stop and tell the person.";
     let mut tools = vec![Tool::new(
         DESK_LIST,
         "List the other desks in this Space, saying which you can work on now with the desk_ tools and why not for the rest. Use the desk_ tools only on the person's direct request.",
         schema(json!({"type":"object","properties":{},"additionalProperties":false})),
     )];
+    let walled = reach == crate::contract::Reach::Workspace;
     for (name, mut parameters) in crate::hands::schemas() {
         let does = match name {
             "shell" => {
-                "Run a shell command on another desk of this Space, as that desk's user, starting in its home folder. It is at most 2 KiB and 20 lines and stops after two minutes, or after timeout_seconds up to ten minutes."
+                "Run a shell command on another desk of this Space, as that desk's user. It is at most 2 KiB and 20 lines and stops after two minutes, or after timeout_seconds up to ten minutes."
             }
-            "ls" => {
-                "List a folder on another desk of this Space, as that desk's user. Paths are that desk's own; a relative one starts at its home folder."
-            }
-            "read" => {
-                "Read a text file on another desk of this Space, as that desk's user. Paths are that desk's own; a relative one starts at its home folder."
-            }
-            "grep" => {
-                "Search text files on another desk of this Space, as that desk's user. Paths are that desk's own; a relative one starts at its home folder."
-            }
-            "glob" => {
-                "Find files by glob on another desk of this Space, as that desk's user. Paths are that desk's own; a relative one starts at its home folder."
-            }
+            "ls" => "List a folder on another desk of this Space, as that desk's user.",
+            "read" => "Read a text file on another desk of this Space, as that desk's user.",
+            "grep" => "Search text files on another desk of this Space, as that desk's user.",
+            "glob" => "Find files by glob on another desk of this Space, as that desk's user.",
             "write" => {
-                "Create or replace a file on another desk of this Space, as that desk's user, with at most 64 KiB of text. Paths are that desk's own; a relative one starts at its home folder."
+                "Create or replace a file on another desk of this Space, as that desk's user, with at most 64 KiB of text."
             }
             _ => {
-                "Edit a file on another desk of this Space by replacing exact text, as that desk's user, with at most 64 KiB of text. Paths are that desk's own; a relative one starts at its home folder."
+                "Edit a file on another desk of this Space by replacing exact text, as that desk's user, with at most 64 KiB of text."
+            }
+        };
+        let place = match (name, walled) {
+            ("shell", true) => {
+                "Your Whole machine is off, so on that desk you work in a folder of your own: the command starts there and is confined to it, as your own shell is here."
+            }
+            ("shell", false) => {
+                "Your Whole machine is on, so it may reach anywhere on that desk; it starts in that desk's home folder."
+            }
+            (_, true) => {
+                "Your Whole machine is off, so on that desk you work in a folder of your own: a relative path starts there, and nothing outside it can be reached."
+            }
+            (_, false) => {
+                "Your Whole machine is on, so it may reach anywhere on that desk: paths are that desk's own, and a relative one starts at its home folder."
             }
         };
         parameters["properties"]["desk"] = json!({"type":"string","description":"The desk to work on, by its name as desk_list shows it."});
@@ -559,7 +569,7 @@ fn desk_descriptors() -> Vec<Tool> {
         parameters["required"] = json!(required);
         tools.push(Tool::new(
             desk_tool_name(name),
-            format!("{does} {ASKED}"),
+            format!("{does} {place} {ASKED}"),
             schema(parameters),
         ));
     }
@@ -2030,7 +2040,12 @@ impl TeammateTools {
             tools.push(browser_descriptor());
         }
         if self.may_use_desk() {
-            tools.extend(desk_descriptors());
+            let reach = self
+                .room
+                .upgrade()
+                .map(|room| room.desk_reach(&self.persona_id))
+                .unwrap_or_default();
+            tools.extend(desk_descriptors(reach));
         }
         if !self.shares_cookies() {
             for tool in &mut tools {
@@ -2766,6 +2781,29 @@ mod tests {
         }
         for name in ["", "post", "to_chat", "x_post_to_chat", "message_teammate"] {
             assert!(!is_desk_tool(name), "{name}");
+        }
+    }
+
+    /// Each `desk_` tool tells the teammate where it works on the other
+    /// desk: in a folder of its own with Whole machine off, anywhere with
+    /// it on.
+    #[test]
+    fn the_desk_tools_say_where_the_teammates_reach_lets_it_work() {
+        for (reach, says, not) in [
+            (Reach::Workspace, "a folder of your own", "anywhere"),
+            (
+                Reach::Machine,
+                "anywhere on that desk",
+                "folder of your own",
+            ),
+        ] {
+            let tools = desk_descriptors(reach);
+            assert_eq!(tools.len(), 8);
+            for tool in tools.iter().filter(|tool| tool.name != DESK_LIST) {
+                let description = tool.description.as_deref().unwrap();
+                assert!(description.contains(says), "{description}");
+                assert!(!description.contains(not), "{description}");
+            }
         }
     }
 

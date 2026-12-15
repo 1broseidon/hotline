@@ -195,6 +195,7 @@ impl Remote {
                 action: row.action,
                 state: row.state,
                 at: row.at,
+                reach: row.reach,
             });
         }
         Ok(rows)

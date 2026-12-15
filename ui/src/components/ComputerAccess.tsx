@@ -37,7 +37,16 @@ export function WorkHere() {
 }
 
 /**
- * One thing a teammate did here: who and from which desk, then what ran on
+ * Where an operation ran, after its desk in the row's tag: the teammate's
+ * own folder here (its Whole machine off), or anywhere here. The same fact
+ * the card said.
+ */
+function where(event: DeskOutcome): string {
+	return `${visibleWords(event.deskName)} · ${event.reach === "workspace" ? "its own folder" : "anywhere"}`;
+}
+
+/**
+ * One thing a teammate did here: who and from which desk, and where, then what ran on
  * one line in mono (a command after `$`, a file action's path after its
  * verb), with how it ended and when at the right. A line that may be cut
  * has Show, which opens the whole text and its directory in place. A
@@ -48,14 +57,14 @@ function Outcome({ event }: { event: DeskOutcome }) {
 	const ended = `${states[event.state] ?? event.state} · ${shortDate(event.at)} · ${clockTime(event.at)}`;
 	const tone = event.state === "uncertain" ? "warn" : undefined;
 	if (event.text == null) {
-		return <Row kid title={`${visibleWords(event.name)} · ${verbs[event.action] ?? event.action}`} tag={visibleWords(event.deskName)} detail={ended} tone={tone} />;
+		return <Row kid title={`${visibleWords(event.name)} · ${verbs[event.action] ?? event.action}`} tag={where(event)} detail={ended} tone={tone} />;
 	}
 	const text = visibleWords(event.text);
 	const mark = event.action === "shell" ? "$" : (asks[event.action] ?? event.action);
 	const long = text.length > 56 || text.includes("\n") || event.directory != null;
 	return (
 		<>
-			<Row kid title={visibleWords(event.name)} tag={visibleWords(event.deskName)} tone={tone}
+			<Row kid title={visibleWords(event.name)} tag={where(event)} tone={tone}
 				detail={<span className="set-mono">{`${mark} ${text.split("\n")[0]}`}</span>} tip={text}>
 				<Value tone={tone === "warn" ? "warn" : "quiet"}>{ended}</Value>
 				{long && <TextKey expanded={open} label={`${open ? "Hide" : "Show"} what ${visibleWords(event.name)} ran`} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</TextKey>}

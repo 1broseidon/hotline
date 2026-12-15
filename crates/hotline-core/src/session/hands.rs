@@ -2,7 +2,7 @@
 //! The destination is explicit. No tool here can fall back to local files.
 use super::Room;
 use crate::{
-    contract::LinkSide,
+    contract::{LinkSide, Reach},
     driver::CapabilityLease,
     hands::{
         self, Call, DENIED, INVALID, OFFLINE,
@@ -39,6 +39,13 @@ impl Room {
         Some(generation)
     }
 
+    /// How far a teammate's `desk_` tools reach on another desk: its
+    /// Whole machine, whichever agent it runs on. Off is its own folder
+    /// there.
+    pub(crate) fn desk_reach(&self, who: &str) -> Reach {
+        self.reach_of(who)
+    }
+
     /// One call of a `desk_` tool: `list`, or one of the seven tools with
     /// the desk it runs on. Answers what the model reads.
     pub(crate) async fn desk_tool(
@@ -53,12 +60,14 @@ impl Room {
         if self.held_after_restore() || !hands::uuid(&turn) {
             return Err(DENIED.into());
         }
+        // The teammate's reach as it stands now, for the desk to apply.
         let call = UserCall {
             room: self,
             who,
             turn: &turn,
             lease,
             stop,
+            reach: self.reach_of(who),
         };
         let space = crate::spaces::stored(&self.log)?.ok_or(OFFLINE)?;
         let desks: Vec<linked::Record> = linked::records(&self.log)
@@ -103,9 +112,24 @@ struct UserCall<'a> {
     turn: &'a str,
     lease: &'a CapabilityLease,
     stop: CancellationToken,
+    /// The teammate's Whole machine: off is `Workspace`.
+    reach: Reach,
 }
 
 impl UserCall<'_> {
+    /// The reach a request to `desk` says: the teammate's, for a desk that
+    /// reads it. A desk too old to read it would reach anywhere, so only a
+    /// teammate with Whole machine on is sent to it, saying nothing.
+    fn reach_for(&self, desk: &str) -> Result<Option<Reach>, String> {
+        if self.room.links.takes(desk, linked::DESK_REACH) == Some(true) {
+            Ok(Some(self.reach))
+        } else if self.reach == Reach::Machine {
+            Ok(None)
+        } else {
+            Err(hands::WORK_UPDATE.into())
+        }
+    }
+
     /// Sends one request to `desk` and waits `until` for its answer.
     async fn request(
         &self,
@@ -153,6 +177,7 @@ impl UserCall<'_> {
             CallError::Refused(reason) if reason == hands::WORK_LEFT => hands::WORK_LEFT,
             CallError::Refused(reason) if reason == hands::WORK_COOLING => hands::WORK_COOLING,
             CallError::Refused(reason) if reason == hands::WORK_OWN_FILES => hands::WORK_OWN_FILES,
+            CallError::Refused(reason) if reason == hands::WORK_NO_SHELL => hands::WORK_NO_SHELL,
             CallError::Refused(reason) if reason == hands::COMMAND_TOO_LONG => {
                 hands::COMMAND_TOO_LONG
             }
@@ -182,7 +207,11 @@ impl UserCall<'_> {
             let generation = links.live_generation(desk);
             if generation.is_some() && links.takes(desk, linked::DESK_MCP).is_some() {
                 let id = uuid::Uuid::new_v4().to_string();
-                let asked = self.request(hands::list_rpc(&id), Duration::from_secs(3), desk, &id);
+                let Ok(reach) = self.reach_for(desk) else {
+                    return None;
+                };
+                let rpc = hands::list_rpc(&id, reach);
+                let asked = self.request(rpc, Duration::from_secs(3), desk, &id);
                 match asked.await {
                     Ok(result) => return Some(result),
                     Err(e) if e == OFFLINE && links.live_generation(desk) != generation => {}
@@ -214,19 +243,30 @@ impl UserCall<'_> {
         let listed = tokio::time::timeout(Duration::from_secs(3), self.listing(id)).await;
         let why = if let Ok(Some(result)) = listed {
             let offered = &result["_meta"]["work"]["tools"];
-            let all = crate::tools::BUILTIN.iter().all(|tool| {
+            let has = |tool: &str| {
                 offered
                     .as_array()
                     .is_some_and(|names| names.iter().any(|name| name == tool))
-            });
-            if all {
+            };
+            // A desk that cannot keep a shell inside the teammate's folder
+            // offers the file tools alone, as the desk's own loop does.
+            let files = crate::tools::BUILTIN
+                .iter()
+                .filter(|tool| **tool != "shell")
+                .all(|tool| has(tool));
+            if files && has("shell") {
                 return json!({"name": desk.shown(), "canWork": true});
+            }
+            if files && self.reach == Reach::Workspace {
+                return json!({"name": desk.shown(), "canWork": true, "note": "desk_shell is not offered on this desk: it cannot keep a shell inside your folder there."});
             }
             "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on that desk."
         } else if links.live_generation(id).is_none() {
             "It is offline."
         } else if links.takes(id, linked::DESK_WORK) != Some(true) {
             "It needs a Hotline update."
+        } else if self.reach_for(id).is_err() {
+            "It needs a Hotline update before it can keep your work there in a folder of your own."
         } else if self.room.live_desk(id).is_none() {
             "Cross-desk communications are off between this desk and that one."
         } else {
@@ -238,6 +278,8 @@ impl UserCall<'_> {
     /// Runs one call on `desk` and answers what the tool said there. The
     /// call is sent once and never replayed.
     async fn execute(&self, call: &Call, desk: &str) -> Result<String, String> {
+        // Refused before anything is recorded: nothing was sent.
+        let reach = self.reach_for(desk)?;
         let id = uuid::Uuid::new_v4().to_string();
         let journal = Journal::open(self.room.log.root())?;
         journal
@@ -259,7 +301,7 @@ impl UserCall<'_> {
             10
         };
         let until = Duration::from_secs(300 + work + 20);
-        let mut response = self.request(call.rpc(&id), until, desk, &id).await.map_err(|e| {
+        let mut response = self.request(call.rpc(&id, reach), until, desk, &id).await.map_err(|e| {
             format!("{e} Operation {id}. It may have run: look before you repeat a command or a change.")
         })?;
         let mut result = response["structuredContent"].take();

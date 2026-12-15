@@ -70,6 +70,11 @@ pub struct DeskOutcome {
     pub action: String,
     pub state: String,
     pub at: i64,
+    /// Where it ran: in the teammate's own folder on this desk
+    /// (`workspace`), or anywhere on it (`machine`), as the teammate's
+    /// Whole machine said when it asked. An operation from before reach
+    /// travelled with a request reached anywhere, and says `machine`.
+    pub reach: crate::Reach,
 }
 
 /// A teammate on another desk asking to work on this computer: the one
@@ -87,9 +92,13 @@ pub struct DeskAsk {
     /// The tool: `shell`, `ls`, `read`, `grep`, `glob`, `write` or `edit`.
     pub action: String,
     /// The command, or the file or folder, as the teammate sent it: `.`
-    /// for the home folder.
+    /// for the folder a relative path starts in.
     pub text: String,
-    /// Where a command starts: `~`, the home folder.
+    /// Where a command starts, and under workspace reach where every
+    /// relative path starts: `~`, the home folder, for a command anywhere
+    /// on this desk; the teammate's own folder, its home spelled `~`,
+    /// under workspace reach. Absent for a file tool anywhere on this
+    /// desk, whose relative paths start at the home folder.
     pub directory: Option<String>,
     /// What `grep` searches for, or the glob `glob` matches.
     pub pattern: Option<String>,
@@ -100,6 +109,10 @@ pub struct DeskAsk {
     /// How many more operations from this teammate wait on this card.
     pub more: u32,
     pub at: i64,
+    /// Where it would run: in the teammate's own folder on this desk
+    /// (`workspace`, its Whole machine off), or anywhere on it
+    /// (`machine`). The card says which.
+    pub reach: crate::Reach,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

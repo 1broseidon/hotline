@@ -141,6 +141,21 @@ fn a_new_agent_or_whole_machine_is_a_new_footing_not_a_growth() {
     assert_eq!(footing(&moved), "claude-acp");
 }
 
+/// "Whole machine on other desks" on a teammate on another agent is its
+/// `reach`, and reaches only other desks: turning it on or off moves no
+/// footing here, so no Always given to it is suspended.
+#[test]
+fn whole_machine_on_other_desks_moves_no_footing_for_another_agent() {
+    let mut goldie = bob();
+    goldie.backend_id = "claude-acp".into();
+    let before = footing(&goldie);
+    for reach in [Some(Reach::Machine), Some(Reach::Workspace), None] {
+        let mut changed = goldie.clone();
+        changed.reach = reach;
+        assert_eq!(footing(&changed), before);
+    }
+}
+
 /// Five teammates on the owner's desk run on Claude Code with a leftover
 /// `reach: machine` from Hotline Agent: on another agent it means nothing.
 #[test]

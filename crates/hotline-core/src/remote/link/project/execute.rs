@@ -1,5 +1,5 @@
 use super::*;
-use crate::contract::DeskMode;
+use crate::contract::{DeskMode, Reach};
 use crate::hands::{Asked, Call};
 use crate::tools::{CommandState, OutputTail, RunCommand, ToolError, Workspace};
 
@@ -10,6 +10,9 @@ pub(super) const WORK_PAUSE: Duration = Duration::from_secs(300);
 const MAX_ACTIVE: usize = 8;
 /// The most of a command's output that crosses the link: its end.
 const OUTPUT_MAX: usize = 60 * 1024;
+/// Where a long answer is left inside a walled teammate's folder.
+const OVERFLOW: &str = ".hotline-tool-output";
+const NO_FOLDER: &str = "That desk could not open your folder there.";
 
 /// What an operation runs under: the binding with the asking desk, the
 /// asking teammate's id for this desk, and whether the person allowed it
@@ -93,9 +96,9 @@ impl ProjectChannel {
             name,
             desk_name,
             detail: if call.tool == "shell" {
-                call.shown().text
+                call.shown(None).text
             } else {
-                call.shown().pattern.unwrap_or_default()
+                call.shown(None).pattern.unwrap_or_default()
             },
         };
         let window = ConsentWindow::new(PAUSE);
@@ -145,7 +148,9 @@ impl ProjectChannel {
             return self.space_computer(desk, who, turn, request).await;
         }
         let request: hands::Message = serde_json::from_value(request).map_err(|_| INVALID)?;
-        let asked = request.read()?;
+        // The teammate's reach as its desk said it, or its workspace when
+        // it said none: this desk applies it, whatever the other desk does.
+        let (asked, reach) = request.read()?;
         let id = &request.id;
         let binding = self.current(desk, who)?;
         let work = work::id(&binding, who);
@@ -155,6 +160,7 @@ impl ProjectChannel {
                 return Ok(listing(
                     id,
                     mode != DeskMode::Never && self.takes_work(desk),
+                    shell_offered(reach),
                 ));
             }
             Asked::Call(call) => call,
@@ -167,12 +173,24 @@ impl ProjectChannel {
         if mode == DeskMode::Never {
             return Err(hands::WORK_OFF.into());
         }
+        // Where the call starts: the home folder anywhere on this desk, or
+        // the teammate's own folder, made when it first runs.
         let home = self.remote.work_home()?;
+        let place = match reach {
+            Reach::Machine => home.clone(),
+            Reach::Workspace => self.remote.work_folder(desk, who),
+        };
+        if call.tool == "shell" && !shell_offered(reach) {
+            return Err(hands::WORK_NO_SHELL.into());
+        }
         // The setting is a file here: no file tool from another desk
-        // reads or changes it, or anything else of Hotline's own.
-        if call.tool != "shell" && self.own_file(&home, call.path()) {
+        // reads or changes it, or anything else of Hotline's own. Under
+        // workspace reach the folder's wall keeps every tool inside the
+        // teammate's own folder, which is in this desk's data folder.
+        if reach == Reach::Machine && call.tool != "shell" && self.own_file(&home, call.path()) {
             return Err(hands::WORK_OWN_FILES.into());
         }
+        let folder = (reach == Reach::Workspace).then(|| shown_folder(&home, &place));
         let mut held = Held {
             binding,
             id: work,
@@ -185,7 +203,17 @@ impl ProjectChannel {
         if journal.known(id)? {
             return Err(hands::journal::RECORDED.into());
         }
-        held.carded = self.permit(desk, who, &held.binding, id, &call).await?;
+        held.carded = self
+            .permit(
+                desk,
+                who,
+                &held.binding,
+                id,
+                &call,
+                reach,
+                folder.as_deref(),
+            )
+            .await?;
         journal.reserve(&OperationRecord {
             id,
             grant: &held.id,
@@ -196,8 +224,8 @@ impl ProjectChannel {
             incoming: true,
         })?;
         // What ran is what Recent activity keeps, on this desk only.
-        let shown = call.shown();
-        journal.note(id, &shown.text, shown.directory.as_deref())?;
+        let shown = call.shown(folder.as_deref());
+        journal.note(id, &shown.text, shown.directory.as_deref(), reach)?;
         #[cfg(test)]
         {
             let then = lock(&self.remote.access).work.admitted.clone();
@@ -215,7 +243,7 @@ impl ProjectChannel {
             journal.finish(id, "cancelled")?;
             return Err(DENIED.into());
         }
-        let (state, answer) = self.run(&pending, &home, &call).await;
+        let (state, answer) = self.run(&pending, &place, reach, &call).await;
         journal.finish(id, state)?;
         if !pending.lease.is_current()
             || pending.stop.is_cancelled()
@@ -255,26 +283,47 @@ impl ProjectChannel {
     }
 
     /// Runs one call with the tools of this desk's own loop, as this
-    /// desk's user: paths are this desk's own, a relative one starts at the
-    /// home folder, and so does a command. Stop, Never allow and the link
-    /// closing end a command's whole process group. Returns the state for
-    /// the journal, then what the tool answered or the sentence it failed
-    /// with; the outer error is this desk refusing, not the tool.
+    /// desk's user, under the teammate's reach exactly as the loop runs
+    /// them. Anywhere on this desk (`Machine`): paths are this desk's own,
+    /// and a relative one, like a command, starts at the home folder.
+    /// Walled (`Workspace`): `place` is the teammate's own folder, made
+    /// here when it first runs; every file tool resolves inside it and
+    /// refuses a path out of it, by `..`, an absolute path or a link, and a
+    /// command runs in the loop's confined shell there. Stop, Never allow
+    /// and the link closing end a command's whole process group. Returns
+    /// the state for the journal, then what the tool answered or the
+    /// sentence it failed with; the outer error is this desk refusing, not
+    /// the tool.
     async fn run(
         &self,
         pending: &Pending<'_>,
-        home: &Path,
+        place: &Path,
+        reach: Reach,
         call: &Call,
     ) -> (&'static str, Result<Result<Value, ToolError>, String>) {
+        // A long answer is written where the teammate can read it: its
+        // own folder, or the home folder.
+        let overflow = match reach {
+            Reach::Machine => place.to_path_buf(),
+            Reach::Workspace => {
+                if std::fs::create_dir_all(place).is_err() {
+                    return ("failed", Err(NO_FOLDER.into()));
+                }
+                place.join(OVERFLOW)
+            }
+        };
         let Ok(workspace) = Workspace::open_with_capability(
-            home.to_path_buf(),
-            crate::contract::Reach::Machine,
-            home.to_path_buf(),
+            place.to_path_buf(),
+            reach,
+            overflow,
             &[],
             None,
             Some(pending.lease.clone()),
         ) else {
-            return ("failed", Err("That desk has no home folder.".into()));
+            return match reach {
+                Reach::Machine => ("failed", Err("That desk has no home folder.".into())),
+                Reach::Workspace => ("failed", Err(NO_FOLDER.into())),
+            };
         };
         let args = Value::Object(call.args.clone());
         if call.tool != "shell" {
@@ -326,13 +375,36 @@ impl ProjectChannel {
 }
 
 /// What a teammate may use here, unless the setting is Never allow: the
-/// seven tools, named under `_meta.work`.
-fn listing(id: &str, work: bool) -> Value {
+/// seven tools, named under `_meta.work`, less `shell` where this desk
+/// cannot confine one to the teammate's folder.
+fn listing(id: &str, work: bool, shell: bool) -> Value {
     let mut result = json!({"tools": []});
     if work {
-        result["_meta"] = json!({"work": {"tools": crate::tools::BUILTIN}});
+        let tools: Vec<&str> = crate::tools::BUILTIN
+            .iter()
+            .copied()
+            .filter(|tool| shell || *tool != "shell")
+            .collect();
+        result["_meta"] = json!({"work": {"tools": tools}});
     }
     json!({"jsonrpc":"2.0","id":id,"result":result})
+}
+
+/// Whether a command may run here under `reach`: anywhere always; walled
+/// only where this desk confines a shell as its own loop does (Seatbelt on
+/// macOS, bubblewrap on Linux), and the loop offers no shell where it
+/// cannot.
+fn shell_offered(reach: Reach) -> bool {
+    crate::tools::shell_available(reach).is_ok()
+}
+
+/// The teammate's folder as a card and Recent activity spell it: under
+/// the home folder, from `~`.
+fn shown_folder(home: &Path, folder: &Path) -> String {
+    match folder.strip_prefix(home) {
+        Ok(inside) => Path::new("~").join(inside).display().to_string(),
+        Err(_) => folder.display().to_string(),
+    }
 }
 
 /// The end of a command's output, cut on a character, with one line saying

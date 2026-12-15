@@ -835,6 +835,20 @@
 	.ask-card:is([data-kind="link-ask"], [data-kind="desk-ask"]) .ask-headline b {
 		font-weight: 600;
 	}
+	/* A desk ask's second fact, under its headline: whether the work stays
+	 * in the teammate's own folder or may reach anywhere on the desk. One
+	 * quiet line in the reason line's ink, tight to the headline it
+	 * finishes; the head keeps its 8px to what follows. */
+	.ask-card[data-kind="desk-ask"] .ask-head {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0;
+	}
+	.ask-reach {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
 	.ask-why {
 		margin: 6px 0 10px;
 		font-size: var(--text-sm);

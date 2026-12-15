@@ -103,17 +103,21 @@ test("recent activity says who ran what, with the whole command and its director
 	const { container, press, close } = await settings({
 		mode: "always",
 		recent: [
-			{ id: "r1", name: "Laszlo", deskName: "Powerhouse", text: "git status", directory: null, action: "shell", state: "done", at },
-			{ id: "r2", name: "Laszlo", deskName: "Powerhouse", text: long, directory: "Projects/hotline", action: "shell", state: "uncertain", at },
-			{ id: "r3", name: "Laszlo", deskName: "Powerhouse", text: "notes\u202Etxt.md", directory: null, action: "read", state: "done", at },
-			{ id: "r4", name: "Jane", deskName: "Powerhouse", text: null, directory: null, action: "read", state: "failed", at },
+			{ id: "r1", name: "Laszlo", deskName: "Powerhouse", text: "git status", directory: null, action: "shell", state: "done", at, reach: "machine" },
+			{ id: "r2", name: "Laszlo", deskName: "Powerhouse", text: long, directory: "Projects/hotline", action: "shell", state: "uncertain", at, reach: "machine" },
+			{ id: "r3", name: "Laszlo", deskName: "Powerhouse", text: "notes\u202Etxt.md", directory: null, action: "read", state: "done", at, reach: "machine" },
+			{ id: "r4", name: "Jane", deskName: "Powerhouse", text: null, directory: null, action: "read", state: "failed", at, reach: "workspace" },
+			{ id: "r5", name: "Jane", deskName: "Mac mini", text: "make test", directory: "~/Library/Application Support/Hotline/workspaces/mini%2Fjane", action: "shell", state: "done", at, reach: "workspace" },
 		],
 	});
 	await press("Show");
 	const rows = [...container.querySelectorAll('.set-row[data-kid="true"]')];
 	const words = rows.map((row) => row.textContent ?? "");
 	expect(rows[0]?.querySelector(".set-row-name")?.textContent).toBe("Laszlo");
-	expect(rows[0]?.querySelector(".set-tag")?.textContent).toBe("Powerhouse");
+	// The tag says the desk it asked from and where it ran: the card's second fact.
+	expect(rows[0]?.querySelector(".set-tag")?.textContent).toBe("Powerhouse · anywhere");
+	expect(rows[3]?.querySelector(".set-tag")?.textContent).toBe("Powerhouse · its own folder");
+	expect(rows[4]?.querySelector(".set-tag")?.textContent).toBe("Mac mini · its own folder");
 	expect(rows[0]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("$ git status");
 	expect(words[0]).toContain("Completed");
 	// A short command needs no key; a long one shows its first line and opens whole, with where it ran.
@@ -131,6 +135,9 @@ test("recent activity says who ran what, with the whole command and its director
 	// A row whose text is gone keeps its action's words.
 	expect(words[3]).toContain("Jane · Read a file");
 	expect(words[3]).toContain("Failed");
+	// Work in a teammate's own folder opens with that folder as where it ran.
+	await press("Show what Jane ran");
+	expect(container.querySelector(".set-ran .ask-in")?.textContent).toBe("in ~/Library/Application Support/Hotline/workspaces/mini%2Fjane");
 	await close();
 });
 
@@ -150,7 +157,7 @@ test("a running command shows on this computer with Stop", async () => {
 	await close();
 });
 
-const ask: DeskAsk = { id: "op-1", deskId: "powerhouse", personaId: "laszlo", name: "Laszlo", deskName: "Powerhouse", action: "shell", text: "git status", directory: null, pattern: null, removed: null, added: null, more: 0, at: 5 };
+const ask: DeskAsk = { id: "op-1", deskId: "powerhouse", personaId: "laszlo", name: "Laszlo", deskName: "Powerhouse", action: "shell", text: "git status", directory: null, pattern: null, removed: null, added: null, more: 0, at: 5, reach: "machine" };
 
 test("the card says who wants to work where, shows all that would run, and each key answers on the desk it is about", async () => {
 	const { wireFor, replaceDesks, LOCAL_DESK } = await import("../src/desks");
@@ -228,6 +235,49 @@ test("the card says who wants to work where, shows all that would run, and each 
 	await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk="Mac mini" own />));
 	expect(container.querySelector(".card-actions")).toBeNull();
 	expect(container.querySelector(".ask-why")?.textContent).toBe("Answer on Mac mini or on your phone.");
+	await act(async () => root.unmount());
+});
+
+test("the card says in a quiet second line whether the work stays in the teammate's own folder or may reach anywhere", async () => {
+	const { replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	replaceDesks([
+		{ id: LOCAL_DESK, kind: "local", name: "Mac Studio", origin: "ws://localhost:2010", token: "studio" },
+		{ id: "mini", kind: "remote", state: "open", name: "Mac mini", origin: "ws://localhost:2012", token: "mini" },
+	]);
+	(window as unknown as { __hotlineDesk?: { platform: string } }).__hotlineDesk = { platform: "macos" };
+	restores.push(() => { delete (window as unknown as { __hotlineDesk?: unknown }).__hotlineDesk; });
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { WorkAskCard } = await import("../src/components/WorkAskCard");
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	const show = async (changes: Partial<DeskAsk>, on = LOCAL_DESK) => {
+		const one = { on, ask: { ...ask, ...changes }, key: `${on}\u0000desk-ask:${JSON.stringify(changes)}`, ts: 6 };
+		await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk={on === LOCAL_DESK ? "Mac Studio" : "Mac mini"} />));
+	};
+	const head = () => [...(container.querySelector(".ask-head")?.children ?? [])].map((part) => [part.className, part.textContent]);
+	const well = () => [...container.querySelectorAll(".ask-row")].map((row) => row.textContent);
+	const folder = "~/Library/Application Support/Hotline/workspaces/powerhouse%2Flaszlo";
+	// Whole machine off: its own folder, which the card names over the well.
+	await show({ reach: "workspace", directory: folder });
+	expect(head()).toEqual([
+		["ask-headline", "Laszlo on Powerhouse wants to work on Mac Studio"],
+		["ask-reach", "In its own folder"],
+	]);
+	expect(container.querySelector(".ask-in")?.textContent).toBe(`in ${folder}`);
+	// A listing of that folder is the folder, not the home folder.
+	await show({ reach: "workspace", directory: folder, action: "ls", text: "." });
+	expect(well()).toEqual(["List."]);
+	// Whole machine on: anywhere on this computer, as the Devices group names it.
+	await show({ reach: "machine", directory: "~" });
+	expect(head()[1]).toEqual(["ask-reach", "Anywhere on this Mac"]);
+	expect(container.querySelector(".ask-in")?.textContent).toBe("in ~");
+	// In a window on another computer, the desk is named.
+	await show({ reach: "machine" }, "mini");
+	expect(head()[1]).toEqual(["ask-reach", "Anywhere on Mac mini"]);
+	await show({ reach: "workspace", directory: folder }, "mini");
+	expect(head()[1]).toEqual(["ask-reach", "In its own folder"]);
 	await act(async () => root.unmount());
 });
 

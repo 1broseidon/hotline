@@ -6,8 +6,16 @@
 //! on a desk whose "Teammates on other desks can work here" lets it, by the
 //! setting or by the person's answer to a card
 //! (`remote/link/project/work.rs`).
+//!
+//! The asking teammate's reach goes with each request, in
+//! `params._meta.reach`, to a desk that says it reads it
+//! (`linked::DESK_REACH`), and the reached desk applies it: with Whole
+//! machine off the teammate works there inside a folder of its own, with
+//! the walls of the desk's own loop under workspace reach; with it on,
+//! anywhere. A request that says nothing is walled.
 pub(crate) mod journal;
 
+use crate::contract::Reach;
 use crate::tools::{RunCommand, file_tool_schemas};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -27,6 +35,14 @@ pub(crate) const WORK_LEFT: &str =
 pub(crate) const WORK_COOLING: &str = "Denied a moment ago. Ask the person before trying again.";
 pub(crate) const WORK_OWN_FILES: &str =
     "Hotline's own files on that desk cannot be read or changed from another desk.";
+/// What a teammate whose Whole machine is off reads when the desk it asked
+/// is too old to keep it in a folder of its own there: that desk would
+/// reach anywhere, so nothing is sent to it.
+pub(crate) const WORK_UPDATE: &str = "That desk needs a Hotline update before it can keep your work there in a folder of your own, so nothing was sent. Tell the person.";
+/// What a teammate whose Whole machine is off reads when the desk it asked
+/// cannot confine a shell to its folder there, as its own loop cannot on
+/// that system either.
+pub(crate) const WORK_NO_SHELL: &str = "That desk cannot keep a shell inside your folder there, so desk_shell is not offered on it and nothing ran. The other desk_ tools still work in your folder. Tell the person.";
 pub(crate) const OFFLINE: &str =
     "This desk is unavailable. Do not substitute a local checkout or replay the action.";
 
@@ -143,7 +159,9 @@ impl Call {
 
     /// What the person reads before allowing the call: a command with the
     /// folder it starts in, or the path with the pattern or the change.
-    pub(crate) fn shown(&self) -> Shown {
+    /// `folder` is the teammate's own folder, as the card spells it, when
+    /// the call is walled to it: every relative path starts there.
+    pub(crate) fn shown(&self, folder: Option<&str>) -> Shown {
         let shell = self.tool == "shell";
         Shown {
             text: if shell {
@@ -151,7 +169,10 @@ impl Call {
             } else {
                 self.path().to_owned()
             },
-            directory: shell.then(|| "~".to_owned()),
+            directory: match folder {
+                Some(folder) => Some(folder.to_owned()),
+                None => shell.then(|| "~".to_owned()),
+            },
             pattern: self.text("pattern"),
             removed: self.text("old_text"),
             added: self.text("content").or_else(|| self.text("new_text")),
@@ -168,14 +189,24 @@ impl Call {
             .min(SHELL_SECONDS_MAX)
     }
 
-    pub(crate) fn rpc(&self, id: &str) -> Value {
-        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":self.tool,"arguments":self.args}})
+    /// The request, with the teammate's reach for a desk that reads it.
+    pub(crate) fn rpc(&self, id: &str, reach: Option<Reach>) -> Value {
+        let mut params = json!({"name":self.tool,"arguments":self.args});
+        if let Some(reach) = reach {
+            params["_meta"] = json!({ "reach": reach });
+        }
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":params})
     }
 }
 
-/// Asks a desk which tools it offers this teammate now.
-pub(crate) fn list_rpc(id: &str) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":{}})
+/// Asks a desk which tools it offers this teammate now, with its reach
+/// for a desk that reads it.
+pub(crate) fn list_rpc(id: &str, reach: Option<Reach>) -> Value {
+    let mut params = json!({});
+    if let Some(reach) = reach {
+        params["_meta"] = json!({ "reach": reach });
+    }
+    json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":params})
 }
 
 /// What a desk was asked: which tools it offers, or one call.
@@ -194,18 +225,29 @@ pub(crate) struct Message {
 }
 
 impl Message {
-    pub(crate) fn read(&self) -> Result<Asked, String> {
+    /// What was asked, and the reach it is asked under: the teammate's,
+    /// as its desk sent it in `_meta`, or its workspace when it sent none,
+    /// as a desk from before reach travelled does.
+    pub(crate) fn read(&self) -> Result<(Asked, Reach), String> {
         if self.jsonrpc != "2.0" || !uuid(&self.id) {
             return Err(INVALID.into());
         }
-        if self.method == "tools/list" && self.params == json!({}) {
-            return Ok(Asked::List);
+        let mut params = self.params.as_object().cloned().ok_or(INVALID)?;
+        let reach = match params.remove("_meta") {
+            None => Reach::Workspace,
+            Some(Value::Object(meta)) if meta.len() == 1 => {
+                serde_json::from_value(meta["reach"].clone()).map_err(|_| INVALID)?
+            }
+            Some(_) => return Err(INVALID.into()),
+        };
+        if self.method == "tools/list" && params.is_empty() {
+            return Ok((Asked::List, reach));
         }
-        if self.method != "tools/call" || self.params.as_object().is_none_or(|p| p.len() != 2) {
+        if self.method != "tools/call" || params.len() != 2 {
             return Err(INVALID.into());
         }
-        let name = self.params["name"].as_str().ok_or(INVALID)?;
-        Call::new(name, &self.params["arguments"]).map(Asked::Call)
+        let name = params["name"].as_str().ok_or(INVALID)?;
+        Call::new(name, &params["arguments"]).map(|call| (Asked::Call(call), reach))
     }
 }
 
@@ -248,6 +290,34 @@ mod tests {
         ] {
             assert_eq!(Call::new(old, &args).unwrap_err(), INVALID, "{old}");
         }
+    }
+
+    #[test]
+    fn a_request_says_its_reach_in_meta_and_one_that_says_none_is_walled() {
+        let read = |rpc: Value| {
+            serde_json::from_value::<Message>(rpc)
+                .unwrap()
+                .read()
+                .map(|(_, reach)| reach)
+        };
+        let id = Uuid::new_v4().to_string();
+        let call = Call::new("ls", &json!({})).unwrap();
+        assert_eq!(read(call.rpc(&id, None)), Ok(Reach::Workspace));
+        assert_eq!(read(list_rpc(&id, None)), Ok(Reach::Workspace));
+        for reach in [Reach::Workspace, Reach::Machine] {
+            assert_eq!(read(call.rpc(&id, Some(reach))), Ok(reach));
+            assert_eq!(read(list_rpc(&id, Some(reach))), Ok(reach));
+        }
+        // `_meta` carries the reach and nothing else.
+        let mut odd = call.rpc(&id, Some(Reach::Machine));
+        odd["params"]["_meta"]["folder"] = json!("/");
+        assert_eq!(read(odd), Err(INVALID.into()));
+        let mut odd = call.rpc(&id, None);
+        odd["params"]["_meta"] = json!({"reach": "everywhere"});
+        assert_eq!(read(odd), Err(INVALID.into()));
+        let mut odd = call.rpc(&id, None);
+        odd["params"]["_meta"] = json!("machine");
+        assert_eq!(read(odd), Err(INVALID.into()));
     }
 
     #[test]

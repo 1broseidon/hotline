@@ -159,6 +159,11 @@ pub struct Persona {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd_identity: Option<String>,
     /// How far Hotline Agent's tools reach. Absent means the working directory.
+    /// It also governs any teammate's `desk_` tools on the other desks of
+    /// its Space, whatever agent it runs on: absent or `workspace`, a
+    /// folder of its own on each desk; `machine`, anywhere there. For a
+    /// teammate on another agent that is all it does ("Whole machine on
+    /// other desks"), its access here being its harness's mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reach: Option<Reach>,
     /// Folders besides the workspace this teammate may read, and change where

@@ -205,6 +205,15 @@ async fn the_new_home_works_on_the_old_desk_and_uses_its_computer_only_by_fresh_
         gate,
         project,
     };
+    // A teammate arrives at its new Home with Whole machine off. The
+    // person turns it on there, so it may work anywhere on the laptop.
+    let mut bob = crate::room::roster(&t.home.log)
+        .into_iter()
+        .find(|persona| persona.id == "bob")
+        .unwrap();
+    assert_eq!(bob.reach, None);
+    bob.reach = Some(crate::contract::Reach::Machine);
+    crate::room::append_persona(&t.home.log, &bob).unwrap();
     // Moving the teammate allowed nothing: the laptop still asks.
     t.studio.remote.set_work_home(t.project.path());
     assert_eq!(t.studio.remote.desk_work(None), Ok(DeskMode::Ask));

@@ -1324,11 +1324,15 @@ export type DeskAsk = { id: string, deskId: string, personaId: string, name: str
 action: string, 
 /**
  * The command, or the file or folder, as the teammate sent it: `.`
- * for the home folder.
+ * for the folder a relative path starts in.
  */
 text: string, 
 /**
- * Where a command starts: `~`, the home folder.
+ * Where a command starts, and under workspace reach where every
+ * relative path starts: `~`, the home folder, for a command anywhere
+ * on this desk; the teammate's own folder, its home spelled `~`,
+ * under workspace reach. Absent for a file tool anywhere on this
+ * desk, whose relative paths start at the home folder.
  */
 directory: string | null, 
 /**
@@ -1343,7 +1347,13 @@ removed: string | null, added: string | null,
 /**
  * How many more operations from this teammate wait on this card.
  */
-more: number, at: number, };
+more: number, at: number, 
+/**
+ * Where it would run: in the teammate's own folder on this desk
+ * (`workspace`, its Whole machine off), or anywhere on it
+ * (`machine`). The card says which.
+ */
+reach: Reach, };
 
 /**
  * One look for desks on the network (`desks.discover`): what it has heard
@@ -1434,7 +1444,14 @@ export type DeskOperation = { id: string, action: string, name: string, deskName
  * cut to 500 characters, with the `directory` a command started in.
  * Both are kept on the worked-on desk only. `action` is the tool.
  */
-export type DeskOutcome = { id: string, name: string, deskName: string, text: string | null, directory: string | null, action: string, state: string, at: number, };
+export type DeskOutcome = { id: string, name: string, deskName: string, text: string | null, directory: string | null, action: string, state: string, at: number, 
+/**
+ * Where it ran: in the teammate's own folder on this desk
+ * (`workspace`), or anywhere on it (`machine`), as the teammate's
+ * Whole machine said when it asked. An operation from before reach
+ * travelled with a request reached anywhere, and says `machine`.
+ */
+reach: Reach, };
 
 export type DeskTeammate = { deskId: string, personaId: string, name: string, deskName: string, stamp: string, };
 
@@ -2620,6 +2637,11 @@ faceSeed?: string, backendId: string, cwd: string,
 cwdIdentity?: string, 
 /**
  * How far Hotline Agent's tools reach. Absent means the working directory.
+ * It also governs any teammate's `desk_` tools on the other desks of
+ * its Space, whatever agent it runs on: absent or `workspace`, a
+ * folder of its own on each desk; `machine`, anywhere there. For a
+ * teammate on another agent that is all it does ("Whole machine on
+ * other desks"), its access here being its harness's mode.
  */
 reach?: Reach, 
 /**
@@ -2868,6 +2890,11 @@ faceSeed?: string, backendId: string, cwd: string,
 cwdIdentity?: string, 
 /**
  * How far Hotline Agent's tools reach. Absent means the working directory.
+ * It also governs any teammate's `desk_` tools on the other desks of
+ * its Space, whatever agent it runs on: absent or `workspace`, a
+ * folder of its own on each desk; `machine`, anywhere there. For a
+ * teammate on another agent that is all it does ("Whole machine on
+ * other desks"), its access here being its harness's mode.
  */
 reach?: Reach, 
 /**

@@ -599,6 +599,19 @@ there is one, and never in the row.
   the closed fold under the list and the open one in it, the archived row's
   menu, and a waiting card at rest as "Not answered".
 
+- 2026-12-14 Where a teammate works on another desk (feat/space-remote-commands,
+  later the same day): the desk ask card's head stacks its headline over
+  one quiet line, text-sm in ink-3 (the reason line's), tight to it with
+  the head's 8px kept below: "In its own folder" with the teammate's
+  Whole machine off, "Anywhere on this Mac" with it on (the desk's name
+  in a window on another computer). A walled call's folder is its
+  `.ask-in` line. A Recent activity row's tag adds the same fact after
+  the desk, "Powerhouse · its own folder" or "Powerhouse · anywhere". A
+  teammate on another agent gets "Whole machine on other desks" on its
+  Agent page under Permissions, the same `SwitchRow` as Hotline Agent's
+  Whole machine, while its Space has another desk. One rule added
+  (`.ask-reach` and the desk ask's head in column), made of tokens.
+
 - 2026-12-14 Working on another desk (feat/space-remote-commands): the
   form under Tools is gone. Devices has a group named for this computer
   with two rows and nothing else: "Teammates on other desks can work

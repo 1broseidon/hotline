@@ -4,6 +4,7 @@ import { LOCAL_DESK } from "../desks";
 import { answerWork, type WorkAsk } from "../deskWork";
 import type { DeskAnswer, DeskAsk } from "../generated/contract";
 import { visibleWords } from "./deskWords";
+import { computerWord } from "./settings/format";
 
 /** What a waiting file tool is called on the card, before its path or its pattern. */
 const FILE_WORDS: Record<string, string> = { read: "Read", ls: "List", grep: "Search for", glob: "Find", write: "Write", edit: "Edit" };
@@ -18,9 +19,27 @@ function lines(text: string, mark: string, each: boolean): Line[] {
 	return text.split("\n").map((line, at) => ({ mark: each || at === 0 ? mark : "", text: line }));
 }
 
-/** A path as the card says it: the home folder is `~`. */
-function place(path: string): string {
+/**
+ * A path as the card says it. Anywhere on the desk a relative path starts
+ * at the home folder, `~`; in the teammate's own folder it starts there,
+ * and the card says that folder over the well.
+ */
+function place(path: string, walled: boolean): string {
+	if (walled) return path === "" ? "." : path;
 	return path === "" || path === "." ? "~" : path;
+}
+
+/**
+ * Where the work would happen, the card's second fact: in the teammate's
+ * own folder (its Whole machine off), or anywhere on the desk. The desk
+ * is named as the Devices group names it in its own window ("this Mac"),
+ * and by its name in a window on another computer. A desk from before
+ * reach was said reached anywhere.
+ */
+function reachWords(reach: DeskAsk["reach"] | undefined, desk: string, here: boolean): string {
+	if (reach === "workspace") return "In its own folder";
+	const word = computerWord();
+	return `Anywhere on ${here && word !== "this browser" ? word : desk}`;
 }
 
 /**
@@ -32,8 +51,9 @@ function place(path: string): string {
 function shownLines(ask: DeskAsk): Line[] {
 	const file = FILE_WORDS[ask.action];
 	if (file === undefined) return lines(ask.text, "$", false);
-	if (ask.pattern != null) return [{ mark: file, text: ask.pattern, within: place(ask.text) }];
-	const rows: Line[] = [{ mark: file, text: place(ask.text) }];
+	const walled = ask.reach === "workspace";
+	if (ask.pattern != null) return [{ mark: file, text: ask.pattern, within: place(ask.text, walled) }];
+	const rows: Line[] = [{ mark: file, text: place(ask.text, walled) }];
 	if (ask.removed != null) rows.push(...lines(ask.removed, "−", true));
 	if (ask.added != null) rows.push(...lines(ask.added, "+", true));
 	return rows;
@@ -83,7 +103,9 @@ function AskLines({ rows }: { rows: Line[] }) {
  * A teammate on another desk asking to work on one of the person's desks:
  * that desk's own card, raised by the teammate's first ask and answered by
  * the person. It names the teammate and its desk as the asked desk knows
- * them, and shows what would run as it was sent. Deny refuses what waits.
+ * them, says in a quiet second line whether the work stays in the
+ * teammate's own folder or may reach anywhere on the desk, and shows what
+ * would run as it was sent. Deny refuses what waits.
  * Allow once runs the one thing shown. Always allow is the desk's own
  * setting, changed to Always allow: from then on any teammate in the Space
  * works there with no card. So it is offered only in that desk's own
@@ -101,6 +123,7 @@ export function WorkAskCard({ ask: { on, ask, key }, desk, own = false }: { ask:
 				<span className="ask-headline">
 					<b>{visibleWords(ask.name)}</b> on {visibleWords(ask.deskName)} wants to work on <b>{desk}</b>
 				</span>
+				<span className="ask-reach">{reachWords(ask.reach, desk, here)}</span>
 			</p>
 			{ask.directory != null && (
 				<p className="ask-in">

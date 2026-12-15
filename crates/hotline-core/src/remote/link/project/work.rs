@@ -14,7 +14,7 @@
 //! peer's frame can join the queue for a card and wait; the setting and
 //! the answer are changed only by this desk's own wire.
 use super::*;
-use crate::contract::{DeskAnswer, DeskAsk, DeskMode};
+use crate::contract::{DeskAnswer, DeskAsk, DeskMode, Reach};
 use crate::hands::WORK_OFF;
 use crate::session::now_ms;
 use std::collections::VecDeque;
@@ -391,11 +391,25 @@ impl Remote {
         let links = self.link_registry().unwrap();
         let mut rows = links.roster(desk).unwrap();
         rows.retain(|row| row.persona_id != who);
-        let features = [linked::DESK_MCP, linked::DESK_WORK]
+        let features = [linked::DESK_MCP, linked::DESK_WORK, linked::DESK_REACH]
             .map(String::from)
             .to_vec();
         links.set_roster(desk, rows, features, Some(LinkSide::On));
         self.work_roster(desk, &binding.key, &binding.root);
+    }
+
+    /// The folder a teammate on another desk works in here while its Whole
+    /// machine is off: where this desk keeps its own teammates' workspaces,
+    /// `<data>/workspaces`, under the teammate's id qualified by its desk
+    /// (`desk/teammate`) made one folder name as a local teammate's id is
+    /// (`paths::default_workspace`), so `/` is spelled `%2F`. A local
+    /// teammate's id never holds `/` or `%`, so no local workspace is ever
+    /// this folder; the name stays the same across a new admission of
+    /// either desk, so what the teammate left there is there next time;
+    /// and two teammates, or one name on two desks, have two folders. It is
+    /// made when the first operation runs, not when it is asked.
+    pub(in crate::remote) fn work_folder(&self, desk: &str, who: &str) -> PathBuf {
+        crate::paths::default_workspace(&self.root, &crate::paths::qualified(desk, who))
     }
 
     /// Where a command starts and what file paths are relative to: the
@@ -484,7 +498,12 @@ impl ProjectChannel {
     /// Returns once this operation may run: at once, with `false`, while
     /// the setting is Always allow; otherwise, with `true`, when the
     /// person allows its card. Everything else is a refusal in one fixed
-    /// sentence.
+    /// sentence. The card says the teammate's `reach` and shows `folder`,
+    /// its own folder, where a walled call starts.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is one fact the card shows or the wait is bound to"
+    )]
     pub(super) async fn permit(
         &self,
         desk: &str,
@@ -492,6 +511,8 @@ impl ProjectChannel {
         binding: &Binding,
         id: &str,
         call: &hands::Call,
+        reach: Reach,
+        folder: Option<&str>,
     ) -> Result<bool, String> {
         let work = self::id(binding, who);
         let (mut answer, _asking, card) = {
@@ -516,7 +537,7 @@ impl ProjectChannel {
             let first = queue.is_empty();
             let (name, desk_name) = names(&self.remote.agents()?.log, desk, who);
             let (tx, rx) = oneshot::channel();
-            let shown = call.shown();
+            let shown = call.shown(folder);
             let view = DeskAsk {
                 id: id.into(),
                 desk_id: desk.into(),
@@ -531,6 +552,7 @@ impl ProjectChannel {
                 added: shown.added,
                 more: 0,
                 at: now_ms(),
+                reach,
             };
             let shown = view.clone();
             queue.push_back(Waiter {
@@ -593,7 +615,12 @@ impl ProjectChannel {
         if let Ok(agents) = self.remote.agents() {
             agents.room.desk_notice(
                 &format!("{} on {}", card.name, card.desk_name),
-                &format!("Wants to work on {}.", desktop_name()),
+                &match card.reach {
+                    Reach::Workspace => {
+                        format!("Wants to work in its own folder on {}.", desktop_name())
+                    }
+                    Reach::Machine => format!("Wants to work anywhere on {}.", desktop_name()),
+                },
             );
         }
     }

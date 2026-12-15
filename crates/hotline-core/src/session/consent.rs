@@ -43,8 +43,9 @@ fn informed_id(caller: &str, target: &str) -> String {
 /// Where a receiver stands, which an Always is given for: the agent it runs
 /// on, and for Hotline Agent whether Whole machine is on. Read through
 /// [`whole_machine`], never the raw `reach`: a teammate on another agent may
-/// carry a `reach: machine` left from before it moved, which means nothing
-/// there.
+/// carry a `reach: machine`, left from before it moved or set by "Whole
+/// machine on other desks", which reaches only other desks and changes
+/// nothing about where it stands here.
 pub(crate) fn footing(persona: &Persona) -> String {
     if persona.backend_id != crate::driver::HOTLINE_BACKEND_ID {
         persona.backend_id.clone()

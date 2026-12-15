@@ -373,7 +373,10 @@ async fn desk_teammate_and_direct_turn_are_all_required() {
     let input = crate::hands::Call::new("read", &json!({"path": FILE})).unwrap();
     let raw = |d: &Linked, who: &str, target: &str| {
         let links = d.room.links();
-        let rpc = input.rpc(&Uuid::new_v4().to_string());
+        let rpc = input.rpc(
+            &Uuid::new_v4().to_string(),
+            Some(crate::contract::Reach::Machine),
+        );
         let params =
             json!({"target":target,"teammate":who,"turn":Uuid::new_v4().to_string(),"request":rpc});
         let to = id(&t.studio);
@@ -404,6 +407,8 @@ mod clients;
 mod continuity;
 mod in_process;
 mod processes;
+#[cfg(unix)]
+mod reach;
 mod work;
 
 #[tokio::test]

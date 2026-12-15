@@ -5827,9 +5827,19 @@ successor. An interruption after a write or during a command may leave
 the outcome uncertain: the teammate is told the operation may have run,
 and looks before it repeats it.
 
-The tools are the reached desk's own (`hotline-tools`), opened on its
+The tools are the reached desk's own (`hotline-tools`), opened under the
+asking teammate's reach, which its desk sends with each request and the
+reached desk applies. With Whole machine on they are opened on the
 user's home folder with whole-machine reach: they have that loop's
-protections and no filter for hidden paths or credential files. What a
+protections and no filter for hidden paths or credential files. With it
+off (and for any request that says no reach) they are opened on the
+teammate's own folder in the reached desk's `workspaces` folder with
+workspace reach: the file tools refuse an absolute path, `..` or a link
+out of it, and a command runs in the confined shell the loop uses, or
+not at all where that loop has none. The folder has no recorded
+directory identity: its root is refused if it is a link, and only a
+whole-machine actor on that desk can replace it with another directory,
+since the confined shell cannot write the folder that holds it. What a
 teammate reads or a command prints can become part of its ordinary
 conversation history and reach its provider. A tool's answer and the
 sentence it fails with come from the other desk: the asking desk returns
@@ -5978,6 +5988,12 @@ model would choose to use the tools.
 | A bounded pipe keeps only its end while it is read | `hotline-tools/src/shell/tests.rs` `a_bounded_pipe_keeps_only_its_end_while_it_is_read` |
 | No file tool reads, lists, searches or changes Hotline's own files, on any setting and before any card | `remote/tests/link/members/project/work.rs` `hotlines_own_files_are_not_read_or_changed_by_a_file_action` |
 | What ran is kept cut, for the listed operations only, in a file of the owner's alone | `hands/journal.rs` `what_ran_is_kept_cut_for_the_listed_operations_only_in_a_file_of_the_owners_alone` |
+| With Whole machine off every file tool stays in the teammate's own folder: an absolute path, `..` and a link out are refused, and the desk's setting beside it is out of reach | `remote/tests/link/members/project/reach.rs` `with_whole_machine_off_every_file_tool_stays_in_its_own_folder` |
+| With Whole machine off a command runs in the teammate's folder in the loop's confined shell, or is refused before a card where the desk has none | `remote/tests/link/members/project/reach.rs` `with_whole_machine_off_a_command_runs_in_its_own_folder_in_the_confined_shell` |
+| With Whole machine on a teammate still reaches anywhere, and Never allow refuses both | `remote/tests/link/members/project/reach.rs` `with_whole_machine_on_it_still_reaches_anywhere_and_never_blocks_both` |
+| The card and Recent activity say the teammate's own folder, and a request that says no reach is walled | `remote/tests/link/members/project/reach.rs` `the_card_and_recent_activity_say_its_own_folder_and_a_request_without_reach_is_walled`; `hands.rs` `a_request_says_its_reach_in_meta_and_one_that_says_none_is_walled` |
+| Each teammate on another desk has one folder of its own beside the local ones, never a local teammate's | `remote/tests/link/members/project/reach.rs` `each_teammate_on_another_desk_has_one_folder_of_its_own_beside_the_local_ones` |
+| A desk too old to read reach is sent nothing for a walled teammate | `remote/tests/link/members/project/reach.rs` `a_desk_too_old_to_read_reach_is_sent_nothing_for_a_walled_teammate` |
 | A desk from before the word is listed as needing an update and sent nothing | `remote/tests/link/members/project/work.rs` `a_desk_from_before_the_word_is_neither_offered_nor_sent_a_command` |
 | The tools are offered with their own arguments and a desk, only in a direct turn, and only a teammate of the asking desk's roster asks | `remote/tests/link/members/project.rs` `a_user_turn_reaches_the_other_desk_through_mcp_without_a_second_model`, `desk_teammate_and_direct_turn_are_all_required` |
 

@@ -366,7 +366,10 @@ async fn nothing_a_linked_desk_sends_changes_the_setting_or_answers_its_own_card
         ("allowed", json!(true)),
         ("always", json!(true)),
     ] {
-        let mut rpc = input.rpc(&Uuid::new_v4().to_string());
+        let mut rpc = input.rpc(
+            &Uuid::new_v4().to_string(),
+            Some(crate::contract::Reach::Machine),
+        );
         rpc["params"]["arguments"][field] = value;
         let params =
             json!({"target":to,"teammate":"bob","turn":Uuid::new_v4().to_string(),"request":rpc});
@@ -379,7 +382,10 @@ async fn nothing_a_linked_desk_sends_changes_the_setting_or_answers_its_own_card
     t.answer(&card.id, DeskAnswer::Deny).unwrap();
     assert!(asked.await.unwrap().is_err());
     // A teammate that is not on the asking desk's roster raises no card.
-    let rpc = input.rpc(&Uuid::new_v4().to_string());
+    let rpc = input.rpc(
+        &Uuid::new_v4().to_string(),
+        Some(crate::contract::Reach::Machine),
+    );
     let params =
         json!({"target":to,"teammate":"mallory","turn":Uuid::new_v4().to_string(),"request":rpc});
     refused("federation.mcp", params).await;

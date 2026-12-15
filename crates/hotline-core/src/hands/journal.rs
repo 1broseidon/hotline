@@ -9,11 +9,13 @@
 //! under that setting alone, once the person allowed it, it keeps what the
 //! card showed: the
 //! command, cut to [`SHOWN_MAX`] characters, and its directory, or a file
-//! action's path. A command line can hold a secret, so the rows are kept
+//! action's path, and whether it ran in the teammate's own folder or
+//! anywhere on the desk. A command line can hold a secret, so the rows are kept
 //! only for the operations Recent activity lists, the file is the owner's
 //! alone, nothing here is in a backup or the room log, and no query that
 //! answers a peer reads the table.
 
+use crate::contract::Reach;
 use crate::session::now_ms;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
@@ -73,6 +75,20 @@ impl Journal {
                 id TEXT PRIMARY KEY, text TEXT NOT NULL, directory TEXT
             );")
             .map_err(|_| FAILED)?;
+        // Where it ran, added after the table was first made: a row from
+        // before has none, and ran anywhere on the desk.
+        let walled: bool = db
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('shown') WHERE name='walled'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .map_err(|_| FAILED)?;
+        if !walled {
+            db.execute_batch("ALTER TABLE shown ADD COLUMN walled INTEGER")
+                .map_err(|_| FAILED)?;
+        }
         Ok(Self(db))
     }
 
@@ -122,11 +138,17 @@ impl Journal {
 
     /// Keeps what a reserved operation was, for Recent activity on this
     /// desk, and forgets it for every operation that list no longer shows.
-    pub(crate) fn note(&self, id: &str, text: &str, directory: Option<&str>) -> Result<(), String> {
+    pub(crate) fn note(
+        &self,
+        id: &str,
+        text: &str,
+        directory: Option<&str>,
+        reach: Reach,
+    ) -> Result<(), String> {
         self.0
             .execute(
-                "INSERT OR IGNORE INTO shown VALUES (?1,?2,?3)",
-                params![id, cut(text), directory.map(cut)],
+                "INSERT OR IGNORE INTO shown (id,text,directory,walled) VALUES (?1,?2,?3,?4)",
+                params![id, cut(text), directory.map(cut), reach == Reach::Workspace],
             )
             .map_err(|_| FAILED)?;
         self.0
@@ -154,7 +176,7 @@ impl Journal {
     }
 
     pub(crate) fn recent(&self) -> Result<Vec<Recent>, String> {
-        let mut q=self.0.prepare("SELECT o.id,grant_id,peer,teammate,action,state,at,s.text,s.directory FROM operations o LEFT JOIN shown s ON s.id=o.id WHERE incoming=1 ORDER BY at DESC LIMIT ?1").map_err(|_|FAILED)?;
+        let mut q=self.0.prepare("SELECT o.id,grant_id,peer,teammate,action,state,at,s.text,s.directory,s.walled FROM operations o LEFT JOIN shown s ON s.id=o.id WHERE incoming=1 ORDER BY at DESC LIMIT ?1").map_err(|_|FAILED)?;
         q.query_map(params![RECENT], |r| {
             Ok(Recent {
                 id: r.get(0)?,
@@ -166,6 +188,11 @@ impl Journal {
                 at: r.get(6)?,
                 text: r.get(7)?,
                 directory: r.get(8)?,
+                reach: if r.get::<_, Option<bool>>(9)? == Some(true) {
+                    Reach::Workspace
+                } else {
+                    Reach::Machine
+                },
             })
         })
         .map_err(|_| FAILED)?
@@ -194,6 +221,9 @@ pub(crate) struct Recent {
     pub at: i64,
     pub text: Option<String>,
     pub directory: Option<String>,
+    /// In the teammate's own folder, or anywhere on the desk: what the
+    /// card said. A row whose text is gone says anywhere.
+    pub reach: Reach,
 }
 
 #[cfg(test)]
@@ -274,8 +304,13 @@ mod tests {
                 incoming: true,
             };
             db.reserve(&record).unwrap();
-            db.note(id, &"é".repeat(SHOWN_MAX + 9), Some("work"))
-                .unwrap();
+            db.note(
+                id,
+                &"é".repeat(SHOWN_MAX + 9),
+                Some("work"),
+                Reach::Workspace,
+            )
+            .unwrap();
             db.finish(id, "done").unwrap();
         };
         for n in 0..=RECENT {
@@ -288,6 +323,7 @@ mod tests {
         assert_eq!(text.chars().count(), SHOWN_MAX + 1);
         assert!(text.ends_with('…'));
         assert_eq!(recent[0].directory.as_deref(), Some("work"));
+        assert_eq!(recent[0].reach, Reach::Workspace);
         // The operation that left the list lost its text; its outcome stays.
         let kept: i64 =
             db.0.query_row("SELECT count(*) FROM shown", [], |r| r.get(0))
@@ -303,5 +339,48 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn a_journal_from_before_reach_reads_its_rows_as_anywhere_and_takes_new_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(FILE);
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE operations (
+                id TEXT PRIMARY KEY, grant_id TEXT NOT NULL,
+                peer TEXT NOT NULL, teammate TEXT NOT NULL, turn_id TEXT NOT NULL,
+                action TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL, incoming INTEGER NOT NULL
+            );
+            CREATE TABLE shown (id TEXT PRIMARY KEY, text TEXT NOT NULL, directory TEXT);
+            INSERT INTO shown VALUES ('old','ls','~');",
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO operations VALUES ('old','g','desk','bob','t','shell','done',?1,1)",
+            params![now_ms()],
+        )
+        .unwrap();
+        drop(old);
+        let db = Journal::open(tmp.path()).unwrap();
+        // Opening it twice adds the column once.
+        let db2 = Journal::open(tmp.path()).unwrap();
+        drop(db2);
+        let op = Record {
+            id: "new",
+            grant: "g",
+            peer: "desk",
+            teammate: "bob",
+            turn: "t",
+            action: "ls",
+            incoming: true,
+        };
+        db.reserve(&op).unwrap();
+        db.note("new", ".", Some("~/folder"), Reach::Workspace)
+            .unwrap();
+        let recent = db.recent().unwrap();
+        let reach = |id: &str| recent.iter().find(|row| row.id == id).unwrap().reach;
+        assert_eq!(reach("old"), Reach::Machine);
+        assert_eq!(reach("new"), Reach::Workspace);
     }
 }

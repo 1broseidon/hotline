@@ -65,6 +65,7 @@ pub const FEATURES: &[&str] = &[
     SPACE_MCP,
     DESK_WORK,
     SPACE_ROOM,
+    DESK_REACH,
 ];
 
 /// Understands desk MCP requests. This advertises no local grant.
@@ -90,6 +91,14 @@ pub const SPACE_MCP: &str = "space-mcp-v1";
 /// nothing of the desk's setting, and a desk without the word is listed as
 /// needing an update and sent no call.
 pub const DESK_WORK: &str = "desk-tools-v1";
+
+/// Reads the asking teammate's reach in a desk tool request
+/// (`params._meta.reach`, in `tools/list` and `tools/call`) and keeps a
+/// teammate whose Whole machine is off inside a folder of its own on this
+/// desk. A desk without the word would refuse `_meta` and reach anywhere,
+/// so it is sent no `_meta`, and only a teammate with Whole machine on
+/// works there. A request without `_meta` is walled by a desk with it.
+pub const DESK_REACH: &str = "desk-reach-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";

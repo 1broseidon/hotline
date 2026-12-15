@@ -1658,8 +1658,9 @@ either side.
 
 A link trusts the other desk's own Noise key, not a device key, and its
 channel uses the link seat. It accepts only the federation commands and
-ping. Desks advertise `desk-mcp-v1`, `space-computer-v1`,
-`space-screen-v1`, `space-answer-v1` and `space-home-v1` separately. Announcing support grants no access.
+ping. Desks advertise `desk-mcp-v1`, `desk-tools-v1`, `desk-reach-v1`,
+`space-computer-v1`, `space-screen-v1`, `space-answer-v1` and
+`space-home-v1` separately. Announcing support grants no access.
 Each protocol checks its own local authorization. An older roster
 can keep delivering messages without offering any of these tools.
 The desk that made the link dials the other's
@@ -1931,11 +1932,34 @@ across that change. A call is sent once and never replayed.
 One implementation serves both sides. `hotline-tools` has each tool's
 arguments (`schema`) and what it does (`apply`), and `call_file_tool`
 calls one by name; the desk's own loop calls the same `apply` through
-its Rig tool. The reached desk opens its user's home folder with
-whole-machine reach and runs the call there with those functions, so the
-bounds, the shaping of what comes back and the sentences on failure are
-the local tools' own. Paths are the reached desk's own paths, and a
-relative one starts at the home folder. There is no folder root.
+its Rig tool. The reached desk runs the call with those functions under
+the asking teammate's reach, exactly as its own loop runs them, so the
+bounds, the walls, the shaping of what comes back and the sentences on
+failure are the local tools' own. The teammate's reach is its Whole
+machine switch (Hotline Agent's one switch; for a teammate on another
+agent, "Whole machine on other desks" on its Agent page, which reaches
+nothing on its own desk). Its desk sends it with every request
+(`params._meta.reach`), and the reached desk applies it:
+
+- Whole machine on: the reached desk opens its user's home folder with
+  whole-machine reach. Paths are its own paths, a relative one starts at
+  the home folder, and so does a command.
+- Whole machine off: the teammate works in a folder of its own there,
+  `<data>/workspaces/<desk id>%2F<teammate id>` beside the desk's own
+  teammates' workspaces, its id qualified by its desk and made one folder
+  name the way a local teammate's is (`paths::default_workspace`). No
+  local id holds `/` or `%`, so it is never a local teammate's folder;
+  the name outlives a new admission of either desk. It is made when the
+  first permitted operation runs. The file tools resolve inside it and
+  refuse an absolute path, `..` or a link out of it, and a command runs
+  in the confined shell the loop uses under workspace reach (Seatbelt on
+  macOS, bubblewrap on Linux), starting there. Where the desk's own loop
+  offers no confined shell (Windows, Linux without a working bubblewrap)
+  the reached desk offers none either: it lists the file tools without
+  `shell` and refuses a command before a card. A request that says no
+  reach, as a desk from before it sends, is walled.
+
+The tools' descriptions tell the teammate which of the two it has.
 
 What differs from the desk's own loop, because a request crosses a link
 and a person may read it on a card first:
@@ -2059,12 +2083,22 @@ restart or a reconnect keeps the setting: only waiting cards and running
 operations end with their connection.
 
 A command runs as the desk's own user through the shell runner the local
-tools use, in the home folder. It is handed `HOME`, `USER`, `LOGNAME`,
-`SHELL`, `PATH`, `LANG`, `LC_*`, `TMPDIR` and `TERM=dumb`, not the desk's
-own environment. Stop, Never allow and a closed link end its whole
-process group. The file tools are refused inside Hotline's own data
-folder. A command is not, and a search that starts above that folder
-walks into it: see the residual risk in `docs/security.md`.
+tools use. Anywhere on the desk it starts in the home folder and is
+handed `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `LANG`, `LC_*`,
+`TMPDIR` and `TERM=dumb`, not the desk's own environment; in the
+teammate's own folder it gets the confined shell's own environment, its
+`HOME` inside that folder. Stop, Never allow and a closed link end its
+whole process group. With Whole machine on, the file tools are refused
+inside Hotline's own data folder. A command is not, and a search that
+starts above that folder walks into it: see the residual risk in
+`docs/security.md`. With it off, the folder's wall keeps every tool out
+of the rest of the data folder that holds it.
+
+The card says which it is in a quiet line under its headline: "In its
+own folder", or "Anywhere on this Mac" ("this computer" elsewhere, the
+desk's name in a window on another computer), and a walled call shows
+the folder as where it starts. Recent activity says the same after the
+desk in each row's tag.
 
 Recent activity stands under the picker and says what ran: the teammate
 and its desk, the command or the file tool's path on one line, how it
@@ -2080,6 +2114,10 @@ none older than 90 days.
 
 Both desks must announce `desk-tools-v1`. A desk from before it is
 listed by `desk_list` as needing a Hotline update and is sent nothing.
+A desk that also announces `desk-reach-v1` reads the reach; one that
+does not would refuse `_meta` and reach anywhere, so it is sent only a
+teammate with Whole machine on, saying nothing, and a teammate with it
+off is told that desk needs an update and sends nothing.
 
 ### Folder grants are replaced, not migrated
 

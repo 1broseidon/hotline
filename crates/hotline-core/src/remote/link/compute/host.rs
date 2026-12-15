@@ -218,16 +218,24 @@ impl Remote {
                     return Err(DENIED.into());
                 }
                 let generation = self.origin_generation(a)?;
-                let (ready, stop) = lock(&self.compute.running)
+                let (ready, stop, answers) = lock(&self.compute.running)
                     .get(id)
                     .filter(|r| r.generation == generation && r.handle == handle)
-                    .map(|r| (r.endpoint.clone(), r.stop.clone()))
+                    .map(|r| (r.endpoint.clone(), r.stop.clone(), r.answers.clone()))
                     .ok_or(OFFLINE)?;
+                // A controller from before answers had parts could not
+                // read the first one, so it is never sent one.
+                let parts = (a.controller == a.host
+                    || self
+                        .link_registry()?
+                        .takes(&a.controller.desk, linked::SPACE_ANSWER)
+                        == Some(true))
+                .then_some(&answers);
                 let answer = tokio::select! {
                     biased;
                     ()=cancel.cancelled()=>return Err(OFFLINE.into()),
                     ()=stop.cancelled()=>return Err(OFFLINE.into()),
-                    value=self.forward_computer(&ready,packet)=>value?,
+                    value=self.forward_computer(&ready,packet,parts)=>value?,
                 };
                 if !self.can_host(a, who)
                     || self.origin_generation(a)? != generation
@@ -237,6 +245,28 @@ impl Remote {
                 }
                 Ok(Report {
                     payload: Some(answer),
+                    ..Report::new(HostState::InUse)
+                })
+            }
+            Action::Rest {
+                handle,
+                answer,
+                offset,
+            } => {
+                if !self.can_host(a, who) {
+                    return Err(DENIED.into());
+                }
+                let generation = self.origin_generation(a)?;
+                let (stop, answers) = lock(&self.compute.running)
+                    .get(id)
+                    .filter(|r| r.generation == generation && r.handle == handle)
+                    .map(|r| (r.stop.clone(), r.answers.clone()))
+                    .ok_or(OFFLINE)?;
+                if cancel.is_cancelled() || stop.is_cancelled() {
+                    return Err(OFFLINE.into());
+                }
+                Ok(Report {
+                    payload: Some(answers.part(&answer, offset)?),
                     ..Report::new(HostState::InUse)
                 })
             }
@@ -397,6 +427,7 @@ impl Remote {
                 endpoint: ready.map_err(|_| UNAVAILABLE)?,
                 stop: stop.clone(),
                 sessions: screen::Sessions::default(),
+                answers: route::Answers::default(),
             },
         );
         self.watch_disk(a.clone(), id.to_owned(), who.to_owned(), generation, stop);

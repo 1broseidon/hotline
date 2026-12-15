@@ -56,6 +56,30 @@ fn asked(uri: &axum::http::Uri) -> Asked {
     Asked { path }
 }
 
+/// What the container answers a call of its `answer` tool: exactly `size`
+/// bytes of MCP, as JSON or as one event of a stream. No two stretches of
+/// it are alike, so a part out of place cannot pass for the whole.
+pub(super) fn canned(id: &Value, size: usize, events: bool) -> Vec<u8> {
+    let head = format!(
+        r#"{}{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":""#,
+        if events { "event: message\ndata: " } else { "" }
+    );
+    let tail = if events { "\"}]}}\n\n" } else { "\"}]}}" };
+    let mut answer = head.into_bytes();
+    let fill = size - answer.len() - tail.len();
+    answer.extend((0..fill).map(|n| b'a' + ((n / 7 + n / 1021 + n / 65_521) % 26) as u8));
+    answer.extend_from_slice(tail.as_bytes());
+    answer
+}
+
+/// What a real computer answers its `browser` tool asked for a screenshot.
+pub(super) fn unknown_action(id: &Value) -> Vec<u8> {
+    json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":
+        "browser: unknown action \"screenshot\" (one of: [\"open\", \"snapshot\"])"}],"isError":true}})
+    .to_string()
+    .into_bytes()
+}
+
 fn refused(reason: &str) -> axum::response::Response {
     use axum::response::IntoResponse;
     (
@@ -119,6 +143,24 @@ pub(super) async fn container(desk: &Linked) -> (tokio::task::JoinHandle<()>, Ar
                 if value["method"] == "tools/list" && headers.get("mcp-session-id").is_none() {
                     let listed = json!({"jsonrpc":"2.0","id":value["id"],"result":{"tools":[]}});
                     return (json, listed.to_string()).into_response();
+                }
+                let asked = &value["params"]["arguments"];
+                if value["method"] == "tools/call" && value["params"]["name"] == "answer" {
+                    let events = asked["events"] == true;
+                    let kind = if events {
+                        "text/event-stream"
+                    } else {
+                        "application/json"
+                    };
+                    let size = asked["size"].as_u64().unwrap() as usize;
+                    return (
+                        [(axum::http::header::CONTENT_TYPE, kind)],
+                        canned(&value["id"], size, events),
+                    )
+                        .into_response();
+                }
+                if value["method"] == "tools/call" && value["params"]["name"] == "browser" {
+                    return (json, unknown_action(&value["id"])).into_response();
                 }
                 // `capture` is answered by the computer the desk's own
                 // tests grant, which speaks MCP whole.
@@ -271,21 +313,21 @@ async fn connection(
 }
 
 /// Home's teammate Ada with her computer running on the paired server.
-struct Trial {
-    home: Linked,
-    host: Linked,
-    me: HostPin,
-    pin: HostPin,
-    root: String,
-    ada: Persona,
-    work: String,
-    route: ComputeRoute,
-    runtime: tokio::task::JoinHandle<()>,
+pub(super) struct Trial {
+    pub(super) home: Linked,
+    pub(super) host: Linked,
+    pub(super) me: HostPin,
+    pub(super) pin: HostPin,
+    pub(super) root: String,
+    pub(super) ada: Persona,
+    pub(super) work: String,
+    pub(super) route: ComputeRoute,
+    pub(super) runtime: tokio::task::JoinHandle<()>,
     container: Arc<Container>,
 }
 
 impl Trial {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let (home, host, me, pin, root) = pair().await;
         let (runtime, container) = container(&host).await;
         host.remote.offer_space(&root, true).await.unwrap();

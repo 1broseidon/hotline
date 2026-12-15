@@ -122,6 +122,9 @@ struct Running {
     stop: CancellationToken,
     /// Open screens and file sessions. They end with this entry.
     sessions: screen::Sessions,
+    /// Tool answers too large for one packet, until their controller has
+    /// taken them. They end with this entry too.
+    answers: route::Answers,
 }
 
 impl Drop for Running {
@@ -342,6 +345,13 @@ enum Action {
     Request {
         handle: String,
         packet: route::Packet,
+    },
+    /// The next part of an answer whose first part said there is more,
+    /// which only a host that keeps answers says.
+    Rest {
+        handle: String,
+        answer: String,
+        offset: u64,
     },
     /// Only sent to a host that said `space-screen-v1`.
     Screen {

@@ -254,7 +254,7 @@ async fn view(
 
 impl Remote {
     /// The earliest the next screen or file request may leave this desk.
-    fn slot(&self) -> Instant {
+    pub(super) fn slot(&self) -> Instant {
         let mut next = lock(&self.compute.pace);
         let now = Instant::now();
         let at = next.filter(|at| *at > now).unwrap_or(now);

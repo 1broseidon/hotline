@@ -11,6 +11,7 @@ use crate::remote::ComputeRoute;
 use crate::remote::ScreenFrame;
 use axum::http::{HeaderMap, Method};
 
+mod answer;
 mod screen;
 
 pub(super) async fn configure(

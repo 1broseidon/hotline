@@ -523,17 +523,16 @@ test("a previous host can still manage its computer after the last peer leaves",
 	await tools.act(async () => tools.root.unmount());
 });
 
-test("a desktop in a Space with another desk gives project folders under Tools, and Devices asks for none", async () => {
+test("a desktop in a Space with another desk reads what teammates may do here on Devices, and Tools asks for none", async () => {
+	const tools = await desksPage(() => {}, undefined, "tools");
+	expect(tools.group("Project folders")).toBeNull();
+	expect(tools.sent("desks.access")).toHaveLength(0);
+	await tools.act(async () => tools.root.unmount());
+	for (const restore of restores.splice(0).reverse()) restore();
 	const devices = await desksPage();
-	expect(devices.group("Project folders")).toBeNull();
-	expect(devices.group("Computer access")).toBeNull();
-	expect(devices.sent("desks.access")).toHaveLength(0);
+	expect(devices.sent("desks.access").length).toBeGreaterThan(0);
 	expect(devices.sent("spaces.computers")).toHaveLength(0);
 	await devices.act(async () => devices.root.unmount());
-	for (const restore of restores.splice(0).reverse()) restore();
-	const tools = await desksPage(() => {}, undefined, "tools");
-	expect(tools.sent("desks.access").length).toBeGreaterThan(0);
-	await tools.act(async () => tools.root.unmount());
 });
 
 test("a phone paired with this desk and in the Space is one row, with both ways to take it away", async () => {

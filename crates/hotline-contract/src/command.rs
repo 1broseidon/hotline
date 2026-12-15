@@ -515,18 +515,23 @@ pub enum Command {
     },
     #[serde(rename = "spaces.revokeTool")]
     SpacesRevokeTool { grant: String },
-    /// A folder grant and its requests are visible only in the local window.
+    /// What this computer lets teammates on other desks do, and what they
+    /// did. Visible only in the local window.
     #[serde(rename = "desks.access")]
     DesksAccess {},
-    #[serde(rename = "desks.grant")]
-    DesksGrant {
-        teammate: DeskTeammate,
-        folder: String,
-        writable: bool,
+    /// "Let teammates on other desks work here": reads the switch, and sets
+    /// it when `allowed` is given. This computer's own window and the
+    /// owner's phone; never another desk's window, a companion or a link.
+    #[serde(rename = "desks.work")]
+    DesksWork {
         #[serde(default)]
-        preview: bool,
-        policy: DeskPolicy,
+        allowed: Option<bool>,
     },
+    /// Answers the card a teammate's first ask raised. This computer's own
+    /// window, the owner's phone and a paired desktop's window.
+    #[serde(rename = "desks.answer")]
+    DesksAnswer { ask: String, answer: DeskAnswer },
+    /// Removes an Always allowed teammate or a saved folder grant.
     #[serde(rename = "desks.revoke")]
     DesksRevoke { grant: String },
     #[serde(rename = "desks.decide")]

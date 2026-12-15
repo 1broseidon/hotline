@@ -590,6 +590,17 @@ there is one, and never in the row.
   the closed fold under the list and the open one in it, the archived row's
   menu, and a waiting card at rest as "Not answered".
 
+- 2026-12-14 Working on another desk (feat/space-remote-commands): the
+  form under Tools is gone. Devices has a group named for this computer
+  with one switch row and Recent activity, then Always allowed (teammate,
+  its desk in the tag, Remove) and Project folders for grants saved
+  before, each only while it has rows. A switch row's detail is one line.
+  The card is the linked desk's ask card (`data-kind="desk-ask"` shares
+  its rules): the headline with both names bold, the command well, and
+  three keys of equal weight, Deny, Allow once, Always allow. One new
+  rule: the count of what else waits stands 6px under the well. It
+  waits in the Needs you line like every other card.
+
 - 2026-12-14 Settings around the Space (feat/space-settings): the rail's
   groups are the Space by its name, This desk, and App. Desks and Remote's
   device lists are one page, Devices, with one list of phones; Computer and

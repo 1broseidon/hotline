@@ -1,7 +1,29 @@
 use super::*;
+use crate::tools::{CommandState, OutputTail, RunCommand, Workspace};
 
-const PAUSE: Duration = Duration::from_secs(60);
+pub(super) const PAUSE: Duration = Duration::from_secs(60);
 const MAX_ACTIVE: usize = 8;
+/// The longest one command from another desk may run here.
+const COMMAND_SECONDS: u64 = 120;
+/// The most of a command's output that crosses the link: its end.
+const OUTPUT_MAX: usize = 60 * 1024;
+const NO_FOLDER: &str = "That folder is not on this desk.";
+
+/// What an operation runs under: a saved folder grant, or this desk's
+/// switch with the person's answer for this teammate.
+enum Held {
+    Folder(SavedGrant),
+    Work { binding: Binding, id: String },
+}
+
+impl Held {
+    fn id(&self) -> &str {
+        match self {
+            Self::Folder(grant) => &grant.view.id,
+            Self::Work { id, .. } => id,
+        }
+    }
+}
 
 struct Pending<'a> {
     remote: &'a Remote,
@@ -44,35 +66,80 @@ impl ProjectChannel {
 
     fn granted(&self, desk: &str, who: &str) -> Result<Option<SavedGrant>, String> {
         let binding = self.current(desk, who)?;
+        self.granted_under(&binding, desk, who)
+    }
+
+    fn granted_under(
+        &self,
+        binding: &Binding,
+        desk: &str,
+        who: &str,
+    ) -> Result<Option<SavedGrant>, String> {
         Ok(lock(&self.remote.access)
             .load(&self.remote.root)
             .map_err(|_| DENIED)?
             .iter()
-            .find(|g| g.binding == binding && g.view.desk_id == desk && g.view.persona_id == who)
+            .find(|g| g.binding == *binding && g.view.desk_id == desk && g.view.persona_id == who)
             .cloned())
     }
 
-    fn start(&self, grant: &DeskGrant, id: &str, input: &Input) -> Result<Pending<'_>, String> {
+    /// Whether what the operation started under still stands.
+    fn holds(&self, desk: &str, who: &str, held: &Held) -> Result<bool, String> {
+        Ok(match held {
+            Held::Folder(grant) => self
+                .granted(desk, who)?
+                .is_some_and(|g| g.view == grant.view),
+            Held::Work { binding, .. } => {
+                self.current(desk, who)? == *binding && self.work_allowed(desk)
+            }
+        })
+    }
+
+    /// Lists the operation as running here. One under a folder grant that
+    /// asks, and every preview under one, waits for its own answer first.
+    /// One under the switch was allowed before it got here.
+    fn start(
+        &self,
+        held: &Held,
+        desk: &str,
+        who: &str,
+        id: &str,
+        input: &Input,
+    ) -> Result<Pending<'_>, String> {
         let mut access = lock(&self.remote.access);
         if access.active.len() >= MAX_ACTIVE || access.active.contains_key(id) {
             return Err(BUSY.into());
         }
-        if !access
-            .load(&self.remote.root)?
-            .iter()
-            .any(|g| g.view == *grant)
-        {
-            return Err(DENIED.into());
-        }
-        let pending = grant.policy == DeskPolicy::Ask || matches!(input, Input::Preview { .. });
+        let (pending, name, desk_name, folder) = match held {
+            Held::Folder(grant) => {
+                let grant = &grant.view;
+                if !access
+                    .load(&self.remote.root)?
+                    .iter()
+                    .any(|g| g.view == *grant)
+                {
+                    return Err(DENIED.into());
+                }
+                (
+                    grant.policy == DeskPolicy::Ask || matches!(input, Input::Preview { .. }),
+                    grant.name.clone(),
+                    grant.desk_name.clone(),
+                    grant.folder.clone(),
+                )
+            }
+            Held::Work { .. } => {
+                let (name, desk_name) = work::names(&self.remote.agents()?.log, desk, who);
+                (false, name, desk_name, String::new())
+            }
+        };
         let view = DeskOperation {
             id: id.into(),
-            grant: grant.id.clone(),
+            grant: held.id().into(),
             action: input.name().into(),
             path: input.path().into(),
-            name: grant.name.clone(),
-            desk_name: grant.desk_name.clone(),
-            folder: grant.folder.clone(),
+            name,
+            desk_name,
+            folder,
             detail: input.detail(),
             replacement: match input {
                 Input::Edit { new_text, .. } => Some(new_text.clone()),
@@ -92,6 +159,7 @@ impl ProjectChannel {
                 answer: pending.then_some(tx),
                 stop: stop.clone(),
                 lease: lease.clone(),
+                work: matches!(held, Held::Work { .. }),
             },
         );
         access.publish();
@@ -131,31 +199,40 @@ impl ProjectChannel {
         let request: hands::Message = serde_json::from_value(request).map_err(|_| INVALID)?;
         let input = request.read(target)?;
         let id = &request.id;
-        let grant = self.granted(desk, who)?;
+        let binding = self.current(desk, who)?;
+        let grant = self.granted_under(&binding, desk, who)?;
+        let work = work::id(&binding, who);
         if matches!(input, Input::List {}) {
-            let Some(g) = grant else {
-                return Ok(json!({"jsonrpc":"2.0","id":id,"result":{"tools":[]}}));
-            };
-            let project = Path::new(&g.view.folder)
-                .file_name()
-                .and_then(|p| p.to_str())
-                .ok_or(DENIED)?;
-            return Ok(
-                json!({"jsonrpc":"2.0","id":id,"result":{"tools":hands::definitions(g.view.writable, g.view.preview && hands::preview::available()),
-                "_meta":{"grant":g.view.id,"project":project,"policy":g.view.policy}}}),
-            );
+            return self.listing(id, grant.as_ref(), self.work_allowed(desk).then_some(&work));
         }
-        let grant = grant.ok_or(DENIED)?;
-        if input.destination() != Some((target, &grant.view.id))
-            || (!grant.view.writable && matches!(input, Input::Edit { .. }))
-            || (!grant.view.preview && matches!(input, Input::Preview { .. }))
-        {
-            return Err(DENIED.into());
-        }
+        let wanted = input.destination().map(|(_, grant)| grant);
+        let held = match grant {
+            Some(g) if wanted == Some(g.view.id.as_str()) => {
+                if (!g.view.writable && matches!(input, Input::Edit { .. }))
+                    || (!g.view.preview && matches!(input, Input::Preview { .. }))
+                    || matches!(input, Input::Run { .. })
+                {
+                    return Err(DENIED.into());
+                }
+                Held::Folder(g)
+            }
+            // The id alone grants nothing: the switch, then the person's
+            // answer for this teammate, decide below.
+            _ if wanted == Some(work.as_str()) && self.takes_work(desk) => {
+                if !self.work_allowed(desk) {
+                    return Err(hands::WORK_OFF.into());
+                }
+                if matches!(input, Input::Preview { .. }) && !hands::preview::available() {
+                    return Err(DENIED.into());
+                }
+                Held::Work { binding, id: work }
+            }
+            _ => return Err(DENIED.into()),
+        };
         let journal = Journal::open(&self.remote.root)?;
         if let Input::Status { operation, .. } = &input {
             let state = journal
-                .status(operation, desk, who, &grant.view.id)?
+                .status(operation, desk, who, held.id())?
                 .ok_or(DENIED)?;
             let running = lock(&self.remote.access).active.contains_key(operation);
             return Ok(hands::result(
@@ -165,14 +242,21 @@ impl ProjectChannel {
         }
         journal.reserve(&OperationRecord {
             id,
-            grant: &grant.view.id,
+            grant: held.id(),
             peer: desk,
             teammate: who,
             turn,
             action: input.name(),
             incoming: true,
         })?;
-        let mut pending = self.start(&grant.view, id, &input).inspect_err(|_| {
+        if let Held::Work { binding, .. } = &held {
+            self.permit(desk, who, binding, id, &input)
+                .await
+                .inspect_err(|_| {
+                    let _ = journal.finish(id, "denied");
+                })?;
+        }
+        let mut pending = self.start(&held, desk, who, id, &input).inspect_err(|_| {
             let _ = journal.finish(id, "denied");
         })?;
         if let Some(answer) = pending.answer.take() {
@@ -190,28 +274,57 @@ impl ProjectChannel {
         }
         if pending.window.expired()
             || pending.stop.is_cancelled()
-            || self
-                .granted(desk, who)?
-                .is_none_or(|g| g.view != grant.view)
+            || !self.holds(desk, who, &held)?
         {
             journal.finish(id, "cancelled")?;
             return Err(DENIED.into());
         }
-        let caller = Caller {
-            space: grant.binding.space.clone(),
-            home_desk: desk.into(),
-            teammate: who.into(),
-        };
         let target = Target {
             desk: target.into(),
-            grant: grant.view.id.clone(),
+            grant: held.id().to_string(),
+        };
+        if let Input::Run {
+            command, directory, ..
+        } = &input
+        {
+            let (state, output) = self.run(&pending, command, directory.as_deref()).await;
+            journal.finish(id, state)?;
+            let text = output?;
+            if !pending.lease.is_current() || !self.holds(desk, who, &held)? {
+                return Err(DENIED.into());
+            }
+            let receipt = crate::tools::desk::Receipt {
+                target,
+                path: String::new(),
+                text: Some(text),
+            };
+            return Ok(hands::result(id, json!(receipt)));
+        }
+        let (space, root, identity, writable) = match &held {
+            Held::Folder(grant) => (
+                grant.binding.space.clone(),
+                PathBuf::from(&grant.view.folder),
+                grant.identity.clone(),
+                grant.view.writable,
+            ),
+            // The same file tools, with the home folder as their root.
+            Held::Work { binding, .. } => {
+                let home = self.remote.work_home()?;
+                let identity = crate::tools::path_identity(&home).ok_or(NO_FOLDER)?;
+                (binding.space.clone(), home, identity, true)
+            }
+        };
+        let caller = Caller {
+            space,
+            home_desk: desk.into(),
+            teammate: who.into(),
         };
         let scope = ProjectGrant {
             caller: caller.clone(),
             target: target.clone(),
-            root: grant.view.folder.clone().into(),
-            identity: grant.identity,
-            writable: grant.view.writable,
+            root,
+            identity,
+            writable,
             lease: pending.lease.clone(),
         };
         let preview = matches!(input, Input::Preview { .. });
@@ -263,12 +376,130 @@ impl ProjectChannel {
         journal.finish(id, "done")?;
         if !pending.lease.is_current()
             || pending.stop.is_cancelled()
-            || self
-                .granted(desk, who)?
-                .is_none_or(|g| g.view != grant.view)
+            || !self.holds(desk, who, &held)?
         {
             return Err(DENIED.into());
         }
         Ok(hands::result(id, result))
     }
+
+    /// What this teammate may use here: its folder grant, if one was saved,
+    /// and the whole computer while the switch is on. The whole computer is
+    /// said only to a desk that knows the word, under `_meta.work`.
+    fn listing(
+        &self,
+        id: &str,
+        grant: Option<&SavedGrant>,
+        work: Option<&String>,
+    ) -> Result<Value, String> {
+        let mut meta = serde_json::Map::new();
+        let mut tools = Vec::new();
+        if let Some(g) = grant {
+            let project = Path::new(&g.view.folder)
+                .file_name()
+                .and_then(|p| p.to_str())
+                .ok_or(DENIED)?;
+            tools = hands::definitions(
+                g.view.writable,
+                g.view.preview && hands::preview::available(),
+                false,
+            );
+            meta.insert("grant".into(), json!(g.view.id));
+            meta.insert("project".into(), json!(project));
+            meta.insert("policy".into(), json!(g.view.policy));
+        }
+        if let Some(work) = work {
+            let names: Vec<Value> = hands::definitions(true, hands::preview::available(), true)
+                .into_iter()
+                .map(|mut tool| tool["name"].take())
+                .collect();
+            meta.insert("work".into(), json!({"grant": work, "tools": names}));
+        }
+        let mut result = json!({"tools": tools});
+        if !meta.is_empty() {
+            result["_meta"] = Value::Object(meta);
+        }
+        Ok(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    }
+
+    /// Runs one command line as this desk's user, in the home folder or
+    /// the directory the teammate named. Stop, the switch going off, the
+    /// teammate's removal and the link closing all end its whole process
+    /// group. Returns the state for the journal, which keeps that a command
+    /// ran and never the line or its output.
+    async fn run(
+        &self,
+        pending: &Pending<'_>,
+        command: &str,
+        directory: Option<&str>,
+    ) -> (&'static str, Result<String, String>) {
+        let failed = |why: &str| ("failed", Err(why.to_string()));
+        let home = match self.remote.work_home() {
+            Ok(home) => home,
+            Err(why) => return failed(&why),
+        };
+        let folder = match directory {
+            None | Some("~") => home,
+            Some(named) => home.join(named.strip_prefix("~/").unwrap_or(named)),
+        };
+        let Some(folder) = dunce::canonicalize(&folder)
+            .ok()
+            .filter(|folder| folder.is_dir())
+        else {
+            return failed(NO_FOLDER);
+        };
+        let Ok(workspace) = Workspace::open_with_capability(
+            folder.clone(),
+            crate::contract::Reach::Machine,
+            folder,
+            &[],
+            None,
+            Some(pending.lease.clone()),
+        ) else {
+            return failed(NO_FOLDER);
+        };
+        let Ok(args) = serde_json::from_value(json!({
+            "command": command, "timeout_seconds": COMMAND_SECONDS,
+        })) else {
+            return failed(INVALID);
+        };
+        let stop = CancellationToken::new();
+        let tail = OutputTail::default();
+        let runner = RunCommand::new(workspace);
+        let running = runner.run(args, stop.clone(), &tail);
+        tokio::pin!(running);
+        let outcome = tokio::select! {
+            biased;
+            () = self.route.cancelled() => { stop.cancel(); running.await }
+            () = pending.stop.cancelled() => { stop.cancel(); running.await }
+            outcome = &mut running => outcome,
+        };
+        let Ok(outcome) = outcome else {
+            return failed("The command could not start on that desk.");
+        };
+        match outcome.state {
+            CommandState::Succeeded | CommandState::Failed => ("done", Ok(ending(outcome.output))),
+            // Two minutes passed: the teammate reads what it printed so far.
+            CommandState::TimedOut => ("cancelled", Ok(ending(outcome.output))),
+            CommandState::Cancelled => ("cancelled", Err(DENIED.into())),
+            // Its end could not be confirmed, so the record stays uncertain.
+            CommandState::Interrupted => ("uncertain", Err(DENIED.into())),
+        }
+    }
+}
+
+/// The end of a command's output, cut on a character, with one line saying
+/// so when the start was left out.
+fn ending(output: String) -> String {
+    if output.len() <= OUTPUT_MAX {
+        return output;
+    }
+    let mut from = output.len() - OUTPUT_MAX;
+    while !output.is_char_boundary(from) {
+        from += 1;
+    }
+    format!(
+        "[The start of the output was left out.]\n{}",
+        &output[from..]
+    )
 }

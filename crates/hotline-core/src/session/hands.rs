@@ -112,7 +112,7 @@ impl Room {
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>();
-            json!({"desks":available,"note":"Only currently available projects shared with you. If a desk is absent, stop and tell the person."})
+            json!({"desks":available,"note":"Only what is available to you now. If a desk is absent, stop and tell the person."})
         };
         lease.check()?;
         if call.stop.is_cancelled() {
@@ -120,6 +120,23 @@ impl Room {
         }
         Ok((value, preview))
     }
+}
+
+/// The actions this version knows, of the names a desk listed.
+fn known(names: &Value) -> Vec<&str> {
+    names
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool.as_str().or_else(|| tool["name"].as_str()))
+        .filter(|name| {
+            matches!(
+                *name,
+                "run" | "ls" | "read" | "search" | "edit" | "status" | "preview"
+            )
+        })
+        .take(7)
+        .collect()
 }
 
 struct UserCall<'a> {
@@ -137,12 +154,17 @@ impl UserCall<'_> {
         }
         self.lease.check()?;
         let generation = self.room.live_desk(desk).ok_or(OFFLINE)?;
-        let until = if matches!(input, Input::List {}) {
-            Duration::from_secs(3)
-        } else if matches!(input, Input::Preview { .. }) {
-            Duration::from_secs(220)
-        } else {
-            Duration::from_secs(75)
+        // A desk that has not said it takes a command is never sent one.
+        if matches!(input, Input::Run { .. })
+            && self.room.links.takes(desk, linked::DESK_WORK) != Some(true)
+        {
+            return Err(OFFLINE.into());
+        }
+        let until = match input {
+            Input::List {} => Duration::from_secs(3),
+            // The minute its card may wait, then the command's two.
+            Input::Preview { .. } | Input::Run { .. } => Duration::from_secs(220),
+            _ => Duration::from_secs(75),
         };
         let rpc =
             self.room
@@ -170,6 +192,11 @@ impl UserCall<'_> {
             }
             CallError::Refused(reason) if reason == hands::preview::UNAVAILABLE => {
                 hands::preview::UNAVAILABLE
+            }
+            CallError::Refused(reason) if reason == hands::WORK_OFF => hands::WORK_OFF,
+            CallError::Refused(reason) if reason == hands::WORK_DENIED => hands::WORK_DENIED,
+            CallError::Refused(reason) if reason == hands::WORK_UNANSWERED => {
+                hands::WORK_UNANSWERED
             }
             CallError::Refused(_) => {
                 "The desk refused the operation. Check its access settings and request status."
@@ -217,32 +244,38 @@ impl UserCall<'_> {
         }
     }
 
-    async fn discover(&self, desk: &linked::Record) -> Option<Value> {
-        let result = tokio::time::timeout(Duration::from_secs(3), self.listing(&desk.desk_id))
-            .await
-            .ok()??;
+    /// What one desk offers this teammate: a shared project folder, the
+    /// whole computer, or both. Each is built from fixed names and ids, so
+    /// nothing a desk wrote reaches the agent as an instruction.
+    async fn discover(&self, desk: &linked::Record) -> Vec<Value> {
+        let listed = tokio::time::timeout(Duration::from_secs(3), self.listing(&desk.desk_id));
+        let Ok(Some(result)) = listed.await else {
+            return Vec::new();
+        };
         let meta = &result["_meta"];
-        let grant = meta["grant"].as_str().filter(|s| hands::uuid(s))?;
-        let policy: DeskPolicy = serde_json::from_value(meta["policy"].clone()).ok()?;
-        let project = linked::plain(meta["project"].as_str()?, 96);
-        let actions = result["tools"]
-            .as_array()?
-            .iter()
-            .filter_map(|tool| tool["name"].as_str())
-            .filter(|name| {
-                matches!(
-                    *name,
-                    "ls" | "read" | "search" | "edit" | "status" | "preview"
-                )
+        let mut offered = Vec::new();
+        let project = || {
+            let grant = meta["grant"].as_str().filter(|s| hands::uuid(s))?;
+            let policy: DeskPolicy = serde_json::from_value(meta["policy"].clone()).ok()?;
+            let project = linked::plain(meta["project"].as_str()?, 96);
+            let actions = known(&result["tools"]);
+            (!actions.is_empty() && !actions.contains(&"run")).then(|| {
+                json!({"desk":desk.desk_id,"name":desk.shown(),"grant":grant,"project":project,"policy":policy,"actions":actions})
             })
-            .take(6)
-            .collect::<Vec<_>>();
-        if actions.is_empty() {
-            return None;
-        }
-        Some(
-            json!({"desk":desk.desk_id,"name":desk.shown(),"grant":grant,"project":project,"policy":policy,"actions":actions}),
-        )
+        };
+        offered.extend(project());
+        let computer = || {
+            if self.room.links.takes(&desk.desk_id, linked::DESK_WORK) != Some(true) {
+                return None;
+            }
+            let grant = meta["work"]["grant"].as_str().filter(|s| hands::uuid(s))?;
+            let actions = known(&meta["work"]["tools"]);
+            actions.contains(&"run").then(|| {
+                json!({"desk":desk.desk_id,"name":desk.shown(),"grant":grant,"computer":true,"actions":actions})
+            })
+        };
+        offered.extend(computer());
+        offered
     }
 
     async fn execute(&self, input: &Input, desk: &str, grant: &str) -> Result<Value, String> {
@@ -261,7 +294,7 @@ impl UserCall<'_> {
             .map_err(|e| format!("{e} Operation {id}."))?;
         let mut response = self.request(input, desk, &id).await.map_err(|e| {
             format!(
-                "{e} Operation {id}. Check status on the same desk. Never repeat an uncertain edit."
+                "{e} Operation {id}. Check status on the same desk. Never repeat an uncertain edit or command."
             )
         })?;
         let result = response["structuredContent"].take();
@@ -292,6 +325,7 @@ impl UserCall<'_> {
         } else {
             let receipt: crate::tools::desk::Receipt =
                 serde_json::from_value(result).map_err(|_| INVALID)?;
+            let ran = matches!(input, Input::Run { .. });
             if receipt.target.desk != desk
                 || receipt.target.grant != grant
                 || receipt.path != input.path()
@@ -303,7 +337,11 @@ impl UserCall<'_> {
             {
                 return Err(INVALID.into());
             }
-            json!({"desk":desk,"operation":id,"path":receipt.path,"action":input.name(),"text":receipt.text})
+            if ran {
+                json!({"desk":desk,"operation":id,"action":"run","output":receipt.text})
+            } else {
+                json!({"desk":desk,"operation":id,"path":receipt.path,"action":input.name(),"text":receipt.text})
+            }
         };
         journal.finish(&id, "done")?;
         Ok(value)

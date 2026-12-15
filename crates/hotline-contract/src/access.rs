@@ -1,5 +1,6 @@
 //! Desk access is granted on the computer that supplies it. These views
-//! are for that computer's own window. None travel in the public roster.
+//! are for that computer's own window, and the one card for the seats that
+//! may answer it. None travel in the public roster.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -57,24 +58,80 @@ pub struct DeskOperation {
     pub pending: bool,
 }
 
+/// What this computer lets teammates on other desks do, for its own window.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskAccess {
-    pub preview_available: bool,
-    pub choices: Vec<DeskTeammate>,
+    /// "Let teammates on other desks work here". Off until the person
+    /// turns it on, on this computer or their own phone.
+    pub allowed: bool,
+    /// The teammates the person answered Always allow for. Kept while the
+    /// switch is off, and counted only while it is on.
+    pub always: Vec<DeskAlways>,
+    /// Folder grants saved before the switch. They work as they did.
     pub grants: Vec<DeskGrant>,
     pub active: Vec<DeskOperation>,
     pub recent: Vec<DeskOutcome>,
 }
 
+/// One finished or uncertain operation, named as this desk knows the
+/// teammate. `folder` is the granted folder, or none for the whole computer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskOutcome {
     pub id: String,
-    pub grant: String,
+    pub name: String,
+    pub desk_name: String,
+    pub folder: Option<String>,
     pub action: String,
     pub state: String,
     pub at: i64,
+}
+
+/// A teammate on another desk the person answered Always allow for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskAlways {
+    pub id: String,
+    pub desk_id: String,
+    pub persona_id: String,
+    pub name: String,
+    pub desk_name: String,
+}
+
+/// A teammate on another desk asking to work on this computer: the one
+/// card the person answers. Its id is the waiting operation's, so an answer
+/// is for exactly what the card showed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskAsk {
+    pub id: String,
+    pub desk_id: String,
+    pub persona_id: String,
+    pub name: String,
+    pub desk_name: String,
+    /// `run`, `read`, `ls`, `search`, `edit` or `preview`.
+    pub action: String,
+    /// The command, or the file or folder, as the teammate sent it.
+    pub text: String,
+    /// How many more operations from this teammate wait on this card.
+    pub more: u32,
+    pub at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum DeskAnswer {
+    /// Refuses what waits on the card. A later ask raises a card again.
+    Deny,
+    /// Runs the one operation the card shows. The next asks again.
+    Once,
+    /// Runs what waits, and this teammate works here without a card until
+    /// it is removed from the list.
+    Always,
 }

@@ -65,9 +65,7 @@ impl Trial {
         let choice = self
             .studio
             .remote
-            .desk_access()
-            .unwrap()
-            .choices
+            .desk_teammates()
             .into_iter()
             .find(|c| c.persona_id == "bob")
             .unwrap();
@@ -350,6 +348,7 @@ mod clients;
 mod continuity;
 mod in_process;
 mod processes;
+mod work;
 
 #[tokio::test]
 async fn the_native_agy_approval_mode_cannot_widen_a_remote_project_grant() {
@@ -396,7 +395,10 @@ async fn dropping_a_member_with_a_pending_edit_also_retires_the_grant() {
     assert!(t.studio.remote.decide_project(&waiting, true).is_err());
     let access = t.studio.remote.desk_access().unwrap();
     assert_eq!(access.grants, [] as [DeskGrant; 0]);
-    assert_eq!(access.choices, [] as [crate::contract::DeskTeammate; 0]);
+    assert_eq!(
+        t.studio.remote.desk_teammates(),
+        [] as [crate::contract::DeskTeammate; 0]
+    );
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
         ".padding(8)"

@@ -2770,6 +2770,7 @@ it lets a colleague use another's tools.
 - **Remote tools.** The restricted MCP dispatcher separates project
   operations, isolated computers and Home transfers. Each has a separate
   authorization path. See [Project tools across a Space](#project-tools-across-a-space),
+  [Working on another desk](#working-on-another-desk),
   [Space computer placement](#space-computer-placement) and
   [Moving Home](#moving-home).
 - **Roster and delivery.** A published roster is cut to `LinkedTeammate`'s fields
@@ -5815,9 +5816,10 @@ subagent and delegated work. Its capability ends on interruption. A
 harness's permission mode, including Antigravity Always approve, has no
 authority over another desk's local consent.
 
-Membership alone confers no project access. The grant binds both admissions,
+Membership alone confers no project access. A folder grant saved before
+[Working on another desk](#working-on-another-desk) binds both admissions,
 Space root, both desk identities, the teammate and the original folder's
-filesystem identity. Approval commands and the activity view are restricted
+filesystem identity. A folder grant's approval commands and the activity view are restricted
 to the receiving local desktop, including when the UI is viewing a server.
 Removing a member or replacing an admission invalidates its grants. A
 stopped connection cannot transfer a question to its successor. The
@@ -5861,6 +5863,54 @@ one ignored test. The client gets a disposable profile and local model
 responses, with network access limited to loopback. These tests exercise
 tool arguments, routing and results. They cannot establish how a paid
 model would choose to use the tools.
+
+### Working on another desk
+
+- Default off. `desks.work` turns it on for this desk only, and only from
+  the desk's own window or the owner's phone. A desktop paired as owner,
+  a companion phone, an older owner grant and a linked desk are refused.
+  A server refuses it for everyone. No frame on a desk link reads or
+  writes the switch.
+- The source of every grant is the person's answer to a card on the desk
+  that is worked on. `desks.answer` and the `deskAsks` view are open to
+  that desk's own window, the owner's phone and a desktop paired as
+  owner, so the card can be answered where the person is talking to the
+  teammate. A companion phone, an older owner grant and a linked desk
+  get neither. The asking desk never carries the card or the answer: a
+  window reads it from the worked-on desk over its own seat there.
+- The receiver checks, for every request: the switch, the Space root,
+  both signed admissions, the peer's key, that both desks announce
+  `desk-work-v1`, that the teammate is on the peer's roster and not
+  archived, the live link generation, and a 60-second consent window on
+  both clocks. Allow once covers the one operation the card showed.
+  Always allow is stored on the worked-on desk only, bound to those same
+  values, and adding the same keys again grants nothing.
+- Always allow ends on Remove, on a new admission of either desk, when
+  the member leaves the Space, and when the teammate leaves its desk's
+  roster or is archived. The list, Remove and the activity view stay in
+  the desk's own window. The switch off, Stop, Remove and a closed link
+  kill a running command's process group.
+- Residual risk. This is the widest thing a linked desk can be given: a
+  command runs as the desk's user with no sandbox, so an allowed
+  teammate reaches everything that user does, including files the file
+  adapter would refuse. The card shows the first command only; Always
+  allow covers every later one unseen. The desk verifies the peer desk
+  and its admission, not which model or prompt is behind the teammate,
+  so allow only a teammate on a desk you run. An answer from the phone
+  is the first standing grant a phone can make. Output returns to the
+  teammate's conversation and its provider. The journal keeps ids and
+  outcomes, never the command, so it cannot reconstruct what ran.
+
+| Invariant | Test |
+|---|---|
+| The switch is off until the person turns it on, and off refuses in one sentence | `remote/tests/link/members/project/work.rs` `the_switch_is_off_until_the_person_turns_it_on_and_off_refuses_in_one_sentence` |
+| A first ask raises one card; Allow once runs only what it showed; Deny refuses and a later ask raises a card again | `remote/tests/link/members/project/work.rs` `a_first_ask_raises_one_card_and_allow_once_runs_only_what_it_showed` |
+| A card nobody answers expires | `remote/tests/link/members/project/work.rs` `a_card_nobody_answers_expires_and_the_tool_says_so` |
+| Always allow survives a restart and ends on Remove, a new admission, a left roster or a removed member | `remote/tests/link/members/project/work.rs` `always_allow_survives_a_restart_and_ends_when_removed`, `a_new_admission_a_left_roster_or_a_removed_member_ends_always_allow`, `removing_the_asking_desk_from_the_space_ends_its_card_and_its_row` |
+| Nothing a linked desk sends turns the switch on or answers its own card | `remote/tests/link/members/project/work.rs` `nothing_a_linked_desk_sends_turns_the_switch_on_or_answers_its_own_card` |
+| A command is bounded and stops with the switch; a desk from before the word is sent none | `remote/tests/link/members/project/work.rs` `a_command_starts_in_the_home_folder_is_bounded_and_stops_with_the_switch`, `a_desk_from_before_the_word_is_neither_offered_nor_sent_a_command` |
+| A folder grant saved before the switch works as before | `remote/tests/link/members/project/work.rs` `a_saved_folder_grant_works_as_before_beside_the_switch` |
+| Only the desk's window and the owner's phone turn the switch; only they and a desktop paired as owner answer a card | `wire/tests/kinds.rs` `working_on_another_desk_is_switched_and_answered_only_by_the_persons_own_seats` |
 
 ### Space computer placement
 

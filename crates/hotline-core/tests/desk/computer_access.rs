@@ -29,7 +29,7 @@ async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
     assert_eq!(access["ok"], true, "{access}");
     assert_eq!(
         access["result"],
-        json!({"previewAvailable":cfg!(target_os="macos") && Path::new("/usr/bin/xcrun").exists(),"choices":[],"active":[],"grants":[],"recent":[]})
+        json!({"allowed":false,"always":[],"active":[],"grants":[],"recent":[]})
     );
     let sub = client.subscribe(json!({"view":"computerAccess"})).await;
     let first = client
@@ -40,8 +40,8 @@ async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
     assert_eq!(first["snapshot"], json!([]));
     for (cmd, params) in [
         (
-            "desks.grant",
-            json!({"teammate":{"name":"Bob","personaId":"bob","deskId":"fake","deskName":"Here","stamp":"unverified"},"folder":root.path(),"writable":true,"policy":"always"}),
+            "desks.answer",
+            json!({"ask":"not-waiting","answer":"always"}),
         ),
         (
             "desks.decide",
@@ -56,6 +56,16 @@ async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
         let reply = client.call(cmd, params).await;
         assert_eq!(reply["ok"], false, "{cmd}: {reply}");
     }
+    let asks = client.subscribe(json!({"view":"deskAsks"})).await;
+    let none = client
+        .next_where(Duration::from_secs(8), |frame| {
+            is_sub(frame, asks, "snapshot")
+        })
+        .await;
+    assert_eq!(none["snapshot"], json!([]));
+    let switch = client.call("desks.work", json!({})).await;
+    assert_eq!(switch["result"], json!({"allowed":false}), "{switch}");
+    assert!(!root.path().join("desk-work.json").exists());
     assert!(!root.path().join("desk-access.json").exists());
     assert!(!root.path().join("desk-operations.sqlite3").exists());
     running.abort();

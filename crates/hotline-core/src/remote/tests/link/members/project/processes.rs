@@ -393,9 +393,7 @@ async fn trial(test: &str, preview: bool) {
     let paired = server.pair(&studio).await;
     let choice = studio
         .remote
-        .desk_access()
-        .unwrap()
-        .choices
+        .desk_teammates()
         .into_iter()
         .find(|c| c.desk_id == paired.desk_id && c.persona_id == "bob")
         .unwrap();

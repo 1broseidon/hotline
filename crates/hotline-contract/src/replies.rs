@@ -208,6 +208,10 @@ pub enum ViewName {
     /// Pending and running operations on this computer. Local desktop only.
     #[serde(rename = "computerAccess")]
     ComputerAccess,
+    /// The cards of teammates on other desks asking to work on this
+    /// computer. Its own window, the owner's phone and a paired desktop.
+    #[serde(rename = "deskAsks")]
+    DeskAsks,
 }
 
 /// One row of the roster view: who the teammate is, the last thing either

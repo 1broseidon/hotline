@@ -3,7 +3,7 @@
 //! review. Neither desk repeats the action to find out what happened.
 //! No prompt, file contents, arguments, credentials or local paths here.
 
-use crate::{contract::DeskOutcome, session::now_ms};
+use crate::session::now_ms;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
@@ -113,21 +113,34 @@ impl Journal {
         Ok(())
     }
 
-    pub(crate) fn recent(&self) -> Result<Vec<DeskOutcome>, String> {
-        let mut q=self.0.prepare("SELECT id,grant_id,action,state,at FROM operations WHERE incoming=1 ORDER BY at DESC LIMIT 20").map_err(|_|FAILED)?;
+    pub(crate) fn recent(&self) -> Result<Vec<Recent>, String> {
+        let mut q=self.0.prepare("SELECT id,grant_id,peer,teammate,action,state,at FROM operations WHERE incoming=1 ORDER BY at DESC LIMIT 20").map_err(|_|FAILED)?;
         q.query_map([], |r| {
-            Ok(DeskOutcome {
+            Ok(Recent {
                 id: r.get(0)?,
                 grant: r.get(1)?,
-                action: r.get(2)?,
-                state: r.get(3)?,
-                at: r.get(4)?,
+                peer: r.get(2)?,
+                teammate: r.get(3)?,
+                action: r.get(4)?,
+                state: r.get(5)?,
+                at: r.get(6)?,
             })
         })
         .map_err(|_| FAILED)?
         .collect::<Result<_, _>>()
         .map_err(|_| FAILED.into())
     }
+}
+
+/// One incoming operation as the journal keeps it: ids and its outcome.
+pub(crate) struct Recent {
+    pub id: String,
+    pub grant: String,
+    pub peer: String,
+    pub teammate: String,
+    pub action: String,
+    pub state: String,
+    pub at: i64,
 }
 
 #[cfg(test)]

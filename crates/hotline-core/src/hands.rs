@@ -1,6 +1,8 @@
 //! The model-free part of a desk. The local MCP adapter and the private
 //! desk-to-desk gateway share a small set of tools. A client never chooses
-//! its caller, a local path outside its project, or a command to execute.
+//! its caller or a local path outside its project. It names a command to
+//! run only on a desk whose person turned on "Let teammates on other desks
+//! work here" and allowed that teammate (`remote/link/project/work.rs`).
 //! A single stable descriptor keeps remote discovery off session startup.
 pub(crate) mod journal;
 pub(crate) mod preview;
@@ -12,6 +14,13 @@ use uuid::Uuid;
 
 pub(crate) const DENIED: &str = "This desk has no matching computer access grant.";
 pub(crate) const INVALID: &str = "The desk tool request is incomplete or unsupported.";
+/// What a teammate reads when the desk it asked does not let teammates on
+/// other desks work there. Fixed, so no desk's own words reach an agent.
+pub(crate) const WORK_OFF: &str = "That desk does not let teammates on other desks work there. The person can turn it on in Settings, under Devices, on that desk.";
+pub(crate) const WORK_DENIED: &str =
+    "The person said no, so nothing ran. Ask them before you try again.";
+pub(crate) const WORK_UNANSWERED: &str =
+    "Nobody answered on that desk, so nothing ran. Tell the person, then try again when they ask.";
 pub(crate) const OFFLINE: &str =
     "This desk is unavailable. Do not substitute a local checkout or replay the action.";
 
@@ -57,7 +66,19 @@ pub(crate) enum Input {
         grant: String,
         operation: String,
     },
+    /// One command line on a desk that lets this teammate work there. It
+    /// starts in that desk's home folder unless `directory` names another.
+    Run {
+        desk: String,
+        grant: String,
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        directory: Option<String>,
+    },
 }
+
+/// The longest command line a teammate may send to another desk.
+const COMMAND_MAX: usize = 16 * 1024;
 
 impl Input {
     pub(crate) fn destination(&self) -> Option<(&str, &str)> {
@@ -68,7 +89,8 @@ impl Input {
             | Self::Read { desk, grant, .. }
             | Self::Search { desk, grant, .. }
             | Self::Edit { desk, grant, .. }
-            | Self::Status { desk, grant, .. } => Some((desk, grant)),
+            | Self::Status { desk, grant, .. }
+            | Self::Run { desk, grant, .. } => Some((desk, grant)),
         }
     }
 
@@ -81,12 +103,13 @@ impl Input {
             Self::Search { .. } => "search",
             Self::Edit { .. } => "edit",
             Self::Status { .. } => "status",
+            Self::Run { .. } => "run",
         }
     }
 
     pub(crate) fn path(&self) -> &str {
         match self {
-            Self::List {} | Self::Status { .. } => "",
+            Self::List {} | Self::Status { .. } | Self::Run { .. } => "",
             Self::Ls { path, .. }
             | Self::Preview { path, .. }
             | Self::Read { path, .. }
@@ -99,6 +122,7 @@ impl Input {
         match self {
             Self::Edit { old_text, .. } => old_text.clone(),
             Self::Search { pattern, .. } => pattern.clone(),
+            Self::Run { command, .. } => command.clone(),
             _ => String::new(),
         }
     }
@@ -141,6 +165,16 @@ impl Input {
             }
             Self::Search { pattern, .. } => !pattern.is_empty() && pattern.len() <= 1000,
             Self::Status { operation, .. } => uuid(operation),
+            Self::Run {
+                command, directory, ..
+            } => {
+                !command.trim().is_empty()
+                    && command.len() <= COMMAND_MAX
+                    && !command.contains('\0')
+                    && directory.as_ref().is_none_or(|d| {
+                        !d.is_empty() && d.len() <= 1024 && !d.chars().any(char::is_control)
+                    })
+            }
             Self::Read { .. } => !path.is_empty(),
             Self::Preview { .. } => std::path::Path::new(path)
                 .extension()
@@ -153,8 +187,10 @@ impl Input {
         Ok(())
     }
 
-    /// Use a new request id for reads. Repeating the same mutation in the
-    /// same user turn has the same id, even after a lost reply.
+    /// Use a new request id for reads. Repeating the same edit in the same
+    /// user turn has the same id, even after a lost reply. A command has a
+    /// new id each time, because the same line twice in a turn is ordinary
+    /// work; it is still sent once and never replayed.
     pub(crate) fn operation(&self, turn: &str) -> String {
         if matches!(self, Self::Edit { .. }) {
             let key = json!([turn, self]).to_string();
@@ -214,17 +250,21 @@ impl Message {
 
 /// Build the fixed schema from trusted names only. A peer cannot inject
 /// instructions into the home agent's tool descriptions.
-pub(crate) fn definitions(writable: bool, preview: bool) -> Vec<Value> {
+pub(crate) fn definitions(writable: bool, preview: bool, run: bool) -> Vec<Value> {
     let mut tools = Vec::new();
     for (name, extra) in [
-        ("ls", &["path"][..]),
+        ("run", &["command"][..]),
+        ("ls", &["path"]),
         ("read", &["path"]),
         ("preview", &["path"]),
         ("search", &["path", "pattern"]),
         ("edit", &["path", "old_text", "new_text"]),
         ("status", &["operation"]),
     ] {
-        if (name == "edit" && !writable) || (name == "preview" && !preview) {
+        if (name == "edit" && !writable)
+            || (name == "preview" && !preview)
+            || (name == "run" && !run)
+        {
             continue;
         }
         let fields = std::iter::once("grant")
@@ -233,6 +273,9 @@ pub(crate) fn definitions(writable: bool, preview: bool) -> Vec<Value> {
         let mut properties = serde_json::Map::new();
         for field in &fields {
             properties.insert(field.to_string(), json!({"type":"string"}));
+        }
+        if name == "run" {
+            properties.insert("directory".into(), json!({"type":"string"}));
         }
         tools.push(json!({"name":name,"inputSchema":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}}));
     }

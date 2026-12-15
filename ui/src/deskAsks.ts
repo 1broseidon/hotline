@@ -45,14 +45,15 @@ const FULL_SEAT = "agentSwitch";
  * on such a desk it offers only the asks in conversations the window has
  * open anyway, and the rail's amber still says who else waits. A desk that
  * has not answered the hello yet counts as a companion's until it does.
+ * `capability` asks the same of another word a hello grants.
  */
-export function useFullSeats(deskIds: readonly string[]): ReadonlySet<string> {
+export function useFullSeats(deskIds: readonly string[], capability: string = FULL_SEAT): ReadonlySet<string> {
 	const wanted = [...new Set(deskIds)].sort().join("\n");
 	const [full, setFull] = useState<ReadonlySet<string>>(NO_DESKS);
 	useEffect(() => {
 		const ids = wanted === "" ? [] : wanted.split("\n").filter((id) => spaceDesks().some((desk) => desk.id === id));
 		const read = () => {
-			const next = ids.filter((id) => wireFor(id).can(FULL_SEAT));
+			const next = ids.filter((id) => wireFor(id).can(capability));
 			setFull((known) => (known.size === next.length && next.every((id) => known.has(id)) ? known : new Set(next)));
 		};
 		const stops = ids.map((id) => wireFor(id).onConnection(read));
@@ -60,7 +61,7 @@ export function useFullSeats(deskIds: readonly string[]): ReadonlySet<string> {
 		return () => {
 			for (const stop of stops) stop();
 		};
-	}, [wanted]);
+	}, [wanted, capability]);
 	return full;
 }
 

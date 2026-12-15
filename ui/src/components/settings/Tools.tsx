@@ -16,7 +16,6 @@ import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
 import { SpaceToolsGroups } from "./SpaceTools";
 import { type Back, SettingsPage } from "./Page";
-import { ProjectFolders } from "../ComputerAccess";
 import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SplitRow, Switch, SwitchRow, TextKey } from "./Rows";
 
 type AuthMode = "none" | "oauth" | "bearer" | "header";
@@ -241,7 +240,6 @@ export function ToolsSection({
 			</Group>
 			<SpaceToolsGroups servers={servers} team={team} />
 			<WebSearchGroup web={web} onOpen={setSearch} />
-			<ProjectFolders />
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>
 	);

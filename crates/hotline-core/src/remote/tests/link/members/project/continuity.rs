@@ -200,8 +200,9 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
             knows_on(&studio, &id(&server), "Bob")
                 && studio
                     .remote
-                    .desk_access()
-                    .is_ok_and(|a| a.choices.iter().any(|c| c.persona_id == "bob"))
+                    .desk_teammates()
+                    .iter()
+                    .any(|c| c.persona_id == "bob")
         },
     )
     .await;

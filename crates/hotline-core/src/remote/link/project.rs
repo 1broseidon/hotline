@@ -1,13 +1,20 @@
 //! Local policy for model-free desk tools. Nothing in a peer's message
 //! selects a local folder, changes an approval or starts an agent here.
+//! Nor does one turn on "Let teammates on other desks work here", answer
+//! the card a first ask raises, or add a teammate to Always allowed: the
+//! switch and the answers arrive only over this desk's own wire, from the
+//! seats `wire/seat.rs` names, and a link's frame can only ask and wait.
 
 mod dispatch;
 mod execute;
+mod work;
 pub(super) use dispatch::Operations;
 
 use super::*;
+#[cfg(test)]
+use crate::contract::DeskTeammate;
 use crate::contract::{
-    DeskAccess, DeskGrant, DeskOperation, DeskPolicy, DeskTeammate, LinkSide, SpaceMemberKind,
+    DeskAccess, DeskGrant, DeskOperation, DeskOutcome, DeskPolicy, LinkSide, SpaceMemberKind,
 };
 use crate::hands::{
     self, DENIED, INVALID, Input,
@@ -48,6 +55,8 @@ struct Running {
     answer: Option<oneshot::Sender<bool>>,
     lease: CapabilityLease,
     stop: CancellationToken,
+    /// Runs under the desk's switch, not a saved folder grant.
+    work: bool,
 }
 
 impl Running {
@@ -69,6 +78,7 @@ pub(in crate::remote) struct Access {
     active: HashMap<String, Running>,
     watch: tokio::sync::watch::Sender<Vec<DeskOperation>>,
     mutations: Arc<Mutex<()>>,
+    work: work::Work,
 }
 
 impl Access {
@@ -102,13 +112,14 @@ impl Access {
         let contents = serde_json::to_vec(&grants).map_err(message)?;
         atomic_write(&root.join("desk-access.json"), &contents).map_err(message)?;
         self.active
-            .retain(|_, op| grants.iter().any(|g| g.view.id == op.view.grant));
+            .retain(|_, op| op.work || grants.iter().any(|g| g.view.id == op.view.grant));
         self.grants = Some(grants);
         self.publish();
         Ok(())
     }
 }
 
+#[cfg(test)]
 fn folder(path: &str, data: &Path) -> Result<(String, String), String> {
     let path = Path::new(path);
     let invalid =
@@ -202,6 +213,16 @@ impl Remote {
         ))
     }
 
+    /// The teammates a folder grant could be made for. Grants are no
+    /// longer made in the window; the tests make them as 0.53 did, to prove
+    /// a saved one still works.
+    #[cfg(test)]
+    pub(in crate::remote) fn desk_teammates(&self) -> Vec<DeskTeammate> {
+        let choices = self.desk_choices().unwrap_or_default();
+        choices.into_iter().map(|(choice, _)| choice).collect()
+    }
+
+    #[cfg(test)]
     fn desk_choices(&self) -> Result<Vec<(DeskTeammate, Binding)>, String> {
         let links = self.link_registry()?;
         let mut choices = Vec::new();
@@ -235,60 +256,94 @@ impl Remote {
         lock(&self.access).watch.subscribe()
     }
 
+    /// This desk's binding with `desk` as the member list has both now,
+    /// whether or not their link is up: what a saved answer or a journal
+    /// row is compared with to be shown.
+    fn standing_binding(&self, desk: &str) -> Option<Binding> {
+        let key = linked::confirmed_record(&self.agents().ok()?.log, desk)?.key?;
+        let (space, members, me) = self.membership()?;
+        let member = members.trusts(&key)?;
+        let local = members.trusts(&me)?;
+        (member.subject.id == desk && local.subject.id == self.status_desktop_id()).then(|| {
+            Binding {
+                space: space.id,
+                root: members.root().to_string(),
+                local: local.admission.clone(),
+                admission: member.admission.clone(),
+                key,
+                target: local.subject.id.clone(),
+            }
+        })
+    }
+
     pub(crate) fn desk_access(&self) -> Result<DeskAccess, String> {
-        let choices = self
-            .desk_choices()?
-            .into_iter()
-            .map(|(choice, _)| choice)
-            .collect();
-        // Retain offline grants, but never surface a previous Space, an
-        // expelled member, or the preceding admission of a rejoined desk.
-        let membership = self.membership();
-        let current = |g: &SavedGrant| {
-            membership.as_ref().is_some_and(|(space, members, me)| {
-                g.binding.space == space.id
-                    && g.binding.root == members.root()
-                    && members.trusts(me).is_some_and(|m| {
-                        m.admission == g.binding.local && m.subject.id == g.binding.target
-                    })
-                    && members.trusts(&g.binding.key).is_some_and(|m| {
-                        m.admission == g.binding.admission && m.subject.id == g.view.desk_id
-                    })
-            })
-        };
-        let (grants, active) = {
+        // Retain what was saved for an offline desk, but never surface a
+        // previous Space, an expelled member, or the preceding admission of
+        // a rejoined desk.
+        let current =
+            |binding: &Binding, desk: &str| self.standing_binding(desk).as_ref() == Some(binding);
+        let (allowed, always, grants, active) = {
             let mut access = lock(&self.access);
             let grants: Vec<_> = access
                 .load(&self.root)?
                 .iter()
-                .filter(|g| current(g))
+                .filter(|g| current(&g.binding, &g.view.desk_id))
                 .map(|g| g.view.clone())
                 .collect();
+            let (allowed, always) = access.work.shown(&self.root, current)?;
             let active = access
                 .visible()
                 .into_iter()
-                .filter(|op| grants.iter().any(|g| g.id == op.grant))
+                .filter(|op| op.folder.is_empty() || grants.iter().any(|g| g.id == op.grant))
                 .collect();
-            (grants, active)
+            (allowed, always, grants, active)
         };
-        let recent = if grants.is_empty() {
+        let recent = if grants.is_empty() && !allowed && always.is_empty() {
             vec![]
         } else {
-            Journal::open(&self.root)?
-                .recent()?
-                .into_iter()
-                .filter(|r| grants.iter().any(|g| g.id == r.grant))
-                .collect()
+            self.recent(&grants)?
         };
         Ok(DeskAccess {
-            preview_available: hands::preview::available(),
-            choices,
+            allowed,
+            always,
             grants,
             active,
             recent,
         })
     }
 
+    /// The last operations, each named as this desk knows its teammate. A
+    /// row is shown under a saved folder grant, or under the binding this
+    /// desk has with the asking desk now.
+    fn recent(&self, grants: &[DeskGrant]) -> Result<Vec<DeskOutcome>, String> {
+        let log = &self.agents()?.log;
+        let mut rows = Vec::new();
+        for row in Journal::open(&self.root)?.recent()? {
+            let folder = grants.iter().find(|g| g.id == row.grant);
+            let work = self
+                .standing_binding(&row.peer)
+                .is_some_and(|binding| work::id(&binding, &row.teammate) == row.grant);
+            if folder.is_none() && !work {
+                continue;
+            }
+            let (name, desk_name) = match folder {
+                Some(g) => (g.name.clone(), g.desk_name.clone()),
+                None => work::names(log, &row.peer, &row.teammate),
+            };
+            rows.push(DeskOutcome {
+                id: row.id,
+                name,
+                desk_name,
+                folder: folder.map(|g| g.folder.clone()),
+                action: row.action,
+                state: row.state,
+                at: row.at,
+            });
+        }
+        Ok(rows)
+    }
+
+    #[cfg(test)]
     pub(crate) fn grant_project(
         &self,
         choice: &DeskTeammate,
@@ -333,8 +388,13 @@ impl Remote {
         Ok(view)
     }
 
+    /// Removes a saved folder grant or an Always allowed teammate, and
+    /// ends what was running under it.
     pub(crate) fn revoke_project(&self, id: &str) -> Result<(), String> {
         let mut access = lock(&self.access);
+        if access.forget_always(&self.root, id)? {
+            return Ok(());
+        }
         let mut grants = access.load(&self.root)?.to_vec();
         grants.retain(|g| g.view.id != id);
         access.save(&self.root, grants)

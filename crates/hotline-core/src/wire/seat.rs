@@ -102,6 +102,21 @@ impl Seat {
             Command::SpacesMembers {} | Command::SpacesChatMove { .. } => {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
+            // "Let teammates on other desks work here" is set where the
+            // work would happen: at this desk's own window, or from the
+            // person's own phone. Another desk's window does not set it,
+            // nor a grant from before kinds, a companion or a link.
+            Command::DesksWork { .. } => {
+                return matches!(self, Seat::Desk | Seat::PhoneOwner);
+            }
+            // The card a first ask raises is answered by the person
+            // wherever they are: at this desk, on their own phone, or in
+            // the window of a desktop paired as owner, where the asking
+            // teammate's conversation is open. A companion does not make a
+            // standing grant, and a linked desk's frame is never an answer.
+            Command::DesksAnswer { .. } => {
+                return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
+            }
             _ => {}
         }
         // Discovery is the local desk's own (task-606): it looks on this
@@ -293,6 +308,12 @@ impl Seat {
     /// Why this seat may not run `command`, in words its person reads: for a
     /// card only the desk answers, where to answer it.
     pub(super) fn refusal(self, command: &Command) -> &'static str {
+        if matches!(command, Command::DesksWork { .. }) {
+            return WORK_AT_THE_DESK;
+        }
+        if matches!(command, Command::DesksAnswer { .. }) {
+            return ANSWER_AS_OWNER;
+        }
         if local_desk_only(command) {
             return ON_THAT_COMPUTER;
         }
@@ -340,6 +361,9 @@ impl Seat {
         }
         if matches!(self, Seat::Desk | Seat::Owner | Seat::DesktopOwner) {
             capabilities.push(DESK_LINKS);
+        }
+        if matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner) {
+            capabilities.push(DESK_ASKS);
         }
         if matches!(self, Seat::Desk | Seat::DesktopOwner) {
             capabilities.push(DESK_INVITATIONS);
@@ -426,6 +450,10 @@ impl Seat {
         if matches!(target, Target::View(ViewName::ComputerAccess)) {
             return self == Seat::Desk;
         }
+        // Read by the seats that may answer one (`Command::DesksAnswer`).
+        if matches!(target, Target::View(ViewName::DeskAsks)) {
+            return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
+        }
         match self {
             Seat::Desk | Seat::Owner | Seat::PhoneOwner | Seat::DesktopOwner => true,
             Seat::Link => false,
@@ -478,6 +506,18 @@ pub(super) const DESK_DISCOVERY: &str = "deskDiscovery";
 /// The capability of an owner's seat on a desk that has a member list.
 pub(super) const SPACE_MEMBERS: &str = "spaceMembers";
 
+/// What a seat that may not set "Let teammates on other desks work here"
+/// is told.
+pub(super) const WORK_AT_THE_DESK: &str = "Change this on that computer, or from your own phone.";
+
+/// What a seat that may not answer a teammate's ask to work here is told.
+pub(super) const ANSWER_AS_OWNER: &str =
+    "Answer this on that computer, from your own phone or from a desktop paired with it.";
+
+/// The capability of a seat that reads and answers the cards of teammates
+/// on other desks asking to work on this one.
+pub(super) const DESK_ASKS: &str = "deskAsks";
+
 /// What a seat away from the desk is told of discovery.
 pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";
 
@@ -491,7 +531,6 @@ pub(super) fn local_desk_only(command: &Command) -> bool {
             | Command::SpacesFinishHome { .. }
             | Command::SpacesCancelHome { .. }
             | Command::DesksAccess {}
-            | Command::DesksGrant { .. }
             | Command::DesksRevoke { .. }
             | Command::DesksDecide { .. }
             | Command::DesksStop { .. }

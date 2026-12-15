@@ -601,19 +601,6 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
 fn only_the_local_window_grants_and_only_a_link_carries_desk_calls() {
     let local = [
         Command::DesksAccess {},
-        Command::DesksGrant {
-            teammate: crate::contract::DeskTeammate {
-                desk_id: "server".into(),
-                persona_id: "bob".into(),
-                name: "Bob".into(),
-                desk_name: "Home".into(),
-                stamp: "stamp".into(),
-            },
-            folder: "project".into(),
-            writable: true,
-            preview: false,
-            policy: crate::contract::DeskPolicy::Always,
-        },
         Command::DesksRevoke { grant: "x".into() },
         Command::DesksDecide {
             operation: "x".into(),
@@ -651,6 +638,57 @@ fn only_the_local_window_grants_and_only_a_link_carries_desk_calls() {
         assert!(!seat.permits(&command));
     }
     assert!(Seat::Link.permits(&command));
+}
+
+/// The switch is set at the desk it is about or from the person's own
+/// phone. The card is answered and read by those two and a paired desktop's
+/// window. A companion, a grant from before kinds and a link do neither.
+#[test]
+fn working_on_another_desk_is_switched_and_answered_only_by_the_persons_own_seats() {
+    use crate::contract::{DeskAnswer, Target, ViewName};
+    let every = [
+        Seat::Desk,
+        Seat::Owner,
+        Seat::DesktopOwner,
+        Seat::PhoneOwner,
+        Seat::Phone,
+        Seat::Link,
+    ];
+    for allowed in [None, Some(true), Some(false)] {
+        let switch = Command::DesksWork { allowed };
+        for seat in every {
+            assert_eq!(
+                seat.permits(&switch),
+                matches!(seat, Seat::Desk | Seat::PhoneOwner),
+                "{seat:?} {allowed:?}"
+            );
+        }
+    }
+    for answer in [DeskAnswer::Deny, DeskAnswer::Once, DeskAnswer::Always] {
+        let card = Command::DesksAnswer {
+            ask: "x".into(),
+            answer,
+        };
+        for seat in every {
+            let may = matches!(seat, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
+            assert_eq!(seat.permits(&card), may, "{seat:?} {answer:?}");
+            assert_eq!(
+                seat.permits_sub(&Target::View(ViewName::DeskAsks)),
+                may,
+                "{seat:?}"
+            );
+            assert_eq!(seat.capabilities().contains(&"deskAsks"), may, "{seat:?}");
+        }
+    }
+    // The list, and removing a teammate from it, stay in the desk's own window.
+    for seat in every {
+        let local = seat == Seat::Desk;
+        assert_eq!(seat.permits(&Command::DesksAccess {}), local);
+        assert_eq!(
+            seat.permits(&Command::DesksRevoke { grant: "x".into() }),
+            local
+        );
+    }
 }
 
 #[test]

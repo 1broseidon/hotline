@@ -28,7 +28,6 @@ import type {
 	HomeStatus,
 	HomeChat,
 	HomePlan,
-	DeskGrant,
 	DeskDiscovery,
 	DeskLink,
 	Space,
@@ -200,7 +199,10 @@ type Results = {
 	"spaces.grantTool": SpaceToolGrant;
 	"spaces.revokeTool": null;
 	"desks.access": DeskAccess;
-	"desks.grant": DeskGrant;
+	/** "Let teammates on other desks work here": read, and set when `allowed` is given. */
+	"desks.work": { allowed: boolean };
+	/** The answer to a teammate's ask to work on this desk. */
+	"desks.answer": null;
 	"desks.revoke": null;
 	"desks.stop": null;
 	"desks.decide": null;

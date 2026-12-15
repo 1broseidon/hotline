@@ -383,15 +383,13 @@ pub(crate) async fn run(
             Ok(Value::Null)
         }
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
-        Command::DesksGrant {
-            teammate,
-            folder,
-            writable,
-            preview,
-            policy,
-        } => Ok(json!(
-            remote(parts)?.grant_project(&teammate, &folder, writable, preview, policy)?
-        )),
+        Command::DesksWork { allowed } => {
+            Ok(json!({"allowed": remote(parts)?.desk_work(allowed)?}))
+        }
+        Command::DesksAnswer { ask, answer } => {
+            remote(parts)?.answer_work(&ask, answer)?;
+            Ok(Value::Null)
+        }
         Command::DesksRevoke { grant } => {
             remote(parts)?.revoke_project(&grant)?;
             Ok(Value::Null)

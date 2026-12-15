@@ -1928,7 +1928,60 @@ The receiver supplies its own directory handle and rechecks access. A
 long approval runs independently of link maintenance. Disconnecting a
 generation cancels its requests and discards outstanding questions.
 
-Settings → Desks → Computer access belongs to the local desktop. A grant
+### Working on another desk: one switch and one card
+
+Decided 2026-12-14 on the owner's instruction: "one toggle in the devices
+view" and "a single allow / deny / always prompt that happens the first
+time an agent asks". It replaces the form that granted one folder to one
+teammate with a mode and two switches each.
+
+Settings → Devices has one switch on this desk's own group, off by
+default: "Let teammates on other desks work here". On, a teammate on
+another desk of the same Space can read and change files and run commands
+on this desktop through the same `use_desk` tool, which gains one action,
+`run`. Off, the desk does not list itself, and a request is refused with
+one sentence that says where the switch is. A server is not offered: only
+a desktop has a person at it.
+
+The teammate's first request raises one card on the desk it wants to work
+on: "Laszlo on Powerhouse wants to work on Mac Studio", with the first
+command or file as it was sent. The card stands in the Needs you line of
+every conversation in the windows that may answer it, and the owner's
+phone is sent a notice. Deny refuses what waits and keeps no record, so a
+later request asks again. Allow once runs the one operation shown, and the
+next one asks again. Always allow lets that teammate work with no card
+until it is removed. While a card waits, that teammate's other requests
+wait behind it and the card counts them. A card nobody answers ends after
+one minute, as a project question does, and the tool says nobody answered.
+
+Always allow is saved only on the desk that is worked on, in
+`desk-work.json`, bound to the Space root, both admissions, the peer's
+key and the teammate. Adding the same keys again grants nothing. A new
+admission on either side, the member leaving the Space, or the teammate
+leaving its desk's roster or being archived there ends it. A restart or
+a reconnect does not: only waiting cards and running operations end with
+their connection. Turning the switch off stops every running operation at
+once and leaves the list in place, unused, for when it is turned on again.
+
+A command runs as the desk's own user through the shell runner the local
+tools use, in the home folder unless the request names a directory. It
+has two minutes, and its output is cut to its last 60 KiB. Stop, the
+switch, Remove and a closed link end its whole process group. File
+actions keep the project adapter's filters and limits, with the home
+folder as their root. The journal records each operation's id, action and
+outcome and never the command or a path. Recent activity stands beside
+the switch.
+
+Both desks must announce `desk-work-v1`. A desk from before it is neither
+listed nor sent a command.
+
+Folder grants saved before the switch keep working unchanged and are
+listed under it as Project folders, each with Remove. No new one can be
+made.
+
+### Folder grants from before the switch
+
+A grant
 covers one folder for one teammate on one named peer. Changing the grant
 retires its previous id. Reads include a directory listing and literal
 search. Edits require a separate switch. An exact replacement must have
@@ -1936,8 +1989,10 @@ one match. A local activity view offers a one-time decision or Stop while
 a request runs. The two journals retain operation ids and outcomes so a
 lost response can be reconciled. The same edit in one turn has one id.
 
-On macOS the owner can also allow a SwiftUI preview. It always asks,
-including on an otherwise automatic grant. An approved request renders a
+On macOS a saved folder grant can also allow a SwiftUI preview. It always asks,
+including on an otherwise automatic grant. Under the switch, a teammate
+the person allowed can ask for a preview of a file in the home folder
+where Xcode is installed, with no second question. An approved request renders a
 single declarative file in a disposable simulator. The same conversation
 receives its screenshot as an ordinary attachment. The preview format in
 `examples/desk-preview/Header.swift` accepts literal text, simple stacks,

@@ -1514,6 +1514,9 @@ async fn session<S>(
                                 remote.members_heard(&key, members_root.as_deref(), records, reach, received["params"].get("home"), &mut members_heard);
                             }
                             list_moved |= members_sent.is_none() && received["cmd"] == "federation.roster";
+                            if received["cmd"] == "federation.roster" && let Some(root) = &members_root {
+                                remote.work_roster(&desk_id, &key, root);
+                            }
                         }
                     } else if let Some(answer) = received["id"].as_i64().and_then(|id| answers.remove(&id)) {
                         let _ = answer.send(if received["ok"] == true {

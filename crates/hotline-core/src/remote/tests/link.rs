@@ -74,10 +74,12 @@ async fn open_on(
     listener: std::net::TcpListener,
 ) -> Linked {
     let log = Log::open(root.path());
-    let room = Room::with_agents(
+    // No test desk finds the container runtime of the machine it runs on.
+    let room = Room::with_agents_and_computers(
         log.clone(),
         Arc::new(DeskKeys),
         Fake::new(answers("teammate")),
+        crate::computer::Computer::with_path(root.path().join("no-runtime")),
     );
     let desk = Arc::new(Desk::with_room(log.clone(), room.clone()));
     let remote = Remote::open_on(listener, root.path(), agents(&desk), store.clone()).unwrap();

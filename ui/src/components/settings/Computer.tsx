@@ -7,8 +7,8 @@ import { wire } from "../../wire";
 import { useActiveDesk, useDesks } from "../../desks";
 import { deskTagName, useLinkNames } from "../../deskLinks";
 import { useSpaceMembers } from "../../spaces";
-import { SpaceMachines } from "../SpaceMachines";
-import { clockTime } from "./format";
+import { HostRows, SpaceDesks, useSpaceComputers } from "../SpaceMachines";
+import { clockTime, ComputerWord } from "./format";
 import { Group, type Scope } from "./Group";
 import { SettingsPage } from "./Page";
 import { EmptyRow, FormRow, Glyph, OpenRow, Row, TextKey, Value } from "./Rows";
@@ -55,10 +55,13 @@ const CUSTOM_IMAGE = "custom";
 
 
 /**
- * Computers: a teammate's isolated computer. In a Space of several desks,
- * who has one and where it runs, then which desks offer one
- * (SpaceMachines.tsx). Then this desk's own part: which container runtime
- * wakes a teammate's desktop, and which image it wakes. Every runtime this machine could have is a row, the
+ * Computers: what a desk needs to run teammates' isolated computers, and
+ * nothing about any one teammate (where a teammate's computer runs is its
+ * own settings). The desk's own group: in a Space of several desks, the
+ * switch that lets teammates on the other desks run their computers here
+ * (SpaceMachines.tsx), then which container runtime wakes a teammate's
+ * desktop, and which image it wakes. After it, the Space's other desks,
+ * each as a row that says how it stands. Every runtime this machine could have is a row, the
  * missing ones greyed with two words for how, and an info key that opens
  * what the runtime said and what to do about it, so "no computer" is never
  * a mystery and never a paragraph. Automatic is the room's default and
@@ -236,6 +239,9 @@ export function ComputerSection({
 	const self = list?.desks.find((desk) => desk.self);
 	const across = list !== null && self !== undefined
 		&& (list.desks.length > 1 || list.records.some((record) => record.type === "desk" && record.subject.key !== self.key));
+	const hosts = useSpaceComputers(across ? list : null, desks);
+	// The switch is this computer's desk's own, so it stands in that desk's group.
+	const own = active?.kind !== "remote";
 
 	if (choosing) {
 		return (
@@ -305,9 +311,9 @@ export function ComputerSection({
 	// active desk), and the runtimes and releases are the desk's to read.
 	return (
 		<SettingsPage title="Computers" meta={meta} scope={where} docs="setup/computer/" onBack={onBack}>
-			{across && <SpaceMachines key={`computers-${list.space.id}`} list={list} desks={desks} />}
 			{/* The runtime and the image are one desk's: the one whose settings are open. */}
-			<Group title={!across ? "Teammate computers" : active?.kind === "remote" ? deskTagName(active, names) : "This desk"}>
+			<Group title={!across ? "Teammate computers" : own ? ComputerWord() : deskTagName(active, names)}>
+				{across && own && <HostRows hosts={hosts} />}
 				<OpenRow
 					glyph={blocked ? <Glyph state="warn" label="No runtime ready" /> : undefined}
 					title="Runtime"
@@ -349,6 +355,8 @@ export function ComputerSection({
 					</TextKey>
 				</Row>
 			</Group>
+			{across && !own && <Group title={ComputerWord()}><HostRows hosts={hosts} /></Group>}
+			{across && <SpaceDesks hosts={hosts} list={list} />}
 			{refusal}
 		</SettingsPage>
 	);

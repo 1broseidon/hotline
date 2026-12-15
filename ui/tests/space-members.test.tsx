@@ -512,7 +512,7 @@ test("a previous host can still manage its computer after the last peer leaves",
 	for (const restore of restores.splice(0).reverse()) restore();
 	left();
 	const computers = await desksPage(() => {}, undefined, "computers");
-	expect(computers.group("Desks")).not.toBeNull();
+	expect(computers.group("This browser")).not.toBeNull();
 	expect(computers.sent("spaces.computers").length).toBeGreaterThan(0);
 	await computers.act(async () => computers.root.unmount());
 	for (const restore of restores.splice(0).reverse()) restore();
@@ -601,19 +601,18 @@ test("Home is a tag on its desk's row, and moving it is in that row's menu, open
 	await act(async () => root.unmount());
 });
 
-test("Computers reads teammates first, then the desks that offer one, then this desk's runtime and image", async () => {
+test("Computers is this desk's switch, runtime and image, then the Space's other desks, and names no teammate", async () => {
 	const host = (id: string, key: string, name: string) => ({ id, admission: key, state: "available" as const, name });
 	computers = {
 		here: "studio", home: "studio", offering: true, root: KEYS.studio, space: "DFAM", hosted: [],
 		hosts: [host("studio", KEYS.studio, "Mac Studio"), host("powerhouse", KEYS.powerhouse, "Powerhouse")],
-		teammates: [{ id: "jane", name: "Jane", workload: null, enabled: false, reason: null, pin: null, host: null, own: false }],
 	};
 	const { container, root, group, act } = await desksPage(() => {}, undefined, "computers");
 	expect(container.querySelector(".set-title")?.textContent).toBe("Computers");
-	expect([...container.querySelectorAll("section.set-group")].map((one) => one.getAttribute("aria-label"))).toEqual(["Teammates", "Desks", "This desk"]);
-	expect(group("Teammates")!.querySelector('[aria-label="Computer for Jane"]')).not.toBeNull();
-	expect(group("Desks")!.querySelector('[aria-label="Offer a computer on Mac Studio"]')).not.toBeNull();
-	expect([...group("This desk")!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Runtime", "Image", "Releases"]);
+	expect([...container.querySelectorAll("section.set-group")].map((one) => one.getAttribute("aria-label"))).toEqual(["This browser", "In DFAM"]);
+	expect([...group("This browser")!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Run teammates’ computers here", "Runtime", "Image", "Releases"]);
+	expect([...group("In DFAM")!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Powerhouse"]);
+	expect(group("In DFAM")!.querySelector("input, button.picker")).toBeNull();
 	expect(container.textContent).not.toContain("Manage");
 	await act(async () => root.unmount());
 });

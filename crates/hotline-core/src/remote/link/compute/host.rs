@@ -81,7 +81,7 @@ impl Remote {
             .is_some_and(|r| r.iter().any(|p| p.persona_id == who))
     }
 
-    fn capacity_choice(&self) -> Result<Option<Runtime>, HostState> {
+    pub(super) fn capacity_choice(&self) -> Result<Option<Runtime>, HostState> {
         let agents = self.agents().map_err(|_| HostState::NotShared)?;
         Ok(crate::computer::preferred_runtime(&crate::room::settings(
             &agents.log,
@@ -131,12 +131,27 @@ impl Remote {
             return Err(DENIED.into());
         }
         if matches!(action, Action::Check) {
-            return Ok(Report::new(
-                self.capacity_for(a, id)
-                    .await
-                    .err()
-                    .unwrap_or(HostState::Available),
-            ));
+            let state = self
+                .capacity_for(a, id)
+                .await
+                .err()
+                .unwrap_or(HostState::Available);
+            // A controller from before this figure could not read it.
+            let reads = a.controller == a.host
+                || self
+                    .link_registry()?
+                    .takes(&a.controller.desk, linked::SPACE_ROOM)
+                    == Some(true);
+            let places = (reads && state == HostState::Available)
+                .then(|| self.catalogue().ok())
+                .flatten()
+                .map(|book| {
+                    u8::try_from(DISKS.saturating_sub(book.disks.len())).unwrap_or(u8::MAX)
+                });
+            return Ok(Report {
+                places,
+                ..Report::new(state)
+            });
         }
         if let Some(disk) = self.catalogue()?.disks.get(id)
             && (disk.who != who || &disk.authority != a)

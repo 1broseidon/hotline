@@ -572,6 +572,7 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             | Command::SpacesChatMove { .. }
             | Command::SpacesComputers {}
             | Command::SpacesOffer { .. }
+            | Command::SpacesPlacement { .. }
             | Command::SpacesPlace { .. }
             | Command::SpacesStopHosted { .. }
             | Command::SpacesResumeHosted { .. }
@@ -607,6 +608,7 @@ pub(super) fn desk_only(command: &Command) -> bool {
             | Command::DesksLink { .. }
             | Command::SpacesComputers {}
             | Command::SpacesOffer { .. }
+            | Command::SpacesPlacement { .. }
             | Command::SpacesPlace { .. }
             | Command::SpacesStopHosted { .. }
             | Command::SpacesResumeHosted { .. }

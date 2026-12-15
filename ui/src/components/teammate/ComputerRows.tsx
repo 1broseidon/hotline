@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useState, type KeyboardEvent } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState, type KeyboardEvent } from "react";
 import { type Capacity, CPU_STEP, MEMORY_STEP_MB, capacityNote, cpuCeiling, cpuLabel, memoryCeilingMb, memoryLabel, memoryMb, memorySpelling, snap } from "../../computer-limits";
 import type { ComputerMount, ComputerStatus, PersonaComputer, SnapshotAnswer } from "../../generated/contract";
 import { CloseIcon, PlayIcon, PlusIcon, StopIcon } from "../../icons";
@@ -54,11 +54,14 @@ export function ComputerRows({
 	personaId,
 	computer,
 	disabled,
+	place,
 	onChange,
 }: {
 	personaId: string;
 	computer: PersonaComputer | undefined;
 	disabled: boolean;
+	/** The desk it runs on, in a Space where it could run on another: the row under the switch. */
+	place?: ReactNode;
 	/** Sends the change, answering whether the desk took it, so a field can put back what it drew. */
 	onChange(computer: PersonaComputer): Promise<boolean>;
 }) {
@@ -275,6 +278,7 @@ export function ComputerRows({
 		<>
 			<div className="grouped">
 				<SwitchRow title="A computer of its own" about={COMPUTER_ABOUT} checked={current.enabled} disabled={disabled} onChange={(on) => void onChange({ ...current, enabled: on })} />
+				{place}
 				{desktop && (
 					<>
 						{/* A stopped desktop is one row: what it is, what Remove does, and Remove. */}

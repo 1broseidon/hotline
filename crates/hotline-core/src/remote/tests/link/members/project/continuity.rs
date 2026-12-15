@@ -232,7 +232,12 @@ async fn the_new_home_works_on_the_old_desk_and_uses_its_computer_only_by_fresh_
     t.allow(DeskMode::Never);
 
     let runtime = compute::fake(&t.studio).await;
-    let (bob, work) = compute::configure(&t.home, &plan.root, None).await;
+    // Chosen by hand: Automatic keeps a computer on the desk it lives on.
+    let studio = t
+        .home
+        .remote
+        .member_pin(&t.studio.remote.status_desktop_id());
+    let (bob, work) = compute::configure(&t.home, &plan.root, Some(studio)).await;
     assert_eq!(bob.id, "bob");
     assert!(t.home.remote.computer_route(&bob, &work).await.is_err());
     t.studio.remote.offer_space(&plan.root, true).await.unwrap();

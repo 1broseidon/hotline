@@ -696,7 +696,11 @@ fn only_an_owning_desktop_can_offer_or_assign_space_computers() {
             persona_id: "ada".into(),
             workload: None,
             pin: None,
+            here: false,
             enabled: true,
+        },
+        Command::SpacesPlacement {
+            persona_id: "ada".into(),
         },
         Command::SpacesOffer {
             root: "space".into(),

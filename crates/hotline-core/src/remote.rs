@@ -15,7 +15,7 @@ pub(crate) use found::fake;
 use link::ScreenViewer;
 mod link;
 pub(crate) use link::{
-    ComputeRoute, ProjectChannel, ScreenFrame, guard_home_restore, load_home_fence,
+    ComputeRoute, ProjectChannel, ScreenFrame, Wanted, guard_home_restore, load_home_fence,
 };
 pub mod members;
 mod network;

@@ -173,16 +173,25 @@ with this desk is there too, and how they reach it is Connection.
 in a folder on this Mac is Project folders, under Tools. No page or label
 says Room or Remote.
 
-The computer is two places. Settings › Computers is the Space's word:
-who has a computer and where it runs, which desks offer one, and then
-this desk's own part, the
+The computer is two places. Settings › Computers is about machines and
+names no teammate: this desk's own part first, one switch ("Run
+teammates' computers here") over the
 runtimes this machine could have as radio rows, the missing ones greyed
 with the sentence that names what is missing, and the image the desk
-wakes by default. The teammate's pane is that teammate's word: the switch,
-its own image, and one status row that reads the container every few
+wakes by default; then "In {Space}", each other desk as a row that is
+read, not set, its state a quiet value at the right ("Runs computers · 1
+running", "Not offered", "Offline"). The one control in that list is the
+same switch for a server this window owns, which has no window of its
+own. The teammate's pane is that teammate's word: the switch,
+"Runs on" when another desk in the Space could run its computer (a
+picker of Automatic, then the desks by name, its own first; a desk that
+cannot be chosen now is listed greyed with its reason only when it keeps
+this computer's files), one quiet line under it saying where the
+computer is now, its own image, and one status row that reads the container every few
 seconds while the pane is open — Open desktop and Stop while it runs,
-Remove once it has stopped. A capture on the tape is a thumbnail card that
-grows when pressed; it is evidence beside the words, not a message.
+Remove once it has stopped. Choosing a different desk by hand asks first
+in the system's own dialog, like every destructive question here. A
+capture on the tape is a thumbnail card that grows when pressed; it is evidence beside the words, not a message.
 
 Settings, New teammate, Keyboard shortcuts and About are panes in the
 conversation's place. Settings also takes the rail: its sections stand
@@ -620,6 +629,12 @@ there is one, and never in the row.
   desk in the tag, what ran in mono on the detail line, the outcome and
   time as its value, and Show, which opens the card's well under the row
   (`.set-ran`).
+
+- 2026-12-14 Where a computer runs (feat/space-computer-auto): Settings ›
+  Computers lost its per-teammate pickers and keeps only what a desk
+  provides; "Runs on" is a row on the teammate's Computer page. One
+  addition to a component: a `Choice` in a menu can be `disabled`, drawn
+  as the menu's existing disabled entry. No new CSS.
 
 - 2026-12-14 Settings around the Space (feat/space-settings): the rail's
   groups are the Space by its name, This desk, and App. Desks and Remote's

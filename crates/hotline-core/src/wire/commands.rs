@@ -349,26 +349,46 @@ pub(crate) async fn run(
             remote(parts)?.resume_hosted(&workload).await?;
             Ok(Value::Null)
         }
+        Command::SpacesPlacement { persona_id } => {
+            Ok(json!(remote(parts)?.computer_place(&persona_id).await?))
+        }
         Command::SpacesPlace {
             root,
             persona_id,
             workload,
             pin,
+            here,
             enabled,
         } => {
+            let wanted = match pin {
+                Some(desk) => crate::remote::Wanted::Desk(desk),
+                None if here => crate::remote::Wanted::Here,
+                None => crate::remote::Wanted::Automatic,
+            };
             let held = room.policy_update_lock().lock_owned().await;
             let current = persona::living(log, &persona_id)?;
-            let computer = remote(parts)?
-                .plan_computer(&root, &current, workload.as_deref(), pin, enabled)
+            let remote = remote(parts)?;
+            let placed = remote
+                .plan_computer(&root, &current, workload.as_deref(), wanted, enabled)
                 .await?;
-            persona::apply_persona_update_locked(
+            let saved = persona::apply_persona_update_locked(
                 log,
                 room,
                 &persona_id,
-                &json!({"computer":computer}),
+                &json!({"computer":placed.computer}),
                 held,
             )
-            .await
+            .await;
+            // The book follows the teammate's record, never ahead of it.
+            if saved.is_err()
+                && crate::room::roster(log)
+                    .iter()
+                    .find(|p| p.id == persona_id)
+                    .is_some_and(|p| p.computer == current.computer)
+            {
+                remote.unplace(placed.before)?;
+            }
+            saved
         }
         Command::SpacesTools {} => Ok(json!(remote(parts)?.space_tools().await?)),
         Command::SpacesShareTool { server, shared } => {

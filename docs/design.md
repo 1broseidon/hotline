@@ -2104,29 +2104,75 @@ The two journals still record each operation's id and outcome.
 
 ### An isolated computer belongs to one Space
 
-The placement picker appears under Desks after a second desk has
-joined. A previous host can still turn off its computer if its peer
-leaves. Merely opening Settings sends no capacity checks. Each desk can
-offer one running slot to its Space. The local window offers a desktop.
-A desktop owner can offer a headless server. Automatic prefers an
-offered peer and then the teammate's own desk. A pin waits for its exact
-member, including its admission.
+Settings → Computers holds what a desk provides and no teammate's name.
+A desk has one switch, "Run teammates' computers here", beside its
+runtime and image; under "In {Space}" each other desk is a row that is
+read and not set: its name, its kind, and whether it runs computers. A
+desktop owner sets the same switch for a headless server it owns from
+that list, because a server has no window of its own. A computer a desk
+hosts is named there by the desk it came from, never by the teammate.
+Each desk offers one running slot to its Space. A previous host can
+still turn off its computer if its peer leaves.
+
+Where one teammate's computer runs is that teammate's own setting, under
+Computer: "Runs on", Automatic or a desk by name. The row is absent
+while no other desk in the Space can run the computer or keeps its
+files, so a single desk sees what it always did. An earlier build put a
+per-teammate picker in Settings; that made the owner name every teammate
+in a pane about machines, and it is gone.
 
 A teammate's computer is placed by the desk the teammate lives on, not by
 Home. Beta 5 first routed every placement through Home, so a teammate on
 a server could only reach a local runtime there; the Space's computers
-belong to the Space's whole roster. A desktop window lists its own
-teammates and those on the servers it owns, each placed through that
-server's wire, and names the other desktops whose teammates are placed
-from their own windows. No placement or start begins while Home is
-moving, because the controlling team may be between desks. An offer saved
-by Beta 5 for one Home now covers the Space.
+belong to the Space's whole roster. No placement or start begins while
+Home is moving, because the controlling team may be between desks. An
+offer saved by Beta 5 for one Home now covers the Space.
 
-The controlling desk saves the selected member before asking it to start. Once assigned,
-the disk stays there even when stopped or unreachable. Choosing Automatic
-again keeps the disk. There is no automatic migration. The host can stop
-a workload locally and require a separate Resume before it runs again.
-Capacity and access to a desk's projects are independent decisions.
+Automatic is decided by that controlling desk, once. The teammate's own
+desk comes first when it has a container runtime, or when the computer
+has a custom image, mounted folders or shared credentials, which only
+its own desk can give it. Otherwise it is the offering desk with the
+shortest round trip on the desk link that is reachable, compatible and
+has room. Round trips within 10 ms of the shortest are one tie; a tie,
+and a desk never timed, go to the desk with the most room and then to
+the lower desk id, so the answer never depends on the order desks
+answered in. A desk that cannot take the computer is not a candidate
+however near it is.
+
+The round trip costs nothing of its own. A desk link already answers the
+first roster it is sent and a ping every 25 seconds; the controller
+times those answers and keeps a smoothed figure (seven parts old, one
+part new) in memory for the open link. No message, timer or file is
+added, and a restart starts the figure again. Room is the number of
+computers' disks the host can still keep, of its eight. The host adds it
+to the answer it already gives when asked how it stands, and only for a
+controller that says `space-room-v1`, since an older controller refuses
+a field it does not know. A host from before the word reports no room
+and ranks as having none: it is still chosen when it is the nearest, and
+loses only a tie. Desks are asked how they stand when Settings →
+Computers or a teammate's Computer page opens, after a change there, and
+when a computer starts; a Space at rest sends and writes nothing about
+computers.
+
+The controlling desk saves the selected member before asking it to
+start. Once assigned, the computer stays there even when stopped or
+unreachable: Automatic chooses a desk the first time and never again.
+There is no automatic migration, and when the assigned desk is away the
+teammate is told in one sentence and nothing starts anywhere else. A
+placement saved before Automatic existed stays exactly where it was. A
+teammate with a computer on its own desk and nothing chosen shows
+Automatic and stays on its own desk.
+
+A different desk is chosen only by hand, and the window asks first: the
+computer starts fresh on the new desk and its files stay on the old one.
+The controller checks the new desk can take it before touching the old
+one, then stops the old computer. It keeps the old desk's plan, so
+choosing that desk again returns to the files left there and never to a
+second empty disk; the question says which it will be. Files are never
+copied between desks. A phone cannot choose a desk, as before, so the
+row is not shown there. The host can stop a workload locally and require
+a separate Resume before it runs again. Capacity and access to a desk's
+projects are independent decisions.
 
 The session keeps its normal local computer gate. The gate carries
 bounded MCP requests over the encrypted desk link. The host supplies the

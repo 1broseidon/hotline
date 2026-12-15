@@ -53,6 +53,29 @@ describe("a thread's lines, whatever its kind", () => {
 		}
 	});
 
+	test("a quiet turn's report, said after all under its thoughts' ids, stands once where it was written, above the turn's quiet steps", () => {
+		const { runEnding, toBlocks } = transcriptFolds;
+		const user = { kind: "user", id: "u", ts: 1, text: "fix the build" } as TranscriptEvent;
+		const ended = { kind: "turn", id: "end", ts: 2, stopReason: "end_turn" } as TranscriptEvent;
+		const quietly = (id: string, text: string) => ({ kind: "thought", id, ts: 4, text, said: true }) as TranscriptEvent;
+		const before = [user, said("ack"), ended, quietly("look", "Checking what the helper built."), tool("s1", "completed"), quietly("m", "The fix is built."), quietly("m-2", "Shall I ship it?")];
+		const back = { kind: "turn", id: "back", ts: 9, stopReason: "end_turn", quiet: true } as TranscriptEvent;
+		const live = run([
+			{ type: "snapshot", items: before },
+			{ type: "event", item: said("m", "The fix is built.") },
+			{ type: "event", item: said("m-2", "Shall I ship it?") },
+			{ type: "event", item: back },
+		]);
+		const reloaded = run([{ type: "snapshot", items: [...before, said("m", "The fix is built."), said("m-2", "Shall I ship it?"), back] }]);
+		for (const held of [live, reloaded]) {
+			expect(held.events.map((one) => `${one.kind}:${one.id}`)).toEqual(["user:u", "agent:ack", "turn:end", "thought:look", "tool:s1", "agent:m", "agent:m-2", "turn:back"]);
+			const blocks = toBlocks(held.events);
+			expect(blocks.map((block) => (block.kind === "steps" ? `steps(${block.items.map((one) => one.id).join(",")})` : block.kind === "event" ? block.event.id : block.kind))).toEqual(["u", "ack", "end", "m", "m-2", "steps(look,s1)", "back"]);
+			const steps = blocks.find((block) => block.kind === "steps");
+			expect(steps?.kind === "steps" ? runEnding(held.events, steps.items) : null).toBe("quiet-written");
+		}
+	});
+
 	test("a full window may have more above it, a short one is the whole thread", () => {
 		const many = Array.from({ length: 200 }, (_, at) => said(`m${at}`));
 		expect(run([{ type: "snapshot", items: many }]).more).toBe(true);

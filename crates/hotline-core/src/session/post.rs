@@ -24,7 +24,10 @@
 //! quiet ([`Room::is_quiet`]) the DM's witness writes what the agent says as
 //! thinking, tells no phone and no call, and the turn may post once, as a
 //! job's may. The person's own line steered into it ends the quiet, and the
-//! rest of the turn answers them out loud (`session/dm.rs`).
+//! rest of the turn answers them out loud (`session/dm.rs`). A turn of work
+//! for the person that ends without a post in words has what it ended on
+//! written as chat after all, which is why a file it sent does not count as
+//! that post here ([`Room::has_posted_words`]).
 
 use super::{Room, Wired, lock, new_id, now_ms, timed};
 use crate::contract::{
@@ -360,6 +363,15 @@ impl Room {
         lock(&self.posting)
             .get(thread)
             .is_some_and(|turn| turn.posted)
+    }
+
+    /// Whether the turn in flight on `thread` has had its one post in words,
+    /// with `post_to_chat`. A file sent from a quiet turn takes the post too,
+    /// as the file it is, and leaves the turn its words.
+    pub(super) fn has_posted_words(&self, thread: &ThreadId) -> bool {
+        lock(&self.posting)
+            .get(thread)
+            .is_some_and(|turn| turn.posted && !turn.file_sent)
     }
 
     /// The post the gate let through, and the DM woken for it when asked.

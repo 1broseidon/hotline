@@ -41,6 +41,15 @@
 //!   post once, as a quiet job's may. The person's own line steered into it
 //!   ends the quiet, and the rest of the turn is a reply to them. A turn said
 //!   on a call is never made quiet: the person is on the line.
+//! - **A quiet turn's report.** Work for the person must not end with its
+//!   report unread, whether or not the agent heard Hotline's note on how to
+//!   post it. So a quiet turn of work coming back (`back` or `unprompted`,
+//!   and the rest of a turn after it parked; never the inbox's, an aside's
+//!   or a pick-up's) that ends done, for the person, without a post in
+//!   words, has the lines it ended on after its last tool written again as
+//!   chat under their own ids, and the phone told them as any reply
+//!   ([`Heard::report_to_the_person`]). What it said between its tools stays
+//!   its path, and a turn that ends on its tools says nothing.
 //! - **The pick-up.** A turn's end arms one quiet turn offering what the
 //!   teammate set aside in its inbox, once the conversation is idle
 //!   ([`super::inbox::PickUp`]); the beginning of any turn spends it, and the
@@ -79,6 +88,10 @@ pub(super) struct Hold {
     /// Nobody started the turn (the inbox, or work that came back): nobody
     /// reads it until the person speaks.
     quiet: bool,
+    /// The turn is the agent's own work coming back to it, not the inbox's,
+    /// an aside's or a pick-up's: what it ends on is a report
+    /// ([`Heard::reports`]).
+    reports: bool,
     /// The inbox items that woke a quiet turn: those its line offered, or
     /// those its index offered for the first time.
     woke: Vec<String>,
@@ -319,6 +332,7 @@ impl Occupant for Session {
             steered: Vec::new(),
             request,
             quiet: wired.quiet || returning,
+            reports: returning && !wired.quiet && !wired.wake,
             woke,
             offered,
             inline,
@@ -350,6 +364,8 @@ impl Occupant for Session {
             card: None,
             answering_a_question: held.request.is_some(),
             reaction: held.reaction,
+            reports: held.reports,
+            report: Vec::new(),
         };
         room.threads()
             .drive(
@@ -460,6 +476,15 @@ struct Heard<'a> {
     answering_a_question: bool,
     /// The person's emoji alone began the turn ([`Hold::reaction`]).
     reaction: bool,
+    /// What a quiet turn ends on is its report to the person: the turn is
+    /// work of the agent's own that came back (a command, a thread's post,
+    /// its harness's own helper), or the rest of a turn the person read
+    /// once it parked. An inbox's, an aside's or a pick-up's quiet turn is
+    /// not: nobody gave it work.
+    reports: bool,
+    /// What the quiet turn has written as thinking since its work last
+    /// moved on, as it was said: its report, if the turn ends here.
+    report: Vec<TranscriptEvent>,
 }
 
 impl Heard<'_> {
@@ -484,6 +509,41 @@ impl Heard<'_> {
     fn reacts_back(&self, text: &str) -> bool {
         self.reaction && super::marks::emoji_only(text)
     }
+
+    /// A quiet turn that reports ends, done: unless it posted, or the work
+    /// was a colleague's, the lines it ended on after its last tool are
+    /// what an ordinary turn would have shown as the reply. Each is written
+    /// again under its id as the message it was, so the tape's fold by id
+    /// puts it where its thought was, read once, live and after a reload,
+    /// and the phone is told it as any reply. A post in words is the turn's
+    /// whole say, and the words after it stay its path; a file it sent is
+    /// in front of the person as a file, and the words after it are still
+    /// its report.
+    fn report_to_the_person(&mut self) {
+        let report = std::mem::take(&mut self.report);
+        let thread = self.session.thread();
+        if !self.reports
+            || report.is_empty()
+            || self.room.has_posted_words(&thread)
+            || !self.room.works_for_person(&thread)
+        {
+            return;
+        }
+        let mut first = None;
+        let mut words = Vec::new();
+        for event in report {
+            if let TranscriptEvent::Agent { id, text, .. } = &event {
+                first.get_or_insert_with(|| id.clone());
+                words.push(text.trim().to_string());
+            }
+            self.room.append(self.session, event);
+        }
+        *lock(&self.session.glance) = first.map(|event_id| Glance {
+            event_id,
+            text: words.join("\n\n"),
+            before_wait: false,
+        });
+    }
 }
 
 impl Witness for Heard<'_> {
@@ -506,6 +566,15 @@ impl Witness for Heard<'_> {
         // again: a reply is a reply, but a tool, a thought or a card is work.
         if works(update) {
             room.await_subagents(session, false);
+        }
+        // A report is what the turn says after its work: a tool that does
+        // work, or a park, starts the next stretch of it.
+        match update {
+            Update::ToolCall { title, kind, .. } if !super::narration::keeps_books(title, kind) => {
+                self.report.clear();
+            }
+            Update::Parked => self.report.clear(),
+            _ => {}
         }
         match update {
             // The words are told to `delta`; the message that follows makes
@@ -587,7 +656,10 @@ impl Witness for Heard<'_> {
                 // coming back, which nobody waits on, so the rest of the turn
                 // is quiet until the person speaks into it. A colleague's
                 // question is answered to them, and a call hears its turn.
+                // What it ends on then is a report on the person's work,
+                // unless the turn was quiet already.
                 if !self.answering_a_question && self.on_call().is_none() {
+                    self.reports |= !self.quiet();
                     room.set_quiet(&session.thread(), true);
                 }
             }
@@ -668,8 +740,18 @@ impl Witness for Heard<'_> {
         {
             return;
         }
-        // A quiet turn's words are no reply: they are kept as thinking, the
-        // path under the turn, which no rail, phone or call takes as one.
+        if self.quiet() {
+            match &event {
+                TranscriptEvent::Agent { .. } => self.report.push(event.clone()),
+                TranscriptEvent::Turn { stop_reason, .. } if stop_reason == "end_turn" => {
+                    self.report_to_the_person();
+                }
+                _ => {}
+            }
+        }
+        // A quiet turn's words are kept as thinking, the path under the
+        // turn, which no rail, phone or call takes as a reply until the turn
+        // ends on them as a report.
         let event = match event {
             TranscriptEvent::Agent { id, ts, text, .. } if self.quiet() => {
                 TranscriptEvent::Thought {

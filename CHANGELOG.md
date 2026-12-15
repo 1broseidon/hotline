@@ -31,6 +31,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Control borders and radio dots line up on standard-density displays.
 - A teammate's report reaches the chat when it is followed by the teammate saying what the turn left behind. A turn that worked and then said nothing in the chat shows its last line as the reply, or says "Finished without a reply."
 - A message with a link, such as a sign-in, reaches the chat at once, even when the teammate keeps working or waits for you after it.
+- A teammate's reply after its own background helper or command finishes reaches the chat and your phone, as does what it says after sending you a file. Before, it stayed in the turn's steps unless the teammate posted it.
 
 ## [0.52.1] - 2026-12-11
 

@@ -119,21 +119,18 @@ async fn a_turn_left_open_only_for_subagents_reads_as_done_until_the_agent_works
     gate.add_permits(5);
     until_state(&room, "ada", SessionState::Ready).await;
     assert!(!room.info("ada").awaiting_subagents);
-    // What it says once the report woke it is a quiet turn's: its path,
-    // kept as said, and not a bubble (`quiet_returns.rs`).
+    // The rest of the turn is quiet once the report woke it, and what it
+    // ends on after its work is its report: a bubble, and the phone's one
+    // push, newer than the line said before the wait (`quiet_returns.rs`).
     let events = tape(&room, "ada");
     let after = events
         .iter()
         .find(|event| event["id"] == "m-after")
         .expect("the words after the work are on the tape");
-    assert_eq!(after["kind"], "thought");
-    assert_eq!(after["said"], true);
+    assert_eq!(after["kind"], "agent");
     let sent = pushed(&room, 1).await;
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(
-        sent[0]["body"],
-        "The lift is in crane.rs; a subagent is checking the edge cases."
-    );
+    assert_eq!(sent[0]["body"], "Fixed both edge cases.");
 }
 
 /// Waits for the phone to have been sent `count` pushes, and a moment more
@@ -190,8 +187,8 @@ async fn parked_after(room: &Room, id: &str) {
 
 /// A teammate that starts four helpers and waits on them, saying a line as
 /// some report, is one notification on the phone: nothing while the turn
-/// waits, and when it is over, the last thing of the turn the person read.
-/// What it says after the wait is quiet, so that is its reply before it.
+/// waits, and when it is over, its report. What it says after each wait is
+/// quiet, and only what it ends on is the report.
 #[tokio::test]
 async fn a_turn_that_waits_on_its_helpers_reaches_the_phone_once_with_its_reply() {
     let turn = vec![
@@ -239,8 +236,21 @@ async fn a_turn_that_waits_on_its_helpers_reaches_the_phone_once_with_its_reply(
     until_state(&room, "ada", SessionState::Ready).await;
     let sent = pushed(&room, 1).await;
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0]["body"], "Four helpers are comparing the tools.");
+    assert_eq!(
+        sent[0]["body"],
+        "Comparison chart of 16 agent tools is ready."
+    );
     assert!(sent[0].get("categoryId").is_none(), "{sent:?}");
+    let kinds: Vec<Value> = ["m-start", "m-one", "m-two", "m-done"]
+        .iter()
+        .map(|id| {
+            tape(&room, "ada")
+                .into_iter()
+                .find(|event| event["id"] == *id)
+                .map_or(Value::Null, |event| event["kind"].clone())
+        })
+        .collect();
+    assert_eq!(kinds, ["agent", "thought", "thought", "agent"]);
 }
 
 /// A card raised while the turn waits on its helpers needs the person now, so
@@ -453,10 +463,11 @@ async fn a_turn_with_other_work_open_or_no_subagents_reads_as_working() {
 }
 
 /// What a teammate says about work it left running, once its turn is over,
-/// is a quiet turn: the teammate is shown working while it says it, and its
-/// words are the turn's path, which no phone is told (`quiet_returns.rs`).
+/// is a quiet turn: the teammate is shown working while it says it, and
+/// what it ends on is its report, a bubble the phone is told
+/// (`quiet_returns.rs`).
 #[tokio::test]
-async fn work_the_agent_started_itself_shows_it_working_and_keeps_its_words_as_its_path() {
+async fn work_the_agent_started_itself_shows_it_working_and_ends_on_its_report() {
     let (scripted, unprompted) = Scripted::new(spoken_turn()).with_unprompted();
     let room = room("unprompted", Fake::new(scripted));
     std::fs::write(
@@ -503,18 +514,17 @@ async fn work_the_agent_started_itself_shows_it_working_and_keeps_its_words_as_i
         .unwrap();
     drop(sender);
 
-    let events = settled(&room, "ada", 1).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    let events = settled(&room, "ada", 2).await;
     assert!(
         events
             .iter()
-            .any(|event| event["text"] == "The build passed."
-                && event["kind"] == "thought"
-                && event["said"] == true),
+            .any(|event| event["text"] == "The build passed." && event["kind"] == "agent"),
         "{events:?}"
     );
-    until_state(&room, "ada", SessionState::Ready).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(lock(&room.push.sent).is_empty(), "no push");
+    let sent = pushed(&room, 1).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["body"], "The build passed.");
 }
 
 /// A message sent while the teammate answers its own work waits for that

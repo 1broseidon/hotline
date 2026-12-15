@@ -54,7 +54,9 @@
 //! A turn that said nothing at all after its work leaves one quiet notice.
 //! Whether anybody waits is the witness's to say
 //! ([`super::runner::Witness::awaited`]): a quiet turn, a reaction's, a run's
-//! and a job's firing keep their silence.
+//! and a job's firing keep their silence. A quiet turn of work that came
+//! back for the person has its own rule for what it ends on, by the same
+//! ids, in the main conversation's witness (`session/dm.rs`).
 
 use crate::contract::NoticeLevel;
 use crate::driver::{MessageKind, Update};
@@ -172,7 +174,7 @@ impl Voice {
                 if tool(&["react"]) {
                     self.owed = false;
                 }
-                let mut out = if tool(&BOOKS) {
+                let mut out = if keeps_books(&title, &kind) {
                     Vec::new()
                 } else {
                     self.worked = true;
@@ -313,6 +315,13 @@ impl Voice {
             }
         }
     }
+}
+
+/// Whether a tool call only keeps the conversation's books ([`BOOKS`]):
+/// the work has not moved on, so the line before it is still read by what
+/// comes after it.
+pub(super) fn keeps_books(title: &str, kind: &str) -> bool {
+    BOOKS.iter().any(|name| names_tool(title, kind, name))
 }
 
 /// Whether a tool call is Hotline's `name`: Hotline Agent names it by its

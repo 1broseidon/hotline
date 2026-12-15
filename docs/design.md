@@ -731,6 +731,20 @@ under that line's own id so it is read once, or leaves the notice
 "Finished without a reply." Nothing is asked of the model and no request
 is added (`session/narration.rs`, [sessions.md](sessions.md)).
 
+Work for the person never ends with its report unread (George,
+2026-12-15). Three times in one day a Claude Code teammate's own helper or
+background command finished, the teammate checked the work and wrote the
+person a reply, and the person saw nothing: the turn was quiet, Hotline's
+note on posting never reached the agent, and every word was kept as the
+turn's path; after a `send_file` only the caption arrived. The fix is
+Hotline's, not the agent's: a quiet turn of work coming back (a command,
+a thread's post, the agent's own work, the rest of a parked turn), for the
+person, that ends without a post in words has the lines it ended on after
+its last tool written as chat under their own ids, and pushed as any reply.
+The inbox's quiet turns, pick-ups, asides' wakes and a colleague's work stay
+silent, a post stays the turn's one say, and the rule reads position, not
+words ([sessions.md](sessions.md#a-quiet-return)).
+
 The bar is never bare while the teammate works (George, 2026-11-13). A
 mark with no words beside it read as broken, most of all through a long wait
 on a helper, and most turns on every harness declare nothing. So the words

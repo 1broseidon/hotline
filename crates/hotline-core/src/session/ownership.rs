@@ -64,6 +64,14 @@ impl Room {
             .map_or_else(WorkFor::default, |turn| turn.work_for.clone())
     }
 
+    /// Whether the work of the turn in flight on `thread` is the person's:
+    /// no colleague's item is behind it, open or answered in this turn.
+    pub(super) fn works_for_person(&self, thread: &ThreadId) -> bool {
+        lock(&self.posting).get(thread).is_some_and(|turn| {
+            *turn.answered_for.as_ref().unwrap_or(&turn.work_for) == WorkFor::Person
+        })
+    }
+
     pub(crate) fn set_work_for(&self, thread: &ThreadId, owner: WorkFor) {
         let private_work = owner.item().is_some();
         {

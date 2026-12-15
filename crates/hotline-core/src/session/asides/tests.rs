@@ -209,6 +209,32 @@ async fn nudges_wake_an_idle_teammate_once_and_a_busy_one_when_its_turn_ends() {
     assert!(agents.told()[1].contains("busy"), "{}", agents.told()[1]);
 }
 
+/// The turn a nudge wakes is no work coming back to the teammate: what it
+/// ends on stays its path, said quietly, and nothing reaches the chat or
+/// the phone. Only a post would.
+#[tokio::test]
+async fn a_nudges_wake_ends_on_its_path_and_tells_nobody() {
+    let (room, agents) = room("aside-nudge-quiet");
+    crate::session::tests::pair_a_phone(&room);
+    let session = bob_at_rest(&room).await;
+    assert!(leave(
+        &room,
+        &from_source("pr", "a pull request was opened", AsideLevel::Nudge)
+    ));
+    until("bob woke", || agents.told().len() == 1).await;
+    until("bob is at rest again", || !lock(&session.turns).running).await;
+    let said = room
+        .tape("bob")
+        .into_iter()
+        .find(|event| event["id"] == "said-0")
+        .expect("the wake's words are on the tape");
+    assert_eq!(said["kind"], "thought", "{said}");
+    assert_eq!(said["said"], true, "{said}");
+    assert!(chat(&room, "bob").is_empty(), "{:?}", chat(&room, "bob"));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(lock(&room.push.sent).is_empty(), "no push");
+}
+
 #[tokio::test]
 async fn a_person_aside_raises_a_card_on_the_teammates_conversation_and_is_heard_too() {
     let (room, agents) = room("aside-person");

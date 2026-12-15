@@ -512,7 +512,8 @@ and was not begun by the person's emoji alone; in a work thread, a turn that
 answers a line the person wrote there, unless it is work asked on a live
 call, whose result has its own words for this. Quiet turns, runs, jobs'
 firings, a turn the person stopped and one that failed or was refused are
-unchanged.
+unchanged; a quiet turn of work coming back for the person has a rule of
+its own, by the same id ([A quiet return](#a-quiet-return)).
 
 ### Subagents
 
@@ -708,9 +709,11 @@ the house style and the `post_to_chat` texts say it for that case.
 ### A quiet return
 
 A turn of the main conversation that nobody started is quiet, as the one
-the inbox wakes is ([the quiet turn](#the-inbox)): nobody reads its words,
-and the person hears only its one `post_to_chat`. Hotline knows such a turn
-without asking the model, on either agent:
+the inbox wakes is ([the quiet turn](#the-inbox)): nobody reads its words
+while it works, and the person hears its one `post_to_chat`, or, when the
+work was theirs and it posted nothing, the report it ends on (below).
+Hotline knows such a turn without
+asking the model, on either agent:
 
 - a line of Hotline's that work came back begins (`Wired::back`): a command
   left running that ended, the asides' wake (`asides.rs`, whose line says
@@ -782,13 +785,60 @@ ordinary turn of its own, since no prompt is open to steer into.
 
 The words are not lost when the teammate writes its news instead of posting
 it. The turn draws as any turn does, its line under the last bubble the
-person read (its time, and what it left behind) with nothing new in the
-chat, and that line opens the turn's path, where each `said` line stands
-whole where it was written, in the teammate's ink, not folded under
-Thinking: in the pane beside the conversation, and in place in a thread or
-a run (`ui/src/outcomes.ts`, `Steps.tsx`, `Trail.tsx`). A client that does
-not know `said` reads those lines as thinking, as it read a quiet turn's
-words before.
+person read (its time, and what it left behind), and that line opens the
+turn's path, where each `said` line stands whole where it was written, in
+the teammate's ink, not folded under Thinking: in the pane beside the
+conversation, and in place in a thread or a run (`ui/src/outcomes.ts`,
+`Steps.tsx`, `Trail.tsx`). A client that does not know `said` reads those
+lines as thinking, as it read a quiet turn's words before.
+
+**Its report.** Work a teammate did for the person must not end with its
+report unread (George, 2026-12-15), and Hotline cannot count on the agent
+knowing to post it: for an ACP agent the note on how is offered once,
+through the steering extension, and a harness may refuse it, and an agent
+that never hears it writes its reply as text, as its instructions ask when
+work for the person comes back. So the rule reads where the words fell,
+never what they say. When a quiet
+turn ends on `end_turn` and
+
+- it is work coming back to the teammate: a line of Hotline's that work
+  came back begins (a command that ended, a thread's post that wakes the
+  main conversation), the agent's own work between turns (`unprompted`),
+  or the rest of a turn the person read once it parked; not a turn the
+  inbox, a pick-up or an aside's wake began, which nobody gave work;
+- the work is the person's (`Room::works_for_person`, the turn's owner,
+  `session/ownership.rs`): not a colleague's, neither the one that began
+  the turn nor one answered in it; work for several that came back together
+  is the person's;
+- and it did not post in words (`Room::has_posted_words`): a `post_to_chat`
+  is the turn's whole say, and what it writes after one stays its path,
+  so an agent that posts and then says the same in words is heard once; a
+  file it sent took the turn's one post as a file, and leaves it its words,
+
+then the lines it ended on after its last tool are its report, as an
+ordinary turn would have shown them: every bubble of every message it wrote
+after the last call that does work (Hotline's `activity`, `outcome` and
+`react` keep the books and do not count, as in
+[Pacing](#pacing)'s narration rule), and none before it. Each is written
+again under its own id as the `agent` line it was
+(`Heard::report_to_the_person`, `session/dm.rs`), so the tape's fold by id
+puts it where its thought was: read once, in the chat, on the desk and the
+phone, live and after a reload, while what it said between its tools stays
+its path and the turn's line stays `quiet`. The report is the turn's glance,
+as a reply is: at the turn's end it is offered to a live desk call, which
+says it as a delivery, and pushed to the phone otherwise
+(`Room::send_glance`); a park's older line is dropped for it. A turn said on
+a call to the teammate is never quiet and has no report to promote; a quiet
+turn of the agent's own work during a call to it is pushed, as its post
+would be. A quiet turn that ends on its tools, or is stopped or fails,
+says nothing more, and leaves no "Finished without a reply.": nobody waits
+on it. Words the agent meant only for its own books, when they are the last
+it wrote, reach the chat too: there is no telling them apart without
+reading them, and a lost report is the worse mistake.
+
+Hotline's note still tells the agent that its reply does not reach the
+chat and to post once; an agent that heard it and posted is heard once, and
+one that never heard it is heard by its report.
 
 ### A turn left open for its subagents
 
@@ -827,8 +877,9 @@ one notification, not five. At the park the line is offered to a call alone
 says later replaces it. At the turn's end the push carries the last thing it
 said, which is its line from before the wait when it said nothing after
 (`Room::send_glance`); what it says after the wait is quiet
-([A quiet return](#a-quiet-return)), so that line is what the phone hears,
-unless the quiet part posted, whose push is the turn's. A turn stopped or failed while it waited, a restart's
+([A quiet return](#a-quiet-return)), so the phone hears the report it ends
+on when its work was the person's, its post when it posted, and that line
+otherwise. A turn stopped or failed while it waited, a restart's
 cut included, sends nothing: that line promised an answer that is not
 coming, and the conversation says how the turn ended. A card that needs the
 person is pushed the moment it is raised, waiting or not.

@@ -5,7 +5,7 @@ import { memberKind, useSpaceMembers } from "../spaces";
 import type { DeskAccess, DeskOperation, DeskOutcome } from "../generated/contract";
 import { clockTime, computerWord, ComputerWord, shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
-import { Footnote, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
+import { Footnote, PrimaryButton, Row, SwitchRow, TextKey, Value } from "./settings/Rows";
 
 const verbs: Record<string, string> = { run: "Ran a command", read: "Read", ls: "Listed files in", search: "Searched", edit: "Edited", preview: "Built a preview of" };
 const asks: Record<string, string> = { read: "Read", ls: "List files in", search: "Search", edit: "Edit", preview: "Build and share a preview of" };
@@ -35,6 +35,40 @@ export function WorkHere() {
 	const self = list?.desks.find((desk) => desk.self);
 	if (!list || !self || memberKind(list, self) !== "desktop" || list.desks.length < 2) return null;
 	return <ComputerAccess key={`access-${list.space.id}`} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />;
+}
+
+/**
+ * One thing a teammate did here: who and from which desk, then what ran on
+ * one line in mono (a command after `$`, a file action's path after its
+ * verb), with how it ended and when at the right. A line that may be cut
+ * has Show, which opens the whole text and its directory in place. A
+ * folder grant's row keeps its words: no path was kept for it.
+ */
+function Outcome({ event }: { event: DeskOutcome }) {
+	const [open, setOpen] = useState(false);
+	const ended = `${states[event.state] ?? event.state} · ${shortDate(event.at)} · ${clockTime(event.at)}`;
+	const tone = event.state === "uncertain" ? "warn" : undefined;
+	if (event.text == null) {
+		return <Row kid title={outcomeWords(event)} tag={visibleWords(event.deskName)} detail={ended} tone={tone} />;
+	}
+	const text = visibleWords(event.text);
+	const mark = event.action === "run" ? "$" : (asks[event.action] ?? event.action);
+	const long = text.length > 56 || text.includes("\n") || event.directory != null;
+	return (
+		<>
+			<Row kid title={visibleWords(event.name)} tag={visibleWords(event.deskName)} tone={tone}
+				detail={<span className="set-mono">{`${mark} ${text.split("\n")[0]}`}</span>} tip={text}>
+				<Value tone={tone === "warn" ? "warn" : "quiet"}>{ended}</Value>
+				{long && <TextKey expanded={open} label={`${open ? "Hide" : "Show"} what ${visibleWords(event.name)} ran`} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</TextKey>}
+			</Row>
+			{open && (
+				<div className="set-ran">
+					{event.directory != null && <p className="ask-in">in <span className="selectable">{visibleWords(event.directory)}</span></p>}
+					<p className="ask-command"><span className="ask-prompt" aria-hidden="true">{mark}</span><span className="selectable">{text}</span></p>
+				</div>
+			)}
+		</>
+	);
 }
 
 /**
@@ -99,10 +133,7 @@ export function ComputerAccess({ standing }: { standing: string }) {
 						<TextKey expanded={history} onClick={() => { if (!history) void refresh(); setHistory(!history); }}>{history ? "Hide" : "Show"}</TextKey>
 					</Row>
 				)}
-				{anything && history && (data?.recent.length ? data.recent.map((event) => (
-					<Row key={event.id} kid title={outcomeWords(event)} tag={visibleWords(event.deskName)}
-						detail={`${shortDate(event.at)} · ${clockTime(event.at)} · ${states[event.state] ?? event.state}`} tone={event.state === "uncertain" ? "warn" : undefined} />
-				)) : <Footnote>No activity yet.</Footnote>)}
+				{anything && history && (data?.recent.length ? data.recent.map((event) => <Outcome key={event.id} event={event} />) : <Footnote>No activity yet.</Footnote>)}
 			</Group>
 			{always.length > 0 && (
 				<Group title="Always allowed" count={always.length}>

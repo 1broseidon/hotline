@@ -21,6 +21,11 @@ pub(crate) const WORK_DENIED: &str =
     "The person said no, so nothing ran. Ask them before you try again.";
 pub(crate) const WORK_UNANSWERED: &str =
     "Nobody answered on that desk, so nothing ran. Tell the person, then try again when they ask.";
+pub(crate) const WORK_LEFT: &str =
+    "That teammate is no longer on its desk's list of teammates, so nothing ran. Tell the person.";
+pub(crate) const WORK_COOLING: &str = "Denied a moment ago. Ask the person before trying again.";
+pub(crate) const WORK_OWN_FILES: &str =
+    "Hotline's own files on that desk cannot be read or changed from another desk.";
 pub(crate) const OFFLINE: &str =
     "This desk is unavailable. Do not substitute a local checkout or replay the action.";
 
@@ -77,8 +82,11 @@ pub(crate) enum Input {
     },
 }
 
-/// The longest command line a teammate may send to another desk.
-const COMMAND_MAX: usize = 16 * 1024;
+/// The longest command a teammate may send to another desk, and the most
+/// lines in one: the person reads all of it on one card before it runs.
+const COMMAND_MAX: usize = 2 * 1024;
+const COMMAND_LINES: usize = 20;
+pub(crate) const COMMAND_TOO_LONG: &str = "That command is too long for the person to read on one card. Send at most 2 KiB and 20 lines, with no control characters, or put the steps in a script file and run that.";
 
 impl Input {
     pub(crate) fn destination(&self) -> Option<(&str, &str)> {
@@ -168,9 +176,15 @@ impl Input {
             Self::Run {
                 command, directory, ..
             } => {
+                if command.len() > COMMAND_MAX
+                    || command.lines().count() > COMMAND_LINES
+                    || command
+                        .chars()
+                        .any(|c| c.is_control() && c != '\n' && c != '\t')
+                {
+                    return Err(COMMAND_TOO_LONG.into());
+                }
                 !command.trim().is_empty()
-                    && command.len() <= COMMAND_MAX
-                    && !command.contains('\0')
                     && directory.as_ref().is_none_or(|d| {
                         !d.is_empty() && d.len() <= 1024 && !d.chars().any(char::is_control)
                     })

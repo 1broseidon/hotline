@@ -111,9 +111,11 @@ impl Seat {
             }
             // The card a first ask raises is answered by the person
             // wherever they are: at this desk, on their own phone, or in
-            // the window of a desktop paired as owner, where the asking
-            // teammate's conversation is open. A companion does not make a
-            // standing grant, and a linked desk's frame is never an answer.
+            // the window of a desktop paired as owner. That desktop is
+            // another computer, so the socket lets it say no or allow once
+            // only, and nothing at all when the ask is its own teammate's
+            // (`Remote::answer_work_as`). A companion does not answer, and
+            // a linked desk's frame is never an answer.
             Command::DesksAnswer { .. } => {
                 return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
             }

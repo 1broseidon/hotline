@@ -77,6 +77,9 @@ pub struct DeskAccess {
 
 /// One finished or uncertain operation, named as this desk knows the
 /// teammate. `folder` is the granted folder, or none for the whole computer.
+/// `text` is what ran under the switch: the command, or a file action's
+/// path, cut to 500 characters, with the command's `directory` when it
+/// named one. Both are kept on the worked-on desk only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
@@ -85,6 +88,8 @@ pub struct DeskOutcome {
     pub name: String,
     pub desk_name: String,
     pub folder: Option<String>,
+    pub text: Option<String>,
+    pub directory: Option<String>,
     pub action: String,
     pub state: String,
     pub at: i64,
@@ -118,6 +123,14 @@ pub struct DeskAsk {
     pub action: String,
     /// The command, or the file or folder, as the teammate sent it.
     pub text: String,
+    /// Where a command starts, when it named a directory: the home folder
+    /// otherwise.
+    pub directory: Option<String>,
+    /// What a search looks for.
+    pub pattern: Option<String>,
+    /// The text an edit takes out of the file, and what it puts there.
+    pub removed: Option<String>,
+    pub added: Option<String>,
     /// How many more operations from this teammate wait on this card.
     pub more: u32,
     pub at: i64,

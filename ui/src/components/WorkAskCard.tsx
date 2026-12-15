@@ -1,23 +1,87 @@
+import { useState } from "react";
 import { useAnswer } from "../answering";
+import { LOCAL_DESK } from "../desks";
 import { answerWork, type WorkAsk } from "../deskWork";
-import type { DeskAnswer } from "../generated/contract";
+import type { DeskAnswer, DeskAsk } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 
 /** What a waiting file action is called on the card, before its path. */
 const FILE_WORDS: Record<string, string> = { read: "Read", ls: "List", search: "Search", edit: "Edit", preview: "Preview" };
 
+/** The most lines of a command or an edit the card shows before Show all. */
+const CLAMP_LINES = 8;
+
+type Line = { mark: string; text: string };
+
+/** Each line of `text` under one mark, the mark drawn on its first line only for a command. */
+function lines(text: string, mark: string, each: boolean): Line[] {
+	return text.split("\n").map((line, at) => ({ mark: each || at === 0 ? mark : "", text: line }));
+}
+
+/**
+ * Everything Allow once lets run, as the teammate sent it: a command's
+ * lines after its prompt; a file action's path; a search's pattern; an
+ * edit's path, then what it takes out and what it puts in.
+ */
+function shownLines(ask: DeskAsk): Line[] {
+	const file = FILE_WORDS[ask.action];
+	if (file === undefined) return lines(ask.text, "$", false);
+	const rows: Line[] = [{ mark: file, text: ask.text || "." }];
+	if (ask.pattern != null) rows.push({ mark: "for", text: ask.pattern });
+	if (ask.removed != null) rows.push(...lines(ask.removed, "−", true));
+	if (ask.added != null) rows.push(...lines(ask.added, "+", true));
+	return rows;
+}
+
+/**
+ * The well: at most eight lines, then how many more there are and Show
+ * all, which opens the rest in place. Nothing is cut without saying so.
+ */
+function AskLines({ rows }: { rows: Line[] }) {
+	const [all, setAll] = useState(false);
+	const cut = !all && rows.length > CLAMP_LINES;
+	const shown = cut ? rows.slice(0, CLAMP_LINES) : rows;
+	const more = rows.length - shown.length;
+	return (
+		<>
+			<div className="ask-command" data-rows="">
+				{shown.map((row, at) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: the lines of one fixed text, never reordered.
+					<p key={at} className="ask-row" data-mark={row.mark === "−" ? "out" : row.mark === "+" ? "in" : undefined}>
+						<span className="ask-prompt" aria-hidden={row.mark === "$" || undefined}>
+							{row.mark}
+						</span>
+						<span className="selectable">{visibleWords(row.text)}</span>
+					</p>
+				))}
+			</div>
+			{cut && (
+				<p className="ask-more ask-more-lines">
+					<span>{more === 1 ? "1 more line" : `${more} more lines`}</span>
+					<button type="button" className="composer-ask-next" onClick={() => setAll(true)}>
+						Show all
+					</button>
+				</p>
+			)}
+		</>
+	);
+}
+
 /**
  * A teammate on another desk asking to work on one of the person's desks:
  * that desk's own card, raised by the teammate's first ask and answered by
  * the person. It names the teammate and its desk as the asked desk knows
- * them, and shows the first command or file as it was sent. Deny refuses
- * what waits. Allow once runs the one thing shown. Always allow lets this
- * teammate work there with no card until it is removed in Settings.
+ * them, and shows what would run as it was sent. Deny refuses what waits.
+ * Allow once runs the one thing shown. Always allow lets this teammate
+ * work there with no card until it is removed in Settings; it is offered
+ * only in that desk's own window, since a window on another computer does
+ * not make a standing grant. The asking desk's own window shows the card
+ * with no keys: a desk does not answer for its own teammate.
  */
-export function WorkAskCard({ ask: { on, ask, key }, desk }: { ask: WorkAsk; desk: string }) {
+export function WorkAskCard({ ask: { on, ask, key }, desk, own = false }: { ask: WorkAsk; desk: string; /** This window is the asking desk's own. */ own?: boolean }) {
 	const { answering, failure, answer } = useAnswer(key, false);
 	const send = (choice: DeskAnswer) => answer(() => answerWork(on, ask.id, choice));
-	const file = FILE_WORDS[ask.action];
+	const here = on === LOCAL_DESK;
 	return (
 		<div className="ask-card" data-kind="desk-ask">
 			<p className="ask-head">
@@ -25,24 +89,30 @@ export function WorkAskCard({ ask: { on, ask, key }, desk }: { ask: WorkAsk; des
 					<b>{visibleWords(ask.name)}</b> on {visibleWords(ask.deskName)} wants to work on <b>{desk}</b>
 				</span>
 			</p>
-			<p className="ask-command">
-				<span className="ask-prompt" aria-hidden="true">
-					{file === undefined ? "$" : file}
-				</span>
-				<span className="selectable">{visibleWords(ask.text || ".")}</span>
-			</p>
+			{ask.directory != null && (
+				<p className="ask-in">
+					in <span className="selectable">{visibleWords(ask.directory)}</span>
+				</p>
+			)}
+			<AskLines rows={shownLines(ask)} />
 			{ask.more > 0 && <p className="ask-more">{ask.more === 1 ? "1 more is waiting" : `${ask.more} more are waiting`}</p>}
-			<div className="card-actions">
-				<button type="button" disabled={answering} className="control btn" onClick={() => send("deny")}>
-					Deny
-				</button>
-				<button type="button" disabled={answering} className="control btn" onClick={() => send("once")}>
-					Allow once
-				</button>
-				<button type="button" disabled={answering} className="control btn" onClick={() => send("always")}>
-					Always allow
-				</button>
-			</div>
+			{own ? (
+				<p className="ask-why">Answer on {desk} or on your phone.</p>
+			) : (
+				<div className="card-actions">
+					<button type="button" disabled={answering} className="control btn" onClick={() => send("deny")}>
+						Deny
+					</button>
+					<button type="button" disabled={answering} className="control btn" onClick={() => send("once")}>
+						Allow once
+					</button>
+					{here && (
+						<button type="button" disabled={answering} className="control btn" onClick={() => send("always")}>
+							Always allow
+						</button>
+					)}
+				</div>
+			)}
 			{failure !== null && (
 				<p role="alert" className="mt-2 text-sm text-danger">
 					{failure}

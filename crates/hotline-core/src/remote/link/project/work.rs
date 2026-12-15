@@ -22,6 +22,13 @@ const FILE: &str = "desk-work.json";
 /// How many operations one teammate may have waiting on its card.
 const WAITING: usize = 8;
 const ALWAYS_MAX: usize = 128;
+/// After a Deny or a card nobody answered, how long that teammate's next
+/// ask is refused with no card and no push.
+const COOLING: Duration = Duration::from_secs(60);
+/// The least time between two pushes about one teammate.
+const PUSH_FLOOR: Duration = Duration::from_secs(30);
+const ALWAYS_HERE: &str = "Always allow is answered on that computer or from your own phone.";
+const NOT_ITS_OWN: &str = "A desk does not answer its own teammate's ask. Answer on the computer it wants to work on, or from your own phone.";
 const UNREADABLE: &str = "The list of teammates allowed to work here could not be read.";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -43,15 +50,17 @@ struct SavedAlways {
 pub(super) enum Verdict {
     Allow,
     Deny,
-    /// The switch was turned off, or the teammate left its desk's roster.
+    /// The switch was turned off.
     Off,
+    /// The teammate left its desk's roster.
+    Left,
 }
 
 struct Waiter {
     view: DeskAsk,
     binding: Binding,
     /// Set when this operation becomes the one the card shows, so a card
-    /// has its whole minute however long it queued.
+    /// has its whole five minutes however long it queued.
     window: Option<ConsentWindow>,
     answer: oneshot::Sender<Verdict>,
 }
@@ -63,8 +72,16 @@ pub(super) struct Work {
     /// for this desk ([`id`]). The first of each is that teammate's card.
     asks: HashMap<String, VecDeque<Waiter>>,
     watch: tokio::sync::watch::Sender<Vec<DeskAsk>>,
+    /// Until when a teammate that was denied, or not answered, raises no
+    /// card. Kept in memory: a restart forgets it, and so asks again.
+    cooling: HashMap<String, std::time::Instant>,
+    /// When the phones were last told about each teammate.
+    pushed: HashMap<String, std::time::Instant>,
     #[cfg(test)]
     home: Option<PathBuf>,
+    /// Runs between an operation being let through and its start.
+    #[cfg(test)]
+    pub(super) admitted: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// The id a teammate's whole-computer operations are journaled and listed
@@ -145,7 +162,7 @@ impl Work {
         self.watch.send_replace(self.cards());
     }
 
-    /// Gives the first waiting operation its minute, if it has none yet.
+    /// Gives the first waiting operation its five minutes, if it has none yet.
     fn promote(&mut self, work: &str) {
         match self.asks.get_mut(work) {
             Some(queue) if queue.is_empty() => {
@@ -155,11 +172,30 @@ impl Work {
                 if let Some(first) = queue.front_mut()
                     && first.window.is_none()
                 {
-                    first.window = Some(ConsentWindow::new(execute::PAUSE));
+                    first.window = Some(ConsentWindow::new(execute::WORK_PAUSE));
                 }
             }
             None => {}
         }
+    }
+
+    fn cool(&mut self, work: &str) {
+        let now = std::time::Instant::now();
+        self.cooling.retain(|_, until| *until > now);
+        self.cooling.insert(work.into(), now + COOLING);
+    }
+
+    /// Whether the phones may be told about this teammate now, and notes
+    /// that they were.
+    fn may_push(&mut self, work: &str) -> bool {
+        let now = std::time::Instant::now();
+        self.pushed
+            .retain(|_, at| now.duration_since(*at) < PUSH_FLOOR);
+        if self.pushed.contains_key(work) {
+            return false;
+        }
+        self.pushed.insert(work.into(), now);
+        true
     }
 
     /// Tells everything waiting on one teammate's card the same thing.
@@ -227,9 +263,41 @@ impl Remote {
     }
 
     /// The person's answer to the card `ask`. It must be the operation the
-    /// card shows now, inside its minute: an answer never reaches an
+    /// card shows now, inside its five minutes: an answer never reaches an
     /// operation the person did not see.
     pub(crate) fn answer_work(&self, ask: &str, answer: DeskAnswer) -> Result<(), String> {
+        self.answer_work_as(ask, answer, None)
+    }
+
+    /// The same answer from a desktop paired as owner, which is another
+    /// computer: `desktop` is that pairing's key, when it has one. It may
+    /// say no or allow the one thing shown. It makes no standing grant,
+    /// and it answers nothing its own teammate asked: the asking desk is
+    /// often exactly such a paired desktop, and a desk must not be able to
+    /// allow itself.
+    pub(crate) fn answer_work_as(
+        &self,
+        ask: &str,
+        answer: DeskAnswer,
+        desktop: Option<Option<&str>>,
+    ) -> Result<(), String> {
+        if let Some(key) = desktop {
+            if answer == DeskAnswer::Always {
+                return Err(ALWAYS_HERE.into());
+            }
+            let asking = lock(&self.access)
+                .work
+                .cards()
+                .into_iter()
+                .find(|card| card.id == ask)
+                .map(|card| card.desk_id)
+                .ok_or(MISSING)?;
+            let theirs = linked::confirmed_record(&self.agents()?.log, &asking)
+                .and_then(|record| record.key);
+            if key.is_none() || theirs.is_none() || key == theirs.as_deref() {
+                return Err(NOT_ITS_OWN.into());
+            }
+        }
         let mut access = lock(&self.access);
         let shown = |queue: &VecDeque<Waiter>| {
             queue
@@ -244,7 +312,10 @@ impl Remote {
             .map(|(work, _)| work.clone())
             .ok_or(MISSING)?;
         match answer {
-            DeskAnswer::Deny => access.work.settle(&work, Verdict::Deny),
+            DeskAnswer::Deny => {
+                access.work.settle(&work, Verdict::Deny);
+                access.work.cool(&work);
+            }
             DeskAnswer::Once => {
                 let first = access
                     .work
@@ -291,18 +362,24 @@ impl Remote {
     }
 
     /// A linked desk published its teammates. A teammate that is no longer
-    /// among them loses its Always allowed row for good: coming back under
-    /// the same id asks again. Only a roster read under the binding the row
-    /// was saved with counts, so a desk whose communications are off, or
-    /// that is not this Space's member, removes nothing.
+    /// among them loses its Always allowed row for good, so coming back
+    /// under the same id asks again, and what it has waiting on a card is
+    /// told it left. Only a roster read under the binding counts, so a desk
+    /// whose communications are off, or that is not this Space's member,
+    /// ends nothing.
     pub(in crate::remote) fn work_roster(&self, desk: &str, key: &str, root: &str) {
-        let has_row = |access: &mut Access| {
+        let concerned = |access: &mut Access| {
             access
                 .work
-                .load(&self.root)
-                .is_ok_and(|saved| saved.always.iter().any(|a| a.view.desk_id == desk))
+                .asks
+                .values()
+                .any(|queue| queue.front().is_some_and(|w| w.view.desk_id == desk))
+                || access
+                    .work
+                    .load(&self.root)
+                    .is_ok_and(|saved| saved.always.iter().any(|a| a.view.desk_id == desk))
         };
-        if !has_row(&mut lock(&self.access)) {
+        if !concerned(&mut lock(&self.access)) {
             return;
         }
         let Some(binding) = self.desk_binding(desk, key, root) else {
@@ -315,35 +392,63 @@ impl Remote {
         else {
             return;
         };
+        let here = |who: &str| rows.iter().any(|row| row.persona_id == who);
         let mut access = lock(&self.access);
         let Ok(saved) = access.work.load(&self.root) else {
             return;
         };
         let mut saved = saved.clone();
         let left = |a: &SavedAlways| {
-            a.view.desk_id == desk
-                && a.binding == binding
-                && !rows.iter().any(|row| row.persona_id == a.view.persona_id)
+            a.view.desk_id == desk && a.binding == binding && !here(&a.view.persona_id)
         };
-        let gone: Vec<String> = saved
+        let mut gone: Vec<String> = saved
             .always
             .iter()
             .filter(|a| left(a))
             .map(|a| id(&a.binding, &a.view.persona_id))
             .collect();
+        if !gone.is_empty() {
+            saved.always.retain(|a| !left(a));
+            if access.work.save(&self.root, saved).is_err() {
+                return;
+            }
+        }
+        gone.extend(
+            access
+                .work
+                .asks
+                .iter()
+                .filter(|(_, queue)| {
+                    queue.front().is_some_and(|w| {
+                        w.view.desk_id == desk && w.binding == binding && !here(&w.view.persona_id)
+                    })
+                })
+                .map(|(work, _)| work.clone()),
+        );
         if gone.is_empty() {
             return;
         }
-        saved.always.retain(|a| !left(a));
-        if access.work.save(&self.root, saved).is_err() {
-            return;
-        }
         for work in gone {
-            access.work.settle(&work, Verdict::Off);
+            access.work.settle(&work, Verdict::Left);
             access.stop_work(&work);
         }
         access.work.publish();
         access.publish();
+    }
+
+    /// The asking desk's roster as it would be without one teammate, read
+    /// under the binding this desk has with it now.
+    #[cfg(test)]
+    pub(in crate::remote) fn roster_without(&self, desk: &str, who: &str) {
+        let binding = self.standing_binding(desk).unwrap();
+        let links = self.link_registry().unwrap();
+        let mut rows = links.roster(desk).unwrap();
+        rows.retain(|row| row.persona_id != who);
+        let features = [linked::DESK_MCP, linked::DESK_WORK]
+            .map(String::from)
+            .to_vec();
+        links.set_roster(desk, rows, features, Some(LinkSide::On));
+        self.work_roster(desk, &binding.key, &binding.root);
     }
 
     /// Where a command starts and what file paths are relative to: the
@@ -375,6 +480,20 @@ impl Remote {
             row.binding.admission = "an-earlier-admission".into();
         }
         access.work.save(&self.root, saved).unwrap();
+    }
+
+    /// As if the minute after a Deny or an unanswered card had passed.
+    #[cfg(test)]
+    pub(in crate::remote) fn a_minute_later(&self) {
+        let mut access = lock(&self.access);
+        access.work.cooling.clear();
+        access.work.pushed.clear();
+    }
+
+    /// Runs `then` between an operation being let through and its start.
+    #[cfg(test)]
+    pub(in crate::remote) fn when_admitted(&self, then: impl Fn() + Send + Sync + 'static) {
+        lock(&self.access).work.admitted = Some(Arc::new(then));
     }
 
     #[cfg(test)]
@@ -429,9 +548,21 @@ impl ProjectChannel {
             .is_ok_and(|links| links.takes(desk, linked::DESK_WORK) == Some(true))
     }
 
-    /// Returns once this operation may run: at once for an Always allowed
-    /// teammate, otherwise when the person answers its card. Everything
-    /// else is a refusal in one fixed sentence.
+    /// Whether the person's Always allow for this teammate still stands.
+    pub(super) fn always(&self, desk: &str, who: &str, binding: &Binding) -> bool {
+        lock(&self.remote.access)
+            .work
+            .load(&self.remote.root)
+            .is_ok_and(|saved| {
+                saved.always.iter().any(|a| {
+                    a.binding == *binding && a.view.desk_id == desk && a.view.persona_id == who
+                })
+            })
+    }
+
+    /// Returns once this operation may run: at once, with `true`, for an
+    /// Always allowed teammate, otherwise when the person answers its card.
+    /// Everything else is a refusal in one fixed sentence.
     pub(super) async fn permit(
         &self,
         desk: &str,
@@ -439,7 +570,7 @@ impl ProjectChannel {
         binding: &Binding,
         id: &str,
         input: &Input,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let work = self::id(binding, who);
         let (mut answer, _asking, card) = {
             let mut access = lock(&self.remote.access);
@@ -451,7 +582,15 @@ impl ProjectChannel {
                 a.binding == *binding && a.view.desk_id == desk && a.view.persona_id == who
             };
             if saved.always.iter().any(always) {
-                return Ok(());
+                return Ok(true);
+            }
+            if access
+                .work
+                .cooling
+                .get(&work)
+                .is_some_and(|until| *until > std::time::Instant::now())
+            {
+                return Err(hands::WORK_COOLING.into());
             }
             let queue = access.work.asks.entry(work.clone()).or_default();
             if queue.len() >= WAITING || queue.iter().any(|w| w.view.id == id) {
@@ -471,16 +610,34 @@ impl ProjectChannel {
                     Input::Run { command, .. } => command.clone(),
                     _ => input.path().to_string(),
                 },
+                directory: match input {
+                    Input::Run { directory, .. } => directory.clone(),
+                    _ => None,
+                },
+                pattern: match input {
+                    Input::Search { pattern, .. } => Some(pattern.clone()),
+                    _ => None,
+                },
+                removed: match input {
+                    Input::Edit { old_text, .. } => Some(old_text.clone()),
+                    _ => None,
+                },
+                added: match input {
+                    Input::Edit { new_text, .. } => Some(new_text.clone()),
+                    _ => None,
+                },
                 more: 0,
                 at: now_ms(),
             };
-            let card = first.then(|| view.clone());
+            let shown = view.clone();
             queue.push_back(Waiter {
                 view,
                 binding: binding.clone(),
                 window: None,
                 answer: tx,
             });
+            // One push a card, and none close on the last about this teammate.
+            let card = (first && access.work.may_push(&work)).then_some(shown);
             access.work.promote(&work);
             access.work.publish();
             let asking = Asking {
@@ -501,21 +658,23 @@ impl ProjectChannel {
                 verdict = &mut answer => verdict.unwrap_or(Verdict::Off),
                 () = tokio::time::sleep(Duration::from_millis(250)) => {
                     if self.unanswered(&work, id) {
+                        lock(&self.remote.access).work.cool(&work);
                         return Err(hands::WORK_UNANSWERED.into());
                     }
                     continue;
                 }
             };
             return match verdict {
-                Verdict::Allow => Ok(()),
+                Verdict::Allow => Ok(false),
                 Verdict::Deny => Err(hands::WORK_DENIED.into()),
                 Verdict::Off => Err(WORK_OFF.into()),
+                Verdict::Left => Err(hands::WORK_LEFT.into()),
             };
         }
     }
 
     /// Whether this operation's card ran out of time. Checked by both
-    /// clocks, so a desk that slept through its minute is not answered late.
+    /// clocks, so a desk that slept through its wait is not answered late.
     fn unanswered(&self, work: &str, id: &str) -> bool {
         lock(&self.remote.access)
             .work
@@ -534,5 +693,22 @@ impl ProjectChannel {
                 &format!("Wants to work on {}.", desktop_name()),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_phones_are_told_once_about_a_teammate_until_the_floor_has_passed() {
+        let mut work = Work::default();
+        assert!(work.may_push("bob"));
+        assert!(!work.may_push("bob"));
+        assert!(work.may_push("ada"));
+        let long_ago = std::time::Instant::now().checked_sub(PUSH_FLOOR).unwrap();
+        work.pushed.insert("bob".into(), long_ago);
+        assert!(work.may_push("bob"));
+        assert!(!work.may_push("bob"));
     }
 }

@@ -2,7 +2,10 @@
 //! switch, the one card, its three answers, and what ends Always allow.
 use super::*;
 use crate::contract::{DeskAnswer, DeskAsk};
-use crate::hands::{WORK_DENIED, WORK_OFF, WORK_UNANSWERED};
+use crate::hands::{
+    COMMAND_TOO_LONG, WORK_COOLING, WORK_DENIED, WORK_LEFT, WORK_OFF, WORK_OWN_FILES,
+    WORK_UNANSWERED,
+};
 
 const MARK: &str = "ran.txt";
 
@@ -147,7 +150,12 @@ async fn a_first_ask_raises_one_card_and_allow_once_runs_only_what_it_showed() {
         .unwrap();
     assert!(second.await.unwrap().unwrap_err().starts_with(WORK_DENIED));
     assert_eq!(t.ran(), "x");
-    // Deny keeps no memory: a later ask raises a card again.
+    // For a minute after a Deny the same teammate raises no card.
+    let soon = tools.call("use_desk", &t.run(&grant, APPEND)).await;
+    assert!(soon.unwrap_err().starts_with(WORK_COOLING));
+    assert_eq!(t.cards(), []);
+    // Deny keeps no memory past that: a later ask raises a card again.
+    t.studio.remote.a_minute_later();
     let third = spawn(&tools, t.run(&grant, APPEND));
     let again = t.card().await;
     t.studio
@@ -157,17 +165,30 @@ async fn a_first_ask_raises_one_card_and_allow_once_runs_only_what_it_showed() {
     assert!(third.await.unwrap().is_ok());
     assert_eq!(t.ran(), "xx");
     assert_eq!(t.studio.remote.desk_access().unwrap().always, []);
-    // The journal names what ran, by whom, and never the command.
+    // Recent activity says what ran and by whom. An ask the person did
+    // not allow left no record at all.
     let recent = t.studio.remote.desk_access().unwrap().recent;
-    assert_eq!(recent.len(), 3);
+    assert_eq!(recent.len(), 2);
+    let mut texts: Vec<&str> = recent
+        .iter()
+        .filter_map(|row| row.text.as_deref())
+        .collect();
+    texts.sort_unstable();
+    assert_eq!(texts, [APPEND, APPEND]);
+    // The asking desk's own journal has the ids and never the command.
+    let theirs = std::fs::read(t.home.room.log().root().join("desk-operations.sqlite3")).unwrap();
+    assert!(
+        !theirs
+            .windows(APPEND.len())
+            .any(|bytes| bytes == APPEND.as_bytes())
+    );
     assert!(
         recent
             .iter()
             .all(|row| row.name == "Bob" && row.action == "run" && row.folder.is_none())
     );
     let states: Vec<&str> = recent.iter().map(|row| row.state.as_str()).collect();
-    assert_eq!(states.iter().filter(|state| **state == "done").count(), 2);
-    assert_eq!(states.iter().filter(|state| **state == "denied").count(), 1);
+    assert_eq!(states, ["done", "done"]);
     t.home.room.cancel("bob").unwrap();
 }
 
@@ -193,6 +214,9 @@ async fn a_card_nobody_answers_expires_and_the_tool_says_so() {
             .unwrap_err()
             .starts_with(WORK_UNANSWERED)
     );
+    // Not answered counts as a no for the next minute: no card, no push.
+    let soon = tools.call("use_desk", &t.run(&grant, APPEND)).await;
+    assert!(soon.unwrap_err().starts_with(WORK_COOLING));
     assert_eq!(t.cards(), []);
     assert_eq!(t.ran(), "");
     assert_eq!(t.studio.remote.desk_access().unwrap().always, []);
@@ -313,6 +337,196 @@ async fn a_new_admission_a_left_roster_or_a_removed_member_ends_always_allow() {
     })
     .await;
     assert_eq!(t.studio.remote.desk_access().unwrap().always, []);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refused() {
+    let t = Trial::working().await;
+    let tools = t.begin().await;
+    let grant = t.computer(&tools).await.unwrap();
+    fs::create_dir(t.project.path().join("inner")).unwrap();
+    fs::write(t.project.path().join("notes.txt"), "one\ntwo\n").unwrap();
+    // A command's directory.
+    let mut run = t.run(&grant, "pwd");
+    run["directory"] = json!("inner");
+    let asked = spawn(&tools, run);
+    let card = t.card().await;
+    assert_eq!(
+        (card.text.as_str(), card.directory.as_deref()),
+        ("pwd", Some("inner"))
+    );
+    t.studio
+        .remote
+        .answer_work(&card.id, DeskAnswer::Once)
+        .unwrap();
+    let said: Value = serde_json::from_str(&asked.await.unwrap().unwrap()).unwrap();
+    assert!(said["output"].as_str().unwrap().trim().ends_with("inner"));
+    // An edit's path, what it takes out and what it puts in: what the card
+    // showed is what changed.
+    let edit = json!({"action":"edit","desk":id(&t.studio),"grant":grant,
+        "path":"notes.txt","old_text":"two","new_text":"three"});
+    let asked = spawn(&tools, edit);
+    let card = t.card().await;
+    assert_eq!(
+        (
+            card.action.as_str(),
+            card.text.as_str(),
+            card.removed.as_deref(),
+            card.added.as_deref()
+        ),
+        ("edit", "notes.txt", Some("two"), Some("three"))
+    );
+    t.studio
+        .remote
+        .answer_work(&card.id, DeskAnswer::Once)
+        .unwrap();
+    assert!(asked.await.unwrap().is_ok());
+    assert_eq!(
+        fs::read_to_string(t.project.path().join("notes.txt")).unwrap(),
+        "one\nthree\n"
+    );
+    // A search's pattern.
+    let search = json!({"action":"search","desk":id(&t.studio),"grant":grant,
+        "path":"","pattern":"three"});
+    let asked = spawn(&tools, search);
+    let card = t.card().await;
+    assert_eq!(card.pattern.as_deref(), Some("three"));
+    t.studio
+        .remote
+        .answer_work(&card.id, DeskAnswer::Deny)
+        .unwrap();
+    assert!(asked.await.unwrap().is_err());
+    t.studio.remote.a_minute_later();
+    // A command the person could not read whole on one card raises none.
+    for long in [
+        "true\n".repeat(21),
+        format!("printf {}", "x".repeat(2048)),
+        "printf a\u{1b}[2K".to_string(),
+        "printf a\rprintf b".to_string(),
+    ] {
+        let refused = tools.call("use_desk", &t.run(&grant, &long)).await;
+        assert!(refused.unwrap_err().starts_with(COMMAND_TOO_LONG));
+    }
+    assert_eq!(t.cards(), []);
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paired_desktop_never_answers_always_or_its_own_teammates_ask() {
+    let t = Trial::working().await;
+    let tools = t.begin().await;
+    let grant = t.computer(&tools).await.unwrap();
+    let asked = spawn(&tools, t.run(&grant, APPEND));
+    let card = t.card().await;
+    let asking = linked::confirmed_record(t.studio.room.log(), &id(&t.home))
+        .and_then(|record| record.key)
+        .unwrap();
+    let remote = &t.studio.remote;
+    // No paired desktop makes the standing grant.
+    for key in [Some("another-desktop"), Some(asking.as_str()), None] {
+        assert!(
+            remote
+                .answer_work_as(&card.id, DeskAnswer::Always, Some(key))
+                .is_err()
+        );
+    }
+    // The asking desk's own pairing, or one with no key to tell, answers
+    // nothing: not even a no.
+    for answer in [DeskAnswer::Once, DeskAnswer::Deny] {
+        assert!(
+            remote
+                .answer_work_as(&card.id, answer, Some(Some(&asking)))
+                .is_err()
+        );
+        assert!(remote.answer_work_as(&card.id, answer, Some(None)).is_err());
+    }
+    assert_eq!(t.cards(), std::slice::from_ref(&card));
+    assert_eq!(t.ran(), "");
+    assert_eq!(remote.desk_access().unwrap().always, []);
+    // A third desktop of the person's allows the one thing shown.
+    remote
+        .answer_work_as(&card.id, DeskAnswer::Once, Some(Some("another-desktop")))
+        .unwrap();
+    assert!(asked.await.unwrap().is_ok());
+    assert_eq!(t.ran(), "x");
+    assert_eq!(remote.desk_access().unwrap().always, []);
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remove_wins_over_an_operation_always_allow_just_let_through() {
+    let t = Trial::working().await;
+    let tools = t.begin().await;
+    let grant = t.computer(&tools).await.unwrap();
+    assert!(
+        answered(&t, &tools, &grant, DeskAnswer::Always)
+            .await
+            .is_ok()
+    );
+    assert_eq!(t.ran(), "x");
+    let row = t.studio.remote.desk_access().unwrap().always[0].id.clone();
+    // Remove lands after the row was read and before the command starts.
+    let remote = t.studio.remote.clone();
+    t.studio.remote.when_admitted(move || {
+        let _ = remote.revoke_project(&row);
+    });
+    assert!(
+        tools
+            .call("use_desk", &t.run(&grant, APPEND))
+            .await
+            .is_err()
+    );
+    assert_eq!(t.ran(), "x");
+    assert_eq!(t.studio.remote.desk_access().unwrap().always, []);
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hotlines_own_files_are_not_read_or_changed_by_a_file_action() {
+    let t = Trial::working().await;
+    // The home folder holds this desk's data folder, as a real one does.
+    let data = dunce::canonicalize(&t.studio.remote.root).unwrap();
+    let home = data.parent().unwrap();
+    t.studio.remote.set_work_home(home);
+    let tools = t.begin().await;
+    let grant = t.computer(&tools).await.unwrap();
+    let inside = format!(
+        "{}/desk-work.json",
+        data.file_name().unwrap().to_str().unwrap()
+    );
+    let before = fs::read(data.join("desk-work.json")).unwrap();
+    assert!(inside.ends_with("/desk-work.json") && !before.is_empty());
+    for request in [
+        json!({"action":"read","desk":id(&t.studio),"grant":grant,"path":inside}),
+        json!({"action":"edit","desk":id(&t.studio),"grant":grant,"path":inside,
+            "old_text":"true","new_text":"false"}),
+    ] {
+        let refused = tools.call("use_desk", &request).await;
+        assert!(refused.unwrap_err().starts_with(WORK_OWN_FILES));
+    }
+    assert_eq!(t.cards(), []);
+    assert_eq!(fs::read(data.join("desk-work.json")).unwrap(), before);
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_teammate_that_leaves_its_roster_while_its_card_waits_is_told_it_left() {
+    let t = Trial::working().await;
+    let tools = t.begin().await;
+    let grant = t.computer(&tools).await.unwrap();
+    let asked = spawn(&tools, t.run(&grant, APPEND));
+    let card = t.card().await;
+    t.studio.remote.roster_without(&id(&t.home), "bob");
+    assert!(asked.await.unwrap().unwrap_err().starts_with(WORK_LEFT));
+    assert_eq!(t.cards(), []);
+    assert!(
+        t.studio
+            .remote
+            .answer_work(&card.id, DeskAnswer::Once)
+            .is_err()
+    );
+    assert_eq!(t.ran(), "");
+    t.home.room.cancel("bob").unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -449,6 +663,8 @@ async fn a_saved_folder_grant_works_as_before_beside_the_switch() {
         access.recent[0].folder.as_deref(),
         Some(folder.folder.as_str())
     );
+    // A folder grant's rows are as they were: no path is kept.
+    assert_eq!(access.recent[0].text, None);
     t.studio.remote.desk_work(Some(false)).unwrap();
     assert!(
         tools
@@ -506,6 +722,21 @@ async fn a_command_starts_in_the_home_folder_is_bounded_and_stops_with_the_switc
     let output = long["output"].as_str().unwrap();
     assert!(output.len() <= 64 * 1024 && output.ends_with("END"));
     assert!(output.starts_with("[The start of the output was left out.]"));
+    // The command is handed a short list of variables, not this
+    // process's own: cargo's are not among them.
+    let env = tools
+        .call(
+            "use_desk",
+            &t.run(
+                &grant,
+                "printf '%s %s' \"${CARGO_MANIFEST_DIR:-none}\" \"$TERM\"",
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let env: Value = serde_json::from_str(&env).unwrap();
+    assert_eq!(env["output"], "none dumb");
     // A failing command is an answer, with its status.
     let failed = tools
         .call("use_desk", &t.run(&grant, "exit 3"))

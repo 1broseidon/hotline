@@ -133,24 +133,40 @@ test("a folder grant saved before the switch is listed by its folder with Remove
 	await close();
 });
 
-test("recent activity says who did what, a command without its words and a file by its folder", async () => {
+test("recent activity says who ran what, with the whole command and its directory one press away, and a folder grant's row by its folder", async () => {
 	const at = Date.UTC(2026, 11, 14, 9, 30);
+	const long = "cd ~/Projects/hotline && cargo nextest run --workspace --no-fail-fast\nprintf done";
 	const { container, press, close } = await settings({
 		allowed: true,
 		recent: [
-			{ id: "r1", name: "Laszlo", deskName: "Powerhouse", folder: null, action: "run", state: "done", at },
-			{ id: "r2", name: "Laszlo", deskName: "Powerhouse", folder: null, action: "edit", state: "uncertain", at },
-			{ id: "r3", name: "Jane", deskName: "Powerhouse", folder: "/Projects/Handbook", action: "read", state: "denied", at },
+			{ id: "r1", name: "Laszlo", deskName: "Powerhouse", folder: null, text: "git status", directory: null, action: "run", state: "done", at },
+			{ id: "r2", name: "Laszlo", deskName: "Powerhouse", folder: null, text: long, directory: "Projects/hotline", action: "run", state: "uncertain", at },
+			{ id: "r3", name: "Laszlo", deskName: "Powerhouse", folder: null, text: "notes\u202Etxt.md", directory: null, action: "read", state: "done", at },
+			{ id: "r4", name: "Jane", deskName: "Powerhouse", folder: "/Projects/Handbook", text: null, directory: null, action: "read", state: "denied", at },
 		],
 	});
 	await press("Show");
-	const rows = [...container.querySelectorAll('.set-row[data-kid="true"]')].map((row) => row.textContent ?? "");
-	expect(rows[0]).toContain("Laszlo · Ran a command");
-	expect(rows[0]).toContain("Completed");
-	expect(rows[1]).toContain("Laszlo · Edited the home folder");
-	expect(rows[1]).toContain("Check the result");
-	expect(rows[2]).toContain("Jane · Read Handbook");
-	expect(rows[2]).toContain("Not allowed");
+	const rows = [...container.querySelectorAll('.set-row[data-kid="true"]')];
+	const words = rows.map((row) => row.textContent ?? "");
+	expect(rows[0]?.querySelector(".set-row-name")?.textContent).toBe("Laszlo");
+	expect(rows[0]?.querySelector(".set-tag")?.textContent).toBe("Powerhouse");
+	expect(rows[0]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("$ git status");
+	expect(words[0]).toContain("Completed");
+	// A short command needs no key; a long one shows its first line and opens whole, with where it ran.
+	expect(rows[0]?.querySelector("button")).toBeNull();
+	expect(rows[1]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("$ cd ~/Projects/hotline && cargo nextest run --workspace --no-fail-fast");
+	expect(words[1]).toContain("Check the result");
+	expect(container.querySelector(".set-ran")).toBeNull();
+	await press("Show what Laszlo ran");
+	expect(container.querySelector(".set-ran .ask-in")?.textContent).toBe("in Projects/hotline");
+	expect(container.querySelector(".set-ran .ask-command .selectable")?.textContent).toBe(long);
+	await press("Hide what Laszlo ran");
+	expect(container.querySelector(".set-ran")).toBeNull();
+	// A file action is its verb and path, and a name cannot reorder the line.
+	expect(rows[2]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("Read notes⟨U+202E⟩txt.md");
+	// A folder grant's row is as it was.
+	expect(words[3]).toContain("Jane · Read Handbook");
+	expect(words[3]).toContain("Not allowed");
 	await close();
 });
 
@@ -177,42 +193,76 @@ test("a running command shows on this computer with Stop, and a folder grant's q
 	await close();
 });
 
-const ask: DeskAsk = { id: "op-1", deskId: "powerhouse", personaId: "laszlo", name: "Laszlo", deskName: "Powerhouse", action: "run", text: "git status", more: 0, at: 5 };
+const ask: DeskAsk = { id: "op-1", deskId: "powerhouse", personaId: "laszlo", name: "Laszlo", deskName: "Powerhouse", action: "run", text: "git status", directory: null, pattern: null, removed: null, added: null, more: 0, at: 5 };
 
-test("the card says who wants to work where, shows the command, and each key answers on the desk it is about", async () => {
-	const { wireFor, replaceDesks } = await import("../src/desks");
-	replaceDesks([{ id: "studio", kind: "remote", state: "open", name: "Mac Studio", origin: "ws://localhost:2012", token: "studio" }]);
-	const studio = wireFor("studio");
-	const sent: { cmd: string; params: unknown }[] = [];
-	const command = spyOn(studio, "command").mockImplementation((async (cmd: string, params: unknown) => {
-		sent.push({ cmd, params });
-		return null;
-	}) as typeof studio.command);
-	restores.push(() => command.mockRestore());
+test("the card says who wants to work where, shows all that would run, and each key answers on the desk it is about", async () => {
+	const { wireFor, replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	replaceDesks([
+		{ id: LOCAL_DESK, kind: "local", name: "Mac Studio", origin: "ws://localhost:2010", token: "studio" },
+		{ id: "mini", kind: "remote", state: "open", name: "Mac mini", origin: "ws://localhost:2012", token: "mini" },
+	]);
+	const sent: { desk: string; cmd: string; params: unknown }[] = [];
+	for (const desk of [LOCAL_DESK, "mini"]) {
+		const wire = wireFor(desk);
+		const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: unknown) => {
+			sent.push({ desk, cmd, params });
+			return null;
+		}) as typeof wire.command);
+		restores.push(() => command.mockRestore());
+	}
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { WorkAskCard } = await import("../src/components/WorkAskCard");
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
+	const buttons = () => [...container.querySelectorAll(".card-actions button")].map((key) => key.textContent);
 	const keys = [["Deny", "deny"], ["Allow once", "once"], ["Always allow", "always"]] as const;
 	for (const [index, [words, answer]] of keys.entries()) {
-		const one = { on: "studio", ask: { ...ask, id: `op-${index}`, more: index }, key: `studio\u0000desk-ask:op-${index}`, ts: 5 };
+		const one = { on: LOCAL_DESK, ask: { ...ask, id: `op-${index}`, more: index }, key: `local\u0000desk-ask:op-${index}`, ts: 5 };
 		await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk="Mac Studio" />));
 		expect(container.querySelector(".ask-headline")?.textContent).toBe("Laszlo on Powerhouse wants to work on Mac Studio");
 		expect(container.querySelector(".ask-command .selectable")?.textContent).toBe("git status");
-		expect([...container.querySelectorAll("button")].map((key) => key.textContent)).toEqual(["Deny", "Allow once", "Always allow"]);
+		expect(container.querySelector(".ask-in")).toBeNull();
+		expect(buttons()).toEqual(["Deny", "Allow once", "Always allow"]);
 		expect(container.querySelector(".ask-more")?.textContent).toBe([undefined, "1 more is waiting", "2 more are waiting"][index]);
 		const button = [...container.querySelectorAll("button")].find((key) => key.textContent === words);
 		await act(async () => button!.click());
 		await act(async () => new Promise((done) => setTimeout(done, 0)));
-		expect(sent.at(-1)).toEqual({ cmd: "desks.answer", params: { ask: `op-${index}`, answer } });
+		expect(sent.at(-1)).toEqual({ desk: LOCAL_DESK, cmd: "desks.answer", params: { ask: `op-${index}`, answer } });
 	}
+	const show = async (changes: Partial<DeskAsk>, on = LOCAL_DESK) => {
+		const one = { on, ask: { ...ask, ...changes }, key: `${on}\u0000desk-ask:${JSON.stringify(changes)}`, ts: 6 };
+		await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk={on === LOCAL_DESK ? "Mac Studio" : "Mac mini"} />));
+	};
+	const well = () => [...container.querySelectorAll(".ask-row")].map((row) => row.textContent);
+	// A command that names a directory says where it starts, over the well.
+	await show({ directory: "~/Projects/hotline" });
+	expect(container.querySelector(".ask-in")?.textContent).toBe("in ~/Projects/hotline");
 	// A file shows its action in place of the prompt, and a name cannot reorder the line.
-	const file = { on: "studio", ask: { ...ask, action: "read", text: "notes\u202Etxt.md" }, key: "studio\u0000desk-ask:file", ts: 6 };
-	await act(async () => root.render(<WorkAskCard key={file.key} ask={file} desk="Mac Studio" />));
-	expect(container.querySelector(".ask-prompt")?.textContent).toBe("Read");
-	expect(container.querySelector(".ask-command .selectable")?.textContent).toBe("notes⟨U+202E⟩txt.md");
+	await show({ action: "read", text: "notes\u202Etxt.md" });
+	expect(well()).toEqual(["Readnotes⟨U+202E⟩txt.md"]);
+	await show({ action: "search", text: "src", pattern: "TODO" });
+	expect(well()).toEqual(["Searchsrc", "forTODO"]);
+	// An edit shows its path, what goes and what comes; past eight lines the rest is counted, never dropped.
+	await show({ action: "edit", text: "notes.md", removed: "a\nb\nc\nd\ne", added: "A\nB\nC\nD\nE\nF" });
+	expect(well()).toEqual(["Editnotes.md", "−a", "−b", "−c", "−d", "−e", "+A", "+B"]);
+	expect(container.querySelector(".ask-more-lines span")?.textContent).toBe("4 more lines");
+	await act(async () => [...container.querySelectorAll("button")].find((key) => key.textContent === "Show all")!.click());
+	expect(well().slice(-4)).toEqual(["+C", "+D", "+E", "+F"]);
+	expect(container.querySelector(".ask-more-lines")).toBeNull();
+	// A long command the same: its ninth line on is behind "more lines", and the prompt stands once.
+	await show({ text: Array.from({ length: 20 }, (_, n) => `step ${n + 1}`).join("\n") });
+	expect(well()).toEqual(["$step 1", "step 2", "step 3", "step 4", "step 5", "step 6", "step 7", "step 8"]);
+	expect(container.querySelector(".ask-more-lines span")?.textContent).toBe("12 more lines");
+	// A window on another computer does not offer the standing grant.
+	await show({}, "mini");
+	expect(buttons()).toEqual(["Deny", "Allow once"]);
+	// The asking desk's own window has no keys at all: it says where to answer.
+	const one = { on: "mini", ask: { ...ask, id: "own" }, key: "mini\u0000desk-ask:own", ts: 7 };
+	await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk="Mac mini" own />));
+	expect(container.querySelector(".card-actions")).toBeNull();
+	expect(container.querySelector(".ask-why")?.textContent).toBe("Answer on Mac mini or on your phone.");
 	await act(async () => root.unmount());
 });
 

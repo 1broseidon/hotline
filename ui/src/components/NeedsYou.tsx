@@ -3,8 +3,8 @@ import { avatarReadOn, type Person } from "../avatars";
 import { type DeskAsk, isTeammateAsk, useDeskAsks, useFullSeats, waitingSources } from "../deskAsks";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useWorkAsks, type WorkAsk } from "../deskWork";
-import { activeDeskId } from "../desks";
-import { useSpaceDesks } from "../spaces";
+import { activeDeskId, LOCAL_DESK } from "../desks";
+import { useSpaceDesks, useSpaceMembers } from "../spaces";
 import type { TranscriptEvent } from "../generated/contract";
 import { type LinkAsk, useLinkAsks } from "../room";
 import { dmOf } from "../tape";
@@ -116,6 +116,8 @@ export function useNeedsYou({
 	/* A teammate's ask to work on a desk is that desk's own card too, read from every desk in the Space this window may answer it on. */
 	const allDesks = useMemo(() => desks.map((desk) => desk.id), [desks]);
 	const workAsks = useWorkAsks(allDesks);
+	/* This window's own desk as the Space lists it: a card its teammate raised on another desk is shown here with no keys. */
+	const thisDesk = useSpaceMembers()?.desks.find((one) => one.self)?.deskId;
 	const waiting = useMemo<Waiting[]>(
 		() =>
 			[
@@ -209,7 +211,7 @@ export function useNeedsYou({
 				    is: disabled as the fieldset makes them, and a press caught before it reaches one. */}
 				<fieldset className="ask-hold" disabled={held} onClickCapture={held ? swallow : undefined}>
 					{shown.kind === "work" ? (
-						<WorkAskCard key={shown.key} ask={shown.ask} desk={deskTagName(desks.find((one) => one.id === shown.ask.on), linkNames)} />
+						<WorkAskCard key={shown.key} ask={shown.ask} desk={deskTagName(desks.find((one) => one.id === shown.ask.on), linkNames)} own={shown.ask.on !== LOCAL_DESK && thisDesk !== undefined && thisDesk === shown.ask.ask.deskId} />
 					) : shown.kind === "desk" ? (
 						<LinkAskCard key={shown.key} ask={shown.ask} desk={deskTag(shown.ask.deskId)} />
 					) : shown.kind === "teammate" ? (

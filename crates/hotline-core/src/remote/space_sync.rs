@@ -42,6 +42,23 @@ impl Phone {
         Ok((id, key))
     }
 
+    /// `desks.answer` from this pairing, which is a desktop's.
+    pub(crate) fn answer_work(
+        &self,
+        ask: &str,
+        answer: crate::contract::DeskAnswer,
+    ) -> Result<(), String> {
+        let key = lock(&self.remote.state)
+            .saved
+            .grants
+            .iter()
+            .find(|grant| grant.device.id == self.id)
+            .and_then(|grant| grant.device.public_key.clone())
+            .or_else(|| self.member.clone());
+        self.remote
+            .answer_work_as(ask, answer, Some(key.as_deref()))
+    }
+
     pub(crate) fn admit_space_phone(
         &self,
         id: &str,

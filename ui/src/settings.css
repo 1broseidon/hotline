@@ -285,6 +285,10 @@
 		line-height: var(--text-md--line-height);
 		color: var(--ink-3);
 	}
+	/* What a teammate ran, opened under its row: the card's own well, set in to the row's words. */
+	.set-ran {
+		padding: 0 0 12px 20px;
+	}
 	.set-row-detail[data-tone="danger"] {
 		color: var(--danger);
 	}

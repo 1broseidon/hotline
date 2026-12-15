@@ -5872,45 +5872,95 @@ model would choose to use the tools.
   A server refuses it for everyone. No frame on a desk link reads or
   writes the switch.
 - The source of every grant is the person's answer to a card on the desk
-  that is worked on. `desks.answer` and the `deskAsks` view are open to
-  that desk's own window, the owner's phone and a desktop paired as
-  owner, so the card can be answered where the person is talking to the
-  teammate. A companion phone, an older owner grant and a linked desk
-  get neither. The asking desk never carries the card or the answer: a
-  window reads it from the worked-on desk over its own seat there.
+  that is worked on. The asking desk never carries the card or the
+  answer: a window reads it from the worked-on desk over its own seat
+  there. Who may answer what:
+
+  | Seat on the worked-on desk | Deny | Allow once | Always allow | The switch | The list, Remove, activity |
+  |---|---|---|---|---|---|
+  | The desk's own window | yes | yes | yes | yes | yes |
+  | The owner's phone | yes | yes | yes | yes | no |
+  | A desktop paired as owner, not the asking desk | yes | yes | no | no | no |
+  | A desktop paired as owner that is the asking desk, or whose key is unknown | no | no | no | no | no |
+  | An older owner grant, a companion phone, a linked desk | no | no | no | no | no |
+
+  A paired desktop is another computer, and the asking desk is often
+  exactly such a desktop. So its seat makes no standing grant, and a
+  pairing whose key is the asking desk's linked key answers nothing: a
+  compromised asking desk cannot raise a card and allow itself.
+- The card shows everything Allow once lets run: the command with its
+  directory, a file action's path, a search's pattern, an edit's path
+  with the text it removes and adds. The operation that waits is the
+  object that runs. A command over 2 KiB or 20 lines, or with a control
+  character other than newline and tab, is refused before a card, and
+  the window never cuts a line without counting it. Bidirectional and
+  zero-width characters are drawn as their code points.
 - The receiver checks, for every request: the switch, the Space root,
   both signed admissions, the peer's key, that both desks announce
   `desk-work-v1`, that the teammate is on the peer's roster and not
-  archived, the live link generation, and a 60-second consent window on
+  archived, the live link generation, and a five-minute consent window on
   both clocks. Allow once covers the one operation the card showed.
   Always allow is stored on the worked-on desk only, bound to those same
-  values, and adding the same keys again grants nothing.
+  values, and adding the same keys again grants nothing. Work let through
+  by Always allow rechecks that its row is still there before it starts
+  and after it ends, so Remove wins over an operation just let through.
 - Always allow ends on Remove, on a new admission of either desk, when
   the member leaves the Space, and when the teammate leaves its desk's
-  roster or is archived. The list, Remove and the activity view stay in
-  the desk's own window. The switch off, Stop, Remove and a closed link
+  roster or is archived. The switch off, Stop, Remove and a closed link
   kill a running command's process group.
+- An ask costs the desk little. Nothing is written until the person
+  allows it. After a Deny or an unanswered card the same teammate is
+  refused for 60 seconds with no card and no push. A card sends one
+  push, and one teammate at most one every 30 seconds. Eight operations
+  at most wait on one card. The journal keeps the newest 2,000 rows and
+  none older than 90 days, pruned as rows are added.
+- A command gets `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `LANG`,
+  `LC_*`, `TMPDIR` and `TERM=dumb`, never the desk's own environment.
+  Only the last 60 KiB of each output stream is held while it is read.
+  File actions are refused inside Hotline's data folder, which holds the
+  switch and the Always allowed list.
+- Recent activity keeps what ran, for the person: the command cut to 500
+  characters and its directory, or a file action's path, for permitted
+  operations only and only the 20 the list shows. It is a table of
+  `desk-operations.sqlite3` in the worked-on desk's data folder, mode
+  0600, outside the backup allowlist and the room log. `desks.access`,
+  the desk's own window's command, is its only reader; a peer's status
+  request reads another table.
 - Residual risk. This is the widest thing a linked desk can be given: a
   command runs as the desk's user with no sandbox, so an allowed
   teammate reaches everything that user does, including files the file
-  adapter would refuse. The card shows the first command only; Always
-  allow covers every later one unseen. The desk verifies the peer desk
-  and its admission, not which model or prompt is behind the teammate,
-  so allow only a teammate on a desk you run. An answer from the phone
-  is the first standing grant a phone can make. Output returns to the
-  teammate's conversation and its provider. The journal keeps ids and
-  outcomes, never the command, so it cannot reconstruct what ran.
+  adapter would refuse. That includes Hotline's own files: a command can
+  rewrite `desk-work.json`, the journal or anything else in the data
+  folder, so Allow once for a command is trust in that command and
+  Always allow is trust in the teammate with the whole account. Always
+  allow covers every later command unseen. The desk verifies the peer
+  desk and its admission, not which model or prompt is behind the
+  teammate, so allow only a teammate on a desk you run. An answer from
+  the phone is the first standing grant a phone can make. Output returns
+  to the teammate's conversation and its provider. A command line kept
+  for Recent activity can hold a secret the teammate typed into it. The
+  refusal after a Deny and the push floor are kept in memory, so a
+  restart forgets them. A teammate on Codex has 60 seconds, Codex's own
+  bound on a tool call, not the card's five minutes.
 
 | Invariant | Test |
 |---|---|
 | The switch is off until the person turns it on, and off refuses in one sentence | `remote/tests/link/members/project/work.rs` `the_switch_is_off_until_the_person_turns_it_on_and_off_refuses_in_one_sentence` |
-| A first ask raises one card; Allow once runs only what it showed; Deny refuses and a later ask raises a card again | `remote/tests/link/members/project/work.rs` `a_first_ask_raises_one_card_and_allow_once_runs_only_what_it_showed` |
-| A card nobody answers expires | `remote/tests/link/members/project/work.rs` `a_card_nobody_answers_expires_and_the_tool_says_so` |
+| A first ask raises one card; Allow once runs only what it showed; Deny refuses, is refused again for a minute with no card, then asks again; only a permitted operation is recorded, with what ran | `remote/tests/link/members/project/work.rs` `a_first_ask_raises_one_card_and_allow_once_runs_only_what_it_showed` |
+| The card carries the directory, the pattern and an edit's text, what it showed is what changed, and a command too long to read whole raises no card | `remote/tests/link/members/project/work.rs` `the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refused` |
+| A paired desktop never answers Always allow, and the asking desk's pairing answers nothing | `remote/tests/link/members/project/work.rs` `a_paired_desktop_never_answers_always_or_its_own_teammates_ask` |
+| A card nobody answers expires, and counts as a no for the next minute | `remote/tests/link/members/project/work.rs` `a_card_nobody_answers_expires_and_the_tool_says_so` |
+| The phones are told once about a teammate until the floor has passed | `remote/link/project/work.rs` `the_phones_are_told_once_about_a_teammate_until_the_floor_has_passed` |
 | Always allow survives a restart and ends on Remove, a new admission, a left roster or a removed member | `remote/tests/link/members/project/work.rs` `always_allow_survives_a_restart_and_ends_when_removed`, `a_new_admission_a_left_roster_or_a_removed_member_ends_always_allow`, `removing_the_asking_desk_from_the_space_ends_its_card_and_its_row` |
+| Remove wins over an operation Always allow just let through | `remote/tests/link/members/project/work.rs` `remove_wins_over_an_operation_always_allow_just_let_through` |
+| A teammate that leaves its roster while its card waits is told so, and the card goes | `remote/tests/link/members/project/work.rs` `a_teammate_that_leaves_its_roster_while_its_card_waits_is_told_it_left` |
 | Nothing a linked desk sends turns the switch on or answers its own card | `remote/tests/link/members/project/work.rs` `nothing_a_linked_desk_sends_turns_the_switch_on_or_answers_its_own_card` |
-| A command is bounded and stops with the switch; a desk from before the word is sent none | `remote/tests/link/members/project/work.rs` `a_command_starts_in_the_home_folder_is_bounded_and_stops_with_the_switch`, `a_desk_from_before_the_word_is_neither_offered_nor_sent_a_command` |
+| A command is bounded, gets a plain environment and stops with the switch; a desk from before the word is sent none | `remote/tests/link/members/project/work.rs` `a_command_starts_in_the_home_folder_is_bounded_and_stops_with_the_switch`, `a_desk_from_before_the_word_is_neither_offered_nor_sent_a_command` |
+| A bounded pipe keeps only its end while it is read | `hotline-tools/src/shell/tests.rs` `a_bounded_pipe_keeps_only_its_end_while_it_is_read` |
+| No file action reads or changes Hotline's own files | `remote/tests/link/members/project/work.rs` `hotlines_own_files_are_not_read_or_changed_by_a_file_action` |
+| What ran is kept cut, for the listed operations only, in a file of the owner's alone, and never answers a status | `hands/journal.rs` `what_ran_is_kept_cut_for_the_listed_operations_only_and_never_answers_a_status` |
 | A folder grant saved before the switch works as before | `remote/tests/link/members/project/work.rs` `a_saved_folder_grant_works_as_before_beside_the_switch` |
-| Only the desk's window and the owner's phone turn the switch; only they and a desktop paired as owner answer a card | `wire/tests/kinds.rs` `working_on_another_desk_is_switched_and_answered_only_by_the_persons_own_seats` |
+| Only the desk's window and the owner's phone turn the switch; a companion, an older grant and a link reach neither it nor a card | `wire/tests/kinds.rs` `working_on_another_desk_is_switched_and_answered_only_by_the_persons_own_seats` |
 
 ### Space computer placement
 

@@ -1102,6 +1102,16 @@ async fn answered(
                 ) if seat == Seat::DesktopOwner => {
                     phone.tie(desk_id, root.as_deref(), records.clone())
                 }
+                // A paired desktop's answer is checked against its own
+                // pairing: never Always allow, never its own teammate's ask.
+                (Command::DesksAnswer { ask, answer }, Some(phone))
+                    if seat == Seat::DesktopOwner =>
+                {
+                    phone.answer_work(ask, *answer).map(|()| Value::Null)
+                }
+                (Command::DesksAnswer { .. }, None) if seat == Seat::DesktopOwner => {
+                    Err(super::seat::ANSWER_AS_OWNER.to_string())
+                }
                 (Command::RemoteDevices {}, Some(phone)) => Ok(json!(phone.devices())),
                 // Seat::Phone does not permit it, so this is an owner's.
                 (Command::RemoteBecomeRelay {}, Some(phone)) => phone.become_relay(),

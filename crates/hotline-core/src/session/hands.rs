@@ -162,9 +162,10 @@ impl UserCall<'_> {
         }
         let until = match input {
             Input::List {} => Duration::from_secs(3),
-            // The minute its card may wait, then the command's two.
-            Input::Preview { .. } | Input::Run { .. } => Duration::from_secs(220),
-            _ => Duration::from_secs(75),
+            // The five minutes its card may wait, then the command's two.
+            Input::Preview { .. } | Input::Run { .. } => Duration::from_secs(440),
+            // A file action may wait on the same card.
+            _ => Duration::from_secs(330),
         };
         let rpc =
             self.room
@@ -195,6 +196,12 @@ impl UserCall<'_> {
             }
             CallError::Refused(reason) if reason == hands::WORK_OFF => hands::WORK_OFF,
             CallError::Refused(reason) if reason == hands::WORK_DENIED => hands::WORK_DENIED,
+            CallError::Refused(reason) if reason == hands::WORK_LEFT => hands::WORK_LEFT,
+            CallError::Refused(reason) if reason == hands::WORK_COOLING => hands::WORK_COOLING,
+            CallError::Refused(reason) if reason == hands::WORK_OWN_FILES => hands::WORK_OWN_FILES,
+            CallError::Refused(reason) if reason == hands::COMMAND_TOO_LONG => {
+                hands::COMMAND_TOO_LONG
+            }
             CallError::Refused(reason) if reason == hands::WORK_UNANSWERED => {
                 hands::WORK_UNANSWERED
             }

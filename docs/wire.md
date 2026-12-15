@@ -1608,8 +1608,10 @@ and `browser.go`), and, when the desk can take
 calls, the voice capabilities ([Voice calls](#voice-calls)). The desk's own
 window, the owner's phone and a desktop paired as owner get `deskAsks`
 (the `deskAsks` view and `desks.answer`: the cards of teammates on other
-desks asking to work on this one). `desks.work`, the switch, is the
-desk's window's and the owner's phone's only. An owner's and a
+desks asking to work on this one). A paired desktop's `desks.answer`
+takes `deny` and `once` only, and nothing for an ask its own teammate
+made. `desks.work`, the switch, is the desk's window's and the owner's
+phone's only. An owner's and a
 companion's hello add `browserStream` where the desk's browser is a live
 screen (a server whose helper streams its pages): a teammate's browser opens
 at `/v2/browser/{personaId}/ws` in the computer viewer's protocol, which only

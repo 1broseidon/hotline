@@ -625,3 +625,18 @@ fn a_directory_the_shell_cannot_check_refuses_the_launch() {
     let refused = identity_checks(&[(plain, "1:2".into()), (odd, "3:4".into())]).unwrap_err();
     assert!(refused.contains("not started"), "{refused}");
 }
+
+#[tokio::test]
+async fn a_bounded_pipe_keeps_only_its_end_while_it_is_read() {
+    let mut printed = vec![b'a'; 300_000];
+    printed.extend_from_slice(b"END");
+    let kept = drain(Some(&printed[..]), &OutputTail::default(), Some(1000))
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 1000);
+    assert!(kept.ends_with(b"END"));
+    let all = drain(Some(&printed[..]), &OutputTail::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), printed.len());
+}

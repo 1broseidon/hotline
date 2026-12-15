@@ -2,6 +2,9 @@ use super::*;
 use crate::tools::{CommandState, OutputTail, RunCommand, Workspace};
 
 pub(super) const PAUSE: Duration = Duration::from_secs(60);
+/// How long a teammate's card to work on this desk waits for the person,
+/// who is often on a phone or away from the desk.
+pub(super) const WORK_PAUSE: Duration = Duration::from_secs(300);
 const MAX_ACTIVE: usize = 8;
 /// The longest one command from another desk may run here.
 const COMMAND_SECONDS: u64 = 120;
@@ -13,7 +16,12 @@ const NO_FOLDER: &str = "That folder is not on this desk.";
 /// switch with the person's answer for this teammate.
 enum Held {
     Folder(SavedGrant),
-    Work { binding: Binding, id: String },
+    /// `always` when the person's Always allow let it through, not a card.
+    Work {
+        binding: Binding,
+        id: String,
+        always: bool,
+    },
 }
 
 impl Held {
@@ -89,8 +97,14 @@ impl ProjectChannel {
             Held::Folder(grant) => self
                 .granted(desk, who)?
                 .is_some_and(|g| g.view == grant.view),
-            Held::Work { binding, .. } => {
-                self.current(desk, who)? == *binding && self.work_allowed(desk)
+            // Remove can land between the answer being read and the start:
+            // work let through by Always allow needs its row still there.
+            Held::Work {
+                binding, always, ..
+            } => {
+                self.current(desk, who)? == *binding
+                    && self.work_allowed(desk)
+                    && (!*always || self.always(desk, who, binding))
             }
         })
     }
@@ -206,7 +220,7 @@ impl ProjectChannel {
             return self.listing(id, grant.as_ref(), self.work_allowed(desk).then_some(&work));
         }
         let wanted = input.destination().map(|(_, grant)| grant);
-        let held = match grant {
+        let mut held = match grant {
             Some(g) if wanted == Some(g.view.id.as_str()) => {
                 if (!g.view.writable && matches!(input, Input::Edit { .. }))
                     || (!g.view.preview && matches!(input, Input::Preview { .. }))
@@ -225,7 +239,11 @@ impl ProjectChannel {
                 if matches!(input, Input::Preview { .. }) && !hands::preview::available() {
                     return Err(DENIED.into());
                 }
-                Held::Work { binding, id: work }
+                Held::Work {
+                    binding,
+                    id: work,
+                    always: false,
+                }
             }
             _ => return Err(DENIED.into()),
         };
@@ -240,21 +258,53 @@ impl ProjectChannel {
                 json!({"operation":operation,"state":if running{"running"}else{&state}}),
             ));
         }
-        journal.reserve(&OperationRecord {
+        let action = input.name();
+        let record = |grant| OperationRecord {
             id,
-            grant: held.id(),
+            grant,
             peer: desk,
             teammate: who,
             turn,
-            action: input.name(),
+            action,
             incoming: true,
-        })?;
-        if let Held::Work { binding, .. } = &held {
-            self.permit(desk, who, binding, id, &input)
-                .await
-                .inspect_err(|_| {
-                    let _ = journal.finish(id, "denied");
-                })?;
+        };
+        if let Held::Work {
+            binding, always, ..
+        } = &mut held
+        {
+            // Nothing is written for an ask the person has not allowed, so
+            // asking costs this desk no record. An id already used is
+            // refused before it can raise a card.
+            // The switch and the Always allowed list are files here: no
+            // file action from another desk reads or changes them.
+            if !matches!(input, Input::Run { .. })
+                && self.own_file(&self.remote.work_home()?, input.path())
+            {
+                return Err(hands::WORK_OWN_FILES.into());
+            }
+            if journal.known(id)? {
+                return Err(hands::journal::RECORDED.into());
+            }
+            *always = self.permit(desk, who, binding, id, &input).await?;
+            journal.reserve(&record(held.id()))?;
+            // What the card showed is what Recent activity keeps, on this
+            // desk only.
+            let (text, directory) = match &input {
+                Input::Run {
+                    command, directory, ..
+                } => (command.as_str(), directory.as_deref()),
+                other => (other.path(), None),
+            };
+            journal.note(id, text, directory)?;
+            #[cfg(test)]
+            {
+                let then = lock(&self.remote.access).work.admitted.clone();
+                if let Some(then) = then {
+                    then();
+                }
+            }
+        } else {
+            journal.reserve(&record(held.id()))?;
         }
         let mut pending = self.start(&held, desk, who, id, &input).inspect_err(|_| {
             let _ = journal.finish(id, "denied");
@@ -310,6 +360,7 @@ impl ProjectChannel {
             // The same file tools, with the home folder as their root.
             Held::Work { binding, .. } => {
                 let home = self.remote.work_home()?;
+
                 let identity = crate::tools::path_identity(&home).ok_or(NO_FOLDER)?;
                 (binding.space.clone(), home, identity, true)
             }
@@ -381,6 +432,24 @@ impl ProjectChannel {
             return Err(DENIED.into());
         }
         Ok(hands::result(id, result))
+    }
+
+    /// Whether `path` under `home` is inside Hotline's own data folder,
+    /// where the switch and the Always allowed list are kept. The deepest
+    /// part of it that exists is resolved, so a link into the folder counts.
+    fn own_file(&self, home: &Path, path: &str) -> bool {
+        let Ok(own) = dunce::canonicalize(&self.remote.root) else {
+            return true;
+        };
+        let mut at = home.join(path);
+        loop {
+            if let Ok(real) = dunce::canonicalize(&at) {
+                return real.starts_with(&own);
+            }
+            if !at.pop() {
+                return true;
+            }
+        }
     }
 
     /// What this teammate may use here: its folder grant, if one was saved,
@@ -465,7 +534,9 @@ impl ProjectChannel {
         };
         let stop = CancellationToken::new();
         let tail = OutputTail::default();
-        let runner = RunCommand::new(workspace);
+        let runner = RunCommand::new(workspace)
+            .keeping_the_end(OUTPUT_MAX + 1)
+            .with_plain_environment();
         let running = runner.run(args, stop.clone(), &tail);
         tokio::pin!(running);
         let outcome = tokio::select! {

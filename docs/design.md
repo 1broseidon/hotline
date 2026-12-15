@@ -1944,33 +1944,78 @@ one sentence that says where the switch is. A server is not offered: only
 a desktop has a person at it.
 
 The teammate's first request raises one card on the desk it wants to work
-on: "Laszlo on Powerhouse wants to work on Mac Studio", with the first
-command or file as it was sent. The card stands in the Needs you line of
-every conversation in the windows that may answer it, and the owner's
-phone is sent a notice. Deny refuses what waits and keeps no record, so a
-later request asks again. Allow once runs the one operation shown, and the
-next one asks again. Always allow lets that teammate work with no card
-until it is removed. While a card waits, that teammate's other requests
-wait behind it and the card counts them. A card nobody answers ends after
-one minute, as a project question does, and the tool says nobody answered.
+on: "Laszlo on Powerhouse wants to work on Mac Studio". The card shows
+everything Allow once lets run, as it was sent: a command's lines, with
+the directory over them when it names one; a file action's path; a
+search's pattern; an edit's path, what it takes out and what it puts in.
+Past eight lines it says how many more there are and opens them with Show
+all. A command over 2 KiB or 20 lines, or with a control character other
+than a newline or a tab, is refused before any card, so no part of what
+runs is ever off the card.
+
+The card stands in the Needs you line of every conversation in the
+windows that may answer it, and the owner's phone is sent one notice a
+card, at most one every 30 seconds about one teammate. Deny refuses what
+waits. Allow once runs the one operation shown, and the next one asks
+again. Always allow lets that teammate work with no card until it is
+removed. While a card waits, that teammate's other requests wait behind it
+and the card counts them. A card waits five minutes, since the person is
+often on a phone or away from the desk, and then the tool says nobody
+answered. For a minute after a Deny or an unanswered card, that teammate's
+next request is refused with no card and no notice.
+
+Who may answer follows where the answer is made. The desk's own window and
+the owner's phone give any of the three. The window of another desktop
+paired as owner is another computer: it may Deny or Allow once and is not
+offered Always allow. The asking desk's own window shows the card with no
+keys and says where to answer, and its seat is refused: the asking desk is
+often exactly such a paired desktop, and a desk must not allow itself.
+
+What bounds the five minutes. The link has no request timeout of its own;
+the asking desk waits 440 seconds for a command (the card, then the
+command's two minutes) and 330 for a file action. Hotline Agent calls the
+tool in process with no bound, and Claude Code allows hours. Codex ends an
+MCP tool call after 60 seconds unless its own config says otherwise, which
+Hotline does not set: a teammate on Codex has its request cancelled then,
+its card leaves with it, and it must ask again. Keeping a card alive
+after its request ended, with a pass for exactly the operation shown, is
+not built. The asking teammate's activity line does not say it is
+waiting for an answer: the asking desk is told nothing until the request
+ends, and saying so would take a new notice from the worked-on desk. The
+Needs you line says it in every window that may answer.
 
 Always allow is saved only on the desk that is worked on, in
 `desk-work.json`, bound to the Space root, both admissions, the peer's
 key and the teammate. Adding the same keys again grants nothing. A new
 admission on either side, the member leaving the Space, or the teammate
-leaving its desk's roster or being archived there ends it. A restart or
-a reconnect does not: only waiting cards and running operations end with
-their connection. Turning the switch off stops every running operation at
-once and leaves the list in place, unused, for when it is turned on again.
+leaving its desk's roster or being archived there ends it, and ends what
+that teammate has waiting on a card with a sentence that says it left. A
+restart or a reconnect does not: only waiting cards and running
+operations end with their connection. Turning the switch off stops every
+running operation at once and leaves the list in place, unused, for when
+it is turned on again.
 
 A command runs as the desk's own user through the shell runner the local
-tools use, in the home folder unless the request names a directory. It
-has two minutes, and its output is cut to its last 60 KiB. Stop, the
-switch, Remove and a closed link end its whole process group. File
-actions keep the project adapter's filters and limits, with the home
-folder as their root. The journal records each operation's id, action and
-outcome and never the command or a path. Recent activity stands beside
-the switch.
+tools use, in the home folder unless the request names a directory. It is
+handed `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `LANG`, `LC_*`,
+`TMPDIR` and `TERM=dumb`, not the desk's own environment. It has two
+minutes. Only the last 60 KiB of each of its streams is kept while it is
+read. Stop, the switch, Remove and a closed link end its whole process
+group. File actions keep the project adapter's filters and limits, with
+the home folder as their root, and are refused inside Hotline's own data
+folder.
+
+Recent activity stands beside the switch and says what ran: the teammate
+and its desk, the command or the file action's path on one line, how it
+ended and when, with the whole text and the command's directory one press
+away. An operation is recorded once the person allowed it; a request that
+was denied or not answered leaves no record. The text is cut to 500
+characters and kept for the 20 operations the list shows, in
+`desk-operations.sqlite3` in the desk's data folder, readable by its
+owner alone. It is in no backup and not in the room log, a peer's status
+request is never answered from it, and only the desk's own window reads
+it. The journal's other rows stay ids and outcomes, the newest 2,000 and
+none older than 90 days.
 
 Both desks must announce `desk-work-v1`. A desk from before it is neither
 listed nor sent a command.

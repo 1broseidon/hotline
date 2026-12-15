@@ -335,6 +335,8 @@ impl Remote {
                 name,
                 desk_name,
                 folder: folder.map(|g| g.folder.clone()),
+                text: row.text.filter(|_| work),
+                directory: row.directory.filter(|_| work),
                 action: row.action,
                 state: row.state,
                 at: row.at,

@@ -783,9 +783,44 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-4);
 	}
-	/* Under the command well, the count of what else waits stands clear of it. */
+	/* A well of several lines: each its own row, the mark in the prompt's
+	 * column, so a command's second line starts under its first. */
+	.ask-command[data-rows] {
+		flex-direction: column;
+		gap: 0;
+	}
+	.ask-row {
+		display: flex;
+		gap: 8px;
+		margin: 0;
+	}
+	.ask-row > .ask-prompt {
+		min-width: 1ch;
+	}
+	/* What an edit takes out reads a step quieter than what it puts in. */
+	.ask-row[data-mark="out"] {
+		color: var(--ink-3);
+	}
+	/* Where a command starts, over its well: one muted mono line. */
+	.ask-in {
+		margin: 0 0 6px;
+		padding-left: 12px;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	/* Under the well, the count of what else waits, or of the lines not
+	 * shown with their key, stands clear of it. */
 	.ask-command + .ask-more {
 		margin-top: 6px;
+	}
+	.ask-more-lines {
+		display: flex;
+		align-items: center;
+	}
+	.ask-more + .ask-more {
+		margin-top: 2px;
 	}
 	/* A linked desk's ask, and a teammate's ask to work on a desk, are the desk's own: the headline is the fact, in the primary ink, the names bold. */
 	/* Its keys end it: no more room under them than beside them. */

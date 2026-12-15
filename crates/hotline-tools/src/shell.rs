@@ -88,6 +88,10 @@ fn deadline<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<
 pub struct RunCommand {
     workspace: Workspace,
     secrets: Option<std::sync::Arc<dyn ShellSecrets>>,
+    /// The most bytes kept of each of the command's pipes: their end.
+    keep: Option<usize>,
+    /// The command gets a short list of variables, not this process's own.
+    plain: bool,
 }
 
 impl RunCommand {
@@ -95,7 +99,27 @@ impl RunCommand {
         Self {
             workspace,
             secrets: None,
+            keep: None,
+            plain: false,
         }
+    }
+
+    /// Keeps only the last `bytes` of what the command prints, on each of
+    /// its pipes, while it is read: a command that prints without end holds
+    /// no more than that in memory.
+    #[must_use]
+    pub fn keeping_the_end(mut self, bytes: usize) -> Self {
+        self.keep = Some(bytes);
+        self
+    }
+
+    /// An unconfined command starts with [`PLAIN_VARS`] and `TERM=dumb`
+    /// alone, so nothing this process was started with (a key, a token, a
+    /// path of its own) is handed to it.
+    #[must_use]
+    pub fn with_plain_environment(mut self) -> Self {
+        self.plain = true;
+        self
     }
 
     /// Commands that are handed the teammate's grants for its shell.
@@ -234,11 +258,16 @@ impl OutputTail {
     }
 }
 
-/// Reads one of the command's pipes to its end, keeping all of it and
-/// showing it to the tail as it comes.
+/// What a plain environment keeps of this process's own, with every
+/// `LC_` variable.
+const PLAIN_VARS: &[&str] = &["HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TMPDIR"];
+
+/// Reads one of the command's pipes to its end, keeping all of it, or its
+/// last `keep` bytes, and showing it to the tail as it comes.
 async fn drain(
     pipe: Option<impl tokio::io::AsyncRead + Unpin>,
     tail: &OutputTail,
+    keep: Option<usize>,
 ) -> std::io::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt;
     let mut all = Vec::new();
@@ -249,9 +278,20 @@ async fn drain(
     loop {
         let read = pipe.read(&mut chunk).await?;
         if read == 0 {
+            if let Some(keep) = keep
+                && all.len() > keep
+            {
+                all.drain(..all.len() - keep);
+            }
             return Ok(all);
         }
         all.extend_from_slice(&chunk[..read]);
+        // Cut in strides, so a long stream is not moved on every read.
+        if let Some(keep) = keep
+            && all.len() > keep.saturating_mul(2)
+        {
+            all.drain(..all.len() - keep);
+        }
         tail.push(&chunk[..read]);
     }
 }
@@ -325,6 +365,15 @@ impl RunCommand {
             )
             .map_err(ToolError::other)?,
         };
+        if self.plain && reach == Reach::Machine {
+            process.env_clear();
+            process.envs(std::env::vars_os().filter(|(name, _)| {
+                name.to_str()
+                    .is_some_and(|name| PLAIN_VARS.contains(&name) || name.starts_with("LC_"))
+            }));
+            process.env("TERM", "dumb");
+            process.envs(env.vars.iter().map(|(name, value)| (name, value)));
+        }
         process
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -353,8 +402,11 @@ impl RunCommand {
         let mut group = ProcessGroup::of(&child);
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let waiting = async {
-            let (stdout, stderr, status) =
-                tokio::try_join!(drain(stdout, tail), drain(stderr, tail), child.wait())?;
+            let (stdout, stderr, status) = tokio::try_join!(
+                drain(stdout, tail, self.keep),
+                drain(stderr, tail, self.keep),
+                child.wait()
+            )?;
             std::io::Result::Ok(std::process::Output {
                 status,
                 stdout,

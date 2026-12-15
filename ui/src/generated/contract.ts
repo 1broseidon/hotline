@@ -1318,6 +1318,19 @@ action: string,
  */
 text: string, 
 /**
+ * Where a command starts, when it named a directory: the home folder
+ * otherwise.
+ */
+directory: string | null, 
+/**
+ * What a search looks for.
+ */
+pattern: string | null, 
+/**
+ * The text an edit takes out of the file, and what it puts there.
+ */
+removed: string | null, added: string | null, 
+/**
  * How many more operations from this teammate wait on this card.
  */
 more: number, at: number, };
@@ -1401,8 +1414,11 @@ export type DeskOperation = { id: string, grant: string, action: string, name: s
 /**
  * One finished or uncertain operation, named as this desk knows the
  * teammate. `folder` is the granted folder, or none for the whole computer.
+ * `text` is what ran under the switch: the command, or a file action's
+ * path, cut to 500 characters, with the command's `directory` when it
+ * named one. Both are kept on the worked-on desk only.
  */
-export type DeskOutcome = { id: string, name: string, deskName: string, folder: string | null, action: string, state: string, at: number, };
+export type DeskOutcome = { id: string, name: string, deskName: string, folder: string | null, text: string | null, directory: string | null, action: string, state: string, at: number, };
 
 export type DeskPolicy = "ask" | "always";
 

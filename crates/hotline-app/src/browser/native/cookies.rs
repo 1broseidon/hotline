@@ -214,7 +214,7 @@ impl Native {
 
     /// Runs `work` on the main thread with the teammate's website data: its
     /// open page's, or, with its browser closed, a manager of its own on
-    /// the same data directory, dropped when `work` is done with it.
+    /// the same data directory, kept for the life of the app (`store_in`).
     #[cfg(target_os = "linux")]
     fn in_store(
         &self,
@@ -672,7 +672,8 @@ mod apple {
 mod linux {
     use super::{Cookie, Reply, on_site};
     use std::cell::{Cell, RefCell};
-    use std::path::Path;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use webkit2gtk::gio::Cancellable;
     use webkit2gtk::glib::DateTime;
@@ -700,9 +701,29 @@ mod linux {
         );
     }
 
+    thread_local! {
+        /// Every manager [`store_in`] has made, by its directory, kept for
+        /// the life of the app.
+        static KEPT: RefCell<HashMap<PathBuf, Store>> = RefCell::default();
+    }
+
     /// A manager on the teammate's data directory, made as wry makes the
     /// page's own (`WebContextImpl::new`), for a browser not open yet.
+    ///
+    /// It is never dropped. A cookie call still running holds the cookie
+    /// manager alone, and WebKit crashes the app when that is freed after
+    /// the data manager it came from; so the one made for a directory is
+    /// kept and given again to the next call on it.
     pub(super) fn store_in(directory: &Path) -> Store {
+        KEPT.with(|kept| {
+            kept.borrow_mut()
+                .entry(directory.to_path_buf())
+                .or_insert_with(|| open(directory))
+                .clone()
+        })
+    }
+
+    fn open(directory: &Path) -> Store {
         let path = directory.to_string_lossy();
         let store = WebsiteDataManager::builder()
             .base_cache_directory(path.as_ref())

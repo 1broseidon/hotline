@@ -11,7 +11,8 @@ pub mod floor;
 mod found;
 #[cfg(test)]
 pub(crate) use found::fake;
-#[cfg(test)]
+// The Space computer tests run on Unix only.
+#[cfg(all(test, unix))]
 use link::ScreenViewer;
 mod link;
 pub(crate) use link::{

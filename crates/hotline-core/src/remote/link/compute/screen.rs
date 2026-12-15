@@ -478,7 +478,7 @@ impl Remote {
 
     /// How many sessions the running computer holds, and how many bytes
     /// of screen wait in them for the controller.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(in crate::remote) fn screen_backlog(&self, workload: &str) -> (usize, usize) {
         lock(&self.compute.running)
             .get(workload)

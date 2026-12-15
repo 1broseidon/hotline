@@ -32,7 +32,7 @@ pub(super) use home::Handoff;
 pub(crate) use home::{guard_home_restore, load_home_fence};
 mod compute;
 pub(super) use compute::Compute;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) use compute::Viewer as ScreenViewer;
 pub(crate) use compute::{Frame as ScreenFrame, Route as ComputeRoute, Wanted};
 mod membership;

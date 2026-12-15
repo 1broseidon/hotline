@@ -481,7 +481,7 @@ impl Remote {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Remote {
     /// How many large answers the running computer keeps for its
     /// controller, and their bytes together.

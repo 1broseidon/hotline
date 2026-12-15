@@ -481,7 +481,7 @@ impl Remote {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Route {
     pub(in crate::remote) fn fixture_handle(&self) -> &str {
         &self.handle

@@ -13,7 +13,7 @@ mod view;
 pub(crate) use place::Wanted;
 pub(crate) use route::Route;
 pub(crate) use view::Frame;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(in crate::remote) use view::Viewer;
 
 use super::*;

@@ -1659,7 +1659,7 @@ either side.
 A link trusts the other desk's own Noise key, not a device key, and its
 channel uses the link seat. It accepts only the federation commands and
 ping. Desks advertise `desk-mcp-v1`, `space-computer-v1`,
-`space-screen-v1` and `space-home-v1` separately. Announcing support grants no access.
+`space-screen-v1`, `space-answer-v1` and `space-home-v1` separately. Announcing support grants no access.
 Each protocol checks its own local authorization. An older roster
 can keep delivering messages without offering any of these tools.
 The desk that made the link dials the other's
@@ -1976,6 +1976,20 @@ bounded MCP requests over the encrypted desk link. The host supplies the
 container's loopback address and bearer. A newly connected session
 acquires a fresh handle. A missing disk requires investigation, so a
 retry never substitutes an empty computer.
+
+A request, and an answer of up to 640 KiB, cross in one packet. A full
+screen as a picture is often larger, and a teammate on its own desk's
+computer has no such limit, so a larger answer of up to 16 MiB crosses
+in parts of 480 KiB: the host keeps it inside the running computer's
+entry and the controller takes the parts at the pace its screens and
+files keep, so other tools on the link are not held behind it. The
+teammate's session is given the whole answer, byte for byte. The host
+keeps four such answers a computer, forgets one nobody took a part of
+for 45 seconds, and drops them all with the computer's entry. An answer
+over 16 MiB, a request over 640 KiB, a fifth waiting answer, and a large
+answer for a controlling desk from before `space-answer-v1` are each
+answered with a sentence that says so, as the tool's failed result.
+"The assigned desk did not answer" is kept for a desk that did not.
 
 A Space computer's screen, files and `send_file` behave as they do for a
 computer on the teammate's own desk. The controlling desk serves the

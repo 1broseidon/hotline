@@ -5911,6 +5911,18 @@ model would choose to use the tools.
   four viewers or files being sent a computer, each closed after 45
   seconds without a request; an upload 50 MiB; `send_file` keeps its own limit. A file
   listing too large for one answer is refused, not cut.
+- A tool request is at most 640 KiB and a tool answer at most 16 MiB.
+  An answer over 640 KiB waits on the host inside the running computer's
+  entry, at most four a computer, each forgotten 45 seconds after its
+  last part was taken, and crosses in parts of 480 KiB. Each part is
+  asked for under the same authority and running handle as the request,
+  checked again on the host every time, and paced with the controller's
+  screen and file requests. Stop, pause, a withdrawn offer and a new
+  link generation drop what waits. A host sends parts only to a
+  controller that advertises `space-answer-v1`, and a controller asks
+  for a part only of an answer whose host said there is more. The
+  sentences that replace an answer that cannot cross are written by the
+  host or the controller and carry nothing of the answer.
 - The tests in `remote/tests/link/members/compute.rs` exercise the real
   encrypted link and commands, including concurrent starts, interrupted
   connections, changed admissions, missed stops and lost disks, and a
@@ -5929,6 +5941,14 @@ model would choose to use the tools.
   either side, an old handle, a forged request from another desk,
   teammate or Space, a slow viewer, a host without the feature, and the
   paired and local windows end to end.
+- The tests in `remote/tests/link/members/compute/answer.rs` cover tool
+  answers of one packet, of several parts and of the largest size, as
+  JSON and as an event stream, each byte for byte; an answer and a
+  request over their bounds; a part asked for by another teammate, for
+  an unknown answer and past the end; a fifth waiting answer; what waits
+  ending on stop, pause, a withdrawn offer and a new link generation;
+  and a controller from before parts. `link/compute/route.rs` holds the
+  test that a one-packet answer is the bytes it always was.
 
 ### Moving Home
 

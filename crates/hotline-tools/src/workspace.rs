@@ -62,8 +62,6 @@ struct WorkspaceInner {
     /// Which directory the root `dir` holds is, under workspace reach.
     identity: Option<DirectoryId>,
     capability: Option<CapabilityLease>,
-    /// A linked desk serves smaller files and never consults the overflow directory.
-    project_limit: Option<usize>,
 }
 
 /// One granted folder, held as its own cap-std handle so a path resolved in
@@ -186,7 +184,6 @@ impl Workspace {
                 folders,
                 identity: opened,
                 capability,
-                project_limit: None,
             }),
         })
     }
@@ -593,7 +590,7 @@ impl Workspace {
                 Ok((dir, relative, root.to_path_buf()))
             }
             Err(error) => {
-                if self.inner.project_limit.is_some() || self.inner.reach != Reach::Workspace {
+                if self.inner.reach != Reach::Workspace {
                     return Err(error);
                 }
                 self.resolve_overflow(requested, allow_root)
@@ -822,9 +819,6 @@ impl Workspace {
         let mut entries = Vec::new();
         for entry in directory.entries()? {
             let entry = entry?;
-            if self.inner.project_limit.is_some() && !desk::listed(&entry)? {
-                continue;
-            }
             let mut name = entry.file_name().to_string_lossy().into_owned();
             if entry.file_type()?.is_dir() {
                 name.push('/');
@@ -881,18 +875,13 @@ impl Workspace {
             let Ok(relative) = entry.path().strip_prefix(&root) else {
                 continue;
             };
-            if !glob_matches(glob.as_ref(), relative)
-                || (self.inner.project_limit.is_some() && !desk::shareable(relative))
-            {
+            if !glob_matches(glob.as_ref(), relative) {
                 continue;
             }
 
             let Ok(file) = dir.open(relative) else {
                 continue;
             };
-            if self.inner.project_limit.is_some() && !desk::opened(&file)? {
-                continue;
-            }
             let shown_path = self.shown(&root, relative);
             let mut searcher = SearcherBuilder::new()
                 .line_number(true)
@@ -1031,7 +1020,7 @@ impl Workspace {
         } else {
             content.replacen(&args.old_text, &args.new_text, 1)
         };
-        let limit = self.inner.project_limit.unwrap_or(MAX_WRITE_BYTES);
+        let limit = MAX_WRITE_BYTES;
         if edited.len() > limit {
             return Err(ToolError::new(format!(
                 "The edited file would exceed the {limit}-byte write limit."
@@ -1102,13 +1091,8 @@ impl Workspace {
             )));
         }
 
-        let limit = self.inner.project_limit.unwrap_or(MAX_WRITE_BYTES);
+        let limit = MAX_WRITE_BYTES;
         let mut file = dir.open(relative)?;
-        if self.inner.project_limit.is_some() && !desk::opened(&file)? {
-            return Err(ToolError::permission_denied(
-                "Choose a regular project file.",
-            ));
-        }
         let mut bytes = Vec::new();
         Read::by_ref(&mut file)
             .take(limit as u64 + 1)
@@ -1488,9 +1472,11 @@ pub struct EditFileArgs {
     replace_all: Option<bool>,
 }
 
-pub mod desk;
 mod rig_tools;
-pub use rig_tools::{EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, WriteFile};
+pub use rig_tools::{
+    EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, WriteFile, call_file_tool,
+    file_tool_schemas,
+};
 
 #[cfg(test)]
 mod tests;

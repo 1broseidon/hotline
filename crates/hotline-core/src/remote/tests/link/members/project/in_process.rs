@@ -5,12 +5,19 @@ use axum::{Router, body::Bytes, routing::post};
 use rig::providers::anthropic;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_hotline_agent_discovers_a_project_then_uses_only_the_selected_desk() {
+async fn the_hotline_agent_discovers_a_desk_then_uses_only_the_selected_desk() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Always, true);
+    t.allow(DeskMode::Always);
     let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
     let calls = Arc::new(Mutex::new(
-        vec![json!({"action":"list"}), t.read(&grant), t.edit(&grant)].into_iter(),
+        vec![json!({"tool":"list"}), t.read(), t.edit()]
+            .into_iter()
+            .map(|mut call| {
+                let name = format!("desk_{}", call["tool"].as_str().unwrap());
+                call.as_object_mut().unwrap().remove("tool");
+                (name, call)
+            }),
     ));
     let (tx, mut prompts) = tokio::sync::mpsc::channel(6);
     let provider = Router::new().route("/v1/messages", post(move |body: Bytes| {
@@ -21,7 +28,7 @@ async fn the_hotline_agent_discovers_a_project_then_uses_only_the_selected_desk(
         async move {
             tx.send(serde_json::from_slice::<Value>(&body).unwrap()).await.unwrap();
             let (block,reason)=match input {
-                Some(input)=>(json!({"type":"tool_use","id":format!("toolu_{count}"),"name":"use_desk","input":input}),"tool_use"),
+                Some((name, input))=>(json!({"type":"tool_use","id":format!("toolu_{count}"),"name":name,"input":input}),"tool_use"),
                 None=>(json!({"type":"text","text":"done"}),"end_turn"),
             };
             json!({"id":format!("msg_{count}"),"type":"message","role":"assistant","model":"test",
@@ -58,9 +65,9 @@ async fn the_hotline_agent_discovers_a_project_then_uses_only_the_selected_desk(
             .as_array()
             .unwrap()
             .iter()
-            .any(|tool| tool["name"] == "use_desk")
+            .any(|tool| tool["name"] == "desk_shell")
     );
-    for result in [grant.id.as_str(), ".padding(8)", "operation"] {
+    for result in ["canWork", ".padding(8)", "Wrote"] {
         let prompt = prompts.try_recv().unwrap();
         let last = prompt["messages"].as_array().unwrap().last().unwrap();
         assert!(last.to_string().contains(result), "{last}");

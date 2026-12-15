@@ -1909,141 +1909,198 @@ browser and a computer; only where the cookies land and what Open Browser
 opens differ. The phone answers through the same commands; its own card is a
 separate item. Every outcome reaches the teammate without a value.
 
-## Project tools on another desk
+## Tools on another desk
 
 A teammate has one conversation and one running session. In a Space with
-signed membership, that session has a single `use_desk` tool. The native
-Hotline Agent receives it in process. ACP agents reach the same handler over
-their authenticated local MCP connection. Starting the session does no
-network discovery. A list request asks available desks concurrently for
-the projects shared with this teammate. A simultaneous reconnect can
-replace a channel during discovery. Only the project list retries across
-that change. A file edit is never replayed on a new connection.
+signed membership, that session has eight more tools: `desk_list`, and
+`desk_ls`, `desk_read`, `desk_grep`, `desk_glob`, `desk_write`,
+`desk_edit` and `desk_shell`. The seven are the tools of the desk's own
+loop (`hotline-tools`: `ls`, `read`, `grep`, `glob`, `write`, `edit`,
+`shell`), run on another desk of the Space. Each takes that tool's own
+arguments, read from the tool itself, and one more: `desk`, the desk's
+name as `desk_list` shows it. Every harness reaches them through
+Hotline's MCP server, as it reaches Hotline's other tools; Hotline Agent
+calls the same handler in process. Starting the session does no network
+discovery. `desk_list` asks the Space's desks concurrently and says, for
+each, whether this teammate can work there now, and why not: it is
+offline, it needs a Hotline update, cross-desk communications are off,
+or it does not let teammates on other desks work there. A simultaneous
+reconnect can replace a channel during the list. Only the list retries
+across that change. A call is sent once and never replayed.
+
+One implementation serves both sides. `hotline-tools` has each tool's
+arguments (`schema`) and what it does (`apply`), and `call_file_tool`
+calls one by name; the desk's own loop calls the same `apply` through
+its Rig tool. The reached desk opens its user's home folder with
+whole-machine reach and runs the call there with those functions, so the
+bounds, the shaping of what comes back and the sentences on failure are
+the local tools' own. Paths are the reached desk's own paths, and a
+relative one starts at the home folder. There is no folder root.
+
+What differs from the desk's own loop, because a request crosses a link
+and a person may read it on a card first:
+
+- A command is at most 2 KiB and 20 lines, and a write or an edit
+  carries at most 64 KiB, so the card shows all of it. The local tools
+  take 64 MiB.
+- A command ends after two minutes unless it asks for longer with
+  `timeout_seconds`, and never runs longer than ten minutes. The local
+  shell has no limit: there the person's Stop is the cap. Across the
+  link the request waits for its answer, so there are no background or
+  long-running commands, and no output is seen until the command ends.
+  The local shell takes no input on stdin and neither does this one.
+- Only the last 60 KiB of each of a command's streams is kept, and an
+  answer of more than 256 KiB is refused with a sentence that says to ask
+  for less.
+- A command gets a short list of variables, not the desk's environment,
+  and none of the teammate's shell secrets, which belong to its own desk.
+- A file tool is refused inside Hotline's own data folder.
+- Stopping the asking turn cancels the request, and the reached desk
+  ends the command's process group.
 
 A desk is a gateway to the tools it already owns. The two desks carry a
-bounded subset of MCP as JSON-RPC inside their established encrypted link.
+bounded subset of MCP as JSON-RPC inside their established encrypted link:
+`tools/list`, and `tools/call` with a tool's name and its arguments.
 It has no public listener, additional bearer token, extra model or transcript
-on the receiving side. A request identifies one tool and one project.
-The receiver supplies its own directory handle and rechecks access. A
+on the receiving side. A call with an argument its tool does not name is
+refused, and so is every action of the earlier set (`search`, `status`,
+`preview`, `run`, and `ls`, `read` and `edit` with a grant id). A
 long approval runs independently of link maintenance. Disconnecting a
 generation cancels its requests and discards outstanding questions.
 
-### Working on another desk: one switch and one card
+### Working on another desk: one setting and one card
 
-Decided 2026-12-14 on the owner's instruction: "one toggle in the devices
-view" and "a single allow / deny / always prompt that happens the first
-time an agent asks". It replaces the form that granted one folder to one
-teammate with a mode and two switches each.
+Decided 2026-12-14 on the owner's instruction: "It should just be tools
+to do things on THIS computer, including editing, shell, etc. Let the user
+decide the risk between allow/ask/never." It replaces the form that
+granted one folder to one teammate with a mode and two switches each.
 
-Settings → Devices has one switch on this desk's own group, off by
-default: "Let teammates on other desks work here". On, a teammate on
-another desk of the same Space can read and change files and run commands
-on this desktop through the same `use_desk` tool, which gains one action,
-`run`. Off, the desk does not list itself, and a request is refused with
-one sentence that says where the switch is. A server is not offered: only
-a desktop has a person at it.
+Settings → Devices has one row in this desk's own group, "Teammates on
+other desks can work here", with one picker: Always allow, Ask every
+time, Never allow. A desktop starts on Ask every time. The setting covers
+every teammate on every other desk of the same Space: there is no list of
+teammates and no list of folders. Under it, a teammate on another desk
+can list, read, search, write and edit files anywhere this desk's user
+can, and run commands, with the `desk_` tools. A server is not offered
+and has no row: only a desktop has a person at it.
 
-The teammate's first request raises one card on the desk it wants to work
-on: "Laszlo on Powerhouse wants to work on Mac Studio". The card shows
-everything Allow once lets run, as it was sent: a command's lines, with
-the directory over them when it names one; a file action's path; a
-search's pattern; an edit's path, what it takes out and what it puts in.
-Past eight lines it says how many more there are and opens them with Show
-all. A command over 2 KiB or 20 lines, or with a control character other
-than a newline or a tab, is refused before any card, so no part of what
-runs is ever off the card.
+Never allow: the desk does not list itself, and a request is refused with
+one sentence that says where the setting is. It ends running operations
+at once.
+
+Ask every time: every call raises a card on the desk it wants to work
+on, a read like anything else: "Laszlo on Powerhouse wants to work on Mac
+Studio". The card shows the call as it was sent: a command's lines under
+the folder it starts in; "Read" or "List" and the path; "Search for" or
+"Find" with the pattern and where it looks; "Write" or "Edit" with the
+path, what an edit takes out and what is put in. Past eight lines it says
+how many more there are and opens them with Show all. A command over
+2 KiB or 20 lines, or with a control character other than a newline or a
+tab, and a change over 64 KiB, are refused before any card, so no part
+of what runs is ever off the card. The card is built from the same value
+that runs. It does not show a tool's lesser options: a read's line
+range, a search's glob, case and result limit, a write's `overwrite`, an
+edit's `replace_all`, a command's `timeout_seconds`.
+
+Always allow: any teammate on any other desk of the Space works with no
+card. While it is selected the line under the row says so in full: "Any
+teammate in Dev Space can open files and run commands here without
+asking." There is no confirm dialog. Everything is still recorded in
+Recent activity.
 
 The card stands in the Needs you line of every conversation in the
 windows that may answer it, and the owner's phone is sent one notice a
-card, at most one every 30 seconds about one teammate. Deny refuses what
-waits. Allow once runs the one operation shown, and the next one asks
-again. Always allow lets that teammate work with no card until it is
-removed. While a card waits, that teammate's other requests wait behind it
-and the card counts them. A card waits five minutes, since the person is
-often on a phone or away from the desk, and then the tool says nobody
-answered. For a minute after a Deny or an unanswered card, that teammate's
-next request is refused with no card and no notice.
+card, at most one every 30 seconds about one teammate. There is one card
+a teammate: while it waits, that teammate's other requests wait behind it
+and the card counts them. Deny refuses what waits. Allow once runs the
+one operation shown, and the next one asks again. Always allow on the
+card sets this desk's picker to Always allow: it is the same setting, not
+a grant to that teammate, and it lets through everything that waits on
+any card. A card waits five minutes, since the person is often on a phone
+or away from the desk, and then the tool says nobody answered. For a
+minute after a Deny or an unanswered card, that teammate's next request
+is refused with no card and no notice.
 
-Who may answer follows where the answer is made. The desk's own window and
-the owner's phone give any of the three. The window of another desktop
-paired as owner is another computer: it may Deny or Allow once and is not
-offered Always allow. The asking desk's own window shows the card with no
-keys and says where to answer, and its seat is refused: the asking desk is
-often exactly such a paired desktop, and a desk must not allow itself.
+Who may answer follows who may change the setting. The desk's own window
+and the owner's phone change the setting, so they have all three keys.
+The window of another desktop paired as owner is another computer: it may
+Deny or Allow once and is not offered Always allow. The asking desk's own
+window shows the card with no keys and says where to answer, and its seat
+is refused: the asking desk is often exactly such a paired desktop, and a
+desk must not allow itself.
+
+A change of the picker takes effect for operations that have not started.
+From Always allow to Ask every time, an operation already let through
+runs to its end and the next one raises a card. Never allow refuses what
+waits, lets nothing start, and ends every running operation.
 
 What bounds the five minutes. The link has no request timeout of its own;
-the asking desk waits 440 seconds for a command (the card, then the
-command's two minutes) and 330 for a file action. Hotline Agent calls the
-tool in process with no bound, and Claude Code allows hours. Codex ends an
-MCP tool call after 60 seconds unless its own config says otherwise, which
-Hotline does not set: a teammate on Codex has its request cancelled then,
-its card leaves with it, and it must ask again. Keeping a card alive
-after its request ended, with a pass for exactly the operation shown, is
-not built. The asking teammate's activity line does not say it is
-waiting for an answer: the asking desk is told nothing until the request
-ends, and saying so would take a new notice from the worked-on desk. The
-Needs you line says it in every window that may answer.
+the asking desk waits the card's five minutes, then the work (a command's
+own time, ten seconds for a file tool), then twenty seconds more. Hotline Agent
+calls the tool in process with no bound, and Claude Code allows hours.
+Codex ends an MCP tool call after 60 seconds unless its own config says
+otherwise, which Hotline does not set: a teammate on Codex has its
+request cancelled then, its card leaves with it, and it must ask again.
+Keeping a card alive after its request ended, with a pass for exactly the
+operation shown, is not built. The asking teammate's activity line does
+not say it is waiting for an answer: the asking desk is told nothing
+until the request ends, and saying so would take a new notice from the
+worked-on desk. The Needs you line says it in every window that may
+answer.
 
-Always allow is saved only on the desk that is worked on, in
-`desk-work.json`, bound to the Space root, both admissions, the peer's
-key and the teammate. Adding the same keys again grants nothing. A new
-admission on either side, the member leaving the Space, or the teammate
-leaving its desk's roster or being archived there ends it, and ends what
-that teammate has waiting on a card with a sentence that says it left. A
-restart or a reconnect does not: only waiting cards and running
-operations end with their connection. Turning the switch off stops every
-running operation at once and leaves the list in place, unused, for when
-it is turned on again.
+The setting is saved only on the desk that is worked on, in
+`desk-work.json`. No file means Ask every time; a file that cannot be
+read as a setting means Never allow. Every request is still checked
+against the Space root, both admissions, the peer's key and the peer's
+roster. A new admission on either side, the member leaving the Space, or
+the teammate leaving its desk's roster or being archived there ends what
+that teammate has waiting on a card, with a sentence that says it left. A
+restart or a reconnect keeps the setting: only waiting cards and running
+operations end with their connection.
 
 A command runs as the desk's own user through the shell runner the local
-tools use, in the home folder unless the request names a directory. It is
-handed `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `LANG`, `LC_*`,
-`TMPDIR` and `TERM=dumb`, not the desk's own environment. It has two
-minutes. Only the last 60 KiB of each of its streams is kept while it is
-read. Stop, the switch, Remove and a closed link end its whole process
-group. File actions keep the project adapter's filters and limits, with
-the home folder as their root, and are refused inside Hotline's own data
-folder.
+tools use, in the home folder. It is handed `HOME`, `USER`, `LOGNAME`,
+`SHELL`, `PATH`, `LANG`, `LC_*`, `TMPDIR` and `TERM=dumb`, not the desk's
+own environment. Stop, Never allow and a closed link end its whole
+process group. The file tools are refused inside Hotline's own data
+folder. A command is not, and a search that starts above that folder
+walks into it: see the residual risk in `docs/security.md`.
 
-Recent activity stands beside the switch and says what ran: the teammate
-and its desk, the command or the file action's path on one line, how it
+Recent activity stands under the picker and says what ran: the teammate
+and its desk, the command or the file tool's path on one line, how it
 ended and when, with the whole text and the command's directory one press
-away. An operation is recorded once the person allowed it; a request that
-was denied or not answered leaves no record. The text is cut to 500
-characters and kept for the 20 operations the list shows, in
-`desk-operations.sqlite3` in the desk's data folder, readable by its
-owner alone. It is in no backup and not in the room log, a peer's status
-request is never answered from it, and only the desk's own window reads
-it. The journal's other rows stay ids and outcomes, the newest 2,000 and
+away. An operation is recorded once it was permitted, by a card or by
+Always allow; a request that was denied or not answered leaves no record.
+The text is cut to 500 characters and kept for the 20 operations the list
+shows, in `desk-operations.sqlite3` in the desk's data folder, readable
+by its owner alone. It is in no backup and not in the room log, no peer's
+request is answered from it, and only the desk's own window reads it.
+The journal's other rows stay ids and outcomes, the newest 2,000 and
 none older than 90 days.
 
-Both desks must announce `desk-work-v1`. A desk from before it is neither
-listed nor sent a command.
+Both desks must announce `desk-tools-v1`. A desk from before it is
+listed by `desk_list` as needing a Hotline update and is sent nothing.
 
-Folder grants saved before the switch keep working unchanged and are
-listed under it as Project folders, each with Remove. No new one can be
-made.
+### Folder grants are replaced, not migrated
 
-### Folder grants from before the switch
+The one setting deliberately replaces per-folder grants: a folder for one
+teammate on one named peer, with a mode, an edit switch and a file
+approval. None of that is offered, listed or honoured. A `desk-access.json`
+saved by an earlier build is left on disk untouched and is never read, so
+a desk on Never allow refuses even where an old folder grant names the
+teammate and the folder, and a desk on Ask every time asks. The earlier
+on/off switch of this branch never shipped and has no migration. A desk
+on this build does not understand the folder listing of a desk on an
+older one, and offers it nothing there.
 
-A grant
-covers one folder for one teammate on one named peer. Changing the grant
-retires its previous id. Reads include a directory listing and literal
-search. Edits require a separate switch. An exact replacement must have
-one match. A local activity view offers a one-time decision or Stop while
-a request runs. The two journals retain operation ids and outcomes so a
-lost response can be reconciled. The same edit in one turn has one id.
-
-On macOS a saved folder grant can also allow a SwiftUI preview. It always asks,
-including on an otherwise automatic grant. Under the switch, a teammate
-the person allowed can ask for a preview of a file in the home folder
-where Xcode is installed, with no second question. An approved request renders a
-single declarative file in a disposable simulator. The same conversation
-receives its screenshot as an ordinary attachment. The preview format in
-`examples/desk-preview/Header.swift` accepts literal text, simple stacks,
-spacing, type styles, dividers, spacers and padding. An unsupported file
-gets an explanation. The agent cannot point the request at another
-simulator, a desktop window or a connected phone.
+The earlier tool, `use_desk`, and its actions are deleted with the
+project adapter that served them (its filters for hidden paths and
+credential files went with it: the tools are now the desk's own, with
+their protections and no others). So is the SwiftUI preview: a teammate
+that wants a picture of a view runs the build with `desk_shell`. An
+operation's status can no longer be asked for; a call that may have run
+says so, and the teammate looks before it repeats a command or a change.
+The two journals still record each operation's id and outcome.
 
 ### An isolated computer belongs to one Space
 

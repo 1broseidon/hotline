@@ -533,8 +533,6 @@ pub(super) fn local_desk_only(command: &Command) -> bool {
             | Command::SpacesFinishHome { .. }
             | Command::SpacesCancelHome { .. }
             | Command::DesksAccess {}
-            | Command::DesksRevoke { .. }
-            | Command::DesksDecide { .. }
             | Command::DesksStop { .. }
             | Command::DesksDiscover { .. }
             | Command::DesksLinkFound { .. }

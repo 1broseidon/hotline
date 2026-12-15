@@ -1,22 +1,23 @@
-//! The model-free part of a desk. The local MCP adapter and the private
-//! desk-to-desk gateway share a small set of tools. A client never chooses
-//! its caller or a local path outside its project. It names a command to
-//! run only on a desk whose person turned on "Let teammates on other desks
-//! work here" and allowed that teammate (`remote/link/project/work.rs`).
-//! A single stable descriptor keeps remote discovery off session startup.
+//! The model-free part of working on another desk. A teammate gets the
+//! seven tools of the desk's own loop (`crate::tools::BUILTIN`), run on the
+//! desk it names: the asking side sends the tool's name and its arguments
+//! as the model wrote them, and the reached desk runs the same functions
+//! its own loop does. A client never chooses its caller. A call runs only
+//! on a desk whose "Teammates on other desks can work here" lets it, by the
+//! setting or by the person's answer to a card
+//! (`remote/link/project/work.rs`).
 pub(crate) mod journal;
-pub(crate) mod preview;
 
-use crate::tools::desk::Action;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use crate::tools::{RunCommand, file_tool_schemas};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 pub(crate) const DENIED: &str = "This desk has no matching computer access grant.";
 pub(crate) const INVALID: &str = "The desk tool request is incomplete or unsupported.";
 /// What a teammate reads when the desk it asked does not let teammates on
 /// other desks work there. Fixed, so no desk's own words reach an agent.
-pub(crate) const WORK_OFF: &str = "That desk does not let teammates on other desks work there. The person can turn it on in Settings, under Devices, on that desk.";
+pub(crate) const WORK_OFF: &str = "That desk does not let teammates on other desks work there. The person can change that in Settings, under Devices, on that desk.";
 pub(crate) const WORK_DENIED: &str =
     "The person said no, so nothing ran. Ask them before you try again.";
 pub(crate) const WORK_UNANSWERED: &str =
@@ -29,201 +30,158 @@ pub(crate) const WORK_OWN_FILES: &str =
 pub(crate) const OFFLINE: &str =
     "This desk is unavailable. Do not substitute a local checkout or replay the action.";
 
-pub(crate) fn uuid(id: &str) -> bool {
-    Uuid::parse_str(id).is_ok_and(|v| v.to_string() == id && !v.is_nil())
-}
-
-/// Fields allowed to cross the model boundary. Only discovery has no desk.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, tag = "action", rename_all = "snake_case")]
-pub(crate) enum Input {
-    List {},
-    Ls {
-        desk: String,
-        grant: String,
-        path: String,
-    },
-    Preview {
-        desk: String,
-        grant: String,
-        path: String,
-    },
-    Read {
-        desk: String,
-        grant: String,
-        path: String,
-    },
-    Search {
-        desk: String,
-        grant: String,
-        path: String,
-        pattern: String,
-    },
-    Edit {
-        desk: String,
-        grant: String,
-        path: String,
-        old_text: String,
-        new_text: String,
-    },
-    Status {
-        desk: String,
-        grant: String,
-        operation: String,
-    },
-    /// One command line on a desk that lets this teammate work there. It
-    /// starts in that desk's home folder unless `directory` names another.
-    Run {
-        desk: String,
-        grant: String,
-        command: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        directory: Option<String>,
-    },
-}
-
 /// The longest command a teammate may send to another desk, and the most
 /// lines in one: the person reads all of it on one card before it runs.
 const COMMAND_MAX: usize = 2 * 1024;
 const COMMAND_LINES: usize = 20;
 pub(crate) const COMMAND_TOO_LONG: &str = "That command is too long for the person to read on one card. Send at most 2 KiB and 20 lines, with no control characters, or put the steps in a script file and run that.";
+/// The most text one `write` or `edit` may carry to another desk: the card
+/// shows all of it.
+const CHANGE_MAX: usize = 64 * 1024;
+pub(crate) const CHANGE_TOO_LONG: &str = "That change is too long for the person to read on one card. Send at most 64 KiB in one write or edit.";
+/// The most one tool's answer may be when it crosses the link.
+pub(crate) const RESULT_MAX: usize = 256 * 1024;
+pub(crate) const RESULT_TOO_LONG: &str = "The result is too long to send from that desk. Ask for less: fewer lines, a narrower search or a smaller folder.";
+/// A command on another desk ends after this long unless it asks for
+/// longer, and never runs longer than [`SHELL_SECONDS_MAX`]: the request
+/// that carries it waits for its answer.
+pub(crate) const SHELL_SECONDS: u64 = 120;
+pub(crate) const SHELL_SECONDS_MAX: u64 = 600;
 
-impl Input {
-    pub(crate) fn destination(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::List {} => None,
-            Self::Ls { desk, grant, .. }
-            | Self::Preview { desk, grant, .. }
-            | Self::Read { desk, grant, .. }
-            | Self::Search { desk, grant, .. }
-            | Self::Edit { desk, grant, .. }
-            | Self::Status { desk, grant, .. }
-            | Self::Run { desk, grant, .. } => Some((desk, grant)),
+pub(crate) fn uuid(id: &str) -> bool {
+    Uuid::parse_str(id).is_ok_and(|v| v.to_string() == id && !v.is_nil())
+}
+
+/// The seven tools' names and arguments: the desk's own loop's, read from
+/// the tools themselves.
+pub(crate) fn schemas() -> Vec<(&'static str, Value)> {
+    let mut tools = file_tool_schemas().to_vec();
+    tools.push(("shell", RunCommand::schema()));
+    tools
+}
+
+/// One tool call for another desk: a tool of the desk's own loop and its
+/// arguments, as the model wrote them. What the card shows, what the
+/// journal keeps and what runs are all read from this one value.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Call {
+    pub tool: &'static str,
+    pub args: Map<String, Value>,
+}
+
+/// What a card says about a call.
+pub(crate) struct Shown {
+    pub text: String,
+    pub directory: Option<String>,
+    pub pattern: Option<String>,
+    pub removed: Option<String>,
+    pub added: Option<String>,
+}
+
+impl Call {
+    /// Takes a call only when its tool is one of the seven, every argument
+    /// is one the tool names, and the person can read all of it on a card.
+    pub(crate) fn new(tool: &str, args: &Value) -> Result<Self, String> {
+        let (tool, schema) = schemas()
+            .into_iter()
+            .find(|(name, _)| *name == tool)
+            .ok_or(INVALID)?;
+        let args = args.as_object().cloned().ok_or(INVALID)?;
+        let known = schema["properties"].as_object().ok_or(INVALID)?;
+        let required = schema["required"].as_array();
+        if args.keys().any(|key| !known.contains_key(key))
+            || required
+                .into_iter()
+                .flatten()
+                .any(|key| !key.as_str().is_some_and(|key| args.contains_key(key)))
+        {
+            return Err(INVALID.into());
         }
+        let call = Self { tool, args };
+        let text = |key: &str| call.args.get(key).and_then(Value::as_str).unwrap_or("");
+        if tool == "shell" {
+            let command = text("command");
+            if command.len() > COMMAND_MAX
+                || command.lines().count() > COMMAND_LINES
+                || command
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
+            {
+                return Err(COMMAND_TOO_LONG.into());
+            }
+            if command.trim().is_empty() {
+                return Err(INVALID.into());
+            }
+        }
+        if text("content").len() + text("old_text").len() + text("new_text").len() > CHANGE_MAX {
+            return Err(CHANGE_TOO_LONG.into());
+        }
+        if ["path", "pattern", "glob"].iter().any(|key| {
+            let value = text(key);
+            value.len() > 1024 || value.chars().any(char::is_control)
+        }) {
+            return Err(INVALID.into());
+        }
+        Ok(call)
     }
 
-    pub(crate) fn name(&self) -> &'static str {
-        match self {
-            Self::List {} => "list",
-            Self::Ls { .. } => "ls",
-            Self::Read { .. } => "read",
-            Self::Preview { .. } => "preview",
-            Self::Search { .. } => "search",
-            Self::Edit { .. } => "edit",
-            Self::Status { .. } => "status",
-            Self::Run { .. } => "run",
-        }
-    }
-
+    /// The file or folder the call names, or the home folder.
     pub(crate) fn path(&self) -> &str {
-        match self {
-            Self::List {} | Self::Status { .. } | Self::Run { .. } => "",
-            Self::Ls { path, .. }
-            | Self::Preview { path, .. }
-            | Self::Read { path, .. }
-            | Self::Search { path, .. }
-            | Self::Edit { path, .. } => path,
+        self.args
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+            .unwrap_or(".")
+    }
+
+    fn text(&self, key: &str) -> Option<String> {
+        self.args
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+
+    /// What the person reads before allowing the call: a command with the
+    /// folder it starts in, or the path with the pattern or the change.
+    pub(crate) fn shown(&self) -> Shown {
+        let shell = self.tool == "shell";
+        Shown {
+            text: if shell {
+                self.text("command").unwrap_or_default()
+            } else {
+                self.path().to_owned()
+            },
+            directory: shell.then(|| "~".to_owned()),
+            pattern: self.text("pattern"),
+            removed: self.text("old_text"),
+            added: self.text("content").or_else(|| self.text("new_text")),
         }
     }
 
-    pub(crate) fn detail(&self) -> String {
-        match self {
-            Self::Edit { old_text, .. } => old_text.clone(),
-            Self::Search { pattern, .. } => pattern.clone(),
-            Self::Run { command, .. } => command.clone(),
-            _ => String::new(),
-        }
-    }
-
-    pub(crate) fn project_action(self) -> Result<Action, String> {
-        Ok(match self {
-            Self::Ls { .. } => Action::List {},
-            Self::Read { .. } | Self::Preview { .. } => Action::Read {},
-            Self::Search { pattern, .. } => Action::Search { pattern },
-            Self::Edit {
-                old_text, new_text, ..
-            } => Action::Edit { old_text, new_text },
-            _ => return Err(INVALID.into()),
-        })
-    }
-
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        if let Some((desk, grant)) = self.destination()
-            && (!crate::paths::valid_desk_id(desk) || !uuid(grant))
-        {
-            return Err(INVALID.into());
-        }
-        let path = self.path();
-        if path.len() > 1024
-            || path.chars().any(char::is_control)
-            || path.contains('\\')
-            || path.starts_with('/')
-            || path.split('/').any(|p| p == "..")
-        {
-            return Err(INVALID.into());
-        }
-        let valid = match self {
-            Self::Edit {
-                old_text, new_text, ..
-            } => {
-                !old_text.is_empty()
-                    && old_text != new_text
-                    && old_text.len() + new_text.len() <= 64 * 1024
-                    && !path.is_empty()
-            }
-            Self::Search { pattern, .. } => !pattern.is_empty() && pattern.len() <= 1000,
-            Self::Status { operation, .. } => uuid(operation),
-            Self::Run {
-                command, directory, ..
-            } => {
-                if command.len() > COMMAND_MAX
-                    || command.lines().count() > COMMAND_LINES
-                    || command
-                        .chars()
-                        .any(|c| c.is_control() && c != '\n' && c != '\t')
-                {
-                    return Err(COMMAND_TOO_LONG.into());
-                }
-                !command.trim().is_empty()
-                    && directory.as_ref().is_none_or(|d| {
-                        !d.is_empty() && d.len() <= 1024 && !d.chars().any(char::is_control)
-                    })
-            }
-            Self::Read { .. } => !path.is_empty(),
-            Self::Preview { .. } => std::path::Path::new(path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("swift")),
-            _ => true,
-        };
-        if !valid {
-            return Err(INVALID.into());
-        }
-        Ok(())
-    }
-
-    /// Use a new request id for reads. Repeating the same edit in the same
-    /// user turn has the same id, even after a lost reply. A command has a
-    /// new id each time, because the same line twice in a turn is ordinary
-    /// work; it is still sent once and never replayed.
-    pub(crate) fn operation(&self, turn: &str) -> String {
-        if matches!(self, Self::Edit { .. }) {
-            let key = json!([turn, self]).to_string();
-            return Uuid::new_v5(&Uuid::NAMESPACE_OID, key.as_bytes()).to_string();
-        }
-        Uuid::new_v4().to_string()
+    /// How long a command may run on the other desk, in seconds.
+    pub(crate) fn seconds(&self) -> u64 {
+        self.args
+            .get("timeout_seconds")
+            .and_then(Value::as_u64)
+            .filter(|seconds| *seconds > 0)
+            .unwrap_or(SHELL_SECONDS)
+            .min(SHELL_SECONDS_MAX)
     }
 
     pub(crate) fn rpc(&self, id: &str) -> Value {
-        if matches!(self, Self::List {}) {
-            return json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":{}});
-        }
-        let mut args = json!(self);
-        if let Some(map) = args.as_object_mut() {
-            map.remove("action");
-            map.remove("desk");
-        }
-        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":self.name(),"arguments":args}})
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":self.tool,"arguments":self.args}})
     }
+}
+
+/// Asks a desk which tools it offers this teammate now.
+pub(crate) fn list_rpc(id: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":{}})
+}
+
+/// What a desk was asked: which tools it offers, or one call.
+pub(crate) enum Asked {
+    List,
+    Call(Call),
 }
 
 #[derive(Deserialize)]
@@ -236,68 +194,96 @@ pub(crate) struct Message {
 }
 
 impl Message {
-    pub(crate) fn read(&self, target: &str) -> Result<Input, String> {
+    pub(crate) fn read(&self) -> Result<Asked, String> {
         if self.jsonrpc != "2.0" || !uuid(&self.id) {
             return Err(INVALID.into());
         }
         if self.method == "tools/list" && self.params == json!({}) {
-            return Ok(Input::List {});
+            return Ok(Asked::List);
         }
         if self.method != "tools/call" || self.params.as_object().is_none_or(|p| p.len() != 2) {
             return Err(INVALID.into());
         }
-        let mut args = self.params["arguments"]
-            .as_object()
-            .cloned()
-            .ok_or(INVALID)?;
-        if args.contains_key("action") || args.contains_key("desk") || self.params["name"] == "list"
-        {
-            return Err(INVALID.into());
-        }
-        args.insert("action".into(), self.params["name"].clone());
-        args.insert("desk".into(), json!(target));
-        let input: Input = serde_json::from_value(Value::Object(args)).map_err(|_| INVALID)?;
-        input.validate()?;
-        Ok(input)
+        let name = self.params["name"].as_str().ok_or(INVALID)?;
+        Call::new(name, &self.params["arguments"]).map(Asked::Call)
     }
 }
 
-/// Build the fixed schema from trusted names only. A peer cannot inject
-/// instructions into the home agent's tool descriptions.
-pub(crate) fn definitions(writable: bool, preview: bool, run: bool) -> Vec<Value> {
-    let mut tools = Vec::new();
-    for (name, extra) in [
-        ("run", &["command"][..]),
-        ("ls", &["path"]),
-        ("read", &["path"]),
-        ("preview", &["path"]),
-        ("search", &["path", "pattern"]),
-        ("edit", &["path", "old_text", "new_text"]),
-        ("status", &["operation"]),
-    ] {
-        if (name == "edit" && !writable)
-            || (name == "preview" && !preview)
-            || (name == "run" && !run)
-        {
-            continue;
-        }
-        let fields = std::iter::once("grant")
-            .chain(extra.iter().copied())
-            .collect::<Vec<_>>();
-        let mut properties = serde_json::Map::new();
-        for field in &fields {
-            properties.insert(field.to_string(), json!({"type":"string"}));
-        }
-        if name == "run" {
-            properties.insert("directory".into(), json!({"type":"string"}));
-        }
-        tools.push(json!({"name":name,"inputSchema":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}}));
-    }
-    tools
-}
-
+/// A tool's answer as it crosses the link: what the tool returned, or the
+/// sentence it failed with. Both are the tool's own, as the desk's own loop
+/// would read them.
 pub(crate) fn result(id: &str, data: Value) -> Value {
     // Structured content is decoded by the local adapter. Keep the human
-    // summary small so file bytes only cross the link once.
+    // summary small so the answer only crosses the link once.
     json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"The desk answered."}],"structuredContent":data}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_is_one_of_the_seven_tools_with_only_its_own_arguments() {
+        for (tool, _) in schemas() {
+            assert!(crate::tools::BUILTIN.contains(&tool), "{tool}");
+        }
+        assert_eq!(schemas().len(), crate::tools::BUILTIN.len());
+        assert!(Call::new("ls", &json!({})).is_ok());
+        assert!(Call::new("read", &json!({"path": "notes.txt", "max_lines": 3})).is_ok());
+        // A required argument is required, and no other key is taken: the
+        // action set from before these tools carried a grant in each call.
+        assert_eq!(Call::new("read", &json!({})).unwrap_err(), INVALID);
+        for (old, args) in [
+            ("ls", json!({"grant": "g", "path": "."})),
+            ("read", json!({"grant": "g", "path": "notes.txt"})),
+            (
+                "edit",
+                json!({"grant": "g", "path": "a", "old_text": "a", "new_text": "b"}),
+            ),
+            ("search", json!({"path": ".", "pattern": "a"})),
+            ("run", json!({"command": "true"})),
+            ("status", json!({"operation": "o"})),
+            ("preview", json!({"path": "A.swift"})),
+            ("list", json!({})),
+        ] {
+            assert_eq!(Call::new(old, &args).unwrap_err(), INVALID, "{old}");
+        }
+    }
+
+    #[test]
+    fn a_call_too_long_to_read_on_a_card_is_refused_whole() {
+        let long = "x".repeat(COMMAND_MAX + 1);
+        let lines = "true\n".repeat(COMMAND_LINES + 1);
+        for command in [long.as_str(), lines.as_str(), "printf \u{1b}[2J"] {
+            assert_eq!(
+                Call::new("shell", &json!({"command": command})).unwrap_err(),
+                COMMAND_TOO_LONG
+            );
+        }
+        let big = "x".repeat(CHANGE_MAX + 1);
+        assert_eq!(
+            Call::new("write", &json!({"path": "a", "content": big})).unwrap_err(),
+            CHANGE_TOO_LONG
+        );
+        assert_eq!(
+            Call::new(
+                "edit",
+                &json!({"path": "a", "old_text": "a", "new_text": big})
+            )
+            .unwrap_err(),
+            CHANGE_TOO_LONG
+        );
+        let call = Call::new(
+            "shell",
+            &json!({"command": "sleep 1", "timeout_seconds": 9000}),
+        )
+        .unwrap();
+        assert_eq!(call.seconds(), SHELL_SECONDS_MAX);
+        assert_eq!(
+            Call::new("shell", &json!({"command": "true"}))
+                .unwrap()
+                .seconds(),
+            SHELL_SECONDS
+        );
+    }
 }

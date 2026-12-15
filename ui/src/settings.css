@@ -285,6 +285,11 @@
 		line-height: var(--text-md--line-height);
 		color: var(--ink-3);
 	}
+	/* A detail that says what a choice risks is read whole: a second line where a row's would be cut. */
+	.set-row-detail[data-whole] {
+		white-space: normal;
+		text-wrap: pretty;
+	}
 	/* What a teammate ran, opened under its row: the card's own well, set in to the row's words. */
 	.set-ran {
 		padding: 0 0 12px 20px;
@@ -1481,9 +1486,6 @@
 /* A local action can be waiting even while the person looks at another desk.
  * Keep the question out of the composer, with both decisions always visible. */
 @layer components {
-	.access-footer {
-		scroll-margin-block: 32px;
-	}
 	.access-stack {
 		position: fixed;
 		top: 48px;
@@ -1523,10 +1525,6 @@
 		max-height: min(320px, 100dvh - 220px);
 		overflow: auto;
 		overscroll-behavior: contain;
-	}
-	.access-folder {
-		margin: 2px 0 8px;
-		color: var(--ink-2);
 	}
 	.access-request pre {
 		margin: 4px 0 8px;

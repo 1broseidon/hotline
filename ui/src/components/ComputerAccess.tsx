@@ -2,27 +2,26 @@ import { visibleWords } from "./deskWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useDesks, wireFor } from "../desks";
 import { memberKind, useSpaceMembers } from "../spaces";
-import type { DeskAccess, DeskOperation, DeskOutcome } from "../generated/contract";
+import type { DeskAccess, DeskMode, DeskOperation, DeskOutcome } from "../generated/contract";
+import { Picker } from "../ui/Menu";
 import { clockTime, computerWord, ComputerWord, shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
-import { Footnote, PrimaryButton, Row, SwitchRow, TextKey, Value } from "./settings/Rows";
+import { Footnote, Row, TextKey, Value } from "./settings/Rows";
 
-const verbs: Record<string, string> = { run: "Ran a command", read: "Read", ls: "Listed files in", search: "Searched", edit: "Edited", preview: "Built a preview of" };
-const asks: Record<string, string> = { read: "Read", ls: "List files in", search: "Search", edit: "Edit", preview: "Build and share a preview of" };
+const verbs: Record<string, string> = { shell: "Ran a command", read: "Read a file", ls: "Listed files", grep: "Searched files", glob: "Found files", write: "Wrote a file", edit: "Edited a file" };
+const asks: Record<string, string> = { read: "Read", ls: "List", grep: "Search", glob: "Find in", write: "Write", edit: "Edit" };
 const states: Record<string, string> = { done: "Completed", denied: "Not allowed", failed: "Failed", cancelled: "Stopped", uncertain: "Check the result" };
+
+/** The three answers, in the order the picker lists them. */
+const MODES: { id: DeskMode; name: string }[] = [
+	{ id: "always", name: "Always allow" },
+	{ id: "ask", name: "Ask every time" },
+	{ id: "never", name: "Never allow" },
+];
 
 function local() {
 	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) throw new Error("Open this computer’s desk to manage access.");
 	return wireFor(LOCAL_DESK);
-}
-
-const folderName = (path: string) => visibleWords(path.split(/[\\/]/).at(-1) || path);
-
-/** What a finished operation says of itself: who, what, and where when it was a folder's. */
-function outcomeWords(event: DeskOutcome): string {
-	const what = verbs[event.action] ?? event.action;
-	const where = event.action === "run" ? "" : event.folder ? ` ${folderName(event.folder)}` : " the home folder";
-	return `${visibleWords(event.name)} · ${what}${where}`;
 }
 
 /**
@@ -34,7 +33,7 @@ export function WorkHere() {
 	const list = useSpaceMembers();
 	const self = list?.desks.find((desk) => desk.self);
 	if (!list || !self || memberKind(list, self) !== "desktop" || list.desks.length < 2) return null;
-	return <ComputerAccess key={`access-${list.space.id}`} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />;
+	return <ComputerAccess key={`access-${list.space.id}`} space={list.space.name} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />;
 }
 
 /**
@@ -42,17 +41,17 @@ export function WorkHere() {
  * one line in mono (a command after `$`, a file action's path after its
  * verb), with how it ended and when at the right. A line that may be cut
  * has Show, which opens the whole text and its directory in place. A
- * folder grant's row keeps its words: no path was kept for it.
+ * row whose text is gone keeps its action's words.
  */
 function Outcome({ event }: { event: DeskOutcome }) {
 	const [open, setOpen] = useState(false);
 	const ended = `${states[event.state] ?? event.state} · ${shortDate(event.at)} · ${clockTime(event.at)}`;
 	const tone = event.state === "uncertain" ? "warn" : undefined;
 	if (event.text == null) {
-		return <Row kid title={outcomeWords(event)} tag={visibleWords(event.deskName)} detail={ended} tone={tone} />;
+		return <Row kid title={`${visibleWords(event.name)} · ${verbs[event.action] ?? event.action}`} tag={visibleWords(event.deskName)} detail={ended} tone={tone} />;
 	}
 	const text = visibleWords(event.text);
-	const mark = event.action === "run" ? "$" : (asks[event.action] ?? event.action);
+	const mark = event.action === "shell" ? "$" : (asks[event.action] ?? event.action);
 	const long = text.length > 56 || text.includes("\n") || event.directory != null;
 	return (
 		<>
@@ -72,12 +71,14 @@ function Outcome({ event }: { event: DeskOutcome }) {
 }
 
 /**
- * One switch, then who the person answered Always allow for, then any
- * folder grants saved before the switch, each with Remove. This computer's
- * own window reads and changes them: a remote desk open in the same window
- * never supplies the list or takes the change.
+ * One row and one picker: Always allow, Ask every time or Never allow, for
+ * every teammate on every other desk of the Space, and what they did
+ * under it. The line under the title says what the choice lets happen,
+ * and says it plainly while it is Always allow. This computer's own window
+ * reads and changes it: a remote desk open in the same window never
+ * supplies the setting or takes the change.
  */
-export function ComputerAccess({ standing }: { standing: string }) {
+export function ComputerAccess({ standing, space }: { standing: string; space: string }) {
 	const [data, setData] = useState<DeskAccess | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
@@ -100,11 +101,11 @@ export function ComputerAccess({ standing }: { standing: string }) {
 		void refresh();
 		return () => { ticket.current++; };
 	}, [refresh, standing]);
-	const change = async (save: () => Promise<unknown>) => {
+	const choose = async (mode: DeskMode) => {
 		if (busy) return;
 		setBusy(true);
 		try {
-			await save();
+			await local().command("desks.work", { mode });
 			await refresh();
 		} catch (err) {
 			setProblem(String(err));
@@ -113,62 +114,35 @@ export function ComputerAccess({ standing }: { standing: string }) {
 		}
 	};
 	if (!data && !problem) return null;
-	const allowed = data?.allowed ?? false;
-	const always = data?.always ?? [];
-	const grants = data?.grants ?? [];
-	const remove = (id: string) => void change(() => local().command("desks.revoke", { grant: id }));
-	const anything = allowed || always.length > 0 || grants.length > 0;
 	return (
-		<>
-			<Group title={ComputerWord()} action={problem ? <TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey> : undefined}>
-				{problem && <Footnote tone="danger">{problem}</Footnote>}
-				{data && (
-					<SwitchRow title="Let teammates on other desks work here"
-						detail={`They can run commands and change files on ${computerWord()}, after you allow each one.`}
-						checked={allowed} disabled={busy}
-						onChange={(on) => void change(() => local().command("desks.work", { allowed: on }))} />
-				)}
-				{anything && (
-					<Row title="Recent activity">
-						<TextKey expanded={history} onClick={() => { if (!history) void refresh(); setHistory(!history); }}>{history ? "Hide" : "Show"}</TextKey>
-					</Row>
-				)}
-				{anything && history && (data?.recent.length ? data.recent.map((event) => <Outcome key={event.id} event={event} />) : <Footnote>No activity yet.</Footnote>)}
-			</Group>
-			{always.length > 0 && (
-				<Group title="Always allowed" count={always.length}>
-					{always.map((row) => (
-						<Row key={row.id} dim={!allowed} title={visibleWords(row.name)} tag={visibleWords(row.deskName)}>
-							<TextKey disabled={busy} label={`Remove ${visibleWords(row.name)}`} onClick={() => remove(row.id)}>Remove</TextKey>
-						</Row>
-					))}
-					{!allowed && <Footnote>Not allowed while the switch is off.</Footnote>}
-				</Group>
+		<Group title={ComputerWord()} action={problem ? <TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey> : undefined}>
+			{problem && <Footnote tone="danger">{problem}</Footnote>}
+			{data && (
+				<Row title="Teammates on other desks can work here" whole={data.mode === "always"}
+					detail={data.mode === "always" ? `Any teammate in ${visibleWords(space)} can open files and run commands here without asking.` : `Open files, edit them and run commands on ${computerWord()}.`}>
+					<Picker updown value={data.mode} choices={MODES} placeholder="Ask every time" label="Teammates on other desks can work here" disabled={busy}
+						onChange={(id) => void choose(id as DeskMode)} />
+				</Row>
 			)}
-			{grants.length > 0 && (
-				<Group title="Project folders" count={grants.length}>
-					{grants.map((grant) => (
-						<Row key={grant.id} title={folderName(grant.folder)} tag={`${visibleWords(grant.name)} · ${visibleWords(grant.deskName)}`}
-							detail={`${grant.writable ? "Read and edit" : "Read only"}${grant.preview ? " · Previews" : ""} · ${grant.policy === "ask" ? "Asks every time" : "Always allowed"}`}
-							tip={visibleWords(grant.folder)}>
-							<TextKey disabled={busy} label={`Remove ${folderName(grant.folder)}`} onClick={() => remove(grant.id)}>Remove</TextKey>
-						</Row>
-					))}
-				</Group>
+			{data && (
+				<Row title="Recent activity">
+					<TextKey expanded={history} onClick={() => { if (!history) void refresh(); setHistory(!history); }}>{history ? "Hide" : "Show"}</TextKey>
+				</Row>
 			)}
-		</>
+			{data && history && (data.recent.length ? data.recent.map((event) => <Outcome key={event.id} event={event} />) : <Footnote>No activity yet.</Footnote>)}
+		</Group>
 	);
 }
 
-function Question({ item }: { item: DeskOperation }) {
+/** One operation running here for a teammate on another desk, with Stop. */
+function Running({ item }: { item: DeskOperation }) {
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
-	const decide = async (allow: boolean) => {
+	const stop = async () => {
 		if (busy) return;
 		setBusy(true);
 		try {
-			if (item.pending) await local().command("desks.decide", { operation: item.id, allow });
-			else await local().command("desks.stop", { operation: item.id });
+			await local().command("desks.stop", { operation: item.id });
 		} catch (err) {
 			setProblem(String(err));
 		} finally {
@@ -177,19 +151,14 @@ function Question({ item }: { item: DeskOperation }) {
 	};
 	return (
 		<section className="access-question" aria-label={`${visibleWords(item.name)} on this computer`}>
-			<div className="access-byline"><strong>{visibleWords(item.name)}</strong> · {visibleWords(item.deskName)}<span>{item.pending ? "Asking" : "In progress"}</span></div>
+			<div className="access-byline"><strong>{visibleWords(item.name)}</strong> · {visibleWords(item.deskName)}<span>In progress</span></div>
 			<div className="access-request selectable">
-				{item.action === "run" ? <p>Run a command</p> : <p>{asks[item.action] ?? item.action} <bdi>{visibleWords(item.path || ".")}</bdi></p>}
-				{item.action !== "run" && <p className="access-folder">{item.folder ? visibleWords(item.folder) : "Home folder"}</p>}
-				{item.action === "preview" && <p>A temporary iPhone simulator will show the view. Its screenshot goes to the teammate and your chat.</p>}
-				{item.action === "edit" ? (
-					<><p>Replace</p><pre>{visibleWords(item.detail)}</pre><p>With</p><pre>{item.replacement ? visibleWords(item.replacement) : "(delete)"}</pre></>
-				) : item.detail && <pre>{visibleWords(item.detail)}</pre>}
+				{item.action === "shell" ? <p>Run a command</p> : <p>{asks[item.action] ?? item.action} <bdi>{visibleWords(item.path || ".")}</bdi></p>}
+				{item.detail && <pre>{visibleWords(item.detail)}</pre>}
 			</div>
 			{problem && <p role="alert">{problem}</p>}
 			<div className="set-form-foot">
-				<TextKey danger disabled={busy} onClick={() => void decide(false)}>{item.pending ? "Decline" : "Stop"}</TextKey>
-				{item.pending && <PrimaryButton disabled={busy} onClick={() => void decide(true)}>Allow once</PrimaryButton>}
+				<TextKey danger disabled={busy} onClick={() => void stop()}>Stop</TextKey>
 			</div>
 		</section>
 	);
@@ -210,6 +179,6 @@ export function ComputerActivity() {
 	}, [present]);
 	if (!present || active.length === 0) return null;
 	return <aside className="access-stack" aria-label="On this computer" aria-live="polite">
-		{active.map((item) => <Question key={item.id} item={item} />)}
+		{active.map((item) => <Running key={item.id} item={item} />)}
 	</aside>;
 }

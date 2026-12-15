@@ -56,32 +56,35 @@ def event(data, name=""):
 
 server_spec = json.loads(sys.stdin.readline())
 granted = server_spec["read"]
-edit = dict(granted, action="edit", old_text=".padding(8)", new_text=".padding(16)")
+edit = dict(granted, old_text=".padding(8)", new_text=".padding(16)")
+TOOLS = ("desk_list", "desk_read", "desk_edit")
 state = []
 
 
 def toolcall(request):
     names = [t.get("name", "") for t in request.get("tools", [])]
-    candidates = [n for n in names if n.endswith("use_desk")]
     for group in request.get("tools", []):
         if group.get("name") == "mcp__hotline":
-            candidates.extend(
-                t["name"] for t in group.get("tools", []) if t["name"] == "use_desk"
-            )
+            names.extend(t["name"] for t in group.get("tools", []))
+
+    def named(tool):
+        found = [n for n in names if n == tool or n.endswith("__" + tool)]
+        return found[0] if found else None
+
     # The only allowed model output is an approved MCP call in the trial.
     text = j(request.get("messages", request.get("input", [])))
-    if not candidates:
+    if not all(named(tool) for tool in TOOLS):
         return None
     if not state:
         state.append("list")
-        return candidates[0], {"action": "list"}
-    if state == ["list"] and granted["grant"] in text and granted["desk"] in text:
+        return named("desk_list"), {}
+    if state == ["list"] and "canWork" in text:
         state.append("read")
-        return candidates[0], granted
+        return named("desk_read"), granted
     if state == ["list", "read"] and ".padding(8)" in text:
         state.append("edit")
-        return candidates[0], edit
-    if state == ["list", "read", "edit"] and "operation" in text:
+        return named("desk_edit"), edit
+    if state == ["list", "read", "edit"] and "Header.swift" in text:
         state.append("receipt")
     return None
 
@@ -160,7 +163,7 @@ def responses(b):
             arguments="",
             status="in_progress",
         )
-        if tool[0] == "use_desk":
+        if tool[0] in TOOLS:
             item["namespace"] = "mcp__hotline"
         e("response.output_item.added", output_index=0, item=item)
         e(
@@ -368,19 +371,19 @@ trust_level="trusted"
                             request = detail.get("rawInput", {})
                             if (
                                 which_agent == "claude"
-                                and detail.get("title") == "hotline: use_desk"
+                                and detail.get("title", "").startswith("hotline: desk_")
                             ):
                                 request = {
                                     "server": "hotline",
-                                    "tool": "use_desk",
+                                    "tool": detail["title"].split(": ", 1)[1],
                                     "arguments": params["toolCall"].get("rawInput"),
                                 }
                             args = request.get("arguments", {})
                             # Only the expected trial calls can get a single-use decision.
                             if (
                                 request.get("server") != "hotline"
-                                or request.get("tool") != "use_desk"
-                                or args not in ({"action": "list"}, granted, edit)
+                                or request.get("tool") not in TOOLS
+                                or args not in ({}, granted, edit)
                             ):
                                 raise AssertionError("Unexpected permission request")
                             option = next(
@@ -445,7 +448,7 @@ trust_level="trusted"
                 prompt=[
                     {
                         "type": "text",
-                        "text": "Using only the Hotline use_desk tool, read Header.swift on Studio and increase padding to 16.",
+                        "text": "Using only the Hotline desk_ tools, read Header.swift on Studio and increase padding to 16.",
                     }
                 ],
             )

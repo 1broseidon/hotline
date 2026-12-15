@@ -3,12 +3,12 @@
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_turn_can_start_offline_and_discover_the_same_grant_after_wake() {
+async fn a_turn_can_start_offline_and_discover_the_desk_after_wake() {
     let mut t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Always, true);
+    t.allow(DeskMode::Always);
     let host = id(&t.studio);
     let peer = id(&t.home);
-    let change = t.edit(&grant);
+    let change = t.edit();
     let sleeping = put_to_sleep(t.studio, &[&peer]).await;
     until("the project host is offline", || {
         t.home.room.links().live_generation(&host).is_none()
@@ -29,30 +29,24 @@ async fn a_turn_can_start_offline_and_discover_the_same_grant_after_wake() {
     })
     .await;
     let tools = t.model.tools().last().unwrap().clone();
-    let list = json!({"action":"list"});
-    let before = tools.call("use_desk", &list).await.unwrap();
+    let list = json!({"tool":"list"});
+    let before = tools.desk(&list).await.unwrap();
+    let before: Value = serde_json::from_str(&before).unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(&before).unwrap()["desks"],
-        json!([])
+        (&before["desks"][0]["canWork"], &before["desks"][0]["why"]),
+        (&json!(false), &json!("It is offline."))
     );
-    assert!(tools.call("use_desk", &change).await.is_err());
+    assert!(tools.desk(&change).await.is_err());
     t.studio = sleeping.wake().await;
     until("both desks recognize each other after wake", || {
         knows_on(&t.studio, &peer, "Bob") && knows_on(&t.home, &host, "Ada")
     })
     .await;
-    let available = tools.call("use_desk", &list).await.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&available).unwrap()["desks"][0]["grant"],
-        grant.id
-    );
-    assert!(
-        tools
-            .call("use_desk", &t.read(&grant))
-            .await
-            .unwrap()
-            .contains(".padding(8)")
-    );
+    // The setting was saved on Studio, and is read again after the wake.
+    t.studio.remote.set_work_home(t.project.path());
+    assert_eq!(t.studio.remote.desk_work(None), Ok(DeskMode::Always));
+    assert!(t.listed(&tools).await);
+    assert!(tools.desk(&t.read()).await.unwrap().contains(".padding(8)"));
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
         ".padding(8)"
@@ -67,23 +61,25 @@ async fn a_turn_can_start_offline_and_discover_the_same_grant_after_wake() {
 #[tokio::test]
 async fn a_late_click_after_sleep_cannot_authorize_an_edit_even_before_the_timer_runs() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Ask, true);
     let tools = t.begin().await;
-    let edit = t.edit(&grant);
+    assert!(t.listed(&tools).await);
+    let edit = t.edit();
     let actor = tools.clone();
-    let write = tokio::spawn(async move { actor.call("use_desk", &edit).await });
+    let write = tokio::spawn(async move { actor.desk(&edit).await });
     let old = t.waiting().await;
-    t.studio.remote.sleep_through_decision(&old);
-    assert!(t.studio.remote.decide_project(&old, true).is_err());
+    t.studio.remote.sleep_through_ask(&old);
+    assert!(t.answer(&old, DeskAnswer::Once).is_err());
     assert!(write.await.unwrap().is_err());
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
         ".padding(8)"
     );
-    let read = t.read(&grant);
-    let fresh = tokio::spawn(async move { tools.call("use_desk", &read).await });
+    // A card nobody answered counts as a no for the next minute.
+    t.studio.remote.a_minute_later();
+    let read = t.read();
+    let fresh = tokio::spawn(async move { tools.desk(&read).await });
     let question = t.waiting().await;
-    t.studio.remote.decide_project(&question, true).unwrap();
+    t.answer(&question, DeskAnswer::Once).unwrap();
     assert!(fresh.await.unwrap().unwrap().contains(".padding(8)"));
     t.home.room.cancel("bob").unwrap();
 }
@@ -92,28 +88,29 @@ async fn a_late_click_after_sleep_cannot_authorize_an_edit_even_before_the_timer
 #[ignore = "wall clock trial with two live desks and no destination UI for 15 minutes"]
 async fn unattended_desk_expires_the_question_and_stays_connected_for_fifteen_minutes() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Ask, true);
     let tools = t.begin().await;
-    let edit = t.edit(&grant);
+    assert!(t.listed(&tools).await);
+    let edit = t.edit();
     let actor = tools.clone();
     let start = tokio::time::Instant::now();
-    let request = tokio::spawn(async move { actor.call("use_desk", &edit).await });
+    let request = tokio::spawn(async move { actor.desk(&edit).await });
     let question = t.waiting().await;
     assert!(request.await.unwrap().is_err());
-    assert!(start.elapsed() >= Duration::from_secs(59));
-    assert!(t.studio.remote.decide_project(&question, true).is_err());
+    // The card waits five minutes for a person who may be away.
+    assert!(start.elapsed() >= Duration::from_secs(299));
+    assert!(t.answer(&question, DeskAnswer::Once).is_err());
     eprintln!("Unanswered approval expired after {:?}", start.elapsed());
     tokio::time::sleep_until(start + Duration::from_mins(15)).await;
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
         ".padding(8)"
     );
-    assert!(t.studio.remote.decide_project(&question, true).is_err());
-    let ask = t.read(&grant);
-    let request = tokio::spawn(async move { tools.call("use_desk", &ask).await });
+    assert!(t.answer(&question, DeskAnswer::Once).is_err());
+    let ask = t.read();
+    let request = tokio::spawn(async move { tools.desk(&ask).await });
     let fresh = t.waiting().await;
     assert_ne!(fresh, question);
-    t.studio.remote.decide_project(&fresh, true).unwrap();
+    t.answer(&fresh, DeskAnswer::Once).unwrap();
     assert!(request.await.unwrap().unwrap().contains(".padding(8)"));
     assert!(!t.studio.room.has_session("ada"));
     t.home.room.cancel("bob").unwrap();
@@ -123,8 +120,9 @@ async fn unattended_desk_expires_the_question_and_stays_connected_for_fifteen_mi
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_beta_four_roster_still_works_but_never_offers_new_tools() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Always, true);
+    t.allow(DeskMode::Always);
     let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
     let links = t.home.room.links();
     let studio = id(&t.studio);
     let before = links.roster(&studio).unwrap();
@@ -145,15 +143,13 @@ async fn a_beta_four_roster_still_works_but_never_offers_new_tools() {
     );
     assert!(knows_on(&t.home, &studio, "Ada"));
     assert_eq!(links.takes(&studio, linked::DESK_MCP), Some(false));
-    let list = tools
-        .call("use_desk", &json!({"action":"list"}))
-        .await
-        .unwrap();
+    let list = tools.desk(&json!({"tool":"list"})).await.unwrap();
+    let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(&list).unwrap()["desks"],
-        json!([])
+        (&list["desks"][0]["canWork"], &list["desks"][0]["why"]),
+        (&json!(false), &json!("It needs a Hotline update."))
     );
-    assert!(tools.call("use_desk", &t.edit(&grant)).await.is_err());
+    assert!(tools.desk(&t.edit()).await.is_err());
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
         ".padding(8)"
@@ -167,7 +163,7 @@ async fn a_beta_four_roster_still_works_but_never_offers_new_tools() {
 /// Neither capability should follow the appointment on its own.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_consent() {
+async fn the_new_home_works_on_the_old_desk_and_uses_its_computer_only_by_fresh_consent() {
     use super::super::{compute, home};
 
     let gate = Arc::new(Semaphore::new(0));
@@ -196,14 +192,7 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
     studio.remote.finish_home(&plan.id, true).await.unwrap();
     until(
         "Bob appears back on the laptop as a remote teammate",
-        || {
-            knows_on(&studio, &id(&server), "Bob")
-                && studio
-                    .remote
-                    .desk_teammates()
-                    .iter()
-                    .any(|c| c.persona_id == "bob")
-        },
+        || knows_on(&studio, &id(&server), "Bob"),
     )
     .await;
     assert!(studio.room.start("bob").await.is_err());
@@ -216,20 +205,19 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
         gate,
         project,
     };
+    // Moving the teammate allowed nothing: the laptop still asks.
+    t.studio.remote.set_work_home(t.project.path());
+    assert_eq!(t.studio.remote.desk_work(None), Ok(DeskMode::Ask));
     let tools = t.begin().await;
-    let empty = tools
-        .call("use_desk", &json!({"action":"list"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&empty).unwrap()["desks"],
-        json!([])
-    );
-    let grant = t.allow(DeskPolicy::Ask, true);
-    let edit = t.edit(&grant);
-    let request = tokio::spawn(async move { tools.call("use_desk", &edit).await });
+    assert!(t.listed(&tools).await);
+    let edit = t.edit();
+    let request = tokio::spawn(async move { tools.desk(&edit).await });
     let question = t.waiting().await;
-    t.studio.remote.decide_project(&question, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(t.project.path().join(FILE)).unwrap(),
+        ".padding(8)"
+    );
+    t.answer(&question, DeskAnswer::Once).unwrap();
     request.await.unwrap().unwrap();
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
@@ -241,7 +229,7 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
         t.home.room.desk_turn("bob").is_err()
     })
     .await;
-    t.studio.remote.revoke_project(&grant.id).unwrap();
+    t.allow(DeskMode::Never);
 
     let runtime = compute::fake(&t.studio).await;
     let (bob, work) = compute::configure(&t.home, &plan.root, None).await;
@@ -250,10 +238,8 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
     t.studio.remote.offer_space(&plan.root, true).await.unwrap();
     let route = t.home.remote.computer_route(&bob, &work).await.unwrap();
     assert!(compute::list(&route).await.unwrap().contains("tools"));
-    assert_eq!(
-        t.studio.remote.desk_access().unwrap().grants,
-        [] as [DeskGrant; 0]
-    );
+    // Offering the computer to the Space is not the setting for teammates.
+    assert_eq!(t.studio.remote.desk_work(None), Ok(DeskMode::Never));
     t.studio
         .remote
         .offer_space(&plan.root, false)
@@ -264,40 +250,48 @@ async fn the_new_home_can_use_the_old_desks_project_and_computer_only_by_fresh_c
 }
 
 #[tokio::test]
-async fn new_questions_stay_behind_the_ones_already_being_reviewed() {
+async fn new_asks_wait_behind_the_card_already_being_read() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Ask, true);
     let tools = t.begin().await;
-    let watching = t.studio.remote.watch_access();
-    let mut questions = Vec::new();
+    assert!(t.listed(&tools).await);
     let mut calls = Vec::new();
     for i in 0..4 {
+        fs::write(t.project.path().join(format!("view-{i}.swift")), "view").unwrap();
         let tools = tools.clone();
-        let mut input = t.read(&grant);
+        let mut input = t.read();
         input["path"] = json!(format!("view-{i}.swift"));
-        calls.push(tokio::spawn(
-            async move { tools.call("use_desk", &input).await },
-        ));
-        until("the local question appeared", || {
-            watching.borrow().len() == i + 1
+        calls.push(tokio::spawn(async move { tools.desk(&input).await }));
+        until("the ask joined the card", || {
+            t.cards()
+                .first()
+                .is_some_and(|card| card.more as usize == i)
         })
         .await;
-        let queue = watching.borrow().clone();
-        assert_eq!(queue, t.studio.remote.desk_access().unwrap().active);
-        assert_eq!(queue[i].path, format!("view-{i}.swift"));
-        assert_eq!(&queue[..i], questions.as_slice());
-        questions.push(queue[i].clone());
+        // One card for the teammate, and it stays the first thing asked.
+        let cards = t.cards();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].text, "view-0.swift");
     }
-    for q in questions {
-        assert_eq!(watching.borrow().first(), Some(&q));
-        t.studio.remote.decide_project(&q.id, false).unwrap();
-        until("the answered question disappeared", || {
-            !watching.borrow().iter().any(|op| op.id == q.id)
-        })
-        .await;
+    // Nothing that waits is listed as running.
+    assert_eq!(t.studio.remote.desk_access().unwrap().active, []);
+    let mut calls = calls.into_iter();
+    // Allow once lets through the one shown, and the next is shown in turn.
+    for i in 0..2 {
+        let card = t.card().await;
+        assert_eq!(
+            (card.text.clone(), card.more as usize),
+            (format!("view-{i}.swift"), 3 - i)
+        );
+        t.answer(&card.id, DeskAnswer::Once).unwrap();
+        assert!(calls.next().unwrap().await.unwrap().is_ok());
     }
+    // Deny answers everything still waiting behind the card.
+    let card = t.card().await;
+    assert_eq!((card.text.as_str(), card.more), ("view-2.swift", 1));
+    t.answer(&card.id, DeskAnswer::Deny).unwrap();
     for call in calls {
         assert!(call.await.unwrap().is_err());
     }
+    assert_eq!(t.cards(), []);
     t.home.room.cancel("bob").unwrap();
 }

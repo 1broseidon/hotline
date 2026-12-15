@@ -2,15 +2,14 @@
 //! The destination is explicit. No tool here can fall back to local files.
 use super::Room;
 use crate::{
-    contract::{DeskPolicy, LinkSide},
+    contract::LinkSide,
     driver::CapabilityLease,
     hands::{
-        self, DENIED, INVALID, Input, OFFLINE,
+        self, Call, DENIED, INVALID, OFFLINE,
         journal::{Journal, Record},
     },
     linked::{self, CallError},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -40,19 +39,20 @@ impl Room {
         Some(generation)
     }
 
+    /// One call of a `desk_` tool: `list`, or one of the seven tools with
+    /// the desk it runs on. Answers what the model reads.
     pub(crate) async fn desk_tool(
         &self,
         who: &str,
         lease: &CapabilityLease,
+        tool: &str,
         args: &Value,
-    ) -> Result<(Value, Option<String>), String> {
+    ) -> Result<String, String> {
         lease.check()?;
         let (turn, stop) = self.desk_turn(who)?;
         if self.held_after_restore() || !hands::uuid(&turn) {
             return Err(DENIED.into());
         }
-        let input: Input = serde_json::from_value(args.clone()).map_err(|_| INVALID)?;
-        input.validate()?;
         let call = UserCall {
             room: self,
             who,
@@ -60,84 +60,42 @@ impl Room {
             lease,
             stop,
         };
-        let mut preview = None;
-        let value = if let Some((desk, grant)) = input.destination() {
-            let mut answer = call.execute(&input, desk, grant).await?;
-            if matches!(input, Input::Preview { .. }) {
-                let data = answer["jpeg"].take();
-                let bytes = STANDARD
-                    .decode(data.as_str().ok_or(INVALID)?)
-                    .map_err(|_| INVALID)?;
-                if bytes.len() > 600 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-                    return Err(INVALID.into());
-                }
-                let permit = crate::images::DECODERS
-                    .acquire()
-                    .await
-                    .map_err(|_| INVALID)?;
-                let jpeg = tokio::task::spawn_blocking(move || crate::images::normalize(&bytes))
-                    .await
-                    .map_err(|_| INVALID)?
-                    .map_err(|_| INVALID)?;
-                drop(permit);
-                lease.check()?;
-                if call.stop.is_cancelled() {
-                    return Err(DENIED.into());
-                }
-                preview = Some(STANDARD.encode(&jpeg));
-                self.send_file(
-                    who,
-                    super::files::Source::DeskPreview {
-                        jpeg,
-                        turn: turn.clone(),
-                    },
-                    "SwiftUI preview · iPhone simulator",
-                    Some(lease.clone()),
-                    &crate::contract::ThreadId::dm(who),
-                )
-                .await?;
-                answer.as_object_mut().ok_or(INVALID)?.remove("jpeg");
-                answer["postedToChat"] = json!(true);
+        let space = crate::spaces::stored(&self.log)?.ok_or(OFFLINE)?;
+        let desks: Vec<linked::Record> = linked::records(&self.log)
+            .into_iter()
+            .filter(|d| d.confirmed_in(Some(&space)))
+            .collect();
+        let text = if tool == "list" {
+            if args.as_object().is_none_or(|args| !args.is_empty()) {
+                return Err(INVALID.into());
             }
-            answer
+            let listed = join_all(desks.iter().map(|d| call.discover(d))).await;
+            json!({"desks":listed,"note":"Work only on a desk listed with canWork true. For any other, stop and tell the person why."}).to_string()
         } else {
-            let space = crate::spaces::stored(&self.log)?.ok_or(OFFLINE)?;
-            let desks = linked::records(&self.log);
-            let queries = desks
-                .iter()
-                .filter(|d| d.confirmed_in(Some(&space)))
-                .map(|d| call.discover(d));
-            let available = join_all(queries)
-                .await
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>();
-            json!({"desks":available,"note":"Only what is available to you now. If a desk is absent, stop and tell the person."})
+            let mut args = args.as_object().cloned().ok_or(INVALID)?;
+            let named = args.remove("desk");
+            let named = named.as_ref().and_then(Value::as_str).ok_or(INVALID)?;
+            let request = Call::new(tool, &Value::Object(args))?;
+            let mut found = desks.iter().filter(|d| {
+                d.desk_id == named || d.shown().trim().eq_ignore_ascii_case(named.trim())
+            });
+            let desk = match (found.next(), found.next()) {
+                (Some(desk), None) => desk,
+                (None, _) => return Err(NO_DESK.into()),
+                _ => return Err(TWO_DESKS.into()),
+            };
+            call.execute(&request, &desk.desk_id).await?
         };
         lease.check()?;
         if call.stop.is_cancelled() {
             return Err(DENIED.into());
         }
-        Ok((value, preview))
+        Ok(text)
     }
 }
 
-/// The actions this version knows, of the names a desk listed.
-fn known(names: &Value) -> Vec<&str> {
-    names
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|tool| tool.as_str().or_else(|| tool["name"].as_str()))
-        .filter(|name| {
-            matches!(
-                *name,
-                "run" | "ls" | "read" | "search" | "edit" | "status" | "preview"
-            )
-        })
-        .take(7)
-        .collect()
-}
+const NO_DESK: &str = "No desk in this Space has that name. Use desk_list for the names, then stop and tell the person if it is not there.";
+const TWO_DESKS: &str = "Two desks in this Space have that name. Ask the person to rename one in Settings, under Devices.";
 
 struct UserCall<'a> {
     room: &'a Room,
@@ -148,29 +106,28 @@ struct UserCall<'a> {
 }
 
 impl UserCall<'_> {
-    async fn request(&self, input: &Input, desk: &str, id: &str) -> Result<Value, String> {
+    /// Sends one request to `desk` and waits `until` for its answer.
+    async fn request(
+        &self,
+        rpc: Value,
+        until: Duration,
+        desk: &str,
+        id: &str,
+    ) -> Result<Value, String> {
         if self.stop.is_cancelled() {
             return Err(DENIED.into());
         }
         self.lease.check()?;
         let generation = self.room.live_desk(desk).ok_or(OFFLINE)?;
-        // A desk that has not said it takes a command is never sent one.
-        if matches!(input, Input::Run { .. })
-            && self.room.links.takes(desk, linked::DESK_WORK) != Some(true)
-        {
+        // A desk that has not said it takes these tools is never sent one.
+        if self.room.links.takes(desk, linked::DESK_WORK) != Some(true) {
             return Err(OFFLINE.into());
         }
-        let until = match input {
-            Input::List {} => Duration::from_secs(3),
-            // The five minutes its card may wait, then the command's two.
-            Input::Preview { .. } | Input::Run { .. } => Duration::from_secs(440),
-            // A file action may wait on the same card.
-            _ => Duration::from_secs(330),
-        };
-        let rpc =
-            self.room
-                .links
-                .desk_request(desk, generation, self.who, self.turn, input.rpc(id));
+        let rpc = self
+            .room
+            .links
+            .desk_request(desk, generation, self.who, self.turn, rpc);
+
         let watch = async {
             while self.lease.is_current() {
                 tokio::time::sleep(Duration::from_millis(75)).await;
@@ -188,11 +145,8 @@ impl UserCall<'_> {
         }
         let mut answer = response.map_err(|e| match e {
             // Never echo arbitrary error text from a peer as an instruction.
-            CallError::Refused(reason) if reason == hands::preview::UNSUPPORTED => {
-                hands::preview::UNSUPPORTED
-            }
-            CallError::Refused(reason) if reason == hands::preview::UNAVAILABLE => {
-                hands::preview::UNAVAILABLE
+            CallError::Refused(reason) if reason == hands::CHANGE_TOO_LONG => {
+                hands::CHANGE_TOO_LONG
             }
             CallError::Refused(reason) if reason == hands::WORK_OFF => hands::WORK_OFF,
             CallError::Refused(reason) if reason == hands::WORK_DENIED => hands::WORK_DENIED,
@@ -206,7 +160,7 @@ impl UserCall<'_> {
                 hands::WORK_UNANSWERED
             }
             CallError::Refused(_) => {
-                "The desk refused the operation. Check its access settings and request status."
+                "The desk refused the operation. Do not repeat it; tell the person."
             }
             _ => OFFLINE,
         })?;
@@ -221,17 +175,15 @@ impl UserCall<'_> {
     /// cross that handover. Each attempt rechecks the current membership.
     async fn listing(&self, desk: &str) -> Option<Value> {
         let links = &self.room.links;
-        let input = Input::List {};
         let mut delay = [40, 80, 160, 320].into_iter();
         loop {
             let changes = links.changes(desk);
             let next = changes.notified();
             let generation = links.live_generation(desk);
             if generation.is_some() && links.takes(desk, linked::DESK_MCP).is_some() {
-                match self
-                    .request(&input, desk, &input.operation(self.turn))
-                    .await
-                {
+                let id = uuid::Uuid::new_v4().to_string();
+                let asked = self.request(hands::list_rpc(&id), Duration::from_secs(3), desk, &id);
+                match asked.await {
                     Ok(result) => return Some(result),
                     Err(e) if e == OFFLINE && links.live_generation(desk) != generation => {}
                     Err(_) => return None,
@@ -251,106 +203,85 @@ impl UserCall<'_> {
         }
     }
 
-    /// What one desk offers this teammate: a shared project folder, the
-    /// whole computer, or both. Each is built from fixed names and ids, so
-    /// nothing a desk wrote reaches the agent as an instruction.
-    async fn discover(&self, desk: &linked::Record) -> Vec<Value> {
-        let listed = tokio::time::timeout(Duration::from_secs(3), self.listing(&desk.desk_id));
-        let Ok(Some(result)) = listed.await else {
-            return Vec::new();
-        };
-        let meta = &result["_meta"];
-        let mut offered = Vec::new();
-        let project = || {
-            let grant = meta["grant"].as_str().filter(|s| hands::uuid(s))?;
-            let policy: DeskPolicy = serde_json::from_value(meta["policy"].clone()).ok()?;
-            let project = linked::plain(meta["project"].as_str()?, 96);
-            let actions = known(&result["tools"]);
-            (!actions.is_empty() && !actions.contains(&"run")).then(|| {
-                json!({"desk":desk.desk_id,"name":desk.shown(),"grant":grant,"project":project,"policy":policy,"actions":actions})
-            })
-        };
-        offered.extend(project());
-        let computer = || {
-            if self.room.links.takes(&desk.desk_id, linked::DESK_WORK) != Some(true) {
-                return None;
+    /// One desk of the Space as `desk_list` says it: whether this teammate
+    /// can work there now, and why not. Built from fixed words and the
+    /// desk's name, so nothing a desk wrote reaches the agent as an
+    /// instruction.
+    async fn discover(&self, desk: &linked::Record) -> Value {
+        let links = &self.room.links;
+        let id = &desk.desk_id;
+        // A desk that has just woken is asked once it has said what it takes.
+        let listed = tokio::time::timeout(Duration::from_secs(3), self.listing(id)).await;
+        let why = if let Ok(Some(result)) = listed {
+            let offered = &result["_meta"]["work"]["tools"];
+            let all = crate::tools::BUILTIN.iter().all(|tool| {
+                offered
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|name| name == tool))
+            });
+            if all {
+                return json!({"name": desk.shown(), "canWork": true});
             }
-            let grant = meta["work"]["grant"].as_str().filter(|s| hands::uuid(s))?;
-            let actions = known(&meta["work"]["tools"]);
-            actions.contains(&"run").then(|| {
-                json!({"desk":desk.desk_id,"name":desk.shown(),"grant":grant,"computer":true,"actions":actions})
-            })
+            "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on that desk."
+        } else if links.live_generation(id).is_none() {
+            "It is offline."
+        } else if links.takes(id, linked::DESK_WORK) != Some(true) {
+            "It needs a Hotline update."
+        } else if self.room.live_desk(id).is_none() {
+            "Cross-desk communications are off between this desk and that one."
+        } else {
+            "It did not answer."
         };
-        offered.extend(computer());
-        offered
+        json!({"name": desk.shown(), "canWork": false, "why": why})
     }
 
-    async fn execute(&self, input: &Input, desk: &str, grant: &str) -> Result<Value, String> {
-        let id = input.operation(self.turn);
+    /// Runs one call on `desk` and answers what the tool said there. The
+    /// call is sent once and never replayed.
+    async fn execute(&self, call: &Call, desk: &str) -> Result<String, String> {
+        let id = uuid::Uuid::new_v4().to_string();
         let journal = Journal::open(self.room.log.root())?;
         journal
             .reserve(&Record {
                 id: &id,
-                grant,
+                grant: desk,
                 peer: desk,
                 teammate: self.who,
                 turn: self.turn,
-                action: input.name(),
+                action: call.tool,
                 incoming: false,
             })
             .map_err(|e| format!("{e} Operation {id}."))?;
-        let mut response = self.request(input, desk, &id).await.map_err(|e| {
-            format!(
-                "{e} Operation {id}. Check status on the same desk. Never repeat an uncertain edit or command."
-            )
-        })?;
-        let result = response["structuredContent"].take();
-        let value = if let Input::Status { operation, .. } = input {
-            let state = result["state"]
-                .as_str()
-                .filter(|s| {
-                    matches!(
-                        *s,
-                        "uncertain" | "running" | "done" | "denied" | "cancelled" | "failed"
-                    )
-                })
-                .ok_or(INVALID)?;
-            if result["operation"] != *operation {
-                return Err(INVALID.into());
-            }
-            journal.reconcile(operation, desk, self.who, grant, state)?;
-            json!({"desk":desk,"operation":operation,"state":state})
-        } else if let Input::Preview { path, .. } = input {
-            if result["target"]["desk"] != desk
-                || result["target"]["grant"] != grant
-                || result["path"] != *path
-                || !result["jpeg"].is_string()
-            {
-                return Err(INVALID.into());
-            }
-            json!({"desk":desk,"operation":id,"path":path,"action":"preview","jpeg":result["jpeg"]})
+        // The five minutes a card may wait, then the work: a command's own
+        // time, or a file tool's few seconds.
+        let work = if call.tool == "shell" {
+            call.seconds()
         } else {
-            let receipt: crate::tools::desk::Receipt =
-                serde_json::from_value(result).map_err(|_| INVALID)?;
-            let ran = matches!(input, Input::Run { .. });
-            if receipt.target.desk != desk
-                || receipt.target.grant != grant
-                || receipt.path != input.path()
-                || receipt
-                    .text
-                    .as_ref()
-                    .is_some_and(|text| text.len() > 64 * 1024)
-                || receipt.text.is_none() != matches!(input, Input::Edit { .. })
-            {
-                return Err(INVALID.into());
-            }
-            if ran {
-                json!({"desk":desk,"operation":id,"action":"run","output":receipt.text})
-            } else {
-                json!({"desk":desk,"operation":id,"path":receipt.path,"action":input.name(),"text":receipt.text})
-            }
+            10
+        };
+        let until = Duration::from_secs(300 + work + 20);
+        let mut response = self.request(call.rpc(&id), until, desk, &id).await.map_err(|e| {
+            format!("{e} Operation {id}. It may have run: look before you repeat a command or a change.")
+        })?;
+        let mut result = response["structuredContent"].take();
+        if result["tool"] != call.tool
+            || result.as_object().is_none_or(|fields| fields.len() != 2)
+            || result.to_string().len() > hands::RESULT_MAX + 1024
+        {
+            return Err(INVALID.into());
+        }
+        // The tool's own answer or its own failure, as this desk's loop
+        // would read it. It is what the other desk's files and commands
+        // said: data, like any file a tool reads.
+        if let Some(error) = result["error"].as_str() {
+            journal.finish(&id, "failed")?;
+            return Err(error.to_owned());
+        }
+        let output = match result["output"].take() {
+            Value::Null => return Err(INVALID.into()),
+            Value::String(text) => text,
+            other => other.to_string(),
         };
         journal.finish(&id, "done")?;
-        Ok(value)
+        Ok(output)
     }
 }

@@ -80,11 +80,12 @@ pub const SPACE_ANSWER: &str = "space-answer-v1";
 /// Space computers, and it too advertises no grant.
 pub const SPACE_MCP: &str = "space-mcp-v1";
 
-/// Understands a teammate on another desk asking to work on this one: the
-/// `run` action and the whole-computer entry in a `tools/list` answer. It
-/// says nothing of the desk's switch, and a desk without the word is
-/// neither offered the entry nor sent a request under it.
-pub const DESK_WORK: &str = "desk-work-v1";
+/// Understands a teammate on another desk working on this one with the
+/// seven tools of the desk's own loop: `tools/call` with a tool's name and
+/// its own arguments, and their names in a `tools/list` answer. It says
+/// nothing of the desk's setting, and a desk without the word is listed as
+/// needing an update and sent no call.
+pub const DESK_WORK: &str = "desk-tools-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";

@@ -519,23 +519,20 @@ pub enum Command {
     /// did. Visible only in the local window.
     #[serde(rename = "desks.access")]
     DesksAccess {},
-    /// "Let teammates on other desks work here": reads the switch, and sets
-    /// it when `allowed` is given. This computer's own window and the
+    /// "Teammates on other desks can work here": reads the setting, and
+    /// sets it when `mode` is given. This computer's own window and the
     /// owner's phone; never another desk's window, a companion or a link.
     #[serde(rename = "desks.work")]
     DesksWork {
         #[serde(default)]
-        allowed: Option<bool>,
+        mode: Option<DeskMode>,
     },
-    /// Answers the card a teammate's first ask raised. This computer's own
-    /// window, the owner's phone and a paired desktop's window.
+    /// Answers the card a teammate's ask raised. This computer's own
+    /// window and the owner's phone give any answer, and `always` sets
+    /// `desks.work` to Always allow. A paired desktop's window says
+    /// `deny` or `once`, and nothing for its own teammate's ask.
     #[serde(rename = "desks.answer")]
     DesksAnswer { ask: String, answer: DeskAnswer },
-    /// Removes an Always allowed teammate or a saved folder grant.
-    #[serde(rename = "desks.revoke")]
-    DesksRevoke { grant: String },
-    #[serde(rename = "desks.decide")]
-    DesksDecide { operation: String, allow: bool },
     #[serde(rename = "desks.stop")]
     DesksStop { operation: String },
     /// Federation: a linked desk's teammates, as it publishes them. Only a

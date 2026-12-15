@@ -1,36 +1,23 @@
 use super::*;
-use crate::tools::{CommandState, OutputTail, RunCommand, Workspace};
+use crate::contract::DeskMode;
+use crate::hands::{Asked, Call};
+use crate::tools::{CommandState, OutputTail, RunCommand, ToolError, Workspace};
 
 pub(super) const PAUSE: Duration = Duration::from_secs(60);
 /// How long a teammate's card to work on this desk waits for the person,
 /// who is often on a phone or away from the desk.
 pub(super) const WORK_PAUSE: Duration = Duration::from_secs(300);
 const MAX_ACTIVE: usize = 8;
-/// The longest one command from another desk may run here.
-const COMMAND_SECONDS: u64 = 120;
 /// The most of a command's output that crosses the link: its end.
 const OUTPUT_MAX: usize = 60 * 1024;
-const NO_FOLDER: &str = "That folder is not on this desk.";
 
-/// What an operation runs under: a saved folder grant, or this desk's
-/// switch with the person's answer for this teammate.
-enum Held {
-    Folder(SavedGrant),
-    /// `always` when the person's Always allow let it through, not a card.
-    Work {
-        binding: Binding,
-        id: String,
-        always: bool,
-    },
-}
-
-impl Held {
-    fn id(&self) -> &str {
-        match self {
-            Self::Folder(grant) => &grant.view.id,
-            Self::Work { id, .. } => id,
-        }
-    }
+/// What an operation runs under: the binding with the asking desk, the
+/// asking teammate's id for this desk, and whether the person allowed it
+/// on a card (the setting was Ask every time) or the setting let it through.
+struct Held {
+    binding: Binding,
+    id: String,
+    carded: bool,
 }
 
 struct Pending<'a> {
@@ -38,7 +25,6 @@ struct Pending<'a> {
     id: String,
     stop: CancellationToken,
     lease: CapabilityLease,
-    answer: Option<oneshot::Receiver<bool>>,
     window: ConsentWindow,
 }
 
@@ -72,96 +58,46 @@ impl ProjectChannel {
             .ok_or_else(|| DENIED.into())
     }
 
-    fn granted(&self, desk: &str, who: &str) -> Result<Option<SavedGrant>, String> {
-        let binding = self.current(desk, who)?;
-        self.granted_under(&binding, desk, who)
-    }
-
-    fn granted_under(
-        &self,
-        binding: &Binding,
-        desk: &str,
-        who: &str,
-    ) -> Result<Option<SavedGrant>, String> {
-        Ok(lock(&self.remote.access)
-            .load(&self.remote.root)
-            .map_err(|_| DENIED)?
-            .iter()
-            .find(|g| g.binding == *binding && g.view.desk_id == desk && g.view.persona_id == who)
-            .cloned())
-    }
-
-    /// Whether what the operation started under still stands.
+    /// Whether what the operation started under still stands: the same
+    /// binding, and a setting that still lets it run. Never allow ends
+    /// everything. Ask every time lets run only what the person allowed on
+    /// a card, so work the setting let through while it said Always allow
+    /// does not start once it says Ask.
     fn holds(&self, desk: &str, who: &str, held: &Held) -> Result<bool, String> {
-        Ok(match held {
-            Held::Folder(grant) => self
-                .granted(desk, who)?
-                .is_some_and(|g| g.view == grant.view),
-            // Remove can land between the answer being read and the start:
-            // work let through by Always allow needs its row still there.
-            Held::Work {
-                binding, always, ..
-            } => {
-                self.current(desk, who)? == *binding
-                    && self.work_allowed(desk)
-                    && (!*always || self.always(desk, who, binding))
-            }
-        })
+        Ok(self.current(desk, who)? == held.binding
+            && match self.work_mode(desk) {
+                DeskMode::Always => true,
+                DeskMode::Ask => held.carded,
+                DeskMode::Never => false,
+            })
     }
 
-    /// Lists the operation as running here. One under a folder grant that
-    /// asks, and every preview under one, waits for its own answer first.
-    /// One under the switch was allowed before it got here.
+    /// Lists the operation as running here.
     fn start(
         &self,
         held: &Held,
         desk: &str,
         who: &str,
         id: &str,
-        input: &Input,
+        call: &Call,
     ) -> Result<Pending<'_>, String> {
         let mut access = lock(&self.remote.access);
         if access.active.len() >= MAX_ACTIVE || access.active.contains_key(id) {
             return Err(BUSY.into());
         }
-        let (pending, name, desk_name, folder) = match held {
-            Held::Folder(grant) => {
-                let grant = &grant.view;
-                if !access
-                    .load(&self.remote.root)?
-                    .iter()
-                    .any(|g| g.view == *grant)
-                {
-                    return Err(DENIED.into());
-                }
-                (
-                    grant.policy == DeskPolicy::Ask || matches!(input, Input::Preview { .. }),
-                    grant.name.clone(),
-                    grant.desk_name.clone(),
-                    grant.folder.clone(),
-                )
-            }
-            Held::Work { .. } => {
-                let (name, desk_name) = work::names(&self.remote.agents()?.log, desk, who);
-                (false, name, desk_name, String::new())
-            }
-        };
+        let (name, desk_name) = work::names(&self.remote.agents()?.log, desk, who);
         let view = DeskOperation {
             id: id.into(),
-            grant: held.id().into(),
-            action: input.name().into(),
-            path: input.path().into(),
+            action: call.tool.into(),
+            path: call.path().into(),
             name,
             desk_name,
-            folder,
-            detail: input.detail(),
-            replacement: match input {
-                Input::Edit { new_text, .. } => Some(new_text.clone()),
-                _ => None,
+            detail: if call.tool == "shell" {
+                call.shown().text
+            } else {
+                call.shown().pattern.unwrap_or_default()
             },
-            pending,
         };
-        let (tx, rx) = oneshot::channel();
         let window = ConsentWindow::new(PAUSE);
         let lease = CapabilityEpoch::default().lease();
         let stop = self.cancel.child_token();
@@ -170,10 +106,9 @@ impl ProjectChannel {
             Running {
                 view,
                 window,
-                answer: pending.then_some(tx),
                 stop: stop.clone(),
                 lease: lease.clone(),
-                work: matches!(held, Held::Work { .. }),
+                work: held.id.clone(),
             },
         );
         access.publish();
@@ -182,7 +117,6 @@ impl ProjectChannel {
             id: id.into(),
             stop,
             lease,
-            answer: pending.then_some(rx),
             window,
         })
     }
@@ -211,117 +145,69 @@ impl ProjectChannel {
             return self.space_computer(desk, who, turn, request).await;
         }
         let request: hands::Message = serde_json::from_value(request).map_err(|_| INVALID)?;
-        let input = request.read(target)?;
+        let asked = request.read()?;
         let id = &request.id;
         let binding = self.current(desk, who)?;
-        let grant = self.granted_under(&binding, desk, who)?;
         let work = work::id(&binding, who);
-        if matches!(input, Input::List {}) {
-            return self.listing(id, grant.as_ref(), self.work_allowed(desk).then_some(&work));
+        let mode = self.work_mode(desk);
+        let call = match asked {
+            Asked::List => {
+                return Ok(listing(
+                    id,
+                    mode != DeskMode::Never && self.takes_work(desk),
+                ));
+            }
+            Asked::Call(call) => call,
+        };
+        if !self.takes_work(desk) {
+            return Err(DENIED.into());
         }
-        let wanted = input.destination().map(|(_, grant)| grant);
-        let mut held = match grant {
-            Some(g) if wanted == Some(g.view.id.as_str()) => {
-                if (!g.view.writable && matches!(input, Input::Edit { .. }))
-                    || (!g.view.preview && matches!(input, Input::Preview { .. }))
-                    || matches!(input, Input::Run { .. })
-                {
-                    return Err(DENIED.into());
-                }
-                Held::Folder(g)
-            }
-            // The id alone grants nothing: the switch, then the person's
-            // answer for this teammate, decide below.
-            _ if wanted == Some(work.as_str()) && self.takes_work(desk) => {
-                if !self.work_allowed(desk) {
-                    return Err(hands::WORK_OFF.into());
-                }
-                if matches!(input, Input::Preview { .. }) && !hands::preview::available() {
-                    return Err(DENIED.into());
-                }
-                Held::Work {
-                    binding,
-                    id: work,
-                    always: false,
-                }
-            }
-            _ => return Err(DENIED.into()),
+        // The setting, then the person's answer while it says Ask every
+        // time, decide below.
+        if mode == DeskMode::Never {
+            return Err(hands::WORK_OFF.into());
+        }
+        let home = self.remote.work_home()?;
+        // The setting is a file here: no file tool from another desk
+        // reads or changes it, or anything else of Hotline's own.
+        if call.tool != "shell" && self.own_file(&home, call.path()) {
+            return Err(hands::WORK_OWN_FILES.into());
+        }
+        let mut held = Held {
+            binding,
+            id: work,
+            carded: false,
         };
         let journal = Journal::open(&self.remote.root)?;
-        if let Input::Status { operation, .. } = &input {
-            let state = journal
-                .status(operation, desk, who, held.id())?
-                .ok_or(DENIED)?;
-            let running = lock(&self.remote.access).active.contains_key(operation);
-            return Ok(hands::result(
-                id,
-                json!({"operation":operation,"state":if running{"running"}else{&state}}),
-            ));
+        // Nothing is written for an ask the person has not allowed, so
+        // asking costs this desk no record. An id already used is refused
+        // before it can raise a card.
+        if journal.known(id)? {
+            return Err(hands::journal::RECORDED.into());
         }
-        let action = input.name();
-        let record = |grant| OperationRecord {
+        held.carded = self.permit(desk, who, &held.binding, id, &call).await?;
+        journal.reserve(&OperationRecord {
             id,
-            grant,
+            grant: &held.id,
             peer: desk,
             teammate: who,
             turn,
-            action,
+            action: call.tool,
             incoming: true,
-        };
-        if let Held::Work {
-            binding, always, ..
-        } = &mut held
+        })?;
+        // What ran is what Recent activity keeps, on this desk only.
+        let shown = call.shown();
+        journal.note(id, &shown.text, shown.directory.as_deref())?;
+        #[cfg(test)]
         {
-            // Nothing is written for an ask the person has not allowed, so
-            // asking costs this desk no record. An id already used is
-            // refused before it can raise a card.
-            // The switch and the Always allowed list are files here: no
-            // file action from another desk reads or changes them.
-            if !matches!(input, Input::Run { .. })
-                && self.own_file(&self.remote.work_home()?, input.path())
-            {
-                return Err(hands::WORK_OWN_FILES.into());
+            let then = lock(&self.remote.access).work.admitted.clone();
+            if let Some(then) = then {
+                then();
             }
-            if journal.known(id)? {
-                return Err(hands::journal::RECORDED.into());
-            }
-            *always = self.permit(desk, who, binding, id, &input).await?;
-            journal.reserve(&record(held.id()))?;
-            // What the card showed is what Recent activity keeps, on this
-            // desk only.
-            let (text, directory) = match &input {
-                Input::Run {
-                    command, directory, ..
-                } => (command.as_str(), directory.as_deref()),
-                other => (other.path(), None),
-            };
-            journal.note(id, text, directory)?;
-            #[cfg(test)]
-            {
-                let then = lock(&self.remote.access).work.admitted.clone();
-                if let Some(then) = then {
-                    then();
-                }
-            }
-        } else {
-            journal.reserve(&record(held.id()))?;
         }
-        let mut pending = self.start(&held, desk, who, id, &input).inspect_err(|_| {
+        let pending = self.start(&held, desk, who, id, &call).inspect_err(|_| {
             let _ = journal.finish(id, "denied");
         })?;
-        if let Some(answer) = pending.answer.take() {
-            let approved = tokio::select! {
-                biased;
-                ()=self.route.cancelled()=>false,
-                ()=pending.stop.cancelled()=>false,
-                () = pending.window.wait() => false,
-                decision = answer => matches!(decision, Ok(true))
-            };
-            if !approved {
-                journal.finish(id, "denied")?;
-                return Err(DENIED.into());
-            }
-        }
         if pending.window.expired()
             || pending.stop.is_cancelled()
             || !self.holds(desk, who, &held)?
@@ -329,114 +215,30 @@ impl ProjectChannel {
             journal.finish(id, "cancelled")?;
             return Err(DENIED.into());
         }
-        let target = Target {
-            desk: target.into(),
-            grant: held.id().to_string(),
-        };
-        if let Input::Run {
-            command, directory, ..
-        } = &input
-        {
-            let (state, output) = self.run(&pending, command, directory.as_deref()).await;
-            journal.finish(id, state)?;
-            let text = output?;
-            if !pending.lease.is_current() || !self.holds(desk, who, &held)? {
-                return Err(DENIED.into());
-            }
-            let receipt = crate::tools::desk::Receipt {
-                target,
-                path: String::new(),
-                text: Some(text),
-            };
-            return Ok(hands::result(id, json!(receipt)));
-        }
-        let (space, root, identity, writable) = match &held {
-            Held::Folder(grant) => (
-                grant.binding.space.clone(),
-                PathBuf::from(&grant.view.folder),
-                grant.identity.clone(),
-                grant.view.writable,
-            ),
-            // The same file tools, with the home folder as their root.
-            Held::Work { binding, .. } => {
-                let home = self.remote.work_home()?;
-
-                let identity = crate::tools::path_identity(&home).ok_or(NO_FOLDER)?;
-                (binding.space.clone(), home, identity, true)
-            }
-        };
-        let caller = Caller {
-            space,
-            home_desk: desk.into(),
-            teammate: who.into(),
-        };
-        let scope = ProjectGrant {
-            caller: caller.clone(),
-            target: target.clone(),
-            root,
-            identity,
-            writable,
-            lease: pending.lease.clone(),
-        };
-        let preview = matches!(input, Input::Preview { .. });
-        let write = matches!(input, Input::Edit { .. });
-        let req = Request {
-            target,
-            path: input.path().to_owned(),
-            action: input.project_action()?,
-        };
-        let window = pending.window;
-        let mutations = lock(&self.remote.access).mutations.clone();
-        let job = tokio::task::spawn_blocking(move || {
-            let _serial = write.then(|| lock(&mutations));
-            // A blocked worker can wake long after the person tapped Allow.
-            if window.expired() {
-                return Err(crate::tools::ToolError::permission_denied(DENIED));
-            }
-            scope.apply(&caller, req)
-        });
-        let receipt = tokio::select! {
-            biased;
-            ()=self.route.cancelled()=>return Err(DENIED.into()),
-            ()=pending.stop.cancelled()=>return Err(DENIED.into()),
-            result=tokio::time::timeout(Duration::from_secs(10),job)=>result.map_err(|_|BUSY)?.map_err(|_|BUSY)?
-        };
-        let Ok(receipt) = receipt else {
-            journal.finish(id, "failed")?;
-            return Err(
-                "The desk could not complete the action. Check the folder and file contents."
-                    .into(),
-            );
-        };
-        let result = if preview {
-            let source = receipt.text.as_deref().ok_or(INVALID)?;
-            let rendered = tokio::select! {
-                biased;
-                () = self.route.cancelled() => Err(DENIED.to_owned()),
-                () = pending.stop.cancelled() => Err(DENIED.to_owned()),
-                result = hands::preview::render(source) => result,
-            };
-            let jpeg = rendered.inspect_err(|_| {
-                let _ = journal.finish(id, "failed");
-            })?;
-            json!({"target":receipt.target,"path":receipt.path,
-                "jpeg":base64::engine::general_purpose::STANDARD.encode(jpeg)})
-        } else {
-            json!(receipt)
-        };
-        journal.finish(id, "done")?;
+        let (state, answer) = self.run(&pending, &home, &call).await;
+        journal.finish(id, state)?;
         if !pending.lease.is_current()
             || pending.stop.is_cancelled()
             || !self.holds(desk, who, &held)?
         {
             return Err(DENIED.into());
         }
-        Ok(hands::result(id, result))
+        let data = match answer? {
+            Ok(output) => json!({"tool": call.tool, "output": output}),
+            Err(error) => json!({"tool": call.tool, "error": error.to_string()}),
+        };
+        if data.to_string().len() > hands::RESULT_MAX {
+            return Ok(hands::result(
+                id,
+                json!({"tool": call.tool, "error": hands::RESULT_TOO_LONG}),
+            ));
+        }
+        Ok(hands::result(id, data))
     }
 
     /// Whether `path` under `home` is inside Hotline's own data folder,
-    /// where the switch and the Always allowed list are kept. The deepest
-    /// part of it that exists is resolved, so a link into the folder counts.
+    /// where the setting is kept. The deepest part of it that exists is
+    /// resolved, so a link into the folder counts.
     fn own_file(&self, home: &Path, path: &str) -> bool {
         let Ok(own) = dunce::canonicalize(&self.remote.root) else {
             return true;
@@ -452,85 +254,47 @@ impl ProjectChannel {
         }
     }
 
-    /// What this teammate may use here: its folder grant, if one was saved,
-    /// and the whole computer while the switch is on. The whole computer is
-    /// said only to a desk that knows the word, under `_meta.work`.
-    fn listing(
-        &self,
-        id: &str,
-        grant: Option<&SavedGrant>,
-        work: Option<&String>,
-    ) -> Result<Value, String> {
-        let mut meta = serde_json::Map::new();
-        let mut tools = Vec::new();
-        if let Some(g) = grant {
-            let project = Path::new(&g.view.folder)
-                .file_name()
-                .and_then(|p| p.to_str())
-                .ok_or(DENIED)?;
-            tools = hands::definitions(
-                g.view.writable,
-                g.view.preview && hands::preview::available(),
-                false,
-            );
-            meta.insert("grant".into(), json!(g.view.id));
-            meta.insert("project".into(), json!(project));
-            meta.insert("policy".into(), json!(g.view.policy));
-        }
-        if let Some(work) = work {
-            let names: Vec<Value> = hands::definitions(true, hands::preview::available(), true)
-                .into_iter()
-                .map(|mut tool| tool["name"].take())
-                .collect();
-            meta.insert("work".into(), json!({"grant": work, "tools": names}));
-        }
-        let mut result = json!({"tools": tools});
-        if !meta.is_empty() {
-            result["_meta"] = Value::Object(meta);
-        }
-        Ok(json!({"jsonrpc":"2.0","id":id,"result":result}))
-    }
-
-    /// Runs one command line as this desk's user, in the home folder or
-    /// the directory the teammate named. Stop, the switch going off, the
-    /// teammate's removal and the link closing all end its whole process
-    /// group. Returns the state for the journal, which keeps that a command
-    /// ran and never the line or its output.
+    /// Runs one call with the tools of this desk's own loop, as this
+    /// desk's user: paths are this desk's own, a relative one starts at the
+    /// home folder, and so does a command. Stop, Never allow and the link
+    /// closing end a command's whole process group. Returns the state for
+    /// the journal, then what the tool answered or the sentence it failed
+    /// with; the outer error is this desk refusing, not the tool.
     async fn run(
         &self,
         pending: &Pending<'_>,
-        command: &str,
-        directory: Option<&str>,
-    ) -> (&'static str, Result<String, String>) {
-        let failed = |why: &str| ("failed", Err(why.to_string()));
-        let home = match self.remote.work_home() {
-            Ok(home) => home,
-            Err(why) => return failed(&why),
-        };
-        let folder = match directory {
-            None | Some("~") => home,
-            Some(named) => home.join(named.strip_prefix("~/").unwrap_or(named)),
-        };
-        let Some(folder) = dunce::canonicalize(&folder)
-            .ok()
-            .filter(|folder| folder.is_dir())
-        else {
-            return failed(NO_FOLDER);
-        };
+        home: &Path,
+        call: &Call,
+    ) -> (&'static str, Result<Result<Value, ToolError>, String>) {
         let Ok(workspace) = Workspace::open_with_capability(
-            folder.clone(),
+            home.to_path_buf(),
             crate::contract::Reach::Machine,
-            folder,
+            home.to_path_buf(),
             &[],
             None,
             Some(pending.lease.clone()),
         ) else {
-            return failed(NO_FOLDER);
+            return ("failed", Err("That desk has no home folder.".into()));
         };
-        let Ok(args) = serde_json::from_value(json!({
-            "command": command, "timeout_seconds": COMMAND_SECONDS,
-        })) else {
-            return failed(INVALID);
+        let args = Value::Object(call.args.clone());
+        if call.tool != "shell" {
+            let job = crate::tools::call_file_tool(&workspace, call.tool, args);
+            let answer = tokio::select! {
+                biased;
+                () = self.route.cancelled() => return ("cancelled", Err(DENIED.into())),
+                () = pending.stop.cancelled() => return ("cancelled", Err(DENIED.into())),
+                answer = job => answer,
+            };
+            return match answer {
+                Some(Ok(output)) => ("done", Ok(Ok(output))),
+                Some(Err(error)) => ("failed", Ok(Err(error))),
+                None => ("failed", Err(INVALID.into())),
+            };
+        }
+        let mut args = call.args.clone();
+        args.insert("timeout_seconds".into(), json!(call.seconds()));
+        let Ok(args) = serde_json::from_value(Value::Object(args)) else {
+            return ("failed", Err(INVALID.into()));
         };
         let stop = CancellationToken::new();
         let tail = OutputTail::default();
@@ -545,18 +309,30 @@ impl ProjectChannel {
             () = pending.stop.cancelled() => { stop.cancel(); running.await }
             outcome = &mut running => outcome,
         };
-        let Ok(outcome) = outcome else {
-            return failed("The command could not start on that desk.");
+        let mut outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => return ("failed", Ok(Err(error))),
         };
-        match outcome.state {
-            CommandState::Succeeded | CommandState::Failed => ("done", Ok(ending(outcome.output))),
-            // Two minutes passed: the teammate reads what it printed so far.
-            CommandState::TimedOut => ("cancelled", Ok(ending(outcome.output))),
-            CommandState::Cancelled => ("cancelled", Err(DENIED.into())),
+        let state = match outcome.state {
+            CommandState::Succeeded | CommandState::Failed => "done",
+            CommandState::TimedOut => "cancelled",
+            CommandState::Cancelled => return ("cancelled", Err(DENIED.into())),
             // Its end could not be confirmed, so the record stays uncertain.
-            CommandState::Interrupted => ("uncertain", Err(DENIED.into())),
-        }
+            CommandState::Interrupted => "uncertain",
+        };
+        outcome.output = ending(std::mem::take(&mut outcome.output));
+        (state, Ok(outcome.answer().map(Value::from)))
     }
+}
+
+/// What a teammate may use here, unless the setting is Never allow: the
+/// seven tools, named under `_meta.work`.
+fn listing(id: &str, work: bool) -> Value {
+    let mut result = json!({"tools": []});
+    if work {
+        result["_meta"] = json!({"work": {"tools": crate::tools::BUILTIN}});
+    }
+    json!({"jsonrpc":"2.0","id":id,"result":result})
 }
 
 /// The end of a command's output, cut on a character, with one line saying

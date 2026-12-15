@@ -383,19 +383,9 @@ pub(crate) async fn run(
             Ok(Value::Null)
         }
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
-        Command::DesksWork { allowed } => {
-            Ok(json!({"allowed": remote(parts)?.desk_work(allowed)?}))
-        }
+        Command::DesksWork { mode } => Ok(json!({"mode": remote(parts)?.desk_work(mode)?})),
         Command::DesksAnswer { ask, answer } => {
             remote(parts)?.answer_work(&ask, answer)?;
-            Ok(Value::Null)
-        }
-        Command::DesksRevoke { grant } => {
-            remote(parts)?.revoke_project(&grant)?;
-            Ok(Value::Null)
-        }
-        Command::DesksDecide { operation, allow } => {
-            remote(parts)?.decide_project(&operation, allow)?;
             Ok(Value::Null)
         }
         Command::DesksStop { operation } => {

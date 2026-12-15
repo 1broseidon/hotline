@@ -22,6 +22,7 @@ import type {
 	CookieSources,
 	Credential,
 	DeskAccess,
+	DeskMode,
 	SpaceComputers,
 	SpaceToolGrant,
 	SpaceTools,
@@ -200,12 +201,10 @@ type Results = {
 	"spaces.revokeTool": null;
 	"desks.access": DeskAccess;
 	/** "Let teammates on other desks work here": read, and set when `allowed` is given. */
-	"desks.work": { allowed: boolean };
+	"desks.work": { mode: DeskMode };
 	/** The answer to a teammate's ask to work on this desk. */
 	"desks.answer": null;
-	"desks.revoke": null;
 	"desks.stop": null;
-	"desks.decide": null;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;
 	/** A link made by a desk invitation, waiting on that desk's yes to the code. */

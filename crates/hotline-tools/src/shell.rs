@@ -122,6 +122,26 @@ impl RunCommand {
         self
     }
 
+    /// The arguments this tool takes, wherever it is offered.
+    pub fn schema() -> serde_json::Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "description": "The command line to run, as it would be typed at a shell prompt."
+                },
+                "timeout_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Give up after this many seconds. Omit it unless you want a deadline; commands are not otherwise timed."
+                }
+            },
+            "required": ["command"],
+            "additionalProperties": false
+        })
+    }
+
     /// Commands that are handed the teammate's grants for its shell.
     #[must_use]
     pub fn with_secrets(mut self, secrets: std::sync::Arc<dyn ShellSecrets>) -> Self {
@@ -164,22 +184,7 @@ impl Tool for RunCommand {
     }
 
     fn parameters(&self) -> serde_json::Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The command line to run, as it would be typed at a shell prompt."
-                },
-                "timeout_seconds": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Give up after this many seconds. Omit it unless you want a deadline; commands are not otherwise timed."
-                }
-            },
-            "required": ["command"],
-            "additionalProperties": false
-        })
+        Self::schema()
     }
 
     fn map_error(&self, error: Self::Error) -> ToolExecutionError {
@@ -194,13 +199,7 @@ impl Tool for RunCommand {
         let outcome = self
             .run(args, CancellationToken::new(), &OutputTail::default())
             .await?;
-        if matches!(
-            outcome.state,
-            CommandState::TimedOut | CommandState::Interrupted
-        ) {
-            return Err(ToolError::other(outcome.output));
-        }
-        Ok(outcome.output)
+        outcome.answer()
     }
 }
 
@@ -217,6 +216,20 @@ pub enum CommandState {
 pub struct CommandOutcome {
     pub state: CommandState,
     pub output: String,
+}
+
+impl CommandOutcome {
+    /// What the model reads: the output, as an error when the command was
+    /// stopped by its deadline or its end could not be confirmed.
+    pub fn answer(self) -> Result<String, ToolError> {
+        if matches!(
+            self.state,
+            CommandState::TimedOut | CommandState::Interrupted
+        ) {
+            return Err(ToolError::other(self.output));
+        }
+        Ok(self.output)
+    }
 }
 
 /// The line between a command's stdout and its stderr in its output.

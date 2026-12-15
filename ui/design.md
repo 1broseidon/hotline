@@ -592,23 +592,33 @@ there is one, and never in the row.
 
 - 2026-12-14 Working on another desk (feat/space-remote-commands): the
   form under Tools is gone. Devices has a group named for this computer
-  with one switch row and Recent activity, then Always allowed (teammate,
-  its desk in the tag, Remove) and Project folders for grants saved
-  before, each only while it has rows. A switch row's detail is one line.
+  with two rows and nothing else: "Teammates on other desks can work
+  here" with the select control ("Archive a teammate after" has the
+  same one) holding Always allow, Ask every time and Never allow, and
+  Recent activity. There is no list of teammates and no list of folders.
+  One new rule: a row's detail is one line, except a detail that says
+  what a choice risks, which is read whole and takes a second line where
+  it would be cut (`whole` on `Row`, `.set-row-detail[data-whole]`). The
+  Always allow sentence is the one use.
   The card is the linked desk's ask card (`data-kind="desk-ask"` shares
   its rules): the headline with both names bold, the command well, and
-  three keys of equal weight, Deny, Allow once, Always allow. One new
-  rule: the count of what else waits stands 6px under the well. It
-  waits in the Needs you line like every other card. Review round: the
-  well takes rows (`.ask-command[data-rows]`, `.ask-row`), a command's
-  lines after one prompt, an edit's lines after − and +, what goes a step
-  quieter; at most eight, then "12 more lines" and Show all in the Needs
-  you line's own Next key style. A command's directory is one muted mono
-  line over the well (`.ask-in`). A window on another computer has Deny
-  and Allow once only, and the asking desk's own has no keys and one
-  `.ask-why` line. A Recent activity row is the teammate with its desk in
-  the tag, what ran in mono on the detail line, the outcome and time as
-  its value, and Show, which opens the card's well under the row
+  three keys of equal weight, Deny, Allow once, Always allow. The count
+  of what else waits stands 6px under the well. It waits in the Needs
+  you line like every other card. The well takes rows
+  (`.ask-command[data-rows]`, `.ask-row`), a command's lines after one
+  prompt; a file tool's one line with a plain verb where the prompt
+  stands ("Read", "List", "Write", "Edit", and "Search for" or "Find"
+  with the pattern, then a quiet "in" and the path; the home folder is
+  `~`); a write's or an edit's lines after − and +, what goes a step
+  quieter; at
+  most eight, then "12 more lines" and Show all in the Needs you line's
+  own Next key style. A command's directory is one muted mono line over
+  the well (`.ask-in`). Always allow is drawn only where the setting may
+  be changed, this desk's own window: a window on another computer has
+  Deny and Allow once only, and the asking desk's own has no keys and
+  one `.ask-why` line. A Recent activity row is the teammate with its
+  desk in the tag, what ran in mono on the detail line, the outcome and
+  time as its value, and Show, which opens the card's well under the row
   (`.set-ran`).
 
 - 2026-12-14 Settings around the Space (feat/space-settings): the rail's

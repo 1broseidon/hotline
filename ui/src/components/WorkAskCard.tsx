@@ -5,29 +5,35 @@ import { answerWork, type WorkAsk } from "../deskWork";
 import type { DeskAnswer, DeskAsk } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 
-/** What a waiting file action is called on the card, before its path. */
-const FILE_WORDS: Record<string, string> = { read: "Read", ls: "List", search: "Search", edit: "Edit", preview: "Preview" };
+/** What a waiting file tool is called on the card, before its path or its pattern. */
+const FILE_WORDS: Record<string, string> = { read: "Read", ls: "List", grep: "Search for", glob: "Find", write: "Write", edit: "Edit" };
 
-/** The most lines of a command or an edit the card shows before Show all. */
+/** The most lines of a command or a change the card shows before Show all. */
 const CLAMP_LINES = 8;
 
-type Line = { mark: string; text: string };
+type Line = { mark: string; text: string; /** Where a search looks, after its pattern. */ within?: string };
 
 /** Each line of `text` under one mark, the mark drawn on its first line only for a command. */
 function lines(text: string, mark: string, each: boolean): Line[] {
 	return text.split("\n").map((line, at) => ({ mark: each || at === 0 ? mark : "", text: line }));
 }
 
+/** A path as the card says it: the home folder is `~`. */
+function place(path: string): string {
+	return path === "" || path === "." ? "~" : path;
+}
+
 /**
  * Everything Allow once lets run, as the teammate sent it: a command's
- * lines after its prompt; a file action's path; a search's pattern; an
- * edit's path, then what it takes out and what it puts in.
+ * lines after its prompt; a read's or a listing's path; a search's
+ * pattern and where it looks; a write's or an edit's path, then what it
+ * takes out and what it puts in.
  */
 function shownLines(ask: DeskAsk): Line[] {
 	const file = FILE_WORDS[ask.action];
 	if (file === undefined) return lines(ask.text, "$", false);
-	const rows: Line[] = [{ mark: file, text: ask.text || "." }];
-	if (ask.pattern != null) rows.push({ mark: "for", text: ask.pattern });
+	if (ask.pattern != null) return [{ mark: file, text: ask.pattern, within: place(ask.text) }];
+	const rows: Line[] = [{ mark: file, text: place(ask.text) }];
 	if (ask.removed != null) rows.push(...lines(ask.removed, "−", true));
 	if (ask.added != null) rows.push(...lines(ask.added, "+", true));
 	return rows;
@@ -52,6 +58,12 @@ function AskLines({ rows }: { rows: Line[] }) {
 							{row.mark}
 						</span>
 						<span className="selectable">{visibleWords(row.text)}</span>
+						{row.within !== undefined && (
+							<>
+								<span className="ask-prompt">in</span>
+								<span className="selectable">{visibleWords(row.within)}</span>
+							</>
+						)}
 					</p>
 				))}
 			</div>
@@ -72,11 +84,12 @@ function AskLines({ rows }: { rows: Line[] }) {
  * that desk's own card, raised by the teammate's first ask and answered by
  * the person. It names the teammate and its desk as the asked desk knows
  * them, and shows what would run as it was sent. Deny refuses what waits.
- * Allow once runs the one thing shown. Always allow lets this teammate
- * work there with no card until it is removed in Settings; it is offered
- * only in that desk's own window, since a window on another computer does
- * not make a standing grant. The asking desk's own window shows the card
- * with no keys: a desk does not answer for its own teammate.
+ * Allow once runs the one thing shown. Always allow is the desk's own
+ * setting, changed to Always allow: from then on any teammate in the Space
+ * works there with no card. So it is offered only in that desk's own
+ * window, which may change the setting; a window on another computer has
+ * Deny and Allow once. The asking desk's own window shows the card with no
+ * keys: a desk does not answer for its own teammate.
  */
 export function WorkAskCard({ ask: { on, ask, key }, desk, own = false }: { ask: WorkAsk; desk: string; /** This window is the asking desk's own. */ own?: boolean }) {
 	const { answering, failure, answer } = useAnswer(key, false);

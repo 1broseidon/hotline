@@ -31,7 +31,7 @@ function tipOf(detail: ReactNode): string | undefined {
 	return typeof detail === "string" ? detail : undefined;
 }
 
-/** A row's words: the title (with a mono tag after it), and one line of detail under it that never wraps. */
+/** A row's words: the title (with a mono tag after it), and one line of detail under it that never wraps, unless it is `whole`. */
 export function RowText({
 	title,
 	tag,
@@ -39,6 +39,7 @@ export function RowText({
 	tip,
 	tone,
 	mono = false,
+	whole = false,
 	htmlFor,
 	id,
 }: {
@@ -52,6 +53,8 @@ export function RowText({
 	tone?: "danger" | "warn" | undefined;
 	/** The title is a name in the instrument face (a secret's, a skill's). */
 	mono?: boolean | undefined;
+	/** The detail says what a choice risks: it is read whole, on a second line where it would be cut. */
+	whole?: boolean | undefined;
 	/** The row labels this field. */
 	htmlFor?: string | undefined;
 	id?: string | undefined;
@@ -64,7 +67,7 @@ export function RowText({
 				{tag !== undefined && tag !== null && tag !== "" && <span className="set-tag">{tag}</span>}
 			</span>
 			{has && (
-				<span className="set-row-detail" data-tone={tone} title={tip ?? tipOf(detail)}>
+				<span className="set-row-detail" data-tone={tone} data-whole={whole || undefined} title={whole ? undefined : (tip ?? tipOf(detail))}>
 					{detail}
 				</span>
 			)}
@@ -88,6 +91,8 @@ type RowWords = {
 	tip?: string | undefined;
 	tone?: "danger" | "warn" | undefined;
 	mono?: boolean | undefined;
+	/** The detail is read whole: it takes a second line where it would be cut. */
+	whole?: boolean | undefined;
 	/** A row that belongs to the one above it (a linked desk's messages): set in, on a tree line. */
 	kid?: boolean | undefined;
 	/** Off or gone: its words a step quieter. */
@@ -95,11 +100,11 @@ type RowWords = {
 };
 
 /** A row: its words, and its one control or value at the right. */
-export function Row({ glyph, title, tag, detail, tip, tone, mono, kid = false, dim = false, htmlFor, children }: RowWords & { htmlFor?: string | undefined; children?: ReactNode }) {
+export function Row({ glyph, title, tag, detail, tip, tone, mono, whole, kid = false, dim = false, htmlFor, children }: RowWords & { htmlFor?: string | undefined; children?: ReactNode }) {
 	return (
 		<div className="set-row" data-kid={kid || undefined} data-dim={dim || undefined}>
 			{glyph}
-			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} htmlFor={htmlFor} />
+			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} whole={whole} htmlFor={htmlFor} />
 			{children !== undefined && children !== null && children !== false && <span className="set-end">{children}</span>}
 		</div>
 	);

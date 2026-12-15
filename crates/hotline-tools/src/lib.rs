@@ -27,10 +27,9 @@ pub use identity::{
 };
 pub use shell::{CommandOutcome, CommandState, OutputTail, RunCommandArgs, STDERR_LINE};
 pub use shell::{RunCommand, RunEnv, ShellSecrets, shell_available};
-pub use workspace::desk;
 pub use workspace::{
-    EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, Workspace, WriteFile, linked_root,
-    not_the_chosen_folder,
+    EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, Workspace, WriteFile,
+    call_file_tool, file_tool_schemas, linked_root, not_the_chosen_folder,
 };
 
 /// Names of the workspace tools Hotline Agent offers, in the order they are

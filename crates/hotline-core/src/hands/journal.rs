@@ -2,11 +2,11 @@
 //! Reserve its id durably first. A crash leaves an uncertain result for
 //! review. Neither desk repeats the action to find out what happened.
 //! No prompt, file contents, arguments, credentials or local paths in
-//! `operations`: a peer's status request is answered from it.
+//! `operations`: ids and outcomes alone.
 //!
 //! `shown` is apart from it on purpose. A person who lets a teammate run
 //! commands as this desk's user must be able to read what ran, so for work
-//! under that switch alone, once the person allowed it, it keeps what the
+//! under that setting alone, once the person allowed it, it keeps what the
 //! card showed: the
 //! command, cut to [`SHOWN_MAX`] characters, and its directory, or a file
 //! action's path. A command line can hold a secret, so the rows are kept
@@ -27,16 +27,18 @@ const RECENT: i64 = 20;
 /// The most operations the journal keeps, and for how long.
 const KEPT: i64 = 2000;
 const KEPT_DAYS: i64 = 90;
-pub(crate) const RECORDED: &str =
-    "This operation was already recorded. Check its status before continuing.";
+pub(crate) const RECORDED: &str = "This operation was already recorded. Look before you repeat it.";
 
 const FAILED: &str = "The desk cannot verify the operation history. No retry was made.";
+
+/// The journal's file in a desk's data folder.
+pub(crate) const FILE: &str = "desk-operations.sqlite3";
 
 pub(crate) struct Journal(Connection);
 
 impl Journal {
     pub(crate) fn open(root: &Path) -> Result<Self, String> {
-        Self::at(root, "desk-operations.sqlite3")
+        Self::at(root, FILE)
     }
 
     /// The same record in a file of its own, for calls that are not project
@@ -151,38 +153,6 @@ impl Journal {
         Ok(())
     }
 
-    pub(crate) fn status(
-        &self,
-        id: &str,
-        peer: &str,
-        teammate: &str,
-        grant: &str,
-    ) -> Result<Option<String>, String> {
-        self.0.query_row("SELECT state FROM operations WHERE id=?1 AND peer=?2 AND teammate=?3 AND grant_id=?4 AND incoming=1",
-            params![id,peer,teammate,grant], |r| r.get(0)).optional().map_err(|_| FAILED.into())
-    }
-
-    /// A status answer can settle a lost response only for the original
-    /// destination and actor. An unsolicited receipt cannot change history.
-    pub(crate) fn reconcile(
-        &self,
-        id: &str,
-        peer: &str,
-        actor: &str,
-        grant: &str,
-        state: &str,
-    ) -> Result<(), String> {
-        let matched = self.0.execute(
-            "UPDATE operations SET state=CASE WHEN state='uncertain' AND ?1 != 'running' THEN ?1 ELSE state END
-             WHERE id=?2 AND peer=?3 AND teammate=?4 AND grant_id=?5 AND incoming=0",
-            params![state,id,peer,actor,grant]
-        ).map_err(|_|FAILED)?;
-        if matched != 1 {
-            return Err(FAILED.into());
-        }
-        Ok(())
-    }
-
     pub(crate) fn recent(&self) -> Result<Vec<Recent>, String> {
         let mut q=self.0.prepare("SELECT o.id,grant_id,peer,teammate,action,state,at,s.text,s.directory FROM operations o LEFT JOIN shown s ON s.id=o.id WHERE incoming=1 ORDER BY at DESC LIMIT ?1").map_err(|_|FAILED)?;
         q.query_map(params![RECENT], |r| {
@@ -213,7 +183,7 @@ fn cut(text: &str) -> String {
 }
 
 /// One incoming operation as the journal keeps it: ids and its outcome,
-/// and what it was when it was work under the switch.
+/// and what ran, while Recent activity still lists it.
 pub(crate) struct Recent {
     pub id: String,
     pub grant: String,
@@ -269,7 +239,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_crash_does_not_make_an_id_reusable_or_disclose_the_status_to_another_peer() {
+    fn a_crash_does_not_make_an_id_reusable() {
         let tmp = tempfile::tempdir().unwrap();
         let op = Record {
             id: "id",
@@ -283,20 +253,14 @@ mod tests {
         Journal::open(tmp.path()).unwrap().reserve(&op).unwrap();
         let db = Journal::open(tmp.path()).unwrap();
         assert!(db.reserve(&op).is_err());
-        assert_eq!(db.status("id", "other", "person", "grant").unwrap(), None);
-        assert_eq!(
-            db.status("id", "desk", "person", "grant")
-                .unwrap()
-                .as_deref(),
-            Some("uncertain")
-        );
+        assert_eq!(db.state_of("id", true).as_deref(), Some("uncertain"));
         db.finish("id", "done").unwrap();
         assert_eq!(db.recent().unwrap()[0].state, "done");
         assert!(db.reserve(&op).is_err());
     }
 
     #[test]
-    fn what_ran_is_kept_cut_for_the_listed_operations_only_and_never_answers_a_status() {
+    fn what_ran_is_kept_cut_for_the_listed_operations_only_in_a_file_of_the_owners_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let db = Journal::open(tmp.path()).unwrap();
         let op = |id: &str| {
@@ -329,12 +293,7 @@ mod tests {
             db.0.query_row("SELECT count(*) FROM shown", [], |r| r.get(0))
                 .unwrap();
         assert!(kept <= RECENT);
-        assert_eq!(
-            db.status("op-00", "desk", "person", "grant")
-                .unwrap()
-                .as_deref(),
-            Some("done")
-        );
+        assert_eq!(db.state_of("op-00", true).as_deref(), Some("done"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -1,8 +1,7 @@
 //! Exercise the receiving handler over real sealed links and the home
 //! handler through a live DM, including its ACP-facing MCP server.
 use super::*;
-use crate::contract::{DeskGrant, DeskPolicy};
-use crate::hands::Input;
+use crate::contract::{DeskAnswer, DeskAsk, DeskMode};
 use rmcp::{
     ServiceExt,
     model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation},
@@ -13,6 +12,24 @@ use rmcp::{
 use tokio::sync::Semaphore;
 
 const FILE: &str = "Header.swift";
+
+/// A `desk_` tool called as a test writes it: `tool` names it without the
+/// prefix, and the rest are its arguments.
+trait DeskTools {
+    async fn desk(&self, call: &Value) -> Result<String, String>;
+}
+
+impl DeskTools for TeammateTools {
+    async fn desk(&self, call: &Value) -> Result<String, String> {
+        let mut args = call.as_object().unwrap().clone();
+        let tool = args.remove("tool").unwrap();
+        self.call(
+            &format!("desk_{}", tool.as_str().unwrap()),
+            &Value::Object(args),
+        )
+        .await
+    }
+}
 
 struct Trial {
     studio: Linked,
@@ -52,6 +69,9 @@ impl Trial {
         .await;
         let project = tempfile::Builder::new().prefix("Studio").tempdir().unwrap();
         fs::write(project.path().join(FILE), ".padding(8)").unwrap();
+        // Studio's home folder is a scratch folder, so no command or file
+        // of a test touches the real one.
+        studio.remote.set_work_home(project.path());
         Self {
             studio,
             home,
@@ -61,24 +81,10 @@ impl Trial {
         }
     }
 
-    fn allow(&self, policy: DeskPolicy, writable: bool) -> DeskGrant {
-        let choice = self
-            .studio
-            .remote
-            .desk_teammates()
-            .into_iter()
-            .find(|c| c.persona_id == "bob")
-            .unwrap();
-        self.studio
-            .remote
-            .grant_project(
-                &choice,
-                self.project.path().to_str().unwrap(),
-                writable,
-                false,
-                policy,
-            )
-            .unwrap()
+    /// Sets Studio's one setting. A desktop starts on Ask every time.
+    fn allow(&self, mode: DeskMode) {
+        self.studio.remote.set_work_home(self.project.path());
+        assert_eq!(self.studio.remote.desk_work(Some(mode)), Ok(mode));
     }
 
     async fn begin(&self) -> TeammateTools {
@@ -95,52 +101,92 @@ impl Trial {
             .unwrap();
         until("direct turn", || self.home.room.desk_turn("bob").is_ok()).await;
         let tools = self.model.tools().last().unwrap().clone();
-        assert!(tools.offered_names().iter().any(|s| s == "use_desk"));
+        let offered = tools.offered_names();
+        for name in [
+            "desk_list",
+            "desk_ls",
+            "desk_read",
+            "desk_grep",
+            "desk_glob",
+            "desk_write",
+            "desk_edit",
+            "desk_shell",
+        ] {
+            assert!(offered.iter().any(|s| s == name), "{name}");
+        }
+        assert!(!offered.iter().any(|s| s == "use_desk"));
         tools
     }
 
-    fn read(&self, g: &DeskGrant) -> Value {
-        json!({"action":"read","desk":id(&self.studio),"grant":g.id,"path":FILE})
+    /// Studio as `desk_list` says it to Bob.
+    async fn entry(&self, tools: &TeammateTools) -> Value {
+        let listed = tools.desk(&json!({"tool":"list"})).await.unwrap();
+        let listed: Value = serde_json::from_str(&listed).unwrap();
+        listed["desks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == self.studio_name())
+            .cloned()
+            .expect("Studio is a desk of the Space")
     }
 
-    fn edit(&self, g: &DeskGrant) -> Value {
-        json!({"action":"edit","desk":id(&self.studio),"grant":g.id,"path":FILE,"old_text":".padding(8)","new_text":".padding(16)"})
+    /// Studio's name as Home shows it.
+    fn studio_name(&self) -> String {
+        linked::confirmed_record(self.home.room.log(), &id(&self.studio))
+            .unwrap()
+            .shown()
     }
 
+    /// Whether `desk_list` says Bob can work on Studio now.
+    async fn listed(&self, tools: &TeammateTools) -> bool {
+        self.entry(tools).await["canWork"] == true
+    }
+
+    fn read(&self) -> Value {
+        json!({"tool":"read","desk":id(&self.studio),"path":FILE})
+    }
+
+    fn edit(&self) -> Value {
+        json!({"tool":"edit","desk":id(&self.studio),"path":FILE,"old_text":".padding(8)","new_text":".padding(16)"})
+    }
+
+    fn cards(&self) -> Vec<DeskAsk> {
+        self.studio.remote.watch_asks().borrow().clone()
+    }
+
+    async fn card(&self) -> DeskAsk {
+        until("a card is waiting", || !self.cards().is_empty()).await;
+        self.cards().remove(0)
+    }
+
+    /// The id of the card waiting on Studio.
     async fn waiting(&self) -> String {
-        until("a local approval is waiting", || {
-            self.studio
-                .remote
-                .desk_access()
-                .unwrap()
-                .active
-                .iter()
-                .any(|o| o.pending)
-        })
-        .await;
-        self.studio.remote.desk_access().unwrap().active[0]
-            .id
-            .clone()
+        self.card().await.id
+    }
+
+    fn answer(&self, ask: &str, answer: DeskAnswer) -> Result<(), String> {
+        self.studio.remote.answer_work(ask, answer)
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_user_turn_reaches_one_project_through_mcp_without_a_second_model() {
+async fn a_user_turn_reaches_the_other_desk_through_mcp_without_a_second_model() {
     let t = Trial::new().await;
+    t.allow(DeskMode::Never);
     let tools = t.begin().await;
-    let list = json!({"action":"list"});
-    let denied = tools.call("use_desk", &list).await.unwrap();
+    // A desk that never allows it is listed with the reason, by name.
     assert_eq!(
-        serde_json::from_str::<Value>(&denied).unwrap()["desks"],
-        json!([])
+        t.entry(&tools).await,
+        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on that desk."})
     );
-    let grant = t.allow(DeskPolicy::Always, true);
-    let available = tools.call("use_desk", &list).await.unwrap();
+    t.allow(DeskMode::Always);
     assert_eq!(
-        serde_json::from_str::<Value>(&available).unwrap()["desks"][0]["grant"],
-        grant.id
+        t.entry(&tools).await,
+        json!({"name": t.studio_name(), "canWork": true})
     );
-    assert!(!available.contains(t.project.path().to_str().unwrap()));
+    let listed = tools.desk(&json!({"tool":"list"})).await.unwrap();
+    assert!(!listed.contains(t.project.path().to_str().unwrap()));
     let served = crate::mcp::server::serve(tools.clone()).await.unwrap();
     let client = ClientConfig::new(
         ClientCapabilities::default(),
@@ -152,32 +198,38 @@ async fn a_user_turn_reaches_one_project_through_mcp_without_a_second_model() {
     ))
     .await
     .unwrap();
-    assert!(
-        client
-            .list_all_tools()
-            .await
-            .unwrap()
+    // Each tool is offered with its own arguments and the desk it runs on.
+    let offered = client.list_all_tools().await.unwrap();
+    assert!(!offered.iter().any(|t| t.name == "use_desk"));
+    for (name, schema) in crate::hands::schemas() {
+        let tool = offered
             .iter()
-            .any(|t| t.name == "use_desk")
-    );
+            .find(|t| t.name == format!("desk_{name}"))
+            .unwrap_or_else(|| panic!("desk_{name}"));
+        let theirs = Value::Object(tool.input_schema.as_ref().clone());
+        let mut ours = schema;
+        ours["properties"]["desk"] = theirs["properties"]["desk"].clone();
+        assert_eq!(theirs["properties"], ours["properties"], "{name}");
+        assert_eq!(theirs["required"][0], "desk", "{name}");
+        let says = tool.description.as_deref().unwrap();
+        assert!(says.contains("on another desk of this Space"), "{says}");
+        assert!(says.contains("as that desk's user"), "{says}");
+        assert!(says.contains("may be asked to allow it"), "{says}");
+    }
+    // The desk is named as the list shows it.
+    let mut edit = t.edit();
+    edit["desk"] = json!(t.studio_name());
+    let mut edit = edit.as_object().unwrap().clone();
+    edit.remove("tool");
     let called = client
         .peer()
-        .call_tool(
-            CallToolRequestParams::new("use_desk")
-                .with_arguments(t.edit(&grant).as_object().unwrap().clone()),
-        )
+        .call_tool(CallToolRequestParams::new("desk_edit").with_arguments(edit))
         .await
         .unwrap();
     assert_ne!(called.is_error, Some(true), "{called:?}");
-    let receipt: Value = serde_json::from_str(&called.content[0].as_text().unwrap().text).unwrap();
-    let result=tools.call("use_desk",&json!({"action":"status","operation":receipt["operation"],"desk":id(&t.studio),"grant":grant.id})).await.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&result).unwrap()["state"],
-        "done"
-    );
     assert!(
         tools
-            .call("use_desk", &t.read(&grant))
+            .desk(&t.read())
             .await
             .unwrap()
             .contains(".padding(16)")
@@ -191,62 +243,70 @@ async fn a_user_turn_reaches_one_project_through_mcp_without_a_second_model() {
         "home copy"
     );
     assert!(!t.studio.room.has_session("ada"));
-    // Even if the file changes back, a replay cannot apply twice.
-    fs::write(t.project.path().join(FILE), ".padding(8)").unwrap();
-    assert!(tools.call("use_desk", &t.edit(&grant)).await.is_err());
-    assert_eq!(
-        fs::read_to_string(t.project.path().join(FILE)).unwrap(),
-        ".padding(8)"
+    assert_eq!(t.cards(), []);
+    // A desk that is not in the Space is no desk, and the old tool is gone.
+    let mut nowhere = t.read();
+    nowhere["desk"] = json!("Nowhere");
+    assert!(
+        tools
+            .desk(&nowhere)
+            .await
+            .unwrap_err()
+            .starts_with("No desk in this Space")
+    );
+    assert!(
+        tools
+            .call("use_desk", &json!({"action":"list"}))
+            .await
+            .is_err()
     );
     client.cancel().await.ok();
     t.gate.add_permits(10);
     until("the turn ended", || t.home.room.desk_turn("bob").is_err()).await;
-    assert!(tools.call("use_desk", &t.read(&grant)).await.is_err());
+    assert!(tools.desk(&t.read()).await.is_err());
 }
 
 #[tokio::test]
 async fn approval_is_local_one_use_and_never_blocks_other_messages() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Ask, true);
     let tools = t.begin().await;
-    let edit = t.edit(&grant);
+    assert!(t.listed(&tools).await);
+    let edit = t.edit();
     let run = || {
         let tools = tools.clone();
-        let read = t.read(&grant);
-        tokio::spawn(async move { tools.call("use_desk", &read).await })
+        let read = t.read();
+        tokio::spawn(async move { tools.desk(&read).await })
     };
     let activity = t.studio.remote.watch_access();
-    assert!(activity.borrow().is_empty());
     let first = run();
-    let id = t.waiting().await;
-    assert_eq!(activity.borrow()[0].id, id);
-    assert_eq!(activity.borrow()[0].name, "Bob");
-    let list = tools
-        .call("use_desk", &json!({"action":"list"}))
-        .await
-        .unwrap();
-    assert!(list.contains(&grant.id));
-    t.studio.remote.decide_project(&id, true).unwrap();
+    let card = t.card().await;
+    assert_eq!(
+        (card.name.as_str(), card.action.as_str(), card.text.as_str()),
+        ("Bob", "read", FILE)
+    );
+    // What waits on a card has not started, and is not listed as running.
+    assert!(activity.borrow().is_empty());
+    assert!(t.listed(&tools).await);
+    t.answer(&card.id, DeskAnswer::Once).unwrap();
     assert!(first.await.unwrap().unwrap().contains(".padding(8)"));
-    assert!(t.studio.remote.decide_project(&id, true).is_err());
+    assert!(t.answer(&card.id, DeskAnswer::Once).is_err());
     let second = run();
     let fresh = t.waiting().await;
-    assert_ne!(fresh, id);
-    t.studio.remote.decide_project(&fresh, false).unwrap();
+    assert_ne!(fresh, card.id);
+    t.answer(&fresh, DeskAnswer::Deny).unwrap();
     assert!(second.await.unwrap().is_err());
-    let third = run();
-    let fresh = t.waiting().await;
-    t.studio.remote.stop_project(&fresh).unwrap();
-    assert!(third.await.unwrap().is_err());
-    let write = tokio::spawn(async move { tools.call("use_desk", &edit).await });
-    t.waiting().await;
+    t.studio.remote.a_minute_later();
+    let write = tokio::spawn(async move { tools.desk(&edit).await });
+    let card = t.card().await;
     assert_eq!(
-        activity.borrow()[0].replacement.as_deref(),
-        Some(".padding(16)")
+        (card.removed.as_deref(), card.added.as_deref()),
+        (Some(".padding(8)"), Some(".padding(16)"))
     );
-    assert_eq!(activity.borrow()[0].detail, ".padding(8)");
-    t.studio.remote.revoke_project(&grant.id).unwrap();
+    // Stop is for what runs. The setting ends what waits.
+    assert!(t.studio.remote.stop_project(&card.id).is_err());
+    t.allow(DeskMode::Never);
     assert!(write.await.unwrap().is_err());
+    assert_eq!(t.cards(), []);
     assert!(activity.borrow().is_empty());
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
@@ -258,12 +318,12 @@ async fn approval_is_local_one_use_and_never_blocks_other_messages() {
 #[tokio::test]
 async fn closing_a_turn_or_reconnecting_drops_the_open_question() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Ask, true);
     let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
     let run = || {
         let tools = tools.clone();
-        let read = t.read(&grant);
-        tokio::spawn(async move { tools.call("use_desk", &read).await })
+        let read = t.read();
+        tokio::spawn(async move { tools.desk(&read).await })
     };
     let read = run();
     let old = t.waiting().await;
@@ -280,66 +340,62 @@ async fn closing_a_turn_or_reconnecting_drops_the_open_question() {
             && knows_on(&t.home, &id(&t.studio), "Ada")
     })
     .await;
-    assert!(t.studio.remote.decide_project(&old, true).is_err());
+    assert!(t.answer(&old, DeskAnswer::Once).is_err());
     let next = run();
     let waiting = t.waiting().await;
     t.home.room.cancel("bob").unwrap();
     assert!(next.await.unwrap().is_err());
-    until("cancel reached target", || {
-        t.studio.remote.desk_access().unwrap().active.is_empty()
-    })
-    .await;
-    assert!(t.studio.remote.decide_project(&waiting, true).is_err());
+    until("cancel reached target", || t.cards().is_empty()).await;
+    assert!(t.answer(&waiting, DeskAnswer::Once).is_err());
 }
 
 #[tokio::test]
-async fn desk_teammate_path_grant_and_direct_turn_are_all_required() {
+async fn desk_teammate_and_direct_turn_are_all_required() {
     let t = Trial::new().await;
     let third = server("cleo", "Cleo").await;
     linked_by(&t.studio, &third).await;
     until("third desk", || knows_on(&t.studio, &id(&third), "Cleo")).await;
-    let g = t.allow(DeskPolicy::Always, false);
+    t.allow(DeskMode::Always);
     let tools = t.begin().await;
-    let args = t.read(&g);
+    assert!(t.listed(&tools).await);
+    let args = t.read();
     for other in [
         tools.clone().for_run(),
         tools.clone().for_job("job"),
         tools.clone().for_work("work"),
         TeammateTools::new(&t.home.room, "bob"),
     ] {
-        assert!(other.call("use_desk", &args).await.is_err());
+        assert!(other.desk(&args).await.is_err());
     }
     let mut forged = args.clone();
     forged["teammate"] = "other".into();
-    assert!(tools.call("use_desk", &forged).await.is_err());
-    let input: Input = serde_json::from_value(args.clone()).unwrap();
-    let raw = |d: &Linked, who: &str, target: &str, path: &str| {
+    assert!(tools.desk(&forged).await.is_err());
+    let input = crate::hands::Call::new("read", &json!({"path": FILE})).unwrap();
+    let raw = |d: &Linked, who: &str, target: &str| {
         let links = d.room.links();
-        let mut rpc = input.rpc(&Uuid::new_v4().to_string());
-        rpc["params"]["arguments"]["path"] = path.into();
+        let rpc = input.rpc(&Uuid::new_v4().to_string());
         let params =
             json!({"target":target,"teammate":who,"turn":Uuid::new_v4().to_string(),"request":rpc});
         let to = id(&t.studio);
         async move { links.call(&to, "federation.mcp", params).await }
     };
-    for (peer, who, dest, path) in [
-        (&third, "bob", id(&t.studio), FILE),
-        (&third, "cleo", id(&t.studio), FILE),
-        (&t.home, "cleo", id(&t.studio), FILE),
-        (&t.home, "bob", id(&t.home), FILE),
-        (&t.home, "bob", id(&t.studio), "../Header.swift"),
+    // Another desk cannot ask as Bob, nobody asks as a teammate its desk
+    // does not have, and a request for another desk is not run here.
+    // (Cleo asking from her own desk is a teammate of the Space like Bob.)
+    for (peer, who, dest) in [
+        (&third, "bob", id(&t.studio)),
+        (&t.home, "cleo", id(&t.studio)),
+        (&t.home, "bob", id(&t.home)),
     ] {
         assert!(matches!(
-            raw(peer, who, &dest, path).await,
+            raw(peer, who, &dest).await,
             Err(linked::CallError::Refused(_))
         ));
     }
-    assert!(tools.call("use_desk", &t.edit(&g)).await.is_err());
-    let fresh = t.allow(DeskPolicy::Always, false);
-    assert!(tools.call("use_desk", &args).await.is_err());
-    assert!(tools.call("use_desk", &t.read(&fresh)).await.is_ok());
+    assert!(tools.desk(&args).await.is_ok());
     t.studio.remote.space_set_comms(false).unwrap();
-    assert!(tools.call("use_desk", &t.read(&fresh)).await.is_err());
+    assert!(tools.desk(&args).await.is_err());
+    assert_eq!(t.cards(), []);
     t.home.room.cancel("bob").unwrap();
 }
 
@@ -351,20 +407,21 @@ mod processes;
 mod work;
 
 #[tokio::test]
-async fn the_native_agy_approval_mode_cannot_widen_a_remote_project_grant() {
+async fn the_native_agy_approval_mode_does_not_answer_the_other_desks_card() {
     let mut bob = persona("bob");
     bob.backend_id = "antigravity-acp".into();
     bob.mode_id = Some(crate::driver::acp::modes::AGY_APPROVE.into());
     let t = Trial::for_persona(bob).await;
-    let read_only = t.allow(DeskPolicy::Always, false);
     let tools = t.begin().await;
-    assert!(tools.call("use_desk", &t.read(&read_only)).await.is_ok());
-    assert!(tools.call("use_desk", &t.edit(&read_only)).await.is_err());
-    let ask = t.allow(DeskPolicy::Ask, true);
-    let edit = t.edit(&ask);
-    let action = tokio::spawn(async move { tools.call("use_desk", &edit).await });
+    assert!(t.listed(&tools).await);
+    let edit = t.edit();
+    let action = tokio::spawn(async move { tools.desk(&edit).await });
     let pending = t.waiting().await;
-    t.studio.remote.decide_project(&pending, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(t.project.path().join(FILE)).unwrap(),
+        ".padding(8)"
+    );
+    t.answer(&pending, DeskAnswer::Deny).unwrap();
     assert!(action.await.unwrap().is_err());
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
@@ -374,12 +431,13 @@ async fn the_native_agy_approval_mode_cannot_widen_a_remote_project_grant() {
 }
 
 #[tokio::test]
-async fn dropping_a_member_with_a_pending_edit_also_retires_the_grant() {
+async fn dropping_a_member_with_a_pending_edit_ends_its_card() {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Ask, true);
     let tools = t.begin().await;
-    let edit = t.edit(&grant);
-    let task = tokio::spawn(async move { tools.call("use_desk", &edit).await });
+    assert!(t.listed(&tools).await);
+    let edit = t.edit();
+    let actor = tools.clone();
+    let task = tokio::spawn(async move { actor.desk(&edit).await });
     let waiting = t.waiting().await;
     let (_, change) = t
         .studio
@@ -388,17 +446,12 @@ async fn dropping_a_member_with_a_pending_edit_also_retires_the_grant() {
         .unwrap();
     t.studio.remote.members_changed(&change);
     assert!(task.await.unwrap().is_err());
-    until("the question disappeared", || {
-        t.studio.remote.watch_access().borrow().is_empty()
-    })
-    .await;
-    assert!(t.studio.remote.decide_project(&waiting, true).is_err());
-    let access = t.studio.remote.desk_access().unwrap();
-    assert_eq!(access.grants, [] as [DeskGrant; 0]);
-    assert_eq!(
-        t.studio.remote.desk_teammates(),
-        [] as [crate::contract::DeskTeammate; 0]
-    );
+    until("the card disappeared", || t.cards().is_empty()).await;
+    assert!(t.answer(&waiting, DeskAnswer::Once).is_err());
+    // A desk that is no longer a member is not listed the computer, and
+    // the id it held opens nothing.
+    assert!(tools.desk(&t.read()).await.is_err());
+    assert_eq!(t.cards(), []);
     assert_eq!(
         fs::read_to_string(t.project.path().join(FILE)).unwrap(),
         ".padding(8)"

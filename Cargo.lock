@@ -4888,7 +4888,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
- "winapi-util",
 ]
 
 [[package]]

@@ -1,19 +1,20 @@
-//! "Let teammates on other desks work here": one switch on this desk, and
-//! one card the first time a teammate asks.
+//! "Teammates on other desks can work here": one setting on this desk,
+//! and the card it raises while it says Ask every time.
 //!
-//! The switch is off until the person turns it on. While it is on, a
-//! teammate on another desk of the Space asks by using the tool. Its first
-//! ask raises a card, and the person answers Deny, Allow once or Always
-//! allow. Always allow is saved here alone, outside backups and the room
-//! log, bound as a folder grant is: the Space, its root, both admissions,
-//! the other desk's key and this desk. Re-adding the same keys makes a new
-//! admission, so a saved answer grants nothing afterwards.
+//! The setting is Always allow, Ask every time or Never allow, and a
+//! desktop starts on Ask every time. Never allow: the desk does not list
+//! itself, and a request gets one sentence. Ask every time: every
+//! operation waits on a card the person answers Deny, Allow once or Always
+//! allow, and Always allow on the card is this same setting, changed.
+//! Always allow: any teammate on any other desk of the Space works here
+//! with no card. The setting is saved here alone, outside backups and the
+//! room log.
 //!
 //! Nothing a link carries reaches the functions that change this state. A
-//! peer's frame can join the queue for a card and wait; the switch, the
-//! answer and the list are changed only by this desk's own wire.
+//! peer's frame can join the queue for a card and wait; the setting and
+//! the answer are changed only by this desk's own wire.
 use super::*;
-use crate::contract::{DeskAlways, DeskAnswer, DeskAsk};
+use crate::contract::{DeskAnswer, DeskAsk, DeskMode};
 use crate::hands::WORK_OFF;
 use crate::session::now_ms;
 use std::collections::VecDeque;
@@ -21,7 +22,6 @@ use std::collections::VecDeque;
 const FILE: &str = "desk-work.json";
 /// How many operations one teammate may have waiting on its card.
 const WAITING: usize = 8;
-const ALWAYS_MAX: usize = 128;
 /// After a Deny or a card nobody answered, how long that teammate's next
 /// ask is refused with no card and no push.
 const COOLING: Duration = Duration::from_secs(60);
@@ -29,20 +29,12 @@ const COOLING: Duration = Duration::from_secs(60);
 const PUSH_FLOOR: Duration = Duration::from_secs(30);
 const ALWAYS_HERE: &str = "Always allow is answered on that computer or from your own phone.";
 const NOT_ITS_OWN: &str = "A desk does not answer its own teammate's ask. Answer on the computer it wants to work on, or from your own phone.";
-const UNREADABLE: &str = "The list of teammates allowed to work here could not be read.";
+const UNREADABLE: &str = "This computer's setting for teammates on other desks could not be read.";
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
-    allowed: bool,
-    always: Vec<SavedAlways>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SavedAlways {
-    binding: Binding,
-    view: DeskAlways,
+    mode: DeskMode,
 }
 
 /// What a waiting operation is told.
@@ -50,7 +42,7 @@ struct SavedAlways {
 pub(super) enum Verdict {
     Allow,
     Deny,
-    /// The switch was turned off.
+    /// The setting became Never allow.
     Off,
     /// The teammate left its desk's roster.
     Left,
@@ -84,9 +76,9 @@ pub(super) struct Work {
     pub(super) admitted: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-/// The id a teammate's whole-computer operations are journaled and listed
-/// under on this desk. It follows the binding, so a new admission of either
-/// desk gives a new id and the old one matches nothing.
+/// The id a teammate's operations are journaled and listed under on this
+/// desk. It follows the binding, so a new admission of either desk gives a
+/// new id and the old one matches nothing.
 pub(super) fn id(binding: &Binding, who: &str) -> String {
     let key = json!(["desk-work", binding, who]).to_string();
     Uuid::new_v5(&Uuid::NAMESPACE_OID, key.as_bytes()).to_string()
@@ -106,39 +98,31 @@ pub(super) fn names(log: &crate::log::Log, desk: &str, who: &str) -> (String, St
 }
 
 impl Work {
-    fn load(&mut self, root: &Path) -> Result<&mut Saved, String> {
+    /// The saved setting. No file yet is the default, Ask every time. A
+    /// file that does not read as a setting is Never allow, the one answer
+    /// that cannot let anything through, until the person picks again.
+    fn load(&mut self, root: &Path) -> Result<DeskMode, String> {
         if self.saved.is_none() {
             let saved = match crate::credentials::private_read(&root.join(FILE)) {
-                Ok(file) => serde_json::from_reader(file).map_err(|_| UNREADABLE)?,
+                Ok(file) => serde_json::from_reader(file).unwrap_or(Saved {
+                    mode: DeskMode::Never,
+                }),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Saved::default(),
                 Err(_) => return Err(UNREADABLE.into()),
             };
             self.saved = Some(saved);
         }
-        self.saved.as_mut().ok_or_else(|| UNREADABLE.into())
+        self.saved
+            .map(|saved| saved.mode)
+            .ok_or_else(|| UNREADABLE.into())
     }
 
-    fn save(&mut self, root: &Path, saved: Saved) -> Result<(), String> {
+    fn save(&mut self, root: &Path, mode: DeskMode) -> Result<(), String> {
+        let saved = Saved { mode };
         let contents = serde_json::to_vec(&saved).map_err(message)?;
         atomic_write(&root.join(FILE), &contents).map_err(message)?;
         self.saved = Some(saved);
         Ok(())
-    }
-
-    /// The switch, and the Always allowed teammates `current` still holds.
-    pub(super) fn shown(
-        &mut self,
-        root: &Path,
-        current: impl Fn(&Binding, &str) -> bool,
-    ) -> Result<(bool, Vec<DeskAlways>), String> {
-        let saved = self.load(root)?;
-        let always = saved
-            .always
-            .iter()
-            .filter(|a| current(&a.binding, &a.view.desk_id))
-            .map(|a| a.view.clone())
-            .collect();
-        Ok((saved.allowed, always))
     }
 
     /// One card a teammate: its first waiting operation, and how many more
@@ -204,27 +188,38 @@ impl Work {
             let _ = waiter.answer.send(verdict);
         }
     }
+
+    /// Tells everything waiting on every card the same thing.
+    fn settle_all(&mut self, verdict: Verdict) {
+        let waiting: Vec<String> = self.asks.keys().cloned().collect();
+        for work in waiting {
+            self.settle(&work, verdict);
+        }
+    }
 }
 
 impl Access {
-    /// Ends the operations running for one teammate under the switch.
+    /// Ends the operations running for one teammate.
     fn stop_work(&mut self, work: &str) {
-        self.active
-            .retain(|_, op| !(op.work && op.view.grant == work));
+        self.active.retain(|_, op| op.work != work);
     }
 
-    /// Removes an Always allowed teammate by its row's id. False when `id`
-    /// names none, so the caller can look among the folder grants.
-    pub(super) fn forget_always(&mut self, root: &Path, id: &str) -> Result<bool, String> {
-        let mut saved = self.work.load(root)?.clone();
-        let Some(at) = saved.always.iter().position(|a| a.view.id == id) else {
-            return Ok(false);
-        };
-        let gone = saved.always.remove(at);
-        self.work.save(root, saved)?;
-        self.stop_work(&self::id(&gone.binding, &gone.view.persona_id));
+    /// Saves the setting and makes it true of what waits and what runs.
+    /// Never allow refuses every card and ends every running operation at
+    /// once. Always allow lets through what was waiting on a card.
+    fn set_mode(&mut self, root: &Path, mode: DeskMode) -> Result<(), String> {
+        self.work.save(root, mode)?;
+        match mode {
+            DeskMode::Never => {
+                self.work.settle_all(Verdict::Off);
+                self.active.clear();
+            }
+            DeskMode::Always => self.work.settle_all(Verdict::Allow),
+            DeskMode::Ask => {}
+        }
+        self.work.publish();
         self.publish();
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -233,48 +228,48 @@ impl Remote {
         lock(&self.access).work.watch.subscribe()
     }
 
-    /// Reads the switch, and sets it when `allowed` is given. Off ends
-    /// every card and every operation running under it at once, and keeps
-    /// the Always allowed list for when it is turned on again.
-    pub(crate) fn desk_work(&self, allowed: Option<bool>) -> Result<bool, String> {
-        let mut access = lock(&self.access);
-        let Some(allowed) = allowed else {
-            return Ok(access.work.load(&self.root)?.allowed);
-        };
-        if allowed && self.served.is_some() {
-            return Err("Only a desktop lets teammates on other desks work on it.".into());
+    /// The setting as it stands: a server is never worked on, whatever a
+    /// file says.
+    pub(super) fn work_mode(&self) -> Result<DeskMode, String> {
+        if self.served.is_some() {
+            return Ok(DeskMode::Never);
         }
-        let mut saved = access.work.load(&self.root)?.clone();
-        if saved.allowed == allowed {
-            return Ok(allowed);
-        }
-        saved.allowed = allowed;
-        access.work.save(&self.root, saved)?;
-        if !allowed {
-            let waiting: Vec<String> = access.work.asks.keys().cloned().collect();
-            for work in waiting {
-                access.work.settle(&work, Verdict::Off);
-            }
-            access.active.retain(|_, op| !op.work);
-            access.work.publish();
-            access.publish();
-        }
-        Ok(allowed)
+        lock(&self.access).work.load(&self.root)
     }
 
-    /// The person's answer to the card `ask`. It must be the operation the
-    /// card shows now, inside its five minutes: an answer never reaches an
-    /// operation the person did not see.
+    /// Reads the setting, and sets it when `mode` is given.
+    pub(crate) fn desk_work(&self, mode: Option<DeskMode>) -> Result<DeskMode, String> {
+        let Some(mode) = mode else {
+            return self.work_mode();
+        };
+        if self.served.is_some() {
+            return if mode == DeskMode::Never {
+                Ok(mode)
+            } else {
+                Err("Only a desktop lets teammates on other desks work on it.".into())
+            };
+        }
+        let mut access = lock(&self.access);
+        if access.work.load(&self.root)? != mode {
+            access.set_mode(&self.root, mode)?;
+        }
+        Ok(mode)
+    }
+
+    /// The person's answer to the card `ask`, from this desk's own window
+    /// or the owner's phone. It must be the operation the card shows now,
+    /// inside its five minutes: an answer never reaches an operation the
+    /// person did not see.
     pub(crate) fn answer_work(&self, ask: &str, answer: DeskAnswer) -> Result<(), String> {
         self.answer_work_as(ask, answer, None)
     }
 
     /// The same answer from a desktop paired as owner, which is another
     /// computer: `desktop` is that pairing's key, when it has one. It may
-    /// say no or allow the one thing shown. It makes no standing grant,
-    /// and it answers nothing its own teammate asked: the asking desk is
-    /// often exactly such a paired desktop, and a desk must not be able to
-    /// allow itself.
+    /// say no or allow the one thing shown. It does not change the
+    /// setting, which Always allow would, and it answers nothing its own
+    /// teammate asked: the asking desk is often exactly such a paired
+    /// desktop, and a desk must not be able to allow itself.
     pub(crate) fn answer_work_as(
         &self,
         ask: &str,
@@ -326,60 +321,32 @@ impl Remote {
                 let _ = first.answer.send(Verdict::Allow);
                 access.work.promote(&work);
             }
+            // The card's third key is the setting itself.
             DeskAnswer::Always => {
-                let first = access.work.asks.get(&work).and_then(VecDeque::front);
-                let (binding, card) = first
-                    .map(|w| (w.binding.clone(), w.view.clone()))
-                    .ok_or(MISSING)?;
-                let mut saved = access.work.load(&self.root)?.clone();
-                if !saved.allowed {
+                if access.work.load(&self.root)? != DeskMode::Ask {
                     return Err(MISSING.into());
                 }
-                saved.always.retain(|a| {
-                    a.view.desk_id != card.desk_id || a.view.persona_id != card.persona_id
-                });
-                if saved.always.len() >= ALWAYS_MAX {
-                    return Err(
-                        "Remove a teammate from Always allowed before adding another.".into(),
-                    );
-                }
-                saved.always.push(SavedAlways {
-                    binding,
-                    view: DeskAlways {
-                        id: Uuid::new_v4().to_string(),
-                        desk_id: card.desk_id,
-                        persona_id: card.persona_id,
-                        name: card.name,
-                        desk_name: card.desk_name,
-                    },
-                });
-                access.work.save(&self.root, saved)?;
-                access.work.settle(&work, Verdict::Allow);
+                return access.set_mode(&self.root, DeskMode::Always);
             }
         }
         access.work.publish();
         Ok(())
     }
 
-    /// A linked desk published its teammates. A teammate that is no longer
-    /// among them loses its Always allowed row for good, so coming back
-    /// under the same id asks again, and what it has waiting on a card is
-    /// told it left. Only a roster read under the binding counts, so a desk
-    /// whose communications are off, or that is not this Space's member,
-    /// ends nothing.
+    /// A linked desk published its teammates. What a teammate that is no
+    /// longer among them has waiting on a card is told it left, and what
+    /// it has running ends. Only a roster read under the binding counts,
+    /// so a desk whose communications are off, or that is not this
+    /// Space's member, ends nothing.
     pub(in crate::remote) fn work_roster(&self, desk: &str, key: &str, root: &str) {
-        let concerned = |access: &mut Access| {
+        let concerned = |access: &Access| {
             access
                 .work
                 .asks
                 .values()
                 .any(|queue| queue.front().is_some_and(|w| w.view.desk_id == desk))
-                || access
-                    .work
-                    .load(&self.root)
-                    .is_ok_and(|saved| saved.always.iter().any(|a| a.view.desk_id == desk))
         };
-        if !concerned(&mut lock(&self.access)) {
+        if !concerned(&lock(&self.access)) {
             return;
         }
         let Some(binding) = self.desk_binding(desk, key, root) else {
@@ -394,37 +361,17 @@ impl Remote {
         };
         let here = |who: &str| rows.iter().any(|row| row.persona_id == who);
         let mut access = lock(&self.access);
-        let Ok(saved) = access.work.load(&self.root) else {
-            return;
-        };
-        let mut saved = saved.clone();
-        let left = |a: &SavedAlways| {
-            a.view.desk_id == desk && a.binding == binding && !here(&a.view.persona_id)
-        };
-        let mut gone: Vec<String> = saved
-            .always
+        let gone: Vec<String> = access
+            .work
+            .asks
             .iter()
-            .filter(|a| left(a))
-            .map(|a| id(&a.binding, &a.view.persona_id))
-            .collect();
-        if !gone.is_empty() {
-            saved.always.retain(|a| !left(a));
-            if access.work.save(&self.root, saved).is_err() {
-                return;
-            }
-        }
-        gone.extend(
-            access
-                .work
-                .asks
-                .iter()
-                .filter(|(_, queue)| {
-                    queue.front().is_some_and(|w| {
-                        w.view.desk_id == desk && w.binding == binding && !here(&w.view.persona_id)
-                    })
+            .filter(|(_, queue)| {
+                queue.front().is_some_and(|w| {
+                    w.view.desk_id == desk && w.binding == binding && !here(&w.view.persona_id)
                 })
-                .map(|(work, _)| work.clone()),
-        );
+            })
+            .map(|(work, _)| work.clone())
+            .collect();
         if gone.is_empty() {
             return;
         }
@@ -461,25 +408,12 @@ impl Remote {
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .and_then(|home| dunce::canonicalize(home).ok())
-            .ok_or_else(|| "This desk has no home folder to work in.".to_string())
+            .ok_or_else(|| "This desk has no home folder.".to_string())
     }
 
     #[cfg(test)]
     pub(in crate::remote) fn set_work_home(&self, home: &Path) {
         lock(&self.access).work.home = Some(dunce::canonicalize(home).unwrap());
-    }
-
-    /// Rewrites every saved row as one made under the asking desk's
-    /// previous admission, which is what a row is after that desk was
-    /// removed from the Space and added again.
-    #[cfg(test)]
-    pub(in crate::remote) fn readmit_always(&self) {
-        let mut access = lock(&self.access);
-        let mut saved = access.work.load(&self.root).unwrap().clone();
-        for row in &mut saved.always {
-            row.binding.admission = "an-earlier-admission".into();
-        }
-        access.work.save(&self.root, saved).unwrap();
     }
 
     /// As if the minute after a Deny or an unanswered card had passed.
@@ -532,14 +466,13 @@ impl Drop for Asking<'_> {
 }
 
 impl ProjectChannel {
-    /// Whether this desk lets teammates on other desks work here, and the
-    /// asking desk knows how to ask.
-    pub(super) fn work_allowed(&self, desk: &str) -> bool {
-        self.takes_work(desk)
-            && lock(&self.remote.access)
-                .work
-                .load(&self.remote.root)
-                .is_ok_and(|saved| saved.allowed)
+    /// The setting for a desk that knows how to ask: Never allow for one
+    /// that does not.
+    pub(super) fn work_mode(&self, desk: &str) -> DeskMode {
+        if !self.takes_work(desk) {
+            return DeskMode::Never;
+        }
+        self.remote.work_mode().unwrap_or(DeskMode::Never)
     }
 
     pub(super) fn takes_work(&self, desk: &str) -> bool {
@@ -548,42 +481,26 @@ impl ProjectChannel {
             .is_ok_and(|links| links.takes(desk, linked::DESK_WORK) == Some(true))
     }
 
-    /// Whether the person's Always allow for this teammate still stands.
-    pub(super) fn always(&self, desk: &str, who: &str, binding: &Binding) -> bool {
-        lock(&self.remote.access)
-            .work
-            .load(&self.remote.root)
-            .is_ok_and(|saved| {
-                saved.always.iter().any(|a| {
-                    a.binding == *binding && a.view.desk_id == desk && a.view.persona_id == who
-                })
-            })
-    }
-
-    /// Returns once this operation may run: at once, with `true`, for an
-    /// Always allowed teammate, otherwise when the person answers its card.
-    /// Everything else is a refusal in one fixed sentence.
+    /// Returns once this operation may run: at once, with `false`, while
+    /// the setting is Always allow; otherwise, with `true`, when the
+    /// person allows its card. Everything else is a refusal in one fixed
+    /// sentence.
     pub(super) async fn permit(
         &self,
         desk: &str,
         who: &str,
         binding: &Binding,
         id: &str,
-        input: &Input,
+        call: &hands::Call,
     ) -> Result<bool, String> {
         let work = self::id(binding, who);
         let (mut answer, _asking, card) = {
+            match self.work_mode(desk) {
+                DeskMode::Never => return Err(WORK_OFF.into()),
+                DeskMode::Always => return Ok(false),
+                DeskMode::Ask => {}
+            }
             let mut access = lock(&self.remote.access);
-            let saved = access.work.load(&self.remote.root).map_err(|_| DENIED)?;
-            if !saved.allowed {
-                return Err(WORK_OFF.into());
-            }
-            let always = |a: &SavedAlways| {
-                a.binding == *binding && a.view.desk_id == desk && a.view.persona_id == who
-            };
-            if saved.always.iter().any(always) {
-                return Ok(true);
-            }
             if access
                 .work
                 .cooling
@@ -599,33 +516,19 @@ impl ProjectChannel {
             let first = queue.is_empty();
             let (name, desk_name) = names(&self.remote.agents()?.log, desk, who);
             let (tx, rx) = oneshot::channel();
+            let shown = call.shown();
             let view = DeskAsk {
                 id: id.into(),
                 desk_id: desk.into(),
                 persona_id: who.into(),
                 name,
                 desk_name,
-                action: input.name().into(),
-                text: match input {
-                    Input::Run { command, .. } => command.clone(),
-                    _ => input.path().to_string(),
-                },
-                directory: match input {
-                    Input::Run { directory, .. } => directory.clone(),
-                    _ => None,
-                },
-                pattern: match input {
-                    Input::Search { pattern, .. } => Some(pattern.clone()),
-                    _ => None,
-                },
-                removed: match input {
-                    Input::Edit { old_text, .. } => Some(old_text.clone()),
-                    _ => None,
-                },
-                added: match input {
-                    Input::Edit { new_text, .. } => Some(new_text.clone()),
-                    _ => None,
-                },
+                action: call.tool.into(),
+                text: shown.text,
+                directory: shown.directory,
+                pattern: shown.pattern,
+                removed: shown.removed,
+                added: shown.added,
                 more: 0,
                 at: now_ms(),
             };
@@ -665,7 +568,7 @@ impl ProjectChannel {
                 }
             };
             return match verdict {
-                Verdict::Allow => Ok(false),
+                Verdict::Allow => Ok(true),
                 Verdict::Deny => Err(hands::WORK_DENIED.into()),
                 Verdict::Off => Err(WORK_OFF.into()),
                 Verdict::Left => Err(hands::WORK_LEFT.into()),
@@ -710,5 +613,16 @@ mod tests {
         work.pushed.insert("bob".into(), long_ago);
         assert!(work.may_push("bob"));
         assert!(!work.may_push("bob"));
+    }
+
+    #[test]
+    fn a_desktop_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(Work::default().load(tmp.path()).unwrap(), DeskMode::Ask);
+        let mut work = Work::default();
+        work.save(tmp.path(), DeskMode::Always).unwrap();
+        assert_eq!(Work::default().load(tmp.path()).unwrap(), DeskMode::Always);
+        atomic_write(&tmp.path().join(FILE), br#"{"allowed":true,"always":[]}"#).unwrap();
+        assert_eq!(Work::default().load(tmp.path()).unwrap(), DeskMode::Never);
     }
 }

@@ -31,18 +31,6 @@ impl ConsentWindow {
         self.remaining().is_zero()
     }
 
-    /// Refresh an unanswered card soon after a wake, even if no other
-    /// events arrive. The actual decision always checks again.
-    pub(super) async fn wait(self) {
-        loop {
-            let left = self.remaining();
-            if left.is_zero() {
-                return;
-            }
-            tokio::time::sleep(left.min(Duration::from_secs(1))).await;
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn simulate_sleep(&mut self) {
         self.wall -= Duration::from_mins(15);
@@ -60,7 +48,6 @@ mod tests {
         let mut asleep = open;
         asleep.simulate_sleep();
         assert!(asleep.expired());
-        asleep.wait().await;
         let mut reversed = open;
         reversed.wall += Duration::from_mins(1);
         assert!(reversed.expired());

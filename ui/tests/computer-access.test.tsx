@@ -1,21 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { DeskAccess, DeskAlways, DeskAsk, DeskGrant, DeskOperation } from "../src/generated/contract";
+import type { DeskAccess, DeskAsk, DeskMode, DeskOperation } from "../src/generated/contract";
 import type { Handlers } from "../src/wire";
 import { installDom } from "./dom";
 
 /*
- * "Let teammates on other desks work here" (George, 2026-12-14): one switch
- * on this computer's own Devices page, one card the first time a teammate
- * asks, and a short list of whom the person answered Always allow for.
+ * "Teammates on other desks can work here" (George, 2026-12-14): one row
+ * with one picker on this computer's own Devices page (Always allow, Ask
+ * every time, Never allow), what they did under it, and the card an ask
+ * raises while it says Ask every time.
  */
 
-const jane: DeskAlways = { id: "always-jane", deskId: "powerhouse", deskName: "Powerhouse", personaId: "jane", name: "Jane" };
-const laszlo: DeskAlways = { id: "always-laszlo", deskId: "powerhouse", deskName: "Powerhouse", personaId: "laszlo", name: "Laszlo" };
-const grant: DeskGrant = { id: "access", deskId: "powerhouse", deskName: "Powerhouse", personaId: "jane", name: "Jane", policy: "ask", preview: false, folder: "/Projects/Handbook", writable: false };
-const edit: DeskOperation = {
-	id: "one", grant: grant.id, name: "Jane", deskName: "Powerhouse", action: "edit", folder: grant.folder,
-	path: "Title.swift", detail: "With\n.padding(8)", replacement: ".padding(16)", pending: true,
-};
 let teardown: () => Promise<void>;
 let restores: (() => void)[];
 
@@ -35,17 +29,13 @@ async function settings(initial: Partial<DeskAccess> = {}) {
 	setActiveDesk("powerhouse");
 	const local = wireFor(LOCAL_DESK);
 	const other = wireFor("powerhouse");
-	const data: DeskAccess = { allowed: false, always: [], grants: [], recent: [], active: [], ...initial };
+	const data: DeskAccess = { mode: "ask", recent: [], active: [], ...initial };
 	let watch: Handlers<DeskOperation> | undefined;
 	const sent: { cmd: string; params: unknown }[] = [];
-	const localSend = spyOn(local, "command").mockImplementation((async (cmd: string, params: { allowed?: boolean; grant?: string }) => {
+	const localSend = spyOn(local, "command").mockImplementation((async (cmd: string, params: { mode?: DeskMode }) => {
 		if (cmd === "desks.access") return { ...data };
 		if (cmd.startsWith("desks.")) sent.push({ cmd, params });
-		if (cmd === "desks.work") data.allowed = params.allowed === true;
-		if (cmd === "desks.revoke") {
-			data.always = data.always.filter((row) => row.id !== params.grant);
-			data.grants = data.grants.filter((row) => row.id !== params.grant);
-		}
+		if (cmd === "desks.work" && params.mode !== undefined) data.mode = params.mode;
 		return null;
 	}) as typeof local.command);
 	const foreign = spyOn(other, "command").mockResolvedValue(null);
@@ -60,89 +50,63 @@ async function settings(initial: Partial<DeskAccess> = {}) {
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	await act(async () => root.render(<><ComputerAccess standing="live" /><ComputerActivity /></>));
+	await act(async () => root.render(<><ComputerAccess standing="live" space="Dev Space" /><ComputerActivity /></>));
 	const press = async (label: string) => {
 		const button = [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label);
 		if (!button) throw new Error(`Missing ${label} in ${document.body.textContent}`);
 		await act(async () => button.click());
 	};
-	const toggle = async () => {
-		const input = container.querySelector<HTMLInputElement>('[role="switch"]');
-		if (!input) throw new Error("No switch");
-		await act(async () => input.click());
+	const picker = () => container.querySelector<HTMLButtonElement>("[aria-label^='Teammates on other desks can work here']")!;
+	/** Opens the picker and takes the choice named `name`; answers the choices it listed. */
+	const pick = async (name: string) => {
+		await act(async () => picker().click());
+		const items = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")];
+		const item = items.find((one) => one.textContent?.includes(name));
+		if (!item) throw new Error(`No choice ${name} in ${document.body.textContent}`);
+		await act(async () => item.click());
+		return items.map((one) => one.textContent ?? "");
 	};
-	const group = (name: string) => container.querySelector<HTMLElement>(`section[aria-label="${name}"]`);
 	const show = (items: DeskOperation[]) => act(async () => watch?.snapshot(items));
 	const close = async () => {
 		expect(foreign.mock.calls.filter(([cmd]) => cmd.startsWith("desks."))).toHaveLength(0);
 		await act(async () => root.unmount());
 		expect(watch).toBeUndefined();
 	};
-	return { container, press, toggle, group, data, show, close, sent };
+	return { container, press, picker, pick, data, show, close, sent };
 }
 
-test("the switch is off and alone until the person turns it on, on this computer even while another desk is open", async () => {
-	const { container, toggle, group, sent, close } = await settings();
-	const input = container.querySelector<HTMLInputElement>('[role="switch"]');
-	expect(input?.checked).toBe(false);
-	expect(container.textContent).toContain("Let teammates on other desks work here");
-	expect(container.textContent).toContain("They can run commands and change files on this");
-	expect(container.textContent).toContain("after you allow each one.");
-	// Nothing to list is no list, no activity row and no hint.
-	expect(group("Always allowed")).toBeNull();
-	expect(group("Project folders")).toBeNull();
-	expect(container.textContent).not.toContain("Recent activity");
-	expect(container.querySelectorAll(".set-foot")).toHaveLength(0);
-	await toggle();
-	expect(sent).toEqual([{ cmd: "desks.work", params: { allowed: true } }]);
-	expect(container.querySelector<HTMLInputElement>('[role="switch"]')?.checked).toBe(true);
-	expect(container.textContent).toContain("Recent activity");
-	await toggle();
-	expect(sent.at(-1)).toEqual({ cmd: "desks.work", params: { allowed: false } });
+test("one row with one picker of three choices, read and changed on this computer even while another desk is open", async () => {
+	const { container, picker, pick, close, sent } = await settings();
+	const rows = [...container.querySelectorAll(".set-row")];
+	expect(rows.map((row) => row.querySelector(".set-row-name")?.textContent)).toEqual(["Teammates on other desks can work here", "Recent activity"]);
+	expect(rows[0]?.querySelector(".set-row-detail")?.textContent).toMatch(/^Open files, edit them and run commands on this /);
+	expect(picker().textContent).toContain("Ask every time");
+	// Always allow says what it means in the line under the row, with the Space's name; no dialog stands in the way.
+	expect(await pick("Always allow")).toEqual(["Always allow", "Ask every time", "Never allow"]);
+	expect(sent).toEqual([{ cmd: "desks.work", params: { mode: "always" } }]);
+	expect(picker().textContent).toContain("Always allow");
+	expect(container.querySelector(".set-row-detail")?.textContent).toBe("Any teammate in Dev Space can open files and run commands here without asking.");
+	expect(document.querySelector("[role=dialog], [role=alertdialog]")).toBeNull();
+	await pick("Never allow");
+	expect(sent.at(-1)).toEqual({ cmd: "desks.work", params: { mode: "never" } });
+	expect(picker().textContent).toContain("Never allow");
+	expect(container.querySelector(".set-row-detail")?.textContent).toMatch(/^Open files, edit them and run commands on this /);
+	// Nothing else is in the group: no list of teammates, no folders, no form.
+	expect(container.querySelectorAll("section").length).toBe(1);
+	expect(container.querySelector("input")).toBeNull();
 	await close();
 });
 
-test("Always allowed lists each teammate with its desk and Remove, and stays, dimmed, while the switch is off", async () => {
-	const { container, press, toggle, group, sent, close } = await settings({ allowed: true, always: [jane, laszlo] });
-	const list = group("Always allowed");
-	expect([...list!.querySelectorAll(".set-row")].map((row) => row.textContent)).toEqual(["JanePowerhouseRemove", "LaszloPowerhouseRemove"]);
-	expect(list!.querySelector(".set-foot")).toBeNull();
-	await press("Remove Jane");
-	expect(sent).toEqual([{ cmd: "desks.revoke", params: { grant: jane.id } }]);
-	expect(group("Always allowed")!.textContent).not.toContain("Jane");
-	await toggle();
-	const kept = group("Always allowed")!;
-	expect(kept.textContent).toContain("Laszlo");
-	expect(kept.querySelector(".set-row")?.getAttribute("data-dim")).toBe("true");
-	expect(kept.querySelector(".set-foot")?.textContent).toBe("Not allowed while the switch is off.");
-	await press("Remove Laszlo");
-	expect(group("Always allowed")).toBeNull();
-	expect(container.querySelectorAll(".set-foot")).toHaveLength(0);
-	await close();
-});
-
-test("a folder grant saved before the switch is listed by its folder with Remove, and nothing offers a new one", async () => {
-	const { container, press, group, sent, close } = await settings({ grants: [{ ...grant, writable: true, preview: true, policy: "always" }] });
-	const folders = group("Project folders")!;
-	expect(folders.querySelector(".set-row")?.textContent).toBe("HandbookJane · PowerhouseRead and edit · Previews · Always allowedRemove");
-	expect(container.textContent).not.toContain("Give a teammate access");
-	expect(container.textContent).not.toContain("Change access");
-	await press("Remove Handbook");
-	expect(sent).toEqual([{ cmd: "desks.revoke", params: { grant: grant.id } }]);
-	expect(group("Project folders")).toBeNull();
-	await close();
-});
-
-test("recent activity says who ran what, with the whole command and its directory one press away, and a folder grant's row by its folder", async () => {
+test("recent activity says who ran what, with the whole command and its directory one press away", async () => {
 	const at = Date.UTC(2026, 11, 14, 9, 30);
 	const long = "cd ~/Projects/hotline && cargo nextest run --workspace --no-fail-fast\nprintf done";
 	const { container, press, close } = await settings({
-		allowed: true,
+		mode: "always",
 		recent: [
-			{ id: "r1", name: "Laszlo", deskName: "Powerhouse", folder: null, text: "git status", directory: null, action: "run", state: "done", at },
-			{ id: "r2", name: "Laszlo", deskName: "Powerhouse", folder: null, text: long, directory: "Projects/hotline", action: "run", state: "uncertain", at },
-			{ id: "r3", name: "Laszlo", deskName: "Powerhouse", folder: null, text: "notes\u202Etxt.md", directory: null, action: "read", state: "done", at },
-			{ id: "r4", name: "Jane", deskName: "Powerhouse", folder: "/Projects/Handbook", text: null, directory: null, action: "read", state: "denied", at },
+			{ id: "r1", name: "Laszlo", deskName: "Powerhouse", text: "git status", directory: null, action: "shell", state: "done", at },
+			{ id: "r2", name: "Laszlo", deskName: "Powerhouse", text: long, directory: "Projects/hotline", action: "shell", state: "uncertain", at },
+			{ id: "r3", name: "Laszlo", deskName: "Powerhouse", text: "notes\u202Etxt.md", directory: null, action: "read", state: "done", at },
+			{ id: "r4", name: "Jane", deskName: "Powerhouse", text: null, directory: null, action: "read", state: "failed", at },
 		],
 	});
 	await press("Show");
@@ -164,36 +128,29 @@ test("recent activity says who ran what, with the whole command and its director
 	expect(container.querySelector(".set-ran")).toBeNull();
 	// A file action is its verb and path, and a name cannot reorder the line.
 	expect(rows[2]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("Read notes⟨U+202E⟩txt.md");
-	// A folder grant's row is as it was.
-	expect(words[3]).toContain("Jane · Read Handbook");
-	expect(words[3]).toContain("Not allowed");
+	// A row whose text is gone keeps its action's words.
+	expect(words[3]).toContain("Jane · Read a file");
+	expect(words[3]).toContain("Failed");
 	await close();
 });
 
-test("a running command shows on this computer with Stop, and a folder grant's question keeps both answers", async () => {
-	const { show, close, press, container, sent } = await settings({ grants: [grant] });
-	await show([{ id: "run", grant: "work", name: "Laszlo", deskName: "Powerhouse", action: "run", folder: "", path: "", detail: "make test", replacement: null, pending: false }]);
+test("a running command shows on this computer with Stop", async () => {
+	const { show, close, press, container, sent } = await settings({ mode: "always" });
+	await show([{ id: "run", name: "Laszlo", deskName: "Powerhouse", action: "shell", path: "", detail: "make test" }]);
 	const aside = container.querySelector("aside")!;
 	expect(aside.textContent).toContain("Run a command");
 	expect(aside.querySelector("pre")?.textContent).toBe("make test");
+	expect([...aside.querySelectorAll("button")].map((key) => key.textContent)).toEqual(["Stop"]);
 	await press("Stop");
-	await show([{ ...edit, path: "report\u202Etxt.swift" }]);
+	expect(sent).toEqual([{ cmd: "desks.stop", params: { operation: "run" } }]);
+	await show([{ id: "edit", name: "Jane", deskName: "Powerhouse", action: "edit", path: "report\u202Etxt.swift", detail: "" }]);
 	expect(container.textContent).toContain("report⟨U+202E⟩txt.swift");
-	expect([...container.querySelectorAll("pre")].map((one) => one.textContent)).toEqual([edit.detail, edit.replacement ?? ""]);
-	await press("Allow once");
-	await show([{ ...edit, id: "two" }]);
-	await press("Decline");
-	expect(sent).toEqual([
-		{ cmd: "desks.stop", params: { operation: "run" } },
-		{ cmd: "desks.decide", params: { operation: "one", allow: true } },
-		{ cmd: "desks.decide", params: { operation: "two", allow: false } },
-	]);
 	await show([]);
 	expect(container.querySelector("aside")).toBeNull();
 	await close();
 });
 
-const ask: DeskAsk = { id: "op-1", deskId: "powerhouse", personaId: "laszlo", name: "Laszlo", deskName: "Powerhouse", action: "run", text: "git status", directory: null, pattern: null, removed: null, added: null, more: 0, at: 5 };
+const ask: DeskAsk = { id: "op-1", deskId: "powerhouse", personaId: "laszlo", name: "Laszlo", deskName: "Powerhouse", action: "shell", text: "git status", directory: null, pattern: null, removed: null, added: null, more: 0, at: 5 };
 
 test("the card says who wants to work where, shows all that would run, and each key answers on the desk it is about", async () => {
 	const { wireFor, replaceDesks, LOCAL_DESK } = await import("../src/desks");
@@ -242,8 +199,16 @@ test("the card says who wants to work where, shows all that would run, and each 
 	// A file shows its action in place of the prompt, and a name cannot reorder the line.
 	await show({ action: "read", text: "notes\u202Etxt.md" });
 	expect(well()).toEqual(["Readnotes⟨U+202E⟩txt.md"]);
-	await show({ action: "search", text: "src", pattern: "TODO" });
-	expect(well()).toEqual(["Searchsrc", "forTODO"]);
+	// A listing of the home folder says so, and a search says its pattern and where it looks, on one line.
+	await show({ action: "ls", text: "." });
+	expect(well()).toEqual(["List~"]);
+	await show({ action: "grep", text: "src", pattern: "TODO" });
+	expect(well()).toEqual(["Search forTODOinsrc"]);
+	await show({ action: "glob", text: ".", pattern: "**/*.rs" });
+	expect(well()).toEqual(["Find**/*.rsin~"]);
+	// A new file shows its path and all of its text.
+	await show({ action: "write", text: "notes.md", added: "one\ntwo" });
+	expect(well()).toEqual(["Writenotes.md", "+one", "+two"]);
 	// An edit shows its path, what goes and what comes; past eight lines the rest is counted, never dropped.
 	await show({ action: "edit", text: "notes.md", removed: "a\nb\nc\nd\ne", added: "A\nB\nC\nD\nE\nF" });
 	expect(well()).toEqual(["Editnotes.md", "−a", "−b", "−c", "−d", "−e", "+A", "+B"]);

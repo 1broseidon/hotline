@@ -6,10 +6,13 @@ use tokio::{io::AsyncWriteExt, process::Command};
 
 async fn check(client: &str) {
     let t = Trial::new().await;
-    let grant = t.allow(DeskPolicy::Always, true);
+    t.allow(DeskMode::Always);
     let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
     let mcp = crate::mcp::server::serve(tools).await.unwrap();
-    let config = json!({"url":mcp.url(),"token":mcp.token(),"read":t.read(&grant)});
+    let mut read = t.read();
+    read.as_object_mut().unwrap().remove("tool");
+    let config = json!({"url":mcp.url(),"token":mcp.token(),"read":read});
     let mut process = Command::new("python3")
         .args(["-I", "tests/fixtures/acp/desk_client.py", client])
         .current_dir(env!("CARGO_MANIFEST_DIR"))

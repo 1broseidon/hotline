@@ -5,7 +5,7 @@ use hotline_core::remote::Remote;
 use hotline_core::wire::Agents;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
+async fn a_desk_alone_starts_on_ask_and_answers_nothing_that_is_not_waiting() {
     let root = tempfile::tempdir().unwrap();
     let desk = Arc::new(common::open_desk(root.path()).unwrap());
     let remote = Remote::open_on(
@@ -29,7 +29,7 @@ async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
     assert_eq!(access["ok"], true, "{access}");
     assert_eq!(
         access["result"],
-        json!({"allowed":false,"always":[],"active":[],"grants":[],"recent":[]})
+        json!({"mode":"ask","active":[],"recent":[]})
     );
     let sub = client.subscribe(json!({"view":"computerAccess"})).await;
     let first = client
@@ -47,6 +47,8 @@ async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
             "desks.decide",
             json!({"operation":"not-waiting","allow":true}),
         ),
+        ("desks.revoke", json!({"grant":"not-a-grant"})),
+        ("desks.grant", json!({})),
         ("desks.stop", json!({"operation":"not-running"})),
         (
             "federation.mcp",
@@ -64,7 +66,7 @@ async fn computer_access_is_off_until_an_authenticated_teammate_is_selected() {
         .await;
     assert_eq!(none["snapshot"], json!([]));
     let switch = client.call("desks.work", json!({})).await;
-    assert_eq!(switch["result"], json!({"allowed":false}), "{switch}");
+    assert_eq!(switch["result"], json!({"mode":"ask"}), "{switch}");
     assert!(!root.path().join("desk-work.json").exists());
     assert!(!root.path().join("desk-access.json").exists());
     assert!(!root.path().join("desk-operations.sqlite3").exists());

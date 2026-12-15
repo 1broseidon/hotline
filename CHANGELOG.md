@@ -29,6 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Settings → Desks offers Pair again for older pairings that cannot read a Space.
 - A sign-in returns to the desk that started it, even if you switch desks while signing in.
 - Control borders and radio dots line up on standard-density displays.
+- A teammate's report reaches the chat when it is followed by the teammate saying what the turn left behind. A turn that worked and then said nothing in the chat shows its last line as the reply, or says "Finished without a reply."
+- A message with a link, such as a sign-in, reaches the chat at once, even when the teammate keeps working or waits for you after it.
 
 ## [0.52.1] - 2026-12-11
 

@@ -715,6 +715,22 @@ question or a change). An answer said mid-turn is chat even when tool calls
 follow it, since the narration rule had taken it for narration by its
 place.
 
+Silence during the work, but never a lost reply (George, 2026-12-14). Two
+reports showed the narration rule hiding what the person needed: a
+Copilot teammate's draft, written before the `outcome` the house style
+asks for and followed by an empty completion, ended its turn with no
+bubble; and a Claude Code teammate's sign-in link, followed by `activity`
+and a tool that waited for the sign-in, stayed in thinking for the whole
+wait. Narration between steps still stays out of the chat, but Hotline's
+bookkeeping calls (`activity`, `outcome`, `react`) never turn the line before
+them into narration; a tool that shows the person something says the line
+that introduces it; a message with a web address is said at once, the one
+place the rule reads the words; and a turn the person waits on that ends
+having said nothing since its work began says its last line after all,
+under that line's own id so it is read once, or leaves the notice
+"Finished without a reply." Nothing is asked of the model and no request
+is added (`session/narration.rs`, [sessions.md](sessions.md)).
+
 The bar is never bare while the teammate works (George, 2026-11-13). A
 mark with no words beside it read as broken, most of all through a long wait
 on a helper, and most turns on every harness declare nothing. So the words

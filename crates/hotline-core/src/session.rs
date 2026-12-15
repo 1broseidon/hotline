@@ -62,7 +62,7 @@ mod hands;
 mod lifecycle;
 mod links;
 mod marks;
-mod narration;
+pub(crate) mod narration;
 pub(crate) mod new_teammate;
 pub(crate) mod ownership;
 mod pacing;

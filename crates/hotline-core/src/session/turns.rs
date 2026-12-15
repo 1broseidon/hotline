@@ -210,6 +210,11 @@ struct Told<'a, F> {
     /// over with their spoken version. Their later bubbles are the same
     /// reply, so the call is never given them as replies of their own.
     with_call: Vec<String>,
+    /// The turn answers a line the person wrote in the thread, so they wait
+    /// on its reply. Work asked on a live call is not: its result is written
+    /// for the call whatever was said ("Work ended without a written
+    /// result").
+    awaited: bool,
 }
 
 impl<F: Fn() -> bool> Witness for Told<'_, F> {
@@ -253,6 +258,10 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
 
     fn said_on_call(&self) -> bool {
         self.voice.is_some()
+    }
+
+    fn awaited(&self) -> bool {
+        self.awaited && (self.open)()
     }
 
     fn keep_written(&self) -> bool {
@@ -426,7 +435,9 @@ impl Threads<'_> {
             .or_else(|| self.room.attached_voice(&thread));
         let call_inbox = line.call_inbox;
         let subject = super::index::asked(&line.text).to_string();
+        let awaited = line.said.is_some() && !voice.as_ref().is_some_and(|origin| origin.front);
         let mut told = Told {
+            awaited,
             replies: Vec::new(),
             files: Vec::new(),
             with_call: Vec::new(),

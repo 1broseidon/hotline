@@ -474,6 +474,46 @@ thinking as before. This holds
 for any driver, since both take the line through `Driver::steer`; a work
 thread's runner does not yet tell its voice.
 
+Hotline's own `activity`, `outcome` and `react` are bookkeeping, not work.
+The house style asks for `outcome` after the report, and a report followed
+by one was written as thinking; on Copilot, whose model then often has
+nothing to add, the turn ended with its steps line and no bubble
+(2026-12-15). A line held when one of these arrives stays held, to be judged
+by what comes after it, and none of them makes the turn count as working,
+so an opening line after `activity` is said as it streams. A tool that puts
+something in front of the person (`ask_question`, `request_human`,
+`request_credential`, `ask_cookies`, `set_person_name`, `propose_inbound`,
+`add_teammate`, `send_file`, `generate_image`) says the line before it as
+chat, before its card or file. `post_to_chat` is ordinary work here: the
+main conversation's turn is refused it, and elsewhere it posts to the main
+conversation, not where the line was written. Each is known by Hotline
+Agent's kind or an ACP agent's MCP name (`mcp__hotline__outcome`).
+
+One thing in the words changes the rule: a message with a web address in it
+(`http://` or `https://`) is chat the moment it is whole, whatever follows.
+An agent that sends a sign-in link and then waits on a tool for the person
+to finish had its link written as thinking for the whole wait (Claude Code,
+2026-12-14). A link in narration is chat too, which is the price of never
+hiding one the person had to open.
+
+A turn somebody waits on never finishes with nothing to read once it has
+worked. If it ends on its own (`end_turn`, a park, or a driver that stopped
+without a word) having written nothing as chat, no card and no file since
+its first step, the last line it wrote as thinking is written again under
+the same id as a reply. The tape is folded by id, and each id keeps the
+place it first had, so the reply stands where the thought was, read once in
+the chat and not in the turn's steps, on the desk and the phone, live and
+after a reload, and the phone is told it as the turn's reply. A turn that
+said nothing at all after its work, and ended on `end_turn` with no notice
+already written, leaves one info notice: "Finished without a reply." Who
+waits is the thread's witness's to say (`Witness::awaited`,
+`session/runner.rs`): in the main conversation, any turn that is not quiet
+and was not begun by the person's emoji alone; in a work thread, a turn that
+answers a line the person wrote there, unless it is work asked on a live
+call, whose result has its own words for this. Quiet turns, runs, jobs'
+firings, a turn the person stopped and one that failed or was refused are
+unchanged.
+
 ### Subagents
 
 A Hotline Agent teammate's own session can hand a task to a **subagent**

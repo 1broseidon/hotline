@@ -4,6 +4,7 @@ import type { TranscriptEvent } from "../src/generated/contract";
 // The store reaches for the window's desks; folding needs none of them.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) }, localStorage: { getItem: () => null, setItem: () => {} } });
 const { append, dmOf, NOTHING_YET, reduceThread, sameThread, settle } = await import("../src/tape");
+const transcriptFolds = await import("../src/transcriptFolds");
 type Fold = Parameters<typeof reduceThread>[1];
 
 const said = (id: string, text = id, extra: object = {}) => ({ kind: "agent", id, ts: 1, text, ...extra }) as TranscriptEvent;
@@ -31,6 +32,25 @@ describe("a thread's lines, whatever its kind", () => {
 		]);
 		expect(held.events.map((one) => one.id)).toEqual(["a", "b", "c"]);
 		expect(held.events[0]).toMatchObject({ text: "rewritten" });
+	});
+
+	test("a thought the desk says after all as the reply stands where it was, once, as a bubble above the turn's steps", () => {
+		const { toBlocks } = transcriptFolds;
+		const user = { kind: "user", id: "u", ts: 1, text: "fix the build" } as TranscriptEvent;
+		const thought = { kind: "thought", id: "m", ts: 4, text: "Fixed it." } as TranscriptEvent;
+		const end = { kind: "turn", id: "end", ts: 9, stopReason: "end_turn" } as TranscriptEvent;
+		const live = run([
+			{ type: "snapshot", items: [user, said("ack"), tool("s1", "completed"), thought, tool("s2", "completed")] },
+			{ type: "event", item: said("m", "Fixed it.") },
+			{ type: "event", item: said("m-2", "The build is green.") },
+			{ type: "event", item: end },
+		]);
+		const reloaded = run([{ type: "snapshot", items: [user, said("ack"), tool("s1", "completed"), thought, tool("s2", "completed"), said("m", "Fixed it."), said("m-2", "The build is green."), end] }]);
+		for (const held of [live, reloaded]) {
+			expect(held.events.map((one) => `${one.kind}:${one.id}`)).toEqual(["user:u", "agent:ack", "tool:s1", "agent:m", "tool:s2", "agent:m-2", "turn:end"]);
+			const blocks = toBlocks(held.events).map((block) => (block.kind === "steps" ? `steps(${block.items.map((one) => one.id).join(",")})` : block.kind === "event" ? block.event.id : block.kind));
+			expect(blocks).toEqual(["u", "ack", "m", "m-2", "steps(s1,s2)", "end"]);
+		}
 	});
 
 	test("a full window may have more above it, a short one is the whole thread", () => {

@@ -239,6 +239,11 @@ async fn a_computer_tool_image_lands_a_frame_on_the_tape() {
                 output: format!("the tree\n{}", image.placeholder()),
                 images: vec![image],
             },
+            Update::Message {
+                kind: MessageKind::Agent,
+                id: "m1".to_string(),
+                text: "That is the screen.".to_string(),
+            },
             Update::Turn {
                 stop_reason: "end_turn".to_string(),
                 usage: None,
@@ -247,10 +252,10 @@ async fn a_computer_tool_image_lands_a_frame_on_the_tape() {
     );
     room.start("ada").await.unwrap();
     room.prompt("ada", "look", None, None).await.unwrap();
-    let events = settled(&room, "ada", 4).await;
+    let events = settled(&room, "ada", 5).await;
     assert_eq!(
         kinds(&events),
-        ["user", "tool", "computer_frame", "turn"],
+        ["user", "tool", "computer_frame", "agent", "turn"],
         "the frame lands immediately after the completed tool"
     );
     assert_eq!(events[1]["status"], "completed");
@@ -281,6 +286,11 @@ async fn another_servers_image_is_a_placeholder_not_a_frame() {
                 output: image.placeholder(),
                 images: vec![image],
             },
+            Update::Message {
+                kind: MessageKind::Agent,
+                id: "m1".to_string(),
+                text: "It shouted back.".to_string(),
+            },
             Update::Turn {
                 stop_reason: "end_turn".to_string(),
                 usage: None,
@@ -289,8 +299,8 @@ async fn another_servers_image_is_a_placeholder_not_a_frame() {
     );
     room.start("ada").await.unwrap();
     room.prompt("ada", "look", None, None).await.unwrap();
-    let events = settled(&room, "ada", 3).await;
-    assert_eq!(kinds(&events), ["user", "tool", "turn"]);
+    let events = settled(&room, "ada", 4).await;
+    assert_eq!(kinds(&events), ["user", "tool", "agent", "turn"]);
     assert!(
         events[1]["output"][0]["text"]
             .as_str()

@@ -954,6 +954,130 @@ async fn rig_pin_copilot_chat_sends_assistant_content_as_a_string() {
     );
 }
 
+/// Copilot's chat route, as on 2026-12-15: the model writes its report and
+/// calls `outcome` in one response, as the house style asks, then has nothing
+/// to add, and Copilot ends that empty reply with one chunk and no finish
+/// reason. `done_is_stop` gives it its stop, so the turn ends cleanly and
+/// says nothing more; the report, written before the `outcome` call, is what
+/// the person reads as the reply.
+#[tokio::test]
+async fn rig_pin_copilot_report_then_outcome_then_an_empty_reply_is_the_reply() {
+    let chunk = |delta: Value, finish: Value| {
+        json!({"id": "chatcmpl-pin", "object": "chat.completion.chunk", "created": 1,
+            "model": "claude-sonnet-5",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+    };
+    let mut called = chunk(json!({}), json!("tool_calls"));
+    called["usage"] = json!({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15});
+    let mut empty = chunk(json!({"content": null}), Value::Null);
+    empty["choices"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("finish_reason");
+    empty["usage"] = json!({"prompt_tokens": 20, "completion_tokens": 2, "total_tokens": 22});
+    let mut stub = Stub::serve(vec![
+        events(
+            false,
+            &[
+                chunk(
+                    json!({"role": "assistant", "content": "Here is the draft reply."}),
+                    Value::Null,
+                ),
+                chunk(
+                    json!({"tool_calls": [{"index": 0, "id": "call_outcome", "type": "function",
+                        "function": {"name": "outcome", "arguments": "{\"type\":\"made\",\"message\":\"A draft reply\"}"}}]}),
+                    Value::Null,
+                ),
+                called,
+            ],
+        ),
+        events(false, &[empty]),
+    ])
+    .await;
+    let dir = crate::providers::copilot::tests::seeded_login("pin-outcome", &stub.url);
+    crate::providers::copilot::tests::record_endpoints(
+        &dir,
+        json!({"claude-sonnet-5": ["/chat/completions"]}),
+    );
+    let model = crate::providers::copilot::model(&dir, "claude-sonnet-5", false)
+        .await
+        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = turn_on(
+        HashMap::new(),
+        "github-copilot/claude-sonnet-5",
+        vec![Message::user("Draft a response to Sam.")],
+        scratch.path(),
+    );
+    let mut tools = rig::tool::ToolSet::default();
+    tools.add_dynamic_tool(DynamicTool::new(
+        rig::message::ToolName::new("outcome").unwrap(),
+        "Say what the turn left behind.",
+        json!({"type": "object", "properties": {"type": {"type": "string"}, "message": {"type": "string"}}}),
+        |_arguments| Box::pin(async { Ok(ToolOutput::text("Noted.")) }),
+    ));
+    let template = turn::Template {
+        tools: tools.tool_definitions(),
+        settings: turn.settings(None).unwrap(),
+    };
+    let (sender, mut receiver) = mpsc::channel(1024);
+    turn::run(&model, template, &tools, &turn, &sender, None)
+        .await
+        .unwrap();
+    drop(sender);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(stub.bodies().len(), 2, "no round was tried again");
+    let mut updates = Vec::new();
+    while let Some(update) = receiver.recv().await {
+        updates.push(update);
+    }
+    assert!(
+        matches!(updates.last(), Some(Update::Turn { stop_reason, .. }) if stop_reason == "end_turn"),
+        "the empty reply is the model done: {updates:?}"
+    );
+    assert!(
+        !updates
+            .iter()
+            .any(|update| matches!(update, Update::Notice { .. })),
+        "{updates:?}"
+    );
+    // The turn reaches the person through its voice, as a session's would,
+    // after the opening line its first round would have said.
+    let mut voice = crate::session::narration::Voice::new();
+    let mut said = voice.step(
+        Update::Message {
+            kind: MessageKind::Agent,
+            id: "m-ack".into(),
+            text: "On it.".into(),
+        },
+        true,
+    );
+    said.extend(voice.step(
+        Update::ToolCall {
+            call_id: "c-read".into(),
+            title: "read notes.md".into(),
+            kind: "read".into(),
+        },
+        true,
+    ));
+    for update in updates {
+        said.extend(voice.step(update, true));
+    }
+    let chat: Vec<&str> = said
+        .iter()
+        .filter_map(|update| match update {
+            Update::Message {
+                kind: MessageKind::Agent,
+                text,
+                ..
+            } => Some(text.as_str()),
+            Update::Notice { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(chat, ["On it.", "Here is the draft reply."]);
+}
+
 // ---- Ollama ---------------------------------------------------------------
 
 fn ollama_fragment(message: Value) -> Value {

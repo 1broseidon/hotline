@@ -4,18 +4,17 @@
 //! what it found, does the next thing — and every one of those sentences
 //! reached the tape as chat, so a person on a phone watched five bubbles land
 //! for one answer. The house style asks for silence during the work, and
-//! asking works about as well here as it does for a quiet schedule (see
-//! [`super::quiet`]): a model told not to narrate narrates its restraint.
+//! asking works about as well here as it does for a quiet schedule: a model
+//! told not to narrate narrates its restraint.
 //!
 //! So nothing here asks. Once a turn has called a tool, an agent message is
 //! held until the next thing the driver sends. If that is another tool call,
 //! the message was narration and is written as a `thought`. Anything that
 //! puts something in front of a person — the end of the turn, a permission
 //! card, a notice, a chapter boundary, another message — makes it the report,
-//! written as chat. The rule reads the *kind* of the next update and never
-//! the words, so no phrasing changes the answer; the agent is never told, so
-//! it has nothing to announce; and the words are not lost, only demoted, so
-//! the transcript still shows the work under thinking.
+//! written as chat. The agent is never told, so it has nothing to announce;
+//! and the words are not lost, only demoted, so the transcript still shows
+//! the work under thinking.
 //!
 //! What is never held: the first message of a turn, before any tool has been
 //! called. "On it" is the one line the house style asks for — the word that
@@ -27,13 +26,71 @@
 //! place alone it is a message between two tool calls, and taken for
 //! narration it was written as thinking, so a question asked mid-turn was
 //! answered where nobody saw it and the turn could end with no bubble at all.
+//!
+//! Not every tool call is work. Hotline's own `activity`, `outcome` and
+//! `react` keep the conversation's books: the house style asks for
+//! `outcome` after the report, so a report followed by one was taken for
+//! narration, and a model that then had nothing to add ended its turn with
+//! no bubble (Copilot's empty completion after a tool, 2026-12-15). A line
+//! held when one of these arrives stays held, to be judged by what comes
+//! after it, and none of them counts as the work beginning. A tool that
+//! itself puts something in front of the person (a card to answer, a file
+//! in the chat) is said to be so: the line before it is what introduces it,
+//! and is said first.
+//!
+//! The rule reads the *kind* of each update and not the words, with one
+//! exception: a message with a web address in it is said the moment it is
+//! whole. It is most often a sign-in the person has to open before the
+//! work can go on, and an agent that sends one and then waits on a tool for
+//! the person to finish had its link demoted to thinking for the whole wait
+//! (2026-12-14). A link in narration is said too; that is the price of never
+//! losing one the person had to act on.
+//!
+//! And a turn somebody waits on never ends with nothing to read once it has
+//! worked. When it finishes having said nothing in the chat since its work
+//! began, the last line it demoted is said after all: written again under
+//! the same id as a message, which the tape's fold by id puts where the
+//! thought was, so it is read once, as the reply, live and after a reload.
+//! A turn that said nothing at all after its work leaves one quiet notice.
+//! Whether anybody waits is the witness's to say
+//! ([`super::runner::Witness::awaited`]): a quiet turn, a reaction's, a run's
+//! and a job's firing keep their silence.
 
+use crate::contract::NoticeLevel;
 use crate::driver::{MessageKind, Update};
+
+/// What a turn that somebody waits on, and that worked and then said
+/// nothing in the chat, leaves in the conversation when it had no line to
+/// say after all.
+const NO_REPLY: &str = "Finished without a reply.";
+
+/// Hotline's own tools that keep the conversation's books rather than do
+/// the work: what the teammate is on, what the turn left behind, and a
+/// reaction on the person's line. The line before one is read by what
+/// comes after it.
+const BOOKS: [&str; 3] = ["activity", "outcome", "react"];
+
+/// Hotline's own tools that put something in front of the person: a card to
+/// answer, or a file or a picture in the chat. `post_to_chat` is not one:
+/// the main conversation's own turn is refused it, and from anywhere else it
+/// posts to the main conversation, not where the line before it was written.
+const SHOWS: [&str; 9] = [
+    "ask_question",
+    "request_human",
+    "request_credential",
+    "ask_cookies",
+    "set_person_name",
+    "propose_inbound",
+    "add_teammate",
+    "send_file",
+    "generate_image",
+];
 
 /// The voice of one turn: what it has said, and the one line it is holding.
 #[derive(Debug, Default)]
 pub struct Voice {
-    /// A tool has been called this turn.
+    /// A tool that does the work has been called in this stretch of the
+    /// turn (until it parks).
     worked: bool,
     /// A message went out before any tool was called: the acknowledgement.
     spoken: bool,
@@ -43,6 +100,22 @@ pub struct Voice {
     /// reaction since: the next message answers them, whatever the agent
     /// looked at before it and whatever follows it.
     owed: bool,
+    /// What the turn has put in front of the person since its work began;
+    /// `None` until it does any. Kept across a park, since a line said
+    /// before the wait was said.
+    since_work: Option<SinceWork>,
+}
+
+/// What a turn has put in front of the person since its work began.
+#[derive(Debug, Default)]
+struct SinceWork {
+    /// A message said as chat, a card, or a file in the chat.
+    answered: bool,
+    /// The last line written as thinking, by id: what is said after all if
+    /// the turn ends with nothing answered.
+    last_thought: Option<(String, String)>,
+    /// A notice was written: the conversation already says how it went.
+    noticed: bool,
 }
 
 impl Voice {
@@ -69,7 +142,9 @@ impl Voice {
     }
 
     /// One update in, the updates to write in its place, in order.
-    pub fn step(&mut self, update: Update) -> Vec<Update> {
+    /// `awaited` says whether somebody waits on the turn's reply; only the
+    /// turn's end and a park read it.
+    pub fn step(&mut self, update: Update, awaited: bool) -> Vec<Update> {
         match update {
             Update::Message {
                 kind: MessageKind::Agent,
@@ -77,49 +152,67 @@ impl Voice {
                 text,
             } => {
                 let mut out = self.release(MessageKind::Agent);
-                if self.owed || (!self.worked && !self.spoken) {
+                if self.owed || (!self.worked && !self.spoken) || links(&text) {
                     self.owed = false;
                     self.spoken = true;
-                    out.push(Update::Message {
-                        kind: MessageKind::Agent,
-                        id,
-                        text,
-                    });
+                    out.push(self.said(id, text));
                 } else {
                     self.held = Some((id, text));
                 }
                 out
             }
-            update @ Update::ToolCall { .. } => {
+            Update::ToolCall {
+                call_id,
+                title,
+                kind,
+            } => {
+                let tool =
+                    |names: &[&str]| names.iter().any(|name| names_tool(&title, &kind, name));
                 // A reaction is an answer to the person's line too.
-                if let Update::ToolCall { title, kind, .. } = &update
-                    && reacts(title, kind)
-                {
+                if tool(&["react"]) {
                     self.owed = false;
                 }
-                self.worked = true;
-                let mut out = self.release(MessageKind::Thought);
-                out.push(update);
+                let mut out = if tool(&BOOKS) {
+                    Vec::new()
+                } else {
+                    self.worked = true;
+                    let since_work = self.since_work.get_or_insert_default();
+                    if tool(&SHOWS) {
+                        since_work.answered = true;
+                        self.release(MessageKind::Agent)
+                    } else {
+                        self.release(MessageKind::Thought)
+                    }
+                };
+                out.push(Update::ToolCall {
+                    call_id,
+                    title,
+                    kind,
+                });
                 out
             }
-            update @ Update::Turn { .. } => {
-                let mut out = self.release(MessageKind::Agent);
-                out.push(update);
-                *self = Self::new();
-                out
-            }
+            update @ Update::Turn { .. } => self.end(Some(update), awaited),
             // A turn waiting on its jobs has said what it has to say for now:
-            // the held line is the report, and whatever wakes it — a job's
-            // result, the person — starts a new stretch of voice, whose first
-            // words are heard as they come.
+            // the held line is the report, or the last line it demoted when it
+            // has said nothing since its work began, and whatever wakes it — a
+            // job's result, the person — starts a new stretch of voice, whose
+            // first words are heard as they come.
             update @ Update::Parked => {
                 let mut out = self.release(MessageKind::Agent);
+                out.extend(self.answer(awaited, false));
                 out.push(update);
-                *self = Self::new();
+                let since_work = self.since_work.take();
+                *self = Self {
+                    since_work,
+                    ..Self::new()
+                };
                 out
             }
-            // The agent has not spoken again: a held line keeps waiting.
+            // The agent has not spoken again: a held line keeps waiting. A
+            // step's own words or files are part of a call already made.
             update @ (Update::ToolResult { .. }
+            | Update::ToolSaid { .. }
+            | Update::ToolFiles { .. }
             | Update::Delta { .. }
             | Update::Message {
                 kind: MessageKind::Thought,
@@ -129,6 +222,15 @@ impl Voice {
             // was said before it is said.
             update => {
                 let mut out = self.release(MessageKind::Agent);
+                if let Some(since_work) = &mut self.since_work {
+                    match &update {
+                        Update::Permission { .. } | Update::PermissionExpired { .. } => {
+                            since_work.answered = true;
+                        }
+                        Update::Notice { .. } => since_work.noticed = true,
+                        _ => {}
+                    }
+                }
                 out.push(update);
                 out
             }
@@ -137,351 +239,104 @@ impl Voice {
 
     /// The turn ended without saying so — the driver stopped — and a held
     /// line is the last thing it said.
-    pub fn finish(&mut self) -> Vec<Update> {
-        let out = self.release(MessageKind::Agent);
+    pub fn finish(&mut self, awaited: bool) -> Vec<Update> {
+        self.end(None, awaited)
+    }
+
+    /// The turn is over: a held line is said, then, for a turn somebody
+    /// waits on, the answer it never gave ([`Voice::answer`]), then the
+    /// driver's word for the end. A turn the person stopped, or one that
+    /// ended on a failure or a refusal, is said to have ended so already, and
+    /// a driver that stopped without a word may have failed without saying
+    /// so: only a turn that finished on its own gets a notice.
+    fn end(&mut self, turn: Option<Update>, awaited: bool) -> Vec<Update> {
+        let mut out = self.release(MessageKind::Agent);
+        let finished = match &turn {
+            Some(Update::Turn { stop_reason, .. }) => Some(stop_reason == "end_turn"),
+            _ => None,
+        };
+        if finished != Some(false) {
+            out.extend(self.answer(awaited, finished == Some(true)));
+        }
+        out.extend(turn);
         *self = Self::new();
         out
     }
 
+    /// What a turn that worked and has said nothing in the chat since says
+    /// after all: its last demoted line, again under its id as a message, so
+    /// the fold by id puts it where the thought was and it is read once; or,
+    /// at a finish with no such line and no notice already written, one
+    /// quiet notice. Nothing for a turn nobody waits on.
+    fn answer(&mut self, awaited: bool, notice: bool) -> Option<Update> {
+        let since_work = self
+            .since_work
+            .as_mut()
+            .filter(|since| awaited && !since.answered)?;
+        if let Some((id, text)) = since_work.last_thought.take() {
+            since_work.answered = true;
+            return Some(Update::Message {
+                kind: MessageKind::Agent,
+                id,
+                text,
+            });
+        }
+        (notice && !since_work.noticed).then(|| Update::Notice {
+            level: NoticeLevel::Info,
+            text: NO_REPLY.to_string(),
+        })
+    }
+
+    /// A line written as chat.
+    fn said(&mut self, id: String, text: String) -> Update {
+        if let Some(since_work) = &mut self.since_work {
+            since_work.answered = true;
+        }
+        Update::Message {
+            kind: MessageKind::Agent,
+            id,
+            text,
+        }
+    }
+
     fn release(&mut self, kind: MessageKind) -> Vec<Update> {
-        self.held
-            .take()
-            .map(|(id, text)| Update::Message { kind, id, text })
-            .into_iter()
-            .collect()
+        let Some((id, text)) = self.held.take() else {
+            return Vec::new();
+        };
+        match kind {
+            MessageKind::Agent => vec![self.said(id, text)],
+            MessageKind::Thought => {
+                if let Some(since_work) = &mut self.since_work {
+                    since_work.last_thought = Some((id.clone(), text.clone()));
+                }
+                vec![Update::Message { kind, id, text }]
+            }
+        }
     }
 }
 
-/// Whether a tool call is Hotline's `react`: Hotline Agent names it by its
-/// kind, an ACP agent by its MCP name.
-fn reacts(title: &str, kind: &str) -> bool {
-    kind == "react" || title == "react" || title.contains("__react")
+/// Whether a tool call is Hotline's `name`: Hotline Agent names it by its
+/// kind, an ACP agent by its MCP name (`mcp__hotline__outcome`), which the
+/// ACP driver keeps as the call's kind and Claude Code also writes as its
+/// title. A title is the agent's to write, so only a whole name in it counts,
+/// never its first word: a command that starts with `activity` is not one.
+fn names_tool(title: &str, kind: &str, name: &str) -> bool {
+    let by_server = |said: &str| {
+        said.strip_suffix(name)
+            .is_some_and(|server| server.ends_with("__"))
+    };
+    kind == name || title == name || by_server(kind) || by_server(title)
+}
+
+/// Whether a message carries a web address the person might have to open.
+fn links(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["http://", "https://"].iter().any(|scheme| {
+        text.split(scheme)
+            .skip(1)
+            .any(|rest| rest.starts_with(|c: char| c.is_alphanumeric()))
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    //! The property worth pinning is negative: there is no message text that
-    //! changes any answer here. The narration in these cases is the kind an
-    //! agent actually produces, and the report says the same words.
-
-    use super::*;
-
-    fn says(id: &str, text: &str) -> Update {
-        Update::Message {
-            kind: MessageKind::Agent,
-            id: id.into(),
-            text: text.into(),
-        }
-    }
-
-    fn calls(id: &str) -> Update {
-        Update::ToolCall {
-            call_id: id.into(),
-            title: "ls".into(),
-            kind: "ls".into(),
-        }
-    }
-
-    fn returns(id: &str) -> Update {
-        Update::ToolResult {
-            call_id: id.into(),
-            ok: true,
-            output: String::new(),
-            images: Vec::new(),
-        }
-    }
-
-    fn turn() -> Update {
-        Update::Turn {
-            stop_reason: "end_turn".into(),
-            usage: None,
-        }
-    }
-
-    fn kinds(updates: &[Update]) -> Vec<String> {
-        updates
-            .iter()
-            .map(|update| match update {
-                Update::Message {
-                    kind: MessageKind::Agent,
-                    text,
-                    ..
-                } => format!("agent:{text}"),
-                Update::Message {
-                    kind: MessageKind::Thought,
-                    text,
-                    ..
-                } => format!("thought:{text}"),
-                Update::ToolCall { call_id, .. } => format!("call:{call_id}"),
-                Update::ToolResult { call_id, .. } => format!("result:{call_id}"),
-                Update::Turn { .. } => "turn".into(),
-                other => format!("{other:?}"),
-            })
-            .collect()
-    }
-
-    fn run(voice: &mut Voice, updates: Vec<Update>) -> Vec<String> {
-        let mut out = Vec::new();
-        for update in updates {
-            out.extend(voice.step(update));
-        }
-        kinds(&out)
-    }
-
-    #[test]
-    fn the_acknowledgement_is_said_the_narration_is_thought_and_the_report_is_said() {
-        let mut voice = Voice::new();
-        let out = run(
-            &mut voice,
-            vec![
-                says("m1", "on it"),
-                calls("c1"),
-                returns("c1"),
-                says("m2", "Found the file, editing it now."),
-                calls("c2"),
-                returns("c2"),
-                says("m3", "Running the tests."),
-                calls("c3"),
-                returns("c3"),
-                says("m4", "Done, all green."),
-                turn(),
-            ],
-        );
-        assert_eq!(
-            out,
-            [
-                "agent:on it",
-                "call:c1",
-                "result:c1",
-                "thought:Found the file, editing it now.",
-                "call:c2",
-                "result:c2",
-                "thought:Running the tests.",
-                "call:c3",
-                "result:c3",
-                "agent:Done, all green.",
-                "turn",
-            ]
-        );
-    }
-
-    #[test]
-    fn the_same_words_are_chat_when_nothing_follows_them_and_thought_when_a_tool_does() {
-        let line = "Done, all green.";
-        let mut voice = Voice::new();
-        let spoken = run(&mut voice, vec![calls("c1"), says("m1", line), turn()]);
-        assert_eq!(spoken, ["call:c1", &format!("agent:{line}"), "turn"]);
-
-        let mut voice = Voice::new();
-        let demoted = run(
-            &mut voice,
-            vec![calls("c1"), says("m1", line), calls("c2"), turn()],
-        );
-        assert_eq!(
-            demoted,
-            ["call:c1", &format!("thought:{line}"), "call:c2", "turn"]
-        );
-    }
-
-    #[test]
-    fn an_answer_with_no_tool_is_said_at_once() {
-        let mut voice = Voice::new();
-        assert!(!voice.mutes_deltas());
-        let out = run(&mut voice, vec![says("m1", "41, all .rs"), turn()]);
-        assert_eq!(out, ["agent:41, all .rs", "turn"]);
-    }
-
-    #[test]
-    fn only_one_line_is_said_before_the_work_and_deltas_are_thinking_after_it() {
-        let mut voice = Voice::new();
-        let out = run(&mut voice, vec![says("m1", "on it")]);
-        assert_eq!(out, ["agent:on it"]);
-        assert!(
-            voice.mutes_deltas(),
-            "after the acknowledgement the window shows thinking"
-        );
-        let out = run(
-            &mut voice,
-            vec![says("m2", "Let me look at the config first."), calls("c1")],
-        );
-        assert_eq!(out, ["thought:Let me look at the config first.", "call:c1"]);
-    }
-
-    #[test]
-    fn a_held_line_waits_through_results_and_thoughts_and_is_said_before_a_card() {
-        let mut voice = Voice::new();
-        let out = run(
-            &mut voice,
-            vec![
-                calls("c1"),
-                says("m1", "I need to push this."),
-                returns("c1"),
-                Update::Message {
-                    kind: MessageKind::Thought,
-                    id: "t1".into(),
-                    text: "checking".into(),
-                },
-            ],
-        );
-        assert_eq!(out, ["call:c1", "result:c1", "thought:checking"]);
-        let out = run(
-            &mut voice,
-            vec![Update::Permission {
-                request_id: "p1".into(),
-                title: "Push to origin?".into(),
-                options: Vec::new(),
-            }],
-        );
-        assert_eq!(out[0], "agent:I need to push this.");
-        assert!(out[1].starts_with("Permission"));
-    }
-
-    #[test]
-    fn a_turn_waiting_on_its_jobs_says_its_last_line_and_the_next_stretch_is_heard() {
-        let mut voice = Voice::new();
-        let out = run(
-            &mut voice,
-            vec![
-                says("m1", "on it"),
-                calls("c1"),
-                says("m2", "Handed that to a subagent; I'll report back."),
-                Update::Parked,
-            ],
-        );
-        assert_eq!(
-            out,
-            [
-                "agent:on it",
-                "call:c1",
-                "agent:Handed that to a subagent; I'll report back.",
-                "Parked",
-            ]
-        );
-        assert!(
-            !voice.mutes_deltas(),
-            "an answer to the person while the job runs streams as speech"
-        );
-        let out = run(
-            &mut voice,
-            vec![says("m3", "Still running, about halfway."), Update::Parked],
-        );
-        assert_eq!(out, ["agent:Still running, about halfway.", "Parked"]);
-        let out = run(
-            &mut voice,
-            vec![returns("c1"), says("m4", "It's done: three bugs."), turn()],
-        );
-        assert_eq!(out, ["result:c1", "agent:It's done: three bugs.", "turn"]);
-    }
-
-    #[test]
-    fn a_driver_that_stops_mid_turn_still_says_the_last_line() {
-        let mut voice = Voice::new();
-        let out = run(&mut voice, vec![calls("c1"), says("m1", "Almost there.")]);
-        assert_eq!(out, ["call:c1"]);
-        assert_eq!(kinds(&voice.finish()), ["agent:Almost there."]);
-        assert!(!voice.mutes_deltas(), "the next turn starts fresh");
-    }
-
-    #[test]
-    fn a_turn_ends_the_hold_and_the_next_turn_may_acknowledge_again() {
-        let mut voice = Voice::new();
-        run(&mut voice, vec![says("m1", "on it"), calls("c1"), turn()]);
-        let out = run(
-            &mut voice,
-            vec![says("m2", "sure"), calls("c2"), says("m3", "done"), turn()],
-        );
-        assert_eq!(out, ["agent:sure", "call:c2", "agent:done", "turn"]);
-    }
-
-    /// The person asks something while the turn works: the answer that
-    /// follows is said even though more tool calls follow it and the turn
-    /// ends with nothing more, and narration after it is still thought.
-    #[test]
-    fn the_answer_to_a_line_said_mid_turn_is_said_whatever_follows_it() {
-        let mut voice = Voice::new();
-        let out = run(
-            &mut voice,
-            vec![
-                says("m1", "on it"),
-                calls("c1"),
-                returns("c1"),
-                says("m2", "reading the logs"),
-                calls("c2"),
-            ],
-        );
-        assert_eq!(
-            out,
-            [
-                "agent:on it",
-                "call:c1",
-                "result:c1",
-                "thought:reading the logs",
-                "call:c2"
-            ]
-        );
-        voice.heard_person();
-        let out = run(
-            &mut voice,
-            vec![
-                returns("c2"),
-                calls("c-look"),
-                returns("c-look"),
-                says("m3", "About halfway: the row is in, the pane is next."),
-                calls("c3"),
-                returns("c3"),
-                says("m4", "now the pane"),
-                calls("c4"),
-                returns("c4"),
-                turn(),
-            ],
-        );
-        assert_eq!(
-            out,
-            [
-                "result:c2",
-                "call:c-look",
-                "result:c-look",
-                "agent:About halfway: the row is in, the pane is next.",
-                "call:c3",
-                "result:c3",
-                "thought:now the pane",
-                "call:c4",
-                "result:c4",
-                "turn",
-            ]
-        );
-    }
-
-    /// A line answered with a reaction, a tool call, leaves no message to
-    /// promote: the narration after it is thought as before.
-    #[test]
-    fn a_line_answered_with_a_reaction_leaves_no_stray_message() {
-        let mut voice = Voice::new();
-        run(&mut voice, vec![says("m1", "on it"), calls("c1")]);
-        voice.heard_person();
-        let out = run(
-            &mut voice,
-            vec![
-                Update::ToolCall {
-                    call_id: "react".into(),
-                    title: "react".into(),
-                    kind: "react".into(),
-                },
-                returns("react"),
-                says("m2", "back to the build"),
-                calls("c2"),
-                turn(),
-            ],
-        );
-        assert_eq!(
-            out,
-            [
-                "call:react",
-                "result:react",
-                "thought:back to the build",
-                "call:c2",
-                "turn"
-            ]
-        );
-    }
-}
+mod tests;

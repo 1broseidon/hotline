@@ -641,6 +641,14 @@ impl Witness for Heard<'_> {
         self.on_call().is_some()
     }
 
+    /// The person waits on the reply of a turn they are part of: not a quiet
+    /// one (the inbox's, work coming back, the rest of a turn after it
+    /// parked) until they speak into it, and not one their emoji alone
+    /// began, which waits on no reply.
+    fn awaited(&self) -> bool {
+        !self.quiet() && !self.reaction
+    }
+
     /// Work asked on a live call is work, not speech: its written result is
     /// kept whole in the chat beside the spoken version said on the call.
     fn keep_written(&self) -> bool {

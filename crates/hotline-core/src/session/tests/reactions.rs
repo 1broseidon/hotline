@@ -129,7 +129,7 @@ async fn the_answer_to_a_question_said_mid_turn_reaches_the_chat() {
 
 /// An emoji said mid-turn carries the reaction's mark, and one the teammate
 /// answers with a reaction leaves no stray message: its narration after is
-/// thinking as before.
+/// thinking as before, and its report is the turn's one other bubble.
 #[tokio::test]
 async fn an_emoji_said_mid_turn_answered_with_a_reaction_leaves_no_stray_bubble() {
     let turn = vec![
@@ -145,6 +145,7 @@ async fn an_emoji_said_mid_turn_answered_with_a_reaction_leaves_no_stray_bubble(
         says("m-narrate", "Back to the build."),
         calls("c2"),
         returns("c2"),
+        says("m-done", "Built."),
         ends(),
     ];
     let gate = Arc::new(Semaphore::new(0));
@@ -168,8 +169,9 @@ async fn an_emoji_said_mid_turn_answered_with_a_reaction_leaves_no_stray_bubble(
         .into_iter()
         .filter(|event| event["kind"] == "agent")
         .collect();
-    assert_eq!(bubbles.len(), 1, "{bubbles:?}");
+    assert_eq!(bubbles.len(), 2, "{bubbles:?}");
     assert_eq!(kind_of(&room, "m-narrate").as_deref(), Some("thought"));
+    assert_eq!(kind_of(&room, "m-done").as_deref(), Some("agent"));
 }
 
 /// A line the driver took but did not use is handed back to run as a turn

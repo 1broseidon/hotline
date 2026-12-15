@@ -402,3 +402,133 @@ fn conversational_call_text_is_its_spoken_words() {
     assert_eq!(event["text"], "Yes, that works.");
     assert_eq!(event["spoken"], event["text"]);
 }
+
+/// A scripted line of the agent's, whole.
+fn agent_says(id: &str, text: &str) -> Update {
+    Update::Message {
+        kind: MessageKind::Agent,
+        id: id.to_string(),
+        text: text.to_string(),
+    }
+}
+
+/// A step and its result, under the tool's title and kind.
+fn step(id: &str, title: &str, kind: &str) -> [Update; 2] {
+    [
+        Update::ToolCall {
+            call_id: id.to_string(),
+            title: title.to_string(),
+            kind: kind.to_string(),
+        },
+        Update::ToolResult {
+            call_id: id.to_string(),
+            ok: true,
+            output: "ok".to_string(),
+            images: Vec::new(),
+        },
+    ]
+}
+
+fn finished() -> Update {
+    Update::Turn {
+        stop_reason: "end_turn".to_string(),
+        usage: None,
+    }
+}
+
+/// The house style asks for `outcome` after the report. A report followed by
+/// one is the reply, on the tape, after the steps it came of.
+#[tokio::test]
+async fn a_report_followed_by_its_outcome_reaches_the_chat() {
+    let mut turn = vec![agent_says("m-ack", "On it.")];
+    turn.extend(step("c1", "cargo test", "bash"));
+    turn.push(agent_says("m-report", "Here is the draft reply."));
+    turn.extend(step("o1", "mcp__hotline__outcome", "mcp__hotline__outcome"));
+    turn.push(finished());
+    let room = room("report-outcome", Fake::new(Scripted::turns(vec![turn])));
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "draft a response", None, None)
+        .await
+        .unwrap();
+    let chat = settled(&room, "ada", 6).await;
+    assert_eq!(
+        kinds(&chat),
+        ["user", "agent", "tool", "tool", "agent", "turn"],
+        "{chat:?}"
+    );
+    assert_eq!(chat[4]["id"], "m-report");
+    assert_eq!(chat[4]["text"], "Here is the draft reply.");
+}
+
+/// A turn the person waits on that ends having demoted everything it said
+/// after its work says its last line after all: once, where it was written,
+/// as the reply. The tape's fold by id puts the reply in the thought's place,
+/// so a reload reads it once, and the phone is told it.
+#[tokio::test]
+async fn a_turn_that_ends_on_narration_says_its_last_line_once_in_its_place() {
+    let mut turn = vec![agent_says("m-ack", "On it.")];
+    turn.extend(step("c1", "cargo test", "bash"));
+    turn.push(agent_says("m-last", "Fixed it; the build is green."));
+    turn.extend(step("c2", "git status", "bash"));
+    turn.push(finished());
+    let room = room("promoted", Fake::new(Scripted::turns(vec![turn])));
+    std::fs::write(
+        room.log.root().join("remote.json"),
+        json!({
+            "desktopId": "desk-1",
+            "host": "desk.local",
+            "enabled": true,
+            "grants": [{
+                "device": {"id": "phone-1", "name": "Phone", "pairedAt": 0, "publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"},
+                "push": {"token": "ExponentPushToken[phone]", "platform": "ios"}
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "fix the build", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Ready).await;
+    let chat = settled(&room, "ada", 6).await;
+    assert_eq!(
+        kinds(&chat),
+        ["user", "agent", "tool", "agent", "tool", "turn"],
+        "{chat:?}"
+    );
+    assert_eq!(chat[3]["id"], "m-last");
+    assert_eq!(chat[3]["text"], "Fixed it; the build is green.");
+    let mut sent = Vec::new();
+    for _ in 0..200 {
+        sent = lock(&room.push.sent).clone();
+        if !sent.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["body"], "Fixed it; the build is green.");
+}
+
+/// A turn the person waits on that worked and said nothing after it says so
+/// in one quiet line, as a turn that gave up after a failed step does.
+#[tokio::test]
+async fn a_turn_that_says_nothing_after_its_work_says_so() {
+    let mut turn = vec![agent_says("m-ack", "On it.")];
+    turn.extend(step("c1", "cargo test", "bash"));
+    turn.push(finished());
+    let room = room("no-reply", Fake::new(Scripted::turns(vec![turn])));
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "fix the build", None, None)
+        .await
+        .unwrap();
+    let chat = settled(&room, "ada", 5).await;
+    assert_eq!(
+        kinds(&chat),
+        ["user", "agent", "tool", "notice", "turn"],
+        "{chat:?}"
+    );
+    assert_eq!(chat[3]["level"], "info");
+    assert_eq!(chat[3]["text"], "Finished without a reply.");
+}

@@ -110,6 +110,14 @@ pub(super) trait Witness {
         false
     }
 
+    /// Whether somebody is waiting on this turn's reply now: a turn that
+    /// finishes after working with nothing said in the chat since is then
+    /// answered with the last line it demoted, or one quiet notice
+    /// ([`narration`]). Nobody, unless the kind says otherwise.
+    fn awaited(&self) -> bool {
+        false
+    }
+
     /// One event of the turn, and whether it came of a permission request.
     fn write(&mut self, event: TranscriptEvent, asked: bool);
 
@@ -210,9 +218,13 @@ pub(super) async fn drive_updates(
             }
             _ => {}
         }
+        // Only a turn's end and a park ask whether anybody waits on it.
         let (batch, done) = match received {
-            Some(update) => (voice.step(update), false),
-            None => (voice.finish(), true),
+            Some(update) => {
+                let ends = matches!(update, Update::Turn { .. } | Update::Parked);
+                (voice.step(update, ends && witness.awaited()), false)
+            }
+            None => (voice.finish(witness.awaited()), true),
         };
         for update in batch {
             match &update {
@@ -637,7 +649,8 @@ impl Room {
                 let Some(run) = runs.get_mut(&child) else {
                     return;
                 };
-                for update in run.voice.step(update) {
+                // Nobody waits on a harness's subagent: its parent reads it.
+                for update in run.voice.step(update, false) {
                     for event in event_of(update, &mut run.in_flight, false, false) {
                         run.told = None;
                         self.threads().write(
@@ -714,7 +727,7 @@ impl Room {
                     .write(&ThreadId::run(&run_id), persona_id, &event);
             }
         }
-        for update in run.voice.finish() {
+        for update in run.voice.finish(false) {
             for event in event_of(update, &mut run.in_flight, false, false) {
                 self.threads()
                     .write(&ThreadId::run(&run_id), persona_id, &event);

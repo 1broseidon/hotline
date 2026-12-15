@@ -18,17 +18,25 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Spaces group desks in the team list. Member desks link automatically within their Space. Leaving keeps local teammates and history. Rejoining does not restore old approvals or undelivered mail.
 - Desktop invitations, nearby desk discovery and an optional relay route for teammate links under Settings → Remote → Network.
 - A teammate's computer can run on another desk in its Space. Turn on Run teammates' computers here in Settings → Computers; each teammate's Computer settings then offer Runs on, Automatic or a desk by name.
+- A teammate can work on another desktop in its Space with the file and shell tools it has at home. Each desktop decides in Settings → Devices, under Teammates on other desks can work here: Always allow, Ask every time (the default) or Never allow. A teammate without Whole machine is kept to a folder of its own on that desk. Recent activity lists what ran.
+- A Space computer's screen and files open from any desk in the Space.
+- Share a desk's MCP servers with the Space in Settings → Tools. Sharing is off until you turn it on, and each teammate is granted a server by name.
+- Archive a teammate from its menu. It keeps everything it had, leaves the team list and does no work until you restore it. Settings can archive a quiet teammate after a time you choose.
+- Move Home from a desktop to a Hotline Server in Settings → Devices. Teammates, conversations, notes and schedules move; sign-ins and permissions stay on the desk they were given on.
+- A native Antigravity teammate can be set to Always approve. It is off by default.
 
 ### Changed
 
 - A 0.53 desktop requires 0.53 or later to open or link another desk. Pre-Space teammate links need to be made again. A teammate-only link does not grant owner access.
 - Either end can reconnect a teammate link. Add a desk now opens inside Settings → Desks.
+- Settings is organised around the Space: Devices, Computers, Tools and Connection. Devices replaces Desks, and every phone is listed once.
 
 ### Fixed
 
 - Settings → Desks offers Pair again for older pairings that cannot read a Space.
 - A sign-in returns to the desk that started it, even if you switch desks while signing in.
 - Control borders and radio dots line up on standard-density displays.
+- Hotline on Linux no longer crashes when cookies are shared with a browser that has closed.
 - A teammate's report reaches the chat when it is followed by the teammate saying what the turn left behind. A turn that worked and then said nothing in the chat shows its last line as the reply, or says "Finished without a reply."
 - A message with a link, such as a sign-in, reaches the chat at once, even when the teammate keeps working or waits for you after it.
 - A teammate's reply after its own background helper or command finishes reaches the chat and your phone, as does what it says after sending you a file. Before, it stayed in the turn's steps unless the teammate posted it.

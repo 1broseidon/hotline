@@ -1246,6 +1246,7 @@ impl Remote {
             space: Some(linked::SpaceBinding::invited(log)?),
             unconfirmed: Some(now()),
             ask_open: false,
+            admission: None,
             found: false,
         };
         // The same desk under the same key claiming again: its record is

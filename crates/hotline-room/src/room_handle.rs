@@ -146,6 +146,17 @@ pub trait RoomHandle: Send + Sync + 'static {
     async fn unlinked(&self, _desk_id: &str) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }
+    /// [`Self::unlinked`], only while the link's record still holds `key`
+    /// under `admission` when its turn to end comes: a record made again
+    /// meanwhile is kept. Answers whether the link was ended.
+    async fn unlinked_if_still(
+        &self,
+        _desk_id: &str,
+        _key: &str,
+        _admission: Option<&str>,
+    ) -> Result<bool, String> {
+        Err(NOT_LINKED.into())
+    }
     /// This desk's side of a link's "Allow cross-desk communications".
     async fn take_messages(&self, _desk_id: &str, _on: bool, _quiet: bool) -> Result<(), String> {
         Err(NOT_LINKED.into())

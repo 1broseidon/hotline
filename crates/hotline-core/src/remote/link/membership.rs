@@ -29,6 +29,9 @@ use crate::wire::MemberReach;
 use std::collections::{HashSet, VecDeque};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+/// Why a desk's link is not linked with as it stands: its record was made
+/// under an earlier admission of that desk, and is ended first.
+const EARLIER_ADMISSION: &str = "This desk's link was made under an earlier admission.";
 /// The most of a list one frame carries, well inside [`FRAME_MAX`].
 const LIST_FRAME_BYTES: usize = 256 * 1024;
 /// How many frames of records one channel may have merged in a minute. A
@@ -243,6 +246,73 @@ impl Remote {
     pub(super) fn removed_from_space(&self, key: &str) -> bool {
         self.membership()
             .is_some_and(|(_, members, _)| members.removed.iter().any(|removed| removed == key))
+    }
+
+    /// Whether the link `record` may open or be dialled under the Space's
+    /// list as it stands: the list holds its desk by the record's key and
+    /// desk id under the very admission the record was made under. A
+    /// record of an earlier admission of that key, one whose key the list
+    /// no longer holds, and any record bound to an admission while the
+    /// list cannot be read, are not. A record from before records carried
+    /// their admission holds only where the list has never admitted its
+    /// key under any other: never admitted at all (a link outside the
+    /// Space's list), or admitted once and still standing.
+    pub(in crate::remote) fn bound_to_admission(&self, record: &Record) -> bool {
+        let Some(key) = record.key.as_deref() else {
+            return record.admission.is_none();
+        };
+        let Some((_, members, _)) = self.membership() else {
+            return record.admission.is_none();
+        };
+        match (members.trusts(key), record.admission.as_deref()) {
+            (Some(member), Some(admission)) => {
+                member.admission == admission && member.subject.id == record.desk_id
+            }
+            (Some(member), None) => {
+                member.subject.id == record.desk_id && members.admissions(key) == 1
+            }
+            (None, Some(_)) => false,
+            (None, None) => members.admissions(key) == 0,
+        }
+    }
+
+    /// Ends the link of `stale`, a record not bound to the admission the
+    /// list holds its desk by now ([`Self::bound_to_admission`]), as an
+    /// unlink does, with its grants and what waited for it, and then links
+    /// with that desk again under its admission of now. Only that exact
+    /// record is ended, its key under its admission, so a link made again
+    /// meanwhile is kept. Called wherever such a record is refused: at the
+    /// door, in a dial, and when the list admits the desk again. That is
+    /// how an end cut short, by a restart or a failure, is finished.
+    pub(super) fn end_stale_link(self: &Arc<Self>, stale: &Record) {
+        let (Ok(Agents { room, .. }), Some(key)) = (self.agents(), stale.key.clone()) else {
+            return;
+        };
+        let (remote, room) = (self.clone(), room.clone());
+        let (desk_id, admission) = (stale.desk_id.clone(), stale.admission.clone());
+        tokio::spawn(async move {
+            if let Err(error) = room
+                .unlinked_if_still(&desk_id, &key, admission.as_deref())
+                .await
+            {
+                eprintln!(
+                    "[link] {desk_id} of an earlier admission could not be ended here: {error}"
+                );
+                return;
+            }
+            let (Some((space, members, me)), Ok(links)) =
+                (remote.membership(), remote.link_registry())
+            else {
+                return;
+            };
+            if let Some(desk) = members
+                .desks
+                .iter()
+                .find(|desk| desk.subject.id == desk_id && desk.subject.key != me)
+            {
+                remote.link_admitted(desk, &space, &members, &links);
+            }
+        });
     }
 
     /// What a key refused at this desk's doors (`/v2`, `/v2/link`) is told,
@@ -478,10 +548,12 @@ impl Remote {
         }
         let records = linked::records(log);
         if let Some(record) = records.iter().find(|record| record.desk_id == *id) {
-            return if record.key.as_ref() == Some(key) {
+            return if record.key.as_ref() != Some(key) {
+                Err(linked::UNLINK_FIRST.into())
+            } else if self.bound_to_admission(record) {
                 Ok(false)
             } else {
-                Err(linked::UNLINK_FIRST.into())
+                Err(EARLIER_ADMISSION.into())
             };
         }
         if linked::key_elsewhere(log, id, key) {
@@ -521,6 +593,7 @@ impl Remote {
                 }),
                 unconfirmed: None,
                 ask_open: false,
+                admission: Some(member.admission.clone()),
                 found: false,
             },
         )?;
@@ -678,6 +751,11 @@ impl Remote {
     ) {
         let id = &desk.subject.id;
         match self.link_member(desk, space, members.comms) {
+            Err(error) if error == EARLIER_ADMISSION => {
+                if let Some(stale) = self.agents().ok().and_then(|a| linked::record(&a.log, id)) {
+                    self.end_stale_link(&stale);
+                }
+            }
             Ok(_) => {
                 // A channel agreed before this desk was in the list
                 // carries none of it: its next prelude says so.

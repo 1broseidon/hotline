@@ -384,6 +384,142 @@ async fn a_desk_removed_and_added_again_in_one_merge_is_linked_again_with_nothin
     ));
 }
 
+/// Studio removes beastie and admits it again, and powerhouse hears both
+/// in one merge and acts on it. Answers beastie's admission before and
+/// after.
+fn removed_and_added_again(
+    studio: &Linked,
+    powerhouse: &Linked,
+    beastie: &Linked,
+) -> (String, String) {
+    let key = desk_key(beastie);
+    let old = powerhouse.remote.member(&key).unwrap().admission;
+    studio.remote.remove_member(&key, false).unwrap();
+    studio
+        .remote
+        .admit_member(beastie.remote.member_subject().unwrap())
+        .unwrap();
+    let change = powerhouse.remote.merge_members(records_of(studio)).unwrap();
+    assert_eq!(change.removed, vec![key.clone()]);
+    powerhouse.remote.members_changed(&change);
+    let now = powerhouse.remote.member(&key).unwrap().admission;
+    assert_ne!(now, old);
+    (old, now)
+}
+
+/// Whether powerhouse holds beastie's link under `admission`, open and
+/// showing its teammate, with no Always of the old link left.
+fn linked_again_under(powerhouse: &Linked, beastie_id: &str, admission: &str, cleo: &str) -> bool {
+    linked::record(&powerhouse.log, beastie_id)
+        .is_some_and(|record| record.admission.as_deref() == Some(admission))
+        && knows_on(powerhouse, beastie_id, "Cleo")
+        && !crate::session::consent::in_force(
+            &powerhouse.log.load(&crate::log::StreamId::Room),
+            cleo,
+            "bob",
+            "hotline",
+        )
+}
+
+/// A link record is bound to the admission it was made under. One from
+/// before records carried it holds only for a desk admitted once; after
+/// the desk is removed and admitted again, neither the old record nor one
+/// with no admission is used, while the old link's end has not finished:
+/// the desk's dials are refused, nothing of the old link opens, and once
+/// the end goes through the link is made again under the new admission.
+#[tokio::test]
+async fn a_link_of_an_earlier_admission_is_refused_while_its_end_is_held_up() {
+    let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+    let (beastie_id, powerhouse_id) = (id(&beastie), id(&powerhouse));
+    let made = linked::record(&powerhouse.log, &beastie_id).unwrap();
+    let old = powerhouse
+        .remote
+        .member(&desk_key(&beastie))
+        .unwrap()
+        .admission;
+    assert_eq!(made.admission.as_deref(), Some(old.as_str()));
+    assert!(powerhouse.remote.bound_to_admission(&made));
+    let legacy = linked::Record {
+        admission: None,
+        ..made.clone()
+    };
+    assert!(powerhouse.remote.bound_to_admission(&legacy));
+    let cleo = format!("{beastie_id}/cleo");
+    crate::session::consent::grant(&powerhouse.log, &cleo, "bob", "hotline").unwrap();
+
+    // The end of the old link waits at the door.
+    let door = powerhouse.room.hold_linked_door().await;
+    let (_, now) = removed_and_added_again(&studio, &powerhouse, &beastie);
+    let kept = linked::record(&powerhouse.log, &beastie_id).unwrap();
+    assert_eq!(kept.admission.as_deref(), Some(old.as_str()));
+    for record in [&kept, &legacy] {
+        assert!(!powerhouse.remote.bound_to_admission(record));
+    }
+    let bound = linked::Record {
+        admission: Some(now.clone()),
+        ..made
+    };
+    assert!(powerhouse.remote.bound_to_admission(&bound));
+    // Beastie dials again and again; the old record lets nothing in.
+    let dialled = lock(&beastie.remote.link_dials).len();
+    until("beastie dials powerhouse three more times", || {
+        crate::remote::backoff::reached(&powerhouse_id);
+        assert!(!knows_on(&powerhouse, &beastie_id, "Cleo"));
+        lock(&beastie.remote.link_dials).len() >= dialled + 3
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!knows_on(&powerhouse, &beastie_id, "Cleo"));
+
+    drop(door);
+    until("the link is made again under the new admission", || {
+        linked_again_under(&powerhouse, &beastie_id, &now, &cleo)
+    })
+    .await;
+}
+
+/// The end of the old link never finished: the desk restarted first. The
+/// record left behind is refused at the door and in a dial, ended at
+/// once, and the link made again under the new admission, with no Always
+/// of the old one. A record an older build made, with no admission, is
+/// treated the same, because the list admitted that desk more than once.
+#[tokio::test]
+async fn a_restart_before_an_old_link_ended_ends_it_and_links_under_the_new_admission() {
+    for legacy in [false, true] {
+        let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+        let (studio_id, beastie_id) = (id(&studio), id(&beastie));
+        let cleo = format!("{beastie_id}/cleo");
+        crate::session::consent::grant(&powerhouse.log, &cleo, "bob", "hotline").unwrap();
+        if legacy {
+            linked::update(&powerhouse.log, &beastie_id, |record| {
+                record.admission.take().is_some()
+            })
+            .unwrap();
+        }
+        // An end held up this long never finishes in this run.
+        let cut_short = powerhouse.room.clone();
+        let door = cut_short.hold_linked_door().await;
+        let (old, now) = removed_and_added_again(&studio, &powerhouse, &beastie);
+        let left = linked::record(&powerhouse.log, &beastie_id).unwrap();
+        let expected = (!legacy).then_some(old.as_str());
+        assert_eq!(left.admission.as_deref(), expected);
+
+        let powerhouse = put_to_sleep(powerhouse, &[&studio_id, &beastie_id])
+            .await
+            .wake_server()
+            .await;
+        until("the link is made again under the new admission", || {
+            linked_again_under(&powerhouse, &beastie_id, &now, &cleo)
+        })
+        .await;
+        #[expect(
+            clippy::mem_forget,
+            reason = "the end held up at the old desk's door must never finish, not even as the test's runtime shuts down"
+        )]
+        std::mem::forget(door);
+    }
+}
+
 #[tokio::test]
 async fn a_desk_removed_while_it_was_away_learns_of_it_from_the_first_member_it_dials_and_leaves() {
     let (studio, powerhouse, beastie) = studio_and_two_servers().await;

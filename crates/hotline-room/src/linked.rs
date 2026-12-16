@@ -221,6 +221,15 @@ pub struct Record {
     /// they press Done, which clears this and [`Self::unconfirmed`] together.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub found: bool,
+    /// The admission of the Space's list this link was made under, on a
+    /// link this desk made for a member desk the list admitted. It opens,
+    /// and is dialled, only while the list holds that desk under this same
+    /// admission, so a desk removed and admitted again never meets the
+    /// record, the grants or the messages of its old admission, however its
+    /// old link's ending was cut short. Absent on a link the person made,
+    /// and on one an older build made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<String>,
 }
 
 /// How long a desk whose person said no to a linked desk's ask answers that
@@ -1356,6 +1365,7 @@ mod tests {
                 space: None,
                 unconfirmed: None,
                 ask_open: false,
+                admission: None,
                 found: false,
                 endpoints: None,
             },
@@ -1408,6 +1418,7 @@ mod tests {
                 space: None,
                 unconfirmed: None,
                 ask_open: false,
+                admission: None,
                 found: false,
                 endpoints: None,
             },
@@ -1521,6 +1532,7 @@ mod tests {
                 space: None,
                 unconfirmed: None,
                 ask_open: false,
+                admission: None,
                 found: false,
                 endpoints: None,
             },

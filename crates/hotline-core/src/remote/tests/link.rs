@@ -1140,6 +1140,7 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
             }),
             unconfirmed: None,
             ask_open: false,
+            admission: None,
             found: false,
             endpoints: None,
         },
@@ -1543,6 +1544,7 @@ fn link_record(
         space: Some(crate::linked::SpaceBinding::Invited { local: None }),
         unconfirmed: None,
         ask_open: false,
+        admission: None,
         found: false,
         endpoints,
     }

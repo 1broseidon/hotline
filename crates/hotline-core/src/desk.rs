@@ -552,6 +552,20 @@ impl RoomHandle for Desk {
         self.room.unlinked(desk_id).await
     }
 
+    async fn unlinked_if_still(
+        &self,
+        desk_id: &str,
+        key: &str,
+        admission: Option<&str>,
+    ) -> Result<bool, String> {
+        let still = |record: Option<&crate::linked::Record>| {
+            record.is_some_and(|record| {
+                record.key.as_deref() == Some(key) && record.admission.as_deref() == admission
+            })
+        };
+        self.room.unlinked_if(desk_id, still).await
+    }
+
     async fn take_messages(&self, desk_id: &str, on: bool, quiet: bool) -> Result<(), String> {
         self.room.take_messages(desk_id, on, quiet).await
     }

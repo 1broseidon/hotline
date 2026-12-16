@@ -167,6 +167,7 @@ fn link(a: &Harness, b: &Harness, space: &Space, dials: bool) {
         }),
         unconfirmed: None,
         ask_open: false,
+        admission: None,
         found: false,
     };
     linked::save(&a.desk.log, &record).unwrap();

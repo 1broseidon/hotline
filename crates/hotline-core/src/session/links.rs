@@ -567,10 +567,25 @@ impl Room {
     /// the person gave them here end too: a link made again later starts
     /// from nothing.
     pub(crate) async fn unlinked(self: &Arc<Self>, desk_id: &str) -> Result<(), String> {
+        self.unlinked_if(desk_id, |_| true).await.map(drop)
+    }
+
+    /// [`Room::unlinked`], only if `ends` says so of the link's record as it
+    /// is behind the door the end goes through, so a record made again while
+    /// this waited is kept (`RoomHandle::unlinked_if_still`). Answers whether
+    /// the link was ended.
+    pub(crate) async fn unlinked_if(
+        self: &Arc<Self>,
+        desk_id: &str,
+        ends: impl FnOnce(Option<&Record>) -> bool,
+    ) -> Result<bool, String> {
         // An item at the door is settled first, so none checked before the
         // link ended is kept after it.
         let door = self.linked_door.lock().await;
         let record = linked::record(&self.log, desk_id);
+        if !ends(record.as_ref()) {
+            return Ok(false);
+        }
         // While the record is here the teammates of that desk still have
         // names, for the sentences their senders are told.
         let name = record
@@ -618,7 +633,14 @@ impl Room {
         self.close_linked_outbox(desk_id, &name);
         self.links.forget(desk_id);
         drop(door);
-        forgotten
+        forgotten.map(|()| true)
+    }
+
+    /// Holds the door every end of a link goes through, as an end that is
+    /// slow or never finishes would.
+    #[cfg(test)]
+    pub(crate) async fn hold_linked_door(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.linked_door.lock().await
     }
 
     /// Takes away every Always a teammate of that desk held here, and any

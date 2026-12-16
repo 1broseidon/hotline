@@ -626,6 +626,18 @@ impl Members {
             .collect()
     }
 
+    /// How many admissions of `key` as a desk the list holds, standing or
+    /// not. A link record from before records carried their admission was
+    /// made under the one standing now only if it is the only one there was.
+    pub fn admissions(&self, key: &str) -> usize {
+        self.records
+            .values()
+            .filter(|record| {
+                record.record_type == SpaceMemberType::Desk && record.subject.key == key
+            })
+            .count()
+    }
+
     /// Every removal of `key`, whole: what a desk that refuses that key at
     /// its door hands back, so a desk removed while it was away learns of it
     /// from the first member it dials. They name nobody but that key and

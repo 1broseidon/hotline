@@ -20,6 +20,7 @@ fn laptop(log: &crate::log::Log) -> crate::linked::Record {
         asking: false,
         unconfirmed: None,
         ask_open: false,
+        admission: None,
         found: false,
         endpoints: None,
     }

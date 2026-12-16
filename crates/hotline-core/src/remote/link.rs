@@ -299,6 +299,7 @@ impl Remote {
                 space: Some(linked::SpaceBinding::Owner(expected)),
                 unconfirmed: None,
                 ask_open: false,
+                admission: None,
                 found: false,
                 endpoints: None,
             },
@@ -430,6 +431,7 @@ impl Remote {
                 space: Some(linked::SpaceBinding::Owner(expected)),
                 unconfirmed: None,
                 ask_open: false,
+                admission: None,
                 found: false,
                 endpoints: None,
             },
@@ -552,6 +554,7 @@ impl Remote {
                         space: Some(binding),
                         unconfirmed: Some(now()),
                         ask_open: false,
+                        admission: None,
                         found: false,
                     },
                 )?;
@@ -906,6 +909,12 @@ impl Remote {
                 if record.space_error(crate::spaces::current(log).as_ref()).is_some() {
                     return Dialled::Stop;
                 }
+                // A link made under an earlier admission of its desk is never
+                // dialled: it is ended, and made again under the one of now.
+                if !remote.bound_to_admission(&record) {
+                    remote.end_stale_link(&record);
+                    return Dialled::Stop;
+                }
                 // A found link the other desk took waits on the person's
                 // Done here (discovery, D.4): nothing is dialled meanwhile.
                 if Self::found_unsettled(&record) && remote.found_was_taken(desk_id) {
@@ -1060,7 +1069,11 @@ impl Remote {
     /// The token a dialing desk's channel runs under, if `public` is the key
     /// this desk's link record for `desk_id` trusts. Nothing is written:
     /// agreeing on a Space still precedes opening the federation seat.
-    fn authenticate_link(&self, desk_id: &str, public: &[u8]) -> Option<CancellationToken> {
+    fn authenticate_link(
+        self: &Arc<Self>,
+        desk_id: &str,
+        public: &[u8],
+    ) -> Option<CancellationToken> {
         if lock(&self.state).endpoints.is_empty() {
             return None;
         }
@@ -1077,12 +1090,21 @@ impl Remote {
         // this desk made for it when it took that admission
         // (`members_changed`), as a linked desk and nothing more; until
         // then it is refused, and dials again.
-        linked::record(log, desk_id).filter(|record| {
+        //
+        // And the record must be of the admission the list holds that desk
+        // by now: one made under an earlier admission of the same key opens
+        // nothing, and is ended so that the link is made again under this
+        // one, never reused with what the old one was given.
+        let record = linked::record(log, desk_id).filter(|record| {
             (record.unconfirmed.is_none() || record.dials)
                 && !Self::found_unsettled(record)
                 && record.key.as_deref() == Some(public.as_str())
                 && !self.removed_from_space(&public)
         })?;
+        if !self.bound_to_admission(&record) {
+            self.end_stale_link(&record);
+            return None;
+        }
         Some(parts.links.as_ref()?.token(desk_id).child_token())
     }
 

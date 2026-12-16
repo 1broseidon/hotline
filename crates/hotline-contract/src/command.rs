@@ -540,6 +540,15 @@ pub enum Command {
     /// did. Visible only in the local window.
     #[serde(rename = "desks.access")]
     DesksAccess {},
+    /// An owner reads only the names and incarnations of archived teammates.
+    /// A restore names exactly the archived record reviewed on that wire.
+    #[serde(rename = "desks.archive")]
+    DesksArchive {
+        #[serde(default)]
+        restore: Option<String>,
+        #[serde(default)]
+        archived_at: Option<i64>,
+    },
     /// Read the desk's hosting choices or change one as a current owner.
     #[serde(rename = "desks.tags")]
     DesksTags {

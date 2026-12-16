@@ -206,3 +206,28 @@ async fn a_cold_start_keeps_the_latest_registration_and_never_undoes_a_clear() {
     assert!(state.revision.is_some() && state.host.is_none() && standing(&b).is_none());
     assert!(b.remote.relay_through(Some(id(&hub))).is_err());
 }
+
+#[tokio::test]
+async fn archive_restore_is_bound_to_the_reviewed_entry_and_tag() {
+    let (_a, hub, _b) = studio_and_two_servers().await;
+    let seat = owner(&hub);
+    hub.room.archive("bob").await.unwrap();
+    let rows = seat.desk_archive(None, None).await.unwrap();
+    assert_eq!(rows[0]["id"], "bob");
+    let when = rows[0]["archivedAt"].as_i64().unwrap();
+    assert!(
+        seat.desk_archive(Some("bob"), Some(when - 1))
+            .await
+            .is_err()
+    );
+    seat.desk_tags(Some(&DeskTagChange::Teammates { enabled: false }))
+        .unwrap();
+    assert!(seat.desk_archive(Some("bob"), Some(when)).await.is_err());
+    seat.desk_tags(Some(&DeskTagChange::Teammates { enabled: true }))
+        .unwrap();
+    assert_eq!(
+        seat.desk_archive(Some("bob"), Some(when)).await.unwrap(),
+        json!([])
+    );
+    assert!(seat.desk_archive(Some("bob"), Some(when)).await.is_err());
+}

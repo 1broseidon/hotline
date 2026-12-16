@@ -100,3 +100,37 @@ impl Phone {
         self.remote.desk_tags(change, Some(self))
     }
 }
+
+impl Phone {
+    pub(crate) async fn desk_archive(
+        &self,
+        id: Option<&str>,
+        at: Option<i64>,
+    ) -> Result<Value, String> {
+        let desk = self.remote.agents()?;
+        if !self.owns_work() {
+            return Err("This device no longer owns this desk.".into());
+        }
+        match (id, at) {
+            (Some(id), Some(at)) => {
+                let seat = self.clone();
+                desk.room
+                    .restore_reviewed(id, at, Box::new(move || seat.owns_work()))
+                    .await?;
+            }
+            (None, None) => {}
+            _ => return Err("Choose the teammate again.".into()),
+        }
+        let _updates = crate::members::hold_updates();
+        if !self.owns_work() {
+            return Err("This device no longer owns this desk.".into());
+        }
+        Ok(Value::Array(
+            crate::room::archived(&desk.log)
+                .into_iter()
+                .filter(|p| desk.log.can_restore_teammate(&p.id))
+                .map(|p| json!({"id":p.id,"name":p.name,"archivedAt":p.archived_at}))
+                .collect(),
+        ))
+    }
+}

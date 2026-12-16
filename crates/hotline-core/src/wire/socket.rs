@@ -806,7 +806,8 @@ async fn answered(
             declined(id, Refused::because(FORBIDDEN, seat.refusal(&command)))
         }
         Ok(
-            Command::SpacesOffer { .. }
+            Command::DesksArchive { .. }
+            | Command::SpacesOffer { .. }
             | Command::DesksTags { .. }
             | Command::DesksWork { .. }
             | Command::DesksActivity { .. }
@@ -1169,6 +1170,13 @@ async fn answered(
                 (Command::SpacesOffer { root, enabled }, Some(phone)) if seat.is_owner() => {
                     phone.legacy_offer(root, *enabled).map(|()| Value::Null)
                 }
+                (
+                    Command::DesksArchive {
+                        restore,
+                        archived_at,
+                    },
+                    Some(phone),
+                ) if seat.is_owner() => phone.desk_archive(restore.as_deref(), *archived_at).await,
                 (Command::DesksTags { change }, Some(phone)) if seat.is_owner() => {
                     phone.desk_tags(change.as_ref()).map(|tags| json!(tags))
                 }

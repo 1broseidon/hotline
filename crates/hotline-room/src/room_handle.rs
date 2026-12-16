@@ -753,6 +753,14 @@ pub trait RoomHandle: Send + Sync + 'static {
         Err("This room cannot archive a teammate.".into())
     }
     /// Puts an archived teammate back on the roster (`Room::restore`).
+    async fn restore_reviewed(
+        &self,
+        _id: &str,
+        _at: i64,
+        _current: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> Result<(), String> {
+        Err("This room cannot restore a teammate.".into())
+    }
     async fn restore(&self, _persona_id: &str) -> Result<(), String> {
         Err("This room cannot restore a teammate.".into())
     }

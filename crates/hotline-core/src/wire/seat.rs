@@ -91,6 +91,9 @@ impl Seat {
         // Neither a local command nor a legacy owner can stand in for these
         // authenticated seats. A phone can never mint admissions itself.
         match command {
+            Command::DesksArchive { .. } => {
+                return matches!(self, Seat::PhoneOwner | Seat::DesktopOwner);
+            }
             Command::SpacesMove { .. } => {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
@@ -377,6 +380,9 @@ impl Seat {
             capabilities.push(DESK_WORK);
             capabilities.push(DESK_TAGS);
             capabilities.push("teammateMove");
+            if self != Seat::Desk {
+                capabilities.push("deskArchive");
+            }
         }
         if matches!(self, Seat::Desk | Seat::DesktopOwner) {
             capabilities.push(DESK_INVITATIONS);

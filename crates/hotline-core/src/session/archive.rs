@@ -75,10 +75,46 @@ impl Room {
     pub async fn restore(&self, persona_id: &str) -> Result<(), String> {
         let gate = self.policy_update_lock();
         let _held = gate.lock().await;
-        let Some(mut persona) = self.archived_persona(persona_id) else {
+        let Some(persona) = self.archived_persona(persona_id) else {
             return self.persona(persona_id).map(drop);
         };
         let _tag = crate::remote::tags::admit_teammate(self.log.root())?;
+        self.reopen_archived(persona)
+    }
+
+    /// The phone cannot start background work by restoring an old identity.
+    /// Persist the pause first, under the scheduler writer, while the
+    /// archived flag still prevents dispatch. Never revive a moved copy.
+    pub(crate) async fn restore_reviewed(
+        &self,
+        id: &str,
+        at: i64,
+        current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<(), String> {
+        let gate = self.policy_update_lock();
+        let _held = gate.lock().await;
+        let _tag = crate::remote::tags::admit_teammate(self.log.root())?;
+        let _jobs = super::lock(&self.schedule_mutations);
+        let changed = "This teammate or desk changed. Open the archive again.";
+        let persona = self
+            .archived_persona(id)
+            .filter(|p| p.archived_at == Some(at))
+            .ok_or(changed)?;
+        if !self.log.can_restore_teammate(id) || self.held_after_restore() || !current() {
+            return Err(changed.into());
+        }
+        for mut job in room::all_jobs(&self.log)
+            .into_iter()
+            .filter(|job| job.persona_id == id && job.ended_at.is_none())
+        {
+            job.paused_on_move = Some(true);
+            room::append_schedule(&self.log, &job)?;
+        }
+        self.reopen_archived(persona)
+    }
+
+    fn reopen_archived(&self, mut persona: Persona) -> Result<(), String> {
+        let persona_id = persona.id.clone();
         persona.archived_at = None;
         // Restoring it is the latest thing done with it, which is what the
         // sweep counts its quiet from.
@@ -87,7 +123,7 @@ impl Room {
         // Archiving closed its authority as a policy change does, and
         // nothing reopened it since. With the record back, it is the
         // teammate's again for its next start.
-        self.capability_epoch(persona_id).activate();
+        self.capability_epoch(&persona_id).activate();
         // A desk whose only teammate this is has it as its lead.
         room::settle_lead(&self.log)?;
         self.schedule_changed.notify_one();

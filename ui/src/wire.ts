@@ -214,6 +214,7 @@ type Results = {
 	"desks.answer": null;
 	/** A page of the desk's Recent activity, newest first. */
 	"desks.activity": DeskActivity;
+	"desks.archive": { id: string; name: string; archivedAt: number }[];
 	"desks.stop": null;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;

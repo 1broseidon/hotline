@@ -183,6 +183,17 @@ impl Log {
             .is_none()
     }
 
+    /// A restore must never expose a retired identity or an incomplete import.
+    pub fn can_restore_teammate(&self, id: &str) -> bool {
+        !self.importing.load(Ordering::Acquire)
+            && self
+                .retired
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(id))
+    }
+
     fn is_retired(&self, stream: &StreamId, event: &Value) -> bool {
         let fence = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(ids) = fence.as_ref() else {

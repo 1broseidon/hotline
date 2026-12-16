@@ -1460,6 +1460,15 @@ impl RoomHandle for Desk {
         self.room.archive(persona_id).await
     }
 
+    async fn restore_reviewed(
+        &self,
+        id: &str,
+        at: i64,
+        current: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> Result<(), String> {
+        self.room.restore_reviewed(id, at, current.as_ref()).await
+    }
+
     async fn restore(&self, persona_id: &str) -> Result<(), String> {
         self.room.restore(persona_id).await
     }

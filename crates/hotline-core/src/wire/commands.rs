@@ -406,6 +406,9 @@ pub(crate) async fn run(
             remote(parts)?.revoke_tool(&grant)?;
             Ok(Value::Null)
         }
+        Command::DesksArchive { .. } => {
+            Err("Open the archive from a current owner connection.".into())
+        }
         Command::DesksTags { change } => {
             Ok(json!(remote(parts)?.desk_tags(change.as_ref(), None)?))
         }

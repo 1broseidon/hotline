@@ -329,7 +329,7 @@ async fn explicit_all_has_no_background_grant_and_a_pre_move_backup_cannot_resto
         &job.id
     ));
     for d in [&a, &b] {
-        let backup = d.remote.home_status().unwrap().backup.unwrap();
+        let backup = moved_backup(d, &plan.id);
         assert!(crate::backup::stage(&d.log, Path::new(&backup), None).is_err());
     }
     let path = a.root.path().join("teammate-moves.json");
@@ -436,7 +436,8 @@ async fn interrupted_retirement_then_lost_ack_resumes_once_across_two_restarts()
     let resume = MoveAction::Resume { transfer: plan.id };
     assert!(command(&a, &a, resume.clone()).await.is_err());
     assert_eq!(a.remote.home_status().unwrap().phase, HomePhase::Committed);
-    assert_eq!(b.remote.home_status().unwrap().phase, HomePhase::Moved);
+    // One teammate arriving does not make the whole desk a moved one.
+    assert_eq!(b.remote.home_status().unwrap().phase, HomePhase::Original);
     let job = b.room.schedule_list().remove(0);
     let b = put_to_sleep(b, &[&id(&a)]).await.wake_server().await;
     until("receiver replays its original acceptance", || {
@@ -448,6 +449,16 @@ async fn interrupted_retirement_then_lost_ack_resumes_once_across_two_restarts()
     assert_eq!(b.room.schedule_list(), [job]);
     assert_eq!(crate::room::roster(&b.log).len(), 2);
     assert!(crate::room::append_persona(&a.log, &old).is_err());
+}
+
+/// The backup a finished move made on this desk, as its history keeps it.
+fn moved_backup(d: &Linked, transfer: &str) -> String {
+    let path = d.root.path().join("teammate-moves.json");
+    let all: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    all[transfer]["record"]["backup"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 fn job_on(d: &Linked, who: &str, words: &str) -> crate::contract::ScheduledJob {
@@ -746,4 +757,48 @@ async fn a_restart_finishes_retirement_with_comms_off_and_the_destination_away()
         .await
         .unwrap();
     assert!(crate::room::roster(&b.log).iter().any(|p| p.name == "Ada"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_move_frees_the_desk_and_keeps_its_teammate_fenced() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    let mut sibling = persona("sibling");
+    sibling.name = "Sibling".into();
+    enrol(&a.log, &sibling);
+    history(&a);
+    let old = crate::room::roster(&a.log)
+        .into_iter()
+        .find(|p| p.id == "ada")
+        .unwrap();
+    send_one(&a, &a, &b, "ada").await;
+    for d in [&a, &b] {
+        let status = d.remote.home_status().unwrap();
+        assert_ne!(status.phase, HomePhase::Moved);
+        assert!(status.plan.is_none() && status.backup.is_none());
+        assert!(!d.root.path().join("home-move.json").exists());
+    }
+
+    let plan = review(&a, &a, &b, "sibling").await;
+    let permit = consent(&a, &b, &plan).await;
+    let start = MoveAction::Start {
+        plan: Box::new(plan.clone()),
+        permit,
+    };
+    command(&a, &a, start).await.unwrap();
+    assert_eq!(crate::room::roster(&a.log), []);
+    assert!(
+        crate::room::roster(&b.log)
+            .iter()
+            .any(|p| p.name == "Sibling")
+    );
+    assert!(crate::room::append_persona(&a.log, &old).is_err());
+    assert!(crate::room::append_persona(&a.log, &sibling).is_err());
+    let resume = MoveAction::Resume { transfer: plan.id };
+    command(&a, &a, resume).await.unwrap();
+
+    let a = put_to_sleep(a, &[&id(&b)]).await.wake().await;
+    assert!(!a.log.move_blocked());
+    assert_ne!(a.remote.home_status().unwrap().phase, HomePhase::Moved);
+    assert!(crate::room::append_persona(&a.log, &old).is_err());
+    assert!(crate::room::append_persona(&a.log, &sibling).is_err());
 }

@@ -250,6 +250,8 @@ impl Remote {
 
     /// Never rotate away the only copy of a retirement. An older journal
     /// remains authoritative for the old one-way protocol until archived.
+    /// A finished selection's journal is never left to rotate: it is
+    /// cleared once archived (`complete`, `forget_archived`).
     pub(super) fn rotate(&self, plan: &HomePlan) -> Result<(), String> {
         if plan.selection.is_none() {
             return Ok(());
@@ -260,19 +262,15 @@ impl Remote {
         let Some(old) = self.journal()? else {
             return Ok(());
         };
-        if !terminal(&old) {
+        if !terminal(&old) || old.plan.selection.is_some() {
             return Ok(());
         }
-        if old.plan.selection.is_none() {
-            let cert = self.certificate()?.ok_or(IO)?;
-            if cert.appointment != Appointment::from(&old.plan) {
-                return Err(IO.into());
-            }
-            let (_, members, _) = self.membership().ok_or(INVALID)?;
-            archive(&self.root, &old, &cert, &members)?;
-        } else if !history(&self.root)?.contains_key(&old.plan.id) {
+        let cert = self.certificate()?.ok_or(IO)?;
+        if cert.appointment != Appointment::from(&old.plan) {
             return Err(IO.into());
         }
+        let (_, members, _) = self.membership().ok_or(INVALID)?;
+        archive(&self.root, &old, &cert, &members)?;
         clear(&self.root, STATE)
     }
 
@@ -352,6 +350,20 @@ impl Remote {
                 Ok(json!(self.finish_transfer(&id, false, true).await?))
             }
             MoveAction::Resume { transfer } | MoveAction::Cancel { transfer } => {
+                // A finished move lives in the history alone. Resuming it
+                // again changes nothing and says where things stand.
+                if !cancel
+                    && self.journal()?.is_none_or(|j| j.plan.id != transfer)
+                    && history(&self.root)?.get(&transfer).is_some_and(|done| {
+                        done.record
+                            .plan
+                            .selection
+                            .as_ref()
+                            .is_some_and(|s| s.owner == owner)
+                    })
+                {
+                    return Ok(json!(self.home_status()?));
+                }
                 let record = self.transfer(&transfer)?;
                 if !cancel && !retired(&record) {
                     return Err(INVALID.into());

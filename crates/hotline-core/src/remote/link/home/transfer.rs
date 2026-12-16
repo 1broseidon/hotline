@@ -239,6 +239,12 @@ impl Remote {
         self.save_move(record)?;
         clear(&self.root, CONTENT)?;
         clear(&self.root, BARRIER)?;
+        // The history now holds this move and fences its teammates on
+        // every path the live journal did, so the desk is free to show
+        // where it stands and to move again.
+        if record.plan.selection.is_some() {
+            clear(&self.root, STATE)?;
+        }
         lock(&self.home.approval).take();
         self.agents()?.log.hold_import(false);
         self.home_sessions()?.home_changed();
@@ -391,10 +397,10 @@ impl Remote {
     /// Recovery never elects Home or repeats a schedule. Only work
     /// already authorized by the two durable records can finish locally.
     pub(in crate::remote) async fn recover_home(&self) -> Result<(), String> {
-        if !home_pending(&self.root) {
-            return Ok(());
-        }
         let _gate = self.home.gate.lock().await;
+        if !home_pending(&self.root) {
+            return self.forget_archived();
+        }
         let mut record = self.journal()?.ok_or(IO)?;
         match record.phase {
             Phase::Applying => {
@@ -427,6 +433,23 @@ impl Remote {
             Phase::Released => Ok(()),
             Phase::Sending => Err(INVALID.into()),
         }
+    }
+}
+
+impl Remote {
+    /// A desk that stopped after its barrier came off but before a finished
+    /// selection's journal was cleared: the history already holds it.
+    fn forget_archived(&self) -> Result<(), String> {
+        let Some(record) = self.journal()? else {
+            return Ok(());
+        };
+        if record.plan.selection.is_some()
+            && terminal(&record)
+            && history(&self.root)?.contains_key(&record.plan.id)
+        {
+            clear(&self.root, STATE)?;
+        }
+        Ok(())
     }
 }
 

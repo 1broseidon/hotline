@@ -3,6 +3,7 @@
 
 use super::exchanges::Cut;
 use super::*;
+use crate::wire::commands::PromptClient;
 
 impl Room {
     /// The session this message goes to, which is not always the one that was
@@ -506,8 +507,12 @@ impl Room {
             Wired {
                 text: timed_from(
                     line.ts,
-                    line.client,
-                    line.client_desk.as_deref(),
+                    line.client
+                        .map(|app| PromptClient {
+                            app,
+                            desk: line.client_desk,
+                        })
+                        .as_ref(),
                     &line.text,
                 ),
                 attachments: line.attachments,
@@ -573,12 +578,7 @@ impl Room {
         if !posts.is_empty() {
             wire.text = super::post::posted_since(&posts, &wire.text);
         }
-        wire.text = timed_from(
-            ts,
-            client.as_ref().map(|c| c.app),
-            client.as_ref().and_then(|c| c.desk.as_deref()),
-            &wire.text,
-        );
+        wire.text = timed_from(ts, client.as_ref(), &wire.text);
         wire.said = Some(id);
         self.dispatch_in_chapter(session.clone(), wire);
         self.show_inbox_activity(session);
@@ -912,8 +912,15 @@ pub(super) fn said(events: &[Value]) -> Vec<Said> {
                     ts,
                     event
                         .get("client")
-                        .and_then(|client| serde_json::from_value(client.clone()).ok()),
-                    event.get("clientDesk").and_then(Value::as_str),
+                        .and_then(|client| serde_json::from_value(client.clone()).ok())
+                        .map(|app| PromptClient {
+                            app,
+                            desk: event
+                                .get("clientDesk")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                        })
+                        .as_ref(),
                     &text,
                 ),
                 None => text,

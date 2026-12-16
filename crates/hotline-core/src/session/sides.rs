@@ -1768,22 +1768,12 @@ impl Room {
         let text = if voice.is_some() {
             format!(
                 "{}\n\n{}\n\n{}",
-                timed_from(
-                    ts,
-                    client.as_ref().map(|c| c.app),
-                    client.as_ref().and_then(|c| c.desk.as_deref()),
-                    &said
-                ),
+                timed_from(ts, client.as_ref(), &said),
                 interruption,
                 self.call_instruction(&side.thread)
             )
         } else {
-            timed_from(
-                ts,
-                client.as_ref().map(|c| c.app),
-                client.as_ref().and_then(|c| c.desk.as_deref()),
-                &said,
-            )
+            timed_from(ts, client.as_ref(), &said)
         };
         // Speech on a call waits its turn, as it does in the main conversation:
         // the call has its own pace, and words spoken over a turn are not an

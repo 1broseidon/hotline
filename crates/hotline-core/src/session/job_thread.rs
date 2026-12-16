@@ -1262,12 +1262,7 @@ impl Room {
                     return_for: None,
                     said: None,
                     voice: None,
-                    text: timed_from(
-                        ts,
-                        client.as_ref().map(|c| c.app),
-                        client.as_ref().and_then(|c| c.desk.as_deref()),
-                        &heard,
-                    ),
+                    text: timed_from(ts, client.as_ref(), &heard),
                     attachments: attachments.unwrap_or_default(),
                     request: None,
                     from: None,

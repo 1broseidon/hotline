@@ -199,12 +199,14 @@ impl Remote {
             let ended = read.len() < page;
             for row in read {
                 from = Some(row.id.clone());
+                // Only a row this binding shows makes an older page.
+                let Some(shown) = self.outcome(log, row) else {
+                    continue;
+                };
                 if rows.len() == page {
                     return Ok(DeskActivity { rows, more: true });
                 }
-                if let Some(shown) = self.outcome(log, row) {
-                    rows.push(shown);
-                }
+                rows.push(shown);
             }
             if ended {
                 return Ok(DeskActivity { rows, more: false });

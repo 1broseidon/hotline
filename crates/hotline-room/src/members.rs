@@ -119,9 +119,14 @@ pub struct Change {
     pub desks: Vec<Member>,
     pub devices: Vec<Member>,
     /// Keys that were members and are not: removed, or admitted by a desk
-    /// whose removal did not keep them. Their sockets and grants end now.
+    /// whose removal did not keep them. Also every key the list now names
+    /// under another admission or kind, which is then in `desks` or
+    /// `devices` too. Their sockets and grants end now, and a desk among
+    /// them is linked with again only after its old link has ended.
     pub removed: Vec<String>,
-    /// This desk's own key is among them. It leaves the Space on the spot.
+    /// This desk's own key is among them and the list no longer names it at
+    /// all. It leaves the Space on the spot. Its key admitted again in the
+    /// same change keeps it in the Space.
     pub removed_self: bool,
     pub settings: bool,
     /// Something new was stored, so there is something to send on.

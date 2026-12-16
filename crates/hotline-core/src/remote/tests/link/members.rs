@@ -334,6 +334,56 @@ async fn a_removed_desk_is_cut_off_on_every_desk_and_no_old_record_brings_it_bac
     assert!(knows_on(&studio, &id(&powerhouse), "Bob"));
 }
 
+/// A removal and the admission that answers it can arrive in one merge.
+/// The desk's old link, and every Always given under it, ends first; the
+/// link under its new admission is made after and stays.
+#[tokio::test]
+async fn a_desk_removed_and_added_again_in_one_merge_is_linked_again_with_nothing_kept() {
+    let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+    let (beastie_id, beastie_key) = (id(&beastie), desk_key(&beastie));
+    let old = powerhouse.remote.member(&beastie_key).unwrap().admission;
+    let cleo = format!("{beastie_id}/cleo");
+    crate::session::consent::grant(&powerhouse.log, &cleo, "bob", "hotline").unwrap();
+    // Studio tells nobody until both records are signed, so the other
+    // server hears them together.
+    studio.remote.remove_member(&beastie_key, false).unwrap();
+    studio
+        .remote
+        .admit_member(beastie.remote.member_subject().unwrap())
+        .unwrap();
+    let change = powerhouse
+        .remote
+        .merge_members(records_of(&studio))
+        .unwrap();
+    assert_eq!(change.removed, vec![beastie_key.clone()]);
+    assert!(
+        change
+            .desks
+            .iter()
+            .any(|desk| desk.subject.key == beastie_key),
+        "{change:?}"
+    );
+    assert!(!change.removed_self);
+    powerhouse.remote.members_changed(&change);
+    let now = powerhouse.remote.member(&beastie_key).unwrap().admission;
+    assert_ne!(now, old);
+    until(
+        "the server is linked with again under its new admission",
+        || {
+            linked::record(&powerhouse.log, &beastie_id)
+                .is_some_and(|record| record.key.as_ref() == Some(&beastie_key))
+                && knows_on(&powerhouse, &beastie_id, "Cleo")
+        },
+    )
+    .await;
+    assert!(!crate::session::consent::in_force(
+        &powerhouse.log.load(&crate::log::StreamId::Room),
+        &cleo,
+        "bob",
+        "hotline"
+    ));
+}
+
 #[tokio::test]
 async fn a_desk_removed_while_it_was_away_learns_of_it_from_the_first_member_it_dials_and_leaves() {
     let (studio, powerhouse, beastie) = studio_and_two_servers().await;

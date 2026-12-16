@@ -604,16 +604,48 @@ impl Remote {
         for desk_id in &gone {
             links.forget(desk_id);
         }
+        // A desk removed and admitted again in the same change is linked
+        // with only once its old link has ended: linking first would find
+        // the old record still there and dial on it, and the unlink would
+        // then take that new channel away with the grants of the old
+        // admission.
+        let (again, new): (Vec<&Member>, Vec<&Member>) = change
+            .desks
+            .iter()
+            .partition(|desk| !gone.is_empty() && change.removed.contains(&desk.subject.key));
         if change.removed_self || !gone.is_empty() {
             let (remote, room, leave) = (self.clone(), room.clone(), change.removed_self);
+            let links = links.clone();
+            let again: Vec<String> = again.iter().map(|desk| desk.subject.key.clone()).collect();
             tokio::spawn(async move {
+                let mut ended = HashSet::new();
                 for desk_id in gone {
-                    if let Err(error) = room.unlinked(&desk_id).await {
-                        eprintln!("[link] {desk_id} could not be ended here: {error}");
+                    match room.unlinked(&desk_id).await {
+                        Ok(()) => {
+                            ended.insert(desk_id);
+                        }
+                        Err(error) => {
+                            eprintln!("[link] {desk_id} could not be ended here: {error}");
+                        }
                     }
                 }
-                if leave && let Err(error) = remote.leave_removed() {
-                    eprintln!("[link] this desk could not leave its Space: {error}");
+                if leave {
+                    if let Err(error) = remote.leave_removed() {
+                        eprintln!("[link] this desk could not leave its Space: {error}");
+                    }
+                    return;
+                }
+                // As the list names each one now. A desk whose old link did
+                // not end, or that was removed again meanwhile, is not linked.
+                let Some((space, members, me)) = remote.membership() else {
+                    return;
+                };
+                for key in again.iter().filter(|key| **key != me) {
+                    if let Some(desk) = members.trusts(key)
+                        && ended.contains(&desk.subject.id)
+                    {
+                        remote.link_admitted(desk, &space, &members, &links);
+                    }
                 }
             });
         }
@@ -623,23 +655,8 @@ impl Remote {
         let Some((space, members, me)) = self.membership() else {
             return;
         };
-        for desk in change.desks.iter().filter(|desk| desk.subject.key != me) {
-            let id = &desk.subject.id;
-            match self.link_member(desk, &space, members.comms) {
-                Ok(_) => {
-                    // A channel agreed before this desk was in the list
-                    // carries none of it: its next prelude says so.
-                    if links.is_open(id)
-                        && links.members_root(id).as_deref() != Some(members.root())
-                    {
-                        links.reopen(id);
-                    }
-                    self.dial(id.clone());
-                }
-                Err(error) => {
-                    eprintln!("[link] {id} is in this Space and could not be linked with: {error}");
-                }
-            }
+        for desk in new.into_iter().filter(|desk| desk.subject.key != me) {
+            self.link_admitted(desk, &space, &members, &links);
         }
         if change.settings {
             self.follow_space_comms(None);
@@ -647,6 +664,30 @@ impl Remote {
         if change.stored {
             for record in linked::records(log) {
                 links.nudge(&record.desk_id);
+            }
+        }
+    }
+
+    /// Links with a desk the list admits, and dials it.
+    fn link_admitted(
+        self: &Arc<Self>,
+        desk: &Member,
+        space: &Space,
+        members: &Members,
+        links: &linked::Links,
+    ) {
+        let id = &desk.subject.id;
+        match self.link_member(desk, space, members.comms) {
+            Ok(_) => {
+                // A channel agreed before this desk was in the list
+                // carries none of it: its next prelude says so.
+                if links.is_open(id) && links.members_root(id).as_deref() != Some(members.root()) {
+                    links.reopen(id);
+                }
+                self.dial(id.clone());
+            }
+            Err(error) => {
+                eprintln!("[link] {id} is in this Space and could not be linked with: {error}");
             }
         }
     }

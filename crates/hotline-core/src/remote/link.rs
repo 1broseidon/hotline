@@ -1393,6 +1393,7 @@ async fn session<S>(
     // names may be kept (review R1).
     links.set_loopback(remote.loopback_here());
     let room = room.clone();
+    let began_on = lock(&remote.state).relay.revision.clone();
     let mut channel = channel.limited(FRAME_MAX);
     let mut throttled = false;
     let (calls, mut waiting) = mpsc::channel::<Call>(32);
@@ -1609,6 +1610,22 @@ async fn session<S>(
             break Some("The other desk stopped reading.".to_string());
         }
     };
+    // A peer behind the old Relay may have no other path to learn
+    // the successor. Finish with just that signed record on the already
+    // authenticated member channel. Never open another connection for it.
+    if route.is_cancelled()
+        && !cancel.is_cancelled()
+        && !ended.is_cancelled()
+        && links.takes(&desk_id, linked::MEMBERS) == Some(true)
+        && let Some(record) = remote.successor(&key, members_root.as_deref(), began_on.as_deref())
+    {
+        let last = json!({"id":next+1,"cmd":"federation.members","params":{"records":[record]}});
+        let _ = tokio::time::timeout(
+            Duration::from_secs(1),
+            channel.send(Message::text(last.to_string())),
+        )
+        .await;
+    }
     cancel.cancel();
     drop(operations);
     links.closed(&desk_id, Some(generation), why);

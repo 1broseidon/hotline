@@ -179,3 +179,30 @@ async fn a_desktop_can_host_without_enabling_legacy_grants_or_a_new_listener() {
     assert!(!a.remote.forwarding());
     assert!(a.remote.status().enabled);
 }
+
+#[tokio::test]
+async fn a_cold_start_keeps_the_latest_registration_and_never_undoes_a_clear() {
+    let (a, hub, b) = studio_and_two_servers().await;
+    let peers = [id(&a), id(&hub)];
+    let ids = peers.each_ref().map(String::as_str);
+    select(&a, Some(proposal(&hub))).unwrap();
+    until("b is on the chosen relay", || standing(&b).is_some()).await;
+    let original = standing(&b).unwrap();
+    let stale = records_of(&b);
+    let b = put_to_sleep(b, &ids).await.wake_server().await;
+    until("the server registers on boot", || {
+        standing(&b).as_deref() == Some(&original)
+    })
+    .await;
+    select(&a, None).unwrap();
+    until("clear reaches b", || {
+        b.remote.relay_choice().host.is_none() && standing(&b).is_none()
+    })
+    .await;
+    let b = put_to_sleep(b, &ids).await.wake_server().await;
+    let update = b.remote.merge_members(stale).unwrap();
+    b.remote.members_changed(&update);
+    let state = b.remote.relay_choice();
+    assert!(state.revision.is_some() && state.host.is_none() && standing(&b).is_none());
+    assert!(b.remote.relay_through(Some(id(&hub))).is_err());
+}

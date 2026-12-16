@@ -1095,6 +1095,28 @@ mod budget_tests {
         ticket
     }
 
+    #[test]
+    fn equal_desk_ids_in_two_spaces_and_a_legacy_pairing_have_separate_generations() {
+        let hub = Hub::default();
+        let name = |scope: &str| format!("s/{}/{}/relay/desk", scope.repeat(64), "e".repeat(64));
+        let first = name("a");
+        let second = name("b");
+        for slot in [&first[..], &second[..], "desk"] {
+            register(&hub, slot);
+        }
+        let a = ticket(&hub, &first);
+        let b = ticket(&hub, &second);
+        let legacy = ticket(&hub, "desk");
+        register(&hub, &first);
+        assert!(a.generation.cancel.is_cancelled());
+        assert!(!b.generation.cancel.is_cancelled());
+        assert!(!legacy.generation.cancel.is_cancelled());
+        hub.keep_space_registrations(vec![first]);
+        assert!(b.generation.cancel.is_cancelled());
+        assert!(!legacy.generation.cancel.is_cancelled());
+        assert_eq!(hub.counts(), (2, 0));
+    }
+
     #[tokio::test]
     async fn an_expired_pending_control_cannot_retire_or_replace_a_host() {
         let hub = Hub::default();

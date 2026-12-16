@@ -342,6 +342,27 @@ impl Remote {
         })
     }
 
+    pub(super) fn successor(
+        &self,
+        peer: &str,
+        root: Option<&str>,
+        prior: Option<&str>,
+    ) -> Option<crate::contract::SpaceMemberRecord> {
+        let (_, m, _) = self.membership()?;
+        if root != Some(m.root()) || !m.desks.iter().any(|d| d.subject.key == peer) {
+            return None;
+        }
+        let selected = choice(&m, self.loopback_here());
+        let previous = selected.host?.previous?;
+        if Some(previous.as_str()) != prior {
+            return None;
+        }
+        let id = selected.revision?;
+        m.records()
+            .into_iter()
+            .find(|r| r.subject.id == list::RELAY && list::record_id(r).as_ref() == Some(&id))
+    }
+
     pub(super) fn current_registration(&self, reg: &Registration) -> bool {
         lock(&self.state).relay.revision.as_ref() == Some(&reg.revision)
     }
@@ -438,13 +459,18 @@ impl Remote {
 
     pub(super) fn refresh_space_relay(self: &Arc<Self>, removed: bool) {
         let selected = self.relay_choice();
+        // Member removal already ends its own links. No Space registration
+        // exists to revoke on desks using independent standalone pairings.
+        if selected.revision.is_none() && lock(&self.state).relay.revision.is_none() {
+            return;
+        }
         let hosting = self.space_hosting();
         let changed = {
             let mut s = lock(&self.state);
             let changed = s.relay.revision != selected.revision
                 || s.relay.hosting != hosting
                 || s.relay.choice != selected.host.as_ref().map(|o| o.desk_id.clone());
-            if changed || removed {
+            if changed {
                 s.link_route.cancel();
                 s.link_route = CancellationToken::new();
             }
@@ -478,5 +504,31 @@ impl Remote {
     pub(super) fn registration(&self, selected: &Choice) -> Option<Registration> {
         let (_, m, key) = self.membership()?;
         selected.registration(m.trusts(&key)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base_ok;
+    #[test]
+    fn only_public_https_bases_can_be_offered() {
+        for bad in [
+            "http://plain.example",
+            "https://127.0.0.1",
+            "https://studio.local",
+            "https://172.16.1.4",
+            "https://[::1]",
+            "https://[fd00::2]",
+            "https://169.254.0.1",
+            "https://100.71.12.4",
+            "https://me@host.example",
+            "https://desk.example/relay/another",
+            "https://desk.example/%2e",
+            "https://host.example#x",
+            "https://desk.example/path?key=x",
+        ] {
+            assert!(!base_ok(bad, false), "{bad}");
+        }
+        assert!(base_ok("https://relay.example/door", false));
     }
 }

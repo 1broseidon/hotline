@@ -289,6 +289,9 @@ async fn a_removed_desk_is_cut_off_on_every_desk_and_no_old_record_brings_it_bac
     let (studio, powerhouse, beastie) = studio_and_two_servers().await;
     let (beastie_id, beastie_key) = (id(&beastie), desk_key(&beastie));
     let stale = records_of(&powerhouse);
+    // The evicted desk can learn its removal and discard local membership
+    // before the stale replay below. Capture its original admission now.
+    let before_eviction = records_of(&beastie);
     assert!(powerhouse.remote.member(&beastie_key).is_some());
 
     let (_, change) = studio.remote.remove_member(&beastie_key, false).unwrap();
@@ -320,7 +323,7 @@ async fn a_removed_desk_is_cut_off_on_every_desk_and_no_old_record_brings_it_bac
 
     // The list as it stood before the removal, and the removed desk's own
     // admission, change nothing: a removal always counts.
-    for old in [stale.clone(), records_of(&beastie)] {
+    for old in [stale.clone(), before_eviction] {
         let change = powerhouse.remote.merge_members(old).unwrap();
         assert!(change.desks.is_empty() && !change.stored, "{change:?}");
         powerhouse.remote.members_changed(&change);

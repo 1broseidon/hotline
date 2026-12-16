@@ -270,7 +270,9 @@ impl Remote {
         {
             return Err(CHANGED.into());
         }
-        let revision = list::record_id(&record);
+        // Once the list has stored this record the choice is made: a later
+        // choice another member signed meanwhile is that member's to report,
+        // and saying CHANGED here would ask the person to sign again.
         let (_, change) = self.apply(record).map_err(|error| {
             if error == list::FULL {
                 NO_ROOM.to_string()
@@ -279,10 +281,6 @@ impl Remote {
             }
         })?;
         self.members_changed(&change);
-        let after = self.relay_choice();
-        if after.revision != revision || after.host.as_ref() != route {
-            return Err(CHANGED.into());
-        }
         Ok(())
     }
 

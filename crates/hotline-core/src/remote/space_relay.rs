@@ -148,6 +148,14 @@ pub(super) struct Registration {
     pub host: client::PairedDesk,
 }
 
+/// The name a member desk registers under at the Relay a choice names:
+/// `s/{choice}/{admission}/relay/{desk}`. It keeps a recognizable
+/// `/relay/<desk>` suffix for older readers, and its `s/` prefix is one a
+/// legacy (bare desk id) control can never claim.
+fn registration_name(revision: &str, desk: &Member) -> String {
+    format!("s/{revision}/{}/relay/{}", desk.admission, desk.subject.id)
+}
+
 impl Choice {
     fn registration(&self, desk: &Member) -> Option<Registration> {
         let route = self.host.as_ref()?;
@@ -155,9 +163,7 @@ impl Choice {
         if desk.admission == route.admission || !relay::valid_desk(&desk.subject.id) {
             return None;
         }
-        // A route has a recognizable /relay/<desk> suffix for older readers.
-        // The prefix is unclaimable by a legacy (bare desk ID) control.
-        let name = format!("s/{revision}/{}/relay/{}", desk.admission, desk.subject.id);
+        let name = registration_name(revision, desk);
         Some(Registration {
             revision: revision.into(),
             name: name.clone(),
@@ -401,11 +407,7 @@ impl Remote {
         let drain = state.relay.drain.as_ref()?;
         if !drain.host
             || drain.cancel.is_cancelled()
-            || name
-                != format!(
-                    "s/{}/{}/relay/{}",
-                    drain.revision, desk.admission, desk.subject.id
-                )
+            || name != registration_name(&drain.revision, desk)
         {
             return None;
         }

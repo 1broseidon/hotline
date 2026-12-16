@@ -78,14 +78,23 @@ pub async fn boot(
     // The real desk looks at its agents' models and sign-in as it starts,
     // quietly, so the picker never waits on them.
     if let Some(desk) = &desk {
-        crate::spaces::bootstrap(
+        // Settling the Space reads the room strictly and writes to it. A
+        // crash in the middle of an append leaves a torn last line, which
+        // that read refuses and which holds the room read-only for the run
+        // (`load_home_fence`). The desk still opens: it stays out of any
+        // Space, and starting or joining one goes on refusing.
+        let installed = root
+            .join("remote.json")
+            .try_exists()
+            .map_err(|error| error.to_string())?;
+        if let Err(error) = crate::spaces::bootstrap(
             &desk.log,
             served.is_some(),
-            root.join("remote.json")
-                .try_exists()
-                .map_err(|error| error.to_string())?,
+            installed,
             &crate::remote::desktop_name(),
-        )?;
+        ) {
+            eprintln!("[startup] this desk's Space was not settled: {error}");
+        }
         desk.look_at_agents();
         // And at the models it knows: models.dev and the providers' own
         // lists, when the last look is half a day old.
@@ -166,6 +175,29 @@ mod tests {
             "{error}"
         );
         assert_eq!(std::fs::read(root.join("remote.json")).unwrap(), broken);
+    }
+
+    /// A crash in the middle of an append leaves the room's last line torn,
+    /// and settling the Space fails over it. The desk still opens.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_room_with_a_torn_last_line_still_boots() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let held = RoomLock::take(root).unwrap();
+        std::fs::write(
+            root.join("room.jsonl"),
+            concat!(
+                r#"{"kind":"setting","id":"theme","value":"dark"}"#,
+                "\n",
+                r#"{"kind":"persona","id":"torn","backendId":"cur"#,
+            ),
+        )
+        .unwrap();
+        let booted = boot(root, &held, Backend::File, None).await.unwrap();
+        // The room is held read-only for this run, so no Space was chosen
+        // for it on the way up.
+        assert!(crate::spaces::current(&booted.desk.unwrap().log).is_none());
+        std::net::TcpStream::connect(("127.0.0.1", booted.port)).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

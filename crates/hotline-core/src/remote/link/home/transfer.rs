@@ -131,8 +131,8 @@ impl Remote {
         let _policy = room.policy_update_lock().lock_owned().await;
         let _idle = quiet(&room).await?;
         let log = &self.agents()?.log;
-        self.check_plan(&record.plan, true)?;
         if record.phase == Phase::Prepared {
+            self.check_plan(&record.plan, true)?;
             self.consented(&record.plan)?;
             memory::selected(
                 log,
@@ -166,7 +166,9 @@ impl Remote {
             record.phase = Phase::Retiring;
             self.save_move(record)?;
             // The write barrier and idle gate are held. No session loses
-            // authority on a reversible failure, and siblings keep theirs.
+            // authority on a reversible failure. Only the selected lose
+            // theirs here; the desk-wide barrier holds every sibling still
+            // until the release is saved below.
             for id in pack.teammate_ids() {
                 room.invalidate(&id)?;
             }
@@ -175,7 +177,7 @@ impl Remote {
             return Err(INVALID.into());
         }
         let _members = crate::members::hold_updates();
-        self.check_plan(&record.plan, true)?;
+        self.finishing(&record.plan)?;
         log.fence_retired(Some(&record.ids));
         self.payload(&record.plan)?.retire(
             log,
@@ -190,7 +192,37 @@ impl Remote {
         // reply never hands these teammates back to the old Home.
         record.release = Some(self.sign_home(&record.plan, "release")?);
         record.phase = Phase::Released;
-        self.save_move(record)
+        self.save_move(record)?;
+        // Every selected identity is tombstoned and fenced, and the saved
+        // journal fences them again at each start before any work
+        // (`load_home_fence`). The siblings need not wait on the peer.
+        if record.plan.selection.is_some() {
+            clear(&self.root, BARRIER)?;
+            room.home_changed();
+        }
+        Ok(())
+    }
+
+    /// What finishing a retirement already begun must still prove: this
+    /// desk is the plan's source in the same Space. The tombstones are
+    /// irreversible and the only way on is this move, so the destination's
+    /// presence, the comms switch or a held restore cannot stop it, and a
+    /// desk that waited on them would hold every sibling still. A legacy
+    /// whole-desk move keeps its full check under its desk-wide barrier.
+    fn finishing(&self, plan: &HomePlan) -> Result<(), String> {
+        let Some(selection) = &plan.selection else {
+            return self.check_plan(plan, true).map(drop);
+        };
+        let (space, members, key) = self.membership().ok_or(INVALID)?;
+        let me = pin(members.trusts(&key).ok_or(INVALID)?);
+        if space.id != selection.space
+            || members.root() != plan.root
+            || me != plan.from
+            || me.desk != self.status_desktop_id()
+        {
+            return Err(INVALID.into());
+        }
+        Ok(())
     }
 
     fn complete(&self, record: &Journal, certificate: &Certificate) -> Result<(), String> {
@@ -375,6 +407,22 @@ impl Remote {
                 // A barrier saved before the intent cannot have changed
                 // any stream. Both endpoint journals are still reversible.
                 clear(&self.root, BARRIER)
+            }
+            // Stopped between saving the release and lifting the barrier.
+            // The saved journal already fences the moved ids, and the
+            // tombstones prove their retirement finished.
+            Phase::Released if record.plan.selection.is_some() => {
+                let events = self
+                    .agents()?
+                    .log
+                    .try_load_strict(&crate::log::StreamId::Room)
+                    .map_err(|_| IO)?;
+                if !moves::protects(&events, &record) {
+                    return Err(IO.into());
+                }
+                clear(&self.root, BARRIER)?;
+                self.home_sessions()?.home_changed();
+                Ok(())
             }
             Phase::Released => Ok(()),
             Phase::Sending => Err(INVALID.into()),

@@ -601,3 +601,149 @@ async fn sibling_reminders_work_after_a_failed_checkpoint_and_a_successful_move(
         }
     }
 }
+
+/// The turns a teammate finished, counted on its own tape. A restarted
+/// desk's scripted agent reuses its reply ids, so the turns are counted.
+fn turns(d: &Linked, who: &str) -> usize {
+    d.log
+        .load(&StreamId::Tape(who.into()))
+        .iter()
+        .filter(|e| e["kind"] == "turn")
+        .count()
+}
+
+/// The sibling takes a turn and its reminder posts; the moved teammate
+/// can do neither, and its rows cannot be written again.
+async fn only_the_sibling_works(d: &Linked, old: &crate::contract::Persona, round: &str) {
+    let before = turns(d, "sibling");
+    d.room.start("sibling").await.unwrap();
+    d.room
+        .prompt("sibling", &format!("Hello {round}"), None, None)
+        .await
+        .unwrap();
+    until("the sibling answers", || turns(d, "sibling") > before).await;
+    let brief = Brief::job(
+        ScheduleKind::Schedule,
+        Some(now_ms() + 1500),
+        None,
+        None,
+        None,
+        round,
+        false,
+    )
+    .unwrap();
+    let job = d.room.schedule_create("sibling", brief, true).unwrap();
+    until("the sibling posts its reminder", || {
+        d.log
+            .load(&StreamId::Tape("sibling".into()))
+            .iter()
+            .any(|e| e["scheduled"]["jobId"] == job.id)
+    })
+    .await;
+    assert!(d.room.start("ada").await.is_err());
+    assert!(
+        d.room
+            .prompt("ada", "Still there?", None, None)
+            .await
+            .is_err()
+    );
+    assert!(crate::room::append_persona(&d.log, old).is_err());
+    let mut revived = job.clone();
+    revived.id = uuid::Uuid::new_v4().to_string();
+    revived.persona_id = "ada".into();
+    assert!(crate::room::append_schedule(&d.log, &revived).is_err());
+    assert!(
+        d.room
+            .schedule_list()
+            .iter()
+            .all(|j| j.persona_id == "sibling")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn siblings_work_while_a_released_move_waits_on_an_unreachable_destination() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    let mut sibling = persona("sibling");
+    sibling.name = "Sibling".into();
+    enrol(&a.log, &sibling);
+    history(&a);
+    let old = crate::room::roster(&a.log)
+        .into_iter()
+        .find(|p| p.id == "ada")
+        .unwrap();
+    let plan = review(&a, &a, &b, "ada").await;
+    let permit = consent(&a, &b, &plan).await;
+    a.remote
+        .home
+        .cut_prepared
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let start = MoveAction::Start {
+        plan: Box::new(plan.clone()),
+        permit,
+    };
+    assert!(command(&a, &a, start).await.is_err());
+    // Retired and released, and the release never sent.
+    a.remote.retire_for_trial(&plan.id).await.unwrap();
+    let to = id(&b);
+    let b = put_to_sleep(b, &[&id(&a)]).await;
+    assert_eq!(a.remote.home_status().unwrap().phase, HomePhase::Committed);
+    assert!(!crate::remote::home_pending(a.root.path()));
+    only_the_sibling_works(&a, &old, "Before the restart").await;
+
+    let a = put_to_sleep(a, &[&to]).await.wake().await;
+    assert_eq!(a.remote.home_status().unwrap().phase, HomePhase::Committed);
+    only_the_sibling_works(&a, &old, "After the restart").await;
+
+    // The destination comes back, and only this move can go on.
+    let b = b.wake_server().await;
+    until("the destination is back", || knows_on(&a, &to, "Bob")).await;
+    // Its owner's approval was held in memory, so it is given again.
+    assert_eq!(consent(&a, &b, &plan).await, "staged");
+    command(&a, &a, MoveAction::Resume { transfer: plan.id })
+        .await
+        .unwrap();
+    assert!(crate::room::roster(&b.log).iter().any(|p| p.name == "Ada"));
+    assert!(crate::room::append_persona(&a.log, &old).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_finishes_retirement_with_comms_off_and_the_destination_away() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    let mut sibling = persona("sibling");
+    sibling.name = "Sibling".into();
+    enrol(&a.log, &sibling);
+    history(&a);
+    let old = crate::room::roster(&a.log)
+        .into_iter()
+        .find(|p| p.id == "ada")
+        .unwrap();
+    let plan = review(&a, &a, &b, "ada").await;
+    let permit = consent(&a, &b, &plan).await;
+    a.remote
+        .home
+        .cut_retire
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let start = MoveAction::Start {
+        plan: Box::new(plan.clone()),
+        permit,
+    };
+    assert!(command(&a, &a, start).await.is_err());
+    assert!(crate::remote::home_pending(a.root.path()));
+    assert!(a.room.working().is_err());
+    let to = id(&b);
+    let b = put_to_sleep(b, &[&id(&a)]).await;
+    a.remote.space_set_comms(false).unwrap();
+    let a = put_to_sleep(a, &[&to]).await.wake().await;
+    assert!(!crate::remote::home_pending(a.root.path()));
+    assert_eq!(a.remote.home_status().unwrap().phase, HomePhase::Committed);
+    only_the_sibling_works(&a, &old, "Comms off").await;
+
+    a.remote.space_set_comms(true).unwrap();
+    let b = b.wake_server().await;
+    until("the destination is back", || knows_on(&a, &to, "Bob")).await;
+    assert_eq!(consent(&a, &b, &plan).await, "staged");
+    command(&a, &a, MoveAction::Resume { transfer: plan.id })
+        .await
+        .unwrap();
+    assert!(crate::room::roster(&b.log).iter().any(|p| p.name == "Ada"));
+}

@@ -1606,17 +1606,11 @@ in the picker), `personaAccess` (`mobile.persona_access`),
 (`browser.take_over`, `browser.hand_back`, `browser.input`, `browser.step`
 and `browser.go`), and, when the desk can take
 calls, the voice capabilities ([Voice calls](#voice-calls)). The desk's own
-window, the owner's phone and a desktop paired as owner get `deskAsks`
-(the `deskAsks` view and `desks.answer`: the cards of teammates on other
-desks asking to work on this one; a card's `action` is the tool, `shell`,
-`ls`, `read`, `grep`, `glob`, `write` or `edit`, and its `reach` says
-where it would run, `workspace` in the teammate's own folder or `machine`
-anywhere on the desk; a Recent activity row in `desks.access` carries the
-same `reach`). A paired desktop's `desks.answer`
-takes `deny` and `once` only, and nothing for an ask its own teammate
-made. `desks.work` (`{mode}`: `always`, `ask` or `never`; no `mode`
-reads it) is the one setting, the desk's window's and the owner's
-phone's only; `always` on `desks.answer` sets it. An owner's and a
+window, the person's phone and a desktop of the Space opening the desk as
+owner get `deskAsks` and, from this version, `deskWork`: the setting
+"Teammates on other desks can work here", the cards of teammates on other
+desks asking to work on this one, and its Recent activity, all in
+[Teammates on other desks](#teammates-on-other-desks). An owner's and a
 companion's hello add `browserStream` where the desk's browser is a live
 screen (a server whose helper streams its pages): a teammate's browser opens
 at `/v2/browser/{personaId}/ws` in the computer viewer's protocol, which only
@@ -2140,6 +2134,79 @@ an aside that came from there has it as `from.thread`, and only that desk can
 open or resolve it. A `ThreadSummary` for such a
 pair is listed with this desk's teammate as `personaId` and names the other
 in `withName` ("Lou on grizzly").
+
+## Teammates on other desks
+
+Every desk, desktop or server, keeps one setting, "Teammates on other desks
+can work here", and raises a card for each teammate on another desk that asks
+while it says Ask every time. The person's clients show the cards and answer
+them on the desk that is worked on, over their own seat there; the asking
+desk never carries a card or an answer. Decided 2026-12-15: a server hosts
+this work as a desktop does, and the person sets every desk's setting from
+any desktop of the Space or a phone.
+
+Seats. The desk's own window (`Seat::Desk`), the person's phone
+(`PhoneOwner`) and a desktop of the Space opening the desk as owner
+(`DesktopOwner`) may send every command and read every view here. A
+companion phone, a pre-kinds owner grant and any link are refused:
+`desks.answer` and `desks.activity` with "Answer this from a desktop of the
+Space or from your own phone.", `desks.work` with "Change this from a
+desktop of the Space or from your own phone.", a view as forbidden.
+
+Hello capabilities, for those seats only:
+
+- `deskAsks` (since 0.53.0-beta.5): the `deskAsks` view, `desks.answer`
+  and `desks.work`. Unchanged.
+- `deskWork` (new): `desks.work` answers `DeskWork` with `by` and `at`,
+  and any of the three seats may set it; `desks.answer` takes `always`
+  from any of them; the first answer wins; the `deskAnswers` view and
+  `desks.activity`. A desk without `deskWork` is older: read `desks.work`
+  as `{mode}` alone, and do not send `desks.activity` or subscribe to
+  `deskAnswers` (it refuses both). A Beta 5 desk refuses `desks.work`
+  and `always` from a desktop's seat.
+
+| cmd | params | result |
+| --- | --- | --- |
+| `desks.work` | `{}` reads; `{mode}`, `mode` one of `always`, `ask`, `never`, sets | `DeskWork` `{mode, by?, at?}`: the setting now, with the name of the window, phone or desktop that last chose it and when (ms), as this desk recorded it. `by` and `at` are absent until someone has chosen, and from an older desk. Setting it to `always` answers every waiting card `always`, `never` answers them `deny`, and either is recorded in `deskAnswers` |
+| `desks.answer` | `{ask, answer}`, `ask` a `DeskAsk.id`, `answer` one of `deny`, `once`, `always` | `null`. `deny` refuses what waits behind the card; `once` runs the one operation shown; `always` sets the setting to Always allow, which runs everything waiting. The first answer wins: an answer to a card already answered is refused with "<by> answered this already: <Deny \| Allow once \| Always allow>.", one to a card that is gone with "This request is no longer waiting." `always` while the setting is not Ask every time is refused with the second |
+| `desks.activity` | `{}`, or `{before: {at, id}}` from the last row of the page before | `DeskActivity` `{rows: DeskOutcome[], more}`: Recent activity, newest first, at most 20 rows; `more` says an older page follows. Each row is `{id, name, deskName, text?, directory?, action, state, at, reach}` as in `desks.access`; only the 20 newest keep what ran (`text`); older rows keep their tool, outcome and time. `before` takes exactly `at` and `id`; anything else in it is refused |
+
+| view | items |
+| --- | --- |
+| `deskAsks` | `DeskAsk[]`, one per teammate with operations waiting, oldest first: `{id, deskId, personaId, name, deskName, action, text, directory?, pattern?, removed?, added?, more, at, reach}`. Unchanged; snapshots only. A card leaves the list when it is answered, expires, or its teammate leaves |
+| `deskAnswers` | `DeskAnswered[]`, the last 16 answers, oldest first: `{id, deskId, personaId, answer, by, at}`, `id` the card's. Snapshots only. A client still showing a card whose id appears here says who answered it and how, and offers no keys |
+
+Who could answer. A seat holding a `deskAsks` subscription counts as
+connected to answer; with none, a desk that has phones to notify counts as
+`push`; otherwise `nobody`. A desk on Ask every time with nobody connected
+still raises the card and waits its five minutes; a phone that gets the
+desk's notifications is sent one. A client needs nothing new for this.
+
+Across a link (`federation.mcp`, JSON-RPC inside the desks' link):
+
+- Link feature `desk-host-v1`, in `federation.roster`'s `features`: this
+  desk hosts work from another desk whatever kind it is, and names who
+  could answer. An asking desk sends nothing to a server without it and
+  lists it "It is a Hotline Server too old to host teammates' work. It
+  needs a Hotline update."
+- `tools/list`, to an asker whose roster says `desk-host-v1`, answers
+  `result._meta.work.ask` (`connected`, `push` or `nobody`) beside
+  `result._meta.work.tools` while the setting is Ask every time. It is
+  absent under Always allow, and for an older asker.
+- A `tools/call` whose card waited five minutes with nobody connected the
+  whole time is refused, to an asker with `desk-host-v1`, with "Nobody who
+  could answer was connected to that desk, so nothing ran. Tell the
+  person: they answer on a desktop of the Space or on their phone." An
+  older asker hears "Nobody answered on that desk, so nothing ran. Tell
+  the person, then try again when they ask." as before.
+- Never allow is still refused with the sentence it always had, "That
+  desk does not let teammates on other desks work there. The person can
+  change that in Settings, under Devices, on that desk."; an asking desk
+  of this version tells its teammate "... in Settings, under Devices, on
+  any desktop of the Space, or from their phone." instead.
+
+Nothing a link sends reads or changes the setting, answers a card or reads
+Recent activity.
 
 ## Voice calls
 

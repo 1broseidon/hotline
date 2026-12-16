@@ -2029,14 +2029,35 @@ to do things on THIS computer, including editing, shell, etc. Let the user
 decide the risk between allow/ask/never." It replaces the form that
 granted one folder to one teammate with a mode and two switches each.
 
-Settings → Devices has one row in this desk's own group, "Teammates on
-other desks can work here", with one picker: Always allow, Ask every
-time, Never allow. A desktop starts on Ask every time. The setting covers
-every teammate on every other desk of the same Space: there is no list of
-teammates and no list of folders. Under it, a teammate on another desk
-can list, read, search, write and edit files anywhere this desk's user
-can, and run commands, with the `desk_` tools. A server is not offered
-and has no row: only a desktop has a person at it.
+Decided again 2026-12-15, for servers: "The server needs a client and the
+clients should supply the cards. Same set of permissions. Any desk
+settings should be able to configure all devices in the space (as an
+owner)." A Hotline Server is a desk with no screen, run from the person's
+phone or a desktop of the Space, and it works the same as any desk. This
+reverses two rules of 0.53.0-beta.5: a server is no longer never worked
+on, and the setting is no longer changed only at the desk itself.
+
+Every desk of a Space, desktop or server, has the setting "Teammates on
+other desks can work here", with three choices: Always allow, Ask every
+time, Never allow. Each desk keeps and enforces its own. A new desk
+starts on Ask every time, and a desktop that already chose keeps its
+choice. The setting covers every teammate on every other desk of the same
+Space: there is no list of teammates and no list of folders. Under it, a
+teammate on another desk can list, read, search, write and edit files
+anywhere that desk's user can, and run commands, with the `desk_` tools.
+
+Settings → Devices shows it under each desk of the Space, as a row set in
+under the desk's own row, with one picker and a line that names the desk:
+"Open files, edit them and run commands on Powerhouse." The window reads
+and changes each desk's setting on that desk, over its own seat there:
+this computer's own window for this desk, an owner's seat for every other
+desk of the Space. The person's phone does the same. A desk this window
+cannot ask now shows the setting it said last, read only, with one
+sentence why: it is offline; it needs a Hotline update before it can be
+changed from here (a desktop from before this); it needs a Hotline update
+before teammates on other desks can work there (a server from before
+this, shown as Never allow, which is what it does); or this window cannot
+open it. A Space of one desk shows no row: nobody is on another desk.
 
 Never allow: the desk does not list itself, and a request is refused with
 one sentence that says where the setting is. It ends running operations
@@ -2058,30 +2079,54 @@ edit's `replace_all`, a command's `timeout_seconds`.
 
 Always allow: any teammate on any other desk of the Space works with no
 card. While it is selected the line under the row says so in full: "Any
-teammate in Dev Space can open files and run commands here without
-asking." There is no confirm dialog. Everything is still recorded in
+teammate in Dev Space can open files and run commands on Powerhouse
+without asking." There is no confirm dialog. Everything is still recorded in
 Recent activity.
 
-The card stands in the Needs you line of every conversation in the
-windows that may answer it, and the owner's phone is sent one notice a
-card, at most one every 30 seconds about one teammate. There is one card
+The card is the worked-on desk's, and the person's clients show it: the
+desk's own window if it has one, the window of every desktop of the
+Space that holds an owner's seat on it, and the person's phones. It
+stands in the Needs you line of every conversation in those windows, and
+the phones are sent one notice a card, at most one every 30 seconds about
+one teammate. A server has no window, so its cards are only ever on
+other screens. There is one card
 a teammate: while it waits, that teammate's other requests wait behind it
 and the card counts them. Deny refuses what waits. Allow once runs the
 one operation shown, and the next one asks again. Always allow on the
-card sets this desk's picker to Always allow: it is the same setting, not
+card sets that desk's picker to Always allow: it is the same setting, not
 a grant to that teammate, and it lets through everything that waits on
-any card. A card waits five minutes, since the person is often on a phone
-or away from the desk, and then the tool says nobody answered. For a
+any card. The first answer wins. Every other window and phone still
+showing the card says, for a moment and with no keys, who answered and
+how ("George's iPhone answered: Allow once."), and the desk refuses a
+later answer to the same card with the same words, so nothing runs twice.
+A card waits five minutes, since the person is often on a phone or away
+from the desk, and then the tool says nobody answered.
+
+When nobody of the person's is connected to answer (no window or desktop
+watching the desk's cards, no phone connected to it), the card still
+waits its five minutes for one to appear, and a phone that gets the
+desk's notifications is still sent its notice. `desk_list` says so
+before the teammate asks: "Nobody of the person's is connected to it now.
+Its ask goes to their phone and waits up to five minutes for an answer."
+where a phone gets the notices, and, where none does, that it cannot work
+there now because nobody who could answer is connected, so the teammate
+tells the person. A request that waited the five minutes with nobody
+connected the whole time is refused with "Nobody who could answer was
+connected to that desk, so nothing ran.", which the teammate can pass on. For a
 minute after a Deny or an unanswered card, that teammate's next request
 is refused with no card and no notice.
 
-Who may answer follows who may change the setting. The desk's own window
-and the owner's phone change the setting, so they have all three keys.
-The window of another desktop paired as owner is another computer: it may
-Deny or Allow once and is not offered Always allow. The asking desk's own
-window shows the card with no keys and says where to answer, and its seat
-is refused: the asking desk is often exactly such a paired desktop, and a
-desk must not allow itself.
+Who may answer is who may change the setting: the person's own seats,
+each proved by its device. That is the desk's own window, the person's
+phone, and any desktop of the Space opening the desk as owner, and each
+has all three keys. The window of the desk the asking teammate runs on is
+one of them: its person is the owner, and the card shows there with its
+keys like anywhere else. One guard stays: nothing running as a teammate
+answers. A teammate has no tool that answers a card or changes the
+setting, a desk's link to another desk and its teammate-only link are
+refused both, and a server never holds a seat on another desk. Beta 5
+kept Always allow to the desk's own window and the phone; that is gone,
+and docs/security.md says what it widens.
 
 A change of the picker takes effect for operations that have not started.
 From Always allow to Ask every time, an operation already let through
@@ -2130,20 +2175,33 @@ desk's name in a window on another computer), and a walled call shows
 the folder as where it starts. Recent activity says the same after the
 desk in each row's tag.
 
-Recent activity stands under the picker and says what ran: the teammate
+Recent activity says what ran: the teammate
 and its desk, the command or the file tool's path on one line, how it
 ended and when, with the whole text and the command's directory one press
 away. An operation is recorded once it was permitted, by a card or by
 Always allow; a request that was denied or not answered leaves no record.
 The text is cut to 500 characters and kept for the 20 operations the list
 shows, in `desk-operations.sqlite3` in the desk's data folder, readable
-by its owner alone. It is in no backup and not in the room log, no peer's
-request is answered from it, and only the desk's own window reads it.
+by its owner alone. It is in no backup and not in the room log, and no
+peer's request is answered from it. The person's seats read it, a page of
+twenty at a time, newest first: Settings → Devices opens a desk's Recent
+activity from its row's menu, and the phone reads it the same way. Its
+head says who last chose the setting and when, from the newest twenty
+changes the desk keeps beside the operations.
 The journal's other rows stay ids and outcomes, the newest 2,000 and
 none older than 90 days.
 
 Both desks must announce `desk-tools-v1`. A desk from before it is
-listed by `desk_list` as needing a Hotline update and is sent nothing.
+listed by `desk_list` as needing a Hotline update and is sent nothing. A
+server must also announce `desk-host-v1`: a server from before it never
+hosts work, so it is listed as a Hotline Server too old to host
+teammates' work, and is sent nothing.
+
+`desk_list` gives every desk it cannot work on its true reason: offline;
+not on this Space's list of desks as the asking desk has it;
+cross-desk communications off; needs a Hotline update; a server too old
+to host work; Never allow; nobody connected who could answer; or, only
+when that is what happened, "It did not answer."
 A desk that also announces `desk-reach-v1` reads the reach; one that
 does not would refuse `_meta` and reach anywhere, so it is sent only a
 teammate with Whole machine on, saying nothing, and a teammate with it

@@ -5863,35 +5863,62 @@ model would choose to use the tools.
 
 ### Working on another desk
 
-- One setting on the desk that is worked on: Always allow, Ask every
-  time, Never allow. A desktop starts on Ask every time. `desks.work`
-  changes it for this desk only, and only from the desk's own window or
-  the owner's phone. A desktop paired as owner, a companion phone, an
-  older owner grant and a linked desk are refused. A server reads as
-  Never allow and refuses any other value from everyone. No frame on a
-  desk link reads or writes the setting.
+- One setting on the desk that is worked on, desktop or server: Always
+  allow, Ask every time, Never allow. A new desk starts on Ask every
+  time, and a desktop that chose before keeps its choice. Each desk keeps
+  it in its own `desk-work.json` and enforces it alone. `desks.work`
+  reads and changes it from the person's own seats on that desk: its own
+  window, the person's phone, and any desktop of the Space that opens it
+  as owner, each proved by its device's key and admission (decided
+  2026-12-15: "Any desk settings should be able to configure all devices
+  in the space (as an owner)."). A companion phone, an older owner grant,
+  a linked desk and a desk's teammate-only link are refused, and a server
+  never holds a seat on another desk. No frame on a desk link reads or
+  writes the setting. The desk records each change with the name of the
+  seat that made it and when, the newest twenty.
 - Always allow trusts every teammate on every desk in the Space: any of
   them opens files and runs commands on this desk as its user, with no
   card. There is no confirm dialog; the row says so in one sentence
   while it is selected.
 - Under Ask every time the source of every permit is the person's answer
   to a card on the desk that is worked on. The asking desk never carries
-  the card or the answer: a window reads it from the worked-on desk over
-  its own seat there. Always allow on a card sets the setting, so only a
-  seat that may change the setting may press it:
+  the card or the answer: a window or phone reads it from the worked-on
+  desk over its own seat there. Every seat of the person's that is
+  connected is offered the card; the first answer wins, the others are
+  told who answered, and a later answer to the same card is refused with
+  that, so nothing runs twice. Always allow on a card sets the setting,
+  and every seat that may change the setting may press it:
 
-  | Seat on the worked-on desk | Deny | Allow once | Always allow | The setting | Recent activity, Stop |
-  |---|---|---|---|---|---|
-  | The desk's own window | yes | yes | yes | yes | yes |
-  | The owner's phone | yes | yes | yes | yes | no |
-  | A desktop paired as owner, not the asking desk | yes | yes | no | no | no |
-  | A desktop paired as owner that is the asking desk, or whose key is unknown | no | no | no | no | no |
-  | An older owner grant, a companion phone, a linked desk | no | no | no | no | no |
+  | Seat on the worked-on desk | Deny | Allow once | Always allow | The setting | Recent activity | What runs now, Stop |
+  |---|---|---|---|---|---|---|
+  | The desk's own window | yes | yes | yes | yes | yes | yes |
+  | The person's phone | yes | yes | yes | yes | yes | no |
+  | A desktop of the Space opening it as owner, the asking desk's included | yes | yes | yes | yes | yes | no |
+  | An older owner grant, a companion phone, a linked desk, a teammate-only link | no | no | no | no | no | no |
 
-  A paired desktop is another computer, and the asking desk is often
-  exactly such a desktop. So its seat never changes the setting, and a
-  pairing whose key is the asking desk's linked key answers nothing: a
-  compromised asking desk cannot raise a card and allow itself.
+  One guard stays from Beta 5: nothing running as a teammate answers. A
+  teammate has no tool that answers a card or changes the setting, and
+  every link seat is refused. Beta 5 also kept Always allow to the desk's
+  own window and the phone, and refused the asking desk's own window
+  outright. Both are gone: the asking desk's window belongs to the same
+  person, and a server has no window of its own, so its cards are always
+  answered on another device.
+- What that widens. A person at any desktop of the Space, or anyone who
+  has that desktop unlocked, can give every teammate in the Space
+  standing shell access to every desk there, servers included, without
+  touching the server: one press of Always allow, or the picker under
+  the server's row. What still bounds it: only the person's own seats can
+  do it, each checked against the Space's signed list on the desk that
+  is worked on; a stolen or lost desktop is removed from the Space as
+  lost or compromised and its seat is refused at once; every change is
+  recorded on the desk with who made it, and Recent activity says what
+  ran; and Never allow on a desk refuses at once and ends what runs.
+- With nobody of the person's connected to a desk on Ask every time, its
+  card waits five minutes for one to connect, a phone that gets its
+  notices is sent one, and then the request is refused saying nobody who
+  could answer was connected. `desk_list` says so first, from the
+  desk's own count of watching seats and push targets
+  (`_meta.work.ask` in its listing).
 - A teammate on another desk has the seven tools of the desk's own loop
   and nothing else: `ls`, `read`, `grep`, `glob`, `write`, `edit`,
   `shell`. A call names one and carries only arguments that tool names.
@@ -5935,8 +5962,9 @@ model would choose to use the tools.
   characters and its folder, or a file tool's path, for permitted
   operations only and only the 20 the list shows. It is a table of
   `desk-operations.sqlite3` in the worked-on desk's data folder, mode
-  0600, outside the backup allowlist and the room log. `desks.access`,
-  the desk's own window's command, is its only reader; a peer's status
+  0600, outside the backup allowlist and the room log. `desks.access`
+  (the desk's own window) and `desks.activity` (the person's seats, a
+  page of twenty at a time) are its only readers; a peer's status
   request reads another table.
 - Folder grants from earlier builds are not honoured. `desk-access.json`
   stays on disk and is never read: the setting alone decides.
@@ -5954,10 +5982,10 @@ model would choose to use the tools.
   joining the Space later is covered too. The desk verifies the peer
   desk and its admission, not which model or prompt is behind the
   teammate, so a prompt injection on any desk of the Space reaches a
-  desk on Always allow. The default, Ask every time, lists every desktop
+  desk on Always allow. The default, Ask every time, lists every desk
   in a Space to its teammates, and each ask can interrupt the person. An
-  answer from the phone can set Always allow: it is the first standing
-  permission a phone can give. Output returns to the teammate's
+  answer from the phone or from any desktop of the Space can set Always
+  allow, on a server too. Output returns to the teammate's
   conversation and its provider. A command line kept for Recent activity
   can hold a secret the teammate typed into it. The refusal after a Deny
   and the push floor are kept in memory, so a restart forgets them. A
@@ -5966,7 +5994,7 @@ model would choose to use the tools.
 
 | Invariant | Test |
 |---|---|
-| A desktop starts on Ask every time, nothing runs before an answer, and a server is never worked on | `remote/tests/link/members/project/work.rs` `a_desktop_starts_on_ask_every_time_and_a_server_is_never_worked_on`; `remote/link/project/work.rs` `a_desktop_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never` |
+| Every desk starts on Ask every time, a server too, and nothing runs before an answer | `remote/tests/link/members/project/work.rs` `every_desk_starts_on_ask_every_time_a_server_too`; `remote/link/project/work.rs` `every_desk_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never` |
 | Never allow refuses in one sentence, lists nothing, records nothing and ends a waiting card | `remote/tests/link/members/project/work.rs` `never_allow_refuses_in_one_sentence_and_the_desk_is_not_listed` |
 | Ask every time raises one card a teammate; Allow once runs only what it showed, and the next asks again | `remote/tests/link/members/project/work.rs` `ask_every_time_raises_one_card_a_teammate_and_allow_once_runs_only_what_it_showed` |
 | Deny refuses what waits, is refused again for a minute with no card, then asks again; nothing denied is recorded | `remote/tests/link/members/project/work.rs` `deny_refuses_what_waits_cools_for_a_minute_and_then_asks_again` |
@@ -5975,8 +6003,15 @@ model would choose to use the tools.
 | Always allow raises no card, Recent activity says what ran, and back on Ask every time a read asks like a command | `remote/tests/link/members/project/work.rs` `always_allow_set_in_settings_raises_no_card_and_recent_says_what_ran` |
 | A change to Ask every time or Never allow holds for what has not started; Never allow ends a running command and Ask every time lets it finish | `remote/tests/link/members/project/work.rs` `changing_the_setting_stops_what_was_let_through_but_not_started_and_never_ends_a_running_command` |
 | Nothing a linked desk sends changes the setting or answers its own card | `remote/tests/link/members/project/work.rs` `nothing_a_linked_desk_sends_changes_the_setting_or_answers_its_own_card` |
-| A paired desktop never answers Always allow, and the asking desk's pairing answers nothing | `remote/tests/link/members/project/work.rs` `a_paired_desktop_never_answers_always_or_its_own_teammates_ask` |
-| Only the desk's window and the owner's phone change the setting; a companion, an older grant and a link reach neither it nor a card | `wire/tests/kinds.rs` `working_on_another_desk_is_set_and_answered_only_by_the_persons_own_seats` |
+| Any seat of the person's answers, the asking desk's window included; the first answer wins, a later one is refused saying who answered, and Always allow is the setting | `remote/tests/link/members/project/work.rs` `any_seat_of_the_persons_answers_the_first_answer_wins_and_always_is_the_setting`; `remote/tests/link/members/project/server.rs` `the_first_answer_wins_across_a_phone_and_a_desktops_window` |
+| Only the desk's window, the person's phone and a desktop of the Space opening it as owner read or change the setting, answer a card or read Recent activity; a companion, an older grant and a link reach none of them | `wire/tests/kinds.rs` `working_on_another_desk_is_set_and_answered_only_by_the_persons_own_seats`; `remote/tests/link/members/project/server.rs` `a_link_a_companion_and_a_teammate_never_answer_set_or_read_a_servers_work` |
+| A server hosts each of the seven tools under Ask every time, its card answered from the person's phone | `remote/tests/link/members/project/server.rs` `a_server_hosts_each_tool_under_ask_with_the_owners_phone_answering` |
+| A desktop of the Space changes a server's setting from its window, the change is recorded with its name, and it survives a restart | `remote/tests/link/members/project/server.rs` `an_owners_desktop_sets_a_servers_setting_from_its_window_and_it_survives_a_restart` |
+| Never allow on a server refuses with its reason | `remote/tests/link/members/project/server.rs` `never_allow_on_a_server_refuses_with_its_reason` |
+| With nobody of the person's connected, a card waits for one, `desk_list` says so, and the refusal says who was missing | `remote/tests/link/members/project/server.rs` `with_nobody_of_the_persons_connected_the_ask_waits_for_one_then_says_who_was_missing`; `remote/tests/link/members/project/work.rs` `a_desktop_whose_window_is_closed_with_no_phone_is_listed_as_nobody_there_to_ask` |
+| With Whole machine off a teammate stays in its own folder on a server | `remote/tests/link/members/project/server.rs` `with_whole_machine_off_a_teammate_stays_in_its_own_folder_on_a_server` |
+| Recent activity on a server is read by the person's seats only, a page at a time, and the setting's changes are kept | `remote/tests/link/members/project/server.rs` `recent_activity_on_a_server_is_read_by_the_persons_seats_a_page_at_a_time`; `hands/journal.rs` `recent_activity_is_read_a_page_at_a_time_and_the_settings_changes_are_kept` |
+| A server too old to host is named and sent nothing, and an asker from before this hears the sentence it knows | `remote/tests/link/members/project/server.rs` `a_server_too_old_to_host_is_named_and_sent_nothing_and_an_older_asker_hears_the_old_sentence` |
 | The card carries each tool's call (command and folder, path, pattern, a write's text, an edit's two texts), what it showed is what changed, and a command or a change too long to read raises no card | `remote/tests/link/members/project/work.rs` `the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refused`; `hands.rs` `a_call_too_long_to_read_on_a_card_is_refused_whole` |
 | A call is one of the seven tools with only its own arguments; the earlier actions are refused | `hands.rs` `a_call_is_one_of_the_seven_tools_with_only_its_own_arguments` |
 | Each of the seven tools answers across the link as the desk's own loop would, refusals included | `remote/tests/link/members/project/work.rs` `each_of_the_seven_tools_answers_across_the_link_as_the_desks_own_loop_would` |
@@ -5988,6 +6023,55 @@ model would choose to use the tools.
 | A bounded pipe keeps only its end while it is read | `hotline-tools/src/shell/tests.rs` `a_bounded_pipe_keeps_only_its_end_while_it_is_read` |
 | No file tool reads, lists, searches or changes Hotline's own files, on any setting and before any card | `remote/tests/link/members/project/work.rs` `hotlines_own_files_are_not_read_or_changed_by_a_file_action` |
 | What ran is kept cut, for the listed operations only, in a file of the owner's alone | `hands/journal.rs` `what_ran_is_kept_cut_for_the_listed_operations_only_in_a_file_of_the_owners_alone` |
+
+### A server that hosts teammates' work
+
+A Hotline Server runs as the systemd unit's `User=`: the `hotline` service
+account, with `HOME=/var/lib/hotline` and its room in
+`/var/lib/hotline/room`, or the account the installer chose
+(`docs/serve.md`). Work from another desk runs as that user, never root.
+With Whole machine on, a teammate reaches what that user reaches and its
+paths start in that `HOME`; with it off, it works in
+`<room>/workspaces/<desk>%2F<teammate>` and its commands run in
+bubblewrap, or not at all where bubblewrap cannot run (a container
+without user namespaces, a host without it installed), where the server
+lists the file tools without `shell`. Nothing here adds a privilege the
+account did not have; it lends the account.
+
+Threats, most serious first:
+
+1. Whole machine on a server on Always allow. The service account owns
+   the room. The file tools refuse its data folder, but a command does
+   not: it can read the room's keys and, with `--store file`, every
+   secret under `<room>/secrets/`, rewrite `desk-work.json`, and act as
+   the server. On a server shared with other people, run under the
+   person's own account, it reaches their home too. Keep such a server
+   on Ask every time, or keep teammates' Whole machine off, which walls
+   them in their own folder.
+2. A public server on Always allow. Reaching it still takes a desk of the
+   Space: a signed admission, a live link and a teammate on that desk's
+   roster. The public listener changes none of that. But a prompt
+   injection that reaches any teammate on any desk of the Space reaches
+   the server's shell with no card, and a server answers on the
+   internet with its secrets beside it.
+3. A stolen or unlocked owner desktop. Its window can set every desk of
+   the Space to Always allow, servers included, answer every card, and
+   read every desk's Recent activity. Remove it from the Space as lost or
+   compromised: every desk refuses its seat from then on. The change is
+   recorded on each desk with that desktop's name.
+4. A compromised teammate, or a model following an injected prompt. It
+   can ask; it cannot answer, set, or read the record, since no tool does
+   and every link seat is refused. Under Ask every time each operation is
+   on a card, and Deny cools it for a minute. With Whole machine on and
+   a shell on its own desk, it can read that desk's own keys and stand in
+   for that desk's window, which is the person's seat: the guard "nothing
+   running as a teammate answers" holds for what Hotline offers a
+   teammate, not against a teammate that already runs commands as the
+   person on a desktop of the Space.
+5. Older clients. A Beta 5 phone answers and sets as it did. A Beta 5
+   desktop's window answers another desk's card with Deny and Allow
+   once, as it did, and has no row for another desk's setting. A Beta 5
+   server never hosts: callers name it as too old and send nothing.
 | With Whole machine off every file tool stays in the teammate's own folder: an absolute path, `..` and a link out are refused, and the desk's setting beside it is out of reach | `remote/tests/link/members/project/reach.rs` `with_whole_machine_off_every_file_tool_stays_in_its_own_folder` |
 | With Whole machine off a command runs in the teammate's folder in the loop's confined shell, or is refused before a card where the desk has none | `remote/tests/link/members/project/reach.rs` `with_whole_machine_off_a_command_runs_in_its_own_folder_in_the_confined_shell` |
 | With Whole machine on a teammate still reaches anywhere, and Never allow refuses both | `remote/tests/link/members/project/reach.rs` `with_whole_machine_on_it_still_reaches_anywhere_and_never_blocks_both` |

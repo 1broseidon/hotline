@@ -105,6 +105,40 @@ A desk that runs as you runs its teammates' tools as you, with your home in
 reach of whatever a teammate is allowed to touch. Use the service account on a
 server that is shared or holds anything you would not hand an agent.
 
+## Teammates on other desks working here
+
+A server hosts work from teammates on other desks of its Space, as a desktop
+does, under the same setting: "Teammates on other desks can work here",
+Always allow, Ask every time (where a new server starts) or Never allow. A
+server has no Settings of its own. Change it from Settings → Devices on any
+desktop of the Space, under the server's row, or from your phone. Under Ask
+every time each request raises a card on your desktops' windows and your
+phones; answer it there. With none of them connected the card waits five
+minutes for one, a phone that gets the server's notifications is sent one,
+and then the teammate is told nobody could answer.
+
+The work runs as the account the desk runs as (`systemctl show -p User
+--value hotline`), never root:
+
+- Whole machine on: anywhere that account can reach, its paths starting in
+  the unit's `HOME`. On the `hotline` service account that is
+  `/var/lib/hotline`, which holds the room; on your own account, your home.
+  The file tools refuse the room, but a command does not: it can read the
+  room's keys and, with `--store file`, its secrets.
+- Whole machine off: in a folder of the teammate's own,
+  `/var/lib/hotline/room/workspaces/<desk>%2F<teammate>`, and a command runs
+  in bubblewrap. Without a working `bwrap` (not installed, or a container
+  without user namespaces) the server offers that teammate the file tools
+  and no shell.
+
+So on a server, keep Ask every time, or keep teammates' Whole machine off,
+unless every teammate in the Space may hold that account. Recent activity,
+opened from the server's row menu on a desktop, says what ran.
+
+A server from before this version never hosts this work. A desk of this
+version lists it as a Hotline Server too old to host teammates' work and
+sends it nothing; update it.
+
 ## Listen and TLS
 
 Choose exactly one local IP and a fixed port. The public URL is where the

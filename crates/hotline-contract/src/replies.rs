@@ -209,9 +209,14 @@ pub enum ViewName {
     #[serde(rename = "computerAccess")]
     ComputerAccess,
     /// The cards of teammates on other desks asking to work on this
-    /// computer. Its own window, the owner's phone and a paired desktop.
+    /// desk. Its own window, the owner's phone and a desktop of the Space.
     #[serde(rename = "deskAsks")]
     DeskAsks,
+    /// The cards answered lately here, with who answered each
+    /// (`DeskAnswered`). The same seats as `deskAsks`, on a desk whose
+    /// hello says `deskWork`.
+    #[serde(rename = "deskAnswers")]
+    DeskAnswers,
 }
 
 /// One row of the roster view: who the teammate is, the last thing either

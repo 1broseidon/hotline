@@ -42,21 +42,52 @@ impl Phone {
         Ok((id, key))
     }
 
-    /// `desks.answer` from this pairing, which is a desktop's.
+    /// `desks.answer` from this owner's seat, a phone's or a desktop's,
+    /// said to be its answer by the name this desk knows it by.
     pub(crate) fn answer_work(
         &self,
         ask: &str,
         answer: crate::contract::DeskAnswer,
     ) -> Result<(), String> {
-        let key = lock(&self.remote.state)
-            .saved
-            .grants
-            .iter()
-            .find(|grant| grant.device.id == self.id)
-            .and_then(|grant| grant.device.public_key.clone())
-            .or_else(|| self.member.clone());
-        self.remote
-            .answer_work_as(ask, answer, Some(key.as_deref()))
+        self.remote.answer_work(ask, answer, &self.shown_name())
+    }
+
+    /// `desks.work` from this owner's seat: the setting, read or set, the
+    /// change recorded under this seat's name.
+    pub(crate) fn desk_work(
+        &self,
+        mode: Option<crate::contract::DeskMode>,
+    ) -> Result<crate::contract::DeskWork, String> {
+        self.remote.desk_work(mode, &self.shown_name())
+    }
+
+    /// What this desk calls the device behind this seat: a paired one by
+    /// the name it paired under; a member of the Space by the person's
+    /// name for that desk here, else the name its record gave it.
+    pub(crate) fn shown_name(&self) -> String {
+        let Some(key) = &self.member else {
+            return lock(&self.remote.state)
+                .saved
+                .all_grants()
+                .find(|grant| grant.device.id == self.id)
+                .map_or_else(
+                    || "A paired device".to_owned(),
+                    |grant| grant.device.name.clone(),
+                );
+        };
+        let linked = self.remote.agents().ok().and_then(|agents| {
+            crate::linked::records(&agents.log)
+                .into_iter()
+                .find(|record| record.key.as_deref() == Some(key.as_str()))
+                .map(|record| record.shown())
+        });
+        linked
+            .or_else(|| {
+                self.remote
+                    .member(key)
+                    .and_then(|member| member.subject.name)
+            })
+            .unwrap_or_else(|| "A device of the Space".to_owned())
     }
 
     pub(crate) fn admit_space_phone(

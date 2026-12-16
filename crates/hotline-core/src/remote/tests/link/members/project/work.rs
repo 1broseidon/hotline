@@ -2,7 +2,7 @@
 //! one setting, the card it raises on Ask every time, and its three answers.
 use super::*;
 use crate::hands::{
-    CHANGE_TOO_LONG, COMMAND_TOO_LONG, WORK_COOLING, WORK_DENIED, WORK_LEFT, WORK_OFF,
+    CHANGE_TOO_LONG, COMMAND_TOO_LONG, WORK_COOLING, WORK_DENIED, WORK_LEFT, WORK_OFF_SHOWN,
     WORK_OWN_FILES, WORK_UNANSWERED,
 };
 
@@ -16,7 +16,7 @@ impl Trial {
     }
 
     fn mode(&self) -> DeskMode {
-        self.studio.remote.desk_work(None).unwrap()
+        self.studio.remote.work_here(None).unwrap()
     }
 
     fn ran(&self) -> String {
@@ -36,7 +36,7 @@ fn spawn(tools: &TeammateTools, args: Value) -> tokio::task::JoinHandle<Result<S
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_desktop_starts_on_ask_every_time_and_a_server_is_never_worked_on() {
+async fn every_desk_starts_on_ask_every_time_a_server_too() {
     let t = Trial::new().await;
     assert_eq!(t.mode(), DeskMode::Ask);
     assert_eq!(t.studio.remote.desk_access().unwrap().mode, DeskMode::Ask);
@@ -51,20 +51,17 @@ async fn a_desktop_starts_on_ask_every_time_and_a_server_is_never_worked_on() {
     t.answer(&card.id, DeskAnswer::Deny).unwrap();
     assert!(asked.await.unwrap().is_err());
     assert_eq!(t.ran(), "");
-    // A server has no person at it to ask, and is never worked on this way.
+    // A server starts the same, and takes every value: it is a desk like
+    // any other, run from the person's other seats.
     let server = server("cleo", "Cleo").await;
-    assert_eq!(server.remote.desk_work(None), Ok(DeskMode::Never));
-    for mode in [DeskMode::Always, DeskMode::Ask] {
-        assert!(server.remote.desk_work(Some(mode)).is_err());
-        assert_eq!(server.remote.desk_work(None), Ok(DeskMode::Never));
+    assert_eq!(server.remote.work_here(None), Ok(DeskMode::Ask));
+    assert!(!server.root.path().join(SETTING).exists());
+    for mode in [DeskMode::Always, DeskMode::Never, DeskMode::Ask] {
+        assert_eq!(server.remote.work_here(Some(mode)), Ok(mode));
+        assert_eq!(server.remote.work_here(None), Ok(mode));
     }
-    assert_eq!(
-        server.remote.desk_work(Some(DeskMode::Never)),
-        Ok(DeskMode::Never)
-    );
-    // Bob's own desk is a server too: Ada on Studio is not listed it.
-    assert_eq!(t.home.remote.desk_work(None), Ok(DeskMode::Never));
-    assert!(t.home.remote.desk_work(Some(DeskMode::Always)).is_err());
+    // Bob's own desk is a server too, on Ask every time.
+    assert_eq!(t.home.remote.work_here(None), Ok(DeskMode::Ask));
     t.home.room.cancel("bob").unwrap();
 }
 
@@ -77,7 +74,7 @@ async fn never_allow_refuses_in_one_sentence_and_the_desk_is_not_listed() {
     assert!(!t.listed(&tools).await);
     for request in [t.run(APPEND), t.read(), t.edit()] {
         let refused = tools.desk(&request).await;
-        assert!(refused.unwrap_err().starts_with(WORK_OFF));
+        assert!(refused.unwrap_err().starts_with(WORK_OFF_SHOWN));
     }
     assert_eq!(t.cards(), []);
     assert_eq!(t.ran(), "");
@@ -93,7 +90,13 @@ async fn never_allow_refuses_in_one_sentence_and_the_desk_is_not_listed() {
     let asked = spawn(&tools, t.run(APPEND));
     t.card().await;
     t.allow(DeskMode::Never);
-    assert!(asked.await.unwrap().unwrap_err().starts_with(WORK_OFF));
+    assert!(
+        asked
+            .await
+            .unwrap()
+            .unwrap_err()
+            .starts_with(WORK_OFF_SHOWN)
+    );
     assert_eq!(t.cards(), []);
     assert_eq!(t.ran(), "");
     t.home.room.cancel("bob").unwrap();
@@ -394,45 +397,64 @@ async fn nothing_a_linked_desk_sends_changes_the_setting_or_answers_its_own_card
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_paired_desktop_never_answers_always_or_its_own_teammates_ask() {
+async fn any_seat_of_the_persons_answers_the_first_answer_wins_and_always_is_the_setting() {
     let t = Trial::new().await;
     let tools = t.begin().await;
     assert!(t.listed(&tools).await);
+    let answered = t.studio.remote.watch_answered();
     let asked = spawn(&tools, t.run(APPEND));
     let card = t.card().await;
-    let asking = linked::confirmed_record(t.studio.room.log(), &id(&t.home))
-        .and_then(|record| record.key)
-        .unwrap();
-    let remote = &t.studio.remote;
-    // No paired desktop changes the setting.
-    for key in [Some("another-desktop"), Some(asking.as_str()), None] {
-        assert!(
-            remote
-                .answer_work_as(&card.id, DeskAnswer::Always, Some(key))
-                .is_err()
-        );
-    }
-    // The asking desk's own pairing, or one with no key to tell, answers
-    // nothing: not even a no.
-    for answer in [DeskAnswer::Once, DeskAnswer::Deny] {
-        assert!(
-            remote
-                .answer_work_as(&card.id, answer, Some(Some(&asking)))
-                .is_err()
-        );
-        assert!(remote.answer_work_as(&card.id, answer, Some(None)).is_err());
-    }
-    assert_eq!(t.cards(), std::slice::from_ref(&card));
-    assert_eq!(t.ran(), "");
-    assert_eq!(t.mode(), DeskMode::Ask);
-    // A third desktop of the person's allows the one thing shown.
-    remote
-        .answer_work_as(&card.id, DeskAnswer::Once, Some(Some("another-desktop")))
+    // The asking desk's own window answers like any other seat of the
+    // person's: "Home" here is the desktop the asking teammate runs on.
+    t.studio
+        .remote
+        .answer_work(&card.id, DeskAnswer::Once, "Home")
         .unwrap();
     assert!(asked.await.unwrap().is_ok());
     assert_eq!(t.ran(), "x");
+    // A second answer, from the same seat or another, changes nothing and
+    // says who answered first; the work ran once.
+    for (answer, by) in [
+        (DeskAnswer::Once, "Ada's phone"),
+        (DeskAnswer::Always, "Ada's phone"),
+        (DeskAnswer::Deny, "Home"),
+    ] {
+        assert_eq!(
+            t.studio.remote.answer_work(&card.id, answer, by),
+            Err("Home answered this already: Allow once.".to_owned())
+        );
+    }
+    assert_eq!(t.ran(), "x");
     assert_eq!(t.mode(), DeskMode::Ask);
-    assert!(!t.studio.root.path().join(SETTING).exists());
+    let last = answered.borrow().last().cloned().unwrap();
+    assert_eq!(
+        (last.id.as_str(), last.answer, last.by.as_str()),
+        (card.id.as_str(), DeskAnswer::Once, "Home")
+    );
+    assert_eq!(last.desk_id, id(&t.home));
+    // Always allow from a seat away from the desk is the setting, recorded
+    // under who chose it, and lets what waits run.
+    let asked = spawn(&tools, t.run(APPEND));
+    let card = t.card().await;
+    t.studio
+        .remote
+        .answer_work(&card.id, DeskAnswer::Always, "Ada's phone")
+        .unwrap();
+    assert!(asked.await.unwrap().is_ok());
+    assert_eq!(t.ran(), "xx");
+    let setting = t.studio.remote.desk_work(None, "Studio").unwrap();
+    assert_eq!(
+        (setting.mode, setting.by.as_deref()),
+        (DeskMode::Always, Some("Ada's phone"))
+    );
+    assert!(setting.at.is_some());
+    assert_eq!(
+        answered
+            .borrow()
+            .last()
+            .map(|done| (done.answer, done.by.clone())),
+        Some((DeskAnswer::Always, "Ada's phone".to_owned()))
+    );
     t.home.room.cancel("bob").unwrap();
 }
 
@@ -456,7 +478,7 @@ async fn the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refus
     );
     t.studio
         .remote
-        .answer_work(&card.id, DeskAnswer::Once)
+        .answer_here(&card.id, DeskAnswer::Once)
         .unwrap();
     assert!(asked.await.unwrap().unwrap().trim().ends_with("inner"));
     // A new file's path and all of its text.
@@ -474,7 +496,7 @@ async fn the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refus
     );
     t.studio
         .remote
-        .answer_work(&card.id, DeskAnswer::Once)
+        .answer_here(&card.id, DeskAnswer::Once)
         .unwrap();
     assert!(asked.await.unwrap().is_ok());
     assert_eq!(
@@ -519,7 +541,7 @@ async fn the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refus
         );
         t.studio
             .remote
-            .answer_work(&card.id, DeskAnswer::Once)
+            .answer_here(&card.id, DeskAnswer::Once)
             .unwrap();
         assert!(asked.await.unwrap().is_ok());
     }
@@ -539,7 +561,7 @@ async fn the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refus
     );
     t.studio
         .remote
-        .answer_work(&card.id, DeskAnswer::Once)
+        .answer_here(&card.id, DeskAnswer::Once)
         .unwrap();
     assert!(asked.await.unwrap().is_ok());
     assert_eq!(
@@ -560,7 +582,7 @@ async fn the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refus
     );
     t.studio
         .remote
-        .answer_work(&card.id, DeskAnswer::Deny)
+        .answer_here(&card.id, DeskAnswer::Deny)
         .unwrap();
     assert!(asked.await.unwrap().is_err());
     t.studio.remote.a_minute_later();
@@ -599,7 +621,7 @@ async fn changing_the_setting_stops_what_was_let_through_but_not_started_and_nev
         t.allow(DeskMode::Always);
         let remote = t.studio.remote.clone();
         t.studio.remote.when_admitted(move || {
-            remote.desk_work(Some(mode)).unwrap();
+            remote.work_here(Some(mode)).unwrap();
         });
         assert!(tools.desk(&t.run(APPEND)).await.is_err());
         assert_eq!(t.mode(), mode);
@@ -614,7 +636,7 @@ async fn changing_the_setting_stops_what_was_let_through_but_not_started_and_nev
     let card = t.card().await;
     let remote = t.studio.remote.clone();
     t.studio.remote.when_admitted(move || {
-        remote.desk_work(Some(DeskMode::Never)).unwrap();
+        remote.work_here(Some(DeskMode::Never)).unwrap();
     });
     t.answer(&card.id, DeskAnswer::Once).unwrap();
     assert!(asked.await.unwrap().is_err());
@@ -674,7 +696,7 @@ async fn an_old_saved_folder_grant_is_not_honoured_and_its_file_is_left_untouche
     assert!(!t.listed(&tools).await);
     for request in [t.read(), t.edit()] {
         let refused = tools.desk(&request).await;
-        assert!(refused.unwrap_err().starts_with(WORK_OFF));
+        assert!(refused.unwrap_err().starts_with(WORK_OFF_SHOWN));
     }
     assert_eq!(fs::read(&file).unwrap(), before);
     // Ask every time: the old grant's "always" answers nothing. The person
@@ -740,7 +762,7 @@ async fn a_teammate_that_leaves_its_roster_while_its_card_waits_is_told_it_left(
     assert!(
         t.studio
             .remote
-            .answer_work(&card.id, DeskAnswer::Once)
+            .answer_here(&card.id, DeskAnswer::Once)
             .is_err()
     );
     assert_eq!(t.ran(), "");
@@ -809,7 +831,7 @@ async fn hotlines_own_files_are_not_read_or_changed_by_a_file_action() {
         assert!(refused.unwrap_err().starts_with(WORK_OWN_FILES));
     }
     // On Ask every time they are refused before a card is raised.
-    t.studio.remote.desk_work(Some(DeskMode::Ask)).unwrap();
+    t.studio.remote.work_here(Some(DeskMode::Ask)).unwrap();
     let before = fs::read(data.join(SETTING)).unwrap();
     for request in &requests {
         let refused = tools.desk(request).await.unwrap_err();
@@ -1020,5 +1042,26 @@ async fn each_of_the_seven_tools_answers_across_the_link_as_the_desks_own_loop_w
         "fn three() {}\n"
     );
     assert_eq!(t.cards(), []);
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_desktop_whose_window_is_closed_with_no_phone_is_listed_as_nobody_there_to_ask() {
+    let mut t = Trial::new().await;
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    t.close_window();
+    let entry = t.entry(&tools).await;
+    assert_eq!(entry["canWork"], false, "{entry}");
+    assert!(
+        entry["why"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nobody who could answer"),
+        "{entry}"
+    );
+    // Always allow asks nobody, so the desk is listed again.
+    t.allow(DeskMode::Always);
+    assert!(t.listed(&tools).await);
     t.home.room.cancel("bob").unwrap();
 }

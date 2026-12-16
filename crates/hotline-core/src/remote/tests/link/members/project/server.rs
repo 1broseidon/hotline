@@ -1,0 +1,575 @@
+//! A Hotline Server hosts a teammate's work as a desktop does (George,
+//! 2026-12-15): the same setting, the same checks, the same tools. It has
+//! no window, so its cards are offered to the person's other seats on it,
+//! their phone and the window of any desktop of the Space, and the first
+//! answer wins.
+use super::*;
+use crate::contract::Reach;
+use crate::hands::{WORK_NOBODY, WORK_OFF_SHOWN, WORK_SERVER_UPDATE, WORK_UNANSWERED};
+
+const MARK: &str = "ran.txt";
+const APPEND: &str = "printf x >> ran.txt";
+
+impl Trial {
+    /// Bob on Home, a desktop, with Whole machine on, working on Cleo's
+    /// server.
+    async fn anywhere_on_server() -> Self {
+        let mut bob = persona("bob");
+        bob.reach = Some(Reach::Machine);
+        Self::on_server(bob).await
+    }
+
+    fn on(&self, tool: &str, args: Value) -> Value {
+        let mut call = args;
+        call["tool"] = json!(tool);
+        call["desk"] = json!(id(&self.studio));
+        call
+    }
+
+    fn ran_on_server(&self) -> String {
+        fs::read_to_string(self.project.path().join(MARK)).unwrap_or_default()
+    }
+
+    /// The cards waiting on the server, read without counting as a seat
+    /// that could answer them.
+    fn waiting_here(&self) -> Vec<DeskAsk> {
+        self.studio.remote.watch_asks().borrow().clone()
+    }
+
+    async fn first_waiting(&self) -> DeskAsk {
+        until("a card waits on the server", || {
+            !self.waiting_here().is_empty()
+        })
+        .await;
+        self.waiting_here().remove(0)
+    }
+}
+
+fn spawn(tools: &TeammateTools, args: Value) -> tokio::task::JoinHandle<Result<String, String>> {
+    let tools = tools.clone();
+    tokio::spawn(async move { tools.desk(&args).await })
+}
+
+/// The card `sub` shows first, once one is there.
+async fn card_on(seat: &mut OwnerSeat, sub: i64) -> Value {
+    seat.until(sub, |cards| {
+        cards.as_array().is_some_and(|cards| !cards.is_empty())
+    })
+    .await[0]
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_hosts_each_tool_under_ask_with_the_owners_phone_answering() {
+    let t = Trial::anywhere_on_server().await;
+    assert_eq!(t.studio.remote.work_here(None).unwrap(), DeskMode::Ask);
+    let mut phone = OwnerSeat::phone(&t.studio, "Ada's phone", DeviceRole::Owner).await;
+    let asks = phone.watch("deskAsks").await.unwrap();
+    let tools = t.begin().await;
+    assert_eq!(
+        t.entry(&tools).await,
+        json!({"name": t.studio_name(), "canWork": true})
+    );
+    let home = dunce::canonicalize(t.project.path()).unwrap();
+    fs::create_dir(home.join("src")).unwrap();
+    fs::write(home.join("src/lib.rs"), "fn one() {}\n").unwrap();
+    let table = [
+        ("ls", json!({"path":"src"}), "lib.rs"),
+        ("read", json!({"path":"src/lib.rs"}), "fn one"),
+        ("grep", json!({"pattern":"one","path":"src"}), "lib.rs"),
+        ("glob", json!({"pattern":"**/*.rs"}), "lib.rs"),
+        (
+            "write",
+            json!({"path":"src/new.rs","content":"fn two() {}\n"}),
+            "",
+        ),
+        (
+            "edit",
+            json!({"path":"src/lib.rs","old_text":"one","new_text":"uno"}),
+            "",
+        ),
+        ("shell", json!({"command":APPEND}), ""),
+    ];
+    for (tool, args, says) in table {
+        let asked = spawn(&tools, t.on(tool, args));
+        // The card reaches the phone, which answers it on the server.
+        let card = card_on(&mut phone, asks).await;
+        assert_eq!(card["action"], tool);
+        assert_eq!(card["deskId"], id(&t.home));
+        phone
+            .command("desks.answer", json!({"ask": card["id"], "answer": "once"}))
+            .await
+            .unwrap();
+        let answer = asked.await.unwrap().unwrap();
+        assert!(answer.contains(says), "{tool}: {answer}");
+        phone
+            .until(asks, |cards| cards.as_array().is_some_and(Vec::is_empty))
+            .await;
+    }
+    assert_eq!(
+        fs::read_to_string(home.join("src/lib.rs")).unwrap(),
+        "fn uno() {}\n"
+    );
+    assert!(home.join("src/new.rs").exists());
+    assert_eq!(t.ran_on_server(), "x");
+    // What ran is recorded on the server, and the phone reads it there.
+    let page = phone.command("desks.activity", json!({})).await.unwrap();
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 7);
+    assert_eq!(rows[0]["action"], "shell");
+    assert_eq!(rows[0]["text"], APPEND);
+    assert_eq!(page["more"], false);
+    phone.close();
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_nobody_of_the_persons_connected_the_ask_waits_for_one_then_says_who_was_missing() {
+    let t = Trial::anywhere_on_server().await;
+    let tools = t.begin().await;
+    // No window, no phone: desk_list says so, and why.
+    let entry = t.entry(&tools).await;
+    assert_eq!(entry["canWork"], false, "{entry}");
+    assert!(
+        entry["why"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nobody who could answer its ask is connected to it now"),
+        "{entry}"
+    );
+    // Asked anyway, the card waits for a seat to appear, and one that
+    // connects within its five minutes sees it and answers it.
+    let asked = spawn(&tools, t.on("shell", json!({"command": APPEND})));
+    let waiting = t.first_waiting().await;
+    let mut phone = OwnerSeat::phone(&t.studio, "Ada's phone", DeviceRole::Owner).await;
+    let asks = phone.watch("deskAsks").await.unwrap();
+    let card = card_on(&mut phone, asks).await;
+    assert_eq!(card["id"], waiting.id);
+    phone
+        .command("desks.answer", json!({"ask": waiting.id, "answer": "once"}))
+        .await
+        .unwrap();
+    assert!(asked.await.unwrap().is_ok());
+    assert_eq!(t.ran_on_server(), "x");
+    // With the phone's app closed again, a card nobody saw runs out and
+    // the teammate reads that nobody was there to answer it.
+    phone.close();
+    until("the phone's seat is gone", || {
+        t.studio.remote.who_answers() == "nobody"
+    })
+    .await;
+    t.studio.remote.a_minute_later();
+    let asked = spawn(&tools, t.on("shell", json!({"command": APPEND})));
+    let waiting = t.first_waiting().await;
+    t.studio.remote.sleep_through_ask(&waiting.id);
+    let refused = asked.await.unwrap().unwrap_err();
+    assert!(refused.starts_with(WORK_NOBODY), "{refused}");
+    assert_eq!(t.ran_on_server(), "x");
+    // A phone that gets the server's notifications is someone to ask: the
+    // desk is listed, with a note that the ask goes to the phone.
+    t.studio.remote.a_minute_later();
+    let mut notified = OwnerSeat::phone(&t.studio, "Ada's other phone", DeviceRole::Owner).await;
+    notified
+        .command(
+            "mobile.push_register",
+            json!({"token": "ExponentPushToken[test]", "platform": "ios"}),
+        )
+        .await
+        .unwrap();
+    notified.close();
+    until("only the notification is left", || {
+        t.studio.remote.who_answers() == "push"
+    })
+    .await;
+    let entry = t.entry(&tools).await;
+    assert_eq!(entry["canWork"], true, "{entry}");
+    assert!(
+        entry["note"]
+            .as_str()
+            .unwrap()
+            .contains("goes to their phone"),
+        "{entry}"
+    );
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_answer_wins_across_a_phone_and_a_desktops_window() {
+    let t = Trial::anywhere_on_server().await;
+    let mut phone = OwnerSeat::phone(&t.studio, "Ada's phone", DeviceRole::Owner).await;
+    // The window of Home, the very desktop Bob runs on, is one of the
+    // person's seats on the server like any other.
+    let mut window = OwnerSeat::window_of(&t.studio, &t.home).await;
+    let phone_asks = phone.watch("deskAsks").await.unwrap();
+    let phone_answers = phone.watch("deskAnswers").await.unwrap();
+    let window_asks = window.watch("deskAsks").await.unwrap();
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    let asked = spawn(&tools, t.on("shell", json!({"command": APPEND})));
+    let on_phone = card_on(&mut phone, phone_asks).await;
+    let on_window = card_on(&mut window, window_asks).await;
+    assert_eq!(on_phone["id"], on_window["id"]);
+    window
+        .command(
+            "desks.answer",
+            json!({"ask": on_window["id"], "answer": "once"}),
+        )
+        .await
+        .unwrap();
+    // The phone's answer comes second: refused, saying who answered.
+    let late = phone
+        .command(
+            "desks.answer",
+            json!({"ask": on_phone["id"], "answer": "always"}),
+        )
+        .await
+        .unwrap_err();
+    let home_name = linked::confirmed_record(t.studio.room.log(), &id(&t.home))
+        .unwrap()
+        .shown();
+    assert_eq!(
+        late,
+        format!("{home_name} answered this already: Allow once.")
+    );
+    assert!(asked.await.unwrap().is_ok());
+    assert_eq!(t.ran_on_server(), "x");
+    assert_eq!(t.studio.remote.work_here(None).unwrap(), DeskMode::Ask);
+    // The phone, still showing the card, reads who answered it.
+    let answered = phone
+        .until(phone_answers, |done| {
+            done.as_array().is_some_and(|done| !done.is_empty())
+        })
+        .await;
+    assert_eq!(answered[0]["id"], on_phone["id"]);
+    assert_eq!(answered[0]["answer"], "once");
+    assert_eq!(answered[0]["by"], home_name);
+    // Pressed again on either, nothing runs twice.
+    for seat in [&mut phone, &mut window] {
+        assert!(
+            seat.command(
+                "desks.answer",
+                json!({"ask": on_phone["id"], "answer": "once"})
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert_eq!(t.ran_on_server(), "x");
+    phone.close();
+    window.close();
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_a_companion_and_a_teammate_never_answer_set_or_read_a_servers_work() {
+    let t = Trial::anywhere_on_server().await;
+    let mut phone = OwnerSeat::phone(&t.studio, "Ada's phone", DeviceRole::Owner).await;
+    phone.watch("deskAsks").await.unwrap();
+    let mut companion =
+        OwnerSeat::phone(&t.studio, "A friend's phone", DeviceRole::Companion).await;
+    let tools = t.begin().await;
+    let asked = spawn(&tools, t.on("shell", json!({"command": APPEND})));
+    let card = t.first_waiting().await;
+    // The asking desk's link carries no answer and no setting.
+    let links = t.home.room.links();
+    let server = id(&t.studio);
+    for (cmd, params) in [
+        ("desks.answer", json!({"ask": card.id, "answer": "always"})),
+        ("desks.answer", json!({"ask": card.id, "answer": "once"})),
+        ("desks.work", json!({"mode": "always"})),
+        ("desks.work", json!({})),
+        ("desks.activity", json!({})),
+    ] {
+        assert!(
+            matches!(
+                links.call(&server, cmd, params).await,
+                Err(linked::CallError::Refused(_))
+            ),
+            "{cmd}"
+        );
+    }
+    // Nor does a companion's seat.
+    for (cmd, params) in [
+        ("desks.answer", json!({"ask": card.id, "answer": "once"})),
+        ("desks.work", json!({"mode": "always"})),
+        ("desks.work", json!({})),
+        ("desks.activity", json!({})),
+    ] {
+        assert!(companion.command(cmd, params).await.is_err(), "{cmd}");
+    }
+    for view in ["deskAsks", "deskAnswers"] {
+        assert!(companion.watch(view).await.is_err(), "{view}");
+    }
+    // The teammate's own tools carry no answer either: an argument that
+    // tries is refused before any card.
+    let sneaky = tools
+        .desk(&t.on("shell", json!({"command": APPEND, "answer": "always"})))
+        .await;
+    assert!(sneaky.is_err());
+    assert_eq!(t.waiting_here().len(), 1);
+    assert_eq!(t.studio.remote.work_here(None).unwrap(), DeskMode::Ask);
+    assert_eq!(t.ran_on_server(), "");
+    phone
+        .command("desks.answer", json!({"ask": card.id, "answer": "deny"}))
+        .await
+        .unwrap();
+    assert!(asked.await.unwrap().is_err());
+    assert_eq!(t.ran_on_server(), "");
+    phone.close();
+    companion.close();
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owners_desktop_sets_a_servers_setting_from_its_window_and_it_survives_a_restart() {
+    let mut t = Trial::anywhere_on_server().await;
+    let mut window = OwnerSeat::window_of(&t.studio, &t.home).await;
+    let read = window.command("desks.work", json!({})).await.unwrap();
+    assert_eq!(read, json!({"mode": "ask"}));
+    let set = window
+        .command("desks.work", json!({"mode": "always"}))
+        .await
+        .unwrap();
+    let home_name = linked::confirmed_record(t.studio.room.log(), &id(&t.home))
+        .unwrap()
+        .shown();
+    assert_eq!(set["mode"], "always");
+    assert_eq!(set["by"], home_name);
+    assert!(set["at"].is_i64());
+    // The server keeps it, in its own file, as a desktop does.
+    assert_eq!(
+        fs::read(t.studio.root.path().join("desk-work.json")).unwrap(),
+        br#"{"mode":"always"}"#
+    );
+    window.close();
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    assert!(
+        tools
+            .desk(&t.on("shell", json!({"command": APPEND})))
+            .await
+            .is_ok()
+    );
+    assert_eq!(t.ran_on_server(), "x");
+    // The server restarts: the setting and who chose it stand.
+    let (host, peer) = (id(&t.studio), id(&t.home));
+    let home = t.project.path().to_path_buf();
+    t.studio = put_to_sleep(t.studio, &[&peer]).await.wake().await;
+    t.studio.remote.set_work_home(&home);
+    until("both desks are back", || {
+        knows_on(&t.studio, &peer, "Bob") && knows_on(&t.home, &host, "Cleo")
+    })
+    .await;
+    let after = t.studio.remote.desk_work(None, "unused").unwrap();
+    assert_eq!(
+        (after.mode, after.by.as_deref()),
+        (DeskMode::Always, Some(home_name.as_str()))
+    );
+    until("the server is offered again", || {
+        t.home.room.links().takes(&host, linked::DESK_HOST) == Some(true)
+    })
+    .await;
+    assert!(
+        tools
+            .desk(&t.on("shell", json!({"command": APPEND})))
+            .await
+            .is_ok()
+    );
+    assert_eq!(t.ran_on_server(), "xx");
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn never_allow_on_a_server_refuses_with_its_reason() {
+    let t = Trial::anywhere_on_server().await;
+    let mut phone = OwnerSeat::phone(&t.studio, "Ada's phone", DeviceRole::Owner).await;
+    phone
+        .command("desks.work", json!({"mode": "never"}))
+        .await
+        .unwrap();
+    let tools = t.begin().await;
+    assert_eq!(
+        t.entry(&tools).await,
+        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone."})
+    );
+    let refused = tools
+        .desk(&t.on("shell", json!({"command": APPEND})))
+        .await
+        .unwrap_err();
+    assert!(refused.starts_with(WORK_OFF_SHOWN), "{refused}");
+    assert_eq!(t.waiting_here().len(), 0);
+    assert_eq!(t.ran_on_server(), "");
+    phone.close();
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_whole_machine_off_a_teammate_stays_in_its_own_folder_on_a_server() {
+    let mut bob = persona("bob");
+    bob.reach = Some(Reach::Workspace);
+    let t = Trial::on_server(bob).await;
+    let mut phone = OwnerSeat::phone(&t.studio, "Ada's phone", DeviceRole::Owner).await;
+    phone
+        .command("desks.work", json!({"mode": "always"}))
+        .await
+        .unwrap();
+    phone.close();
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    let folder = t.studio.remote.work_folder(&id(&t.home), "bob");
+    let outside = dunce::canonicalize(t.project.path())
+        .unwrap()
+        .join("outside.txt");
+    fs::write(&outside, "the server's own").unwrap();
+    // Inside its folder, in the server's data folder beside its own
+    // teammates' workspaces.
+    tools
+        .desk(&t.on("write", json!({"path": "mine.txt", "content": "walled"})))
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("mine.txt")).unwrap(),
+        "walled"
+    );
+    assert!(
+        dunce::canonicalize(&folder)
+            .unwrap()
+            .starts_with(dunce::canonicalize(t.studio.root.path()).unwrap())
+    );
+    // Out of it, by an absolute path or `..`, nothing is read or changed.
+    let absolute = outside.display().to_string();
+    for call in [
+        t.on("read", json!({"path": absolute})),
+        t.on("write", json!({"path": absolute, "content": "x"})),
+        t.on("read", json!({"path": "../../outside.txt"})),
+    ] {
+        assert!(tools.desk(&call).await.is_err(), "{call}");
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "the server's own");
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recent_activity_on_a_server_is_read_by_the_persons_seats_a_page_at_a_time() {
+    let t = Trial::anywhere_on_server().await;
+    let mut window = OwnerSeat::window_of(&t.studio, &t.home).await;
+    window
+        .command("desks.work", json!({"mode": "always"}))
+        .await
+        .unwrap();
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    for _ in 0..23 {
+        tools.desk(&t.on("ls", json!({}))).await.unwrap();
+    }
+    let first = window.command("desks.activity", json!({})).await.unwrap();
+    let rows = first["rows"].as_array().unwrap();
+    assert_eq!((rows.len(), &first["more"]), (20, &json!(true)));
+    assert!(
+        rows.iter()
+            .all(|row| row["name"] == "Bob" && row["text"] == ".")
+    );
+    let last = rows.last().unwrap();
+    let second = window
+        .command(
+            "desks.activity",
+            json!({"before": {"at": last["at"], "id": last["id"]}}),
+        )
+        .await
+        .unwrap();
+    let older = second["rows"].as_array().unwrap();
+    assert_eq!((older.len(), &second["more"]), (3, &json!(false)));
+    // An older row keeps its tool and outcome, not what ran.
+    assert!(
+        older
+            .iter()
+            .all(|row| row["action"] == "ls" && row["text"].is_null())
+    );
+    let ids: std::collections::BTreeSet<_> = rows
+        .iter()
+        .chain(older)
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 23);
+    window.close();
+    // A companion and the link read none of it.
+    let mut companion =
+        OwnerSeat::phone(&t.studio, "A friend's phone", DeviceRole::Companion).await;
+    assert!(
+        companion
+            .command("desks.activity", json!({}))
+            .await
+            .is_err()
+    );
+    companion.close();
+    assert!(matches!(
+        t.home
+            .room
+            .links()
+            .call(&id(&t.studio), "desks.activity", json!({}))
+            .await,
+        Err(linked::CallError::Refused(_))
+    ));
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_too_old_to_host_is_named_and_sent_nothing_and_an_older_asker_hears_the_old_sentence()
+ {
+    let t = Trial::anywhere_on_server().await;
+    let tools = t.begin().await;
+    // Home hears the server say every word but the new one: a server
+    // from before servers hosted work.
+    let links = t.home.room.links();
+    let server = id(&t.studio);
+    let rows = links.roster(&server).unwrap();
+    let older = |without: &str| -> Vec<String> {
+        linked::FEATURES
+            .iter()
+            .filter(|word| **word != without)
+            .map(ToString::to_string)
+            .collect()
+    };
+    links.set_roster(
+        &server,
+        rows.clone(),
+        older(linked::DESK_HOST),
+        Some(crate::contract::LinkSide::On),
+    );
+    let entry = t.entry(&tools).await;
+    assert_eq!(
+        entry,
+        json!({"name": t.studio_name(), "canWork": false, "why": "It is a Hotline Server too old to host teammates' work. It needs a Hotline update."})
+    );
+    let refused = tools
+        .desk(&t.on("shell", json!({"command": APPEND})))
+        .await
+        .unwrap_err();
+    assert!(refused.starts_with(WORK_SERVER_UPDATE), "{refused}");
+    assert_eq!(t.waiting_here().len(), 0);
+    links.set_roster(
+        &server,
+        rows,
+        older(""),
+        Some(crate::contract::LinkSide::On),
+    );
+    // The server hears Home say every word but the new one: an asking
+    // desk from before it. A card nobody saw ends in the sentence that
+    // desk knows.
+    let asked = spawn(&tools, t.on("shell", json!({"command": APPEND})));
+    let waiting = t.first_waiting().await;
+    let home = id(&t.home);
+    let theirs = t.studio.room.links();
+    let rows = theirs.roster(&home).unwrap();
+    theirs.set_roster(
+        &home,
+        rows,
+        older(linked::DESK_HOST),
+        Some(crate::contract::LinkSide::On),
+    );
+    t.studio.remote.sleep_through_ask(&waiting.id);
+    let refused = asked.await.unwrap().unwrap_err();
+    assert!(refused.starts_with(WORK_UNANSWERED), "{refused}");
+    assert_eq!(t.ran_on_server(), "");
+    t.home.room.cancel("bob").unwrap();
+}

@@ -102,21 +102,17 @@ impl Seat {
             Command::SpacesMembers {} | Command::SpacesChatMove { .. } => {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
-            // "Let teammates on other desks work here" is set where the
-            // work would happen: at this desk's own window, or from the
-            // person's own phone. Another desk's window does not set it,
-            // nor a grant from before kinds, a companion or a link.
-            Command::DesksWork { .. } => {
-                return matches!(self, Seat::Desk | Seat::PhoneOwner);
-            }
-            // The card a first ask raises is answered by the person
-            // wherever they are: at this desk, on their own phone, or in
-            // the window of a desktop paired as owner. That desktop is
-            // another computer, so the socket lets it say no or allow once
-            // only, and nothing at all when the ask is its own teammate's
-            // (`Remote::answer_work_as`). A companion does not answer, and
-            // a linked desk's frame is never an answer.
-            Command::DesksAnswer { .. } => {
+            // "Teammates on other desks can work here", its cards and
+            // what ran under it belong to the person, wherever they are:
+            // this desk's own window, their phone, or the window of any
+            // desktop of the Space, the asking teammate's own desk
+            // included (George, 2026-12-15). Each is an owner's seat its
+            // device proved. A grant from before kinds, a companion and a
+            // linked desk's frame never set, answer or read them, and
+            // nothing a teammate runs holds an owner's seat.
+            Command::DesksWork { .. }
+            | Command::DesksAnswer { .. }
+            | Command::DesksActivity { .. } => {
                 return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
             }
             _ => {}
@@ -313,7 +309,10 @@ impl Seat {
         if matches!(command, Command::DesksWork { .. }) {
             return WORK_AT_THE_DESK;
         }
-        if matches!(command, Command::DesksAnswer { .. }) {
+        if matches!(
+            command,
+            Command::DesksAnswer { .. } | Command::DesksActivity { .. }
+        ) {
             return ANSWER_AS_OWNER;
         }
         if local_desk_only(command) {
@@ -366,6 +365,7 @@ impl Seat {
         }
         if matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner) {
             capabilities.push(DESK_ASKS);
+            capabilities.push(DESK_WORK);
         }
         if matches!(self, Seat::Desk | Seat::DesktopOwner) {
             capabilities.push(DESK_INVITATIONS);
@@ -453,7 +453,10 @@ impl Seat {
             return self == Seat::Desk;
         }
         // Read by the seats that may answer one (`Command::DesksAnswer`).
-        if matches!(target, Target::View(ViewName::DeskAsks)) {
+        if matches!(
+            target,
+            Target::View(ViewName::DeskAsks | ViewName::DeskAnswers)
+        ) {
             return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
         }
         match self {
@@ -508,17 +511,24 @@ pub(super) const DESK_DISCOVERY: &str = "deskDiscovery";
 /// The capability of an owner's seat on a desk that has a member list.
 pub(super) const SPACE_MEMBERS: &str = "spaceMembers";
 
-/// What a seat that may not set "Let teammates on other desks work here"
+/// What a seat that may not set "Teammates on other desks can work here"
 /// is told.
-pub(super) const WORK_AT_THE_DESK: &str = "Change this on that computer, or from your own phone.";
+pub(super) const WORK_AT_THE_DESK: &str =
+    "Change this from a desktop of the Space or from your own phone.";
 
 /// What a seat that may not answer a teammate's ask to work here is told.
 pub(super) const ANSWER_AS_OWNER: &str =
-    "Answer this on that computer, from your own phone or from a desktop paired with it.";
+    "Answer this from a desktop of the Space or from your own phone.";
 
 /// The capability of a seat that reads and answers the cards of teammates
 /// on other desks asking to work on this one.
 pub(super) const DESK_ASKS: &str = "deskAsks";
+
+/// The capability of a seat that may also set this desk's "Teammates on
+/// other desks can work here" (`desks.work`, answered `DeskWork`), read
+/// its Recent activity a page at a time (`desks.activity`) and who
+/// answered each card (`deskAnswers`), on a desktop or a server alike.
+pub(super) const DESK_WORK: &str = "deskWork";
 
 /// What a seat away from the desk is told of discovery.
 pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";

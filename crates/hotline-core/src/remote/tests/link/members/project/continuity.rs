@@ -44,7 +44,7 @@ async fn a_turn_can_start_offline_and_discover_the_desk_after_wake() {
     .await;
     // The setting was saved on Studio, and is read again after the wake.
     t.studio.remote.set_work_home(t.project.path());
-    assert_eq!(t.studio.remote.desk_work(None), Ok(DeskMode::Always));
+    assert_eq!(t.studio.remote.work_here(None), Ok(DeskMode::Always));
     assert!(t.listed(&tools).await);
     assert!(tools.desk(&t.read()).await.unwrap().contains(".padding(8)"));
     assert_eq!(
@@ -198,12 +198,14 @@ async fn the_new_home_works_on_the_old_desk_and_uses_its_computer_only_by_fresh_
     assert!(studio.room.start("bob").await.is_err());
     let project = tempfile::Builder::new().prefix("Studio").tempdir().unwrap();
     fs::write(project.path().join(FILE), ".padding(8)").unwrap();
+    let window = Some(studio.remote.answering());
     let t = Trial {
         studio,
         home: server,
         model,
         gate,
         project,
+        window,
     };
     // A teammate arrives at its new Home with Whole machine off. The
     // person turns it on there, so it may work anywhere on the laptop.
@@ -216,7 +218,7 @@ async fn the_new_home_works_on_the_old_desk_and_uses_its_computer_only_by_fresh_
     crate::room::append_persona(&t.home.log, &bob).unwrap();
     // Moving the teammate allowed nothing: the laptop still asks.
     t.studio.remote.set_work_home(t.project.path());
-    assert_eq!(t.studio.remote.desk_work(None), Ok(DeskMode::Ask));
+    assert_eq!(t.studio.remote.work_here(None), Ok(DeskMode::Ask));
     let tools = t.begin().await;
     assert!(t.listed(&tools).await);
     let edit = t.edit();
@@ -253,7 +255,7 @@ async fn the_new_home_works_on_the_old_desk_and_uses_its_computer_only_by_fresh_
     let route = t.home.remote.computer_route(&bob, &work).await.unwrap();
     assert!(compute::list(&route).await.unwrap().contains("tools"));
     // Offering the computer to the Space is not the setting for teammates.
-    assert_eq!(t.studio.remote.desk_work(None), Ok(DeskMode::Never));
+    assert_eq!(t.studio.remote.work_here(None), Ok(DeskMode::Never));
     t.studio
         .remote
         .offer_space(&plan.root, false)

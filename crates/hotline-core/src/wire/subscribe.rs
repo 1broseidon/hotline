@@ -201,20 +201,46 @@ pub(super) fn subscribe(
             return Ok(());
         }
         Target::View(ViewName::DeskAsks) => {
-            let mut asks = parts
+            // The seat is one of the person's that may answer: while it
+            // watches, this desk counts someone as there to answer.
+            let (mut asks, answering) = parts
                 .remote
                 .upgrade()
                 .ok_or_else(|| "Computer access is unavailable.".to_owned())?
-                .watch_asks();
+                .answer_asks();
+            reply(sender, id, Ok(Value::Null));
+            let out = sender.clone();
+            subscriptions.insert(
+                id,
+                tokio::spawn(async move {
+                    let _answering = answering;
+                    loop {
+                        let snapshot = asks.borrow_and_update().clone();
+                        if !send(&out, json!({"sub":id, "snapshot":snapshot}))
+                            || asks.changed().await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                }),
+            );
+            return Ok(());
+        }
+        Target::View(ViewName::DeskAnswers) => {
+            let mut answered = parts
+                .remote
+                .upgrade()
+                .ok_or_else(|| "Computer access is unavailable.".to_owned())?
+                .watch_answered();
             reply(sender, id, Ok(Value::Null));
             let out = sender.clone();
             subscriptions.insert(
                 id,
                 tokio::spawn(async move {
                     loop {
-                        let snapshot = asks.borrow_and_update().clone();
+                        let snapshot = answered.borrow_and_update().clone();
                         if !send(&out, json!({"sub":id, "snapshot":snapshot}))
-                            || asks.changed().await.is_err()
+                            || answered.changed().await.is_err()
                         {
                             break;
                         }

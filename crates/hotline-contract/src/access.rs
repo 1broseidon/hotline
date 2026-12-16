@@ -1,13 +1,14 @@
-//! Desk access is granted on the computer that supplies it. These views
-//! are for that computer's own window, and the one card for the seats that
-//! may answer it. None travel in the public roster.
+//! Desk access is granted on the desk that supplies it, a desktop or a
+//! server. These views are for the person's own seats there: the desk's
+//! window, the owner's phone and a desktop of the Space. None travel in the
+//! public roster or across a link.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Whether teammates on other desks of the Space may work on this
-/// computer: open files, edit them and run commands. One setting for the
-/// whole desk. `Ask` raises a card for every operation; `Always` lets any
-/// teammate on any other desk of the Space work with no card.
+/// Whether teammates on other desks of the Space may work on this desk:
+/// open files, edit them and run commands. One setting for the whole desk,
+/// a desktop or a server. `Ask` raises a card for every operation; `Always`
+/// lets any teammate on any other desk of the Space work with no card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
@@ -115,6 +116,67 @@ pub struct DeskAsk {
     pub reach: crate::Reach,
 }
 
+/// "Teammates on other desks can work here" as `desks.work` answers it:
+/// the setting, and who last changed it and when, as this desk recorded
+/// it. `by` and `at` are absent until someone has chosen, and from a desk
+/// without `deskWork` in its hello, whose answer is `{mode}` alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskWork {
+    pub mode: DeskMode,
+    /// The window, phone or desktop that chose it, by the name this desk
+    /// knows it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub at: Option<i64>,
+}
+
+/// Where a page of Recent activity starts: the last row of the page
+/// before, by its time and id. Absent, the page starts at the newest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskActivityCursor {
+    pub at: i64,
+    pub id: String,
+}
+
+/// One page of Recent activity, newest first, at most twenty rows. `more`
+/// says an older page follows; ask for it with the last row's `at` and
+/// `id`. Only the twenty newest rows keep what ran (`text`); an older one
+/// keeps its tool, outcome and time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskActivity {
+    pub rows: Vec<DeskOutcome>,
+    pub more: bool,
+}
+
+/// A card that was answered, for every seat that showed it: the first
+/// answer, and who gave it. The `deskAnswers` view keeps the last sixteen,
+/// so a window or phone still showing a card can say who answered it.
+/// Setting the desk to Always allow or Never allow answers every card that
+/// waited, as `always` or `deny`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskAnswered {
+    /// The card's id: the `DeskAsk` it answered.
+    pub id: String,
+    pub desk_id: String,
+    pub persona_id: String,
+    pub answer: DeskAnswer,
+    /// The window, phone or desktop that answered, by the name this desk
+    /// knows it by.
+    pub by: String,
+    pub at: i64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
@@ -125,5 +187,6 @@ pub enum DeskAnswer {
     Once,
     /// Sets this desk to Always allow and runs what waits: every teammate
     /// on every other desk of the Space then works here without a card.
+    /// Any of the person's seats may give it.
     Always,
 }

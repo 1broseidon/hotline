@@ -66,6 +66,7 @@ pub const FEATURES: &[&str] = &[
     DESK_WORK,
     SPACE_ROOM,
     DESK_REACH,
+    DESK_HOST,
 ];
 
 /// Understands desk MCP requests. This advertises no local grant.
@@ -99,6 +100,15 @@ pub const DESK_WORK: &str = "desk-tools-v1";
 /// so it is sent no `_meta`, and only a teammate with Whole machine on
 /// works there. A request without `_meta` is walled by a desk with it.
 pub const DESK_REACH: &str = "desk-reach-v1";
+
+/// Hosts a teammate's work whatever kind of desk it is, a server too, and
+/// says in a `tools/list` answer who could answer its card now
+/// (`_meta.work.ask`: `connected`, `push` or `nobody`). A desk that asks
+/// with the word is told, when nobody of the person's was there to answer
+/// its card, the sentence that says so (`hands::WORK_NOBODY`). A server
+/// without the word hosts nothing: it is listed as needing an update and
+/// sent nothing.
+pub const DESK_HOST: &str = "desk-host-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";

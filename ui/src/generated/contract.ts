@@ -819,7 +819,7 @@ expected?: LinkSpaces,
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
  * ask that says none, with words the older desk's person reads.
  */
-generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "spaces.home", "params": Record<symbol, never> } | { "cmd": "spaces.previewHome", "params": { target: HostPin, } } | { "cmd": "spaces.allowHome", "params": { plan: HomePlan, } } | { "cmd": "spaces.prepareHome", "params": { plan: HomePlan, permit: string, } } | { "cmd": "spaces.finishHome", "params": { transfer: string, resumeBackground: boolean, } } | { "cmd": "spaces.cancelHome", "params": { transfer: string, } } | { "cmd": "spaces.computers", "params": Record<symbol, never> } | { "cmd": "spaces.offer", "params": { root: string, enabled: boolean, } } | { "cmd": "spaces.placement", "params": { personaId: string, } } | { "cmd": "spaces.place", "params": { root: string, personaId: string, workload?: string, pin?: HostPin, here: boolean, enabled: boolean, } } | { "cmd": "spaces.stopHosted", "params": { workload: string, } } | { "cmd": "spaces.resumeHosted", "params": { workload: string, } } | { "cmd": "spaces.tools", "params": Record<symbol, never> } | { "cmd": "spaces.shareTool", "params": { server: string, shared: boolean, } } | { "cmd": "spaces.grantTool", "params": { tool: string, teammate: DeskTeammate, } } | { "cmd": "spaces.revokeTool", "params": { grant: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.work", "params": { mode?: DeskMode, } } | { "cmd": "desks.answer", "params": { ask: string, answer: DeskAnswer, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+generation?: number, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "spaces.home", "params": Record<symbol, never> } | { "cmd": "spaces.previewHome", "params": { target: HostPin, } } | { "cmd": "spaces.allowHome", "params": { plan: HomePlan, } } | { "cmd": "spaces.prepareHome", "params": { plan: HomePlan, permit: string, } } | { "cmd": "spaces.finishHome", "params": { transfer: string, resumeBackground: boolean, } } | { "cmd": "spaces.cancelHome", "params": { transfer: string, } } | { "cmd": "spaces.computers", "params": Record<symbol, never> } | { "cmd": "spaces.offer", "params": { root: string, enabled: boolean, } } | { "cmd": "spaces.placement", "params": { personaId: string, } } | { "cmd": "spaces.place", "params": { root: string, personaId: string, workload?: string, pin?: HostPin, here: boolean, enabled: boolean, } } | { "cmd": "spaces.stopHosted", "params": { workload: string, } } | { "cmd": "spaces.resumeHosted", "params": { workload: string, } } | { "cmd": "spaces.tools", "params": Record<symbol, never> } | { "cmd": "spaces.shareTool", "params": { server: string, shared: boolean, } } | { "cmd": "spaces.grantTool", "params": { tool: string, teammate: DeskTeammate, } } | { "cmd": "spaces.revokeTool", "params": { grant: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.work", "params": { mode?: DeskMode, } } | { "cmd": "desks.answer", "params": { ask: string, answer: DeskAnswer, } } | { "cmd": "desks.activity", "params": { before?: DeskActivityCursor, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -1310,7 +1310,39 @@ export type DeskAccess = {
  */
 mode: DeskMode, active: Array<DeskOperation>, recent: Array<DeskOutcome>, };
 
+/**
+ * One page of Recent activity, newest first, at most twenty rows. `more`
+ * says an older page follows; ask for it with the last row's `at` and
+ * `id`. Only the twenty newest rows keep what ran (`text`); an older one
+ * keeps its tool, outcome and time.
+ */
+export type DeskActivity = { rows: Array<DeskOutcome>, more: boolean, };
+
+/**
+ * Where a page of Recent activity starts: the last row of the page
+ * before, by its time and id. Absent, the page starts at the newest.
+ */
+export type DeskActivityCursor = { at: number, id: string, };
+
 export type DeskAnswer = "deny" | "once" | "always";
+
+/**
+ * A card that was answered, for every seat that showed it: the first
+ * answer, and who gave it. The `deskAnswers` view keeps the last sixteen,
+ * so a window or phone still showing a card can say who answered it.
+ * Setting the desk to Always allow or Never allow answers every card that
+ * waited, as `always` or `deny`.
+ */
+export type DeskAnswered = { 
+/**
+ * The card's id: the `DeskAsk` it answered.
+ */
+id: string, deskId: string, personaId: string, answer: DeskAnswer, 
+/**
+ * The window, phone or desktop that answered, by the name this desk
+ * knows it by.
+ */
+by: string, at: number, };
 
 /**
  * A teammate on another desk asking to work on this computer: the one
@@ -1425,10 +1457,10 @@ asked: boolean, };
 export type DeskLinkState = "connected" | "offline" | "outdated";
 
 /**
- * Whether teammates on other desks of the Space may work on this
- * computer: open files, edit them and run commands. One setting for the
- * whole desk. `Ask` raises a card for every operation; `Always` lets any
- * teammate on any other desk of the Space work with no card.
+ * Whether teammates on other desks of the Space may work on this desk:
+ * open files, edit them and run commands. One setting for the whole desk,
+ * a desktop or a server. `Ask` raises a card for every operation; `Always`
+ * lets any teammate on any other desk of the Space work with no card.
  */
 export type DeskMode = "always" | "ask" | "never";
 
@@ -1454,6 +1486,19 @@ export type DeskOutcome = { id: string, name: string, deskName: string, text: st
 reach: Reach, };
 
 export type DeskTeammate = { deskId: string, personaId: string, name: string, deskName: string, stamp: string, };
+
+/**
+ * "Teammates on other desks can work here" as `desks.work` answers it:
+ * the setting, and who last changed it and when, as this desk recorded
+ * it. `by` and `at` are absent until someone has chosen, and from a desk
+ * without `deskWork` in its hello, whose answer is `{mode}` alone.
+ */
+export type DeskWork = { mode: DeskMode, 
+/**
+ * The window, phone or desktop that chose it, by the name this desk
+ * knows it by.
+ */
+by?: string, at?: number, };
 
 export type DeviceRole = "owner" | "companion" | "relay";
 
@@ -4994,7 +5039,7 @@ refuse?: Array<string>, };
 /**
  * The views the core maintains. One so far.
  */
-export type ViewName = "roster" | "computerAccess" | "deskAsks";
+export type ViewName = "roster" | "computerAccess" | "deskAsks" | "deskAnswers";
 
 /**
  * A page's size in CSS pixels.

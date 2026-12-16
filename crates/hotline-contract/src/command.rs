@@ -528,19 +528,26 @@ pub enum Command {
     #[serde(rename = "desks.access")]
     DesksAccess {},
     /// "Teammates on other desks can work here": reads the setting, and
-    /// sets it when `mode` is given. This computer's own window and the
-    /// owner's phone; never another desk's window, a companion or a link.
+    /// sets it when `mode` is given. Answered `DeskWork`. The desk's own
+    /// window, the owner's phone and a desktop of the Space; never a
+    /// companion, a grant from before kinds or a link.
     #[serde(rename = "desks.work")]
     DesksWork {
         #[serde(default)]
         mode: Option<DeskMode>,
     },
-    /// Answers the card a teammate's ask raised. This computer's own
-    /// window and the owner's phone give any answer, and `always` sets
-    /// `desks.work` to Always allow. A paired desktop's window says
-    /// `deny` or `once`, and nothing for its own teammate's ask.
+    /// Answers the card a teammate's ask raised, from any of the seats
+    /// that may set `desks.work`; `always` sets it to Always allow. The
+    /// first answer wins: a later one is refused and changes nothing.
     #[serde(rename = "desks.answer")]
     DesksAnswer { ask: String, answer: DeskAnswer },
+    /// One page of Recent activity, newest first (`DeskActivity`). The
+    /// seats of `desks.work`, on a desk whose hello says `deskWork`.
+    #[serde(rename = "desks.activity")]
+    DesksActivity {
+        #[serde(default)]
+        before: Option<DeskActivityCursor>,
+    },
     #[serde(rename = "desks.stop")]
     DesksStop { operation: String },
     /// Federation: a linked desk's teammates, as it publishes them. Only a

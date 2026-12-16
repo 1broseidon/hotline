@@ -640,7 +640,7 @@ fn only_the_local_window_sees_and_stops_work_and_only_a_link_carries_desk_calls(
 /// window. A companion, a grant from before kinds and a link do neither.
 #[test]
 fn working_on_another_desk_is_set_and_answered_only_by_the_persons_own_seats() {
-    use crate::contract::{DeskAnswer, DeskMode, Target, ViewName};
+    use crate::contract::{DeskActivityCursor, DeskAnswer, DeskMode, Target, ViewName};
     let every = [
         Seat::Desk,
         Seat::Owner,
@@ -649,41 +649,63 @@ fn working_on_another_desk_is_set_and_answered_only_by_the_persons_own_seats() {
         Seat::Phone,
         Seat::Link,
     ];
-    for mode in [
+    // The desk's own window, the owner's phone and any desktop of the
+    // Space: the person's own seats, each proved by its device. Never a
+    // grant from before kinds, a companion or a link.
+    let persons = |seat: Seat| matches!(seat, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
+    let mut commands: Vec<Command> = [
         None,
         Some(DeskMode::Always),
         Some(DeskMode::Ask),
         Some(DeskMode::Never),
-    ] {
-        let setting = Command::DesksWork { mode };
-        for seat in every {
-            assert_eq!(
-                seat.permits(&setting),
-                matches!(seat, Seat::Desk | Seat::PhoneOwner),
-                "{seat:?} {mode:?}"
-            );
-        }
-    }
+    ]
+    .into_iter()
+    .map(|mode| Command::DesksWork { mode })
+    .collect();
     for answer in [DeskAnswer::Deny, DeskAnswer::Once, DeskAnswer::Always] {
-        let card = Command::DesksAnswer {
+        commands.push(Command::DesksAnswer {
             ask: "x".into(),
             answer,
-        };
+        });
+    }
+    commands.push(Command::DesksActivity { before: None });
+    commands.push(Command::DesksActivity {
+        before: Some(DeskActivityCursor {
+            at: 1,
+            id: "x".into(),
+        }),
+    });
+    for command in &commands {
         for seat in every {
-            let may = matches!(seat, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
-            assert_eq!(seat.permits(&card), may, "{seat:?} {answer:?}");
-            assert_eq!(
-                seat.permits_sub(&Target::View(ViewName::DeskAsks)),
-                may,
-                "{seat:?}"
-            );
-            assert_eq!(seat.capabilities().contains(&"deskAsks"), may, "{seat:?}");
+            assert_eq!(seat.permits(command), persons(seat), "{seat:?} {command:?}");
         }
     }
-    // What ran here stays in the desk's own window.
+    for seat in every {
+        for view in [ViewName::DeskAsks, ViewName::DeskAnswers] {
+            assert_eq!(
+                seat.permits_sub(&Target::View(view)),
+                persons(seat),
+                "{seat:?} {view:?}"
+            );
+        }
+        for word in ["deskAsks", "deskWork"] {
+            assert_eq!(
+                seat.capabilities().contains(&word),
+                persons(seat),
+                "{seat:?} {word}"
+            );
+        }
+    }
+    // What runs here now, and its Stop, stay in the desk's own window.
     for seat in every {
         let local = seat == Seat::Desk;
         assert_eq!(seat.permits(&Command::DesksAccess {}), local);
+        assert_eq!(
+            seat.permits(&Command::DesksStop {
+                operation: "x".into()
+            }),
+            local
+        );
     }
 }
 

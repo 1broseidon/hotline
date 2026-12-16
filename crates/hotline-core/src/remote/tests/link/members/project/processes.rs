@@ -245,9 +245,11 @@ async fn trial(test: &str) {
     fs::write(&file, SAMPLE).unwrap();
     let expected = SAMPLE.replace(".padding(8)", ".padding(16)");
     let paired = server.pair(&studio).await;
-    // Studio's home folder is the scratch project, and it asks every time.
+    // Studio's home folder is the scratch project, and it asks every time,
+    // its window open on its cards.
     studio.remote.set_work_home(project.path());
-    assert_eq!(studio.remote.desk_work(None), Ok(DeskMode::Ask));
+    let _window = studio.remote.answering();
+    assert_eq!(studio.remote.work_here(None), Ok(DeskMode::Ask));
     server.send("begin").await;
     for action in ["edit", "read"] {
         let cards = studio.remote.watch_asks();
@@ -273,12 +275,12 @@ async fn trial(test: &str) {
         assert_eq!((card.text.as_str(), card.more), (FILE, 0));
         studio
             .remote
-            .answer_work(&card.id, DeskAnswer::Once)
+            .answer_here(&card.id, DeskAnswer::Once)
             .unwrap();
     }
     assert_eq!(server.read().await, "checked");
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
-    studio.remote.desk_work(Some(DeskMode::Never)).unwrap();
+    studio.remote.work_here(Some(DeskMode::Never)).unwrap();
     server.send("revoked").await;
     assert_eq!(server.read().await, "done");
     assert!(server.child.wait().await.unwrap().success());

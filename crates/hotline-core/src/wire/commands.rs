@@ -403,11 +403,16 @@ pub(crate) async fn run(
             Ok(Value::Null)
         }
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
-        Command::DesksWork { mode } => Ok(json!({"mode": remote(parts)?.desk_work(mode)?})),
+        // Here only from this desk's own seat: an owner's seat comes with
+        // its device, which says who chose (`wire/socket.rs`).
+        Command::DesksWork { mode } => Ok(json!(
+            remote(parts)?.desk_work(mode, &crate::remote::desktop_name())?
+        )),
         Command::DesksAnswer { ask, answer } => {
-            remote(parts)?.answer_work(&ask, answer)?;
+            remote(parts)?.answer_work(&ask, answer, &crate::remote::desktop_name())?;
             Ok(Value::Null)
         }
+        Command::DesksActivity { before } => Ok(json!(remote(parts)?.desk_activity(before)?)),
         Command::DesksStop { operation } => {
             remote(parts)?.stop_project(&operation)?;
             Ok(Value::Null)

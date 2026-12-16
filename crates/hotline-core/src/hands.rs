@@ -23,13 +23,21 @@ use uuid::Uuid;
 
 pub(crate) const DENIED: &str = "This desk has no matching computer access grant.";
 pub(crate) const INVALID: &str = "The desk tool request is incomplete or unsupported.";
-/// What a teammate reads when the desk it asked does not let teammates on
-/// other desks work there. Fixed, so no desk's own words reach an agent.
+/// What a desk says, word for word, when it does not let teammates on
+/// other desks work there: fixed, so no desk's own words reach an agent,
+/// and unchanged since 0.53.0-beta.5, whose desks match it exactly.
 pub(crate) const WORK_OFF: &str = "That desk does not let teammates on other desks work there. The person can change that in Settings, under Devices, on that desk.";
+/// What a teammate reads for [`WORK_OFF`]: the setting is changed from any
+/// of the person's desktops or their phone, and a server has no Settings.
+pub(crate) const WORK_OFF_SHOWN: &str = "That desk does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone.";
 pub(crate) const WORK_DENIED: &str =
     "The person said no, so nothing ran. Ask them before you try again.";
 pub(crate) const WORK_UNANSWERED: &str =
     "Nobody answered on that desk, so nothing ran. Tell the person, then try again when they ask.";
+/// What a teammate reads when its card waited its five minutes and no
+/// window or phone of the person's was connected to that desk to show it:
+/// said only to a desk that says `desk-host-v1`, which knows the sentence.
+pub(crate) const WORK_NOBODY: &str = "Nobody who could answer was connected to that desk, so nothing ran. Tell the person: they answer on a desktop of the Space or on their phone.";
 pub(crate) const WORK_LEFT: &str =
     "That teammate is no longer on its desk's list of teammates, so nothing ran. Tell the person.";
 pub(crate) const WORK_COOLING: &str = "Denied a moment ago. Ask the person before trying again.";
@@ -43,6 +51,9 @@ pub(crate) const WORK_UPDATE: &str = "That desk needs a Hotline update before it
 /// cannot confine a shell to its folder there, as its own loop cannot on
 /// that system either.
 pub(crate) const WORK_NO_SHELL: &str = "That desk cannot keep a shell inside your folder there, so desk_shell is not offered on it and nothing ran. The other desk_ tools still work in your folder. Tell the person.";
+/// What a teammate reads when the desk it named is a server too old to
+/// host its work: nothing is sent to it.
+pub(crate) const WORK_SERVER_UPDATE: &str = "That desk is a Hotline Server too old to host teammates' work, so nothing was sent. Tell the person it needs a Hotline update.";
 pub(crate) const OFFLINE: &str =
     "This desk is unavailable. Do not substitute a local checkout or replay the action.";
 

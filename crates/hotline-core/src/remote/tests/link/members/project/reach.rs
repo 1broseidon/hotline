@@ -5,7 +5,7 @@
 //! says, and a request that says nothing is walled.
 use super::*;
 use crate::contract::Reach;
-use crate::hands::{WORK_NO_SHELL, WORK_OFF, WORK_UPDATE};
+use crate::hands::{WORK_NO_SHELL, WORK_OFF_SHOWN, WORK_UPDATE};
 
 const SECRET: &str = "outside the folder";
 
@@ -282,7 +282,7 @@ async fn with_whole_machine_on_it_still_reaches_anywhere_and_never_blocks_both()
                 .desk(&request)
                 .await
                 .unwrap_err()
-                .starts_with(WORK_OFF)
+                .starts_with(WORK_OFF_SHOWN)
         );
     }
     t.home.room.cancel("bob").unwrap();
@@ -300,7 +300,7 @@ async fn with_whole_machine_on_it_still_reaches_anywhere_and_never_blocks_both()
                 .desk(&request)
                 .await
                 .unwrap_err()
-                .starts_with(WORK_OFF)
+                .starts_with(WORK_OFF_SHOWN)
         );
     }
     assert!(!t.folder().exists());

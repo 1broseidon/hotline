@@ -22,7 +22,8 @@ import type {
 	CookieSources,
 	Credential,
 	DeskAccess,
-	DeskMode,
+	DeskActivity,
+	DeskWork,
 	SpaceComputers,
 	ComputerPlace,
 	SpaceToolGrant,
@@ -202,10 +203,12 @@ type Results = {
 	"spaces.grantTool": SpaceToolGrant;
 	"spaces.revokeTool": null;
 	"desks.access": DeskAccess;
-	/** "Let teammates on other desks work here": read, and set when `allowed` is given. */
-	"desks.work": { mode: DeskMode };
-	/** The answer to a teammate's ask to work on this desk. */
+	/** "Teammates on other desks can work here": read, and set when `mode` is given; who last chose it and when, where the desk recorded it. */
+	"desks.work": DeskWork;
+	/** The answer to a teammate's ask to work on this desk. The first answer wins. */
 	"desks.answer": null;
+	/** A page of the desk's Recent activity, newest first. */
+	"desks.activity": DeskActivity;
 	"desks.stop": null;
 	"desks.links": DeskLink[];
 	"desks.link": DeskLink;

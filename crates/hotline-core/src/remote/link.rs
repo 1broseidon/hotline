@@ -38,6 +38,8 @@ pub(crate) use compute::{Frame as ScreenFrame, Route as ComputeRoute, Wanted};
 mod membership;
 mod project;
 pub(super) use project::Access;
+#[cfg(test)]
+pub(crate) use project::Answering;
 pub(crate) use project::ProjectChannel;
 mod space;
 mod tools;

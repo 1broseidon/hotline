@@ -1,9 +1,9 @@
-//! Local policy for model-free desk tools. Nothing in a peer's message
-//! selects a local folder, changes an approval or starts an agent here.
-//! Nor does one change "Teammates on other desks can work here" or answer
-//! the card an ask raises: the setting and the answers arrive only over
-//! this desk's own wire, from the seats `wire/seat.rs` names, and a
-//! link's frame can only ask and wait.
+//! Local policy for model-free desk tools, on a desktop or a server alike.
+//! Nothing in a peer's message selects a local folder, changes an approval
+//! or starts an agent here. Nor does one change "Teammates on other desks
+//! can work here" or answer the card an ask raises: the setting and the
+//! answers arrive only over this desk's own wire, from the seats
+//! `wire/seat.rs` names, and a link's frame can only ask and wait.
 //!
 //! That one setting governs everything a teammate on another desk does
 //! here. Folder grants saved by earlier builds (`desk-access.json`) are
@@ -13,9 +13,14 @@ mod dispatch;
 mod execute;
 mod work;
 pub(super) use dispatch::Operations;
+#[cfg(test)]
+pub(crate) use work::Answering;
 
 use super::*;
-use crate::contract::{DeskAccess, DeskOperation, DeskOutcome, LinkSide, SpaceMemberKind};
+use crate::contract::{
+    DeskAccess, DeskActivity, DeskActivityCursor, DeskOperation, DeskOutcome, LinkSide,
+    SpaceMemberKind,
+};
 use crate::hands::{
     self, DENIED, INVALID,
     journal::{Journal, Record as OperationRecord},
@@ -81,10 +86,11 @@ impl Access {
 }
 
 impl Remote {
-    /// Only a desktop lends its folders.
+    /// A desktop or a server hosts work, under the same checks: a phone is
+    /// never a desk to work on, and `member_binding` refuses one.
     fn desk_binding(&self, desk: &str, key: &str, root: &str) -> Option<Binding> {
         let (binding, here) = self.member_binding(desk, key, root, linked::DESK_MCP)?;
-        (here == SpaceMemberKind::Desktop).then_some(binding)
+        matches!(here, SpaceMemberKind::Desktop | SpaceMemberKind::Server).then_some(binding)
     }
 
     /// Return only peers with a live, signed Space channel that takes
@@ -164,41 +170,67 @@ impl Remote {
         Ok(DeskAccess {
             mode,
             active,
-            recent: self.recent()?,
+            recent: self.desk_activity(None)?.rows,
         })
     }
 
-    /// The last operations, each named as this desk knows its teammate. A
-    /// row is shown under the binding this desk has with the asking desk
-    /// now.
-    fn recent(&self) -> Result<Vec<DeskOutcome>, String> {
+    /// One page of Recent activity, newest first, from `before` on: each
+    /// operation named as this desk knows its teammate, and shown only
+    /// under the binding this desk has with the asking desk now. The
+    /// journal keeps at most 2,000 rows, so a page reads at most that many.
+    pub(crate) fn desk_activity(
+        &self,
+        before: Option<DeskActivityCursor>,
+    ) -> Result<DeskActivity, String> {
         let log = &self.agents()?.log;
         let mut rows = Vec::new();
         // Reading the list writes nothing: no journal, no activity.
         if !self.root.join(hands::journal::FILE).exists() {
-            return Ok(rows);
+            return Ok(DeskActivity { rows, more: false });
         }
-        for row in Journal::open(&self.root)?.recent()? {
-            if self
-                .standing_binding(&row.peer)
-                .is_none_or(|binding| work::id(&binding, &row.teammate) != row.grant)
-            {
-                continue;
+        let journal = Journal::open(&self.root)?;
+        let page = usize::try_from(hands::journal::RECENT).unwrap_or(20);
+        let mut from = before.map(|cursor| (cursor.at, cursor.id));
+        loop {
+            let read = journal.page(
+                from.as_ref().map(|(at, id)| (*at, id.as_str())),
+                hands::journal::RECENT,
+            )?;
+            let ended = read.len() < page;
+            for row in read {
+                from = Some((row.at, row.id.clone()));
+                if rows.len() == page {
+                    return Ok(DeskActivity { rows, more: true });
+                }
+                if let Some(shown) = self.outcome(log, row) {
+                    rows.push(shown);
+                }
             }
-            let (name, desk_name) = work::names(log, &row.peer, &row.teammate);
-            rows.push(DeskOutcome {
-                id: row.id,
-                name,
-                desk_name,
-                text: row.text,
-                directory: row.directory,
-                action: row.action,
-                state: row.state,
-                at: row.at,
-                reach: row.reach,
-            });
+            if ended {
+                return Ok(DeskActivity { rows, more: false });
+            }
         }
-        Ok(rows)
+    }
+
+    /// A journal row as Recent activity shows it, when its teammate's desk
+    /// is bound to this one as it was then.
+    fn outcome(&self, log: &crate::log::Log, row: hands::journal::Recent) -> Option<DeskOutcome> {
+        let binding = self.standing_binding(&row.peer)?;
+        if work::id(&binding, &row.teammate) != row.grant {
+            return None;
+        }
+        let (name, desk_name) = work::names(log, &row.peer, &row.teammate);
+        Some(DeskOutcome {
+            id: row.id,
+            name,
+            desk_name,
+            text: row.text,
+            directory: row.directory,
+            action: row.action,
+            state: row.state,
+            at: row.at,
+            reach: row.reach,
+        })
     }
 
     pub(crate) fn stop_project(&self, id: &str) -> Result<(), String> {

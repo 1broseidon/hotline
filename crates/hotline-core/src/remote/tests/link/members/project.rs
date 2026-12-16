@@ -37,6 +37,8 @@ struct Trial {
     project: tempfile::TempDir,
     model: Arc<Fake>,
     gate: Arc<Semaphore>,
+    /// Studio's own window, open on its cards: someone is there to ask.
+    window: Option<crate::remote::link::Answering>,
 }
 
 impl Trial {
@@ -72,19 +74,64 @@ impl Trial {
         // Studio's home folder is a scratch folder, so no command or file
         // of a test touches the real one.
         studio.remote.set_work_home(project.path());
+        let window = Some(studio.remote.answering());
         Self {
             studio,
             home,
             project,
             model,
             gate,
+            window,
         }
+    }
+
+    /// Bob on a desktop, Home, works on Cleo's server, Studio here: a
+    /// server has no window, so nobody of the person's watches its cards
+    /// until a test seats one.
+    async fn on_server(mut bob: crate::contract::Persona) -> Self {
+        let studio = server("cleo", "Cleo").await;
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        bob.name = "Bob".into();
+        bob.cwd = root.path().join("decoy").display().to_string();
+        fs::create_dir_all(&bob.cwd).unwrap();
+        enrol(&log, &bob);
+        let gate = Arc::new(Semaphore::new(0));
+        let model = Fake::new(answers("Bob").gated(gate.clone()));
+        let home = open_with(
+            root,
+            Arc::new(MemoryStore::default()),
+            loopback(),
+            model.clone(),
+        )
+        .await;
+        linked_by(&home, &studio).await;
+        until("both rosters", || {
+            knows_on(&studio, &id(&home), "Bob") && knows_on(&home, &id(&studio), "Cleo")
+        })
+        .await;
+        let project = tempfile::Builder::new().prefix("Server").tempdir().unwrap();
+        fs::write(project.path().join(FILE), ".padding(8)").unwrap();
+        studio.remote.set_work_home(project.path());
+        Self {
+            studio,
+            home,
+            project,
+            model,
+            gate,
+            window: None,
+        }
+    }
+
+    /// The person closes Studio's window: nobody watches its cards.
+    fn close_window(&mut self) {
+        self.window.take();
     }
 
     /// Sets Studio's one setting. A desktop starts on Ask every time.
     fn allow(&self, mode: DeskMode) {
         self.studio.remote.set_work_home(self.project.path());
-        assert_eq!(self.studio.remote.desk_work(Some(mode)), Ok(mode));
+        assert_eq!(self.studio.remote.work_here(Some(mode)), Ok(mode));
     }
 
     async fn begin(&self) -> TeammateTools {
@@ -166,7 +213,155 @@ impl Trial {
     }
 
     fn answer(&self, ask: &str, answer: DeskAnswer) -> Result<(), String> {
-        self.studio.remote.answer_work(ask, answer)
+        self.studio.remote.answer_here(ask, answer)
+    }
+}
+
+/// One of the person's own seats on a desk, served by the real wire over
+/// an in-memory socket: a phone they paired, or the window of a desktop of
+/// the Space. It reads what the desk sends as a client does.
+struct OwnerSeat {
+    socket: tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+    serving: tokio::task::JoinHandle<()>,
+    next: i64,
+    replies: HashMap<i64, Value>,
+    /// The latest snapshot of each subscription, by its id.
+    snapshots: HashMap<i64, Value>,
+}
+
+impl OwnerSeat {
+    /// A phone called `name` paired with `desk` under `role`, as the
+    /// person scans its code there.
+    async fn phone(desk: &Linked, name: &str, role: DeviceRole) -> Self {
+        let pairing = desk.remote.pairing_as(role, Some(PairKind::Phone)).unwrap();
+        let (_, public) = sealed::keypair().unwrap();
+        let claim =
+            serde_json::to_vec(&json!({"secret": pairing.payload.secret, "name": name})).unwrap();
+        assert!(matches!(
+            desk.remote.claim_v2(&public, &claim, None),
+            Ok(crate::remote::v2::Claimed::Granted(..))
+        ));
+        let phone = desk
+            .remote
+            .authenticate_v2(&public)
+            .expect("its grant seats it");
+        let wire = match role {
+            DeviceRole::Companion => crate::remote::WireRole::Companion,
+            _ => crate::remote::WireRole::Owner,
+        };
+        Self::seat(desk, phone, wire).await
+    }
+
+    /// The window of `of`, a desktop of the Space, on `desk`: seated by
+    /// the member list alone, with no pairing of its own.
+    async fn window_of(desk: &Linked, of: &Linked) -> Self {
+        let phone = desk
+            .remote
+            .member_seat(&desk_key(of))
+            .expect("a desktop of the Space opens every desk of it");
+        Self::seat(desk, phone, crate::remote::WireRole::Owner).await
+    }
+
+    async fn seat(
+        desk: &Linked,
+        phone: crate::remote::Phone,
+        role: crate::remote::WireRole,
+    ) -> Self {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let mut agents = desk.remote.agents().unwrap().clone();
+        agents.parts.remote = Arc::downgrade(&desk.remote);
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let server =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let socket =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let id = desk.remote.status_desktop_id();
+        let serving = tokio::spawn(async move {
+            let _ = crate::wire::seated_phone_v2(server, agents, phone, role, &id).await;
+        });
+        let mut seat = Self {
+            socket,
+            serving,
+            next: 0,
+            replies: HashMap::new(),
+            snapshots: HashMap::new(),
+        };
+        let hello = seat.frame().await;
+        assert_eq!(hello["type"], "hello", "{hello}");
+        seat
+    }
+
+    async fn frame(&mut self) -> Value {
+        use futures_util::StreamExt;
+        let frame = tokio::time::timeout(Duration::from_secs(30), self.socket.next())
+            .await
+            .expect("the desk sends a frame")
+            .expect("the seat stays connected")
+            .unwrap();
+        serde_json::from_str(frame.to_text().unwrap()).unwrap()
+    }
+
+    /// Reads one frame into the replies or the snapshots.
+    async fn read(&mut self) {
+        let frame = self.frame().await;
+        if let Some(sub) = frame["sub"].as_i64() {
+            if let Some(snapshot) = frame.get("snapshot") {
+                self.snapshots.insert(sub, snapshot.clone());
+            }
+        } else if let Some(id) = frame["id"].as_i64() {
+            self.replies.insert(id, frame);
+        }
+    }
+
+    async fn send(&mut self, frame: Value) -> Result<Value, String> {
+        use futures_util::SinkExt;
+        self.next += 1;
+        let id = self.next;
+        let mut frame = frame;
+        frame["id"] = json!(id);
+        self.socket
+            .send(tokio_tungstenite::tungstenite::Message::text(
+                frame.to_string(),
+            ))
+            .await
+            .unwrap();
+        loop {
+            if let Some(reply) = self.replies.remove(&id) {
+                return if reply["ok"] == true {
+                    Ok(reply.get("result").cloned().unwrap_or(Value::Null))
+                } else {
+                    Err(reply["error"].as_str().unwrap_or_default().to_owned())
+                };
+            }
+            self.read().await;
+        }
+    }
+
+    async fn command(&mut self, cmd: &str, params: Value) -> Result<Value, String> {
+        self.send(json!({"cmd": cmd, "params": params})).await
+    }
+
+    /// Subscribes to a view, answering its id.
+    async fn watch(&mut self, view: &str) -> Result<i64, String> {
+        let id = self.next + 1;
+        self.send(json!({"sub": {"view": view}})).await.map(|_| id)
+    }
+
+    /// The subscription's snapshot once `wanted` holds of it.
+    async fn until(&mut self, sub: i64, wanted: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            if let Some(snapshot) = self.snapshots.get(&sub)
+                && wanted(snapshot)
+            {
+                return snapshot.clone();
+            }
+            self.read().await;
+        }
+    }
+
+    /// The person closes this seat's app.
+    fn close(self) {
+        self.serving.abort();
     }
 }
 
@@ -178,7 +373,7 @@ async fn a_user_turn_reaches_the_other_desk_through_mcp_without_a_second_model()
     // A desk that never allows it is listed with the reason, by name.
     assert_eq!(
         t.entry(&tools).await,
-        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on that desk."})
+        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone."})
     );
     t.allow(DeskMode::Always);
     assert_eq!(
@@ -409,6 +604,7 @@ mod in_process;
 mod processes;
 #[cfg(unix)]
 mod reach;
+mod server;
 mod work;
 
 #[tokio::test]

@@ -157,10 +157,15 @@ impl ProjectChannel {
         let mode = self.work_mode(desk);
         let call = match asked {
             Asked::List => {
+                // Who could answer a card is said only while one would be
+                // raised, and only to a desk that reads it.
+                let ask = (mode == DeskMode::Ask && self.takes(desk, linked::DESK_HOST))
+                    .then(|| self.remote.who_answers());
                 return Ok(listing(
                     id,
                     mode != DeskMode::Never && self.takes_work(desk),
                     shell_offered(reach),
+                    ask,
                 ));
             }
             Asked::Call(call) => call,
@@ -376,8 +381,9 @@ impl ProjectChannel {
 
 /// What a teammate may use here, unless the setting is Never allow: the
 /// seven tools, named under `_meta.work`, less `shell` where this desk
-/// cannot confine one to the teammate's folder.
-fn listing(id: &str, work: bool, shell: bool) -> Value {
+/// cannot confine one to the teammate's folder; and while the setting is
+/// Ask every time, who could answer its card now (`ask`).
+fn listing(id: &str, work: bool, shell: bool, ask: Option<&str>) -> Value {
     let mut result = json!({"tools": []});
     if work {
         let tools: Vec<&str> = crate::tools::BUILTIN
@@ -386,6 +392,9 @@ fn listing(id: &str, work: bool, shell: bool) -> Value {
             .filter(|tool| shell || *tool != "shell")
             .collect();
         result["_meta"] = json!({"work": {"tools": tools}});
+        if let Some(ask) = ask {
+            result["_meta"]["work"]["ask"] = json!(ask);
+        }
     }
     json!({"jsonrpc":"2.0","id":id,"result":result})
 }

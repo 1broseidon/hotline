@@ -14,6 +14,11 @@
 //! only for the operations Recent activity lists, the file is the owner's
 //! alone, nothing here is in a backup or the room log, and no query that
 //! answers a peer reads the table.
+//!
+//! `changes` keeps who changed "Teammates on other desks can work here" and
+//! when: the desk's own window, the owner's phone or a desktop of the
+//! Space, by the name this desk knows it by. The setting itself stays in
+//! `desk-work.json`; this is its record, the newest twenty changes.
 
 use crate::contract::Reach;
 use crate::session::now_ms;
@@ -22,9 +27,11 @@ use std::path::Path;
 
 /// The most characters of a command or path kept for Recent activity.
 pub(crate) const SHOWN_MAX: usize = 500;
-/// How many incoming operations Recent activity lists, and so how many
-/// keep their text.
-const RECENT: i64 = 20;
+/// How many incoming operations Recent activity lists on one page, and so
+/// how many keep their text.
+pub(crate) const RECENT: i64 = 20;
+/// How many changes of the setting are kept.
+const CHANGES: i64 = 20;
 
 /// The most operations the journal keeps, and for how long.
 const KEPT: i64 = 2000;
@@ -73,6 +80,9 @@ impl Journal {
             CREATE INDEX IF NOT EXISTS recent ON operations(incoming, at DESC);
             CREATE TABLE IF NOT EXISTS shown (
                 id TEXT PRIMARY KEY, text TEXT NOT NULL, directory TEXT
+            );
+            CREATE TABLE IF NOT EXISTS changes (
+                at INTEGER NOT NULL, mode TEXT NOT NULL, by TEXT NOT NULL
             );")
             .map_err(|_| FAILED)?;
         // Where it ran, added after the table was first made: a row from
@@ -175,9 +185,16 @@ impl Journal {
         Ok(())
     }
 
-    pub(crate) fn recent(&self) -> Result<Vec<Recent>, String> {
-        let mut q=self.0.prepare("SELECT o.id,grant_id,peer,teammate,action,state,at,s.text,s.directory,s.walled FROM operations o LEFT JOIN shown s ON s.id=o.id WHERE incoming=1 ORDER BY at DESC LIMIT ?1").map_err(|_|FAILED)?;
-        q.query_map(params![RECENT], |r| {
+    /// At most `limit` incoming operations, newest first, older than
+    /// `before` (a row's time and id) when it is given.
+    pub(crate) fn page(
+        &self,
+        before: Option<(i64, &str)>,
+        limit: i64,
+    ) -> Result<Vec<Recent>, String> {
+        let (at, id) = before.unwrap_or((i64::MAX, ""));
+        let mut q = self.0.prepare("SELECT o.id,grant_id,peer,teammate,action,state,at,s.text,s.directory,s.walled FROM operations o LEFT JOIN shown s ON s.id=o.id WHERE incoming=1 AND (at < ?1 OR (at = ?1 AND o.id < ?2) OR ?3) ORDER BY at DESC, o.id DESC LIMIT ?4").map_err(|_| FAILED)?;
+        q.query_map(params![at, id, before.is_none(), limit], |r| {
             Ok(Recent {
                 id: r.get(0)?,
                 grant: r.get(1)?,
@@ -198,6 +215,37 @@ impl Journal {
         .map_err(|_| FAILED)?
         .collect::<Result<_, _>>()
         .map_err(|_| FAILED.into())
+    }
+
+    /// Records that `by` set the setting to `mode` now, keeping the newest
+    /// [`CHANGES`].
+    pub(crate) fn changed(&self, mode: &str, by: &str) -> Result<(), String> {
+        self.0
+            .execute(
+                "INSERT INTO changes (at,mode,by) VALUES (?1,?2,?3)",
+                params![now_ms(), mode, cut(by)],
+            )
+            .map_err(|_| FAILED)?;
+        self.0
+            .execute(
+                "DELETE FROM changes WHERE rowid NOT IN
+                 (SELECT rowid FROM changes ORDER BY at DESC, rowid DESC LIMIT ?1)",
+                params![CHANGES],
+            )
+            .map_err(|_| FAILED)?;
+        Ok(())
+    }
+
+    /// Who last changed the setting, and when.
+    pub(crate) fn last_change(&self) -> Result<Option<(String, i64)>, String> {
+        self.0
+            .query_row(
+                "SELECT by, at FROM changes ORDER BY at DESC, rowid DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| FAILED.into())
     }
 }
 
@@ -228,6 +276,11 @@ pub(crate) struct Recent {
 
 #[cfg(test)]
 impl Journal {
+    /// The first page of Recent activity.
+    pub(crate) fn recent(&self) -> Result<Vec<Recent>, String> {
+        self.page(None, RECENT)
+    }
+
     pub(crate) fn state_of(&self, id: &str, incoming: bool) -> Option<String> {
         self.0
             .query_row(
@@ -339,6 +392,67 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn recent_activity_is_read_a_page_at_a_time_and_the_settings_changes_are_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Journal::open(tmp.path()).unwrap();
+        for n in 0..45 {
+            let id = format!("op-{n:02}");
+            db.reserve(&Record {
+                id: &id,
+                grant: "grant",
+                peer: "desk",
+                teammate: "person",
+                turn: "turn",
+                action: "ls",
+                incoming: true,
+            })
+            .unwrap();
+            db.note(&id, ".", None, Reach::Machine).unwrap();
+        }
+        // An outgoing operation is never in Recent activity.
+        db.reserve(&Record {
+            id: "out",
+            grant: "desk",
+            peer: "desk",
+            teammate: "person",
+            turn: "turn",
+            action: "ls",
+            incoming: false,
+        })
+        .unwrap();
+        let mut seen = Vec::new();
+        let mut before: Option<(i64, String)> = None;
+        loop {
+            let page = db
+                .page(before.as_ref().map(|(at, id)| (*at, id.as_str())), RECENT)
+                .unwrap();
+            assert!(page.len() as i64 <= RECENT);
+            let Some(last) = page.last() else { break };
+            before = Some((last.at, last.id.clone()));
+            seen.extend(page.into_iter().map(|row| (row.id, row.text.is_some())));
+        }
+        assert_eq!(seen.len(), 45);
+        let mut ids: Vec<&str> = seen.iter().map(|(id, _)| id.as_str()).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), 45, "no row is read twice");
+        // Only the newest page keeps what ran.
+        assert_eq!(seen.iter().filter(|(_, text)| *text).count() as i64, RECENT);
+        assert!(seen[..RECENT as usize].iter().all(|(_, text)| *text));
+        assert_eq!(db.last_change().unwrap(), None);
+        for n in 0..(CHANGES + 5) {
+            db.changed("always", &format!("Phone {n}")).unwrap();
+        }
+        assert_eq!(
+            db.last_change().unwrap().map(|(by, _)| by),
+            Some(format!("Phone {}", CHANGES + 4))
+        );
+        let kept: i64 =
+            db.0.query_row("SELECT count(*) FROM changes", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(kept, CHANGES);
     }
 
     #[test]

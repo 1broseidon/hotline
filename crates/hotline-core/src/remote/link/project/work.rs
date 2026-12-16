@@ -1,20 +1,28 @@
-//! "Teammates on other desks can work here": one setting on this desk,
-//! and the card it raises while it says Ask every time.
+//! "Teammates on other desks can work here": one setting on this desk, a
+//! desktop or a server, and the card it raises while it says Ask every
+//! time.
 //!
-//! The setting is Always allow, Ask every time or Never allow, and a
-//! desktop starts on Ask every time. Never allow: the desk does not list
+//! The setting is Always allow, Ask every time or Never allow, and every
+//! desk starts on Ask every time. Never allow: the desk does not list
 //! itself, and a request gets one sentence. Ask every time: every
 //! operation waits on a card the person answers Deny, Allow once or Always
 //! allow, and Always allow on the card is this same setting, changed.
 //! Always allow: any teammate on any other desk of the Space works here
 //! with no card. The setting is saved here alone, outside backups and the
-//! room log.
+//! room log, and who changed it is recorded in the journal.
+//!
+//! The card is offered to every seat of the person's on this desk that
+//! watches `deskAsks`: its own window where it has one, the owner's
+//! phones, and the window of any desktop of the Space. The first answer
+//! wins; the others read who gave it in `deskAnswers`. A server has no
+//! window, so its cards wait for a phone or a desktop to answer them.
 //!
 //! Nothing a link carries reaches the functions that change this state. A
 //! peer's frame can join the queue for a card and wait; the setting and
-//! the answer are changed only by this desk's own wire.
+//! the answer are changed only over this desk's own wire, by a seat
+//! `wire/seat.rs` names, which says who it is.
 use super::*;
-use crate::contract::{DeskAnswer, DeskAsk, DeskMode, Reach};
+use crate::contract::{DeskAnswer, DeskAnswered, DeskAsk, DeskMode, DeskWork, Reach};
 use crate::hands::WORK_OFF;
 use crate::session::now_ms;
 use std::collections::VecDeque;
@@ -27,8 +35,11 @@ const WAITING: usize = 8;
 const COOLING: Duration = Duration::from_secs(60);
 /// The least time between two pushes about one teammate.
 const PUSH_FLOOR: Duration = Duration::from_secs(30);
-const ALWAYS_HERE: &str = "Always allow is answered on that computer or from your own phone.";
-const NOT_ITS_OWN: &str = "A desk does not answer its own teammate's ask. Answer on the computer it wants to work on, or from your own phone.";
+/// What a test calls this desk's own window.
+#[cfg(test)]
+pub(in crate::remote) const HERE: &str = "This desk's window";
+/// How many answered cards `deskAnswers` keeps.
+const ANSWERED: usize = 16;
 const UNREADABLE: &str = "This computer's setting for teammates on other desks could not be read.";
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -69,6 +80,12 @@ pub(super) struct Work {
     cooling: HashMap<String, std::time::Instant>,
     /// When the phones were last told about each teammate.
     pushed: HashMap<String, std::time::Instant>,
+    /// The cards answered lately, newest last, and who answered each.
+    answered: VecDeque<DeskAnswered>,
+    answered_watch: tokio::sync::watch::Sender<Vec<DeskAnswered>>,
+    /// How many of the person's seats watch the cards now: the wire's
+    /// `deskAsks` subscriptions ([`Answering`]).
+    answerers: usize,
     #[cfg(test)]
     home: Option<PathBuf>,
     /// Runs between an operation being let through and its start.
@@ -146,6 +163,44 @@ impl Work {
         self.watch.send_replace(self.cards());
     }
 
+    /// Notes that `by` answered `card` with `answer`, for the seats that
+    /// showed it too.
+    fn answered(&mut self, card: &DeskAsk, answer: DeskAnswer, by: &str) {
+        if self.answered.len() == ANSWERED {
+            self.answered.pop_front();
+        }
+        self.answered.push_back(DeskAnswered {
+            id: card.id.clone(),
+            desk_id: card.desk_id.clone(),
+            persona_id: card.persona_id.clone(),
+            answer,
+            by: by.to_owned(),
+            at: now_ms(),
+        });
+        self.answered_watch
+            .send_replace(self.answered.iter().cloned().collect());
+    }
+
+    /// Why an answer to `ask` changes nothing now: who answered it first,
+    /// when that is known.
+    fn too_late(&self, ask: &str) -> String {
+        self.answered
+            .iter()
+            .rev()
+            .find(|done| done.id == ask)
+            .map_or_else(
+                || MISSING.to_owned(),
+                |done| {
+                    let given = match done.answer {
+                        DeskAnswer::Deny => "Deny",
+                        DeskAnswer::Once => "Allow once",
+                        DeskAnswer::Always => "Always allow",
+                    };
+                    format!("{} answered this already: {given}.", done.by)
+                },
+            )
+    }
+
     /// Gives the first waiting operation its five minutes, if it has none yet.
     fn promote(&mut self, work: &str) {
         match self.asks.get_mut(work) {
@@ -204,11 +259,23 @@ impl Access {
         self.active.retain(|_, op| op.work != work);
     }
 
-    /// Saves the setting and makes it true of what waits and what runs.
-    /// Never allow refuses every card and ends every running operation at
-    /// once. Always allow lets through what was waiting on a card.
-    fn set_mode(&mut self, root: &Path, mode: DeskMode) -> Result<(), String> {
+    /// Saves the setting, records that `by` chose it, and makes it true of
+    /// what waits and what runs. Never allow refuses every card and ends
+    /// every running operation at once. Always allow lets through what was
+    /// waiting on a card. Either answers every card that waited, by `by`.
+    fn set_mode(&mut self, root: &Path, mode: DeskMode, by: &str) -> Result<(), String> {
         self.work.save(root, mode)?;
+        let (word, answer) = match mode {
+            DeskMode::Always => ("always", Some(DeskAnswer::Always)),
+            DeskMode::Ask => ("ask", None),
+            DeskMode::Never => ("never", Some(DeskAnswer::Deny)),
+        };
+        Journal::open(root)?.changed(word, by)?;
+        if let Some(answer) = answer {
+            for card in self.work.cards() {
+                self.work.answered(&card, answer, by);
+            }
+        }
         match mode {
             DeskMode::Never => {
                 self.work.settle_all(Verdict::Off);
@@ -224,90 +291,112 @@ impl Access {
 }
 
 impl Remote {
+    /// The cards, for a test to read without counting as a seat that answers.
+    #[cfg(test)]
     pub(crate) fn watch_asks(&self) -> tokio::sync::watch::Receiver<Vec<DeskAsk>> {
         lock(&self.access).work.watch.subscribe()
     }
 
-    /// The setting as it stands: a server is never worked on, whatever a
-    /// file says.
-    pub(super) fn work_mode(&self) -> Result<DeskMode, String> {
-        if self.served.is_some() {
-            return Ok(DeskMode::Never);
+    /// The cards, for a seat of the person's that shows them and may
+    /// answer: while the [`Answering`] it is handed lives, this desk counts
+    /// someone as there to answer.
+    pub(crate) fn answer_asks(
+        self: &Arc<Self>,
+    ) -> (tokio::sync::watch::Receiver<Vec<DeskAsk>>, Answering) {
+        let mut access = lock(&self.access);
+        access.work.answerers += 1;
+        (
+            access.work.watch.subscribe(),
+            Answering(Arc::downgrade(self)),
+        )
+    }
+
+    /// The cards answered lately, and who answered each.
+    pub(crate) fn watch_answered(&self) -> tokio::sync::watch::Receiver<Vec<DeskAnswered>> {
+        lock(&self.access).work.answered_watch.subscribe()
+    }
+
+    /// Who could answer a card here now, as a `tools/list` answer says it
+    /// (`_meta.work.ask`): `connected`, a seat of the person's watches the
+    /// cards; `push`, none does but a phone is sent its notifications;
+    /// `nobody`.
+    pub(in crate::remote) fn who_answers(&self) -> &'static str {
+        if lock(&self.access).work.answerers > 0 {
+            "connected"
+        } else if crate::remote::push_targets(&self.root).tokens.is_empty() {
+            "nobody"
+        } else {
+            "push"
         }
+    }
+
+    /// Whether a seat of the person's watches the cards now.
+    fn watched(&self) -> bool {
+        lock(&self.access).work.answerers > 0
+    }
+
+    /// The setting as it stands, the same on a desktop and a server.
+    pub(super) fn work_mode(&self) -> Result<DeskMode, String> {
         lock(&self.access).work.load(&self.root)
     }
 
-    /// Reads the setting, and sets it when `mode` is given.
-    pub(crate) fn desk_work(&self, mode: Option<DeskMode>) -> Result<DeskMode, String> {
-        let Some(mode) = mode else {
-            return self.work_mode();
+    /// Reads the setting, and sets it when `mode` is given, as `by`: the
+    /// seat of the person's that chose, by the name this desk knows it by.
+    /// Answers it with who last changed it.
+    pub(crate) fn desk_work(&self, mode: Option<DeskMode>, by: &str) -> Result<DeskWork, String> {
+        let mode = match mode {
+            None => self.work_mode()?,
+            Some(mode) => {
+                let mut access = lock(&self.access);
+                if access.work.load(&self.root)? != mode {
+                    access.set_mode(&self.root, mode, by)?;
+                }
+                mode
+            }
         };
-        if self.served.is_some() {
-            return if mode == DeskMode::Never {
-                Ok(mode)
-            } else {
-                Err("Only a desktop lets teammates on other desks work on it.".into())
-            };
-        }
-        let mut access = lock(&self.access);
-        if access.work.load(&self.root)? != mode {
-            access.set_mode(&self.root, mode)?;
-        }
-        Ok(mode)
+        // Reading writes nothing: no journal until something was recorded.
+        let changed = if self.root.join(hands::journal::FILE).exists() {
+            Journal::open(&self.root)?.last_change()?
+        } else {
+            None
+        };
+        Ok(DeskWork {
+            mode,
+            by: changed.as_ref().map(|(by, _)| by.clone()),
+            at: changed.map(|(_, at)| at),
+        })
     }
 
-    /// The person's answer to the card `ask`, from this desk's own window
-    /// or the owner's phone. It must be the operation the card shows now,
-    /// inside its five minutes: an answer never reaches an operation the
-    /// person did not see.
-    pub(crate) fn answer_work(&self, ask: &str, answer: DeskAnswer) -> Result<(), String> {
-        self.answer_work_as(ask, answer, None)
-    }
-
-    /// The same answer from a desktop paired as owner, which is another
-    /// computer: `desktop` is that pairing's key, when it has one. It may
-    /// say no or allow the one thing shown. It does not change the
-    /// setting, which Always allow would, and it answers nothing its own
-    /// teammate asked: the asking desk is often exactly such a paired
-    /// desktop, and a desk must not be able to allow itself.
-    pub(crate) fn answer_work_as(
+    /// The person's answer to the card `ask`, from any seat of theirs on
+    /// this desk: its own window, an owner's phone or a desktop of the
+    /// Space, `by` its name here. It must be the operation the card shows
+    /// now, inside its five minutes: an answer never reaches an operation
+    /// the person did not see. The first answer wins; a later one, from
+    /// the same seat or another, changes nothing and says who answered.
+    pub(crate) fn answer_work(
         &self,
         ask: &str,
         answer: DeskAnswer,
-        desktop: Option<Option<&str>>,
+        by: &str,
     ) -> Result<(), String> {
-        if let Some(key) = desktop {
-            if answer == DeskAnswer::Always {
-                return Err(ALWAYS_HERE.into());
-            }
-            let asking = lock(&self.access)
-                .work
-                .cards()
-                .into_iter()
-                .find(|card| card.id == ask)
-                .map(|card| card.desk_id)
-                .ok_or(MISSING)?;
-            let theirs = linked::confirmed_record(&self.agents()?.log, &asking)
-                .and_then(|record| record.key);
-            if key.is_none() || theirs.is_none() || key == theirs.as_deref() {
-                return Err(NOT_ITS_OWN.into());
-            }
-        }
         let mut access = lock(&self.access);
         let shown = |queue: &VecDeque<Waiter>| {
             queue
                 .front()
                 .is_some_and(|w| w.view.id == ask && w.window.is_some_and(|open| !open.expired()))
         };
-        let work = access
+        let Some((work, card)) = access
             .work
             .asks
             .iter()
             .find(|(_, queue)| shown(queue))
-            .map(|(work, _)| work.clone())
-            .ok_or(MISSING)?;
+            .and_then(|(work, queue)| Some((work.clone(), queue.front()?.view.clone())))
+        else {
+            return Err(access.work.too_late(ask));
+        };
         match answer {
             DeskAnswer::Deny => {
+                access.work.answered(&card, answer, by);
                 access.work.settle(&work, Verdict::Deny);
                 access.work.cool(&work);
             }
@@ -318,6 +407,7 @@ impl Remote {
                     .get_mut(&work)
                     .and_then(VecDeque::pop_front)
                     .ok_or(MISSING)?;
+                access.work.answered(&card, answer, by);
                 let _ = first.answer.send(Verdict::Allow);
                 access.work.promote(&work);
             }
@@ -326,7 +416,7 @@ impl Remote {
                 if access.work.load(&self.root)? != DeskMode::Ask {
                     return Err(MISSING.into());
                 }
-                return access.set_mode(&self.root, DeskMode::Always);
+                return access.set_mode(&self.root, DeskMode::Always, by);
             }
         }
         access.work.publish();
@@ -430,6 +520,28 @@ impl Remote {
         lock(&self.access).work.home = Some(dunce::canonicalize(home).unwrap());
     }
 
+    /// The setting, read or set at this desk's own window.
+    #[cfg(test)]
+    pub(in crate::remote) fn work_here(&self, mode: Option<DeskMode>) -> Result<DeskMode, String> {
+        self.desk_work(mode, HERE).map(|work| work.mode)
+    }
+
+    /// An answer given at this desk's own window.
+    #[cfg(test)]
+    pub(in crate::remote) fn answer_here(
+        &self,
+        ask: &str,
+        answer: DeskAnswer,
+    ) -> Result<(), String> {
+        self.answer_work(ask, answer, HERE)
+    }
+
+    /// The person's window, open on this desk's cards, as a test sets it.
+    #[cfg(test)]
+    pub(in crate::remote) fn answering(self: &Arc<Self>) -> Answering {
+        self.answer_asks().1
+    }
+
     /// As if the minute after a Deny or an unanswered card had passed.
     #[cfg(test)]
     pub(in crate::remote) fn a_minute_later(&self) {
@@ -452,6 +564,18 @@ impl Remote {
             {
                 window.simulate_sleep();
             }
+        }
+    }
+}
+
+/// A seat of the person's watching the cards, counted while it lives.
+pub(crate) struct Answering(std::sync::Weak<Remote>);
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        if let Some(remote) = self.0.upgrade() {
+            let mut access = lock(&remote.access);
+            access.work.answerers = access.work.answerers.saturating_sub(1);
         }
     }
 }
@@ -490,9 +614,14 @@ impl ProjectChannel {
     }
 
     pub(super) fn takes_work(&self, desk: &str) -> bool {
+        self.takes(desk, linked::DESK_WORK)
+    }
+
+    /// Whether `desk` said it takes `feature`.
+    pub(super) fn takes(&self, desk: &str, feature: &str) -> bool {
         self.remote
             .link_registry()
-            .is_ok_and(|links| links.takes(desk, linked::DESK_WORK) == Some(true))
+            .is_ok_and(|links| links.takes(desk, feature) == Some(true))
     }
 
     /// Returns once this operation may run: at once, with `false`, while
@@ -575,7 +704,11 @@ impl ProjectChannel {
         if let Some(card) = card {
             self.notice(&card);
         }
+        // Whether a seat of the person's watched the cards while this one
+        // waited: with none, the teammate is told nobody was there to ask.
+        let mut watched = self.remote.watched();
         loop {
+            watched |= self.remote.watched();
             let verdict = tokio::select! {
                 biased;
                 () = self.route.cancelled() => return Err(DENIED.into()),
@@ -584,7 +717,14 @@ impl ProjectChannel {
                 () = tokio::time::sleep(Duration::from_millis(250)) => {
                     if self.unanswered(&work, id) {
                         lock(&self.remote.access).work.cool(&work);
-                        return Err(hands::WORK_UNANSWERED.into());
+                        // A desk from before the sentence reads only this one.
+                        let nobody = !watched && self.takes(desk, linked::DESK_HOST);
+                        return Err(if nobody {
+                            hands::WORK_NOBODY
+                        } else {
+                            hands::WORK_UNANSWERED
+                        }
+                        .into());
                     }
                     continue;
                 }
@@ -643,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn a_desktop_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never() {
+    fn every_desk_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(Work::default().load(tmp.path()).unwrap(), DeskMode::Ask);
         let mut work = Work::default();

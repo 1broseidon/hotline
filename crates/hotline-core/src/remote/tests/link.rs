@@ -73,12 +73,22 @@ async fn open_on(
     store: Arc<MemoryStore>,
     listener: std::net::TcpListener,
 ) -> Linked {
+    open_with(root, store, listener, Fake::new(answers("teammate"))).await
+}
+
+/// [`open_on`], its teammates answered by `model`.
+async fn open_with(
+    root: tempfile::TempDir,
+    store: Arc<MemoryStore>,
+    listener: std::net::TcpListener,
+    model: Arc<Fake>,
+) -> Linked {
     let log = Log::open(root.path());
     // No test desk finds the container runtime of the machine it runs on.
     let room = Room::with_agents_and_computers(
         log.clone(),
         Arc::new(DeskKeys),
-        Fake::new(answers("teammate")),
+        model,
         crate::computer::Computer::with_path(root.path().join("no-runtime")),
     );
     let desk = Arc::new(Desk::with_room(log.clone(), room.clone()));

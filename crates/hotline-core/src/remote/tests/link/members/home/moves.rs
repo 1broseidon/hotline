@@ -439,7 +439,7 @@ async fn interrupted_retirement_then_lost_ack_resumes_once_across_two_restarts()
 fn job_on(d: &Linked, who: &str, words: &str) -> crate::contract::ScheduledJob {
     let task = Brief::job(
         ScheduleKind::Schedule,
-        Some(now_ms() + 300000),
+        Some(now_ms() + 300_000),
         None,
         None,
         None,

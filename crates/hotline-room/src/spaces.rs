@@ -123,7 +123,7 @@ pub fn setup(log: &Log, name: Option<&str>, ack: Option<&str>) -> Result<Value, 
         (None, None) => (),
         (Some(name), None) if space.is_none() => {
             let mut new = personal();
-            name.trim().clone_into(&mut new.name);
+            typed_name(name)?.clone_into(&mut new.name);
             save(log, &new)?;
             space = Some(new);
         }
@@ -212,11 +212,16 @@ pub fn ensure(log: &Log) -> Result<Space, String> {
 }
 
 pub fn rename(log: &Log, name: &str) -> Result<Space, String> {
+    set_name(log, Some(typed_name(name)?))
+}
+
+/// A Space's name as the person typed it, trimmed, or what to type instead.
+fn typed_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() || plain(name, 48) != name {
         return Err("Use a Space name of 1 to 48 characters, with single spaces.".into());
     }
-    set_name(log, Some(name))
+    Ok(name)
 }
 
 fn set_name(log: &Log, name: Option<&str>) -> Result<Space, String> {
@@ -256,6 +261,22 @@ mod tests {
         join(&log, &personal()).unwrap();
         assert!(setup(&log, Some("Late"), None).is_err());
         assert_eq!(stored(&log).unwrap().unwrap().name, "Personal");
+    }
+
+    #[test]
+    fn starting_a_space_checks_its_name_as_renaming_does() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        bootstrap(&log, false, false, "Studio").unwrap();
+        for name in [" ", "My  Team", "A\nB", &"w".repeat(49)] {
+            assert_eq!(
+                setup(&log, Some(name), None),
+                Err(rename(&log, name).unwrap_err())
+            );
+        }
+        assert!(stored(&log).unwrap().is_none());
+        let chosen = setup(&log, Some(" My Team "), None).unwrap();
+        assert_eq!(chosen["space"]["name"], "My Team");
     }
 
     #[test]

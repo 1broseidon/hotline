@@ -3444,6 +3444,14 @@ twice in a row posts that to the person, once. A skipped slot is not a
 firing: a loop's count is of firings that ran, so a loop of three whose
 firings each overrun a slot still runs three.
 
+Before dispatch, the scheduler writes and syncs the due slot in
+`dispatching`. Advancing or ending the slot clears it. A crash or an
+ambiguous error in between leaves the job paused across starts and
+moves. The person can check what ran before recreating the job.
+`pausedOnMove` also survives later changes to the general background
+grant. Only jobs already running at review time can keep running on
+another desk.
+
 **It ends** when the person cancels it, `schedule.cancel` or
 `cancel_schedule` from the DM: its turn in flight is stopped, and its final
 post says where it stood, from its note (none when it never ran). A job that

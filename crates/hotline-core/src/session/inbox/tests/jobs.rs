@@ -25,6 +25,7 @@ fn ada_loop() -> ScheduledJob {
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: true,
         next_at: now + 3_600_000,

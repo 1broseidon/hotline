@@ -296,7 +296,7 @@ impl Remote {
             .ok_or(INVALID)?);
         let room = self.home_sessions()?;
         let _policy = room.policy_update_lock().lock_owned().await;
-        let _idle = room.prepare_restart()?;
+        let _idle = quiet(&room).await?;
         let log = &self.agents()?.log;
         let _sealed = log.begin_move().map_err(|_| BUSY)?;
         ids.sort();
@@ -307,13 +307,15 @@ impl Remote {
             from,
             to,
         )?;
+        plan.schedules = u32::try_from(pack.running().len()).map_err(|_| INVALID)?;
         plan.selection = Some(MoveSelection {
             space: space.id,
             owner,
             parents: parents(&self.root, &ids)?,
             ids,
             agents: pack.agents(),
-            prompts: pack.prompts(),
+            running: pack.running(),
+
             resume,
         });
         pack.check(&plan)?;

@@ -38,6 +38,8 @@ type RoomItem = {
 	prompt?: string;
 	quiet?: boolean;
 	operatorCreated?: boolean;
+	pausedOnMove?: boolean;
+	dispatching?: number;
 	nextAt?: number;
 	createdAt?: number;
 	endedAt?: number;
@@ -421,7 +423,7 @@ export function nextText(at: number, now = Date.now()): string {
  * teammate's own jobs remain.
  */
 export function scheduleSummary(jobs: readonly ScheduledJob[], backgroundWork: boolean, nameOf: (personaId: string) => string, now = Date.now()): string {
-	const running = jobs.filter((job) => !job.pausedOnMove && (job.operatorCreated || backgroundWork));
+	const running = jobs.filter((job) => !job.pausedOnMove && job.dispatching === undefined && (job.operatorCreated || backgroundWork));
 	const next = running
 		.filter((job) => job.awaiting === undefined)
 		.reduce<ScheduledJob | null>((soonest, job) => (soonest === null || job.nextAt < soonest.nextAt ? job : soonest), null);
@@ -480,6 +482,8 @@ function jobFromEvent(item: RoomItem): ScheduledJob | null {
 		prompt: item.prompt,
 		...(item.quiet === true ? { quiet: true } : {}),
 		operatorCreated: item.operatorCreated === true,
+		...(item.pausedOnMove === true ? { pausedOnMove: true } : {}),
+		...(typeof item.dispatching === "number" ? { dispatching: item.dispatching } : {}),
 		nextAt: item.nextAt,
 		createdAt: item.createdAt,
 		...(awaiting !== null ? { awaiting } : {}),

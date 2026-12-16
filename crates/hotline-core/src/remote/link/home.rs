@@ -34,6 +34,31 @@ pub(in crate::remote) struct Handoff {
     approval: Mutex<Option<moves::Approval>>,
     #[cfg(test)]
     pub(in crate::remote) cut_install: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(in crate::remote) cut_prepared: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(in crate::remote) cut_backup: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(in crate::remote) cut_retire: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(in crate::remote) cut_ack: std::sync::atomic::AtomicBool,
+}
+
+/// A newly connected desk may still hold a brief activity lease while
+/// exchanging its roster. Allow that read to drain, then require the
+/// exclusive gate. No cancellation, revocation or waiting on a live turn.
+async fn quiet(
+    room: &crate::session::Room,
+) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, String> {
+    for delay in [10, 25, 50, 100] {
+        match room.prepare_restart() {
+            Err(reason) if reason == crate::desk::TEAMMATES_WORKING => {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            result => return result,
+        }
+    }
+    room.prepare_restart()
 }
 
 fn digest(bytes: &[u8]) -> String {

@@ -47,7 +47,7 @@ impl Remote {
         let me = pin(members.trusts(&key).ok_or(INVALID)?);
         let room = self.home_sessions()?;
         let _policy = room.policy_update_lock().lock_owned().await;
-        let _idle = room.prepare_restart()?;
+        let _idle = quiet(&room).await?;
         let log = &self.agents()?.log;
         let _sealed = log.begin_move().map_err(|_| BUSY)?;
         let plan =
@@ -75,7 +75,7 @@ impl Remote {
         let bytes = {
             let room = self.home_sessions()?;
             let _policy = room.policy_update_lock().lock_owned().await;
-            let _idle = room.prepare_restart()?;
+            let _idle = quiet(&room).await?;
             let log = &self.agents()?.log;
             let _sealed = log.begin_move().map_err(|_| BUSY)?;
             let pack = memory::selected(log, plan.selection.as_ref().map(|s| s.ids.as_slice()))?;
@@ -87,6 +87,14 @@ impl Remote {
         self.upload_home(&record.plan, &permit, &bytes).await?;
         record.phase = Phase::Prepared;
         self.save_move(&record)?;
+        #[cfg(test)]
+        if self
+            .home
+            .cut_prepared
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(IO.into());
+        }
         self.home_status()
     }
 
@@ -121,7 +129,7 @@ impl Remote {
     async fn retire_home(&self, record: &mut Journal) -> Result<(), String> {
         let room = self.home_sessions()?;
         let _policy = room.policy_update_lock().lock_owned().await;
-        let _idle = room.prepare_restart()?;
+        let _idle = quiet(&room).await?;
         let log = &self.agents()?.log;
         self.check_plan(&record.plan, true)?;
         if record.phase == Phase::Prepared {
@@ -131,7 +139,6 @@ impl Remote {
                 record.plan.selection.as_ref().map(|s| s.ids.as_slice()),
             )?
             .check(&record.plan)?;
-            room.invalidate_all()?;
         }
         let held = log.begin_move().map_err(|_| BUSY)?;
         if record.phase == Phase::Prepared {
@@ -140,6 +147,14 @@ impl Remote {
                 record.plan.selection.as_ref().map(|s| s.ids.as_slice()),
             )?;
             pack.check(&record.plan)?;
+            #[cfg(test)]
+            if self
+                .home
+                .cut_backup
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(IO.into());
+            }
             record.backup = Some(checkpoint(log, &record.plan.id).await?);
             let _members = crate::members::hold_updates();
             self.check_plan(&record.plan, true)?;
@@ -150,6 +165,11 @@ impl Remote {
             save(&self.root, BARRIER, &record.plan.id)?;
             record.phase = Phase::Retiring;
             self.save_move(record)?;
+            // The write barrier and idle gate are held. No session loses
+            // authority on a reversible failure, and siblings keep theirs.
+            for id in pack.teammate_ids() {
+                room.invalidate(&id)?;
+            }
         }
         if record.phase != Phase::Retiring {
             return Err(INVALID.into());
@@ -157,8 +177,15 @@ impl Remote {
         let _members = crate::members::hold_updates();
         self.check_plan(&record.plan, true)?;
         log.fence_retired(Some(&record.ids));
-        self.payload(&record.plan)?
-            .retire(log, &record.plan, &held)?;
+        self.payload(&record.plan)?.retire(
+            log,
+            &record.plan,
+            &held,
+            #[cfg(test)]
+            self.home
+                .cut_retire
+                .swap(false, std::sync::atomic::Ordering::SeqCst),
+        )?;
         // The only point at which this signature is made. Losing the
         // reply never hands these teammates back to the old Home.
         record.release = Some(self.sign_home(&record.plan, "release")?);
@@ -235,6 +262,14 @@ impl Remote {
         let response = self
             .home_call(&record.plan, Action::Release { signature })
             .await?;
+        #[cfg(test)]
+        if self
+            .home
+            .cut_ack
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(IO.into());
+        }
         let certificate: Certificate = serde_json::from_value(response).map_err(|_| INVALID)?;
         record.phase = Phase::Done;
         self.complete(&record, &certificate)?;
@@ -261,7 +296,7 @@ impl Remote {
         }
         let room = self.home_sessions()?;
         let _policy = room.policy_update_lock().lock_owned().await;
-        let idle = room.prepare_restart()?;
+        let idle = quiet(&room).await?;
         let log = &self.agents()?.log;
         let held = log.begin_move().map_err(|_| BUSY)?;
         let pack = self.payload(&record.plan)?;

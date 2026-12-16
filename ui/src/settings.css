@@ -1104,6 +1104,21 @@
 	.set-home > .set-foot + .set-row {
 		margin-top: 8px;
 	}
+	.move-prompt {
+		display: block;
+		width: 100%;
+		text-align: left;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.move-prompt[aria-expanded="false"] {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+	}
 	.move-review .set-row-name {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;

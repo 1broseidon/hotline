@@ -6210,6 +6210,11 @@ Threats, most serious first:
   requests. Text can contain secrets or instructions. Treat it as history.
   A move grants no background access. Only the owner's separate decision
   to run the reviewed schedules can enable those jobs at the destination.
+  The signed list includes each running job, its owner, prompt, goal,
+  restrictions and timing. Paused, ended and unconfirmed jobs cannot
+  be activated by that choice. A due job records and syncs its slot
+  before delivery. If the process stops before confirming delivery,
+  the job remains paused. Check for external effects before recreating it.
 - The source fences later writes, retires the selected identities and
   jobs and syncs the log before signing a release. The destination stages
   inert data, verifies that release and checks any already written prefix

@@ -274,6 +274,7 @@ async fn retry_receives_a_cancelled_job() {
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: false,
         next_at: now + 60_000,
@@ -314,6 +315,7 @@ async fn retry_and_finish_keep_the_latest_job_source_and_quiet_setting() {
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: true,
         next_at: now + 60_000,
@@ -361,6 +363,7 @@ async fn a_skipped_slot_moves_a_loop_on_without_spending_its_count() {
         until: None,
         times: Some(1),
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: true,
         next_at: now,
@@ -406,6 +409,7 @@ async fn an_update_does_not_consume_or_reschedule_a_due_job() {
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: true,
         next_at: now_ms(),
@@ -576,6 +580,7 @@ fn an_every_loop_still_runs_its_interval_after_it_fires() {
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: true,
         next_at: 1,
@@ -649,6 +654,7 @@ fn calendar_job(id: &str, calendar: Calendar, next_at: i64) -> ScheduledJob {
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: true,
         next_at,
@@ -797,4 +803,36 @@ async fn a_one_shot_finishing_closes_the_loop_that_tracked_it() {
     let tracked = crate::store::loops::of(&room.log, "ada").remove(0);
     assert_eq!(tracked.state, crate::contract::LoopState::Done);
     assert!(tracked.closed_at.is_some());
+}
+
+#[tokio::test]
+async fn an_unconfirmed_delivery_never_fires_again_after_restart() {
+    use crate::log::StreamId;
+    let log = super::super::tests::scratch("dispatch-interruption");
+    super::super::tests::enrol(&log, &super::super::tests::persona("ada"));
+    let room = Room::new(log.clone(), Arc::new(super::super::tests::DeskKeys));
+    let mut job = calendar_job("interrupted", calendar("12:00", "daily"), now_ms() - 1);
+    job.persona_id = "ada".into();
+    job.operator_created = true;
+    job.reminder = Some(true);
+    room::append_schedule(&log, &job).unwrap();
+    assert!(claim_slot(&room, &job));
+    room.remind(&job).unwrap();
+    // No finish. The post may have landed, even if an error followed.
+    retry(&room, &job, "interrupted");
+    drop(room);
+    let opened = Log::open(log.root());
+    let room = Room::new(opened.clone(), Arc::new(super::super::tests::DeskKeys));
+    let current = room::schedules(&opened);
+    assert_eq!(current[0].dispatching, Some(job.next_at));
+    assert_eq!(due(&room, &current, now_ms()).len(), 0);
+    fire(&room, job.clone());
+    assert_eq!(
+        opened
+            .load(&StreamId::Tape("ada".into()))
+            .iter()
+            .filter(|e| e["scheduled"]["jobId"] == job.id)
+            .count(),
+        1
+    );
 }

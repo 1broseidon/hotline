@@ -150,16 +150,22 @@ describe("Settings › Backup on a desk elsewhere", () => {
 });
 
 describe("New teammate's desk picker", () => {
-	test("groups another desk under Other desks, by the name the rail calls it", async () => {
+	test("Runs on offers tagged desks by their rail name and explains a missing agent", async () => {
 		onGrizzly("desktop");
 		const { inOneSpace } = await import("./spaceFixture");
 		await inOneSpace();
+		spyOn(Wire.prototype, "can").mockImplementation((feature) => feature === "deskTags");
+		spyOn(Wire.prototype, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
+		spyOn(Wire.prototype, "command").mockImplementation((async (cmd: string) => cmd === "desks.tags" ? { teammates: true } : []) as InstanceType<typeof Wire>["command"]);
 		await draw(<NewTeammate models={[]} onCreated={() => {}} onClose={() => {}} onDesk={() => {}} />);
-		const picker = container.querySelector<HTMLButtonElement>('button[aria-label="Desk"]')!;
-		expect(picker.textContent).toBe("On grizzly");
+		const picker = container.querySelector<HTMLButtonElement>('button[aria-label="Runs on"]')!;
+		expect(picker.textContent).toBe("grizzly");
 		await act(async () => picker.click());
-		const headings = [...document.querySelectorAll(".menu-heading")].map((one) => one.textContent);
-		expect(headings).toEqual(["On this computer", "Other desks"]);
+		const rows = [...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent);
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toContain("This computer");
+		expect(rows[1]).toContain("grizzly");
+		expect(rows[1]).toContain("No agent installed");
 		expect(document.body.textContent).not.toContain("Remote");
 	});
 });

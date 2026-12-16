@@ -2429,7 +2429,12 @@ export type MoveAction = { "step": "status" } | { "step": "review", desk: string
  * The authenticated owner reviews exactly these incarnations and jobs.
  * Each parent is the prior acceptance, or null on the original desk.
  */
-export type MoveSelection = { space: string, owner: string, ids: Array<string>, parents: Array<string | null>, agents: Array<string>, prompts: Array<string>, resume: boolean, };
+export type MoveSelection = { space: string, owner: string, ids: Array<string>, parents: Array<string | null>, agents: Array<string>, 
+/**
+ * Only eligible, unpaused future work. The signed selection commits to
+ * each exact job, its original owner, timing, prompt and goal.
+ */
+running: Array<ScheduledJob>, resume: boolean, };
 
 export type NoticeLevel = "info" | "warn" | "error";
 
@@ -3526,7 +3531,11 @@ export type RuntimeState = "ready" | "not_installed" | "not_running" | "not_resp
  * of the job's permission set when it made it, so a person can see a job
  * is a narrowed clone; it is read here, and decided on the job.
  */
-export type ScheduleEntry = { pausedOnMove?: boolean, id: string, personaId: string, name: string, kind: ScheduleKind, 
+export type ScheduleEntry = { pausedOnMove?: boolean, 
+/**
+ * A durable slot claim. If interrupted, leave this job paused.
+ */
+dispatching?: number, id: string, personaId: string, name: string, kind: ScheduleKind, 
 /**
  * What the teammate is asked when the job fires.
  */
@@ -3635,7 +3644,11 @@ operatorCreated: boolean,
 /**
  * A move with schedules off cannot be undone by a later general grant.
  */
-pausedOnMove?: boolean, nextAt: number, createdAt: number, 
+pausedOnMove?: boolean, 
+/**
+ * A durable slot claim. If interrupted, leave this job paused.
+ */
+dispatching?: number, nextAt: number, createdAt: number, 
 /**
  * What the job last posted to the chat.
  */

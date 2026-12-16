@@ -83,14 +83,30 @@ pub(super) fn take(log: &Log) -> Result<Snapshot, String> {
     })
 }
 
-/// The room stream as a backup carries it: each record's latest line, no
+/// The room stream as a backup carries it: each record's latest line, only signed-move
 /// tombstones, nothing of this desk's own (`DESK_KINDS`), and tool sources
 /// with no launch values, which belong in the vault and are only here while
 /// a migration waits.
 pub(super) fn carried_room(text: &str) -> String {
     let mut out = String::new();
     for mut event in crate::log::fold(crate::log::parse_lines(text)) {
-        if event["deleted"] == true || desk_record(&event) {
+        if event["deleted"] == true {
+            // A post-retirement backup needs the fences as well as its
+            // receipt. Keep no other fields, even on an edited input.
+            if matches!(event["kind"].as_str(), Some("persona" | "schedule"))
+                && event["homeMove"].as_str().is_some_and(crate::hands::uuid)
+                && event["id"].is_string()
+            {
+                out.push_str(
+                    &serde_json::json!({"kind":event["kind"],"id":event["id"],
+                    "homeMove":event["homeMove"],"deleted":true})
+                    .to_string(),
+                );
+                out.push('\n');
+            }
+            continue;
+        }
+        if desk_record(&event) {
             continue;
         }
         if event["kind"] == "setting" && event["id"] == "mcpServers" {

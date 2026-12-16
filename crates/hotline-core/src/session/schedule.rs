@@ -399,6 +399,7 @@ pub(super) fn next_after_in<Tz: TimeZone>(job: &ScheduledJob, now: i64, zone: &T
 /// A job as the schedules view lists it.
 pub(crate) fn entry(job: ScheduledJob) -> ScheduleEntry {
     ScheduleEntry {
+        dispatching: job.dispatching,
         paused_on_move: job.paused_on_move,
         name: schedule_name(&job.prompt),
         id: job.id,
@@ -434,7 +435,7 @@ pub(crate) fn scheduled_job_allowed(log: &Log, persona_id: &str, job_id: &str) -
     else {
         return false;
     };
-    if job.paused_on_move == Some(true) {
+    if job.paused_on_move == Some(true) || job.dispatching.is_some() {
         return false;
     }
     let run = run_of(&job);
@@ -477,6 +478,7 @@ fn archived(log: &Log, persona_id: &str) -> bool {
 
 fn should_consider(log: &Log, job: &ScheduledJob) -> bool {
     job.paused_on_move != Some(true)
+        && job.dispatching.is_none()
         && !archived(log, &job.persona_id)
         && (job.operator_created
             || background_work_allowed(log, &job.persona_id)
@@ -570,6 +572,25 @@ enum Slot {
     TooLate,
 }
 
+/// Claim the exact slot before posting or queuing anything. An unresolved
+/// claim survives a crash, a failed advancement write, or another move.
+/// Only finish() of the current dispatch may clear it.
+fn claim_slot(room: &Room, expected: &ScheduledJob) -> bool {
+    let _mutations = lock(&room.schedule_mutations);
+    let Some(mut job) = room::schedules(&room.log)
+        .into_iter()
+        .find(|j| j == expected)
+    else {
+        return false;
+    };
+    if job.dispatching.is_some() || job.final_firing.is_some() || job.paused_on_move == Some(true) {
+        return false;
+    }
+    job.dispatching = Some(job.next_at);
+    room::append_schedule(&room.log, &job).is_ok()
+        && room.log.sync(&crate::log::StreamId::Room).is_ok()
+}
+
 /// Fires one due job: a reminder is posted, any other job's firing is handed
 /// to its thread. Neither waits for the work, so a loop counts its next
 /// interval from when this firing started, and one still running when the
@@ -596,8 +617,14 @@ fn fire(room: &Arc<Room>, job: ScheduledJob) {
     if !scheduled_job_allowed(&room.log, &current.persona_id, &current.id) {
         return;
     }
+    if current.next_at != job.next_at || current.next_at > now_ms() {
+        return;
+    }
     if current.kind == ScheduleKind::Loop && too_late(current.next_at, now_ms(), late_run_limit()) {
         finish(room, &current.id, Slot::TooLate);
+        return;
+    }
+    if !claim_slot(room, &current) {
         return;
     }
     let ran = if current.reminder == Some(true) {
@@ -630,6 +657,10 @@ fn retry(room: &Room, job: &ScheduledJob, error: &str) {
     else {
         return;
     };
+    if retry.dispatching.is_some() {
+        // Delivery may have succeeded before the error was observed.
+        return;
+    }
     retry.next_at = now_ms().saturating_add(RETRY_WAIT);
     write_or_log(room::append_schedule(&room.log, &retry));
 }
@@ -665,6 +696,10 @@ fn finish(room: &Room, job_id: &str, slot: Slot) {
         return;
     };
     let now = now_ms();
+    if slot == Slot::TooLate && next.dispatching.is_some() {
+        return;
+    }
+    next.dispatching = None;
     let ran = slot == Slot::Ran;
     match slot {
         Slot::TooLate => {
@@ -867,6 +902,7 @@ impl Room {
             until: ends.at,
             times: ends.after,
             without: (!without.is_empty()).then_some(without),
+            dispatching: None,
             paused_on_move: None,
             operator_created,
             next_at,

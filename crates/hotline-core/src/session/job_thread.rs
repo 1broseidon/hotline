@@ -1906,6 +1906,7 @@ mod tests {
             until: None,
             times: None,
             without: None,
+            dispatching: None,
             paused_on_move: None,
             operator_created: true,
             next_at: 1,

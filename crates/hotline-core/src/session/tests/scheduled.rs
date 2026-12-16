@@ -143,6 +143,7 @@ fn due_job(
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: false,
         next_at: now - overdue_by,

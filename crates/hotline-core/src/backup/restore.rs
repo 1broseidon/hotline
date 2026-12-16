@@ -176,6 +176,7 @@ fn stage_into(
             .map_err(|error| unwritable(root, &error))?;
     }
 
+    let _tag = guard_teammates(root, &room_path)?;
     crate::remote::guard_home_restore(root, &room_path)?;
     restore_local_inboxes(&incoming).map_err(|error| unwritable(root, &error))?;
 
@@ -272,6 +273,9 @@ fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool) -> S
         let Ok(mut event) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if !made_here && event["deleted"] == true {
+            continue;
+        }
         // A taken item can still have work queued on its exchange pair.
         if event["kind"] == "exchange_pair"
             && ["a", "b"]
@@ -356,6 +360,20 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
             }
         }
     };
+    // A resumed swap may already have installed the incoming room.
+    let incoming = work.join(INCOMING).join("room.jsonl");
+    let installed = root.join("room.jsonl");
+    let _tag = match guard_teammates(
+        root,
+        if moved_out && !incoming.exists() {
+            &installed
+        } else {
+            &incoming
+        },
+    ) {
+        Ok(guard) => guard,
+        Err(why) => return discard(root, &work, &why, false),
+    };
     if !moved_out && let Err(why) = check_plan(root, &work, &plan) {
         return discard(root, &work, &why, false);
     }
@@ -395,6 +413,25 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
         eprintln!("[startup] {error}");
     }
     Ok(Some(done))
+}
+
+/// Hold eligibility through publication of the plan or the final swap.
+fn guard_teammates(
+    root: &Path,
+    path: &Path,
+) -> Result<Option<std::sync::MutexGuard<'static, ()>>, String> {
+    let text = fs::read_to_string(path).map_err(|_| "the backup has no room stream to restore")?;
+    if crate::log::fold(crate::log::parse_lines(&text))
+        .iter()
+        .any(|event| {
+            event["kind"] == "persona"
+                && event["deleted"] != true
+                && event["archivedAt"].as_i64().is_none()
+        })
+    {
+        return crate::remote::tags::admit_teammate(root).map(Some);
+    }
+    Ok(None)
 }
 
 /// What `stage` always leaves: the incoming room stream, and its backup of

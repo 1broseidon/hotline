@@ -296,10 +296,24 @@ pub(super) fn selected(log: &Log, chosen: Option<&[String]>) -> Result<Pack, Str
     jobs.retain(|job| ids.contains(&job.persona_id));
     let mut queue = VecDeque::new();
     for job in &mut jobs {
+        if job.ended_at.is_some() {
+            job.dispatching = None;
+            job.final_firing = None;
+            job.awaiting = None;
+        }
         if job.final_firing.is_some() || job.awaiting.as_ref().is_some_and(|a| !a.is_empty()) {
             return Err(NOT_IDLE.into());
         }
         if chosen.is_some() {
+            let eligible = job.ended_at.is_none()
+                && job.paused_on_move != Some(true)
+                && job.dispatching.is_none()
+                && roster.iter().any(|p| {
+                    p.id == job.persona_id
+                        && p.archived_at.is_none()
+                        && (job.operator_created || p.background_work)
+                });
+            job.paused_on_move = (!eligible && job.ended_at.is_none()).then_some(true);
             job.operator_created = false;
         }
         job.from_item = None;
@@ -509,17 +523,18 @@ impl Pack {
         if let Some(selection) = plan.selection.as_ref() {
             if self.teammate_ids() != selection.ids
                 || self.agents() != selection.agents
-                || self.prompts() != selection.prompts
+                || self.running() != selection.running
                 || self.people.iter().any(|p| p.background)
                 || self.jobs.iter().any(|j| j.operator_created)
                 || self
                     .lead
                     .as_ref()
                     .is_some_and(|id| !selection.ids.contains(id))
-                || (selection.resume && selection.prompts.is_empty())
+                || (selection.resume && selection.running.is_empty())
             {
                 return Err(CHANGED.into());
             }
+            actual.schedules = count(selection.running.len())?;
             actual.selection = Some(selection.clone());
         }
         if &actual != plan {
@@ -606,7 +621,9 @@ impl Pack {
                         job.when.is_none() || job.calendar.is_some() || job.every.is_some()
                     }
                     crate::contract::ScheduleKind::Loop => {
-                        job.when.is_some() || job.calendar.is_some() == job.every.is_some()
+                        job.when.is_some()
+                            || job.every.is_none()
+                            || (job.calendar.is_some() && job.every != Some(86_400_000))
                     }
                 })
                 || job.prompt.trim().is_empty()
@@ -741,6 +758,7 @@ impl Pack {
         log: &Log,
         plan: &HomePlan,
         held: &MoveWriter<'_>,
+        #[cfg(test)] cut_after_first: bool,
     ) -> Result<(), String> {
         self.check(plan)?;
         let roles = self
@@ -755,6 +773,10 @@ impl Pack {
                 &StreamId::Room,
                 &json!({"kind":kind,"id":id,"deleted":true,"homeMove":plan.id}),
             )?;
+            #[cfg(test)]
+            if cut_after_first {
+                return Err(IO.into());
+            }
         }
         if self.lead.is_some() {
             write(
@@ -831,11 +853,13 @@ impl Pack {
         self.people.iter().map(|p| p.backend.clone()).collect()
     }
 
-    pub(super) fn prompts(&self) -> Vec<String> {
+    pub(super) fn running(&self) -> Vec<ScheduledJob> {
         self.jobs
             .iter()
-            .filter(|j| j.ended_at.is_none())
-            .map(|j| j.prompt.clone())
+            .filter(|j| {
+                j.ended_at.is_none() && j.paused_on_move != Some(true) && j.dispatching.is_none()
+            })
+            .cloned()
             .collect()
     }
 
@@ -845,6 +869,18 @@ impl Pack {
         for person in &mut next.people {
             if !valid(&person.id) {
                 return Err(CORRUPT.into());
+            }
+            for event in &mut person.memory {
+                let mut item = loops::read(event).ok_or(CORRUPT)?;
+                item.job_id = item
+                    .job_id
+                    .filter(|id| {
+                        self.jobs
+                            .iter()
+                            .any(|job| job.persona_id == person.id && job.id == *id)
+                    })
+                    .map(|id| arrival(transfer, &id));
+                *event = loops::line(&item);
             }
             person.id = arrival(transfer, &person.id);
             remap(transfer, &mut person.chat, &people)?;
@@ -857,17 +893,74 @@ impl Pack {
             job.persona_id = arrival(transfer, &job.persona_id);
             // The only background authorization is the destination owner's
             // explicit decision for the reviewed, still outstanding jobs.
-            job.operator_created = resume && job.ended_at.is_none();
-            job.paused_on_move = (!resume && job.ended_at.is_none()).then_some(true);
+            job.operator_created = resume
+                && job.ended_at.is_none()
+                && job.paused_on_move != Some(true)
+                && job.dispatching.is_none();
+            job.paused_on_move = (!job.operator_created && job.ended_at.is_none()).then_some(true);
         }
         for conversation in &mut next.conversations {
             if !thread_ok(&conversation.thread, &people) {
                 return Err(CORRUPT.into());
+            }
+            if conversation.thread.kind == ThreadKind::Pair {
+                let (first, second) =
+                    paths::thread_participants(&conversation.thread.key).ok_or(CORRUPT)?;
+                // The sorted pair's first participant is always the user.
+                if arrival(transfer, first) > arrival(transfer, second) {
+                    for event in &mut conversation.lines {
+                        match event["kind"].as_str() {
+                            Some("user") => event["kind"] = json!("agent"),
+                            Some("agent") => event["kind"] = json!("user"),
+                            _ => {}
+                        }
+                    }
+                }
             }
             redirect(transfer, &mut conversation.thread)?;
             remap(transfer, &mut conversation.lines, &people)?;
         }
         next.lead = None;
         Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_pair_keeps_its_authors_in_both_destination_orders() {
+        let scratch = tempfile::tempdir().unwrap();
+        let log = Log::open(scratch.path());
+        for id in ["ada", "bob"] {
+            crate::session::tests::enrol(&log, &crate::session::tests::persona(id));
+        }
+        let key = paths::thread_key("ada", "bob").unwrap();
+        crate::log::thread::ensure(log.root(), &key).unwrap();
+        for (id, kind) in [("ada", "user"), ("bob", "agent")] {
+            log.append(
+                &StreamId::Pair(key.clone()),
+                &json!({"kind":kind,"text":id,"id":id,"ts":1}),
+            )
+            .unwrap();
+        }
+        let pack = selected(&log, Some(&["ada".into(), "bob".into()])).unwrap();
+        let mut orders = HashSet::new();
+        for transfer in (0..32).map(|i| i.to_string()) {
+            let arrived = pack.arriving(&transfer, false).unwrap();
+            let convo = &arrived.conversations[0];
+            let (first, second) = paths::thread_participants(&convo.thread.key).unwrap();
+            orders.insert(first == arrival(&transfer, "ada"));
+            assert_eq!(convo.lines.len(), 2);
+            for event in &convo.lines {
+                let author = if event["kind"] == "user" {
+                    first
+                } else {
+                    second
+                };
+                assert_eq!(author, arrival(&transfer, event["text"].as_str().unwrap()));
+            }
+        }
+        assert_eq!(orders.len(), 2);
     }
 }

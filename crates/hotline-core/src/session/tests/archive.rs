@@ -165,6 +165,7 @@ async fn an_archived_teammates_job_waits_and_fires_once_when_it_is_restored() {
         until: None,
         times: None,
         without: None,
+        dispatching: None,
         paused_on_move: None,
         operator_created: false,
         next_at: now - 5 * 15_000,

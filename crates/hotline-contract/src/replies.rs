@@ -158,6 +158,9 @@ pub enum Target {
 pub struct ScheduleEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_on_move: Option<bool>,
+    /// A durable slot claim. If interrupted, leave this job paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatching: Option<i64>,
     pub id: String,
     pub persona_id: String,
     pub name: String,

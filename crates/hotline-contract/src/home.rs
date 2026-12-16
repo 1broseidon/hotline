@@ -81,7 +81,9 @@ pub struct MoveSelection {
     pub ids: Vec<String>,
     pub parents: Vec<Option<String>>,
     pub agents: Vec<String>,
-    pub prompts: Vec<String>,
+    /// Only eligible, unpaused future work. The signed selection commits to
+    /// each exact job, its original owner, timing, prompt and goal.
+    pub running: Vec<crate::ScheduledJob>,
     pub resume: bool,
 }
 

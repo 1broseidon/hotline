@@ -1122,6 +1122,9 @@ pub struct ScheduledJob {
     /// A move with schedules off cannot be undone by a later general grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_on_move: Option<bool>,
+    /// A durable slot claim. If interrupted, leave this job paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatching: Option<i64>,
     pub next_at: i64,
     pub created_at: i64,
     /// What the job last posted to the chat.

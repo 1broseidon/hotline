@@ -677,6 +677,7 @@ fn job_from_event(event: &Value) -> Option<ScheduledJob> {
             .and_then(Value::as_u64)
             .and_then(|times| u32::try_from(times).ok()),
         without: event.get("without").map(without_of),
+        dispatching: event.get("dispatching").map(|v| v.as_i64().unwrap_or(0)),
         paused_on_move: event
             .get("pausedOnMove")
             .map(|v| v.as_bool().unwrap_or(true)),
@@ -1503,6 +1504,7 @@ mod tests {
             until: None,
             times: None,
             without: None,
+            dispatching: None,
             paused_on_move: None,
             operator_created: false,
             next_at: 1_700_000_100_000,

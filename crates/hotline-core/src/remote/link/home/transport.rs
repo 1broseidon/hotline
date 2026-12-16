@@ -347,7 +347,7 @@ impl Remote {
             Action::Verify if record.phase == Phase::Staged => {
                 self.check_owner(plan, record.owner.as_deref())?;
                 let room = self.home_sessions()?;
-                let _idle = room.prepare_restart()?;
+                let _idle = quiet(&room).await?;
                 self.payload(plan)?.preflight(&self.agents()?.log, plan)?;
                 Ok(json!(plan.digest))
             }

@@ -3177,3 +3177,25 @@ fn a_backup_carries_no_space_member_record_or_signing_key_and_a_restore_keeps_th
         b"this desk's signing key"
     );
 }
+
+#[test]
+fn a_live_restore_requires_teammates_during_staging_and_application() {
+    let (dir, log) = scratch();
+    populated(&log);
+    let copies = tempfile::tempdir().unwrap();
+    let path = backup_of(&log, copies.path());
+    let tag = dir.path().join("desk-teammates.json");
+    fs::write(&tag, b"false").unwrap();
+    assert!(
+        stage(&log, &path, None)
+            .err()
+            .unwrap()
+            .contains("Teammates")
+    );
+    fs::write(&tag, b"true").unwrap();
+    stage(&log, &path, None).unwrap();
+    fs::write(&tag, b"false").unwrap();
+    let held = RoomLock::take(log.root()).unwrap();
+    assert!(apply(log.root(), &held).unwrap().is_none());
+    assert!(!pending(log.root()));
+}

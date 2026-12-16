@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { type Desk, wireFor } from "../desks";
 import { memberKind, type SpaceList, useSpaceDesks, useSpaceMembers, windowDeskId } from "../spaces";
-import type { HomePlan, HomeStatus, MoveAction } from "../generated/contract";
+import type { HomePlan, HomeStatus, MoveAction, ScheduledJob } from "../generated/contract";
+import { calendarWords } from "../jobRuns";
 import { Picker } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
 import { Refusal } from "../ui/Refusal";
@@ -103,7 +104,6 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 	const [destination, choose] = useState("");
 	const [all, setAll] = useState(false);
 	const [resume, setResume] = useState(false);
-	const [show, setShow] = useState(false);
 	const [plan, setPlan] = useState<HomePlan>();
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -124,6 +124,8 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 		const read = async () => {
 			const answer = await request(picked.source, { step: "review", desk: dest.deskId, ids: JSON.parse(ids), resume });
 			if (typeof answer === "string" || !("selection" in answer) || !answer.selection || answer.selection.space !== list.space.id
+				|| answer.selection.running.length !== answer.schedules
+				|| answer.selection.running.some((j) => !answer.selection?.ids.includes(j.personaId) || j.pausedOnMove || j.dispatching !== undefined || j.endedAt !== undefined)
 				|| answer.from.desk !== source.deskId || answer.to.desk !== dest.deskId || answer.selection.resume !== resume
 				|| JSON.stringify(answer.selection.ids) !== JSON.stringify((JSON.parse(ids) as string[]).sort())) throw new Error("The move changed. Review it again.");
 			const agents = await wireFor(windowDeskId(dest)).command("backends.list", {});
@@ -158,7 +160,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 		<Scroll className="wz-others-scroll"><div className="wz-others-body move-review">
 			<Row title="Runs on"><Picker label="Runs on" placeholder="Choose a desk" value={dest?.key ?? ""} disabled={busy}
 				choices={targets.map((d) => ({ id: d.key, name: title(list, d) }))}
-				onChange={(key) => { choose(key); setPlan(undefined); setResume(false); setShow(false); }} /></Row>
+				onChange={(key) => { choose(key); setPlan(undefined); setResume(false); }} /></Row>
 			{!targets.length && <Footnote>Open another desk with Teammates turned on in Devices.</Footnote>}
 			{picked.all.length > 1 && <SwitchRow title={`Move all ${picked.all.length} teammates`} checked={all} disabled={busy}
 				onChange={(on) => { setAll(on); setPlan(undefined); setResume(false); }} />}
@@ -168,9 +170,9 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 				<Footnote>{to}, and anyone who controls it, can read what moves.</Footnote>
 				<Footnote>{from} keeps a backup of what moved. {to} backs up its own data first.</Footnote>
 				{plan.schedules > 0 && <>
-					<SwitchRow checked={resume} title={`Keep its ${plan.schedules} schedules running on ${to}`} disabled={busy} onChange={(on) => { setPlan(undefined); setResume(on); }} />
-					<Row title={resume ? "These schedules will run." : "Schedules arrive paused."}><TextKey onClick={() => setShow(!show)}>{show ? "Hide schedules" : "Show schedules"}</TextKey></Row>
-					{show && plan.selection?.prompts.map((prompt, i) => <Row key={`${i}-${prompt}`} title={visibleWords(prompt)} />)}
+					<SwitchRow checked={resume} title={`Keep its ${plan.schedules} ${plan.schedules === 1 ? "schedule" : "schedules"} running on ${to}`} disabled={busy} onChange={(on) => { setPlan(undefined); setResume(on); }} />
+					<Footnote>{resume ? "These schedules will run." : "Schedules arrive paused."} Other schedules stay paused or ended.</Footnote>
+					{plan.selection?.running.map((job) => <ScheduleReview key={job.id} job={job} plan={plan} />)}
 				</>}
 			</>}
 			{(error || missing || tags.error) && <Refusal message={error || missing || tags.error} />}
@@ -180,4 +182,27 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 			{plan && dest && !missing && !error && <PrimaryButton disabled={busy} onClick={() => void move()}>{busy ? "Moving…" : "Move"}</PrimaryButton>}
 		</div>
 	</Sheet>;
+}
+
+function ScheduleReview({ job, plan }: { job: ScheduledJob; plan: HomePlan }) {
+	const [expanded, setExpanded] = useState(false);
+	const owner = visibleWords(plan.teammates[plan.selection?.ids.indexOf(job.personaId) ?? -1] ?? "");
+	const when = new Date(job.nextAt).toLocaleString();
+	const timing = job.calendar ? `${calendarWords(job.calendar)} on the destination’s clock`
+		: job.every ? `every ${job.every / 1000} seconds` : when;
+	const extra = [
+		job.every && `Next run ${when}`,
+		job.until && `Until ${new Date(job.until).toLocaleString()}`,
+		job.times !== undefined && `${job.times} runs left`,
+		job.reminder && "Reminder only",
+		job.quiet && "Only reports changes",
+		job.without?.length && `Without ${job.without.map((key) => key === "mcp_servers" ? "MCP servers" : key).join(", ")}`,
+	].filter(Boolean).join(" · ");
+	return <Row whole title={`${owner} · ${timing}`} detail={<>
+		{extra && <span className="block">{extra}</span>}
+		{job.goal && <span className="block">Goal · {visibleWords(job.goal)}</span>}
+		<button type="button" className="move-prompt" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+			{visibleWords(job.prompt)}
+		</button>
+	</>} />;
 }

@@ -147,7 +147,7 @@ export function JobPage({
 				facts={[
 					// When it runs and what it posts, in one fact: a fourth row would be one too many.
 					["Schedule", job === undefined ? schedule : `${schedule} · ${postingWords(job)}`, "wraps"],
-					["Next run", ended || job === undefined || waitingOn !== undefined ? "None" : job.pausedOnMove ? "Paused" : working ? "Running" : countdown(job.nextAt - now)],
+					["Next run", ended || job === undefined || waitingOn !== undefined ? "None" : job.pausedOnMove || job.dispatching !== undefined ? "Paused" : working ? "Running" : countdown(job.nextAt - now)],
 					["Last posted", job?.lastPost === undefined ? "Nothing yet" : `${timeOfDay(job.lastPost.at)} · ${firstLine(job.lastPost.text)}`],
 				]}
 			/>

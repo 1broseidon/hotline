@@ -183,7 +183,7 @@ function jobItem(job: ScheduleEntry, row: ThreadSummary | undefined, { now }: In
 	const ended = job.endedAt !== undefined;
 	const live = !ended && row?.working === true;
 	const post = job.lastPost === undefined ? "" : firstLine(job.lastPost.text);
-	const state = ended ? "Ended" : live ? "Running" : job.pausedOnMove ? "Paused" : `Next ${nextText(job.nextAt, now)}`;
+	const state = ended ? "Ended" : live ? "Running" : job.pausedOnMove || job.dispatching !== undefined ? "Paused" : `Next ${nextText(job.nextAt, now)}`;
 	const thread = { kind: "job" as const, key: job.id };
 	const line = post === "" ? state : `${state} · ${post}`;
 	return {

@@ -44,9 +44,11 @@ async fn space_phone_one_scan_delivers_single_use_owner_grants_only_inside_the_s
     let (private, _) = sealed::keypair().unwrap();
     let answer = sealed_network::claim(&home, &qr, &private).await.unwrap();
     assert_eq!(answer["role"], "owner");
+    let members = home.remote.list().unwrap();
+    let root = members.root();
     assert_eq!(
         answer["spacePhone"],
-        json!({"id":space.id,"root":true,"members":[{"deskId":id,"url":invite.url}]})
+        json!({"id":space.id,"root":true,"members":[{"deskId":id,"url":invite.url}],"enrollment":{"root":root,"revision":root,"seq":0,"disabled":true}})
     );
     // Closing the page after a scan, before polling, must tell the UI
     // not to cancel the server invitation the phone just received.

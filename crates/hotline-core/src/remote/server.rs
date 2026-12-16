@@ -439,6 +439,14 @@ pub(super) async fn sealed_session<S>(
                     });
                     if let Some(scope) = undo.space_phone.as_deref() {
                         answer["spacePhone"] = json!(scope);
+                        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+                        if scope.root
+                            && role == crate::contract::DeviceRole::Owner
+                            && let Some(pin) =
+                                remote.enrollment_pin(&scope.id, &URL_SAFE_NO_PAD.encode(&public))
+                        {
+                            answer["spacePhone"]["enrollment"] = pin;
+                        }
                     }
                     unanswered = Some(Unanswered {
                         remote: remote.clone(),

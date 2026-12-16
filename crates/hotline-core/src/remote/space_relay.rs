@@ -507,6 +507,34 @@ impl Remote {
     }
 }
 
+impl Remote {
+    /// Sent only inside the one-use Space QR's sealed reply. A listing or
+    /// hello is never an enrollment. The phone pins this before first sync.
+    pub(super) fn enrollment_pin(&self, space: &str, key: &str) -> Option<serde_json::Value> {
+        let (here, members, me) = self.membership()?;
+        if here.id != space
+            || self.served.is_some()
+            || members.trusts(&me)?.kind != SpaceMemberKind::Desktop
+            || members.trusts(key)?.kind != SpaceMemberKind::Phone
+        {
+            return None;
+        }
+        let policy = choice(&members, self.loopback_here());
+        let seq = members
+            .records()
+            .iter()
+            .filter(|r| r.record_type == SpaceMemberType::Setting && r.subject.id == list::RELAY)
+            .map(|r| r.seq)
+            .max()
+            .unwrap_or(0);
+        Some(serde_json::json!({
+            "root":members.root(),
+            "revision":policy.revision.as_deref().unwrap_or_else(||members.root()),
+            "seq":seq,"disabled":policy.host.is_none()
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::base_ok;

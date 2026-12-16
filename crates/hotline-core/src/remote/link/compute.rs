@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const CHECK: Duration = Duration::from_secs(7);
 const UNAVAILABLE: &str = "The Space computer is unavailable. Its files stay on the assigned desk.";
 const OFFLINE: &str = "Waiting for the assigned desk to reconnect. Its computer will stay there.";
-const NO_HOST: &str = "No desk can run this computer yet. A desk needs “Run teammates’ computers here” turned on, a running container runtime, 2 CPUs and 4 GB of memory.";
+const NO_HOST: &str = "No desk can run this computer yet. A desk needs the Computers tag in Settings → Devices, a running container runtime, 2 CPUs and 4 GB of memory.";
 const INVALID: &str =
     "The Space or its members changed. Open the teammate’s Computer settings again.";
 const STORAGE: &str = "The computer’s storage could not be verified. It has been left in place.";

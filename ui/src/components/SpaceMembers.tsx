@@ -1,3 +1,4 @@
+import { TagRows, useDeskTags } from "./DeskTags";
 import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { type HomeRow, SpaceHome } from "./SpaceHome";
@@ -129,6 +130,10 @@ export function SpaceMembers({
 	const openable = (desk: ListedDesk) => !sharedId(desk) && desks.some((one) => one.id === windowDeskId(desk) && one.state !== "revoked" && one.state !== "outdated");
 	const workSeats = useDeskWorkSeats(working ? list.desks.filter(openable).map(windowDeskId) : []);
 
+	const identityOf = (desk: ListedDesk) => JSON.stringify([list.space.id, desk.deskId, desk.key, list.records.filter((r) => r.subject.key === desk.key && (r.type === "desk" || r.type === "remove")).map((r) => r.sig).sort()]);
+	const tags = useDeskTags(list.desks.filter((desk) => openable(desk) && desk.state === "inSpace").map((desk) => [windowDeskId(desk), identityOf(desk)]));
+	const [expanded, setExpanded] = useState<string | null>(null);
+
 	const run = async (action: () => Promise<void>) => {
 		setRefusal(null);
 		setBusy(true);
@@ -232,6 +237,8 @@ export function SpaceMembers({
 			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
 		const state = STATE[desk.state] ?? STATE.offline;
 		const kind = memberKind(list, desk);
+		const settings = tags.values[id];
+		const opened = expanded === identityOf(desk);
 		const opens = !sharedId(desk) && desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
 		const entries: MenuEntry[] = [];
 		if (opens) entries.push({ kind: "item", id: "open", text: "Open", onSelect: () => openOnDesk(id, {}) });
@@ -255,10 +262,11 @@ export function SpaceMembers({
 				glyph={<Glyph state={state.glyph} label={state.label} />}
 				title={name}
 				tag={[desk.self ? ComputerWord() : kind && KIND[kind], desk.deskId === home ? "Home" : undefined].filter(Boolean).join(" · ")}
-				detail={[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}
+				detail={<>{[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}{settings && <span className="desk-tags">{[settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean).map((label) => <span key={String(label)} className="set-tag">{label}</span>)}</span>}</>}
 				tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
 				tone={state.tone}
 			>
+				{settings && <TextKey expanded={opened} label={`Tags for ${name}`} onClick={() => setExpanded(opened ? null : identityOf(desk))}>{opened ? "Hide" : "Tags"}</TextKey>}
 				{entries.length > 0 && <MoreKey label={`More for ${name}`} entries={entries} />}
 			</Row>
 		);
@@ -271,16 +279,17 @@ export function SpaceMembers({
 	 */
 	const workRows = (desk: ListedDesk): ReactNode => {
 		const kind = memberKind(list, desk);
-		if (!working || kind === "phone" || (asking?.key === desk.key && asking.id === desk.deskId) || renaming === desk.deskId) return null;
+		if (kind === "phone" || (asking?.key === desk.key && asking.id === desk.deskId) || renaming === desk.deskId) return null;
 		const id = windowDeskId(desk);
 		const word = computerWord();
 		const name = desk.self && word !== "this browser" ? word : nameOf(desk);
 		// A new key or a fresh admission never inherits an offline value.
-		const admissions = list.records.filter((r) => r.subject.key === desk.key && (r.type === "desk" || r.type === "remove")).map((r) => r.sig).sort();
-		const cacheKey = JSON.stringify([list.space.id, desk.deskId, desk.key, admissions]);
+		const cacheKey = identityOf(desk);
+		if (tags.values[id] && expanded !== cacheKey && activityOf !== desk.deskId) return null;
 		return (
 			<Fragment key={cacheKey}>
-				<DeskWorkRow deskId={cacheKey} on={openable(desk) ? id : null} name={name} kind={kind} state={desk.state} />
+				{expanded === cacheKey && <TagRows tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={name} />}
+				{working && <DeskWorkRow deskId={cacheKey} on={openable(desk) ? id : null} name={name} kind={kind} state={desk.state} />}
 				{activityOf === desk.deskId && workSeats.has(id) && <DeskActivityRows on={id} name={name} onHide={() => setActivityOf(null)} />}
 			</Fragment>
 		);

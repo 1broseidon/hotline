@@ -266,6 +266,11 @@
 		font-size: var(--text-md);
 	}
 	/* Kind or scope after the title, in mono: never a box. */
+	.desk-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 10px;
+	}
 	.set-tag {
 		flex-shrink: 0;
 		font-family: var(--font-mono);

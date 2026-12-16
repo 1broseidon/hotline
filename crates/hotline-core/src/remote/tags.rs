@@ -1,0 +1,100 @@
+//! Owner controls for one desk. Computer hosting and the chosen relay keep
+//! their original stores so an upgrade cannot hide or revoke either.
+use super::*;
+use crate::contract::{DeskTagChange, DeskTags};
+
+const FILE: &str = "desk-teammates.json";
+const UNREADABLE: &str = "This desk could not read its Teammates setting.";
+
+fn enabled(root: &Path) -> Result<bool, String> {
+    match crate::credentials::private_read(&root.join(FILE)) {
+        Ok(file) => serde_json::from_reader(file).map_err(|_| UNREADABLE.into()),
+        // An existing desk that can already host agents keeps that ability.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(_) => Err(UNREADABLE.into()),
+    }
+}
+
+/// Hold through the append so a simultaneous removal sees the new teammate.
+pub(crate) fn admit_teammate(root: &Path) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let guard = crate::members::hold_updates();
+    if !enabled(root)? {
+        return Err("Turn on Teammates for this desk in Settings → Devices first.".into());
+    }
+    Ok(guard)
+}
+
+impl Remote {
+    pub(crate) fn desk_tags(
+        self: &Arc<Self>,
+        change: Option<&DeskTagChange>,
+        owner: Option<&Phone>,
+    ) -> Result<DeskTags, String> {
+        let _updates = crate::members::hold_updates();
+        if owner.is_some_and(|seat| !seat.owns_work() || !Arc::ptr_eq(self, &seat.remote)) {
+            return Err("This device no longer owns this desk.".into());
+        }
+        let log = &self.agents()?.log;
+        let mut teammates = enabled(log.root())?;
+        let mut computers = self.computer_tag(None)?;
+        match change {
+            Some(DeskTagChange::Teammates { enabled }) if *enabled != teammates => {
+                if !enabled && !crate::room::roster(log).is_empty() {
+                    return Err("Move or archive the teammates on this desk first.".into());
+                }
+                atomic_write(
+                    &log.root().join(FILE),
+                    if *enabled { b"true" } else { b"false" },
+                )
+                .map_err(message)?;
+                teammates = *enabled;
+            }
+            Some(DeskTagChange::Computers { enabled }) => {
+                computers = self.computer_tag(Some(*enabled))?;
+            }
+            Some(DeskTagChange::Relay { desk_id, key }) => {
+                // Only choose a route already paired and verified on this desk.
+                // No new listeners, owner grants or changes to Always relay.
+                if !self.member(key).is_some_and(|m| {
+                    m.subject.id == *desk_id && m.kind != crate::contract::SpaceMemberKind::Phone
+                }) || !super::relay::paired(&self.root)
+                    .iter()
+                    .any(|d| d.desk_id == *desk_id && d.desk_key == *key)
+                {
+                    return Err("Pair this desk with the Relay first.".into());
+                }
+                self.relay_when_automatic(Some(desk_id.clone()))
+                    .ok_or("This desk has Always relay turned on.")??;
+            }
+            _ => {}
+        }
+        let s = lock(&self.state);
+        Ok(DeskTags {
+            teammates,
+            computers,
+            relay_id: s.saved.relay.clone(),
+            relay_capable: self.relays() && s.saved.enabled && !s.endpoints.is_empty(),
+        })
+    }
+}
+
+impl Phone {
+    /// An older owner window may still offer a server. It cannot bypass
+    /// current admission or stop a running computer via the old switch.
+    pub(crate) fn legacy_offer(&self, root: &str, enabled: bool) -> Result<(), String> {
+        let _updates = crate::members::hold_updates();
+        if !self.owns_work()
+            || self
+                .work_owner
+                .as_ref()
+                .is_none_or(|proof| proof.root != root)
+        {
+            return Err("Reopen Devices to check this Space.".into());
+        }
+        self.remote.computer_tag(Some(enabled)).map(drop)
+    }
+
+    pub(crate) fn desk_tags(&self, change: Option<&DeskTagChange>) -> Result<DeskTags, String> {
+        self.remote.desk_tags(change, Some(self))
+    }
+}

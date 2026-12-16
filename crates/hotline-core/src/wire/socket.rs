@@ -147,7 +147,11 @@ where
     if !phone.owns_work()
         && let Some(caps) = hello["capabilities"].as_array_mut()
     {
-        caps.retain(|cap| cap != super::seat::DESK_WORK && cap != super::seat::DESK_ASKS);
+        caps.retain(|cap| {
+            cap != super::seat::DESK_TAGS
+                && cap != super::seat::DESK_WORK
+                && cap != super::seat::DESK_ASKS
+        });
     }
     // Which of those endpoints is public, so a phone can tell it from the
     // VPN or LAN ones without the owner-only `remote.status`.
@@ -802,7 +806,11 @@ async fn answered(
             declined(id, Refused::because(FORBIDDEN, seat.refusal(&command)))
         }
         Ok(
-            Command::DesksWork { .. } | Command::DesksActivity { .. } | Command::DesksAnswer { .. },
+            Command::SpacesOffer { .. }
+            | Command::DesksTags { .. }
+            | Command::DesksWork { .. }
+            | Command::DesksActivity { .. }
+            | Command::DesksAnswer { .. },
         ) if seat != Seat::Desk && !phone.is_some_and(crate::remote::Phone::owns_work) => declined(
             id,
             Refused::because(FORBIDDEN, super::seat::ANSWER_AS_OWNER),
@@ -1138,14 +1146,21 @@ async fn answered(
                 (Command::DesksAnswer { ask, answer }, Some(phone)) if seat.is_owner() => {
                     phone.answer_work(ask, *answer).map(|()| Value::Null)
                 }
+                (Command::SpacesOffer { root, enabled }, Some(phone)) if seat.is_owner() => {
+                    phone.legacy_offer(root, *enabled).map(|()| Value::Null)
+                }
+                (Command::DesksTags { change }, Some(phone)) if seat.is_owner() => {
+                    phone.desk_tags(change.as_ref()).map(|tags| json!(tags))
+                }
                 (Command::DesksWork { mode }, Some(phone)) if seat.is_owner() => {
                     phone.desk_work(*mode).map(|work| json!(work))
                 }
-                (Command::DesksAnswer { .. } | Command::DesksWork { .. }, None)
-                    if seat.is_owner() =>
-                {
-                    Err(super::seat::ANSWER_AS_OWNER.to_string())
-                }
+                (
+                    Command::DesksTags { .. }
+                    | Command::DesksAnswer { .. }
+                    | Command::DesksWork { .. },
+                    None,
+                ) if seat.is_owner() => Err(super::seat::ANSWER_AS_OWNER.to_string()),
                 (Command::RemoteDevices {}, Some(phone)) => Ok(json!(phone.devices())),
                 // Seat::Phone does not permit it, so this is an owner's.
                 (Command::RemoteBecomeRelay {}, Some(phone)) => phone.become_relay(),

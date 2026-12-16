@@ -650,3 +650,50 @@ test("an offline desk shows only the last choice for this Space, key and admissi
 	expect(group.textContent).not.toContain("Always allow");
 	await devices.act(async () => devices.root.unmount());
 });
+
+test("tag switches change only their own target, and Relay waits for confirmation", async () => {
+	const { wireFor, replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { TagRows, useDeskTags } = await import("../src/components/DeskTags");
+	replaceDesks([
+		{ id: LOCAL_DESK, name: "Local", kind: "local", origin: "http://127.0.0.1/desk", token: "local" },
+		{ id: "server", name: "Garden", kind: "remote", origin: "http://127.0.0.1/server", token: "remote", state: "open" },
+	]);
+	const writes: unknown[] = [];
+	for (const id of [LOCAL_DESK, "server"]) {
+		const wire = wireFor(id);
+		const can = spyOn(wire, "can").mockImplementation((cap) => cap === "deskTags");
+		const onConnection = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
+		const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: { change?: { tag: string; enabled?: boolean; deskId?: string } }) => {
+			const change = params.change;
+			if (change) writes.push([id, cmd, change]);
+			return { computers: change?.enabled ?? false, teammates: true, relayCapable: id === "server", relayId: change?.deskId ?? null };
+		}) as typeof wire.command);
+		restores.push(() => can.mockRestore(), () => onConnection.mockRestore(), () => command.mockRestore());
+	}
+	function Tags() {
+		const tags = useDeskTags([[LOCAL_DESK, "a"], ["server", "b"]]);
+		return <TagRows tags={tags} on="server" name="Garden" deskId="server" memberKey="server-key" />;
+	}
+	const element = document.createElement("div");
+	document.body.append(element);
+	const root = createRoot(element);
+	await act(async () => root.render(<Tags />));
+	const press = async (label: string) => act(async () => {
+		const button = [...element.querySelectorAll<HTMLElement>("input, button")].find((one) => one.getAttribute("aria-label") === label || one.textContent === label);
+		if (!button) throw new Error(label);
+		button.click();
+	});
+	expect(writes).toEqual([]);
+	await press("Computers on Garden");
+	expect(writes).toEqual([["server", "desks.tags", { tag: "computers", enabled: true }]]);
+	await press("Relay on Garden");
+	expect(document.activeElement?.textContent).toBe("Cancel");
+	await press("Cancel");
+	expect(writes).toHaveLength(1);
+	await press("Relay on Garden");
+	await press("Use as Relay");
+	expect(writes[1]).toEqual([LOCAL_DESK, "desks.tags", { tag: "relay", deskId: "server", key: "server-key" }]);
+	await act(async () => root.unmount());
+});

@@ -198,6 +198,16 @@ async fn a_host_that_is_away_refuses_plainly_and_nothing_starts_elsewhere() {
     t.place(json!({"enabled":true})).await.unwrap();
     assert!(list(&t.start().await.unwrap()).await.is_ok());
     assert_eq!(t.placed().await.on, Some(id(&t.near)));
+    // A running disk makes tag removal a refusal, preserving the original offer.
+    assert!(t.near.remote.computer_tag(None).unwrap());
+    assert!(
+        t.near
+            .remote
+            .computer_tag(Some(false))
+            .unwrap_err()
+            .contains("Stop")
+    );
+    assert!(t.near.remote.computer_tag(None).unwrap());
     // The desk that keeps its files stops offering. The other still offers.
     t.near.remote.offer_space(&t.root, false).await.unwrap();
     let refused = t.start().await.err().unwrap();

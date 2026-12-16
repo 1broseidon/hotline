@@ -142,6 +142,7 @@ pub(crate) fn drafted_persona(
 
 /// Writes a drafted teammate onto the room stream.
 pub(crate) fn add_persona(log: &Log, persona: &Persona) -> Result<(), String> {
+    let _tag = crate::remote::tags::admit_teammate(log.root())?;
     room::append_persona(log, persona)?;
     // The desk's first teammate is its lead.
     room::settle_lead(log)?;

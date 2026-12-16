@@ -784,3 +784,57 @@ async fn a_replaced_admission_cannot_commit_an_in_flight_decision_or_receive_wor
     phone.close();
     t.home.room.cancel("bob").unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_sets_tags_on_a_second_desk_and_reads_them_after_restart() {
+    let mut t = Trial::anywhere_on_server().await;
+    let mut owner = OwnerSeat::window_of(&t.studio, &t.home).await;
+    let mut unlisted = OwnerSeat::paired(&t.studio, None, "Unlisted", DeviceRole::Owner).await;
+    let computers = json!({"change":{"tag":"computers","enabled":true}});
+    let off = json!({"change":{"tag":"teammates","enabled":false}});
+    assert!(unlisted.command("desks.tags", json!({})).await.is_err());
+    assert!(
+        unlisted
+            .command("desks.tags", computers.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        owner.command("desks.tags", json!({})).await.unwrap()["teammates"],
+        true
+    );
+    assert!(
+        owner
+            .command("desks.tags", off.clone())
+            .await
+            .unwrap_err()
+            .contains("archive")
+    );
+    assert_eq!(
+        owner.command("desks.tags", computers).await.unwrap()["computers"],
+        true
+    );
+    assert!(t.studio.remote.space_computers().await.unwrap().offering);
+    t.studio.room.archive("cleo").await.unwrap();
+    assert_eq!(
+        owner.command("desks.tags", off).await.unwrap()["teammates"],
+        false
+    );
+    assert!(t.studio.room.restore("cleo").await.is_err());
+    owner.close();
+    unlisted.close();
+    let peer = id(&t.home);
+    t.studio = put_to_sleep(t.studio, &[&peer]).await.wake_server().await;
+    let mut next = OwnerSeat::window_of(&t.studio, &t.home).await;
+    let tags = next.command("desks.tags", json!({})).await.unwrap();
+    assert_eq!(tags["teammates"], false);
+    assert_eq!(tags["computers"], true);
+    next.command(
+        "desks.tags",
+        json!({"change":{"tag":"teammates","enabled":true}}),
+    )
+    .await
+    .unwrap();
+    t.studio.room.restore("cleo").await.unwrap();
+    next.close();
+}

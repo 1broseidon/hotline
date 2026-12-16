@@ -130,10 +130,10 @@ export function HostRows({ hosts }: { hosts: Hosts }) {
 	const state = view.hosts.find((h) => h.id === view.here)?.state;
 	const trouble = view.offering ? blocked(state, where) : undefined;
 	return <>
-		<SwitchRow title="Run teammates’ computers here" checked={view.offering}
+		{wire.can("deskTags") ? <Row title="Computers" detail={trouble ?? "Change this desk’s Computers tag in Devices."}><Value>{view.offering ? "On" : "Off"}</Value></Row> : <SwitchRow title="Run teammates’ computers here" checked={view.offering}
 			detail={trouble ?? `Teammates on other desks in ${hosts.space} can run their computers on ${where}.`} tone={trouble ? "warn" : undefined}
 			disabled={hosts.busy || (!hosts.comms && !view.offering)}
-			onChange={(enabled) => void hosts.refresh(() => wire.command("spaces.offer", { root: view.root, enabled }))} />
+			onChange={(enabled) => void hosts.refresh(() => wire.command("spaces.offer", { root: view.root, enabled }))} />}
 		<Hosted hosts={hosts} scope={scope} where={where} />
 	</>;
 }
@@ -164,10 +164,10 @@ export function SpaceDesks({ hosts, list }: { hosts: Hosts; list: SpaceList }) {
 				const trouble = owned.view.offering ? blocked(h.state, words) : undefined;
 				return (
 					<Fragment key={h.admission}>
-						<SwitchRow title={words} tag="Server" label={`Run teammates’ computers on ${words}`} checked={owned.view.offering}
+						{owned.wire.can("deskTags") ? <Row title={words} tag="Server" detail={trouble ?? STATUS[h.state]} /> : <SwitchRow title={words} tag="Server" label={`Run teammates’ computers on ${words}`} checked={owned.view.offering}
 							detail={trouble ?? (owned.view.offering ? STATUS[h.state] : undefined)} tone={trouble ? "warn" : undefined}
 							disabled={busy || (!comms && !owned.view.offering)}
-							onChange={(enabled) => void refresh(() => owned.wire.command("spaces.offer", { root: owned.view.root, enabled }))} />
+							onChange={(enabled) => void refresh(() => owned.wire.command("spaces.offer", { root: owned.view.root, enabled }))} />}
 						<Hosted hosts={hosts} scope={owned} where={words} />
 					</Fragment>
 				);

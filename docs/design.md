@@ -2236,11 +2236,15 @@ The two journals still record each operation's id and outcome.
 ### An isolated computer belongs to one Space
 
 Settings → Computers holds what a desk provides and no teammate's name.
-A desk has one switch, "Run teammates' computers here", beside its
-runtime and image; under "In {Space}" each other desk is a row that is
-read and not set: its name, its kind, and whether it runs computers. A
-desktop owner sets the same switch for a headless server it owns from
-that list, because a server has no window of its own. A computer a desk
+Tags appear under each available desk on Settings → Devices. Open Tags
+to change Teammates or Computers, choose a paired Relay, and see the work
+setting for the same desk. Computers uses the existing hosting offer.
+Settings → Computers keeps the runtime, image, hosting status and Stop
+and Resume controls. An older host without `deskTags` keeps its switch.
+A desk cannot give up Teammates until its active roster is empty. To
+restore or add a teammate afterward, turn Teammates back on first.
+A running computer blocks removal of Computers until it has stopped.
+A computer a desk
 hosts is named there by the desk it came from, never by the teammate.
 Each desk offers one running slot to its Space. A previous host can
 still turn off its computer if its peer leaves.

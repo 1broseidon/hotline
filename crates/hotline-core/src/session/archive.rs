@@ -78,6 +78,7 @@ impl Room {
         let Some(mut persona) = self.archived_persona(persona_id) else {
             return self.persona(persona_id).map(drop);
         };
+        let _tag = crate::remote::tags::admit_teammate(self.log.root())?;
         persona.archived_at = None;
         // Restoring it is the latest thing done with it, which is what the
         // sweep counts its quiet from.

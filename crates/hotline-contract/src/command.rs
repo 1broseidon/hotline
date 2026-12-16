@@ -527,6 +527,12 @@ pub enum Command {
     /// did. Visible only in the local window.
     #[serde(rename = "desks.access")]
     DesksAccess {},
+    /// Read the desk's hosting choices or change one as a current owner.
+    #[serde(rename = "desks.tags")]
+    DesksTags {
+        #[serde(default)]
+        change: Option<DeskTagChange>,
+    },
     /// "Teammates on other desks can work here": reads the setting, and
     /// sets it when `mode` is given. Answered `DeskWork`. The desk's own
     /// window, the owner's phone and a desktop of the Space; never a

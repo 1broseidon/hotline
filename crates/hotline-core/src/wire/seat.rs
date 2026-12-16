@@ -110,7 +110,8 @@ impl Seat {
             // device proved. A grant from before kinds, a companion and a
             // linked desk's frame never set, answer or read them, and
             // nothing a teammate runs holds an owner's seat.
-            Command::DesksWork { .. }
+            Command::DesksTags { .. }
+            | Command::DesksWork { .. }
             | Command::DesksAnswer { .. }
             | Command::DesksActivity { .. } => {
                 return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
@@ -366,6 +367,7 @@ impl Seat {
         if matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner) {
             capabilities.push(DESK_ASKS);
             capabilities.push(DESK_WORK);
+            capabilities.push(DESK_TAGS);
         }
         if matches!(self, Seat::Desk | Seat::DesktopOwner) {
             capabilities.push(DESK_INVITATIONS);
@@ -529,6 +531,7 @@ pub(super) const DESK_ASKS: &str = "deskAsks";
 /// its Recent activity a page at a time (`desks.activity`) and who
 /// answered each card (`deskAnswers`), on a desktop or a server alike.
 pub(super) const DESK_WORK: &str = "deskWork";
+pub(super) const DESK_TAGS: &str = "deskTags";
 
 /// What a seat away from the desk is told of discovery.
 pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";

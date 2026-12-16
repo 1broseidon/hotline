@@ -27,6 +27,7 @@ mod server;
 mod space_admission;
 mod space_members;
 mod space_sync;
+pub(crate) mod tags;
 mod v2;
 mod viewer_files;
 pub use crate::contract::{

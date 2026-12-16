@@ -24,6 +24,7 @@ import type {
 	DeskAccess,
 	DeskActivity,
 	DeskWork,
+	DeskTags,
 	SpaceComputers,
 	ComputerPlace,
 	SpaceToolGrant,
@@ -205,6 +206,7 @@ type Results = {
 	"desks.access": DeskAccess;
 	/** "Teammates on other desks can work here": read, and set when `mode` is given; who last chose it and when, where the desk recorded it. */
 	"desks.work": DeskWork;
+	"desks.tags": DeskTags;
 	/** The answer to a teammate's ask to work on this desk. The first answer wins. */
 	"desks.answer": null;
 	/** A page of the desk's Recent activity, newest first. */

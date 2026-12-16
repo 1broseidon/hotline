@@ -398,6 +398,9 @@ pub(crate) async fn run(
             remote(parts)?.revoke_tool(&grant)?;
             Ok(Value::Null)
         }
+        Command::DesksTags { change } => {
+            Ok(json!(remote(parts)?.desk_tags(change.as_ref(), None)?))
+        }
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
         // Here only from this desk's own seat: an owner's seat comes with
         // its device, which says who chose (`wire/socket.rs`).

@@ -214,3 +214,28 @@ pub struct DeskWorkScope {
     pub account: String,
     pub server: bool,
 }
+
+/// Hosting choices of one desk. relayId is the existing route chosen here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskTags {
+    pub teammates: bool,
+    pub computers: bool,
+    pub relay_id: Option<String>,
+    pub relay_capable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "tag",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, export_to = "contract.ts")]
+pub enum DeskTagChange {
+    Teammates { enabled: bool },
+    Computers { enabled: bool },
+    Relay { desk_id: String, key: String },
+}

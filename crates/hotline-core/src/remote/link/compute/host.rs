@@ -558,3 +558,43 @@ impl Remote {
         failure
     }
 }
+
+impl Remote {
+    /// The tag uses the same reservation lock as start_disk. A stop in
+    /// progress still owns its slot. Removing the offer never deletes a disk.
+    pub(in crate::remote) fn computer_tag(&self, change: Option<bool>) -> Result<bool, String> {
+        let Some((_, members, me)) = self.membership() else {
+            return if change.is_none() {
+                Ok(false)
+            } else {
+                Err("Join a Space before running computers here.".into())
+            };
+        };
+        let host = pin(members.trusts(&me).ok_or(INVALID)?);
+        let current = |book: &Book| {
+            book.offer
+                .as_ref()
+                .is_some_and(|o| o.host == host && o.root == members.root())
+        };
+        let Some(enabled) = change else {
+            return Ok(current(&self.catalogue()?));
+        };
+        let target = if enabled { Some(self.here()?) } else { None };
+        self.edit_book(|book| {
+            if current(book) == enabled {
+                return Ok(enabled);
+            }
+            if !enabled {
+                if book.disks.values().any(|disk| disk.started) {
+                    return Err("Stop the computer running on this desk first.".into());
+                }
+                book.fence = book.fence.checked_add(1).ok_or(STORAGE)?;
+                for disk in book.disks.values_mut() {
+                    disk.epoch = disk.epoch.checked_add(1).ok_or(STORAGE)?;
+                }
+            }
+            book.offer = target;
+            Ok(enabled)
+        })
+    }
+}

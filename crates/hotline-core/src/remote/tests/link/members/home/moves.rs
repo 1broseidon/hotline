@@ -66,55 +66,67 @@ async fn send_one(window: &Linked, from: &Linked, to: &Linked, who: &str) -> Str
     new.id
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn one_teammate_visits_a_desktop_and_a_server_and_returns_with_fresh_local_ids() {
-    let a = desk("ada", "Ada").await;
-    let b = desk("bob", "Bob").await;
-    let c = server("cleo", "Cleo").await;
-    history(&a);
-    let mut sibling = persona("sibling");
-    sibling.name = "Sibling".into();
-    enrol(&a.log, &sibling);
-    a.log
-        .append(
-            &StreamId::Tape("sibling".into()),
-            &json!({"kind":"user","id":"private","text":"sibling-secret","ts":12}),
-        )
-        .unwrap();
-    crate::spaces::ensure(&a.log).unwrap();
-    a.remote.found_members().unwrap();
-    linked_by(&a, &b).await;
-    linked_by(&a, &c).await;
-    until("three admitted desks", || {
-        knows_on(&b, &id(&c), "Cleo")
-            && knows_on(&c, &id(&b), "Bob")
-            && desktop(&b).owns_work()
-            && desktop(&c).owns_work()
-    })
-    .await;
-    let old = crate::room::roster(&a.log)
-        .into_iter()
-        .find(|p| p.id == "ada")
-        .unwrap();
-    let at_b = send_one(&a, &a, &b, "ada").await;
-    assert_eq!(crate::room::roster(&a.log).len(), 1);
-    assert_eq!(crate::room::roster(&a.log)[0].id, "sibling");
-    let intermediate = a.root.path().join("between.hotlinebackup");
-    crate::backup::write_backup(&a.log, &intermediate, true).unwrap();
-    let at_c = send_one(&a, &b, &c, &at_b).await;
-    let back = send_one(&a, &c, &a, &at_c).await;
-    assert_ne!(back, "ada");
-    assert_ne!(back, at_b);
-    assert!(crate::room::append_persona(&a.log, &old).is_err());
-    let reopened = Log::open(a.root.path());
-    crate::remote::load_home_fence(&reopened);
-    assert!(crate::room::append_persona(&reopened, &old).is_err());
-    assert!(crate::room::append_persona(&reopened, &sibling).is_ok());
-    assert!(crate::backup::stage(&a.log, &intermediate, None).is_err());
-    let latest = a.root.path().join("latest.hotlinebackup");
-    crate::backup::write_backup(&a.log, &latest, true).unwrap();
-    crate::backup::stage(&a.log, &latest, None).unwrap();
-    let asleep = put_to_sleep(a, &[&id(&b), &id(&c)]).await;
+#[test]
+fn one_teammate_visits_a_desktop_and_a_server_and_returns_with_fresh_local_ids() {
+    // Restore runs at cold start. Stop every link and background writer
+    // before swapping the room, including tasks finishing after disconnect.
+    let runtime = || {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap()
+    };
+    let (asleep, old, back) = runtime().block_on(async {
+        let a = desk("ada", "Ada").await;
+        let b = desk("bob", "Bob").await;
+        let c = server("cleo", "Cleo").await;
+        history(&a);
+        let mut sibling = persona("sibling");
+        sibling.name = "Sibling".into();
+        enrol(&a.log, &sibling);
+        a.log
+            .append(
+                &StreamId::Tape("sibling".into()),
+                &json!({"kind":"user","id":"private","text":"sibling-secret","ts":12}),
+            )
+            .unwrap();
+        crate::spaces::ensure(&a.log).unwrap();
+        a.remote.found_members().unwrap();
+        linked_by(&a, &b).await;
+        linked_by(&a, &c).await;
+        until("three admitted desks", || {
+            knows_on(&b, &id(&c), "Cleo")
+                && knows_on(&c, &id(&b), "Bob")
+                && desktop(&b).owns_work()
+                && desktop(&c).owns_work()
+        })
+        .await;
+        let old = crate::room::roster(&a.log)
+            .into_iter()
+            .find(|p| p.id == "ada")
+            .unwrap();
+        let at_b = send_one(&a, &a, &b, "ada").await;
+        assert_eq!(crate::room::roster(&a.log).len(), 1);
+        assert_eq!(crate::room::roster(&a.log)[0].id, "sibling");
+        let intermediate = a.root.path().join("between.hotlinebackup");
+        crate::backup::write_backup(&a.log, &intermediate, true).unwrap();
+        let at_c = send_one(&a, &b, &c, &at_b).await;
+        let back = send_one(&a, &c, &a, &at_c).await;
+        assert_ne!(back, "ada");
+        assert_ne!(back, at_b);
+        assert!(crate::room::append_persona(&a.log, &old).is_err());
+        let reopened = Log::open(a.root.path());
+        crate::remote::load_home_fence(&reopened);
+        assert!(crate::room::append_persona(&reopened, &old).is_err());
+        assert!(crate::room::append_persona(&reopened, &sibling).is_ok());
+        assert!(crate::backup::stage(&a.log, &intermediate, None).is_err());
+        let latest = a.root.path().join("latest.hotlinebackup");
+        crate::backup::write_backup(&a.log, &latest, true).unwrap();
+        crate::backup::stage(&a.log, &latest, None).unwrap();
+        let asleep = put_to_sleep(a, &[&id(&b), &id(&c)]).await;
+        (asleep, old, back)
+    });
     let held = crate::room_lock::RoomLock::take(asleep.root.path()).unwrap();
     assert!(
         crate::backup::apply(asleep.root.path(), &held)
@@ -122,10 +134,12 @@ async fn one_teammate_visits_a_desktop_and_a_server_and_returns_with_fresh_local
             .is_some()
     );
     drop(held);
-    let a = asleep.wake().await;
-    assert!(crate::room::append_persona(&a.log, &old).is_err());
-    assert!(crate::room::roster(&a.log).iter().any(|p| p.id == back));
-    job_on(&a, "sibling", "Still working");
+    runtime().block_on(async {
+        let a = asleep.wake().await;
+        assert!(crate::room::append_persona(&a.log, &old).is_err());
+        assert!(crate::room::roster(&a.log).iter().any(|p| p.id == back));
+        job_on(&a, "sibling", "Still working");
+    });
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -51,6 +51,9 @@ async fn only_the_local_space_qr_subscribes_a_phone_even_with_no_other_desks() {
         let subscription = (origin == "local").then_some(space.id.as_str());
         if subscription.is_some() {
             expected["root"] = json!(true);
+            let members = h.remote.list().unwrap();
+            let root = members.root();
+            expected["enrollment"] = json!({"root":root,"revision":root,"seq":0,"disabled":true});
         }
         assert_eq!(answer["spacePhone"], expected);
         let saved: Saved =

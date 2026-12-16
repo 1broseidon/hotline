@@ -574,21 +574,36 @@ enum Slot {
 
 /// Claim the exact slot before posting or queuing anything. An unresolved
 /// claim survives a crash, a failed advancement write, or another move.
-/// Only finish() of the current dispatch may clear it.
-fn claim_slot(room: &Room, expected: &ScheduledJob) -> bool {
+/// Only finish() of the current dispatch, or retry() of a firing that
+/// provably reached nobody, may clear it. Answers whether the slot is this
+/// firing's now; an error is a claim that could not be made durable, with
+/// nothing delivered yet.
+fn claim_slot(room: &Room, expected: &ScheduledJob) -> Result<bool, String> {
     let _mutations = lock(&room.schedule_mutations);
     let Some(mut job) = room::schedules(&room.log)
         .into_iter()
         .find(|j| j == expected)
     else {
-        return false;
+        return Ok(false);
     };
     if job.dispatching.is_some() || job.final_firing.is_some() || job.paused_on_move == Some(true) {
-        return false;
+        return Ok(false);
     }
     job.dispatching = Some(job.next_at);
-    room::append_schedule(&room.log, &job).is_ok()
-        && room.log.sync(&crate::log::StreamId::Room).is_ok()
+    room::append_schedule(&room.log, &job)?;
+    room.log
+        .sync(&crate::log::StreamId::Room)
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+/// Why a claimed firing did not run.
+#[derive(Debug)]
+pub(super) enum Missed {
+    /// Refused before any of it was written or handed to an agent.
+    Before(String),
+    /// Its words may already be on the chat or its thread.
+    Unsure(String),
 }
 
 /// Fires one due job: a reminder is posted, any other job's firing is handed
@@ -624,18 +639,36 @@ fn fire(room: &Arc<Room>, job: ScheduledJob) {
         finish(room, &current.id, Slot::TooLate);
         return;
     }
-    if !claim_slot(room, &current) {
-        return;
+    match claim_slot(room, &current) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => return retry(room, &current, &error),
     }
     let ran = if current.reminder == Some(true) {
         room.remind(&current).map(|()| true)
     } else {
-        room.fire_job(&current)
+        // The firing's prompt is on its thread before its agent is handed
+        // it, so a failure after that may have been seen.
+        room.fire_job(&current).map_err(Missed::Unsure)
     };
     match ran {
         Ok(true) => finish(room, &current.id, Slot::Ran),
         Ok(false) => finish(room, &current.id, Slot::Overlapped),
-        Err(error) => retry(room, &current, &error),
+        Err(why) => missed(room, &current, why),
+    }
+}
+
+/// A firing that reached nobody tries again later. One that may have been
+/// delivered is never repeated by itself: its claim stays, the job stays
+/// paused, and the Schedules list says it stopped before it could confirm
+/// its last run.
+pub(super) fn missed(room: &Room, job: &ScheduledJob, why: Missed) {
+    match why {
+        Missed::Before(error) => retry(room, job, &error),
+        Missed::Unsure(error) => eprintln!(
+            "a scheduled job for {} may have run and stays paused: {error}",
+            job.persona_id
+        ),
     }
 }
 
@@ -645,6 +678,9 @@ fn write_or_log(result: Result<(), String>) {
     }
 }
 
+/// A firing that provably reached nobody: its own claim comes off, and the
+/// job waits [`RETRY_WAIT`] before it fires again. Any other claim is left
+/// as it is.
 fn retry(room: &Room, job: &ScheduledJob, error: &str) {
     eprintln!(
         "a scheduled job for {} could not fire: {error}",
@@ -657,10 +693,10 @@ fn retry(room: &Room, job: &ScheduledJob, error: &str) {
     else {
         return;
     };
-    if retry.dispatching.is_some() {
-        // Delivery may have succeeded before the error was observed.
+    if retry.dispatching.is_some_and(|slot| slot != job.next_at) {
         return;
     }
+    retry.dispatching = None;
     retry.next_at = now_ms().saturating_add(RETRY_WAIT);
     write_or_log(room::append_schedule(&room.log, &retry));
 }
@@ -1007,15 +1043,26 @@ impl Room {
 
     /// A plain reminder: its words, posted to the chat as the teammate's,
     /// stamped with the job. Nothing is asked of any agent.
-    fn remind(&self, job: &ScheduledJob) -> Result<(), String> {
-        self.post(
-            &job.persona_id,
-            &ThreadId::dm(&job.persona_id),
-            Post {
-                scheduled: Some(run_of(job)),
-                ..Post::words(&job.prompt)
-            },
-        )
+    ///
+    /// The reminder is its one line: `post` writes it before anything else
+    /// and does nothing more when that write fails. So a line that is not
+    /// on the chat after an error was never seen, and one that is may have
+    /// been.
+    fn remind(&self, job: &ScheduledJob) -> Result<(), Missed> {
+        let post = Post {
+            scheduled: Some(run_of(job)),
+            ..Post::words(&job.prompt)
+        };
+        let line = post.id.clone();
+        let chat = crate::log::StreamId::Tape(job.persona_id.clone());
+        self.post(&job.persona_id, &ThreadId::dm(&job.persona_id), post)
+            .map_err(|error| {
+                if self.log.contains(&chat, &line) {
+                    Missed::Unsure(error)
+                } else {
+                    Missed::Before(error)
+                }
+            })
     }
 
     /// Notes a job's post on its record, for the listing.

@@ -6,6 +6,9 @@ use crate::log::StreamId;
 use std::collections::BTreeMap;
 
 const HISTORY: &str = "teammate-moves.json";
+/// How long an owner's approval of a reviewed move lasts, and so how long
+/// the review holds its teammates' own work (`session::schedule::MoveHold`).
+const REVIEWED: Duration = Duration::from_secs(600);
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -203,7 +206,7 @@ impl Remote {
             plan: p.clone(),
             caller: caller
                 .and_then(|p| p.work_owner.clone().map(|proof| (proof, p.cancel.clone()))),
-            window: ConsentWindow::new(Duration::from_secs(600)),
+            window: ConsentWindow::new(REVIEWED),
         });
         Ok(())
     }
@@ -319,6 +322,10 @@ impl Remote {
         pack.check(&plan)?;
         self.check_plan(&plan, true)?;
         self.capable_peer(&plan, true)?;
+        // Still idle and sealed: nothing of theirs has run since the
+        // snapshot, and nothing by itself will until the plan is done with.
+        let selection = plan.selection.as_ref().ok_or(INVALID)?;
+        room.hold_for_move(&plan.id, &selection.ids, ConsentWindow::new(REVIEWED));
         Ok(plan)
     }
 
@@ -342,14 +349,25 @@ impl Remote {
                 Ok(json!(self.approve_incoming(*plan, owner, cancel).await?))
             }
             MoveAction::Start { plan, permit } => {
-                self.check_plan(&plan, true)?;
-                self.capable_peer(&plan, true)?;
-                self.authorize(&plan, caller)?;
                 let id = plan.id.clone();
-                self.prepare_home(*plan, permit).await?;
-                Ok(json!(self.finish_transfer(&id, false, true).await?))
+                let started = async {
+                    self.check_plan(&plan, true)?;
+                    self.capable_peer(&plan, true)?;
+                    self.authorize(&plan, caller)?;
+                    self.prepare_home(*plan, permit).await?;
+                    self.finish_transfer(&id, false, true).await
+                }
+                .await;
+                // Moved teammates have no work left here, and a plan that
+                // did not start needs a fresh review: either way the hold
+                // has done its part.
+                self.home_sessions()?.release_move_hold(&id);
+                Ok(json!(started?))
             }
             MoveAction::Resume { transfer } | MoveAction::Cancel { transfer } => {
+                if cancel {
+                    self.home_sessions()?.release_move_hold(&transfer);
+                }
                 // A finished move lives in the history alone. Resuming it
                 // again changes nothing and says where things stand.
                 if !cancel

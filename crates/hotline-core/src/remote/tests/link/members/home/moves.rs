@@ -39,6 +39,9 @@ async fn send_one(window: &Linked, from: &Linked, to: &Linked, who: &str) -> Str
     let selection = plan.selection.as_ref().unwrap();
     assert_eq!(selection.ids, [who]);
     assert_eq!(selection.parents[0].is_some(), who != "ada");
+    // The idle sweep may come round while the owner approves. It leaves
+    // the reviewed teammate's memory as the plan has it, stale or not.
+    from.room.sweep_persona_loops(who, now_ms());
     let permit = consent(window, to, &plan).await;
     let start = MoveAction::Start {
         plan: Box::new(plan),
@@ -495,7 +498,7 @@ async fn a_second_move_can_resume_only_active_reviewed_jobs_and_preserves_comple
     let paused = job_on(&a, "ada", "Stay paused");
     for (key, job) in [("own", paused.id.as_str()), ("other", "missing")] {
         a.log.append(&StreamId::Loops("ada".into()),&json!({
-            "id":key,"kind":"open_loop","key":key,"summary":"Follow the job","state":"active","source":"chapter","createdAt":now_ms(),"updatedAt":now_ms(),"jobId":job
+            "id":key,"kind":"open_loop","key":key,"summary":"Follow the job","state":"active","source":"chapter","createdAt":1,"updatedAt":2,"jobId":job
         })).unwrap();
     }
     let at_b = send_one(&a, &a, &b, "ada").await;
@@ -835,4 +838,98 @@ async fn a_finished_move_keeps_only_the_newest_three_move_backups() {
     assert!(this.exists() && Path::new(&moved_backup(&b, &plan.id)).exists());
     let left: Vec<bool> = older.iter().map(|p| p.exists()).collect();
     assert_eq!(left, [true, true, false, false]);
+}
+
+/// A reminder for `who`, due in `ms`.
+fn due_in(d: &Linked, who: &str, ms: i64, words: &str) -> crate::contract::ScheduledJob {
+    let brief = Brief::job(
+        ScheduleKind::Schedule,
+        Some(now_ms() + ms),
+        None,
+        None,
+        None,
+        words,
+        false,
+    )
+    .unwrap();
+    d.room.schedule_create(who, brief, true).unwrap()
+}
+
+fn posted(d: &Linked, job: &crate::contract::ScheduledJob) -> bool {
+    d.log
+        .load(&StreamId::Tape(job.persona_id.clone()))
+        .iter()
+        .any(|e| e["scheduled"]["jobId"] == job.id)
+}
+
+/// Reviews moving Ada, then lets a reminder of hers and a later one of the
+/// sibling's come due: the sibling's posts, and hers, due first, waits.
+async fn held_while_reviewed(
+    a: &Linked,
+    b: &Linked,
+    round: &str,
+) -> (HomePlan, crate::contract::ScheduledJob) {
+    let plan = review(a, a, b, "ada").await;
+    let held = due_in(a, "ada", 1200, &format!("Ada {round}"));
+    let sibling = due_in(a, "sibling", 1800, &format!("Sibling {round}"));
+    until("the sibling's reminder posts", || posted(a, &sibling)).await;
+    assert!(!posted(a, &held));
+    let job = a
+        .room
+        .schedule_list()
+        .into_iter()
+        .find(|j| j.id == held.id)
+        .unwrap();
+    assert_eq!(job.dispatching, None);
+    (plan, held)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_review_holds_its_teammates_own_work_until_it_starts_ends_or_the_desk_restarts() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    let mut sibling = persona("sibling");
+    sibling.name = "Sibling".into();
+    enrol(&a.log, &sibling);
+    history(&a);
+    for who in ["ada", "sibling"] {
+        a.log.append(&StreamId::Loops(who.into()), &json!({"kind":"open_loop","id":"old","key":"old","summary":"Long ago.","state":"active","source":"chapter","createdAt":1,"updatedAt":2,"ts":2})).unwrap();
+    }
+    let loops = |who: &str| a.log.load(&StreamId::Loops(who.into()));
+
+    // Held: the sweep leaves her memory alone, and a failed start ends it.
+    let (plan, held) = held_while_reviewed(&a, &b, "first").await;
+    let before = loops("ada");
+    a.room.sweep_persona_loops("ada", now_ms());
+    a.room.sweep_persona_loops("sibling", now_ms());
+    assert_eq!(loops("ada"), before);
+    assert!(loops("sibling").iter().any(|e| e["state"] == "archived"));
+    let start = MoveAction::Start {
+        plan: Box::new(plan),
+        permit: "not a permit".into(),
+    };
+    assert!(command(&a, &a, start).await.is_err());
+    until("her reminder posts once the start failed", || {
+        posted(&a, &held)
+    })
+    .await;
+
+    // A cancel ends it.
+    let (plan, held) = held_while_reviewed(&a, &b, "second").await;
+    let cancel = MoveAction::Cancel { transfer: plan.id };
+    assert!(command(&a, &a, cancel).await.is_err());
+    until("her reminder posts once cancelled", || posted(&a, &held)).await;
+
+    // So does the end of the review's window.
+    let (_, held) = held_while_reviewed(&a, &b, "third").await;
+    a.room.sleep_through_move_hold();
+    a.room.home_changed();
+    until("her reminder posts once the window ends", || {
+        posted(&a, &held)
+    })
+    .await;
+
+    // And a restart.
+    let (_, held) = held_while_reviewed(&a, &b, "fourth").await;
+    let a = put_to_sleep(a, &[&id(&b)]).await.wake().await;
+    until("her reminder posts after the restart", || posted(&a, &held)).await;
 }

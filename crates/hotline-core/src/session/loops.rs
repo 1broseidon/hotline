@@ -478,6 +478,9 @@ impl Room {
 
     pub(crate) fn sweep_persona_loops(&self, persona_id: &str, now: i64) {
         let _guard = lock(&self.loops_lock);
+        if self.held_for_move(persona_id) {
+            return;
+        }
         for mut item in kept::of(&self.log, persona_id) {
             match item.state {
                 LoopState::Active | LoopState::Waiting => {

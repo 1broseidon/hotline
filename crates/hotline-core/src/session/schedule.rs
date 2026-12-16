@@ -487,17 +487,85 @@ fn should_consider(log: &Log, job: &ScheduledJob) -> bool {
 
 /// The jobs to fire at `now`: none while the desk is held after a restore of
 /// a file it did not make (`session/restored.rs`); the person's letting go
-/// wakes the clock.
+/// wakes the clock. A teammate a reviewed move names waits too ([`MoveHold`]).
 pub(super) fn due(room: &Room, jobs: &[ScheduledJob], now: i64) -> Vec<ScheduledJob> {
     if room.held_after_restore() {
         return Vec::new();
     }
     jobs.iter()
         .filter(|job| {
-            job.final_firing.is_none() && job.next_at <= now && should_consider(&room.log, job)
+            job.final_firing.is_none()
+                && job.next_at <= now
+                && should_consider(&room.log, job)
+                && !room.held_for_move(&job.persona_id)
         })
         .cloned()
         .collect()
+}
+
+/// The teammates a person is reviewing a move of. The reviewed plan names
+/// each of their jobs with its times and each memory as it is, so what the
+/// desk would do by itself for them waits: their schedules do not fire and
+/// the idle sweep leaves their chapters, memory and archiving alone. Only
+/// what starts by itself waits; the person's own words still go through,
+/// and a change they make needs a new review. The hold ends when the move
+/// is started or cancelled, when another review replaces it, and when the
+/// same window an owner's approval of the plan has runs out. It is held in
+/// memory only, so a restart ends it.
+pub(crate) struct MoveHold {
+    plan: String,
+    ids: Vec<String>,
+    window: crate::remote::ConsentWindow,
+}
+
+impl Room {
+    /// Holds these teammates' own work for the reviewed `plan`, in place of
+    /// any earlier review's hold. The loop sweep is shut out while it is
+    /// set, so no sweep that looked before can write after.
+    pub(crate) fn hold_for_move(
+        &self,
+        plan: &str,
+        ids: &[String],
+        window: crate::remote::ConsentWindow,
+    ) {
+        let _loops = lock(&self.loops_lock);
+        *lock(&self.move_hold) = Some(MoveHold {
+            plan: plan.to_string(),
+            ids: ids.to_vec(),
+            window,
+        });
+        // An earlier review's teammates may have work due.
+        self.schedule_changed.notify_one();
+    }
+
+    /// Lets the held teammates' work go on once `plan` started or was
+    /// cancelled. Another review's hold is left as it is.
+    pub(crate) fn release_move_hold(&self, plan: &str) {
+        let mut hold = lock(&self.move_hold);
+        if hold.as_ref().is_some_and(|held| held.plan == plan) {
+            *hold = None;
+            self.schedule_changed.notify_one();
+        }
+    }
+
+    /// Whether a reviewed move holds this teammate's own work now. A hold
+    /// whose window ran out is gone; the clock finds what waited on its
+    /// next look.
+    pub(crate) fn held_for_move(&self, persona_id: &str) -> bool {
+        let mut hold = lock(&self.move_hold);
+        if hold.as_ref().is_some_and(|held| held.window.expired()) {
+            *hold = None;
+        }
+        hold.as_ref()
+            .is_some_and(|held| held.ids.iter().any(|id| id == persona_id))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sleep_through_move_hold(&self) {
+        if let Some(held) = lock(&self.move_hold).as_mut() {
+            held.window.simulate_sleep();
+        }
+    }
 }
 
 /// Starts the clock. One task for the whole room, holding it weakly so the
@@ -530,7 +598,11 @@ pub(super) fn start(room: Weak<Room>, changed: Arc<Notify>) {
             }
             let wait = jobs
                 .iter()
-                .filter(|job| job.final_firing.is_none() && should_consider(&room.log, job))
+                .filter(|job| {
+                    job.final_firing.is_none()
+                        && should_consider(&room.log, job)
+                        && !room.held_for_move(&job.persona_id)
+                })
                 .map(|job| job.next_at.saturating_sub(now))
                 .min()
                 .map_or(LOOK_AGAIN, |ms| Duration::from_millis(ms as u64))
@@ -616,6 +688,11 @@ fn fire(room: &Arc<Room>, job: ScheduledJob) {
     let Ok(_working) = room.working() else {
         return;
     };
+    // A review sets its hold while it holds the room idle, so a job found
+    // due before it began is caught here.
+    if room.held_for_move(&job.persona_id) {
+        return;
+    }
     let Some(current) = room::schedules(&room.log)
         .into_iter()
         .find(|living| living.id == job.id && living.final_firing.is_none())

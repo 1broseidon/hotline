@@ -26,7 +26,7 @@
 //! the desk that made it ends it too; the other way it only stops dialling
 //! back, as a desk too old to know its key would refuse it too.
 mod consent;
-use consent::ConsentWindow;
+pub(crate) use consent::ConsentWindow;
 mod home;
 pub(super) use home::Handoff;
 pub(crate) use home::{guard_home_restore, load_home_fence};

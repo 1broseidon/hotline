@@ -1234,6 +1234,7 @@ impl Room {
             if looked_again
                 .get(&persona.id)
                 .is_some_and(|until| now < *until)
+                || self.held_for_move(&persona.id)
             {
                 continue;
             }

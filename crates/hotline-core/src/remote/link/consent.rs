@@ -5,14 +5,14 @@ use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
 #[derive(Clone, Copy)]
-pub(super) struct ConsentWindow {
+pub(crate) struct ConsentWindow {
     pub(super) started: Instant,
     wall: SystemTime,
     limit: Duration,
 }
 
 impl ConsentWindow {
-    pub(super) fn new(limit: Duration) -> Self {
+    pub(crate) fn new(limit: Duration) -> Self {
         Self {
             started: Instant::now(),
             wall: SystemTime::now(),
@@ -27,12 +27,12 @@ impl ConsentWindow {
         self.limit.saturating_sub(wall.max(self.started.elapsed()))
     }
 
-    pub(super) fn expired(self) -> bool {
+    pub(crate) fn expired(self) -> bool {
         self.remaining().is_zero()
     }
 
     #[cfg(test)]
-    pub(super) fn simulate_sleep(&mut self) {
+    pub(crate) fn simulate_sleep(&mut self) {
         self.wall -= Duration::from_mins(15);
     }
 }

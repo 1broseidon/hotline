@@ -165,6 +165,9 @@ impl Room {
         }
         let quiet_before = now - days * DAY_MS;
         for persona in room::roster(&self.log) {
+            if self.held_for_move(&persona.id) {
+                continue;
+            }
             let had_computer = {
                 let gate = self.policy_update_lock();
                 let _held = gate.lock().await;

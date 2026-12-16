@@ -5874,12 +5874,19 @@ model would choose to use the tools.
   in the space (as an owner)."). A companion phone, an older owner grant,
   a linked desk and a desk's teammate-only link are refused, and a server
   never holds a seat on another desk. No frame on a desk link reads or
-  writes the setting. The desk records each change with the name of the
-  seat that made it and when, the newest twenty.
-- Always allow trusts every teammate on every desk in the Space: any of
-  them opens files and runs commands on this desk as its user, with no
-  card. There is no confirm dialog; the row says so in one sentence
-  while it is selected.
+  writes the setting. The same private file holds the last twenty changes,
+  each with old and new choices, time, and the setter's name and device
+  reference. The desk commits both together before allowing work. A
+  changed local admission clears prior attribution and resets Always to Ask.
+  An owner pairing alone is insufficient. The signed kind, key and admission
+  must still match at dispatch and when a work snapshot is sent.
+- Both the picker and a card require confirmation before Always allow.
+  Cancel has focus. The warning covers every present and future teammate
+  on the other desks of this Space. Each stays in its own folder unless it
+  has Whole machine. The warning names the account and warns of access to
+  saved secrets, including Hotline's keys on a server. A notification
+  carries no operation or approval. An unlocked owner can grant this access
+  alone, including on the requesting desktop.
 - Under Ask every time the source of every permit is the person's answer
   to a card on the desk that is worked on. The asking desk never carries
   the card or the answer: a window or phone reads it from the worked-on
@@ -5903,16 +5910,12 @@ model would choose to use the tools.
   outright. Both are gone: the asking desk's window belongs to the same
   person, and a server has no window of its own, so its cards are always
   answered on another device.
-- What that widens. A person at any desktop of the Space, or anyone who
-  has that desktop unlocked, can give every teammate in the Space
-  standing shell access to every desk there, servers included, without
-  touching the server: one press of Always allow, or the picker under
-  the server's row. What still bounds it: only the person's own seats can
-  do it, each checked against the Space's signed list on the desk that
-  is worked on; a stolen or lost desktop is removed from the Space as
-  lost or compromised and its seat is refused at once; every change is
-  recorded on the desk with who made it, and Recent activity says what
-  ran; and Never allow on a desk refuses at once and ends what runs.
+- Remove a lost owner immediately. Each target enforces that removal
+  when its signed list catches up. It cannot undo earlier actions. Check
+  settings and Recent activity on every desk and replace exposed keys.
+  Never allow stops tracked work and refuses further work. A Whole machine
+  shell is trusted as the account itself and can alter the settings file or
+  impersonate the account, even though the teammate API cannot.
 - With nobody of the person's connected to a desk on Ask every time, its
   card waits five minutes for one to connect, a phone that gets its
   notices is sent one, and then the request is refused saying nobody who
@@ -5960,7 +5963,8 @@ model would choose to use the tools.
   the setting is.
 - Recent activity keeps what ran, for the person: the command cut to 500
   characters and its folder, or a file tool's path, for permitted
-  operations only and only the 20 the list shows. It is a table of
+  operations only and only for the newest 20. Older pages keep outcomes.
+  Timestamp ties use descending operation id throughout. It is a table of
   `desk-operations.sqlite3` in the worked-on desk's data folder, mode
   0600, outside the backup allowlist and the room log. `desks.access`
   (the desk's own window) and `desks.activity` (the person's seats, a
@@ -6010,7 +6014,7 @@ model would choose to use the tools.
 | Never allow on a server refuses with its reason | `remote/tests/link/members/project/server.rs` `never_allow_on_a_server_refuses_with_its_reason` |
 | With nobody of the person's connected, a card waits for one, `desk_list` says so, and the refusal says who was missing | `remote/tests/link/members/project/server.rs` `with_nobody_of_the_persons_connected_the_ask_waits_for_one_then_says_who_was_missing`; `remote/tests/link/members/project/work.rs` `a_desktop_whose_window_is_closed_with_no_phone_is_listed_as_nobody_there_to_ask` |
 | With Whole machine off a teammate stays in its own folder on a server | `remote/tests/link/members/project/server.rs` `with_whole_machine_off_a_teammate_stays_in_its_own_folder_on_a_server` |
-| Recent activity on a server is read by the person's seats only, a page at a time, and the setting's changes are kept | `remote/tests/link/members/project/server.rs` `recent_activity_on_a_server_is_read_by_the_persons_seats_a_page_at_a_time`; `hands/journal.rs` `recent_activity_is_read_a_page_at_a_time_and_the_settings_changes_are_kept` |
+| Recent activity on a server is read by the person's seats only, a page at a time, and the setting's changes are kept | `remote/tests/link/members/project/server.rs` `recent_activity_on_a_server_is_read_by_the_persons_seats_a_page_at_a_time`; `hands/journal.rs` `recent_activity_pages_and_retains_text_in_id_order_when_timestamps_tie; remote/link/project/work/policy.rs setting_and_history_commit_together_or_neither_does` |
 | A server too old to host is named and sent nothing, and an asker from before this hears the sentence it knows | `remote/tests/link/members/project/server.rs` `a_server_too_old_to_host_is_named_and_sent_nothing_and_an_older_asker_hears_the_old_sentence` |
 | The card carries each tool's call (command and folder, path, pattern, a write's text, an edit's two texts), what it showed is what changed, and a command or a change too long to read raises no card | `remote/tests/link/members/project/work.rs` `the_card_shows_all_that_allow_once_lets_run_and_a_long_command_is_refused`; `hands.rs` `a_call_too_long_to_read_on_a_card_is_refused_whole` |
 | A call is one of the seven tools with only its own arguments; the earlier actions are refused | `hands.rs` `a_call_is_one_of_the_seven_tools_with_only_its_own_arguments` |

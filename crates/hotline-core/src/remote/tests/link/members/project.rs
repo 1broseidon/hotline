@@ -232,7 +232,11 @@ struct OwnerSeat {
 impl OwnerSeat {
     /// A phone called `name` paired with `desk` under `role`, as the
     /// person scans its code there.
-    async fn phone(desk: &Linked, name: &str, role: DeviceRole) -> Self {
+    async fn phone(desk: &Linked, signer: &Linked, name: &str, role: DeviceRole) -> Self {
+        Self::paired(desk, Some(signer), name, role).await
+    }
+
+    async fn paired(desk: &Linked, signer: Option<&Linked>, name: &str, role: DeviceRole) -> Self {
         let pairing = desk.remote.pairing_as(role, Some(PairKind::Phone)).unwrap();
         let (_, public) = sealed::keypair().unwrap();
         let claim =
@@ -241,6 +245,20 @@ impl OwnerSeat {
             desk.remote.claim_v2(&public, &claim, None),
             Ok(crate::remote::v2::Claimed::Granted(..))
         ));
+        if role == DeviceRole::Owner
+            && let Some(signer) = signer
+        {
+            use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+            let key = URL_SAFE_NO_PAD.encode(public);
+            let device = desk
+                .remote
+                .devices()
+                .into_iter()
+                .find(|d| d.public_key.as_deref() == Some(&key))
+                .unwrap();
+            signer.remote.admit_space_phone_member(&device).unwrap();
+            desk.remote.merge_members(records_of(signer)).unwrap();
+        }
         let phone = desk
             .remote
             .authenticate_v2(&public)

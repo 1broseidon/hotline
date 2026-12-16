@@ -1346,10 +1346,14 @@ by: string, at: number, };
 
 /**
  * A teammate on another desk asking to work on this computer: the one
- * card the person answers. Its id is the waiting operation's, so an answer
+ * card the person answers. The target chooses a fresh id so an answer
  * is for exactly what the card showed.
  */
-export type DeskAsk = { id: string, deskId: string, personaId: string, name: string, deskName: string, 
+export type DeskAsk = { 
+/**
+ * What standing access means on the receiving desk.
+ */
+scope?: DeskWorkScope, id: string, deskId: string, personaId: string, name: string, deskName: string, 
 /**
  * The tool: `shell`, `ls`, `read`, `grep`, `glob`, `write` or `edit`.
  */
@@ -1493,12 +1497,18 @@ export type DeskTeammate = { deskId: string, personaId: string, name: string, de
  * it. `by` and `at` are absent until someone has chosen, and from a desk
  * without `deskWork` in its hello, whose answer is `{mode}` alone.
  */
-export type DeskWork = { mode: DeskMode, 
+export type DeskWork = { 
+/**
+ * What standing access means on the receiving desk.
+ */
+scope?: DeskWorkScope, mode: DeskMode, 
 /**
  * The window, phone or desktop that chose it, by the name this desk
  * knows it by.
  */
 by?: string, at?: number, };
+
+export type DeskWorkScope = { space: string, account: string, server: boolean, };
 
 export type DeviceRole = "owner" | "companion" | "relay";
 

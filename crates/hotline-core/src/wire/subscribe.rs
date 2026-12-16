@@ -31,7 +31,18 @@ pub(super) fn subscribe(
     let Agents { log, room, parts } = desk;
     let target: Target = serde_json::from_value(frame["sub"].clone())
         .map_err(|error| format!("That is not something to subscribe to: {error}."))?;
-    if !seat.permits_sub(&target) {
+    let remote_work = seat != Seat::Desk
+        && matches!(
+            target,
+            Target::View(ViewName::DeskAsks | ViewName::DeskAnswers)
+        );
+    if !seat.permits_sub(&target)
+        || (remote_work
+            && !sender
+                .work_owner
+                .as_ref()
+                .is_some_and(crate::remote::Phone::owns_work))
+    {
         return Err(Refused::because(
             FORBIDDEN,
             "That seat may not subscribe to that.",
@@ -216,6 +227,15 @@ pub(super) fn subscribe(
                     let _answering = answering;
                     loop {
                         let snapshot = asks.borrow_and_update().clone();
+                        if remote_work
+                            && !out
+                                .work_owner
+                                .as_ref()
+                                .is_some_and(crate::remote::Phone::owns_work)
+                        {
+                            out.cancel.cancel();
+                            break;
+                        }
                         if !send(&out, json!({"sub":id, "snapshot":snapshot}))
                             || asks.changed().await.is_err()
                         {
@@ -239,6 +259,15 @@ pub(super) fn subscribe(
                 tokio::spawn(async move {
                     loop {
                         let snapshot = answered.borrow_and_update().clone();
+                        if remote_work
+                            && !out
+                                .work_owner
+                                .as_ref()
+                                .is_some_and(crate::remote::Phone::owns_work)
+                        {
+                            out.cancel.cancel();
+                            break;
+                        }
                         if !send(&out, json!({"sub":id, "snapshot":snapshot}))
                             || answered.changed().await.is_err()
                         {

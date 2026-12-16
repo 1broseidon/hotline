@@ -1,3 +1,4 @@
+import { OWNER_NOTICE } from "./WorkConsent";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useConnectedRemotes, useDesks } from "../desks";
 import type { DeviceRole, RemoteDevice, SpaceDevice } from "../generated/contract";
@@ -262,6 +263,7 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 										placeholder="Space" onChange={(id) => linkTo(id === "single")} />
 								</Row>
 								<Footnote>Owner access: {[ComputerWord(), ...(scopePlan?.peers.map((desk) => desk.name) ?? [])].join(", ")}</Footnote>
+								{!single && <Footnote>{OWNER_NOTICE}</Footnote>}
 								{scopePlan && <Footnote>On reconnect, your phone automatically gets owner access to new desks this computer owns in the Space.</Footnote>}
 								{scopePlan && scopePlan.skipped.length > 0 && <Footnote>Not included yet: {scopePlan.skipped.join(", ")}</Footnote>}
 							</>

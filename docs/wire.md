@@ -2147,8 +2147,11 @@ any desktop of the Space or a phone.
 
 Seats. The desk's own window (`Seat::Desk`), the person's phone
 (`PhoneOwner`) and a desktop of the Space opening the desk as owner
-(`DesktopOwner`) may send every command and read every view here. A
-companion phone, a pre-kinds owner grant and any link are refused:
+(`DesktopOwner`) may send every command and read every view here.
+Remote owners must still hold the signed Space admission pinned when
+they connected. A pairing alone is insufficient. On removal or readmission
+the old socket cannot receive another work snapshot or exercise a choice.
+A companion phone, a pre-kinds owner grant and any link are refused:
 `desks.answer` and `desks.activity` with "Answer this from a desktop of the
 Space or from your own phone.", `desks.work` with "Change this from a
 desktop of the Space or from your own phone.", a view as forbidden.
@@ -2161,19 +2164,19 @@ Hello capabilities, for those seats only:
   and any of the three seats may set it; `desks.answer` takes `always`
   from any of them; the first answer wins; the `deskAnswers` view and
   `desks.activity`. A desk without `deskWork` is older: read `desks.work`
-  as `{mode}` alone, and do not send `desks.activity` or subscribe to
-  `deskAnswers` (it refuses both). A Beta 5 desk refuses `desks.work`
+  only where supported as `{mode}` alone. Keep the Devices row read-only
+  and omit activity and answer subscriptions. A Beta 5 desk refuses `desks.work`
   and `always` from a desktop's seat.
 
 | cmd | params | result |
 | --- | --- | --- |
-| `desks.work` | `{}` reads; `{mode}`, `mode` one of `always`, `ask`, `never`, sets | `DeskWork` `{mode, by?, at?}`: the setting now, with the name of the window, phone or desktop that last chose it and when (ms), as this desk recorded it. `by` and `at` are absent until someone has chosen, and from an older desk. Setting it to `always` answers every waiting card `always`, `never` answers them `deny`, and either is recorded in `deskAnswers` |
+| `desks.work` | `{}` reads; `{mode}`, `mode` one of `always`, `ask`, `never`, sets | `DeskWork` `{mode, by?, at?, scope?}`: the setting now, with the name of the window, phone or desktop that last chose it and when (ms), as this desk recorded it. `by` and `at` are absent until someone has chosen, and from an older desk. Setting it to `always` answers every waiting card `always`, `never` answers them `deny`, and either is recorded in `deskAnswers` |
 | `desks.answer` | `{ask, answer}`, `ask` a `DeskAsk.id`, `answer` one of `deny`, `once`, `always` | `null`. `deny` refuses what waits behind the card; `once` runs the one operation shown; `always` sets the setting to Always allow, which runs everything waiting. The first answer wins: an answer to a card already answered is refused with "<by> answered this already: <Deny \| Allow once \| Always allow>.", one to a card that is gone with "This request is no longer waiting." `always` while the setting is not Ask every time is refused with the second |
 | `desks.activity` | `{}`, or `{before: {at, id}}` from the last row of the page before | `DeskActivity` `{rows: DeskOutcome[], more}`: Recent activity, newest first, at most 20 rows; `more` says an older page follows. Each row is `{id, name, deskName, text?, directory?, action, state, at, reach}` as in `desks.access`; only the 20 newest keep what ran (`text`); older rows keep their tool, outcome and time. `before` takes exactly `at` and `id`; anything else in it is refused |
 
 | view | items |
 | --- | --- |
-| `deskAsks` | `DeskAsk[]`, one per teammate with operations waiting, oldest first: `{id, deskId, personaId, name, deskName, action, text, directory?, pattern?, removed?, added?, more, at, reach}`. Unchanged; snapshots only. A card leaves the list when it is answered, expires, or its teammate leaves |
+| `deskAsks` | `DeskAsk[]`, one per teammate with operations waiting, oldest first: `{id, deskId, personaId, name, deskName, action, text, directory?, pattern?, removed?, added?, more, at, reach, scope?}`. The optional scope on both this and `DeskWork` gives `{space, account, server}` for the Always allow confirmation. Omit that choice if scope is absent. Snapshots only. A card leaves the list when it is answered, expires, or its teammate leaves |
 | `deskAnswers` | `DeskAnswered[]`, the last 16 answers, oldest first: `{id, deskId, personaId, answer, by, at}`, `id` the card's. Snapshots only. A client still showing a card whose id appears here says who answered it and how, and offers no keys |
 
 Who could answer. A seat holding a `deskAsks` subscription counts as

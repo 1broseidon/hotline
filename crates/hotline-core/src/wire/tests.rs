@@ -1397,6 +1397,7 @@ async fn remote_control_answer(
 ) -> Value {
     let (tx, mut frames) = mpsc::unbounded_channel();
     let outbox = Outbox {
+        work_owner: None,
         client_desk: None,
         call_owner: "desk".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),

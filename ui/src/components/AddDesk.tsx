@@ -1,3 +1,4 @@
+import { OWNER_NOTICE } from "./WorkConsent";
 import { useState } from "react";
 import { linkDeskWith } from "../deskLinks";
 import { LOCAL_DESK, useDesks, wireFor } from "../desks";
@@ -183,6 +184,7 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 							</FormRow>
 						)}
 						{linking && (finish ? <Refusal message={space ? `Use a desktop invitation from ${finish.name} to add it to ${space}.` : `Use a desktop invitation from ${finish.name} for direct access.`} /> : !space && <Footnote>{SPACE_JOIN_NOTICE}</Footnote>)}
+						{viaLink && !linking && <Footnote>{OWNER_NOTICE}</Footnote>}
 						{addedRelay && <Footnote tone="accent">{addedRelay}</Footnote>}
 						{refusal && <Refusal message={refusal} />}
 						{viaLink && !linking && unreachable(refusal ?? undefined) && (

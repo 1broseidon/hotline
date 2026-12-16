@@ -1342,16 +1342,19 @@ impl Remote {
         };
         // A pairing a conversion tied to a member stands only while the
         // list names that member: its older key is no second way in.
-        if let Some(member) = tied
-            && self.member(&member).is_none()
+        if let Some(ref member) = tied
+            && self.member(member).is_none()
         {
-            self.revoke_member_key(&member);
+            self.revoke_member_key(member);
             return None;
         }
         if cancel.is_cancelled() {
             return None;
         }
+        let key = tied.unwrap_or(public);
+        let work_owner = self.member(&key).map(|m| (key, m.admission));
         Some(Phone {
+            work_owner,
             remote: self.clone(),
             id: device.id,
             role: device.role,

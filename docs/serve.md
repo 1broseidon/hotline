@@ -117,6 +117,17 @@ phones; answer it there. With none of them connected the card waits five
 minutes for one, a phone that gets the server's notifications is sent one,
 and then the teammate is told nobody could answer.
 
+Only admit owner devices you trust with every desk. An unlocked owner can
+allow work even when it was set to Never, including from the same desktop
+that asked. Remove a lost device immediately. Each desk enforces the
+removal when it receives it. Check settings and Recent activity on every
+desk and replace any exposed keys. Earlier actions cannot be undone.
+
+Run the server under a dedicated, unprivileged account. Even a manually
+started server refuses remote work as root. A teammate has no control for
+this setting in Hotline, but a Whole machine shell can act as the account,
+including changing the file that holds the setting.
+
 The work runs as the account the desk runs as (`systemctl show -p User
 --value hotline`), never root:
 

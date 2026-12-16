@@ -844,6 +844,17 @@
 		align-items: flex-start;
 		gap: 0;
 	}
+	.ask-card[data-kind="desk-ask"] .ask-confirm {
+		margin-top: 10px;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-weight: 400;
+	}
+	.ask-confirm strong {
+		font-weight: 600;
+	}
 	.ask-reach {
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);

@@ -1,3 +1,4 @@
+import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { type HomeRow, SpaceHome } from "./SpaceHome";
 import type { SpacePhones } from "./Phones";
@@ -274,9 +275,12 @@ export function SpaceMembers({
 		const id = windowDeskId(desk);
 		const word = computerWord();
 		const name = desk.self && word !== "this browser" ? word : nameOf(desk);
+		// A new key or a fresh admission never inherits an offline value.
+		const admissions = list.records.filter((r) => r.subject.key === desk.key && (r.type === "desk" || r.type === "remove")).map((r) => r.sig).sort();
+		const cacheKey = JSON.stringify([list.space.id, desk.deskId, desk.key, admissions]);
 		return (
-			<Fragment key={`work-${desk.key}`}>
-				<DeskWorkRow deskId={desk.deskId} on={openable(desk) ? id : null} name={name} kind={kind} space={space} state={desk.state} />
+			<Fragment key={cacheKey}>
+				<DeskWorkRow deskId={cacheKey} on={openable(desk) ? id : null} name={name} kind={kind} state={desk.state} />
 				{activityOf === desk.deskId && workSeats.has(id) && <DeskActivityRows on={id} name={name} onHide={() => setActivityOf(null)} />}
 			</Fragment>
 		);
@@ -435,6 +439,7 @@ export function BringTogether({ space, standing }: { space: string; standing: st
 					</PrimaryButton>
 				</span>
 			</div>
+			{offer.desks.some((desk) => desk.kind === "desktop") && <Footnote>{OWNER_NOTICE}</Footnote>}
 			{!alone && offer.desks.map((desk) => <Row key={desk.id} title={shortDeskName(desk.name)} tag={desk.kind && KIND[desk.kind]} detail={grant(desk.kind)} />)}
 			{refusal !== null && <Refusal message={refusal} />}
 		</section>

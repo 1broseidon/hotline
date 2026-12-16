@@ -1,3 +1,4 @@
+import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { remoteKind } from "../deskWords";
 import type { DeskTarget } from "../useNavigation";
@@ -16,7 +17,7 @@ import type { MenuEntry } from "../ui/Menu";
 import { ComputerWord, count } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
-import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
+import { AddRow, ConfirmRow, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
 
 function linkSpaces(home?: Space, peer?: Space): LinkSpaces | null {
 	if (!home || !peer || home.unverified || peer.unverified) return null;
@@ -357,6 +358,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 						</PrimaryButton>
 					</span>
 				</div>
+				{kind === "desktop" && <Footnote>{OWNER_NOTICE}</Footnote>}
 			</section>
 		);
 	};

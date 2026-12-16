@@ -632,3 +632,21 @@ test("Computers is this desk's switch, runtime and image, then the Space's other
 	expect(container.textContent).not.toContain("Manage");
 	await act(async () => root.unmount());
 });
+
+test("an offline desk shows only the last choice for this Space, key and admission", async () => {
+	const list = dfamMembers();
+	members = list;
+	const signatures = list.records.filter((r) => r.subject.key === KEYS.beastie).map((r) => r.sig).sort();
+	const keep = (space: string, key: string, records: string[], mode: string) => {
+		localStorage.setItem("hotline.deskWork:" + JSON.stringify([space, "beastie", key, records]), mode);
+	};
+	keep("another-space", KEYS.beastie, signatures, "always");
+	keep(list.space.id, "old-key", signatures, "always");
+	keep(list.space.id, KEYS.beastie, ["older"], "always");
+	keep(list.space.id, KEYS.beastie, signatures, "never");
+	const devices = await desksPage();
+	const group = devices.group("Desks")!;
+	expect(group.textContent).toContain("Never allow");
+	expect(group.textContent).not.toContain("Always allow");
+	await devices.act(async () => devices.root.unmount());
+});

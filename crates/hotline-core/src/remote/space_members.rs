@@ -153,7 +153,8 @@ impl Remote {
     /// The seat of a key that holds no grant here, from the member list as
     /// it stands now: a desktop's or a phone's, and none for a server.
     pub(super) fn member_seat(self: &Arc<Self>, key: &str) -> Option<Phone> {
-        let kind = match self.member(key)?.kind {
+        let admitted = self.member(key)?;
+        let kind = match admitted.kind {
             SpaceMemberKind::Desktop => PairKind::Desktop,
             SpaceMemberKind::Phone => PairKind::Phone,
             SpaceMemberKind::Server => return None,
@@ -176,6 +177,7 @@ impl Remote {
             return None;
         }
         Some(Phone {
+            work_owner: Some((key.to_owned(), admitted.admission)),
             remote: self.clone(),
             id,
             role: DeviceRole::Owner,

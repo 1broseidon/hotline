@@ -401,11 +401,13 @@ pub(crate) async fn run(
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
         // Here only from this desk's own seat: an owner's seat comes with
         // its device, which says who chose (`wire/socket.rs`).
-        Command::DesksWork { mode } => Ok(json!(
-            remote(parts)?.desk_work(mode, &crate::remote::desktop_name())?
-        )),
+        Command::DesksWork { mode } => {
+            let target = remote(parts)?;
+            Ok(json!(target.desk_work(mode, &target.local_work_setter())?))
+        }
         Command::DesksAnswer { ask, answer } => {
-            remote(parts)?.answer_work(&ask, answer, &crate::remote::desktop_name())?;
+            let target = remote(parts)?;
+            target.answer_work(&ask, answer, &target.local_work_setter())?;
             Ok(Value::Null)
         }
         Command::DesksActivity { before } => Ok(json!(remote(parts)?.desk_activity(before)?)),

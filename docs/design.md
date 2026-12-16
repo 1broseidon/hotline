@@ -2085,7 +2085,7 @@ edit's `replace_all`, a command's `timeout_seconds`.
 Always allow: any teammate on any other desk of the Space works with no
 card. While it is selected the line under the row says so in full: "Any
 teammate in Dev Space can open files and run commands on Powerhouse
-without asking." There is no confirm dialog. Everything is still recorded in
+without asking." The picker and the card both require confirmation with Cancel focused. Everything is still recorded in
 Recent activity.
 
 The card is the worked-on desk's, and the person's clients show it: the

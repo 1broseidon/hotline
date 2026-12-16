@@ -42,6 +42,33 @@ impl Phone {
         Ok((id, key))
     }
 
+    /// An owner pairing alone is not a Space admission. Recheck on each
+    /// dispatch and snapshot, including after reconnects or a change of root.
+    pub(crate) fn owns_work(&self) -> bool {
+        use crate::contract::SpaceMemberKind;
+        let Some((key, admission)) = &self.work_owner else {
+            return false;
+        };
+        self.role == DeviceRole::Owner
+            && !self.cancel.is_cancelled()
+            && self.remote.member(key).is_some_and(|m| {
+                m.admission == *admission
+                    && matches!(
+                        (self.kind, m.kind),
+                        (Some(PairKind::Phone), SpaceMemberKind::Phone)
+                            | (Some(PairKind::Desktop), SpaceMemberKind::Desktop)
+                    )
+            })
+    }
+
+    fn work_setter(&self) -> Result<String, String> {
+        if !self.owns_work() {
+            return Err(DENIED.into());
+        }
+        let (key, _) = self.work_owner.as_ref().ok_or(DENIED)?;
+        Ok(work_device(&self.shown_name(), key))
+    }
+
     /// `desks.answer` from this owner's seat, a phone's or a desktop's,
     /// said to be its answer by the name this desk knows it by.
     pub(crate) fn answer_work(
@@ -49,7 +76,7 @@ impl Phone {
         ask: &str,
         answer: crate::contract::DeskAnswer,
     ) -> Result<(), String> {
-        self.remote.answer_work(ask, answer, &self.shown_name())
+        self.remote.answer_work(ask, answer, &self.work_setter()?)
     }
 
     /// `desks.work` from this owner's seat: the setting, read or set, the
@@ -58,7 +85,7 @@ impl Phone {
         &self,
         mode: Option<crate::contract::DeskMode>,
     ) -> Result<crate::contract::DeskWork, String> {
-        self.remote.desk_work(mode, &self.shown_name())
+        self.remote.desk_work(mode, &self.work_setter()?)
     }
 
     /// What this desk calls the device behind this seat: a paired one by
@@ -218,5 +245,19 @@ pub(super) async fn ask(
         if reply["id"] == id {
             return (reply["ok"] == true).then(|| reply["result"].take());
         }
+    }
+}
+
+/// A stable reference distinguishes equally named devices.
+fn work_device(name: &str, key: &str) -> String {
+    let short = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, key.as_bytes())
+        .simple()
+        .to_string();
+    format!("{} ({})", crate::linked::plain(name, 64), &short[..12])
+}
+
+impl super::Remote {
+    pub(crate) fn local_work_setter(&self) -> String {
+        work_device(&super::desktop_name(), &self.status_desktop_id())
     }
 }

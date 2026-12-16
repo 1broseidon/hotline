@@ -248,10 +248,12 @@ async fn always_allow_on_the_card_sets_the_setting_runs_what_waits_and_survives_
     assert!(tools.desk(&read).await.unwrap().contains("xxx"));
     assert_eq!(t.cards(), []);
     // The desk restarts: the setting was written down, on this desk alone.
-    assert_eq!(
-        fs::read(t.studio.root.path().join(SETTING)).unwrap(),
-        br#"{"mode":"always"}"#
-    );
+    let saved: Value =
+        serde_json::from_slice(&fs::read(t.studio.root.path().join("desk-work.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["mode"], "always");
+    assert!(saved["admission"].is_string());
+    assert_eq!(saved["changes"][0]["new"], "always");
     assert!(!t.home.root.path().join(SETTING).exists());
     let (host, peer) = (id(&t.studio), id(&t.home));
     let home = t.project.path().to_path_buf();
@@ -812,7 +814,10 @@ async fn hotlines_own_files_are_not_read_or_changed_by_a_file_action() {
     assert!(t.listed(&tools).await);
     let inside = format!("{}/{SETTING}", data.file_name().unwrap().to_str().unwrap());
     let before = fs::read(data.join(SETTING)).unwrap();
-    assert_eq!(before, br#"{"mode":"always"}"#);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&before).unwrap()["mode"],
+        "always"
+    );
     let folder = data.file_name().unwrap().to_str().unwrap();
     let absolute = data.join(SETTING).display().to_string();
     let requests = [
@@ -830,6 +835,7 @@ async fn hotlines_own_files_are_not_read_or_changed_by_a_file_action() {
         let refused = tools.desk(request).await;
         assert!(refused.unwrap_err().starts_with(WORK_OWN_FILES));
     }
+    assert_eq!(fs::read(data.join(SETTING)).unwrap(), before);
     // On Ask every time they are refused before a card is raised.
     t.studio.remote.work_here(Some(DeskMode::Ask)).unwrap();
     let before = fs::read(data.join(SETTING)).unwrap();

@@ -1,3 +1,4 @@
+import { WorkConsent } from "./WorkConsent";
 import { visibleWords } from "./deskWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useDesks, wireFor } from "../desks";
@@ -104,14 +105,14 @@ function useReach(on: string | null): { state: Connection | "absent"; can: boole
  * plainly while it is Always allow. A desk this window cannot ask now
  * shows the last setting it said, read only, and one sentence why.
  */
-export function DeskWorkRow({ deskId, on, name, kind, space, state }: {
+export function DeskWorkRow({ deskId, on, name, kind, state }: {
 	deskId: string;
 	/** The desk as this window opens it, or null when it cannot. */
 	on: string | null;
 	/** The desk as the row above names it, or this computer's own word. */
 	name: string;
 	kind: "desktop" | "server" | undefined;
-	space: string;
+
 	/** The desk's standing in the Space, as its row says it. */
 	state: "inSpace" | "offline" | "needsUpdate";
 }) {
@@ -121,7 +122,8 @@ export function DeskWorkRow({ deskId, on, name, kind, space, state }: {
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
 	const ticket = useRef(0);
-	const live = on !== null && reach.can;
+	const [confirming, setConfirming] = useState(false);
+	const live = on !== null && reach.can && state === "inSpace";
 	const read = useCallback(async () => {
 		if (on === null) return;
 		const current = ++ticket.current;
@@ -138,6 +140,7 @@ export function DeskWorkRow({ deskId, on, name, kind, space, state }: {
 	}, [on, deskId]);
 	useEffect(() => {
 		if (!live) {
+			setConfirming(false);
 			setData(null);
 			return;
 		}
@@ -147,7 +150,8 @@ export function DeskWorkRow({ deskId, on, name, kind, space, state }: {
 		};
 	}, [live, read]);
 	const choose = async (mode: DeskMode) => {
-		if (busy || on === null) return;
+		setConfirming(false);
+		if (busy || on === null || !live || !wireFor(on).can(DESK_WORK)) return;
 		setBusy(true);
 		try {
 			await wireFor(on).command("desks.work", { mode });
@@ -160,11 +164,18 @@ export function DeskWorkRow({ deskId, on, name, kind, space, state }: {
 	};
 	const title = "Teammates on other desks can work here";
 	if (live && data) {
+		if (confirming && data.scope) {
+			return <WorkConsent desk={name} scope={data.scope} cancel={() => setConfirming(false)} confirm={() => void choose("always")} />;
+		}
 		return (
 			<Row kid title={title} whole tone={problem ? "danger" : undefined}
-				detail={problem || (data.mode === "always" ? `Any teammate in ${visibleWords(space)} can open files and run commands on ${name} without asking.` : `Open files, edit them and run commands on ${name}.`)}>
+				detail={problem || (data.mode === "always" ? "Teammates on other desks work here without asking." : `Open files, edit them and run commands on ${name}.`)}>
 				<Picker updown value={data.mode} choices={MODES} placeholder="Ask every time" label={`${title}: ${name}`} disabled={busy}
-					onChange={(id) => void choose(id as DeskMode)} />
+					onChange={(id) => {
+						if (id !== "always") void choose(id as DeskMode);
+						else if (data.scope) setConfirming(true);
+						else setProblem("Update this desk before choosing Always allow.");
+					}} />
 			</Row>
 		);
 	}
@@ -183,7 +194,7 @@ export function DeskWorkRow({ deskId, on, name, kind, space, state }: {
 				: state === "offline" || reach.state === "closed"
 					? "It is offline, so it cannot be changed now."
 					: "Connecting to it.";
-	const shown = old && server ? "never" : known;
+	const shown = known;
 	return (
 		<Row kid dim title={title} detail={why} tone={old ? "warn" : undefined} whole>
 			{shown !== null && <Value tone="quiet">{modeName(shown)}</Value>}

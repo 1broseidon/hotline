@@ -635,10 +635,9 @@ there is one, and never in the row.
   quieter; at
   most eight, then "12 more lines" and Show all in the Needs you line's
   own Next key style. A command's directory is one muted mono line over
-  the well (`.ask-in`). Always allow is drawn only where the setting may
-  be changed, this desk's own window: a window on another computer has
-  Deny and Allow once only, and the asking desk's own has no keys and
-  one `.ask-why` line. A Recent activity row is the teammate with its
+  the well (`.ask-in`). An owner can choose Always allow when the desk
+  supplies its scope. The card and picker ask for confirmation inline,
+  naming the desk, Space and account. Cancel has focus. A Recent activity row is the teammate with its
   desk in the tag, what ran in mono on the detail line, the outcome and
   time as its value, and Show, which opens the card's well under the row
   (`.set-ran`).

@@ -79,12 +79,16 @@ pub struct DeskOutcome {
 }
 
 /// A teammate on another desk asking to work on this computer: the one
-/// card the person answers. Its id is the waiting operation's, so an answer
+/// card the person answers. The target chooses a fresh id so an answer
 /// is for exactly what the card showed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskAsk {
+    /// What standing access means on the receiving desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<DeskWorkScope>,
     pub id: String,
     pub desk_id: String,
     pub persona_id: String,
@@ -124,6 +128,10 @@ pub struct DeskAsk {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskWork {
+    /// What standing access means on the receiving desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<DeskWorkScope>,
     pub mode: DeskMode,
     /// The window, phone or desktop that chose it, by the name this desk
     /// knows it by.
@@ -189,4 +197,13 @@ pub enum DeskAnswer {
     /// on every other desk of the Space then works here without a card.
     /// Any of the person's seats may give it.
     Always,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskWorkScope {
+    pub space: String,
+    pub account: String,
+    pub server: bool,
 }

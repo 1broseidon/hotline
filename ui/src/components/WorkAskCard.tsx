@@ -3,6 +3,7 @@ import { useAnswer } from "../answering";
 import { LOCAL_DESK } from "../desks";
 import { answeredWords, answerWork, type WorkAsk } from "../deskWork";
 import type { DeskAnswer, DeskAsk } from "../generated/contract";
+import { WorkConsent } from "./WorkConsent";
 import { visibleWords } from "./deskWords";
 import { computerWord } from "./settings/format";
 
@@ -116,13 +117,15 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 	const { answering, failure, answer } = useAnswer(key, answered !== undefined);
 	const send = (choice: DeskAnswer) => answer(() => answerWork(on, ask.id, choice));
 	const here = on === LOCAL_DESK;
+	const [confirming, setConfirming] = useState<string | null>(null);
 	return (
 		<div className="ask-card" data-kind="desk-ask">
 			<p className="ask-head">
 				<span className="ask-headline">
-					<b>{visibleWords(ask.name)}</b> on {visibleWords(ask.deskName)} wants to work on <b>{desk}</b>
+					<b>{visibleWords(ask.name)}</b> on {visibleWords(ask.deskName)} wants to work on <b>{visibleWords(desk)}</b>
 				</span>
-				<span className="ask-reach">{reachWords(ask.reach, desk, here)}</span>
+				<span className="ask-reach">{reachWords(ask.reach, visibleWords(desk), here)}</span>
+				{ask.reach === "machine" && ask.scope && <span className="ask-reach">Runs as {visibleWords(ask.scope.account)} on {visibleWords(desk)}.</span>}
 			</p>
 			{/* Its own folder is already said above; its long path says nothing more. */}
 			{ask.directory != null && ask.reach !== "workspace" && (
@@ -134,6 +137,11 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 			{ask.more > 0 && answered === undefined && <p className="ask-more">{ask.more === 1 ? "1 more is waiting" : `${ask.more} more are waiting`}</p>}
 			{answered !== undefined ? (
 				<p className="ask-why" role="status">{visibleWords(answeredWords(answered))}</p>
+			) : confirming === key && ask.scope ? (
+				<WorkConsent card desk={desk} scope={ask.scope} cancel={() => setConfirming(null)} confirm={() => {
+					setConfirming(null);
+					send("always");
+				}} />
 			) : (
 				<div className="card-actions">
 					<button type="button" disabled={answering} className="control btn" onClick={() => send("deny")}>
@@ -142,9 +150,9 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 					<button type="button" disabled={answering} className="control btn" onClick={() => send("once")}>
 						Allow once
 					</button>
-					<button type="button" disabled={answering} className="control btn" onClick={() => send("always")}>
+					{ask.scope && <button type="button" disabled={answering} className="control btn" onClick={() => setConfirming(key)}>
 						Always allow
-					</button>
+					</button>}
 				</div>
 			)}
 			{failure !== null && (

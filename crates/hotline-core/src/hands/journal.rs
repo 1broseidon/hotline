@@ -15,10 +15,7 @@
 //! alone, nothing here is in a backup or the room log, and no query that
 //! answers a peer reads the table.
 //!
-//! `changes` keeps who changed "Teammates on other desks can work here" and
-//! when: the desk's own window, the owner's phone or a desktop of the
-//! Space, by the name this desk knows it by. The setting itself stays in
-//! `desk-work.json`; this is its record, the newest twenty changes.
+//! The work setting and its history are written together in desk-work.json.
 
 use crate::contract::Reach;
 use crate::session::now_ms;
@@ -30,9 +27,6 @@ pub(crate) const SHOWN_MAX: usize = 500;
 /// How many incoming operations Recent activity lists on one page, and so
 /// how many keep their text.
 pub(crate) const RECENT: i64 = 20;
-/// How many changes of the setting are kept.
-const CHANGES: i64 = 20;
-
 /// The most operations the journal keeps, and for how long.
 const KEPT: i64 = 2000;
 const KEPT_DAYS: i64 = 90;
@@ -81,9 +75,7 @@ impl Journal {
             CREATE TABLE IF NOT EXISTS shown (
                 id TEXT PRIMARY KEY, text TEXT NOT NULL, directory TEXT
             );
-            CREATE TABLE IF NOT EXISTS changes (
-                at INTEGER NOT NULL, mode TEXT NOT NULL, by TEXT NOT NULL
-            );")
+")
             .map_err(|_| FAILED)?;
         // Where it ran, added after the table was first made: a row from
         // before has none, and ran anywhere on the desk.
@@ -164,7 +156,7 @@ impl Journal {
         self.0
             .execute(
                 "DELETE FROM shown WHERE id NOT IN
-                 (SELECT id FROM operations WHERE incoming=1 ORDER BY at DESC LIMIT ?1)",
+                 (SELECT id FROM operations WHERE incoming=1 ORDER BY at DESC, id DESC LIMIT ?1)",
                 params![RECENT],
             )
             .map_err(|_| FAILED)?;
@@ -215,37 +207,6 @@ impl Journal {
         .map_err(|_| FAILED)?
         .collect::<Result<_, _>>()
         .map_err(|_| FAILED.into())
-    }
-
-    /// Records that `by` set the setting to `mode` now, keeping the newest
-    /// [`CHANGES`].
-    pub(crate) fn changed(&self, mode: &str, by: &str) -> Result<(), String> {
-        self.0
-            .execute(
-                "INSERT INTO changes (at,mode,by) VALUES (?1,?2,?3)",
-                params![now_ms(), mode, cut(by)],
-            )
-            .map_err(|_| FAILED)?;
-        self.0
-            .execute(
-                "DELETE FROM changes WHERE rowid NOT IN
-                 (SELECT rowid FROM changes ORDER BY at DESC, rowid DESC LIMIT ?1)",
-                params![CHANGES],
-            )
-            .map_err(|_| FAILED)?;
-        Ok(())
-    }
-
-    /// Who last changed the setting, and when.
-    pub(crate) fn last_change(&self) -> Result<Option<(String, i64)>, String> {
-        self.0
-            .query_row(
-                "SELECT by, at FROM changes ORDER BY at DESC, rowid DESC LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(|_| FAILED.into())
     }
 }
 
@@ -395,9 +356,10 @@ mod tests {
     }
 
     #[test]
-    fn recent_activity_is_read_a_page_at_a_time_and_the_settings_changes_are_kept() {
+    fn recent_activity_pages_and_retains_text_in_id_order_when_timestamps_tie() {
         let tmp = tempfile::tempdir().unwrap();
         let db = Journal::open(tmp.path()).unwrap();
+        let stamp = now_ms();
         for n in 0..45 {
             let id = format!("op-{n:02}");
             db.reserve(&Record {
@@ -409,6 +371,11 @@ mod tests {
                 action: "ls",
                 incoming: true,
             })
+            .unwrap();
+            db.0.execute(
+                "UPDATE operations SET at=?1 WHERE id=?2",
+                params![stamp, id],
+            )
             .unwrap();
             db.note(&id, ".", None, Reach::Machine).unwrap();
         }
@@ -436,23 +403,12 @@ mod tests {
         }
         assert_eq!(seen.len(), 45);
         let mut ids: Vec<&str> = seen.iter().map(|(id, _)| id.as_str()).collect();
+        assert!(ids.windows(2).all(|pair| pair[0] > pair[1]));
         ids.dedup();
         assert_eq!(ids.len(), 45, "no row is read twice");
         // Only the newest page keeps what ran.
         assert_eq!(seen.iter().filter(|(_, text)| *text).count() as i64, RECENT);
         assert!(seen[..RECENT as usize].iter().all(|(_, text)| *text));
-        assert_eq!(db.last_change().unwrap(), None);
-        for n in 0..(CHANGES + 5) {
-            db.changed("always", &format!("Phone {n}")).unwrap();
-        }
-        assert_eq!(
-            db.last_change().unwrap().map(|(by, _)| by),
-            Some(format!("Phone {}", CHANGES + 4))
-        );
-        let kept: i64 =
-            db.0.query_row("SELECT count(*) FROM changes", [], |r| r.get(0))
-                .unwrap();
-        assert_eq!(kept, CHANGES);
     }
 
     #[test]

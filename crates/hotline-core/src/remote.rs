@@ -404,6 +404,9 @@ impl Drop for Change {
 pub const RELAY_ONLY: &str = "This server runs only a relay: it has no teammates, links or wire. Serve it with --capabilities agents,relay to use them.";
 #[derive(Clone)]
 pub(crate) struct Phone {
+    /// The signed admission at authentication. Never upgrade an existing
+    /// socket when the same public key is later admitted again.
+    work_owner: Option<(String, String)>,
     remote: Arc<Remote>,
     id: String,
     role: DeviceRole,

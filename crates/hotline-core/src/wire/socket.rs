@@ -20,6 +20,7 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 /// One admitted socket, until either side closes it.
 #[derive(Clone)]
 pub(super) struct Outbox {
+    pub(super) work_owner: Option<crate::remote::Phone>,
     pub(super) client_desk: Option<String>,
     pub(super) call_owner: String,
     pub(super) pairing_cancel: tokio_util::sync::CancellationToken,
@@ -143,6 +144,11 @@ where
         "mode": "team",
         "capabilities": Seat::for_device(role, phone.kind()).capabilities_with(&desk.parts, desk.room.as_ref()),
     });
+    if !phone.owns_work()
+        && let Some(caps) = hello["capabilities"].as_array_mut()
+    {
+        caps.retain(|cap| cap != super::seat::DESK_WORK && cap != super::seat::DESK_ASKS);
+    }
     // Which of those endpoints is public, so a phone can tell it from the
     // VPN or LAN ones without the owner-only `remote.status`.
     if let Some(public) = phone.public_endpoint() {
@@ -204,6 +210,7 @@ where
         (Outgoing::Desk(tx), IncomingOutput::Desk(rx))
     };
     let sender = Outbox {
+        work_owner: phone.clone(),
         client_desk: phone
             .as_ref()
             .filter(|_| seat == Seat::DesktopOwner)
@@ -794,6 +801,12 @@ async fn answered(
         Ok(command) if !seat.permits(&command) => {
             declined(id, Refused::because(FORBIDDEN, seat.refusal(&command)))
         }
+        Ok(
+            Command::DesksWork { .. } | Command::DesksActivity { .. } | Command::DesksAnswer { .. },
+        ) if seat != Seat::Desk && !phone.is_some_and(crate::remote::Phone::owns_work) => declined(
+            id,
+            Refused::because(FORBIDDEN, super::seat::ANSWER_AS_OWNER),
+        ),
         // A paired owner manages a headless server. Offering a desktop's
         // capacity or resuming its paused work requires its own window.
         Ok(Command::SpacesOffer { enabled: true, .. } | Command::SpacesResumeHosted { .. })

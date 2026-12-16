@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { type HomeRow, SpaceHome } from "./SpaceHome";
 import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
@@ -6,9 +6,10 @@ import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
 import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceOffer, type SpaceRemovalRead, windowDeskId } from "../spaces";
 import { Refusal } from "../ui/Refusal";
+import { DeskActivityRows, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
 import type { MenuEntry } from "../ui/Menu";
 import { openOnDesk } from "../useNavigation";
-import { clockTime, ComputerWord, count, shortDate } from "./settings/format";
+import { clockTime, computerWord, ComputerWord, count, shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
 import { AddRow, DangerButton, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
 
@@ -119,6 +120,13 @@ export function SpaceMembers({
 	/** The desk that is Home, once the Home row under it has read which. */
 	const [homeIs, setHome] = useState<HomeRow | null>(null);
 	const home = homeIs?.desk ?? null;
+	/** The desk whose Recent activity is open under its row. */
+	const [activityOf, setActivityOf] = useState<string | null>(null);
+	/* Teammates on other desks can work on a desk only where there is another desk. */
+	const working = list.desks.length > 1;
+	const sharedId = (desk: ListedDesk) => list.desks.some((other) => other.deskId === desk.deskId && other.key !== desk.key);
+	const openable = (desk: ListedDesk) => !sharedId(desk) && desks.some((one) => one.id === windowDeskId(desk) && one.state !== "revoked" && one.state !== "outdated");
+	const workSeats = useDeskWorkSeats(working ? list.desks.filter(openable).map(windowDeskId) : []);
 
 	const run = async (action: () => Promise<void>) => {
 		setRefusal(null);
@@ -134,7 +142,6 @@ export function SpaceMembers({
 		}
 	};
 
-	const sharedId = (desk: ListedDesk) => list.desks.some((other) => other.deskId === desk.deskId && other.key !== desk.key);
 	const linkOf = (desk: ListedDesk) => sharedId(desk) ? undefined : links.find((link) => link.deskId === desk.deskId);
 	const nameOf = (desk: ListedDesk) => (desk.self ? undefined : linkOf(desk)?.name) ?? shortDeskName(desk.name);
 	/** A member by the name this desk says, else the name its record gave it, else its key. */
@@ -228,6 +235,10 @@ export function SpaceMembers({
 		const entries: MenuEntry[] = [];
 		if (opens) entries.push({ kind: "item", id: "open", text: "Open", onSelect: () => openOnDesk(id, {}) });
 		if (link) entries.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.deskId) });
+		if (working && workSeats.has(id)) {
+			const open = activityOf === desk.deskId;
+			entries.push({ kind: "item", id: "activity", text: open ? "Hide recent activity" : "Recent activity", onSelect: () => setActivityOf(open ? null : desk.deskId) });
+		}
 		// Home is moved from the row of the desk that is Home.
 		const move = desk.deskId === home ? homeIs?.entry : undefined;
 		if (move) entries.push({ kind: "item", id: "home", text: move.text, disabled: move.disabled, onSelect: move.open });
@@ -249,6 +260,25 @@ export function SpaceMembers({
 			>
 				{entries.length > 0 && <MoreKey label={`More for ${name}`} entries={entries} />}
 			</Row>
+		);
+	};
+
+	/**
+	 * Under a desk: whether teammates on other desks can work there, set on
+	 * that desk from here, and its Recent activity when its menu opened it.
+	 * A desk being removed or renamed in place has only that row.
+	 */
+	const workRows = (desk: ListedDesk): ReactNode => {
+		const kind = memberKind(list, desk);
+		if (!working || kind === "phone" || (asking?.key === desk.key && asking.id === desk.deskId) || renaming === desk.deskId) return null;
+		const id = windowDeskId(desk);
+		const word = computerWord();
+		const name = desk.self && word !== "this browser" ? word : nameOf(desk);
+		return (
+			<Fragment key={`work-${desk.key}`}>
+				<DeskWorkRow deskId={desk.deskId} on={openable(desk) ? id : null} name={name} kind={kind} space={space} state={desk.state} />
+				{activityOf === desk.deskId && workSeats.has(id) && <DeskActivityRows on={id} name={name} onHide={() => setActivityOf(null)} />}
+			</Fragment>
 		);
 	};
 
@@ -303,7 +333,7 @@ export function SpaceMembers({
 					</Row>
 				)}
 				{/* One list, so Home's row keeps what it is doing as it moves under its desk. */}
-				{[!homeListed && homeRow, ...ordered.flatMap((desk) => [deskRow(desk), desk.deskId === home && homeRow])]}
+				{[!homeListed && homeRow, ...ordered.flatMap((desk) => [deskRow(desk), desk.deskId === home && homeRow, workRows(desk)])]}
 				{after}
 				<AddRow label="Add a desk" onAdd={onAddDesk} />
 				{note && <Footnote tone="accent">{note}</Footnote>}

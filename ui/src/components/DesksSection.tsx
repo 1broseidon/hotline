@@ -8,7 +8,6 @@ import { type Calm, useCalmAll } from "../calm";
 import { answerComms, linkComms, linkDesk, linkWords, OUTDATED, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import { refreshSpaces, useSpaceMembers, useSpaces, windowDeskId, type Space } from "../spaces";
 import { BringTogether, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
-import { WorkHere } from "./ComputerAccess";
 import { PairedDesktops, phoneRows, Phones, type SpacePhones } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
@@ -364,7 +363,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const desktops = <PairedDesktops remote={remote} />;
 	// A phone is linked to the whole Space only where this computer's desk is in a named one.
 	// What this computer lets the other desks' teammates do sits with the desks, ahead of the phones.
-	const phones = (members?: SpacePhones) => <><WorkHere /><Phones key={grouped ? home.id : ""} remote={remote} space={grouped ? home : undefined} members={members} /></>;
+	const phones = (members?: SpacePhones) => <Phones key={grouped ? home.id : ""} remote={remote} space={grouped ? home : undefined} members={members} />;
 	return (
 		<SettingsPage title="Devices" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
 			{list ? (

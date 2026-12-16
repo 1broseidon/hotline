@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { DeskAccess, DeskAsk, DeskMode, DeskOperation } from "../src/generated/contract";
+import type { ReactNode } from "react";
+import type { DeskAnswered, DeskAsk, DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../src/generated/contract";
 import type { Handlers } from "../src/wire";
 import { installDom } from "./dom";
 
 /*
- * "Teammates on other desks can work here" (George, 2026-12-14): one row
- * with one picker on this computer's own Devices page (Always allow, Ask
- * every time, Never allow), what they did under it, and the card an ask
- * raises while it says Ask every time.
+ * "Teammates on other desks can work here" (George, 2026-12-14; every desk,
+ * servers too, set by the person from any desk, 2026-12-15): one row with
+ * one picker under each desk of the Space on Settings › Devices (Always
+ * allow, Ask every time, Never allow), what they did there, and the card
+ * an ask raises while it says Ask every time, answered first from any
+ * window or phone of the person's.
  */
 
 let teardown: () => Promise<void>;
@@ -20,7 +23,172 @@ afterEach(async () => {
 	await teardown();
 });
 
-async function settings(initial: Partial<DeskAccess> = {}) {
+type Seat = { state?: "open" | "closed" | "connecting" | "outdated"; can?: string[]; kind?: "desktop" | "server" };
+
+/**
+ * The Studio's window with Powerhouse (a server) and Beastie (a desktop)
+ * of the Space open in it. Each desk answers `desks.work` and
+ * `desks.activity` with its own setting and record, so a test can tell
+ * which desk a row asked.
+ */
+async function devices(seats: Record<string, Seat> = {}) {
+	const { replaceDesks, setActiveDesk, wireFor, LOCAL_DESK } = await import("../src/desks");
+	replaceDesks([
+		{ id: LOCAL_DESK, kind: "local", name: "Studio", origin: "ws://localhost:2010", token: "studio" },
+		{ id: "powerhouse", kind: "remote", state: "open", name: "Powerhouse", origin: "ws://localhost:2011", token: "remote" },
+		{ id: "beastie", kind: "remote", state: "open", name: "Beastie", origin: "ws://localhost:2012", token: "beastie" },
+	]);
+	setActiveDesk("powerhouse");
+	const modes: Record<string, DeskWork> = { [LOCAL_DESK]: { mode: "ask" }, powerhouse: { mode: "ask" }, beastie: { mode: "never" } };
+	const activity: Record<string, DeskOutcome[]> = {};
+	const sent: { desk: string; cmd: string; params: unknown }[] = [];
+	const defaults: Record<string, Seat> = { [LOCAL_DESK]: { kind: "desktop" }, powerhouse: { kind: "server" }, beastie: { kind: "desktop" } };
+	for (const desk of [LOCAL_DESK, "powerhouse", "beastie"]) {
+		const seat = { state: "open" as const, can: ["deskAsks", "deskWork"], ...defaults[desk], ...seats[desk] };
+		const wire = wireFor(desk);
+		const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: { mode?: DeskMode; before?: { at: number; id: string } }) => {
+			sent.push({ desk, cmd, params });
+			if (cmd === "desks.work") {
+				if (params.mode !== undefined) modes[desk] = { mode: params.mode, by: "Mac Studio", at: Date.UTC(2026, 11, 15, 9, 30) };
+				return { ...modes[desk] };
+			}
+			if (cmd === "desks.activity") {
+				const all = activity[desk] ?? [];
+				const from = params.before === undefined ? 0 : all.findIndex((one) => one.id === params.before?.id) + 1;
+				return { rows: all.slice(from, from + 2), more: from + 2 < all.length };
+			}
+			return null;
+		}) as typeof wire.command);
+		const can = spyOn(wire, "can").mockImplementation((name: string) => seat.state === "open" && seat.can.includes(name));
+		const onConnection = spyOn(wire, "onConnection").mockImplementation(((watcher: (state: string) => void) => {
+			watcher(seat.state);
+			return () => {};
+		}) as typeof wire.onConnection);
+		const kind = spyOn(wire, "deskKind").mockReturnValue(seat.state === "open" ? (seat.kind ?? null) : null);
+		restores.push(() => command.mockRestore(), () => can.mockRestore(), () => onConnection.mockRestore(), () => kind.mockRestore());
+	}
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { DeskActivityRows, DeskWorkRow } = await import("../src/components/ComputerAccess");
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	const settle = () => act(async () => new Promise((done) => setTimeout(done, 0)));
+	const render = async (node: ReactNode) => {
+		await act(async () => root.render(node));
+		await settle();
+	};
+	const row = (on: string | null, deskId: string, name: string, kind: "desktop" | "server", state: "inSpace" | "offline" | "needsUpdate" = "inSpace") => (
+		<DeskWorkRow key={deskId} deskId={deskId} on={on} name={name} kind={kind} space="DFAM" state={state} />
+	);
+	const press = async (label: string) => {
+		const button = [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label);
+		if (!button) throw new Error(`Missing ${label} in ${container.textContent}`);
+		await act(async () => button.click());
+		await settle();
+	};
+	const picker = (name: string) => container.querySelector<HTMLButtonElement>(`[aria-label^='Teammates on other desks can work here: ${name}']`);
+	/** Opens a desk's picker and takes the choice named `choice`; answers the choices it listed. */
+	const pick = async (name: string, choice: string) => {
+		await act(async () => picker(name)!.click());
+		const items = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")];
+		const item = items.find((one) => one.textContent?.includes(choice));
+		if (!item) throw new Error(`No choice ${choice} in ${document.body.textContent}`);
+		await act(async () => item.click());
+		await settle();
+		return items.map((one) => one.textContent ?? "");
+	};
+	const rows = () => [...container.querySelectorAll<HTMLElement>(".set-row")].map((one) => ({
+		name: one.querySelector(".set-row-name")?.textContent ?? "",
+		detail: one.querySelector(".set-row-detail")?.textContent ?? "",
+		value: one.querySelector(".set-value")?.textContent ?? "",
+		picker: one.querySelector("[aria-haspopup]")?.textContent ?? "",
+	}));
+	const close = () => act(async () => root.unmount());
+	return { container, render, row, press, pick, picker, rows, sent, modes, activity, close, LOCAL_DESK, DeskActivityRows };
+}
+
+test("each desk of the Space has the row and picker, read and changed on that desk itself, naming it", async () => {
+	const { render, row, pick, picker, rows, sent, close, LOCAL_DESK } = await devices();
+	await render(<>{row(LOCAL_DESK, "studio", "this Mac", "desktop")}{row("powerhouse", "powerhouse", "Powerhouse", "server")}{row("beastie", "beastie", "Beastie", "desktop")}</>);
+	expect(rows()).toEqual([
+		{ name: "Teammates on other desks can work here", detail: "Open files, edit them and run commands on this Mac.", value: "", picker: expect.stringContaining("Ask every time") },
+		{ name: "Teammates on other desks can work here", detail: "Open files, edit them and run commands on Powerhouse.", value: "", picker: expect.stringContaining("Ask every time") },
+		{ name: "Teammates on other desks can work here", detail: "Open files, edit them and run commands on Beastie.", value: "", picker: expect.stringContaining("Never allow") },
+	]);
+	// Each row read its own desk.
+	expect(sent.map((one) => [one.desk, one.cmd])).toEqual([[LOCAL_DESK, "desks.work"], ["powerhouse", "desks.work"], ["beastie", "desks.work"]]);
+	sent.length = 0;
+	// The server's setting is changed on the server, from this window; no dialog stands in the way.
+	expect(await pick("Powerhouse", "Always allow")).toEqual(["Always allow", "Ask every time", "Never allow"]);
+	expect(sent.filter((one) => one.params && (one.params as { mode?: string }).mode !== undefined)).toEqual([{ desk: "powerhouse", cmd: "desks.work", params: { mode: "always" } }]);
+	expect(picker("Powerhouse")?.textContent).toContain("Always allow");
+	expect(rows()[1]?.detail).toBe("Any teammate in DFAM can open files and run commands on Powerhouse without asking.");
+	expect(picker("this Mac")?.textContent).toContain("Ask every time");
+	expect(document.querySelector("[role=dialog], [role=alertdialog]")).toBeNull();
+	// No list of teammates, no folders, no form.
+	expect(document.querySelector("input")).toBeNull();
+	await close();
+});
+
+test("a desk this window cannot ask shows what it said last, read only, and one sentence why", async () => {
+	// What each said when this window last asked it.
+	localStorage.setItem("hotline.deskWork:powerhouse", "ask");
+	localStorage.setItem("hotline.deskWork:beastie", "never");
+	const { render, row, rows, sent, close } = await devices({
+		powerhouse: { state: "closed" },
+		beastie: { can: ["deskAsks"] },
+	});
+	await render(<>
+		{row("powerhouse", "powerhouse", "Powerhouse", "server", "offline")}
+		{row("beastie", "beastie", "Beastie", "desktop")}
+		{row(null, "otter", "otter", "desktop")}
+		{row("mini", "mini", "Mini", "server", "needsUpdate")}
+	</>);
+	expect(rows()).toEqual([
+		{ name: "Teammates on other desks can work here", detail: "It is offline, so it cannot be changed now.", value: "Ask every time", picker: "" },
+		{ name: "Teammates on other desks can work here", detail: "It needs a Hotline update before it can be changed from here.", value: "Never allow", picker: "" },
+		{ name: "Teammates on other desks can work here", detail: "This window cannot open it, so change it on that desk or from your phone.", value: "", picker: "" },
+		// A server too old to host teammates' work never lets them: it says so, and what it needs.
+		{ name: "Teammates on other desks can work here", detail: "It needs a Hotline update before teammates on other desks can work there.", value: "Never allow", picker: "" },
+	]);
+	expect(sent).toEqual([]);
+	await close();
+});
+
+test("a desk's recent activity is read from that desk a page at a time", async () => {
+	const { render, press, sent, activity, container, close, DeskActivityRows } = await devices();
+	const at = Date.UTC(2026, 11, 15, 9, 30);
+	activity["powerhouse"] = ["a", "b", "c"].map((id, n) => ({ id, name: "Laszlo", deskName: "Mac Studio", text: `make ${id}`, directory: null, action: "shell", state: "done", at: at - n, reach: "workspace" }));
+	let hidden = false;
+	await render(<DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => { hidden = true; }} />);
+	const names = () => [...container.querySelectorAll(".set-row")].map((one) => one.querySelector(".set-row-detail .set-mono")?.textContent ?? one.querySelector(".set-row-name")?.textContent);
+	expect(names()).toEqual(["Recent activity", "$ make a", "$ make b", "Earlier activity"]);
+	await press("Show");
+	expect(names()).toEqual(["Recent activity", "$ make a", "$ make b", "$ make c"]);
+	expect(sent.filter((one) => one.cmd === "desks.activity").map((one) => [one.desk, one.params])).toEqual([["powerhouse", {}], ["powerhouse", { before: { at: at - 1, id: "b" } }]]);
+	expect(sent.every((one) => one.desk === "powerhouse")).toBe(true);
+	expect(container.querySelector(".set-tag")?.textContent).toBe("Mac Studio · its own folder");
+	await press("Hide recent activity on Powerhouse");
+	expect(hidden).toBe(true);
+	await close();
+});
+
+test("a desk with no activity says so", async () => {
+	const { render, container, close, DeskActivityRows } = await devices();
+	await render(<DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => {}} />);
+	expect(container.querySelector(".set-row-detail")?.textContent).toBe("Nothing has run on Powerhouse for a teammate on another desk.");
+	await close();
+	for (const restore of restores.splice(0).reverse()) restore();
+	// Once someone has chosen, the head of the list says who and when, as the desk recorded it.
+	const again = await devices();
+	again.modes["powerhouse"] = { mode: "always", by: "George's iPhone", at: Date.UTC(2026, 11, 15, 9, 30) };
+	await again.render(<again.DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => {}} />);
+	expect(again.container.querySelector(".set-row-detail")?.textContent).toMatch(/^Always allow since .+, set by George's iPhone\. Nothing has run on Powerhouse for a teammate on another desk\.$/);
+	await again.close();
+});
+
+async function settings() {
 	const { replaceDesks, setActiveDesk, wireFor, LOCAL_DESK } = await import("../src/desks");
 	replaceDesks([
 		{ id: LOCAL_DESK, kind: "local", name: "Studio", origin: "ws://localhost:2010", token: "studio" },
@@ -28,121 +196,39 @@ async function settings(initial: Partial<DeskAccess> = {}) {
 	]);
 	setActiveDesk("powerhouse");
 	const local = wireFor(LOCAL_DESK);
-	const other = wireFor("powerhouse");
-	const data: DeskAccess = { mode: "ask", recent: [], active: [], ...initial };
 	let watch: Handlers<DeskOperation> | undefined;
 	const sent: { cmd: string; params: unknown }[] = [];
-	const localSend = spyOn(local, "command").mockImplementation((async (cmd: string, params: { mode?: DeskMode }) => {
-		if (cmd === "desks.access") return { ...data };
-		if (cmd.startsWith("desks.")) sent.push({ cmd, params });
-		if (cmd === "desks.work" && params.mode !== undefined) data.mode = params.mode;
+	const localSend = spyOn(local, "command").mockImplementation((async (cmd: string, params: unknown) => {
+		sent.push({ cmd, params });
 		return null;
 	}) as typeof local.command);
-	const foreign = spyOn(other, "command").mockResolvedValue(null);
 	const subscribe = spyOn(local, "subscribe").mockImplementation(((target: unknown, h: Handlers<DeskOperation>) => {
 		if (JSON.stringify(target) === '{"view":"computerAccess"}') watch = h;
 		return () => { watch = undefined; };
 	}) as typeof local.subscribe);
-	restores.push(() => localSend.mockRestore(), () => foreign.mockRestore(), () => subscribe.mockRestore());
+	restores.push(() => localSend.mockRestore(), () => subscribe.mockRestore());
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
-	const { ComputerAccess, ComputerActivity } = await import("../src/components/ComputerAccess");
+	const { ComputerActivity } = await import("../src/components/ComputerAccess");
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	await act(async () => root.render(<><ComputerAccess standing="live" space="Dev Space" /><ComputerActivity /></>));
+	await act(async () => root.render(<ComputerActivity />));
 	const press = async (label: string) => {
 		const button = [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label);
 		if (!button) throw new Error(`Missing ${label} in ${document.body.textContent}`);
 		await act(async () => button.click());
 	};
-	const picker = () => container.querySelector<HTMLButtonElement>("[aria-label^='Teammates on other desks can work here']")!;
-	/** Opens the picker and takes the choice named `name`; answers the choices it listed. */
-	const pick = async (name: string) => {
-		await act(async () => picker().click());
-		const items = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")];
-		const item = items.find((one) => one.textContent?.includes(name));
-		if (!item) throw new Error(`No choice ${name} in ${document.body.textContent}`);
-		await act(async () => item.click());
-		return items.map((one) => one.textContent ?? "");
-	};
 	const show = (items: DeskOperation[]) => act(async () => watch?.snapshot(items));
 	const close = async () => {
-		expect(foreign.mock.calls.filter(([cmd]) => cmd.startsWith("desks."))).toHaveLength(0);
 		await act(async () => root.unmount());
 		expect(watch).toBeUndefined();
 	};
-	return { container, press, picker, pick, data, show, close, sent };
+	return { container, press, show, close, sent };
 }
 
-test("one row with one picker of three choices, read and changed on this computer even while another desk is open", async () => {
-	const { container, picker, pick, close, sent } = await settings();
-	const rows = [...container.querySelectorAll(".set-row")];
-	expect(rows.map((row) => row.querySelector(".set-row-name")?.textContent)).toEqual(["Teammates on other desks can work here", "Recent activity"]);
-	expect(rows[0]?.querySelector(".set-row-detail")?.textContent).toMatch(/^Open files, edit them and run commands on this /);
-	expect(picker().textContent).toContain("Ask every time");
-	// Always allow says what it means in the line under the row, with the Space's name; no dialog stands in the way.
-	expect(await pick("Always allow")).toEqual(["Always allow", "Ask every time", "Never allow"]);
-	expect(sent).toEqual([{ cmd: "desks.work", params: { mode: "always" } }]);
-	expect(picker().textContent).toContain("Always allow");
-	expect(container.querySelector(".set-row-detail")?.textContent).toBe("Any teammate in Dev Space can open files and run commands here without asking.");
-	expect(document.querySelector("[role=dialog], [role=alertdialog]")).toBeNull();
-	await pick("Never allow");
-	expect(sent.at(-1)).toEqual({ cmd: "desks.work", params: { mode: "never" } });
-	expect(picker().textContent).toContain("Never allow");
-	expect(container.querySelector(".set-row-detail")?.textContent).toMatch(/^Open files, edit them and run commands on this /);
-	// Nothing else is in the group: no list of teammates, no folders, no form.
-	expect(container.querySelectorAll("section").length).toBe(1);
-	expect(container.querySelector("input")).toBeNull();
-	await close();
-});
-
-test("recent activity says who ran what, with the whole command and its directory one press away", async () => {
-	const at = Date.UTC(2026, 11, 14, 9, 30);
-	const long = "cd ~/Projects/hotline && cargo nextest run --workspace --no-fail-fast\nprintf done";
-	const { container, press, close } = await settings({
-		mode: "always",
-		recent: [
-			{ id: "r1", name: "Laszlo", deskName: "Powerhouse", text: "git status", directory: null, action: "shell", state: "done", at, reach: "machine" },
-			{ id: "r2", name: "Laszlo", deskName: "Powerhouse", text: long, directory: "Projects/hotline", action: "shell", state: "uncertain", at, reach: "machine" },
-			{ id: "r3", name: "Laszlo", deskName: "Powerhouse", text: "notes\u202Etxt.md", directory: null, action: "read", state: "done", at, reach: "machine" },
-			{ id: "r4", name: "Jane", deskName: "Powerhouse", text: null, directory: null, action: "read", state: "failed", at, reach: "workspace" },
-			{ id: "r5", name: "Jane", deskName: "Mac mini", text: "make test", directory: "~/Library/Application Support/Hotline/workspaces/mini%2Fjane", action: "shell", state: "done", at, reach: "workspace" },
-		],
-	});
-	await press("Show");
-	const rows = [...container.querySelectorAll('.set-row[data-kid="true"]')];
-	const words = rows.map((row) => row.textContent ?? "");
-	expect(rows[0]?.querySelector(".set-row-name")?.textContent).toBe("Laszlo");
-	// The tag says the desk it asked from and where it ran: the card's second fact.
-	expect(rows[0]?.querySelector(".set-tag")?.textContent).toBe("Powerhouse · anywhere");
-	expect(rows[3]?.querySelector(".set-tag")?.textContent).toBe("Powerhouse · its own folder");
-	expect(rows[4]?.querySelector(".set-tag")?.textContent).toBe("Mac mini · its own folder");
-	expect(rows[0]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("$ git status");
-	expect(words[0]).toContain("Completed");
-	// A short command needs no key; a long one shows its first line and opens whole, with where it ran.
-	expect(rows[0]?.querySelector("button")).toBeNull();
-	expect(rows[1]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("$ cd ~/Projects/hotline && cargo nextest run --workspace --no-fail-fast");
-	expect(words[1]).toContain("Check the result");
-	expect(container.querySelector(".set-ran")).toBeNull();
-	await press("Show what Laszlo ran");
-	expect(container.querySelector(".set-ran .ask-in")?.textContent).toBe("in Projects/hotline");
-	expect(container.querySelector(".set-ran .ask-command .selectable")?.textContent).toBe(long);
-	await press("Hide what Laszlo ran");
-	expect(container.querySelector(".set-ran")).toBeNull();
-	// A file action is its verb and path, and a name cannot reorder the line.
-	expect(rows[2]?.querySelector(".set-row-detail .set-mono")?.textContent).toBe("Read notes⟨U+202E⟩txt.md");
-	// A row whose text is gone keeps its action's words.
-	expect(words[3]).toContain("Jane · Read a file");
-	expect(words[3]).toContain("Failed");
-	// Work in a teammate's own folder is said by the row's tag, so its long path is not repeated.
-	await press("Show what Jane ran");
-	expect(container.querySelector(".set-ran .ask-in")).toBeNull();
-	await close();
-});
-
 test("a running command shows on this computer with Stop", async () => {
-	const { show, close, press, container, sent } = await settings({ mode: "always" });
+	const { show, close, press, container, sent } = await settings();
 	await show([{ id: "run", name: "Laszlo", deskName: "Powerhouse", action: "shell", path: "", detail: "make test" }]);
 	const aside = container.querySelector("aside")!;
 	expect(aside.textContent).toContain("Run a command");
@@ -227,14 +313,19 @@ test("the card says who wants to work where, shows all that would run, and each 
 	await show({ text: Array.from({ length: 20 }, (_, n) => `step ${n + 1}`).join("\n") });
 	expect(well()).toEqual(["$step 1", "step 2", "step 3", "step 4", "step 5", "step 6", "step 7", "step 8"]);
 	expect(container.querySelector(".ask-more-lines span")?.textContent).toBe("12 more lines");
-	// A window on another computer does not offer the standing grant.
-	await show({}, "mini");
-	expect(buttons()).toEqual(["Deny", "Allow once"]);
-	// The asking desk's own window has no keys at all: it says where to answer.
-	const one = { on: "mini", ask: { ...ask, id: "own" }, key: "mini\u0000desk-ask:own", ts: 7 };
-	await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk="Mac mini" own />));
+	// A window on another computer offers the same three keys, and answers on the desk the card is about.
+	await show({ id: "far" }, "mini");
+	expect(buttons()).toEqual(["Deny", "Allow once", "Always allow"]);
+	await act(async () => [...container.querySelectorAll("button")].find((key) => key.textContent === "Always allow")!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 0)));
+	expect(sent.at(-1)).toEqual({ desk: "mini", cmd: "desks.answer", params: { ask: "far", answer: "always" } });
+	// A card answered first somewhere else says who answered it and how, with no keys.
+	const answered: DeskAnswered = { id: "op-9", deskId: "powerhouse", personaId: "laszlo", answer: "once", by: "George's iPhone", at: 9 };
+	const one = { on: "mini", ask: { ...ask, id: "op-9", more: 2 }, key: "mini\u0000desk-ask:op-9", ts: 7, answered };
+	await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk="Mac mini" />));
 	expect(container.querySelector(".card-actions")).toBeNull();
-	expect(container.querySelector(".ask-why")?.textContent).toBe("Answer on Mac mini or on your phone.");
+	expect(container.querySelector(".ask-more")).toBeNull();
+	expect(container.querySelector(".ask-why")?.textContent).toBe("George's iPhone answered: Allow once.");
 	await act(async () => root.unmount());
 });
 
@@ -327,3 +418,52 @@ test("cards are read only from desks whose seat may answer them, and go when the
 	expect(seen).toEqual([]);
 	await act(async () => root.unmount());
 });
+
+test("a card answered first on another window or phone stays a moment saying who, and one answered here just goes", async () => {
+	const { replaceDesks, wireFor } = await import("../src/desks");
+	const desks = [{ id: "powerhouse", kind: "remote" as const, state: "open" as const, name: "Powerhouse", origin: "ws://localhost:2011", token: "remote" }];
+	replaceDesks(desks);
+	const spaces = await import("../src/spaces");
+	const inSpace = spyOn(spaces, "spaceDesks").mockReturnValue(desks);
+	restores.push(() => inSpace.mockRestore());
+	const wire = wireFor("powerhouse");
+	const views = new Map<string, Handlers<unknown>>();
+	const can = spyOn(wire, "can").mockImplementation((name: string) => name === "deskAsks" || name === "deskWork");
+	const onConnection = spyOn(wire, "onConnection").mockImplementation(((watcher: (state: "open") => void) => {
+		watcher("open");
+		return () => {};
+	}) as typeof wire.onConnection);
+	const subscribe = spyOn(wire, "subscribe").mockImplementation(((target: { view: string }, handlers: Handlers<unknown>) => {
+		views.set(target.view, handlers);
+		return () => {};
+	}) as typeof wire.subscribe);
+	const command = spyOn(wire, "command").mockResolvedValue(null);
+	restores.push(() => can.mockRestore(), () => onConnection.mockRestore(), () => subscribe.mockRestore(), () => command.mockRestore());
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { useWorkAsks, answerWork, ANSWERED_MS } = await import("../src/deskWork");
+	let seen: { id: string; by?: string }[] = [];
+	function Probe() {
+		seen = useWorkAsks(["powerhouse"]).map((one) => ({ id: one.ask.id, ...(one.answered ? { by: one.answered.by } : {}) }));
+		return null;
+	}
+	const root = createRoot(document.createElement("div"));
+	await act(async () => root.render(<Probe />));
+	expect([...views.keys()].sort()).toEqual(["deskAnswers", "deskAsks"]);
+	const two = [ask, { ...ask, id: "op-2", at: 6 }];
+	await act(async () => views.get("deskAsks")!.snapshot(two));
+	expect(seen).toEqual([{ id: "op-1" }, { id: "op-2" }]);
+	// The phone answers op-1 first; the card leaves before the answer is heard, and says who once it is.
+	const answered: DeskAnswered = { id: "op-1", deskId: "powerhouse", personaId: "laszlo", answer: "deny", by: "George's iPhone", at: 7 };
+	await act(async () => views.get("deskAsks")!.snapshot([two[1]!]));
+	await act(async () => views.get("deskAnswers")!.snapshot([answered]));
+	expect(seen).toEqual([{ id: "op-1", by: "George's iPhone" }, { id: "op-2" }]);
+	// This window answers op-2: it just goes, with nothing more to say.
+	await answerWork("powerhouse", "op-2", "once");
+	await act(async () => views.get("deskAnswers")!.snapshot([answered, { ...answered, id: "op-2", answer: "once", by: "Mac Studio" }]));
+	await act(async () => views.get("deskAsks")!.snapshot([]));
+	expect(seen).toEqual([{ id: "op-1", by: "George's iPhone" }]);
+	await act(async () => new Promise((done) => setTimeout(done, ANSWERED_MS + 50)));
+	expect(seen).toEqual([]);
+	await act(async () => root.unmount());
+}, 15_000);

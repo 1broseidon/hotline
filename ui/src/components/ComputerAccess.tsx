@@ -1,12 +1,11 @@
 import { visibleWords } from "./deskWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useDesks, wireFor } from "../desks";
-import { memberKind, useSpaceMembers } from "../spaces";
-import type { DeskAccess, DeskMode, DeskOperation, DeskOutcome } from "../generated/contract";
+import type { DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../generated/contract";
+import type { Connection } from "../wire";
 import { Picker } from "../ui/Menu";
-import { clockTime, computerWord, ComputerWord, shortDate } from "./settings/format";
-import { Group } from "./settings/Group";
-import { Footnote, Row, TextKey, Value } from "./settings/Rows";
+import { clockTime, shortDate } from "./settings/format";
+import { Row, TextKey, Value } from "./settings/Rows";
 
 const verbs: Record<string, string> = { shell: "Ran a command", read: "Read a file", ls: "Listed files", grep: "Searched files", glob: "Found files", write: "Wrote a file", edit: "Edited a file" };
 const asks: Record<string, string> = { read: "Read", ls: "List", grep: "Search", glob: "Find in", write: "Write", edit: "Edit" };
@@ -25,15 +24,224 @@ function local() {
 }
 
 /**
- * Settings › Devices, under the desks: whether teammates on other desks may
- * work on this computer. Only a desktop in a Space with another desk has
- * anyone who could ask.
+ * What a seat that may read and change a desk's "Teammates on other desks
+ * can work here", and read its Recent activity, is granted in its hello
+ * (`wire/seat.rs`, `DESK_WORK`): the desk's own window, the person's phone
+ * and any desktop of the Space. A desk without it is too old to be changed
+ * from another desk.
  */
-export function WorkHere() {
-	const list = useSpaceMembers();
-	const self = list?.desks.find((desk) => desk.self);
-	if (!list || !self || memberKind(list, self) !== "desktop" || list.desks.length < 2) return null;
-	return <ComputerAccess key={`access-${list.space.id}`} space={list.space.name} standing={[list.space.id, list.comms, ...list.desks.map((d) => `${d.key}-${d.state}`)].join(",")} />;
+const DESK_WORK = "deskWork";
+
+const KEPT = "hotline.deskWork:";
+
+/** The setting a desk last said, kept so an offline or too old desk still shows it. */
+function lastKnown(deskId: string): DeskMode | null {
+	try {
+		const kept = localStorage.getItem(KEPT + deskId);
+		return kept === "always" || kept === "ask" || kept === "never" ? kept : null;
+	} catch {
+		return null;
+	}
+}
+
+function keep(deskId: string, mode: DeskMode): void {
+	try {
+		localStorage.setItem(KEPT + deskId, mode);
+	} catch {
+		// Private mode: known for this session.
+	}
+}
+
+const modeName = (mode: DeskMode) => MODES.find((one) => one.id === mode)?.name ?? mode;
+
+/**
+ * The desks in `ids` this window holds a seat on that may read and change
+ * their setting and read their Recent activity, kept as each connection
+ * opens.
+ */
+export function useDeskWorkSeats(ids: readonly string[]): ReadonlySet<string> {
+	const wanted = [...new Set(ids)].sort().join("\n");
+	const [seats, setSeats] = useState<ReadonlySet<string>>(NO_SEATS);
+	useEffect(() => {
+		const list = wanted === "" ? [] : wanted.split("\n").filter((id) => allDesks().some((desk) => desk.id === id));
+		const read = () => {
+			const next = list.filter((id) => wireFor(id).can(DESK_WORK));
+			setSeats((known) => (known.size === next.length && next.every((id) => known.has(id)) ? known : new Set(next)));
+		};
+		const stops = list.map((id) => wireFor(id).onConnection(read));
+		read();
+		return () => {
+			for (const stop of stops) stop();
+		};
+	}, [wanted]);
+	return seats;
+}
+
+const NO_SEATS: ReadonlySet<string> = new Set();
+
+/** When `wire` is reachable from this window: its connection as it moves, and whether its hello grants `deskWork`. */
+function useReach(on: string | null): { state: Connection | "absent"; can: boolean; kind: string | null } {
+	const [reach, setReach] = useState<{ state: Connection | "absent"; can: boolean; kind: string | null }>({ state: "absent", can: false, kind: null });
+	useEffect(() => {
+		if (on === null || !allDesks().some((desk) => desk.id === on)) {
+			setReach({ state: "absent", can: false, kind: null });
+			return;
+		}
+		const wire = wireFor(on);
+		return wire.onConnection((state) => setReach({ state, can: state === "open" && wire.can(DESK_WORK), kind: wire.deskKind() }));
+	}, [on]);
+	return reach;
+}
+
+/**
+ * Settings › Devices, under a desk of the Space: whether teammates on other
+ * desks may work on that desk. One row and one picker (Always allow, Ask
+ * every time, Never allow), read from and changed on the desk itself over
+ * this window's seat there, which is the person's own: its own window for
+ * this computer, an owner's seat for any other desk of the Space. The desk
+ * keeps and enforces its own setting; this row only asks it. The line
+ * under the title names the desk and says what the choice lets happen,
+ * plainly while it is Always allow. A desk this window cannot ask now
+ * shows the last setting it said, read only, and one sentence why.
+ */
+export function DeskWorkRow({ deskId, on, name, kind, space, state }: {
+	deskId: string;
+	/** The desk as this window opens it, or null when it cannot. */
+	on: string | null;
+	/** The desk as the row above names it, or this computer's own word. */
+	name: string;
+	kind: "desktop" | "server" | undefined;
+	space: string;
+	/** The desk's standing in the Space, as its row says it. */
+	state: "inSpace" | "offline" | "needsUpdate";
+}) {
+	const reach = useReach(on);
+	const [data, setData] = useState<DeskWork | null>(null);
+	const [known, setKnown] = useState<DeskMode | null>(() => lastKnown(deskId));
+	const [busy, setBusy] = useState(false);
+	const [problem, setProblem] = useState("");
+	const ticket = useRef(0);
+	const live = on !== null && reach.can;
+	const read = useCallback(async () => {
+		if (on === null) return;
+		const current = ++ticket.current;
+		try {
+			const next = await wireFor(on).command("desks.work", {});
+			if (current !== ticket.current) return;
+			setData(next);
+			setKnown(next.mode);
+			keep(deskId, next.mode);
+			setProblem("");
+		} catch (err) {
+			if (current === ticket.current) setProblem(err instanceof Error ? err.message : String(err));
+		}
+	}, [on, deskId]);
+	useEffect(() => {
+		if (!live) {
+			setData(null);
+			return;
+		}
+		void read();
+		return () => {
+			ticket.current++;
+		};
+	}, [live, read]);
+	const choose = async (mode: DeskMode) => {
+		if (busy || on === null) return;
+		setBusy(true);
+		try {
+			await wireFor(on).command("desks.work", { mode });
+			await read();
+		} catch (err) {
+			setProblem(err instanceof Error ? err.message : String(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const title = "Teammates on other desks can work here";
+	if (live && data) {
+		return (
+			<Row kid title={title} whole tone={problem ? "danger" : undefined}
+				detail={problem || (data.mode === "always" ? `Any teammate in ${visibleWords(space)} can open files and run commands on ${name} without asking.` : `Open files, edit them and run commands on ${name}.`)}>
+				<Picker updown value={data.mode} choices={MODES} placeholder="Ask every time" label={`${title}: ${name}`} disabled={busy}
+					onChange={(id) => void choose(id as DeskMode)} />
+			</Row>
+		);
+	}
+	if (live && !problem) return null;
+	// Read only: what it said last, and why it cannot be asked now.
+	const old = state === "needsUpdate" || reach.state === "outdated" || (reach.state === "open" && !reach.can);
+	const server = kind === "server" || reach.kind === "server";
+	const why = problem
+		? problem
+		: old
+			? server
+				? "It needs a Hotline update before teammates on other desks can work there."
+				: "It needs a Hotline update before it can be changed from here."
+			: on === null || reach.state === "absent"
+				? "This window cannot open it, so change it on that desk or from your phone."
+				: state === "offline" || reach.state === "closed"
+					? "It is offline, so it cannot be changed now."
+					: "Connecting to it.";
+	const shown = old && server ? "never" : known;
+	return (
+		<Row kid dim title={title} detail={why} tone={old ? "warn" : undefined} whole>
+			{shown !== null && <Value tone="quiet">{modeName(shown)}</Value>}
+			{problem && live && <TextKey disabled={busy} onClick={() => void read()}>Refresh</TextKey>}
+		</Row>
+	);
+}
+
+/**
+ * A desk's Recent activity, opened from its row's menu on Settings ›
+ * Devices: what teammates on other desks did there, newest first, a page
+ * of twenty at a time, read from the desk itself over this window's seat
+ * there.
+ */
+export function DeskActivityRows({ on, name, onHide }: { on: string; name: string; onHide(): void }) {
+	const [rows, setRows] = useState<DeskOutcome[] | null>(null);
+	const [more, setMore] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [problem, setProblem] = useState("");
+	const [setting, setSetting] = useState<DeskWork | null>(null);
+	const load = useCallback(
+		async (after: DeskOutcome | undefined) => {
+			setBusy(true);
+			try {
+				const page = await wireFor(on).command("desks.activity", after ? { before: { at: after.at, id: after.id } } : {});
+				setRows((known) => (after ? [...(known ?? []), ...page.rows] : page.rows));
+				setMore(page.more);
+				setProblem("");
+			} catch (err) {
+				setProblem(err instanceof Error ? err.message : String(err));
+			} finally {
+				setBusy(false);
+			}
+		},
+		[on],
+	);
+	useEffect(() => {
+		void load(undefined);
+		// Who last chose the setting, and when, heads what ran under it.
+		wireFor(on)
+			.command("desks.work", {})
+			.then(setSetting, () => setSetting(null));
+	}, [load, on]);
+	const changed = setting?.by != null && setting.at != null ? `${modeName(setting.mode)} since ${shortDate(setting.at)}, ${clockTime(setting.at)}, set by ${visibleWords(setting.by)}.` : undefined;
+	const empty = rows !== null && rows.length === 0 ? `Nothing has run on ${name} for a teammate on another desk.` : undefined;
+	return (
+		<>
+			<Row kid whole title="Recent activity" detail={problem || [changed, empty].filter(Boolean).join(" ") || undefined} tone={problem ? "danger" : undefined}>
+				<TextKey expanded label={`Hide recent activity on ${name}`} onClick={onHide}>Hide</TextKey>
+			</Row>
+			{rows?.map((event) => <Outcome key={event.id} event={event} />)}
+			{more && (
+				<Row kid title="Earlier activity">
+					<TextKey disabled={busy} onClick={() => void load(rows?.at(-1))}>Show</TextKey>
+				</Row>
+			)}
+		</>
+	);
 }
 
 /**
@@ -54,7 +262,9 @@ function where(event: DeskOutcome): string {
  */
 function Outcome({ event }: { event: DeskOutcome }) {
 	const [open, setOpen] = useState(false);
-	const ended = `${states[event.state] ?? event.state} · ${shortDate(event.at)} · ${clockTime(event.at)}`;
+	// Today says its time alone, so the row keeps room for who ran it under a desk's row on a narrow window.
+	const today = new Date(event.at).toDateString() === new Date().toDateString();
+	const ended = `${states[event.state] ?? event.state} · ${today ? "" : `${shortDate(event.at)}, `}${clockTime(event.at)}`;
 	const tone = event.state === "uncertain" ? "warn" : undefined;
 	if (event.text == null) {
 		return <Row kid title={`${visibleWords(event.name)} · ${verbs[event.action] ?? event.action}`} tag={where(event)} detail={ended} tone={tone} />;
@@ -76,70 +286,6 @@ function Outcome({ event }: { event: DeskOutcome }) {
 				</div>
 			)}
 		</>
-	);
-}
-
-/**
- * One row and one picker: Always allow, Ask every time or Never allow, for
- * every teammate on every other desk of the Space, and what they did
- * under it. The line under the title says what the choice lets happen,
- * and says it plainly while it is Always allow. This computer's own window
- * reads and changes it: a remote desk open in the same window never
- * supplies the setting or takes the change.
- */
-export function ComputerAccess({ standing, space }: { standing: string; space: string }) {
-	const [data, setData] = useState<DeskAccess | null>(null);
-	const [busy, setBusy] = useState(false);
-	const [problem, setProblem] = useState("");
-	const [history, setHistory] = useState(false);
-	const ticket = useRef(0);
-	const refresh = useCallback(async () => {
-		const current = ++ticket.current;
-		try {
-			const next = await local().command("desks.access", {});
-			if (current === ticket.current) {
-				setData(next);
-				setProblem("");
-			}
-		} catch (err) {
-			if (current === ticket.current) setProblem(String(err));
-		}
-	}, []);
-	useEffect(() => {
-		if (!standing) return;
-		void refresh();
-		return () => { ticket.current++; };
-	}, [refresh, standing]);
-	const choose = async (mode: DeskMode) => {
-		if (busy) return;
-		setBusy(true);
-		try {
-			await local().command("desks.work", { mode });
-			await refresh();
-		} catch (err) {
-			setProblem(String(err));
-		} finally {
-			setBusy(false);
-		}
-	};
-	if (!data && !problem) return null;
-	return (
-		<Group title={ComputerWord()} action={problem ? <TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey> : undefined}>
-			{problem && <Footnote tone="danger">{problem}</Footnote>}
-			{data && (
-				<Row title="Teammates on other desks can work here" whole={data.mode === "always"}
-					detail={data.mode === "always" ? `Any teammate in ${visibleWords(space)} can open files and run commands here without asking.` : `Open files, edit them and run commands on ${computerWord()}.`}>
-					<Picker updown value={data.mode} choices={MODES} placeholder="Ask every time" label="Teammates on other desks can work here" disabled={busy}
-						onChange={(id) => void choose(id as DeskMode)} />
-				</Row>
-			)}
-			{data && (
-				<Row title="Recent activity">
-					<TextKey expanded={history} onClick={() => { if (!history) void refresh(); setHistory(!history); }}>{history ? "Hide" : "Show"}</TextKey>
-				</Row>
-			)}
-			{data && history && (data.recent.length ? data.recent.map((event) => <Outcome key={event.id} event={event} />) : <Footnote>No activity yet.</Footnote>)}
-		</Group>
 	);
 }
 

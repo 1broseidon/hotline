@@ -143,6 +143,9 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 	return { container, root, act, settle, group, button, press, menu, sent };
 }
 
+/** The row under each desk of a Space with another desk: whether teammates on other desks can work there. */
+const WORK = "Teammates on other desks can work here";
+
 const rowOf = (within: ParentNode | null, name: string) => [...(within?.querySelectorAll<HTMLElement>(".set-row") ?? [])].find((row) => row.querySelector(".set-row-name")?.textContent === name);
 
 test("the Space is drawn from its member list: a row a desk, in one of three states, this computer marked, and nothing said of links", async () => {
@@ -154,7 +157,7 @@ test("the Space is drawn from its member list: a row a desk, in one of three sta
 		return [row.querySelector(".set-glyph")?.getAttribute("data-state"), row.querySelector(".set-tag")?.textContent ?? "", row.querySelector(".set-row-detail")?.textContent ?? ""];
 	};
 	// What needs the person stands first; then this computer.
-	expect([...space.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Mini was added to DFAM by Beastie", "Mini", "Mac Studio", "Powerhouse", "Beastie"]);
+	expect([...space.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Mini was added to DFAM by Beastie", ...["Mini", "Mac Studio", "Powerhouse", "Beastie"].flatMap((name) => [name, WORK])]);
 	expect(signal("Mac Studio")).toEqual(["on", "This browser", ""]);
 	expect(signal("Powerhouse")).toEqual(["on", "Server", ""]);
 	expect(signal("Beastie")).toEqual(["off", "Desktop", "Offline"]);
@@ -523,16 +526,29 @@ test("a previous host can still manage its computer after the last peer leaves",
 	await tools.act(async () => tools.root.unmount());
 });
 
-test("a desktop in a Space with another desk reads what teammates may do here on Devices, and Tools asks for none", async () => {
+test("in a Space with another desk, Devices says under each desk whether teammates on other desks can work there, and Tools asks for none", async () => {
 	const tools = await desksPage(() => {}, undefined, "tools");
 	expect(tools.group("Project folders")).toBeNull();
-	expect(tools.sent("desks.access")).toHaveLength(0);
+	expect(tools.sent("desks.work")).toHaveLength(0);
 	await tools.act(async () => tools.root.unmount());
 	for (const restore of restores.splice(0).reverse()) restore();
 	const devices = await desksPage();
-	expect(devices.sent("desks.access").length).toBeGreaterThan(0);
+	const desks = devices.group("Desks")!;
+	const names = [...desks.querySelectorAll(".set-row-name")].map((one) => one.textContent);
+	// One row under each desk, set in under it; no group of its own, no list of teammates.
+	expect(names.filter((name) => name === WORK)).toHaveLength(4);
+	for (const desk of ["Mini", "Mac Studio", "Powerhouse", "Beastie"]) expect(names[names.indexOf(desk) + 1]).toBe(WORK);
+	expect([...desks.querySelectorAll(".set-row")].filter((row) => row.querySelector(".set-row-name")?.textContent === WORK).every((row) => row.hasAttribute("data-kid"))).toBe(true);
+	expect(devices.group("This browser")).toBeNull();
 	expect(devices.sent("spaces.computers")).toHaveLength(0);
 	await devices.act(async () => devices.root.unmount());
+	// A Space of one desk has nobody on another desk to ask.
+	for (const restore of restores.splice(0).reverse()) restore();
+	const list = dfamMembers();
+	members = { ...list, desks: list.desks.filter((desk) => desk.self) };
+	const alone = await desksPage();
+	expect(alone.group("Desks")!.textContent).not.toContain(WORK);
+	await alone.act(async () => alone.root.unmount());
 });
 
 test("a phone paired with this desk and in the Space is one row, with both ways to take it away", async () => {

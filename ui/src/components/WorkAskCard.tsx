@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAnswer } from "../answering";
 import { LOCAL_DESK } from "../desks";
-import { answerWork, type WorkAsk } from "../deskWork";
+import { answeredWords, answerWork, type WorkAsk } from "../deskWork";
 import type { DeskAnswer, DeskAsk } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 import { computerWord } from "./settings/format";
@@ -105,16 +105,15 @@ function AskLines({ rows }: { rows: Line[] }) {
  * the person. It names the teammate and its desk as the asked desk knows
  * them, says in a quiet second line whether the work stays in the
  * teammate's own folder or may reach anywhere on the desk, and shows what
- * would run as it was sent. Deny refuses what waits.
- * Allow once runs the one thing shown. Always allow is the desk's own
- * setting, changed to Always allow: from then on any teammate in the Space
- * works there with no card. So it is offered only in that desk's own
- * window, which may change the setting; a window on another computer has
- * Deny and Allow once. The asking desk's own window shows the card with no
- * keys: a desk does not answer for its own teammate.
+ * would run as it was sent. Deny refuses what waits. Allow once runs the
+ * one thing shown. Always allow is the desk's own setting, changed to
+ * Always allow: from then on any teammate in the Space works there with no
+ * card. Every window and phone of the person's shows the same card, and
+ * the first answer wins: on the others the card says, for a moment, who
+ * answered it and how, with no keys.
  */
-export function WorkAskCard({ ask: { on, ask, key }, desk, own = false }: { ask: WorkAsk; desk: string; /** This window is the asking desk's own. */ own?: boolean }) {
-	const { answering, failure, answer } = useAnswer(key, false);
+export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: WorkAsk; desk: string }) {
+	const { answering, failure, answer } = useAnswer(key, answered !== undefined);
 	const send = (choice: DeskAnswer) => answer(() => answerWork(on, ask.id, choice));
 	const here = on === LOCAL_DESK;
 	return (
@@ -132,9 +131,9 @@ export function WorkAskCard({ ask: { on, ask, key }, desk, own = false }: { ask:
 				</p>
 			)}
 			<AskLines rows={shownLines(ask)} />
-			{ask.more > 0 && <p className="ask-more">{ask.more === 1 ? "1 more is waiting" : `${ask.more} more are waiting`}</p>}
-			{own ? (
-				<p className="ask-why">Answer on {desk} or on your phone.</p>
+			{ask.more > 0 && answered === undefined && <p className="ask-more">{ask.more === 1 ? "1 more is waiting" : `${ask.more} more are waiting`}</p>}
+			{answered !== undefined ? (
+				<p className="ask-why" role="status">{visibleWords(answeredWords(answered))}</p>
 			) : (
 				<div className="card-actions">
 					<button type="button" disabled={answering} className="control btn" onClick={() => send("deny")}>
@@ -143,11 +142,9 @@ export function WorkAskCard({ ask: { on, ask, key }, desk, own = false }: { ask:
 					<button type="button" disabled={answering} className="control btn" onClick={() => send("once")}>
 						Allow once
 					</button>
-					{here && (
-						<button type="button" disabled={answering} className="control btn" onClick={() => send("always")}>
-							Always allow
-						</button>
-					)}
+					<button type="button" disabled={answering} className="control btn" onClick={() => send("always")}>
+						Always allow
+					</button>
 				</div>
 			)}
 			{failure !== null && (

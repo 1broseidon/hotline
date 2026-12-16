@@ -3,8 +3,8 @@ import { avatarReadOn, type Person } from "../avatars";
 import { type DeskAsk, isTeammateAsk, useDeskAsks, useFullSeats, waitingSources } from "../deskAsks";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useWorkAsks, type WorkAsk } from "../deskWork";
-import { activeDeskId, LOCAL_DESK } from "../desks";
-import { useSpaceDesks, useSpaceMembers } from "../spaces";
+import { activeDeskId } from "../desks";
+import { useSpaceDesks } from "../spaces";
 import type { TranscriptEvent } from "../generated/contract";
 import { type LinkAsk, useLinkAsks } from "../room";
 import { dmOf } from "../tape";
@@ -116,21 +116,22 @@ export function useNeedsYou({
 	/* A teammate's ask to work on a desk is that desk's own card too, read from every desk in the Space this window may answer it on. */
 	const allDesks = useMemo(() => desks.map((desk) => desk.id), [desks]);
 	const workAsks = useWorkAsks(allDesks);
-	/* This window's own desk as the Space lists it: a card its teammate raised on another desk is shown here with no keys. */
-	const thisDesk = useSpaceMembers()?.desks.find((one) => one.self)?.deskId;
+	/* Which is open is the card, not its place in the list. */
+	const [openKey, setOpenKey] = useState<string | null>(null);
+	/* A card answered on another window or phone stays only where it is open, saying who answered it. */
+	const workShown = useMemo(() => workAsks.filter((ask) => ask.answered === undefined || ask.key === openKey), [workAsks, openKey]);
 	const waiting = useMemo<Waiting[]>(
 		() =>
 			[
 				...own.map((ask): Waiting => ({ kind: "card", key: ask.id, ts: ask.ts, ask })),
 				...teammates.map((ask): Waiting => ({ kind: "teammate", key: ask.key, ts: ask.event.ts, ask })),
 				...linkAsks.map((ask): Waiting => ({ kind: "desk", key: ask.key, ts: ask.ts, ask })),
-				...workAsks.map((ask): Waiting => ({ kind: "work", key: ask.key, ts: ask.ts, ask })),
+				...workShown.map((ask): Waiting => ({ kind: "work", key: ask.key, ts: ask.ts, ask })),
 			].sort((a, b) => a.ts - b.ts),
-		[own, teammates, linkAsks, workAsks],
+		[own, teammates, linkAsks, workShown],
 	);
 
-	/* Which is open is the card, not its place in the list. With nothing left waiting it closes, and does not open by itself for the next one. */
-	const [openKey, setOpenKey] = useState<string | null>(null);
+	/* With nothing left waiting it closes, and does not open by itself for the next one. */
 	const any = waiting.length > 0;
 	useEffect(() => {
 		if (!any) setOpenKey(null);
@@ -211,7 +212,7 @@ export function useNeedsYou({
 				    is: disabled as the fieldset makes them, and a press caught before it reaches one. */}
 				<fieldset className="ask-hold" disabled={held} onClickCapture={held ? swallow : undefined}>
 					{shown.kind === "work" ? (
-						<WorkAskCard key={shown.key} ask={shown.ask} desk={deskTagName(desks.find((one) => one.id === shown.ask.on), linkNames)} own={shown.ask.on !== LOCAL_DESK && thisDesk !== undefined && thisDesk === shown.ask.ask.deskId} />
+						<WorkAskCard key={shown.key} ask={shown.ask} desk={deskTagName(desks.find((one) => one.id === shown.ask.on), linkNames)} />
 					) : shown.kind === "desk" ? (
 						<LinkAskCard key={shown.key} ask={shown.ask} desk={deskTag(shown.ask.deskId)} />
 					) : shown.kind === "teammate" ? (

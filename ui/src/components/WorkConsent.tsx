@@ -19,7 +19,7 @@ export function WorkConsent({ desk, scope, card = false, cancel, confirm }: {
 	const title = `Always allow on ${name}?`;
 	const detail = `Every teammate on the other desks in ${visibleWords(scope.space)}, now and later, can work on ${name} without asking. Each stays in its own folder unless it has Whole machine. With Whole machine it can run commands as ${visibleWords(scope.account)} and reach everything that account can, including saved secrets.${scope.server ? " That includes Hotline's own keys on this server." : ""}`;
 	return (
-		<div className={card ? "ask-confirm" : "set-row set-confirm"} data-confirm="">
+		<div className={card ? "ask-confirm" : "set-row set-confirm"} data-confirm="" data-stack={card ? undefined : ""}>
 			{card ? <><strong>{title}</strong><p className="ask-why">{detail}</p></> : <RowText title={title} detail={detail} whole />}
 			<span className={card ? "card-actions" : "set-end"}>
 				<button type="button" ref={safe} className={card ? "control btn" : "set-key set-key-inline"} onClick={cancel}>Cancel</button>

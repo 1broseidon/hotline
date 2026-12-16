@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, wireFor } from "../desks";
 import type { DeskTagChange, DeskTags, SpaceRelayStatus } from "../generated/contract";
-import { Footnote, Row, SwitchRow, TextKey } from "./settings/Rows";
+import { Footnote, Row, RowText, SwitchRow, TextKey } from "./settings/Rows";
 import { visibleWords } from "./deskWords";
 
 type Values = Record<string, DeskTags | undefined>;
@@ -109,11 +109,18 @@ function names(ids: string[], said: (id: string) => string) {
 	return ids.map(id => visibleWords(said(id))).join(", ") || "None";
 }
 
-export function RelayLoss({ status, name, said }: { status: SpaceRelayStatus; name: string; said: (id: string) => string }) {
+/** Which desks lose their way in when the Relay goes. `plain` sets the lines inside a confirmation, off the tree. */
+export function RelayLoss({ status, name, said, plain = false }: { status: SpaceRelayStatus; name: string; said: (id: string) => string; plain?: boolean }) {
+	const note = `${visibleWords(name)} keeps what it has already seen. A desk that is away may keep trying it until it next connects to the Space.`;
+	if (plain) return <>
+		<RowText whole title="Will not be reachable from outside your network" detail={names(status.affected, said)} />
+		<RowText whole title="Away, so not known" detail={names(status.away, said)} />
+		<p className="set-foot">{note}</p>
+	</>;
 	return <>
 		<Row kid whole title="Will not be reachable from outside your network" detail={names(status.affected, said)} />
 		<Row kid whole title="Away, so not known" detail={names(status.away, said)} />
-		<Footnote>{visibleWords(name)} keeps what it has already seen. A desk that is away may keep trying it until it next connects to the Space.</Footnote>
+		<Footnote>{note}</Footnote>
 	</>;
 }
 
@@ -148,13 +155,17 @@ export function TagRows({ tags, on, name, deskId, memberKey, said = id => id, de
 		<SwitchRow kid title="Teammates" label={`Teammates on ${name}`} detail="Teammates can live and work on this desk." checked={data.teammates} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "teammates", enabled })} />
 		<SwitchRow kid title="Computers" label={`Computers on ${name}`} detail="Runs computers for teammates in this Space." checked={data.computers} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "computers", enabled })} />
 		</>}
-		{moving && ready.length < total.length && <Footnote>{ready.length} of {total.length} desks have moved to this Relay.{away.length > 0 && " Away and not yet moved — " + names(away, said) + "."}</Footnote>}
+		{moving && ready.length < total.length && !confirm && <Row kid whole title="Relay" detail={`${ready.length} of ${total.length} desks have moved to this Relay.${away.length > 0 ? ` Away, so not yet moved: ${names(away, said)}.` : ""}`} />}
 		{confirm && available && tags.status ? <>
-			{relay && <RelayLoss name={name} status={tags.status} said={said} />}
-			<Row kid whole title={relay ? `Remove the Relay from ${visibleWords(name)}?` : `Use ${visibleWords(name)} as the Relay?`} detail={relay ? "Desks and phones will use direct connections." : `Desks and phones may connect through ${visibleWords(name)}. It can see where connections come from, when, and how much they send, but not what passes through. It can interrupt connections.`}>
-				<button type="button" ref={cancel} className="set-key set-key-inline" onClick={() => setReview(null)}>Cancel</button>
-				<TextKey disabled={tags.busy} onClick={() => { setReview(null); void tags.setRelay(on, deskId, memberKey, relay); }}>{relay ? "Remove Relay" : "Use as Relay"}</TextKey>
-			</Row>
+			{/* The question, what it costs, then the two keys: read top to bottom, Cancel first. */}
+			<div className="set-row set-confirm" data-confirm="" data-stack="">
+				<RowText whole title={relay ? `Remove the Relay from ${visibleWords(name)}?` : `Use ${visibleWords(name)} as the Relay?`} detail={relay ? "Desks and phones will use direct connections." : `Desks and phones may connect through ${visibleWords(name)}. It can see where connections come from, when, and how much they send, but not what passes through. It can interrupt connections.`} />
+				{relay && <RelayLoss plain name={name} status={tags.status} said={said} />}
+				<span className="set-end">
+					<button type="button" ref={cancel} className="set-key set-key-inline" onClick={() => setReview(null)}>Cancel</button>
+					<TextKey disabled={tags.busy} onClick={() => { setReview(null); void tags.setRelay(on, deskId, memberKey, relay); }}>{relay ? "Remove Relay" : "Use as Relay"}</TextKey>
+				</span>
+			</div>
 		</> : available ? (
 			<SwitchRow kid title="Relay" label={`Relay on ${name}`} detail={relay ? "Carries connections for this Space." : "Carries connections from outside your network."} checked={relay} disabled={tags.busy} onChange={() => setReview(identity)} />
 		) : (

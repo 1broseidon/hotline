@@ -1123,6 +1123,10 @@
 		-webkit-line-clamp: 2;
 		overflow: hidden;
 	}
+	/* Each schedule stands a little off the switch that governs it. */
+	.move-review .set-row:has(.move-prompt) {
+		margin-top: 4px;
+	}
 	.move-review .set-row-name {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
@@ -1147,6 +1151,20 @@
 	.set-row.set-confirm::before,
 	.set-row.set-confirm + .set-row::before {
 		display: none;
+	}
+	/* A confirmation with more to read than a line: the words take the
+	 * whole measure and the two keys close it at the right, Cancel first. */
+	.set-row.set-confirm[data-stack] {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 12px;
+		padding-block: 12px;
+	}
+	.set-row.set-confirm[data-stack] > .set-end {
+		max-width: none;
+	}
+	.set-row.set-confirm[data-stack] > .set-foot {
+		margin: 0;
 	}
 }
 

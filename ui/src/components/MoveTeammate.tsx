@@ -3,6 +3,8 @@ import { type Desk, wireFor } from "../desks";
 import { memberKind, type SpaceList, useSpaceDesks, useSpaceMembers, windowDeskId } from "../spaces";
 import type { HomePlan, HomeStatus, MoveAction, ScheduledJob } from "../generated/contract";
 import { calendarWords } from "../jobRuns";
+import { durationText } from "../room";
+import { clockTime, shortDate } from "./settings/format";
 import { Picker } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
 import { Refusal } from "../ui/Refusal";
@@ -18,7 +20,7 @@ function title(list: SpaceList, desk: Member) {
 	const name = visibleWords(desk.name);
 	if (!list.desks.some((d) => d !== desk && visibleWords(d.name) === name)) return name;
 	const joined = list.records.findLast((r) => r.type === "desk" && r.subject.key === desk.key)?.ts;
-	return `${name} (${memberKind(list, desk)}, joined ${joined ? new Date(joined).toLocaleString() : "at an unknown time"}, ${desk.key.slice(-6)})`;
+	return `${name} (${memberKind(list, desk)}, joined ${joined ? shortDate(joined) : "at an unknown time"}, ${desk.key.slice(-6)})`;
 }
 
 function request(id: string, action: MoveAction) {
@@ -36,6 +38,9 @@ async function approve(id: string, plan: HomePlan) {
 	}
 	return request(id, { step: "approve", plan });
 }
+
+/** "Dec 17, 9:00 AM": the day and the minute, as Settings writes them. */
+const dayTime = (ms: number) => `${shortDate(ms)}, ${clockTime(ms)}`;
 
 const errorWords = (e: unknown) => e instanceof Error ? e.message : String(e);
 const pending = (s: HomeStatus) => s.plan?.selection && s.plan.from.desk === s.here && ["preparing", "ready", "committed"].includes(s.phase);
@@ -167,12 +172,13 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 			{plan && dest && <>
 				<Row title="What goes" detail="Its conversations, memory, notes and schedules." />
 				<Row whole title="What stays" detail={`Sign-ins, permissions, files and running computers stay on ${from}. You give ${who} what it needs on ${to}.`} />
-				<Footnote>{to}, and anyone who controls it, can read what moves.</Footnote>
-				<Footnote>{from} keeps a backup of what moved. {to} backs up its own data first.</Footnote>
+				<Row whole title="Who can read it" detail={`${to}, and anyone who controls it, can read what moves.`} />
+				<Row whole title="What is kept" detail={`${from} keeps a backup of what moved. ${to} backs up its own data first.`} />
 				{plan.schedules > 0 && <>
-					<SwitchRow checked={resume} title={`Keep its ${plan.schedules} ${plan.schedules === 1 ? "schedule" : "schedules"} running on ${to}`} disabled={busy} onChange={(on) => { setPlan(undefined); setResume(on); }} />
-					<Footnote>{resume ? "These schedules will run." : "Schedules arrive paused."} Other schedules stay paused or ended.</Footnote>
-					{plan.selection?.running.map((job) => <ScheduleReview key={job.id} job={job} plan={plan} resume={resume} />)}
+					<SwitchRow checked={resume} title={`Keep its ${plan.schedules} ${plan.schedules === 1 ? "schedule" : "schedules"} running on ${to}`}
+						detail={`${resume ? "They keep running." : "They arrive paused."} A schedule that is paused or ended now stays that way.`}
+						disabled={busy} onChange={(on) => { setPlan(undefined); setResume(on); }} />
+					{plan.selection?.running.map((job) => <ScheduleReview key={job.id} job={job} plan={plan} resume={resume} to={to} />)}
 				</>}
 			</>}
 			{(error || missing || tags.error) && <Refusal message={error || missing || tags.error} />}
@@ -184,21 +190,23 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 	</Sheet>;
 }
 
-function ScheduleReview({ job, plan, resume }: { job: ScheduledJob; plan: HomePlan; resume: boolean }) {
+function ScheduleReview({ job, plan, resume, to }: { job: ScheduledJob; plan: HomePlan; resume: boolean; to: string }) {
 	const [expanded, setExpanded] = useState(false);
-	const owner = visibleWords(plan.teammates[plan.selection?.ids.indexOf(job.personaId) ?? -1] ?? "");
-	const when = new Date(job.nextAt).toLocaleString();
-	const timing = job.calendar ? `${calendarWords(job.calendar)} on the destination’s clock`
-		: job.every ? `every ${job.every / 1000} seconds` : when;
+	// One teammate needs no name on each of its own schedules.
+	const owner = (plan.selection?.ids.length ?? 0) > 1 ? visibleWords(plan.teammates[plan.selection?.ids.indexOf(job.personaId) ?? -1] ?? "") : "";
+	const when = dayTime(job.nextAt);
+	const timing = job.calendar ? `${calendarWords(job.calendar)} on ${to}’s clock`
+		: job.every ? `every ${durationText(job.every)}` : when;
+	const heading = [owner, owner ? timing : timing.charAt(0).toUpperCase() + timing.slice(1)].filter(Boolean).join(" · ");
 	const extra = [
 		job.every && `Next run ${when}`,
-		job.until && `Until ${new Date(job.until).toLocaleString()}`,
+		job.until && `Until ${dayTime(job.until)}`,
 		job.times !== undefined && `${job.times} runs left`,
 		job.reminder && "Reminder only",
 		job.quiet && "Only reports changes",
 		job.without?.length && `Without ${job.without.map((key) => key === "mcp_servers" ? "MCP servers" : key).join(", ")}`,
 	].filter(Boolean).join(" · ");
-	return <Row whole title={`${owner} · ${timing}`} detail={<>
+	return <Row whole title={heading} detail={<>
 		{extra && <span className="block">{extra}</span>}
 		{job.goal && <span className="block">Goal · {visibleWords(job.goal)}</span>}
 		{resume ? <span className="move-prompt">{visibleWords(job.prompt)}</span> : (

@@ -12,6 +12,17 @@ pub(super) struct Saved {
     pub(super) changes: Vec<Change>,
 }
 
+/// What this desk's choice is bound to, as its Space's list says now.
+pub(super) enum Bound {
+    /// This desk's own admission to its Space's list.
+    Admission(String),
+    /// This desk is in no Space.
+    NoSpace,
+    /// This desk is in a Space, but its list could not be read or does not
+    /// name this desk.
+    Unread,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Change {
     old: DeskMode,
@@ -21,7 +32,12 @@ pub(super) struct Change {
 }
 
 impl Saved {
-    pub(super) fn read(root: &Path, admission: Option<String>) -> Result<Self, String> {
+    pub(super) fn read(root: &Path, bound: Bound) -> Result<Self, String> {
+        let (admission, unread) = match bound {
+            Bound::Admission(admission) => (Some(admission), false),
+            Bound::NoSpace => (None, false),
+            Bound::Unread => (None, true),
+        };
         let mut saved: Self = match crate::credentials::private_read(&root.join(FILE)) {
             Ok(file) => match serde_json::from_reader(file) {
                 Ok(saved) => saved,
@@ -40,8 +56,10 @@ impl Saved {
             }
             Err(_) => return Err(UNREADABLE.into()),
         };
-        if saved.admission.is_some() && admission.is_none() {
+        if saved.admission.is_some() && unread {
             // A temporarily unavailable list must not erase a durable binding.
+            // A desk that left its Space has none to keep, and is let go of
+            // it below as a desk that moved to another Space is.
             return Err(UNREADABLE.into());
         }
         if saved.admission != admission {
@@ -80,10 +98,18 @@ impl Saved {
 
 impl Remote {
     pub(super) fn policy(&self) -> Result<Saved, String> {
-        let admission = self.membership().and_then(|(_, list, key)| {
-            Some(format!("{}/{}", list.root(), list.trusts(&key)?.admission))
-        });
-        Saved::read(&self.root, admission)
+        let in_no_space = || {
+            self.agents()
+                .is_ok_and(|agents| matches!(crate::spaces::stored(&agents.log), Ok(None)))
+        };
+        let bound = match self.membership() {
+            Some((_, list, key)) => list.trusts(&key).map_or(Bound::Unread, |member| {
+                Bound::Admission(format!("{}/{}", list.root(), member.admission))
+            }),
+            None if in_no_space() => Bound::NoSpace,
+            None => Bound::Unread,
+        };
+        Saved::read(&self.root, bound)
     }
 
     pub(super) fn work_scope(&self) -> Option<DeskWorkScope> {
@@ -166,22 +192,74 @@ mod tests {
     fn only_an_always_bound_to_this_admission_survives_restart() {
         let tmp = tempfile::tempdir().unwrap();
         atomic_write(&tmp.path().join(FILE), br#"{"mode":"always"}"#).unwrap();
-        let mut saved = Saved::read(tmp.path(), Some("a".into())).unwrap();
+        let mut saved = Saved::read(tmp.path(), Bound::Admission("a".into())).unwrap();
         assert_eq!(saved.mode, DeskMode::Ask);
         saved.change(tmp.path(), DeskMode::Always, "Local").unwrap();
         for _ in 0..2 {
             assert_eq!(
-                Saved::read(tmp.path(), Some("a".into())).unwrap().mode,
+                Saved::read(tmp.path(), Bound::Admission("a".into()))
+                    .unwrap()
+                    .mode,
                 DeskMode::Always
             );
         }
         assert_eq!(
-            Saved::read(tmp.path(), Some("b".into())).unwrap().mode,
+            Saved::read(tmp.path(), Bound::Admission("b".into()))
+                .unwrap()
+                .mode,
             DeskMode::Ask
         );
         assert_eq!(
-            Saved::read(tmp.path(), Some("a".into())).unwrap().mode,
+            Saved::read(tmp.path(), Bound::Admission("a".into()))
+                .unwrap()
+                .mode,
             DeskMode::Ask
+        );
+    }
+
+    #[test]
+    fn a_desk_that_left_its_space_reads_its_setting_again_and_never_keeps_always() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut saved = Saved::read(tmp.path(), Bound::Admission("a".into())).unwrap();
+        saved.change(tmp.path(), DeskMode::Always, "Local").unwrap();
+        let left = Saved::read(tmp.path(), Bound::NoSpace).unwrap();
+        assert_eq!(left.mode, DeskMode::Ask);
+        assert!(left.changes.is_empty());
+        // Written back: the next read is the same, and joining the Space
+        // again brings no Always back with it.
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::NoSpace).unwrap().mode,
+            DeskMode::Ask
+        );
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Admission("a".into()))
+                .unwrap()
+                .mode,
+            DeskMode::Ask
+        );
+        // A Never stays in force wherever the desk goes.
+        let mut saved = Saved::read(tmp.path(), Bound::Admission("a".into())).unwrap();
+        saved.change(tmp.path(), DeskMode::Never, "Local").unwrap();
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::NoSpace).unwrap().mode,
+            DeskMode::Never
+        );
+    }
+
+    #[test]
+    fn a_member_list_that_could_not_be_read_refuses_and_keeps_the_setting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut saved = Saved::read(tmp.path(), Bound::Admission("a".into())).unwrap();
+        saved.change(tmp.path(), DeskMode::Always, "Local").unwrap();
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Unread).err().as_deref(),
+            Some(UNREADABLE)
+        );
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Admission("a".into()))
+                .unwrap()
+                .mode,
+            DeskMode::Always
         );
     }
 
@@ -202,7 +280,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        let mut saved = Saved::read(tmp.path(), None).unwrap();
+        let mut saved = Saved::read(tmp.path(), Bound::NoSpace).unwrap();
         assert_eq!(saved.changes.len(), 20);
         assert_eq!(saved.changes.last().unwrap().by, "Phone 24");
         assert!(
@@ -210,6 +288,9 @@ mod tests {
                 .change(&tmp.path().join(FILE), DeskMode::Always, "Unavailable")
                 .is_err()
         );
-        assert_eq!(Saved::read(tmp.path(), None).unwrap().mode, DeskMode::Never);
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::NoSpace).unwrap().mode,
+            DeskMode::Never
+        );
     }
 }

@@ -816,16 +816,28 @@ mod tests {
     #[test]
     fn every_desk_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(Saved::read(tmp.path(), None).unwrap().mode, DeskMode::Ask);
+        assert_eq!(
+            Saved::read(tmp.path(), policy::Bound::NoSpace)
+                .unwrap()
+                .mode,
+            DeskMode::Ask
+        );
         let mut policy = Saved::default();
         policy
             .change(tmp.path(), DeskMode::Always, "Local")
             .unwrap();
         assert_eq!(
-            Saved::read(tmp.path(), None).unwrap().mode,
+            Saved::read(tmp.path(), policy::Bound::NoSpace)
+                .unwrap()
+                .mode,
             DeskMode::Always
         );
         atomic_write(&tmp.path().join(FILE), br#"{"allowed":true,"always":[]}"#).unwrap();
-        assert_eq!(Saved::read(tmp.path(), None).unwrap().mode, DeskMode::Never);
+        assert_eq!(
+            Saved::read(tmp.path(), policy::Bound::NoSpace)
+                .unwrap()
+                .mode,
+            DeskMode::Never
+        );
     }
 }

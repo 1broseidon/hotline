@@ -802,3 +802,37 @@ async fn a_finished_move_frees_the_desk_and_keeps_its_teammate_fenced() {
     assert!(crate::room::append_persona(&a.log, &old).is_err());
     assert!(crate::room::append_persona(&a.log, &sibling).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_move_keeps_only_the_newest_three_move_backups() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    history(&a);
+    let older: Vec<_> = (1..=4u64)
+        .map(|n| {
+            let path = a
+                .root
+                .path()
+                .join(format!("before-home-{n}.{}", crate::backup::EXTENSION));
+            fs::write(&path, b"an earlier move").unwrap();
+            let at = std::time::SystemTime::now() - Duration::from_secs(n * 3600);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+            path
+        })
+        .collect();
+    let plan = review(&a, &a, &b, "ada").await;
+    let permit = consent(&a, &b, &plan).await;
+    let start = MoveAction::Start {
+        plan: Box::new(plan.clone()),
+        permit,
+    };
+    command(&a, &a, start).await.unwrap();
+    let this = PathBuf::from(moved_backup(&a, &plan.id));
+    assert!(this.exists() && Path::new(&moved_backup(&b, &plan.id)).exists());
+    let left: Vec<bool> = older.iter().map(|p| p.exists()).collect();
+    assert_eq!(left, [true, true, false, false]);
+}

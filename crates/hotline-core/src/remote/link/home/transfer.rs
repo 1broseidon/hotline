@@ -1,18 +1,23 @@
 use super::transport::Action;
 use super::*;
 
+/// Each move's whole-desk backup, on both desks: `before-home-<id>`.
+const CHECKPOINT: &str = "before-home-";
+/// How many of them a desk keeps once its moves have finished.
+const CHECKPOINTS_KEPT: usize = 3;
+
 /// Write and read back a full local backup before authorizing any
 /// retirement. It never enters the link payload or a served path.
 async fn checkpoint(log: &crate::log::Log, id: &str) -> Result<String, String> {
     let log = log.clone();
-    let name = format!("before-home-{id}.{}", crate::backup::EXTENSION);
+    let name = format!("{CHECKPOINT}{id}.{}", crate::backup::EXTENSION);
     tokio::task::spawn_blocking(move || {
         let mut path = log.root().join(name);
         // A failed previous attempt can have a perfectly valid backup,
         // but edits since then must be recoverable too. Never replace it.
         if path.try_exists().map_err(|_| IO)? {
             path = log.root().join(format!(
-                "before-home-{}.{}",
+                "{CHECKPOINT}{}.{}",
                 Uuid::new_v4(),
                 crate::backup::EXTENSION
             ));
@@ -245,8 +250,19 @@ impl Remote {
         if record.plan.selection.is_some() {
             clear(&self.root, STATE)?;
         }
+        // Each move leaves a whole-desk backup here. Keep the newest few,
+        // and any the live journal still names: a legacy move keeps its
+        // journal, and a move under way would be named there.
+        let log = &self.agents()?.log;
+        let spare: Vec<std::path::PathBuf> = self
+            .journal()?
+            .and_then(|j| j.backup)
+            .map(std::path::PathBuf::from)
+            .into_iter()
+            .collect();
+        crate::backup::keep_newest(log.root(), CHECKPOINT, CHECKPOINTS_KEPT, &spare);
         lock(&self.home.approval).take();
-        self.agents()?.log.hold_import(false);
+        log.hold_import(false);
         self.home_sessions()?.home_changed();
         self.announce_home();
         Ok(())

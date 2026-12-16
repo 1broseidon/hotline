@@ -149,9 +149,11 @@ fn one_teammate_visits_a_desktop_and_a_server_and_returns_with_fresh_local_ids()
 async fn a_partial_arrival_resumes_after_restart_and_only_the_reviewed_reminder_fires() {
     let (a, b, _, _, _) = super::super::fixture::pair().await;
     history(&a);
+    // Due well after the test: the source never reaches it, and the
+    // destination is told below when to fire it.
     let task = Brief::job(
         ScheduleKind::Schedule,
-        Some(now_ms() + 7500),
+        Some(now_ms() + 300_000),
         None,
         None,
         None,
@@ -207,16 +209,21 @@ async fn a_partial_arrival_resumes_after_restart_and_only_the_reviewed_reminder_
             .filter(|e| e["scheduled"]["jobId"] == job.id)
             .count()
     };
-    tokio::time::timeout(Duration::from_secs(18), async {
-        while posts() == 0 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .unwrap();
-    tokio::time::sleep(Duration::from_millis(450)).await;
+    assert_eq!(posts(), 0);
+    let mut due = job.clone();
+    due.next_at = now_ms() - 1;
+    crate::room::append_schedule(&b.log, &due).unwrap();
+    b.room.home_changed();
+    let ended = || {
+        crate::room::all_jobs(&b.log)
+            .into_iter()
+            .find(|j| j.id == job.id)
+            .and_then(|j| j.ended_at)
+            .is_some()
+    };
+    crate::test_support::until("the moved reminder ends", ended).await;
     assert_eq!(posts(), 1);
-    assert_eq!(a.room.schedule_list().len(), 0);
+    assert_eq!(crate::room::all_jobs(&a.log), []);
 }
 
 #[tokio::test]

@@ -142,6 +142,8 @@ impl Room {
                     break;
                 }
                 for event in super::prompt::event_of(update, &mut in_flight, false, false) {
+                    let event =
+                        super::frames::kept(room.log.root(), &session.persona_id, event).await;
                     room.append(&session, event);
                 }
             }

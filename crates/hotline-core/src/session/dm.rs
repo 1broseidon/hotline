@@ -727,6 +727,12 @@ impl Witness for Heard<'_> {
         !self.quiet() && !self.reaction
     }
 
+    /// The teammate's own conversation, which every seat that reads it
+    /// reads its captures with.
+    fn keeps_captures(&self) -> Option<(&std::path::Path, &str)> {
+        Some((self.room.log.root(), self.session.persona_id.as_str()))
+    }
+
     /// Work asked on a live call is work, not speech: its written result is
     /// kept whole in the chat beside the spoken version said on the call.
     fn keep_written(&self) -> bool {

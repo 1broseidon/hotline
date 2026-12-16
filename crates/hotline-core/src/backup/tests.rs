@@ -407,6 +407,50 @@ fn a_file_from_another_desk_comes_back_under_fresh_ids_as_data() {
     assert!(!to_dir.path().join(restore::WORK).exists());
 }
 
+/// A computer capture is kept where a sent file is, so a backup carries it
+/// with its conversation, and on another desk it reads back by its line
+/// under the teammate's fresh id, byte for byte.
+#[test]
+fn a_kept_capture_comes_back_with_its_conversation() {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let (_from_dir, from) = scratch();
+    populated(&from);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(640, 360, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])
+    })
+    .write_to(&mut png, image::ImageFormat::Png)
+    .unwrap();
+    let capture = png.into_inner();
+    let frame = "5f0c9a1e-2b3d-4c5e-8f6a-7b8c9d0e1f2a";
+    let kept = crate::sent::capture::keep(
+        from.root(),
+        "ada",
+        frame,
+        &format!("data:image/png;base64,{}", BASE64_STANDARD.encode(&capture)),
+    )
+    .unwrap();
+    let line = json!(crate::contract::TranscriptEvent::ComputerFrame {
+        id: frame.to_string(),
+        ts: 9,
+        data_url: kept.thumbnail,
+        whole: Some(kept.whole),
+    });
+    from.append(&StreamId::Tape("ada".into()), &line).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let archive = backup_of(&from, out.path());
+
+    let (_to_dir, to) = scratch();
+    restore_into(&to, &archive).unwrap();
+    let ada = id_of(&to, "Ada");
+    let reopened = Log::open(to.root());
+    let carried = reopened.load(&StreamId::Tape(ada.clone()));
+    assert_eq!(carried.last(), Some(&line), "the line is carried as it was");
+    let chunk = crate::sent::read(to.root(), &ada, frame, 0).unwrap();
+    assert_eq!(chunk.next, None);
+    assert_eq!(BASE64_STANDARD.decode(&chunk.data).unwrap(), capture);
+}
+
 #[test]
 fn a_backup_carries_no_secret_pairing_or_identity() {
     let (_dir, log) = scratch();

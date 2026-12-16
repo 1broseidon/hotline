@@ -47,6 +47,7 @@ mod driver_info;
 pub(crate) mod exchanges;
 pub(crate) mod files;
 pub(crate) mod files_between;
+mod frames;
 pub(crate) mod generate;
 pub(crate) mod grants;
 mod harness_updates;

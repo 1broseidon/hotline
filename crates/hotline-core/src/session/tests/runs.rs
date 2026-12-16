@@ -166,6 +166,40 @@ async fn a_run_works_on_its_own_stream_and_hands_back_its_last_words() {
     );
 }
 
+/// A run is its teammate's alone, read wherever its conversation is read,
+/// so a capture its agent takes is kept for the teammate as one in the main
+/// conversation is, and its line on the run's stream carries a thumbnail.
+#[tokio::test]
+async fn a_runs_capture_is_kept_for_its_teammate() {
+    let image = crate::driver::ToolImage {
+        data: super::turns::screen_capture(),
+        mime_type: "image/png".into(),
+    };
+    let room = room(
+        "run-capture",
+        Fake::new(Scripted::new(super::turns::computer_turn(image))),
+    );
+    room.run(
+        spec(&room, "r1", "Look at the screen."),
+        CancellationToken::new(),
+    )
+    .await;
+    let stream = run_stream(&room, "r1");
+    let frame = stream
+        .iter()
+        .find(|line| line["kind"] == "computer_frame")
+        .expect("the run's stream has the frame");
+    assert!(
+        frame["dataUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/jpeg;base64,")
+    );
+    assert_eq!(frame["whole"]["width"], 1568);
+    let id = frame["id"].as_str().unwrap();
+    assert!(crate::sent::read(room.log.root(), "ada", id, 0).is_ok());
+}
+
 #[tokio::test]
 async fn a_run_is_on_its_teammates_live_model_with_no_session_to_reopen() {
     let agents = Fake::new(Scripted::new(worked()));

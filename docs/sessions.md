@@ -1799,9 +1799,13 @@ the conversation band's Screen key while the status says running. A
 `computer_frame` on the tape is drawn as a thumbnail card.
 
 Hotline Agent writes that frame immediately after a `computer__*` tool's
-completed event, with `dataUrl` a `data:<mime>;base64,…` of the image the
-tool returned — the same picture the model was given as Rig image content —
-and the tool card itself keeps a one-line placeholder so it still has text.
+completed event, from the image the tool returned — the same picture the
+model was given as Rig image content — and the tool card itself keeps a
+one-line placeholder so it still has text. The desk keeps that image as a
+file beside the conversation and the frame's `dataUrl` is a thumbnail of it,
+with `whole` naming the file, which the viewer reads with `file.read`; a
+capture it cannot keep is the frame's `dataUrl` itself, a
+`data:<mime>;base64,…`, as every frame's was before 0.53.
 Only a provider that takes a picture inside a tool result is given one
 (Anthropic, OpenAI); OpenRouter refuses such a message outright, so on any
 other provider the model reads the placeholder line and the frame still

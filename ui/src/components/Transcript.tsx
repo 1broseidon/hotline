@@ -1079,7 +1079,7 @@ const Row = memo(function Row({
 			return <AsideLine aside={event} personaId={personaId} here={thread} people={people} onOpenThread={onOpenThread} />;
 
 		case "computer_frame":
-			return <ComputerFrame eventId={event.id} dataUrl={event.dataUrl} />;
+			return <ComputerFrame personaId={personaId} eventId={event.id} dataUrl={event.dataUrl} whole={event.whole} />;
 
 		/* Older tapes carry a download's progress; it now lives on the
 		 * computer's button, and the conversation never shows it. */

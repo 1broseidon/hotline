@@ -1160,10 +1160,13 @@ pub(super) fn event_of(
             let mut events = vec![event];
             if crate::computer::is_computer_tool(&pending.kind, &pending.title) {
                 for image in images {
+                    // Whole here: its writer keeps the capture as a file
+                    // and puts a thumbnail in its place (`frames.rs`).
                     events.push(TranscriptEvent::ComputerFrame {
                         id: new_id(),
                         ts: now_ms(),
                         data_url: image.data_url(),
+                        whole: None,
                     });
                 }
             }

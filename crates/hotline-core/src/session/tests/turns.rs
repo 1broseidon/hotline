@@ -218,8 +218,107 @@ async fn a_reaction_lands_on_the_last_thing_the_person_said() {
     assert_eq!(events[0]["receipt"], "read", "a reaction keeps the receipt");
 }
 
+/// The capture a computer's tool returned: a screen of 1568 by 882, light
+/// with dark marks, as a PNG in base64.
+pub(super) fn screen_capture() -> String {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let page = image::RgbImage::from_fn(1568, 882, |x, y| {
+        if (y % 18 < 11) && (x * 31 + y * 17) % 13 < 7 {
+            image::Rgb([30, 30, 34])
+        } else {
+            image::Rgb([246, 246, 243])
+        }
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    page.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    BASE64_STANDARD.encode(png.into_inner())
+}
+
+pub(super) fn computer_turn(image: crate::driver::ToolImage) -> Vec<Update> {
+    vec![
+        Update::ToolCall {
+            call_id: "c1".to_string(),
+            title: "computer__capture".to_string(),
+            kind: "computer__capture".to_string(),
+        },
+        Update::ToolResult {
+            call_id: "c1".to_string(),
+            ok: true,
+            output: format!("the tree\n{}", image.placeholder()),
+            images: vec![image],
+        },
+        Update::Message {
+            kind: MessageKind::Agent,
+            id: "m1".to_string(),
+            text: "That is the screen.".to_string(),
+        },
+        Update::Turn {
+            stop_reason: "end_turn".to_string(),
+            usage: None,
+        },
+    ]
+}
+
+/// A capture is kept as a file beside the conversation, byte for byte, and
+/// its line carries a thumbnail and what the file is; the capture reads
+/// back by the teammate and the line's id, as a sent file does.
 #[tokio::test]
-async fn a_computer_tool_image_lands_a_frame_on_the_tape() {
+async fn a_computer_capture_is_kept_as_a_file_and_its_line_carries_a_thumbnail() {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let capture = screen_capture();
+    let image = crate::driver::ToolImage {
+        data: capture.clone(),
+        mime_type: "image/png".into(),
+    };
+    let room = room(
+        "computer-frame-kept",
+        Fake::new(Scripted::new(computer_turn(image))),
+    );
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "look", None, None).await.unwrap();
+    let events = settled(&room, "ada", 5).await;
+    assert_eq!(
+        kinds(&events),
+        ["user", "tool", "computer_frame", "agent", "turn"]
+    );
+    let frame = &events[2];
+    let thumbnail = frame["dataUrl"].as_str().unwrap();
+    let jpeg = BASE64_STANDARD
+        .decode(thumbnail.strip_prefix("data:image/jpeg;base64,").unwrap())
+        .unwrap();
+    let drawn = image::load_from_memory(&jpeg).unwrap();
+    assert_eq!((drawn.width(), drawn.height()), (330, 186));
+    let bytes = BASE64_STANDARD.decode(&capture).unwrap();
+    assert_eq!(
+        frame["whole"],
+        json!({"mimeType": "image/png", "size": bytes.len(), "width": 1568, "height": 882})
+    );
+    assert!(
+        frame.to_string().len() < 40 * 1024,
+        "the line is {} bytes for a capture of {}",
+        frame.to_string().len(),
+        bytes.len()
+    );
+
+    let id = frame["id"].as_str().unwrap();
+    let mut read = Vec::new();
+    let mut offset = 0;
+    loop {
+        let chunk = crate::sent::read(room.log.root(), "ada", id, offset).unwrap();
+        read.extend(BASE64_STANDARD.decode(&chunk.data).unwrap());
+        match chunk.next {
+            Some(next) => offset = next,
+            None => break,
+        }
+    }
+    assert_eq!(read, bytes, "the capture reads back as it was taken");
+}
+
+/// A capture the desk cannot read as a picture is not lost for want of a
+/// file: its line carries it whole, as every line did before captures were
+/// kept, and nothing is kept for it.
+#[tokio::test]
+async fn a_capture_that_is_no_picture_lands_whole_in_its_frame() {
     let png = "AAAA";
     let image = crate::driver::ToolImage {
         data: png.into(),
@@ -227,28 +326,7 @@ async fn a_computer_tool_image_lands_a_frame_on_the_tape() {
     };
     let room = room(
         "computer-frame",
-        Fake::new(Scripted::new(vec![
-            Update::ToolCall {
-                call_id: "c1".to_string(),
-                title: "computer__capture".to_string(),
-                kind: "computer__capture".to_string(),
-            },
-            Update::ToolResult {
-                call_id: "c1".to_string(),
-                ok: true,
-                output: format!("the tree\n{}", image.placeholder()),
-                images: vec![image],
-            },
-            Update::Message {
-                kind: MessageKind::Agent,
-                id: "m1".to_string(),
-                text: "That is the screen.".to_string(),
-            },
-            Update::Turn {
-                stop_reason: "end_turn".to_string(),
-                usage: None,
-            },
-        ])),
+        Fake::new(Scripted::new(computer_turn(image))),
     );
     room.start("ada").await.unwrap();
     room.prompt("ada", "look", None, None).await.unwrap();
@@ -264,6 +342,9 @@ async fn a_computer_tool_image_lands_a_frame_on_the_tape() {
         .expect("a frame carries a data URL");
     assert!(data_url.starts_with("data:image/png;base64,"), "{data_url}");
     assert!(data_url.ends_with(png), "{data_url}");
+    assert!(events[2].get("whole").is_none());
+    let id = events[2]["id"].as_str().unwrap();
+    assert!(crate::sent::read(room.log.root(), "ada", id, 0).is_err());
 }
 
 #[tokio::test]

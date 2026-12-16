@@ -218,7 +218,16 @@ pub enum TranscriptEvent {
     ComputerFrame {
         id: String,
         ts: i64,
+        /// The picture the line draws: a small JPEG of the capture when
+        /// `whole` says the desk kept the capture itself, or else the whole
+        /// capture, as every frame carried it before 0.53 and as one the
+        /// desk could not keep still does.
         data_url: String,
+        /// The capture as it was taken, kept as a file beside the
+        /// conversation and read with `file.read` by the teammate's id and
+        /// this line's. Absent on a line that carries the whole capture.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whole: Option<WholeCapture>,
     },
     /// The agent asked the human to take an action it cannot — credentials, a
     /// 2FA tap, a CAPTCHA — usually on its computer. Pending renders a card
@@ -793,6 +802,21 @@ pub struct Attachment {
     /// a screenshot shows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+}
+
+/// A computer capture the desk keeps as a file, under
+/// `files/<teammate>/<line id>/`, for its line to name in place of carrying
+/// it: what it is and how big, so the viewer holds its place before it
+/// arrives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct WholeCapture {
+    pub mime_type: String,
+    /// Bytes on disk.
+    pub size: i64,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// A successful file mutation reported by the work's own tool.

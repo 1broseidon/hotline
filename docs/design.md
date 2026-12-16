@@ -359,6 +359,20 @@ those paths. Resending makes a new readback copy. No tape shape or importer
 changes are needed. Copies share the existing kept-file retention policy (no
 automatic cleanup); they are additional storage, including for phone uploads.
 
+A computer capture is kept the same way, from 0.53: byte for byte as
+`files/<teammate>/<line id>/capture.<ext>`, written before its
+`computer_frame` line, whose `dataUrl` is then a JPEG of at most 330 px on its
+longer side (a few kilobytes, three times the 110 px the row draws) and whose
+optional `whole` says the capture's type, bytes and pixels. A capture was
+0.5 to 2 MB of base64 in its line, and a busy tape of them outgrew the 32 MB a
+frame between desks carries. The viewer reads the capture with `file.read`
+by the teammate and the line's id. Every reader of `dataUrl` (an older window,
+the phone) still draws a picture, a reader that does not know `whole` ignores
+it, and a line without it (every one before 0.53, the reference tree's, and
+one whose capture was no picture, was taken on a call's or a pair's thread, or
+could not be written) carries the whole capture and is drawn as it always was.
+No tape is rewritten and the importer needs no change.
+
 Types are defined once in Rust with serde and the TypeScript is generated
 (ts-rs), so the window and the core cannot drift. They are all in the
 `hotline-contract` crate, which depends on no other Hotline crate and which

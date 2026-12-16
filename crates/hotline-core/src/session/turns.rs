@@ -264,6 +264,16 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
         self.awaited && (self.open)()
     }
 
+    /// A work thread, a run and a job's thread are the teammate's alone and
+    /// read wherever its conversation is; a call's and a pair's are not.
+    fn keeps_captures(&self) -> Option<(&std::path::Path, &str)> {
+        matches!(
+            self.seat.thread.kind,
+            ThreadKind::Dm | ThreadKind::Side | ThreadKind::Run | ThreadKind::Job
+        )
+        .then_some((self.threads.room.log.root(), self.seat.persona_id))
+    }
+
     fn keep_written(&self) -> bool {
         self.voice.as_ref().is_some_and(|origin| origin.front)
             || lock(&self.threads.room.posting)

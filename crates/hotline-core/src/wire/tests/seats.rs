@@ -916,6 +916,14 @@ fn a_computer_frame_reaches_the_phone_as_a_small_jpeg_or_not_at_all() {
     let stripped = phone_event(junk);
     assert!(stripped.get("dataUrl").is_none());
     assert_eq!(stripped["mobileTruncated"], true);
+
+    // A frame whose capture the desk kept already carries a thumbnail
+    // smaller than the phone's copy: the phone is sent the line as it is.
+    let kept = json!({
+        "kind": "computer_frame", "id": "f3", "ts": 3, "dataUrl": "data:image/jpeg;base64,/9j/",
+        "whole": {"mimeType": "image/png", "size": 900_000, "width": 1568, "height": 882},
+    });
+    assert_eq!(phone_event(kept.clone()), kept);
 }
 
 #[tokio::test]

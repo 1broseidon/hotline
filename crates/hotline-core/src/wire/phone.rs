@@ -98,7 +98,13 @@ pub(super) fn phone_event(mut event: Value) -> Value {
         event["text"] = json!(format!("{short}\n[Continue reading on desktop]"));
         truncated = true;
     }
-    if let Some(data_url) = event.get("dataUrl").and_then(Value::as_str) {
+    // A frame whose capture the desk kept carries a thumbnail already
+    // smaller than the phone's copy would be, and the phone is sent it as
+    // it is (`sent/capture.rs`).
+    let thumbnail = event.get("whole").is_some();
+    if let Some(data_url) = event.get("dataUrl").and_then(Value::as_str)
+        && !thumbnail
+    {
         if let Some(small) = phone_frame(data_url) {
             event["dataUrl"] = json!(small);
         } else {

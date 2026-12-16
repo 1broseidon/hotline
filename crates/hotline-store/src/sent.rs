@@ -16,6 +16,9 @@
 //! User images have separate, byte-for-byte readback copies under each
 //! message's `user/<attachment index>`. Their original paths remain on the
 //! tape, but readback never reopens them: later edits are not earlier pictures.
+//!
+//! A computer capture is kept the same way, byte for byte, by the id of the
+//! line that shows it ([`capture`]).
 
 use crate::log::{Attached, Log, StreamId};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -27,6 +30,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+pub mod capture;
 pub mod generated;
 pub mod office;
 

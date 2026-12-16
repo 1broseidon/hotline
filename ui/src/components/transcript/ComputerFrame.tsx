@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { WholeCapture } from "../../generated/contract";
 import { platform } from "../../native";
 import { atRest, stir } from "../../rest";
 import { Viewer } from "../../ui/Viewer";
+import { sentUrl } from "../SentFile";
 
 /**
  * What the computer looked like. A thumbnail beside the words, because a
@@ -28,8 +30,21 @@ import { Viewer } from "../../ui/Viewer";
  * (measured, 2.52: every copy a page can make differs from the engine's
  * own thumbnail by 9 of 255 on average, and looks jagged beside it), so a
  * copy there would be a worse thumbnail; WebView2 was not measured.
+ *
+ * All of that is for a line that carries its whole capture, as every line
+ * did before 0.53 and as one still does when the desk could not keep the
+ * capture. Now the desk keeps the capture as a file and the line carries a
+ * thumbnail made for this row (`sent/capture.rs`): that is drawn as it
+ * came, and the capture is read from the desk only when it is pressed
+ * (`KeptFrame`, below).
  */
-export function ComputerFrame({ eventId, dataUrl }: { eventId: string; dataUrl: string }) {
+export function ComputerFrame({ personaId, eventId, dataUrl, whole }: { personaId: string; eventId: string; dataUrl: string; whole?: WholeCapture | undefined }) {
+	if (whole !== undefined) return <KeptFrame personaId={personaId} eventId={eventId} thumbnail={dataUrl} whole={whole} />;
+	return <InlineFrame eventId={eventId} dataUrl={dataUrl} />;
+}
+
+/** A line that carries its whole capture, drawn as described above. */
+function InlineFrame({ eventId, dataUrl }: { eventId: string; dataUrl: string }) {
 	const [open, setOpen] = useState(false);
 	const [pressed, setPressed] = useState(false);
 	const button = useRef<HTMLButtonElement>(null);
@@ -75,6 +90,97 @@ export function ComputerFrame({ eventId, dataUrl }: { eventId: string; dataUrl: 
 				/>
 			</button>
 			{open && whole !== undefined && <Viewer src={whole} alt="The computer's screen at capture" fact="Screen capture" onClose={() => setOpen(false)} />}
+		</>
+	);
+}
+
+/** The whole capture as read from the desk: a URL to draw, or why it could not be read. */
+type Whole = { url: string } | { error: string };
+
+/**
+ * A capture the desk kept as a file. The row draws the line's thumbnail, a
+ * JPEG of a few kilobytes made at three times the row's width, so no copy
+ * is made here and nothing waits for the window to be at rest. A press
+ * reads the capture itself from the desk with `file.read`, as a picture a
+ * teammate sent is read (SentFile.tsx): the viewer shows the thumbnail
+ * until it arrives, and the thumbnail holds the capture from then until the
+ * next press elsewhere, so a drag or the system's Copy Image take the whole
+ * capture, as they do from a line that carries it. A read that failed says
+ * why in the viewer, and the next press tries again.
+ */
+function KeptFrame({ personaId, eventId, thumbnail, whole }: { personaId: string; eventId: string; thumbnail: string; whole: WholeCapture }) {
+	const [open, setOpen] = useState(false);
+	const [pressed, setPressed] = useState(false);
+	/** How many times the capture was asked for since the row was drawn: none until it is pressed. */
+	const [asked, setAsked] = useState(0);
+	const [read, setRead] = useState<Whole | undefined>(undefined);
+	const button = useRef<HTMLButtonElement>(null);
+	/** The press the next click ends already asked: a click from the keyboard has none, and asks itself. */
+	const pressAsked = useRef(false);
+	const ask = () => {
+		if (asked > 0 && (read === undefined || "url" in read)) return;
+		setRead(undefined);
+		setAsked((times) => times + 1);
+	};
+	useEffect(() => {
+		if (asked === 0) return;
+		let gone = false;
+		sentUrl(personaId, eventId, 0).then(
+			(url) => {
+				if (!gone) setRead({ url });
+			},
+			(failure: unknown) => {
+				if (!gone) setRead({ error: failure instanceof Error ? failure.message : String(failure) });
+			},
+		);
+		return () => {
+			gone = true;
+		};
+	}, [personaId, eventId, asked]);
+	useEffect(() => {
+		if (!pressed) return;
+		const elsewhere = (event: PointerEvent) => {
+			if (!button.current?.contains(event.target as Node | null)) setPressed(false);
+		};
+		document.addEventListener("pointerdown", elsewhere, true);
+		return () => document.removeEventListener("pointerdown", elsewhere, true);
+	}, [pressed]);
+	const url = read !== undefined && "url" in read ? read.url : undefined;
+	const error = read !== undefined && "error" in read ? read.error : undefined;
+	return (
+		<>
+			<button
+				ref={button}
+				type="button"
+				className="picture-open mt-2 block w-28 overflow-hidden rounded-md border border-line bg-raised p-0 text-left"
+				title="Open the capture"
+				onPointerDown={() => {
+					setPressed(true);
+					pressAsked.current = true;
+					ask();
+				}}
+				onClick={() => {
+					if (!pressAsked.current) ask();
+					pressAsked.current = false;
+					setOpen(true);
+				}}
+			>
+				<img
+					src={pressed && url !== undefined ? url : thumbnail}
+					style={{ aspectRatio: `${whole.width} / ${whole.height}` }}
+					alt="The computer's screen at capture"
+					className="block w-full"
+				/>
+			</button>
+			{open && (
+				<Viewer
+					src={url ?? thumbnail}
+					alt="The computer's screen at capture"
+					fact={read === undefined ? "Screen capture · Loading…" : "Screen capture"}
+					onClose={() => setOpen(false)}
+					actions={error !== undefined ? <span className="sent-error">{`Couldn't load the full capture. ${error}`}</span> : undefined}
+				/>
+			)}
 		</>
 	);
 }

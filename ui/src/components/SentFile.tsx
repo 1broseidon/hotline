@@ -377,9 +377,10 @@ const pictureKey = (personaId: string, eventId: string, index: number, edge?: nu
  * file never changes, so it is read once and the URL kept: switching back to a
  * teammate draws their pictures at once, and a URL is only let go when it is
  * the least recently asked for. A failed read is forgotten, so the next ask
- * tries again.
+ * tries again. A computer capture the desk kept is read the same way, by its
+ * line (transcript/ComputerFrame.tsx).
  */
-function sentUrl(personaId: string, eventId: string, index: number, edge?: number): Promise<string> {
+export function sentUrl(personaId: string, eventId: string, index: number, edge?: number): Promise<string> {
 	const key = pictureKey(personaId, eventId, index, edge);
 	const known = pictures.get(key);
 	if (known !== undefined) {

@@ -52,6 +52,7 @@ use crate::voice::spoken::Shown;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Weak};
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -122,6 +123,15 @@ pub(super) trait Witness {
 
     /// One event of the turn, and whether it came of a permission request.
     fn write(&mut self, event: TranscriptEvent, asked: bool);
+
+    /// The desk's folder and the teammate a computer capture of this turn is
+    /// kept for, as a file beside its line with a thumbnail in the line
+    /// ([`super::frames`]). None writes the capture whole in its line: a
+    /// stream whose readers are not the teammate's (a call's, which no
+    /// phone reads, or a pair's, which two teammates share).
+    fn keeps_captures(&self) -> Option<(&Path, &str)> {
+        None
+    }
 
     /// A look at the lines waiting behind the turn, between one update and the
     /// next, for a kind whose person can steer a turn in flight: whether a
@@ -284,6 +294,16 @@ pub(super) async fn drive_updates(
                 witness.said_on_call(),
                 witness.keep_written(),
             ) {
+                let keeper = matches!(event, TranscriptEvent::ComputerFrame { .. })
+                    .then(|| witness.keeps_captures())
+                    .flatten()
+                    .map(|(root, persona_id)| (root.to_path_buf(), persona_id.to_string()));
+                let event = match keeper {
+                    Some((root, persona_id)) => {
+                        super::frames::kept(&root, &persona_id, event).await
+                    }
+                    None => event,
+                };
                 match &event {
                     TranscriptEvent::Agent { text, .. } => {
                         driven.replies.push(text.clone());
@@ -552,14 +572,15 @@ impl Room {
                 let Some(room) = room.upgrade() else {
                     break;
                 };
-                room.harness_report(&persona_id, &thread, &mut runs, report);
+                room.harness_report(&persona_id, &thread, &mut runs, report)
+                    .await;
                 after(runs.values().map(|run| run.running.title.clone()).collect());
             }
             after(Vec::new());
         });
     }
 
-    fn harness_report(
+    async fn harness_report(
         self: &Arc<Self>,
         persona_id: &str,
         thread: &ThreadId,
@@ -668,6 +689,7 @@ impl Room {
                 for update in run.voice.step(update, false) {
                     for event in event_of(update, &mut run.in_flight, false, false) {
                         run.told = None;
+                        let event = super::frames::kept(self.log.root(), persona_id, event).await;
                         self.threads().write(
                             &ThreadId::run(&run.running.run_id),
                             persona_id,
@@ -691,19 +713,20 @@ impl Room {
                     SubagentStatus::Failed => End::Failed,
                     SubagentStatus::Running | SubagentStatus::Cancelled => End::Cancelled,
                 };
-                self.end_harness_run(persona_id, runs, &child, end);
+                self.end_harness_run(persona_id, runs, &child, end).await;
             }
             // Over, with no word of how: idle, which no run of Hotline's own
             // ends as, so every surface can say it ended and claim no more.
             SubagentReport::Unsaid { child } => {
-                self.end_harness_run(persona_id, runs, &child, End::Idle);
+                self.end_harness_run(persona_id, runs, &child, End::Idle)
+                    .await;
             }
         }
     }
 
     /// A harness's run, ended as `end`: what it still had in hand written to
     /// its stream, and its link closed.
-    fn end_harness_run(
+    async fn end_harness_run(
         self: &Arc<Self>,
         persona_id: &str,
         runs: &mut HashMap<String, HarnessRun>,
@@ -744,6 +767,7 @@ impl Room {
         }
         for update in run.voice.finish(false) {
             for event in event_of(update, &mut run.in_flight, false, false) {
+                let event = super::frames::kept(self.log.root(), persona_id, event).await;
                 self.threads()
                     .write(&ThreadId::run(&run_id), persona_id, &event);
             }

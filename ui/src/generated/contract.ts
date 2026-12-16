@@ -4736,7 +4736,20 @@ teammateAsk?: TeammateAsk, } | { "kind": "plan", id: string, ts: number, entries
 /**
  * How long the pull took, once it is done.
  */
-elapsedMs?: number, } | { "kind": "computer_frame", id: string, ts: number, dataUrl: string, } | { "kind": "human_action", 
+elapsedMs?: number, } | { "kind": "computer_frame", id: string, ts: number, 
+/**
+ * The picture the line draws: a small JPEG of the capture when
+ * `whole` says the desk kept the capture itself, or else the whole
+ * capture, as every frame carried it before 0.53 and as one the
+ * desk could not keep still does.
+ */
+dataUrl: string, 
+/**
+ * The capture as it was taken, kept as a file beside the
+ * conversation and read with `file.read` by the teammate's id and
+ * this line's. Absent on a line that carries the whole capture.
+ */
+whole?: WholeCapture, } | { "kind": "human_action", 
 /**
  * The call that raised this card in the home chat.
  */
@@ -5362,5 +5375,17 @@ teammates: number,
  * welcome: it has been through setup once already.
  */
 setUp: boolean, };
+
+/**
+ * A computer capture the desk keeps as a file, under
+ * `files/<teammate>/<line id>/`, for its line to name in place of carrying
+ * it: what it is and how big, so the viewer holds its place before it
+ * arrives.
+ */
+export type WholeCapture = { mimeType: string, 
+/**
+ * Bytes on disk.
+ */
+size: number, width: number, height: number, };
 
 export type WorkingOn = { title: string, lastTurnAt: string | null, };

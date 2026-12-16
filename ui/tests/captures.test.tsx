@@ -138,7 +138,7 @@ afterEach(async () => {
 	await teardown();
 });
 
-const draw = (...names: string[]) => act(async () => root.render(names.map((name) => <ComputerFrame key={name} eventId={name} dataUrl={png} />)));
+const draw = (...names: string[]) => act(async () => root.render(names.map((name) => <ComputerFrame key={name} personaId="ada" eventId={name} dataUrl={png} />)));
 const thumbnails = () => [...container.querySelectorAll(".picture-open img")] as unknown as HTMLImageElement[];
 const thumbnail = () => thumbnails()[0]!;
 /** What a URL is a URL of: the capture as it came, or a copy of it and how big. */
@@ -330,5 +330,109 @@ describe("the whole capture is drawn only where it is asked for", () => {
 		await act(async () => (container.querySelector(".picture-open") as unknown as HTMLElement).click());
 		expect(whatIs(document.querySelector(".viewer img")?.getAttribute("src") ?? null)).toBe("the capture");
 		expect(thumbnail().getAttribute("src")).toBe(copy);
+	});
+});
+
+// A capture the desk kept as a file (sent/capture.rs): its line carries a
+// thumbnail made for the row and says what the capture is, and the capture
+// is read from the desk by its line, as a teammate's picture is.
+describe("a line whose capture the desk kept", () => {
+	const thumbnailUrl = "data:image/jpeg;base64,/9j/4AAQ";
+	const whole = { mimeType: "image/png", size: 12, width: 1568, height: 882 };
+	/** The capture's bytes, as the desk reads them out: twelve, so its URL is told from the inline capture's eight. */
+	const captureBytes = "capture-1568";
+	let reads: Record<string, unknown>[];
+	/** How the desk answers the next read: the capture, or a refusal in its words. */
+	let answer: (params: Record<string, unknown>) => Promise<unknown>;
+
+	beforeEach(async () => {
+		reads = [];
+		answer = async () => ({ name: "capture.png", mimeType: "image/png", size: 12, offset: 0, data: btoa(captureBytes) });
+		const { wire } = await import("../src/wire");
+		spyOn(wire, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
+			reads.push({ cmd, ...params });
+			return answer(params);
+		}) as unknown as typeof wire.command);
+	});
+
+	const drawKept = (eventId: string) =>
+		act(async () => root.render(<ComputerFrame personaId="ada" eventId={eventId} dataUrl={thumbnailUrl} whole={whole} />));
+	const viewed = () => document.querySelector(".viewer img")?.getAttribute("src") ?? null;
+	const fact = () => document.querySelector(".viewer .open-band-fact")?.textContent ?? null;
+	const failure = () => document.querySelector(".viewer .sent-error")?.textContent ?? null;
+	const isCapture = async (url: string | null) => (await urls.get(url ?? "")?.text()) === captureBytes;
+
+	test("draws the thumbnail the line carries, in the capture's shape, and asks the desk for nothing until it is pressed", async () => {
+		await drawKept("k1");
+		expect(thumbnail().getAttribute("src")).toBe(thumbnailUrl);
+		expect(thumbnail().style.aspectRatio).toBe("1568 / 882");
+		await after(2_000);
+		// No copy is made of a thumbnail made for the row, and nothing was read.
+		expect(thumbnail().getAttribute("src")).toBe(thumbnailUrl);
+		expect(decoded).toEqual([]);
+		expect(drawn).toEqual([]);
+		expect(reads).toEqual([]);
+	});
+
+	test("pressed, the capture is read by the teammate and the line; the viewer shows the thumbnail until it arrives, then the capture, which the pressed thumbnail holds too", async () => {
+		let arrive = () => {};
+		answer = (params) =>
+			new Promise((done) => {
+				arrive = () => done({ name: "capture.png", mimeType: "image/png", size: 12, offset: params["offset"], data: btoa(captureBytes) });
+			});
+		await drawKept("k2");
+		const button = container.querySelector(".picture-open")!;
+		await press(button);
+		await act(async () => (button as unknown as HTMLElement).click());
+		expect(reads).toEqual([{ cmd: "file.read", personaId: "ada", eventId: "k2", index: 0, offset: 0 }]);
+		expect(viewed()).toBe(thumbnailUrl);
+		expect(fact()).toBe("Screen capture · Loading…");
+
+		await act(async () => arrive());
+		await turns();
+		expect(await isCapture(viewed())).toBe(true);
+		expect(fact()).toBe("Screen capture");
+		// Pressed, the thumbnail holds the capture, so a drag or Copy Image take it.
+		expect(await isCapture(thumbnail().getAttribute("src"))).toBe(true);
+		expect(reads.length).toBe(1);
+
+		// A press elsewhere gives the row its thumbnail back; the viewer keeps the capture.
+		await press(document.querySelector(".viewer img")!);
+		expect(thumbnail().getAttribute("src")).toBe(thumbnailUrl);
+		expect(await isCapture(viewed())).toBe(true);
+	});
+
+	test("a capture the desk cannot hand over says so in plain words, keeps the thumbnail, and is asked for again at the next press", async () => {
+		answer = async () => {
+			throw new Error("The connection to Hotline dropped.");
+		};
+		await drawKept("k3");
+		const button = container.querySelector(".picture-open")!;
+		await press(button);
+		await act(async () => (button as unknown as HTMLElement).click());
+		await turns();
+		// One read for the press and the click that follows it.
+		expect(reads.length).toBe(1);
+		expect(failure()).toBe("Couldn't load the full capture. The connection to Hotline dropped.");
+		expect(viewed()).toBe(thumbnailUrl);
+		expect(fact()).toBe("Screen capture");
+		expect(thumbnail().getAttribute("src")).toBe(thumbnailUrl);
+
+		answer = async () => ({ name: "capture.png", mimeType: "image/png", size: 12, offset: 0, data: btoa(captureBytes) });
+		await press(button);
+		await turns();
+		expect(reads.length).toBe(2);
+		expect(failure()).toBeNull();
+		expect(await isCapture(viewed())).toBe(true);
+	});
+
+	test("a line that carries its whole capture is drawn as it always was, and nothing is read from the desk", async () => {
+		await draw("old");
+		await after(1_000);
+		expect(whatIs(thumbnail().getAttribute("src"))).toBe("a copy");
+		await press(container.querySelector(".picture-open")!);
+		await act(async () => (container.querySelector(".picture-open") as unknown as HTMLElement).click());
+		expect(whatIs(viewed())).toBe("the capture");
+		expect(reads).toEqual([]);
 	});
 });

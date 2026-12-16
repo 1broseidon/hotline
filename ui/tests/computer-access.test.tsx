@@ -132,7 +132,7 @@ test("each desk of the Space has the row and picker, read and changed on that de
 	expect(await pick("Powerhouse", "Always allow")).toEqual(["Always allow", "Ask every time", "Never allow"]);
 	expect(sent).toEqual([]);
 	expect(container.textContent).toContain("Always allow on Powerhouse?");
-	expect(container.textContent).toContain("That includes Hotline's own keys on this server.");
+	expect(container.textContent).toContain("That includes Hotline’s own keys on this server.");
 	expect(container.textContent).toContain("run commands as worker");
 	expect(document.activeElement?.textContent).toBe("Cancel");
 	await press("Cancel");
@@ -356,7 +356,7 @@ test("the card says who wants to work where, shows all that would run, and each 
 	expect(buttons()).toEqual(["Deny", "Allow once", "Always allow"]);
 	await act(async () => [...container.querySelectorAll("button")].find((key) => key.textContent === "Always allow")!.click());
 	expect(container.textContent).toContain("With Whole machine it can run commands as worker");
-	expect(container.textContent).toContain("That includes Hotline's own keys on this server.");
+	expect(container.textContent).toContain("That includes Hotline’s own keys on this server.");
 	await act(async () => container.querySelectorAll<HTMLButtonElement>(".card-actions button")[1]!.click());
 	await act(async () => new Promise((done) => setTimeout(done, 0)));
 	expect(sent.at(-1)).toEqual({ desk: "mini", cmd: "desks.answer", params: { ask: "far", answer: "always" } });

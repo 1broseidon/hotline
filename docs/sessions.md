@@ -672,18 +672,12 @@ are [security.md](security.md#grant-lifecycle).
 
 ### When work comes back
 
-Work that comes back to a teammate nobody is waiting on is handed over
-with one line of Hotline's own (`session/returns.rs`), after what came back:
-that it came back by itself, so the turn is quiet and what the teammate
-writes in it does not reach the person's chat ([A quiet return](#a-quiet-return)),
-that the person is on their phone when their last line came from it, how
-many messages the teammate has sent since the person last wrote (left out
-when none), and then the rule: to reach them, post once with
-`post_to_chat` (the job they gave it is done and what they have now, a
-decision that is theirs, a failure that matters to them), otherwise write
-nothing, and the person's own answer gets a reaction before the work. The
-facts are read off the thread when the line is said; nothing else in it
-varies. It goes with:
+When work comes back, Hotline names who it belongs to (`session/returns.rs`).
+For the person's work the teammate ends with the result, which reaches
+the chat once. A colleague gets the answer in the inbox. The person's
+chat stays quiet for that work unless the teammate explicitly posts a
+decision or problem for them. The note includes whether the last message
+came from a phone and how many replies have followed it. It goes with
 
 - a line of Hotline's that begins a turn (`Wired::back`): a command left
   running that ended, the lines that wake an idle main conversation or work
@@ -718,7 +712,7 @@ asking the model, on either agent:
 - a line of Hotline's that work came back begins (`Wired::back`): a command
   left running that ended, the asides' wake (`asides.rs`, whose line says
   the turn is quiet), a thread's post that wakes the main conversation
-  (`post.rs`, whose line says to tell the person with `post_to_chat`);
+  (`post.rs`, whose line asks for the result);
 - work an agent on another program began by itself between turns
   (`Wired::unprompted`, opened when output arrives with no prompt of
   Hotline's out, `driver/acp/translate.rs`): Claude Code waking for its own
@@ -836,9 +830,9 @@ on it. Words the agent meant only for its own books, when they are the last
 it wrote, reach the chat too: there is no telling them apart without
 reading them, and a lost report is the worse mistake.
 
-Hotline's note still tells the agent that its reply does not reach the
-chat and to post once; an agent that heard it and posted is heard once, and
-one that never heard it is heard by its report.
+A tool update with the id of a running call updates its entry in place.
+It starts no new work and leaves the report intact, even if its title
+changes while the report is being written.
 
 ### A turn left open for its subagents
 
@@ -957,10 +951,12 @@ The tape keeps the words alone; the time is already the event's `ts`.
 
 A person's message also says which of their apps wrote it, when the door it
 came in at knows: `[Fri 2 Oct 2026, 16:20 · desktop] …` for the desktop app
-on this machine (the local wire seat), `· phone` for a paired device (the
-phone, or another desk reaching this one). A voice call's turns carry the app
-the call was started from. The tape stores it as the user event's `client`,
-which no client draws, so a restart's rebuilt history keeps it too. The
+on this machine, `· desktop, from A's window` for a desktop owner on
+desk A, and `· phone` for a phone or an older untyped pairing. The socket
+supplies the origin. A call keeps the origin it started with. User events
+keep `client` and, for another desktop, the optional `clientDesk` name so
+a retry or replay keeps the original location. Only the local window
+can open the person's browser here. The
 preamble's clock sentence tells the agent what each means and to act on it
 without saying so: at the desktop, "my browser" is this machine's default
 browser, opened with the Hotline tool `open_link` (the system opener:

@@ -570,7 +570,13 @@ impl Witness for Heard<'_> {
         // A report is what the turn says after its work: a tool that does
         // work, or a park, starts the next stretch of it.
         match update {
-            Update::ToolCall { title, kind, .. } if !super::narration::keeps_books(title, kind) => {
+            Update::ToolCall {
+                call_id,
+                title,
+                kind,
+            } if !in_flight.contains_key(call_id)
+                && !super::narration::keeps_books(title, kind) =>
+            {
                 self.report.clear();
             }
             Update::Parked => self.report.clear(),

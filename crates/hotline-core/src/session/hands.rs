@@ -302,7 +302,12 @@ impl UserCall<'_> {
             Ok(Ok(result)) => result,
             // Gone while it was asked: say what stands now.
             Ok(Err(e)) if e == OFFLINE => {
-                return cannot(self.room.desk_standing(id).err().unwrap_or(WHY_SILENT));
+                return cannot(
+                    self.room
+                        .desk_standing(id)
+                        .err()
+                        .unwrap_or("The connection changed while checking this desk. Try again."),
+                );
             }
             Ok(Err(_)) => return cannot(WHY_REFUSED),
             Err(_) => return cannot(WHY_SILENT),

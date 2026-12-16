@@ -36,8 +36,13 @@ pub(crate) fn opening(starter: Starter<'_>, owner: &WorkFor) -> String {
         Starter::Quick => "a colleague sent you a quick message",
     };
     match owner {
+        WorkFor::Person if matches!(starter, Starter::Aside | Starter::Inbox | Starter::Quick) => {
+            format!(
+                "Hotline: {start}. This work is for the person. Your reply stays out of their chat. Post only if they need to know."
+            )
+        }
         WorkFor::Person => format!(
-            "Hotline: {start}. This work is for the person. Your reply does not reach their chat. Post once if their work is done, a decision is theirs, or a failure matters to them."
+            "Hotline: {start}. This work is for the person. The person sees your final report once, so write the result and nothing after it."
         ),
         WorkFor::Colleague { name, item } => {
             let item = super::inbox::short(item);
@@ -51,7 +56,7 @@ pub(crate) fn opening(starter: Starter<'_>, owner: &WorkFor) -> String {
             } else {
                 (
                     "when it is done, give it as the item's `answer` in `update_inbox`, which closes it",
-                    " Post to the person only for a decision that is theirs or a problem only they can fix.",
+                    " Your reply stays out of the person's chat. Post only for a decision that is theirs or a problem only they can fix.",
                 )
             };
             format!(

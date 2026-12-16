@@ -745,6 +745,11 @@ The inbox's quiet turns, pick-ups, asides' wakes and a colleague's work stay
 silent, a post stays the turn's one say, and the rule reads position, not
 words ([sessions.md](sessions.md#a-quiet-return)).
 
+Each line from the person carries the authenticated socket's app. A
+remote desktop also records its name in the optional `clientDesk` field
+on the user event. Old tapes and untyped pairings keep their old meaning.
+Only a local desktop line permits opening a browser on this machine.
+
 The bar is never bare while the teammate works (George, 2026-11-13). A
 mark with no words beside it read as broken, most of all through a long wait
 on a helper, and most turns on every harness declare nothing. So the words

@@ -106,7 +106,7 @@ async fn running_process_that_ends_on_its_own_wakes_the_teammate_once() {
     // turn is quiet, and the one message the teammate has sent since the
     // person wrote.
     assert!(
-        said.contains("Hotline: your command came back. This work is for the person. Your reply does not reach their chat."),
+        said.contains("Hotline: your command came back. This work is for the person. The person sees your final report once, so write the result and nothing after it."),
         "{said}"
     );
     assert!(

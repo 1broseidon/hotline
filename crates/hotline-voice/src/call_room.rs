@@ -9,10 +9,17 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 tokio::task_local! { pub static VOICE_COMMAND: (); }
-tokio::task_local! { pub static PROMPT_CLIENT: hotline_contract::Client; }
+/// Set by the authenticated socket, carried across spawned calls and sends.
+#[derive(Clone)]
+pub struct PromptClient {
+    pub app: hotline_contract::Client,
+    pub desk: Option<String>,
+}
 
-pub fn prompt_client() -> Option<hotline_contract::Client> {
-    PROMPT_CLIENT.try_with(|client| *client).ok()
+tokio::task_local! { pub static PROMPT_CLIENT: PromptClient; }
+
+pub fn prompt_client() -> Option<PromptClient> {
+    PROMPT_CLIENT.try_with(Clone::clone).ok()
 }
 
 /// Where the person's words went in the teammate's session.

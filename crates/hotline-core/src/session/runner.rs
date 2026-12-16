@@ -220,6 +220,11 @@ pub(super) async fn drive_updates(
         }
         // Only a turn's end and a park ask whether anybody waits on it.
         let (batch, done) = match received {
+            // An ACP title or path update is still the same tool. It must
+            // reach the tape without demoting a held report to narration.
+            Some(update) if matches!(&update, Update::ToolCall { call_id, .. } if in_flight.contains_key(call_id)) => {
+                (vec![update], false)
+            }
             Some(update) => {
                 let ends = matches!(update, Update::Turn { .. } | Update::Parked);
                 (voice.step(update, ends && witness.awaited()), false)
@@ -390,6 +395,7 @@ impl Room {
                 ring: None,
                 receipt: None,
                 client: None,
+                client_desk: None,
             },
         );
         let outcome = match self.run_to_end(&spec, &cancel, &mut running).await {
@@ -601,6 +607,7 @@ impl Room {
                             ring: None,
                             receipt: None,
                             client: None,
+                            client_desk: None,
                         },
                     );
                 }
@@ -642,6 +649,7 @@ impl Room {
                         ring: None,
                         receipt: None,
                         client: None,
+                        client_desk: None,
                     },
                 );
             }

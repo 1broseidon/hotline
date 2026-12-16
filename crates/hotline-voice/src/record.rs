@@ -44,7 +44,7 @@ pub(super) struct Record {
     room: Arc<dyn CallRoom>,
     thread: hotline_contract::ThreadId,
     persona: Option<String>,
-    client: Option<hotline_contract::Client>,
+    client: Option<crate::call_room::PromptClient>,
 }
 
 impl Record {
@@ -89,8 +89,13 @@ impl Record {
             Speaker::Voice => "agent",
         };
         let mut line = json!({"kind": kind, "id": id, "ts": ts, "text": text});
-        if speaker == Speaker::Person {
-            line["client"] = json!(self.client);
+        if speaker == Speaker::Person
+            && let Some(client) = &self.client
+        {
+            line["client"] = json!(client.app);
+            if let Some(desk) = &client.desk {
+                line["clientDesk"] = json!(desk);
+            }
         }
         self.line(&line);
     }

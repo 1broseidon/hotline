@@ -550,6 +550,12 @@ pub(super) fn stamped(heard: &str) -> String {
     let stamp = stamp
         .strip_suffix(" · desktop")
         .or_else(|| stamp.strip_suffix(" · phone"))
+        .or_else(|| {
+            stamp
+                .strip_suffix("'s window")?
+                .split_once(" · desktop, from ")
+                .map(|(date, _)| date)
+        })
         .unwrap_or(stamp);
     assert!(
         chrono::NaiveDateTime::parse_from_str(stamp, "%a %d %b %Y, %H:%M").is_ok(),

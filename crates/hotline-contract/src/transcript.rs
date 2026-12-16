@@ -58,6 +58,10 @@ pub enum TranscriptEvent {
         /// right one.
         #[serde(skip_serializing_if = "Option::is_none")]
         client: Option<Client>,
+        /// Present only for another desk's window. A local desktop has no name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        client_desk: Option<String>,
     },
     Agent {
         id: String,
@@ -850,7 +854,7 @@ pub enum RingIntent {
 /// been handed it. Delivery to a machine is not the interesting fact and is
 /// deliberately not a rung.
 /// Which of the person's apps a message was written in: the desktop app on
-/// this desk's own machine, or their phone.
+/// this desk or another one, or their phone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "contract.ts")]

@@ -931,7 +931,10 @@ async fn a_link_opens_only_for_a_person_at_this_computer() {
     room.start("ada").await.unwrap();
     crate::wire::commands::PROMPT_CLIENT
         .scope(
-            crate::contract::Client::Phone,
+            crate::wire::commands::PromptClient {
+                app: crate::contract::Client::Phone,
+                desk: None,
+            },
             room.prompt("ada", "open ketch.run", None, None),
         )
         .await
@@ -956,7 +959,10 @@ async fn a_named_browser_this_computer_lacks_opens_nothing_and_says_so() {
     room.start("ada").await.unwrap();
     crate::wire::commands::PROMPT_CLIENT
         .scope(
-            crate::contract::Client::Desktop,
+            crate::wire::commands::PromptClient {
+                app: crate::contract::Client::Desktop,
+                desk: None,
+            },
             room.prompt("ada", "open ketch.run in Zorblax", None, None),
         )
         .await

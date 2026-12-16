@@ -504,7 +504,12 @@ impl Room {
         self.dispatch_in_chapter(
             session,
             Wired {
-                text: timed_from(line.ts, line.client, &line.text),
+                text: timed_from(
+                    line.ts,
+                    line.client,
+                    line.client_desk.as_deref(),
+                    &line.text,
+                ),
                 attachments: line.attachments,
                 retry: true,
                 ..Wired::words(String::new())
@@ -558,7 +563,8 @@ impl Room {
                 scheduled: None,
                 ring: None,
                 receipt: Some(Receipt::Sent),
-                client,
+                client: client.as_ref().map(|c| c.app),
+                client_desk: client.as_ref().and_then(|c| c.desk.clone()),
             },
         );
         send_trace::step("line");
@@ -567,7 +573,12 @@ impl Room {
         if !posts.is_empty() {
             wire.text = super::post::posted_since(&posts, &wire.text);
         }
-        wire.text = timed_from(ts, client, &wire.text);
+        wire.text = timed_from(
+            ts,
+            client.as_ref().map(|c| c.app),
+            client.as_ref().and_then(|c| c.desk.as_deref()),
+            &wire.text,
+        );
         wire.said = Some(id);
         self.dispatch_in_chapter(session.clone(), wire);
         self.show_inbox_activity(session);
@@ -625,6 +636,7 @@ impl Room {
             ring,
             receipt,
             client,
+            client_desk,
         } = serde_json::from_value::<TranscriptEvent>(line.clone())
             .map_err(|error| format!("The last message could not be read: {error}"))?
         else {
@@ -650,6 +662,7 @@ impl Room {
                 ring,
                 receipt,
                 client,
+                client_desk,
             },
         );
         Ok(())
@@ -675,7 +688,10 @@ impl Room {
             .iter()
             .rev()
             .find(|event| event["kind"] == "user" && event.get("scheduled").is_none())
-            .is_some_and(|event| event.get("client").and_then(Value::as_str) == Some("desktop"));
+            .is_some_and(|event| {
+                event.get("client").and_then(Value::as_str) == Some("desktop")
+                    && event.get("clientDesk").is_none()
+            });
         if !here {
             return Err("The person is not at this computer, so nothing was opened. Put the link in your reply instead.".into());
         }
@@ -897,6 +913,7 @@ pub(super) fn said(events: &[Value]) -> Vec<Said> {
                     event
                         .get("client")
                         .and_then(|client| serde_json::from_value(client.clone()).ok()),
+                    event.get("clientDesk").and_then(Value::as_str),
                     &text,
                 ),
                 None => text,

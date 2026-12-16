@@ -298,7 +298,9 @@ pub(crate) fn clock(open_link: bool) -> String {
     } else {
         CLOCK_DESKTOP_WITHOUT_OPEN_LINK
     };
-    format!("{CLOCK_OPENS} {desktop} {CLOCK_PHONE}")
+    format!(
+        "{CLOCK_OPENS} {desktop} When `desktop` names another desk's window, the person is at that desk. They cannot see this screen. Return links and files here and never open their browser on this computer. {CLOCK_PHONE}"
+    )
 }
 
 const CLOCK_OPENS: &str = "Every message you get opens with the local day and time it was sent, in brackets, like [Thu 24 Sep 2026, 15:12]: that is how you know the date and the hour. Do not open your own messages with one. The brackets may also say where the person wrote from.";

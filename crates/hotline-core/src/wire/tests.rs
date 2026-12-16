@@ -1397,6 +1397,7 @@ async fn remote_control_answer(
 ) -> Value {
     let (tx, mut frames) = mpsc::unbounded_channel();
     let outbox = Outbox {
+        client_desk: None,
         call_owner: "desk".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
@@ -1511,3 +1512,18 @@ fn snapshot_for_seat(log: &Log, stream: &StreamId, seat: Seat, threads2: bool) -
 }
 
 mod concurrency;
+
+#[test]
+fn the_authenticated_seat_supplies_the_origin_per_message() {
+    use crate::contract::Client;
+    for (seat, app, name) in [
+        (Seat::Desk, Client::Desktop, None),
+        (Seat::DesktopOwner, Client::Desktop, Some("A")),
+        (Seat::PhoneOwner, Client::Phone, None),
+        (Seat::Phone, Client::Phone, None),
+        (Seat::Owner, Client::Phone, None),
+    ] {
+        let origin = socket::prompt_origin(seat, Some("A"));
+        assert_eq!((origin.app, origin.desk.as_deref()), (app, name));
+    }
+}

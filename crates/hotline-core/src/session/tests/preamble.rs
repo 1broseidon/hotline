@@ -279,7 +279,10 @@ async fn a_line_says_which_app_wrote_it_to_the_teammate_and_not_the_tape() {
     room.start("ada").await.unwrap();
     crate::wire::commands::PROMPT_CLIENT
         .scope(
-            crate::contract::Client::Phone,
+            crate::wire::commands::PromptClient {
+                app: crate::contract::Client::Phone,
+                desk: None,
+            },
             room.prompt("ada", "run it in the browser", None, None),
         )
         .await
@@ -320,10 +323,10 @@ fn a_stamp_names_the_app_only_when_it_is_known() {
         .unwrap()
         .timestamp_millis();
     assert_eq!(
-        timed_from(at, Some(crate::contract::Client::Desktop), "open it"),
+        timed_from(at, Some(crate::contract::Client::Desktop), None, "open it"),
         "[Fri 2 Oct 2026, 16:20 · desktop] open it"
     );
-    assert_eq!(timed_from(at, None, "open it"), timed(at, "open it"));
+    assert_eq!(timed_from(at, None, None, "open it"), timed(at, "open it"));
 }
 
 /// A desk browser that is only there: the preamble asks whether one is
@@ -387,4 +390,48 @@ async fn a_session_hears_of_its_desk_browser_only_where_one_is_installed() {
     room.reattach("ada").await.unwrap();
     let windowed = lock(&agents.preambles).last().cloned().unwrap();
     assert!(windowed.contains(SAID), "{windowed}");
+}
+
+#[tokio::test]
+async fn another_desks_window_survives_a_replay_and_cannot_open_this_browser() {
+    let agents = Fake::new(Scripted::new(saying("origin", "Here is the link.")));
+    let prompts = agents.driver.heard.clone();
+    let room = room("remote-window", agents);
+    room.start("ada").await.unwrap();
+    crate::wire::commands::PROMPT_CLIENT
+        .scope(
+            crate::wire::commands::PromptClient {
+                app: crate::contract::Client::Desktop,
+                desk: Some("A".into()),
+            },
+            room.prompt("ada", "open it", None, None),
+        )
+        .await
+        .unwrap();
+    let first = heard(&prompts, 1).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    let suffix = " · desktop, from A's window] open it";
+    assert!(first[0].ends_with(suffix));
+    assert!(
+        said(&tape(&room, "ada"))
+            .iter()
+            .any(|s| matches!(s, Said::User(text) if text.ends_with(suffix)))
+    );
+    let err = room
+        .open_link("ada", "https://example.org", Some("Zorblax Navigator"))
+        .await
+        .unwrap_err();
+    assert!(err.contains("not at this computer"), "{err}");
+    crate::wire::commands::PROMPT_CLIENT
+        .scope(
+            crate::wire::commands::PromptClient {
+                app: crate::contract::Client::Phone,
+                desk: None,
+            },
+            room.prompt("ada", "on my phone", None, None),
+        )
+        .await
+        .unwrap();
+    let second = heard(&prompts, 2).await;
+    assert!(second[1].ends_with(" · phone] on my phone"));
 }

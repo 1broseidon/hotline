@@ -893,6 +893,7 @@ mod receipts {
             ring: None,
             receipt: None,
             client: None,
+            client_desk: None,
         }
     }
 

@@ -2232,7 +2232,7 @@ mod browser_pick_tests {
 /// preamble reads the same every day and stays a cached prefix, and a
 /// chapter that runs past midnight still knows what day it is.
 pub(crate) fn timed(ts: i64, text: &str) -> String {
-    timed_from(ts, None, text)
+    timed_from(ts, None, None, text)
 }
 
 /// The same, naming which of the person's apps wrote it when the door it came
@@ -2242,6 +2242,7 @@ pub(crate) fn timed(ts: i64, text: &str) -> String {
 struct FailedLine {
     ts: i64,
     client: Option<Client>,
+    client_desk: Option<String>,
     text: String,
     attachments: Vec<Attachment>,
 }
@@ -2257,6 +2258,7 @@ fn failed_line(tape: &[Value]) -> Option<FailedLine> {
         text,
         attachments,
         client,
+        client_desk,
         ..
     } = serde_json::from_value(tape[last_user].clone()).ok()?
     else {
@@ -2265,17 +2267,39 @@ fn failed_line(tape: &[Value]) -> Option<FailedLine> {
     Some(FailedLine {
         ts,
         client,
+        client_desk,
         text,
         attachments: attachments.unwrap_or_default(),
     })
 }
 
-pub(crate) fn timed_from(ts: i64, client: Option<Client>, text: &str) -> String {
+pub(crate) fn timed_from(
+    ts: i64,
+    client: Option<Client>,
+    desk: Option<&str>,
+    text: &str,
+) -> String {
     let at = Local
         .timestamp_millis_opt(ts)
         .single()
         .unwrap_or_else(Local::now);
+    let remote;
     let from = match client {
+        Some(Client::Desktop) if let Some(name) = desk => {
+            // Keep a peer's display name inside the timestamp.
+            let name: String = name
+                .chars()
+                .filter(|ch| ch.is_alphanumeric() || " ._-'".contains(*ch))
+                .take(80)
+                .collect();
+            let name = if name.trim().is_empty() {
+                "another desk"
+            } else {
+                name.trim()
+            };
+            remote = format!(" · desktop, from {name}'s window");
+            &remote
+        }
         Some(Client::Desktop) => " · desktop",
         Some(Client::Phone) => " · phone",
         None => "",

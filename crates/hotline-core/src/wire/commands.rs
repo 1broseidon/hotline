@@ -38,11 +38,7 @@ pub(crate) fn threads2() -> bool {
 
 // Set by the door a message came in at, never by the message: which of the
 // person's apps wrote it.
-pub(crate) use hotline_voice::call_room::PROMPT_CLIENT;
-
-pub(crate) fn prompt_client() -> Option<crate::contract::Client> {
-    PROMPT_CLIENT.try_with(|client| *client).ok()
-}
+pub(crate) use hotline_voice::call_room::{PROMPT_CLIENT, PromptClient, prompt_client};
 
 pub(crate) fn from_voice() -> bool {
     VOICE_COMMAND.try_with(|()| ()).is_ok()

@@ -741,7 +741,7 @@ shared: boolean, };
  * been handed it. Delivery to a machine is not the interesting fact and is
  * deliberately not a rung.
  * Which of the person's apps a message was written in: the desktop app on
- * this desk's own machine, or their phone.
+ * this desk or another one, or their phone.
  */
 export type Client = "desktop" | "phone";
 
@@ -4573,7 +4573,11 @@ ring?: RingIntent, receipt?: Receipt,
  * teammate hears it beside the time, so "my browser" means the
  * right one.
  */
-client?: Client, } | { "kind": "agent", id: string, ts: number, 
+client?: Client, 
+/**
+ * Present only for another desk's window. A local desktop has no name.
+ */
+clientDesk?: string, } | { "kind": "agent", id: string, ts: number, 
 /**
  * With a file, the caption, which may be empty.
  */

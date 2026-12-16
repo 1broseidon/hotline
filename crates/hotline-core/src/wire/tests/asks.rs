@@ -57,6 +57,7 @@ pub(super) async fn seat_snapshot(
 ) -> Vec<Value> {
     let (tx, mut frames) = mpsc::unbounded_channel();
     let outbox = Outbox {
+        client_desk: None,
         call_owner: "desk".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),

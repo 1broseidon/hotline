@@ -872,3 +872,19 @@ async fn a_quiet_turn_the_inbox_began_keeps_what_it_ended_on_as_its_path() {
     assert_eq!(said_quietly(&room), REPORT);
     assert_eq!(pushed(&room).await, Vec::<Value>::new());
 }
+
+#[tokio::test]
+async fn a_streaming_commands_progress_cannot_hide_the_report() {
+    let (scripted, unprompted) = Scripted::new(Vec::new()).with_unprompted();
+    let room = room("streamed-report", Fake::new(scripted));
+    pair_a_phone(&room);
+    room.start("ada").await.unwrap();
+    let [call, result] = step("cmd", "cargo test", "bash");
+    let [progress, _] = step("cmd", "cargo test (finishing)", "bash");
+    let work = OwnWork::begin(&room, &unprompted, call).await;
+    work.says([says("finished", &report()), progress, result])
+        .await;
+    work.ends(&room).await;
+    assert_eq!(bubbles(&room), REPORT);
+    assert_eq!(pushed(&room).await.len(), 1);
+}

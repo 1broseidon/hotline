@@ -10,9 +10,24 @@ fn each_row_has_one_opening_line() {
     for (starter, owner, expected) in [
         (Starter::Person, &person, "Your reply is the chat."),
         (
+            Starter::Command,
+            &person,
+            "Hotline: your command came back. This work is for the person. The person sees your final report once, so write the result and nothing after it.",
+        ),
+        (
+            Starter::Thread,
+            &person,
+            "Hotline: a thread of yours reported back. This work is for the person. The person sees your final report once, so write the result and nothing after it.",
+        ),
+        (
+            Starter::Inbox,
+            &person,
+            "Hotline: your inbox woke you. This work is for the person. Your reply stays out of their chat. Post only if they need to know.",
+        ),
+        (
             Starter::Helpers,
             &person,
-            "Hotline: your helpers came back. This work is for the person. Your reply does not reach their chat. Post once if their work is done, a decision is theirs, or a failure matters to them.",
+            "Hotline: your helpers came back. This work is for the person. The person sees your final report once, so write the result and nothing after it.",
         ),
         (
             Starter::Answers("Fritz"),
@@ -27,7 +42,7 @@ fn each_row_has_one_opening_line() {
         (
             Starter::Helpers,
             &colleague,
-            "Hotline: your helpers came back. This work is for Pork Chop (item 6d1b005a), not the person. Your result goes to Pork Chop: when it is done, give it as the item's `answer` in `update_inbox`, which closes it. Post to the person only for a decision that is theirs or a problem only they can fix.",
+            "Hotline: your helpers came back. This work is for Pork Chop (item 6d1b005a), not the person. Your result goes to Pork Chop: when it is done, give it as the item's `answer` in `update_inbox`, which closes it. Your reply stays out of the person's chat. Post only for a decision that is theirs or a problem only they can fix.",
         ),
         (
             Starter::Job {

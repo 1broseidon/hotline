@@ -929,6 +929,7 @@ async fn auth_wire_allows_only_desktop_and_disconnect_revokes_its_owner() {
     };
     let (tx, mut frames) = mpsc::unbounded_channel();
     let outbox = Outbox {
+        client_desk: None,
         call_owner: "desk".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
@@ -1032,6 +1033,7 @@ async fn an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket() {
     };
     let (tx, mut frames) = mpsc::unbounded_channel();
     let outbox = Outbox {
+        client_desk: None,
         call_owner: "phone".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),

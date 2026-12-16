@@ -1100,6 +1100,7 @@ impl Room {
                 ring: None,
                 receipt: None,
                 client: None,
+                client_desk: None,
             },
         );
         // The run before is over: what came back to it and was never heard
@@ -1245,7 +1246,8 @@ impl Room {
                 scheduled: None,
                 ring: None,
                 receipt: None,
-                client,
+                client: client.as_ref().map(|c| c.app),
+                client_desk: client.as_ref().and_then(|c| c.desk.clone()),
             },
         );
         let heard = match standing {
@@ -1260,7 +1262,12 @@ impl Room {
                     return_for: None,
                     said: None,
                     voice: None,
-                    text: timed_from(ts, client, &heard),
+                    text: timed_from(
+                        ts,
+                        client.as_ref().map(|c| c.app),
+                        client.as_ref().and_then(|c| c.desk.as_deref()),
+                        &heard,
+                    ),
                     attachments: attachments.unwrap_or_default(),
                     request: None,
                     from: None,

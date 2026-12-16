@@ -834,6 +834,7 @@ pub(super) fn stamped(event: TranscriptEvent, rung: Receipt) -> TranscriptEvent 
             ring,
             receipt,
             client,
+            client_desk,
         } => TranscriptEvent::User {
             handoff_thread,
             id,
@@ -847,6 +848,7 @@ pub(super) fn stamped(event: TranscriptEvent, rung: Receipt) -> TranscriptEvent 
             ring,
             receipt: Some(higher(receipt, rung)),
             client,
+            client_desk,
         },
         TranscriptEvent::Agent {
             id,

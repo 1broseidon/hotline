@@ -1614,6 +1614,7 @@ impl Room {
             ring,
             receipt,
             client,
+            client_desk,
         } = serde_json::from_value::<TranscriptEvent>(line.clone())
             .map_err(|error| format!("The last message could not be read: {error}"))?
         else {
@@ -1639,6 +1640,7 @@ impl Room {
                 ring,
                 receipt,
                 client,
+                client_desk,
             },
         );
         Ok(())
@@ -1663,7 +1665,10 @@ impl Room {
             .iter()
             .rev()
             .find(|event| event["kind"] == "user")
-            .is_some_and(|event| event.get("client").and_then(Value::as_str) == Some("desktop"));
+            .is_some_and(|event| {
+                event.get("client").and_then(Value::as_str) == Some("desktop")
+                    && event.get("clientDesk").is_none()
+            });
         if !here {
             return Err("The person is not at this computer, so nothing was opened. Put the link in your reply instead.".into());
         }
@@ -1746,7 +1751,8 @@ impl Room {
                 scheduled: None,
                 ring: None,
                 receipt: None,
-                client,
+                client: client.as_ref().map(|c| c.app),
+                client_desk: client.as_ref().and_then(|c| c.desk.clone()),
             },
         );
         let said = side.with_name_news(self, text);
@@ -1762,12 +1768,22 @@ impl Room {
         let text = if voice.is_some() {
             format!(
                 "{}\n\n{}\n\n{}",
-                timed_from(ts, client, &said),
+                timed_from(
+                    ts,
+                    client.as_ref().map(|c| c.app),
+                    client.as_ref().and_then(|c| c.desk.as_deref()),
+                    &said
+                ),
                 interruption,
                 self.call_instruction(&side.thread)
             )
         } else {
-            timed_from(ts, client, &said)
+            timed_from(
+                ts,
+                client.as_ref().map(|c| c.app),
+                client.as_ref().and_then(|c| c.desk.as_deref()),
+                &said,
+            )
         };
         // Speech on a call waits its turn, as it does in the main conversation:
         // the call has its own pace, and words spoken over a turn are not an

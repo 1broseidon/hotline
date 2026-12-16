@@ -20,6 +20,7 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 /// One admitted socket, until either side closes it.
 #[derive(Clone)]
 pub(super) struct Outbox {
+    pub(super) client_desk: Option<String>,
     pub(super) call_owner: String,
     pub(super) pairing_cancel: tokio_util::sync::CancellationToken,
     pub(super) sender: Outgoing,
@@ -203,6 +204,10 @@ where
         (Outgoing::Desk(tx), IncomingOutput::Desk(rx))
     };
     let sender = Outbox {
+        client_desk: phone
+            .as_ref()
+            .filter(|_| seat == Seat::DesktopOwner)
+            .map(crate::remote::Phone::shown_name),
         call_owner: phone
             .as_ref()
             .map_or_else(|| "desk".into(), crate::remote::Phone::call_owner),
@@ -689,19 +694,32 @@ fn finishes_once_taken(frame: &Value) -> bool {
     )
 }
 
-/// A frame's work, told who sent it: the person at this computer in the
-/// desktop app, or away from it on a paired device, and whether that client
-/// reads threads.
+pub(super) fn prompt_origin(seat: Seat, desk: Option<&str>) -> commands::PromptClient {
+    use crate::contract::Client;
+    match seat {
+        Seat::Desk => commands::PromptClient {
+            app: Client::Desktop,
+            desk: None,
+        },
+        Seat::DesktopOwner => commands::PromptClient {
+            app: Client::Desktop,
+            desk: Some(desk.unwrap_or("another desk").to_owned()),
+        },
+        // Before typed pairings a remote prompt was always labelled phone.
+        _ => commands::PromptClient {
+            app: Client::Phone,
+            desk: None,
+        },
+    }
+}
+
+/// A frame carries the authenticated sender and its thread support.
 fn scoped<T, F: std::future::Future<Output = T>>(
     seat: Seat,
     sender: &Outbox,
     work: F,
 ) -> impl std::future::Future<Output = T> {
-    let client = if seat.is_remote() {
-        crate::contract::Client::Phone
-    } else {
-        crate::contract::Client::Desktop
-    };
+    let client = prompt_origin(seat, sender.client_desk.as_deref());
     commands::PROMPT_CLIENT.scope(client, commands::THREADS2.scope(sender.threads2(), work))
 }
 

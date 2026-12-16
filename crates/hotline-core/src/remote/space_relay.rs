@@ -11,6 +11,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 const CHANGED: &str = "The Space or its Relay changed. Review the choice again.";
 const UNAVAILABLE: &str = "This desk needs a public HTTPS address and Remote turned on.";
+/// A Relay choice refused at the list's cap. Every choice stays on the list
+/// for good, so removing a desk or a device is not the way to make room.
+const NO_ROOM: &str = "This Space’s member list is full, and every Relay choice stays on it for good, so this one could not be recorded. The Relay stays as it is.";
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct Choice {
@@ -268,7 +271,13 @@ impl Remote {
             return Err(CHANGED.into());
         }
         let revision = list::record_id(&record);
-        let (_, change) = self.apply(record)?;
+        let (_, change) = self.apply(record).map_err(|error| {
+            if error == list::FULL {
+                NO_ROOM.to_string()
+            } else {
+                error
+            }
+        })?;
         self.members_changed(&change);
         let after = self.relay_choice();
         if after.revision != revision || after.host.as_ref() != route {

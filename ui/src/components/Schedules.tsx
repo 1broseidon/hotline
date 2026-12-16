@@ -70,7 +70,7 @@ export function Schedules({
 }) {
 	const now = useNow();
 	const [adding, setAdding] = useState(false);
-	const paused = !backgroundWork && jobs.some((job) => !job.operatorCreated);
+	const paused = !backgroundWork && jobs.some((job) => !job.pausedOnMove && !job.operatorCreated);
 	// The teammate's inbox, read only while a job came from a message in it.
 	const inbox = useInbox(jobs.some((job) => job.fromItem !== undefined) ? personaId : undefined);
 	const rows = useMemo(() => {
@@ -104,6 +104,7 @@ export function Schedules({
 					)}
 				</div>
 			)}
+			{jobs.some((job) => job.pausedOnMove) && <p className="group-hint">Schedules paused during a move stay paused. Add one again to run it here.</p>}
 			{paused && <p className="group-hint">Paused jobs wake when Background work is on again.</p>}
 			{adding && <AddJob personaId={personaId} onDone={() => setAdding(false)} />}
 		</section>
@@ -157,7 +158,7 @@ function JobRow({
 	const status =
 		job.awaiting !== undefined
 			? `Waiting on ${job.awaiting.map(nameOf).join(", ")}`
-			: !job.operatorCreated && !backgroundWork
+			: job.pausedOnMove || (!job.operatorCreated && !backgroundWork)
 				? "Paused"
 				: nextText(job.nextAt, now);
 

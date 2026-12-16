@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
+import { useDeskTags } from "./DeskTags";
 import { deskTagName, useLinkNames } from "../deskLinks";
-import { useActiveDesk } from "../desks";
+import { useActiveDesk, wireFor } from "../desks";
 import { useSpaceDesks } from "../spaces";
 import type { ConfigChoice } from "../generated/contract";
 import { Band } from "../ui/Band";
@@ -31,6 +33,21 @@ export function NewTeammate({
 	const desks = useSpaceDesks();
 	const here = useActiveDesk();
 	const names = useLinkNames();
+	const tags = useDeskTags(desks.map((desk) => [desk.id, desk.origin]));
+	const tagged = desks.filter((desk) => tags.values[desk.id]?.teammates);
+	const [noAgent, setNoAgent] = useState<string[]>([]);
+	const ids = JSON.stringify(tagged.map((d) => d.id));
+	useEffect(() => {
+		let current = true;
+		setNoAgent([]);
+		for (const id of JSON.parse(ids) as string[]) {
+			void wireFor(id).command("backends.list", {}).then((agents) => {
+				if (current && !agents.some((a) => !a.unavailable)) setNoAgent((list) => [...list, id]);
+			}).catch(() => {});
+		}
+		return () => { current = false; };
+	}, [ids]);
+	const canCreate = here && (tags.values[here.id]?.teammates ?? !wireFor(here.id).can("deskTags"));
 	return (
 		<div className="pane">
 			<Band>
@@ -41,14 +58,13 @@ export function NewTeammate({
 				 * desk goes by the name the rail calls it, a server or a desktop app alike. */}
 				{desks.length > 1 && here !== null && onDesk !== undefined && (
 					<Picker
-						value={here.id}
-						choices={desks.map((desk) =>
-							desk.kind === "local"
-								? { id: desk.id, name: `On ${desk.name}`, group: "On this computer" }
-								: { id: desk.id, name: `On ${deskTagName(desk, names)}`, group: "Other desks" },
-						)}
-						placeholder="Desk"
-						label="Desk"
+						value={canCreate ? here.id : ""}
+						choices={tagged.map((desk) => ({
+							id: desk.id, name: desk.kind === "local" ? desk.name : deskTagName(desk, names),
+							...(noAgent.includes(desk.id) ? { detail: "No agent installed" } : {}),
+						}))}
+						placeholder="Choose a desk"
+						label="Runs on"
 						onChange={(deskId) => {
 							if (deskId !== here.id) onDesk(deskId);
 						}}
@@ -57,7 +73,8 @@ export function NewTeammate({
 				<PaneClose onClose={onClose} />
 			</Band>
 			<Scroll>
-				<TeammateForm models={models} onCreated={onCreated} onProviders={onProviders} />
+				{canCreate ? <TeammateForm models={models} onCreated={onCreated} onProviders={onProviders} /> :
+					<p className="wz-lead p-4">{tags.error || (tagged.length ? "Choose a desk with Teammates turned on." : "Turn on Teammates for a desk in Devices.")}</p>}
 			</Scroll>
 		</div>
 	);

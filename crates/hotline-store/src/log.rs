@@ -61,7 +61,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::broadcast;
 
 /// How far behind a subscriber may fall before it starts missing events.
@@ -144,8 +144,8 @@ pub struct Log {
     moving: Arc<AtomicBool>,
     importing: Arc<AtomicBool>,
     /// Once retired, an identity cannot be revived by a stale writer on
-    /// this desk. None inside the cell means a recovery fence failed to load.
-    retired: Arc<OnceLock<Option<HashSet<String>>>>,
+    /// this desk. None means a recovery fence failed to load.
+    retired: Arc<Mutex<Option<HashSet<String>>>>,
 }
 
 /// A Home move holds the room idle and seals the log against concurrent
@@ -168,15 +168,29 @@ impl Drop for MoveWriter<'_> {
 impl Log {
     /// Called before startup and under the move guard at retirement.
     pub fn fence_retired(&self, ids: Option<&[String]>) {
+        let mut retired = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
+        match (retired.as_mut(), ids) {
+            (Some(all), Some(more)) => all.extend(more.iter().cloned()),
+            _ => *retired = None,
+        }
+    }
+
+    /// A broken retirement record disables work as well as appends.
+    pub fn move_blocked(&self) -> bool {
         self.retired
-            .get_or_init(|| ids.map(|list| list.iter().cloned().collect()));
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
     }
 
     fn is_retired(&self, stream: &StreamId, event: &Value) -> bool {
-        let Some(fence) = self.retired.get() else {
-            return false;
+        let fence = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(ids) = fence.as_ref() else {
+            return true;
         };
-        let Some(ids) = fence else { return true };
+        if ids.is_empty() {
+            return false;
+        }
         match stream {
             StreamId::Room => {
                 event["id"].as_str().is_some_and(|id| ids.contains(id))
@@ -186,13 +200,15 @@ impl Log {
                             .is_some_and(|id| ids.contains(id)))
             }
             StreamId::Tape(id)
+            | StreamId::Run(id)
+            | StreamId::Side(id)
+            | StreamId::Call(id)
             | StreamId::Job(id)
             | StreamId::Loops(id)
             | StreamId::Inbox(id)
             | StreamId::Asides(id) => ids.contains(id),
             StreamId::Pair(key) => hotline_support::paths::thread_participants(key)
                 .is_some_and(|(a, b)| ids.contains(a) || ids.contains(b)),
-            _ => false,
         }
     }
 
@@ -205,7 +221,7 @@ impl Log {
     pub fn begin_move(&self) -> io::Result<MoveWriter<'_>> {
         let _writer = self.lock_cache();
         if self.moving.swap(true, Ordering::AcqRel) {
-            return Err(io::Error::other("A Home move is in progress."));
+            return Err(io::Error::other("A teammate move is in progress."));
         }
         Ok(MoveWriter(self))
     }
@@ -224,7 +240,7 @@ impl Log {
             writer: Arc::new(Mutex::new(cache::Cache::default())),
             moving: Arc::default(),
             importing: Arc::default(),
-            retired: Arc::default(),
+            retired: Arc::new(Mutex::new(Some(HashSet::new()))),
         }
     }
 
@@ -723,14 +739,14 @@ impl Log {
         let mut cache = self.lock_cache();
         if !exclusive && self.is_retired(stream, event) {
             return Err(io::Error::other(
-                "This teammate moved. Reconnect to the new Home.",
+                "This teammate moved. Reconnect to its new desk.",
             ));
         }
         if !exclusive
             && (self.moving.load(Ordering::Acquire) || self.importing.load(Ordering::Acquire))
         {
             return Err(io::Error::other(
-                "This desk is moving Home. Try again when the move finishes.",
+                "This desk is moving teammates. Try again when the move finishes.",
             ));
         }
         let (file, epoch) = self.writable_file(stream)?;

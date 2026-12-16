@@ -22,7 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - A Space computer's screen and files open from any desk in the Space.
 - Share a desk's MCP servers with the Space in Settings → Tools. Sharing is off until you turn it on, and each teammate is granted a server by name.
 - Archive a teammate from its menu. It keeps everything it had, leaves the team list and does no work until you restore it. Settings can archive a quiet teammate after a time you choose.
-- Move Home from a desktop to a Hotline Server in Settings → Devices. Teammates, conversations, notes and schedules move; sign-ins and permissions stay on the desk they were given on.
+- Move your team from a desktop to a Hotline Server in Settings → Devices. Teammates, conversations, notes and schedules move; sign-ins and permissions stay on the desk they were given on.
 - A native Antigravity teammate can be set to Always approve. It is off by default.
 
 ### Changed

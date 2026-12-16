@@ -21,6 +21,7 @@ fn scheduled(
         until: None,
         times: None,
         without: None,
+        paused_on_move: None,
         operator_created: true,
         next_at,
         created_at: 1_700_000_000_000,

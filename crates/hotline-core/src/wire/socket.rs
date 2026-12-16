@@ -1119,6 +1119,12 @@ async fn answered(
                     }
                     Ok(json!({ "capabilities": caps }))
                 }
+                (Command::SpacesMove { action }, Some(phone)) => {
+                    phone.move_teammates(action.clone()).await
+                }
+                (Command::SpacesMove { .. }, None) if seat != Seat::Desk => {
+                    Err("Open this desk as an owner.".into())
+                }
                 (Command::SpacesReleaseStarter { id }, Some(phone))
                     if seat == Seat::DesktopOwner
                         && phone.desk_kind() == "server"

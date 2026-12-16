@@ -263,6 +263,7 @@ fn agent_loop(id: &str, next_at: i64) -> ScheduledJob {
         until: None,
         times: None,
         without: None,
+        paused_on_move: None,
         operator_created: false,
         next_at,
         created_at: 1,

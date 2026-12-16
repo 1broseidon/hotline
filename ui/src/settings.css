@@ -1104,6 +1104,11 @@
 	.set-home > .set-foot + .set-row {
 		margin-top: 8px;
 	}
+	.move-review .set-row-name {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.move-review .set-row-detail[data-whole],
 	.set-home .set-row-name {
 		overflow-wrap: anywhere;
 	}

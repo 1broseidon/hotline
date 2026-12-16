@@ -31,9 +31,15 @@ pub(super) enum Action {
     },
 }
 
+impl Upload {
+    pub(super) fn pending(&self) -> bool {
+        !self.window.expired() && !self.owner.is_cancelled()
+    }
+}
 impl Phone {
     pub(crate) async fn allow_home(&self, plan: HomePlan) -> Result<Value, String> {
-        if self.cancel.is_cancelled()
+        if plan.selection.is_some()
+            || self.cancel.is_cancelled()
             || self.role != DeviceRole::Owner
             || self.kind() != Some(PairKind::Desktop)
             || self.member.is_some()
@@ -53,6 +59,12 @@ impl Remote {
     pub(super) fn check_owner(&self, p: &HomePlan, owner: Option<&str>) -> Result<(), String> {
         let id = owner.ok_or(DENIED)?;
         let members = self.check_plan(p, false)?;
+        if let Some(s) = &p.selection {
+            if id != s.owner {
+                return Err(DENIED.into());
+            }
+            return self.consented(p);
+        }
         let (source, _) = Appointment::from(p).check(&members)?;
         let s = lock(&self.state);
         if s.devices.get(id).is_some_and(|c| !c.is_cancelled())
@@ -70,7 +82,7 @@ impl Remote {
         }
     }
 
-    async fn approve_incoming(
+    pub(super) async fn approve_incoming(
         &self,
         plan: HomePlan,
         owner_id: String,
@@ -96,7 +108,12 @@ impl Remote {
         // channel and owner again under the handoff lock.
         let _gate = self.home.gate.lock().await;
         self.check_owner(&plan, Some(&owner_id))?;
-        if owner.is_cancelled() || self.certificate()?.is_some() || home_pending(&self.root) {
+        let _tag = crate::remote::tags::admit_teammate(&self.root)?;
+        self.rotate(&plan)?;
+        if owner.is_cancelled()
+            || (plan.selection.is_none() && self.certificate()?.is_some())
+            || home_pending(&self.root)
+        {
             return Err(BUSY.into());
         }
         self.home_peer(&plan.from, &plan.root)?;
@@ -233,7 +250,8 @@ impl Remote {
         offset: u32,
         chunk: &str,
     ) -> Result<Value, String> {
-        if chunk.len() > PART * 2 || self.journal()?.is_some() || self.certificate()?.is_some() {
+        let _tag = crate::remote::tags::admit_teammate(&self.root)?;
+        if chunk.len() > PART * 2 || self.journal()?.is_some() {
             return Err(DENIED.into());
         }
         let mut pending = lock(&self.home.upload);
@@ -249,6 +267,10 @@ impl Remote {
             return Err(DENIED.into());
         }
         self.check_plan(p, false)?;
+        self.consented(p)?;
+        if p.selection.is_none() && self.certificate()?.is_some() {
+            return Err(DENIED.into());
+        }
         let piece = URL_SAFE_NO_PAD.decode(chunk).map_err(|_| DENIED)?;
         let size = upload.bytes.len() + piece.len();
         if piece.is_empty() || piece.len() > PART || size > p.bytes as usize {
@@ -288,6 +310,20 @@ impl Remote {
         } = action
         {
             return self.stage_part(peer, transfer, &permit, offset, &data);
+        }
+        if let Action::Release { signature } = &action
+            && let Some(done) = history(&self.root)?.get(transfer)
+        {
+            let (_, members, _) = self.membership().ok_or(INVALID)?;
+            if done.record.phase != Phase::Active
+                || &done.proof.released != signature
+                || &done.record.plan.from != peer
+                || home_pending(&self.root)
+            {
+                return Err(DENIED.into());
+            }
+            done.proof.check(&members)?;
+            return Ok(json!(done.proof));
         }
         let Some(record) = self.journal()? else {
             if matches!(action, Action::Discard) {
@@ -349,7 +385,6 @@ impl ProjectChannel {
         let member = members.trusts(&self.key).ok_or(INVALID)?;
         let source = pin(member);
         if self.root != members.root()
-            || source.admission != self.root
             || source.desk != desk
             || remote.home_peer(&source, &self.root)? != self.generation
         {

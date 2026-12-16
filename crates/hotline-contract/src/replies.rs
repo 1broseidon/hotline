@@ -156,6 +156,8 @@ pub enum Target {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts", optional_fields)]
 pub struct ScheduleEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_on_move: Option<bool>,
     pub id: String,
     pub persona_id: String,
     pub name: String,

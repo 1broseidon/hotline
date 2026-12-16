@@ -170,6 +170,7 @@ type Results = {
 	"remote.confirm": null;
 	/** The desks this one is linked with (ADR 0003), and how each link is doing. */
 	"spaces.status": Space | null;
+	"spaces.move": HomePlan | HomeStatus | string;
 	"spaces.setup": { space: Space | null; upgraded: boolean };
 	"spaces.releaseStarter": null;
 	"spaces.rename": Space;

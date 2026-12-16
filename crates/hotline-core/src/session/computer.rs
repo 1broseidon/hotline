@@ -16,7 +16,7 @@ impl Room {
     pub(super) fn controller(&self) -> Result<Arc<crate::remote::Remote>, String> {
         lock(&self.space_controller)
             .upgrade()
-            .ok_or_else(|| "Waiting for Home to reconnect.".into())
+            .ok_or_else(|| "Waiting for the desk to reconnect.".into())
     }
 
     async fn space_grant(

@@ -65,7 +65,7 @@ async function panel(start: HomeStatus["phase"] = "original", foreign = false) {
 		await act(async () => b.click());
 	};
 	const review = async () => {
-		await press("Move Home");
+		await press("Move teammates");
 		await press("Review move to Powerhouse");
 	};
 	const close = async () => {
@@ -75,31 +75,20 @@ async function panel(start: HomeStatus["phase"] = "original", foreign = false) {
 	return { log, plan, container, button, press, review, close };
 }
 
-test("review stays local, a verified copy stays inert, and resuming schedules needs a second decision", async () => {
-	const { log, plan, button, press, review, close, container } = await panel();
-	await review();
-	expect(log.every((e) => e.id === "local")).toBe(true);
-	expect(container.textContent).toContain("14 messages");
-	await press("Prepare copy");
-	expect(log.at(-1)).toEqual({ id: "local", cmd: "spaces.prepareHome", params: { plan, permit: "ticket" } });
-	expect(button("Move Home")?.disabled).toBe(true);
-	expect(container.textContent).toContain("Required to move · 1 teammate · 2 schedules");
-	await press("Resume background work");
-	await press("Move Home");
-	expect(log.at(-2)?.cmd).toBe("spaces.allowHome");
-	expect(log.at(-1)).toEqual({ id: "local", cmd: "spaces.finishHome", params: { transfer: plan.id, resumeBackground: true } });
-	expect(container.textContent).toContain("Powerhouse now runs");
-	expect(container.textContent).toContain("Approve project access on each desk that shares a folder");
+test("no one-way migration is started by a new install", async () => {
+	const { container, log, close } = await panel();
+	expect(container.textContent).toBe("");
+	expect(log.map((e) => e.cmd)).toEqual(["spaces.home"]);
 	await close();
 });
 
 test("a replaced server sees no teammate names and never receives an approval", async () => {
-	const { log, review, press, container, close } = await panel("original", true);
-	await review();
-	await press("Prepare copy");
+	const { log, press, container, close } = await panel("ready", true);
+	await press("Resume background work");
+	await press("Move teammates");
 	expect(container.textContent).toContain("A desk changed");
 	expect(log.filter((e) => e.id === "server").map((e) => e.cmd)).toEqual(["spaces.computers"]);
-	expect(log.some((e) => e.cmd === "spaces.prepareHome")).toBe(false);
+	expect(log.some((e) => e.cmd === "spaces.finishHome")).toBe(false);
 	await close();
 });
 
@@ -112,7 +101,7 @@ test("a reopened prepared transfer may be discarded without starting a new job",
 
 test("an interrupted copy cannot silently become a commitment", async () => {
 	const { press, button, log, close } = await panel("preparing");
-	expect(button("Move Home")).toBeUndefined();
+	expect(button("Move teammates")).toBeUndefined();
 	await press("Discard copy");
 	expect(log.at(-1)?.cmd).toBe("spaces.cancelHome");
 	await close();

@@ -2768,11 +2768,11 @@ it lets a colleague use another's tools.
   `forbidden`, and the desk and owner seats may not send a federation
   command.
 - **Remote tools.** The restricted MCP dispatcher separates project
-  operations, isolated computers and Home transfers. Each has a separate
+  operations, isolated computers and teammate moves. Each has a separate
   authorization path. See [Project tools across a Space](#project-tools-across-a-space),
   [Working on another desk](#working-on-another-desk),
   [Space computer placement](#space-computer-placement) and
-  [Moving Home](#moving-home).
+  [Moving teammates](#moving-teammates).
 - **Roster and delivery.** A published roster is cut to `LinkedTeammate`'s fields
   (`linked::plausible`), and its `features` to the words this desk knows. A
   delivered request or aside is refused at `Room::federation_deliver`
@@ -5802,7 +5802,7 @@ nothing of the account.
 ## Tools across a Space
 
 A card on the reached desk waits five minutes; an operation then starts
-within one minute of its permit. A server permit to upload a Home
+within one minute of its permit. A server permit to upload a teammate
 snapshot expires in ten minutes. Each receiving desk checks both
 elapsed time and its own wall clock so that suspension cannot leave a
 stale approval valid. Moving the wall clock before the request invalidates
@@ -5851,7 +5851,7 @@ also checks that an identically named file at the sender stays unchanged.
 A test driver controls the turn so no inference account is needed.
 
 The agent trials exercise the same tools and a second copy of the file
-on Home. The normal suite drives the in-process Rig agent against a
+on the originating desk. The normal suite drives the in-process Rig agent against a
 loopback model. On macOS the opt-in `codex_uses_only_the_granted_copy`
 and `claude_uses_only_the_granted_copy` tests in `project/clients.rs`
 use installed ACP clients. Set `HOTLINE_TEST_ADAPTER` to the absolute
@@ -6113,7 +6113,7 @@ Threats, most serious first:
   own start still decides. Room is sent only to a controller that
   advertises `space-room-v1`.
 - Both ends check the Space root, signed admissions of both desks, live
-  link generation, enabled communications, membership and that no Home
+  link generation, enabled communications, membership and that no teammate
   move is pending. The controller is the desk the teammate lives on; the
   host checks the named teammate on that desk's linked roster. A phone
   neither hosts nor controls. New work needs an explicit
@@ -6170,10 +6170,10 @@ Threats, most serious first:
 - The tests in `remote/tests/link/members/compute.rs` exercise the real
   encrypted link and commands, including concurrent starts, interrupted
   connections, changed admissions, missed stops and lost disks, and a
-  teammate on a server running its computer on Home's offer. The
+  teammate on a server running its computer on the founding desk's offer. The
   opt-in Apple container test writes and reads a marker through MCP over
   a stop and restart, and reads one frame of the real screen and a
-  screenshot through the link. It also disconnects Home while the host stays up,
+  screenshot through the link. It also disconnects the founding desk while the host stays up,
   waits for a confirmed stop, checks the original disk after reconnect
   and removes only its own verified fixture.
 - The tests in `remote/tests/link/members/compute/screen.rs` run a
@@ -6194,39 +6194,43 @@ Threats, most serious first:
   and a controller from before parts. `link/compute/route.rs` holds the
   test that a one-packet answer is the bytes it always was.
 
-### Moving Home
+### Moving teammates
 
-- An idle founding desktop can nominate a single admitted server in the
-  same Space. The server checks a current desktop owner, an authenticated
-  link from that same desk and an expiring permit tied to a reviewed plan.
-  The link carries a bounded, hashed snapshot. Its text may contain
-  private information a person or teammate wrote. Move it only to a
-  server trusted to store the conversations. Local backups can contain
-  more information than the transfer and must be protected on both desks.
-- Import rebuilds typed records into fresh workspaces. It accepts no
-  credentials, grants, tools, machine paths, agent sessions, old run
-  permissions or executable requests from the archive. Conversation
-  text and job prompts remain untrusted. The original desktop requires
-  explicit consent for background work and unfinished schedules before
-  retiring anyone. A retry after retirement can only finish that same
-  decision. The receiving desk handles all new approvals.
-- Before issuing a signed release the source fences later writes to the
-  migrated identities, retires them and their jobs, and syncs the log.
-  The server accepts the exact appointment once. On restart it checks
-  the already written prefix and continues under an import barrier. Both
-  signatures bind the Space, member admissions, move id and content
-  digest. Observers receive the certificate alone. If the server goes
-  away, no other desk inherits the work. Where the move is recorded,
-  losing the certificate blocks placement instead of restoring authority
-  to the original desktop.
+- A current owner of both desks reviews an explicit selection. The
+  receiving desk must offer Teammates. It matches the owner's admission,
+  an authenticated live desk link and an expiring upload permit for the
+  same plan. Both desks must be idle. The sender rebuilds the selected
+  snapshot under a write barrier and checks its digest again before
+  retirement. A changed snapshot requires another review.
+- The bounded transfer includes conversation text, notes, memory and
+  schedule prompts. Anyone controlling the receiving desk can read them.
+  Both desks make private local backups that may contain more information.
+  Import rebuilds typed records in fresh workspaces. It carries no provider
+  sessions, permissions, attachments, machine configuration or pending
+  requests. Text can contain secrets or instructions. Treat it as history.
+  A move grants no background access. Only the owner's separate decision
+  to run the reviewed schedules can enable those jobs at the destination.
+- The source fences later writes, retires the selected identities and
+  jobs and syncs the log before signing a release. The destination stages
+  inert data, verifies that release and checks any already written prefix
+  before continuing an interrupted import. Both signatures bind the Space,
+  admissions, move ID and content digest. The second protocol also binds
+  the explicit identities, prior receipts, owner and schedule decision.
+  Only the endpoints keep these receipts. Each arrival has fresh local IDs.
+  A return never removes a previous fence. Recovery after retirement can
+  only complete the same operation. An absent desk grants nobody authority.
+- The older one-way protocol moves a founding desktop's entire team to a
+  server. Its observers receive only the certificate. Its signatures have
+  a separate domain and cannot authorize a selection.
+
 - The ordinary restore flow checks the post-move receipt at staging and
-  application. Never clone an old data directory to recover Home or
+  application. Never clone an old data directory to recover a teammate or
   remove a pending marker. A lost member key or destroyed disk during
   cutover can require manual recovery. This protocol assumes honest
   desk software and durable local storage on both trusted machines.
 - The tests in `remote/tests/link/members/home.rs` cover changed records,
   authorization, rollback before retirement, a missing acknowledgment,
-  a partial import, stale restore attempts, the old Home returning and
+  a partial import, stale restore attempts, a retired desk returning and
   a paired client reading the moved history.
 - A missing row alone cannot redirect phone traffic. The read-only
   `spaces.chatMove` command checks the local completion journal, signed

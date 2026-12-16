@@ -125,14 +125,17 @@ the Space, including a desk added later, with no pairing on that desk.
 | A removed desk is in no sync and no Space code | `crates/hotline-core/src/remote/tests/space_phone.rs` `a_desk_removed_from_the_space_is_left_out_of_a_phones_sync_and_of_a_scan` |
 | A notice about the desk names no teammate | `crates/hotline-core/src/push.rs` `a_notice_about_the_desk_names_no_teammate_and_follows_the_same_quiet_rule` |
 
-### Following a conversation to a new Home
+### Following a conversation to another desk
 
 When an owner seat sees `spaceChatMove` on both desks and an open
 direct chat disappears from the original roster, it can ask
 `spaces.chatMove { personaId }` on those existing connections. Each
 desk returns a `HomeChat` receipt or `null`. A receipt names the Space,
 root, move, teammate and both desk IDs and keys. It contains no address,
-command or invitation. An observer cannot issue one.
+command or invitation. An observer cannot issue one. When the receipt
+includes `arrival`, query the destination with that new local identifier
+and use it for the roster check and the new route. An older transfer
+keeps the same identifier on both desks.
 
 Check both replies for equality, confirm that both pins remain in the same
 Space and verify the teammate is on the destination roster. Replace only

@@ -784,6 +784,7 @@ fn only_the_local_window_can_move_home_and_only_a_desktop_owner_can_approve_the_
         admission: "b".into(),
     };
     let plan = Box::new(HomePlan {
+        selection: None,
         id: "once".into(),
         root: "a".into(),
         from: HostPin {

@@ -399,6 +399,7 @@ pub(super) fn next_after_in<Tz: TimeZone>(job: &ScheduledJob, now: i64, zone: &T
 /// A job as the schedules view lists it.
 pub(crate) fn entry(job: ScheduledJob) -> ScheduleEntry {
     ScheduleEntry {
+        paused_on_move: job.paused_on_move,
         name: schedule_name(&job.prompt),
         id: job.id,
         persona_id: job.persona_id,
@@ -433,6 +434,9 @@ pub(crate) fn scheduled_job_allowed(log: &Log, persona_id: &str, job_id: &str) -
     else {
         return false;
     };
+    if job.paused_on_move == Some(true) {
+        return false;
+    }
     let run = run_of(&job);
     scheduled_run_allowed(log, persona_id, &run)
 }
@@ -472,7 +476,8 @@ fn archived(log: &Log, persona_id: &str) -> bool {
 }
 
 fn should_consider(log: &Log, job: &ScheduledJob) -> bool {
-    !archived(log, &job.persona_id)
+    job.paused_on_move != Some(true)
+        && !archived(log, &job.persona_id)
         && (job.operator_created
             || background_work_allowed(log, &job.persona_id)
             || !persona_exists(log, &job.persona_id))
@@ -862,6 +867,7 @@ impl Room {
             until: ends.at,
             times: ends.after,
             without: (!without.is_empty()).then_some(without),
+            paused_on_move: None,
             operator_created,
             next_at,
             created_at: now,

@@ -280,6 +280,7 @@ pub(crate) async fn run(
             crate::spaces::setup(log, name.as_deref(), ack.as_deref())
         }
         Command::SpacesReleaseStarter { .. } => Err("Use a paired desktop on a new server.".into()),
+        Command::SpacesMove { action } => remote(parts)?.move_teammates(action, None).await,
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
         Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
         Command::SpacesLeave { id } => {
@@ -322,6 +323,9 @@ pub(crate) async fn run(
             Ok(json!(remote(parts)?.preview_home(target).await?))
         }
         Command::SpacesPrepareHome { plan, permit } => {
+            if plan.selection.is_some() {
+                return Err("Review this teammate move again.".into());
+            }
             Ok(json!(remote(parts)?.prepare_home(*plan, permit).await?))
         }
         Command::SpacesFinishHome {

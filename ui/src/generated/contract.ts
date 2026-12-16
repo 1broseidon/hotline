@@ -801,7 +801,7 @@ silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: stri
  * Require teammate links to enter here through that relay. Omitted
  * keeps the current policy (direct first on a new desk).
  */
-linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
 /**
  * Match the selected key as well. An id alone must be unique.
  */
@@ -1680,11 +1680,15 @@ checkedAt?: number, };
  * Two clients of the same signed Space compare these receipts to keep
  * the current conversation open. This is never an invitation or a grant.
  */
-export type HomeChat = { transfer: string, space: string, root: string, personaId: string, from: string, fromKey: string, to: string, toKey: string, };
+export type HomeChat = { arrival?: string, transfer: string, space: string, root: string, personaId: string, from: string, fromKey: string, to: string, toKey: string, };
 
 export type HomePhase = "original" | "preparing" | "ready" | "committed" | "moved" | "unavailable";
 
-export type HomePlan = { id: string, root: string, from: HostPin, to: HostPin, digest: string, bytes: number, teammates: Array<string>, messages: number, memories: number, schedules: number, background: number, };
+export type HomePlan = { 
+/**
+ * Absent only on a legacy, one-way desk transfer.
+ */
+selection?: MoveSelection, id: string, root: string, from: HostPin, to: HostPin, digest: string, bytes: number, teammates: Array<string>, messages: number, memories: number, schedules: number, background: number, };
 
 export type HomeStatus = { root: string, here: string, home: string | null, phase: HomePhase, plan: HomePlan | null, servers: Array<HostPin>, backup: string | null, };
 
@@ -2418,6 +2422,14 @@ export type MobileAttachmentChunk = { id: string, name: string, mimeType: string
  * Dollars per million tokens, when exact catalogue metadata has a price.
  */
 export type ModelCost = { input: number, output: number, cacheRead?: number, cacheWrite?: number, };
+
+export type MoveAction = { "step": "status" } | { "step": "review", desk: string, ids: Array<string>, resume: boolean, } | { "step": "approve", plan: HomePlan, } | { "step": "start", plan: HomePlan, permit: string, } | { "step": "resume", transfer: string, } | { "step": "cancel", transfer: string, };
+
+/**
+ * The authenticated owner reviews exactly these incarnations and jobs.
+ * Each parent is the prior acceptance, or null on the original desk.
+ */
+export type MoveSelection = { space: string, owner: string, ids: Array<string>, parents: Array<string | null>, agents: Array<string>, prompts: Array<string>, resume: boolean, };
 
 export type NoticeLevel = "info" | "warn" | "error";
 
@@ -3514,7 +3526,7 @@ export type RuntimeState = "ready" | "not_installed" | "not_running" | "not_resp
  * of the job's permission set when it made it, so a person can see a job
  * is a narrowed clone; it is read here, and decided on the job.
  */
-export type ScheduleEntry = { id: string, personaId: string, name: string, kind: ScheduleKind, 
+export type ScheduleEntry = { pausedOnMove?: boolean, id: string, personaId: string, name: string, kind: ScheduleKind, 
 /**
  * What the teammate is asked when the job fires.
  */
@@ -3619,7 +3631,11 @@ without?: Array<Ability>,
  * a teammate, and jobs written by older versions without provenance,
  * require that teammate's current background-work grant at every wake.
  */
-operatorCreated: boolean, nextAt: number, createdAt: number, 
+operatorCreated: boolean, 
+/**
+ * A move with schedules off cannot be undone by a later general grant.
+ */
+pausedOnMove?: boolean, nextAt: number, createdAt: number, 
 /**
  * What the job last posted to the chat.
  */

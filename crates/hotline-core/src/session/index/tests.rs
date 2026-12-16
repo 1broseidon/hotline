@@ -879,6 +879,7 @@ async fn a_jobs_firing_hears_only_its_parent_thread_and_the_asides_about_it() {
                 until: None,
                 times: None,
                 without: None,
+                paused_on_move: None,
                 operator_created: false,
                 next_at: now - 1,
                 created_at: now - MINUTE,

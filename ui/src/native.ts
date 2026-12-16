@@ -282,6 +282,7 @@ export async function popupTeammateMenu(actions: {
 	onWindow(): void;
 	onEdit(): void;
 	/** Off the team and kept whole; it asks nothing first, since Restore undoes it. */
+	onMove?: (() => void) | undefined;
 	onArchive(): void;
 	onDelete(): void;
 	/** Pin or unpin, and while pinned, move along the row. Pin is disabled when the desk has its three. */
@@ -306,6 +307,7 @@ export async function popupTeammateMenu(actions: {
 				...(move?.onDown !== undefined ? [{ id: "move-down", text: "Move down", action: move.onDown }] : []),
 				{ id: "lead", text: lead.lead ? "Remove as lead" : "Make team lead", enabled: !(lead.lead && lead.alone), action: lead.onToggle },
 				{ item: "Separator" as const },
+				...(actions.onMove ? [{ id: "move-desk", text: "Move to another desk…", action: actions.onMove }] : []),
 				{ id: "archive", text: "Archive", action: actions.onArchive },
 				{ id: "delete", text: "Delete", action: actions.onDelete },
 			],

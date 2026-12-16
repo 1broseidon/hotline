@@ -1,7 +1,8 @@
 import { TagRows, useDeskTags } from "./DeskTags";
 import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { type HomeRow, SpaceHome } from "./SpaceHome";
+import { PendingMove } from "./MoveTeammate";
+import { SpaceHome } from "./SpaceHome";
 import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
 import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
@@ -119,9 +120,6 @@ export function SpaceMembers({
 	const [changes, setChanges] = useState(false);
 	const [earlier, setEarlier] = useState(false);
 	const [seen, setSeen] = useState(() => readSeen(list.space.id));
-	/** The desk that is Home, once the Home row under it has read which. */
-	const [homeIs, setHome] = useState<HomeRow | null>(null);
-	const home = homeIs?.desk ?? null;
 	/** The desk whose Recent activity is open under its row. */
 	const [activityOf, setActivityOf] = useState<string | null>(null);
 	/* Teammates on other desks can work on a desk only where there is another desk. */
@@ -247,9 +245,6 @@ export function SpaceMembers({
 			const open = activityOf === desk.deskId;
 			entries.push({ kind: "item", id: "activity", text: open ? "Hide recent activity" : "Recent activity", onSelect: () => setActivityOf(open ? null : desk.deskId) });
 		}
-		// Home is moved from the row of the desk that is Home.
-		const move = desk.deskId === home ? homeIs?.entry : undefined;
-		if (move) entries.push({ kind: "item", id: "home", text: move.text, disabled: move.disabled, onSelect: move.open });
 		if (!desk.self) {
 			if (entries.length > 0) entries.push({ kind: "rule" });
 			const ask = (lost: boolean) => askRemoval({ id: desk.deskId, key: desk.key, name, lost, phone: false });
@@ -261,7 +256,7 @@ export function SpaceMembers({
 				key={desk.key}
 				glyph={<Glyph state={state.glyph} label={state.label} />}
 				title={name}
-				tag={[desk.self ? ComputerWord() : kind && KIND[kind], desk.deskId === home ? "Home" : undefined].filter(Boolean).join(" · ")}
+				tag={desk.self ? ComputerWord() : kind && KIND[kind]}
 				detail={<>{[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}{settings && <span className="desk-tags">{[settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean).map((label) => <span key={String(label)} className="set-tag">{label}</span>)}</span>}</>}
 				tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
 				tone={state.tone}
@@ -326,8 +321,8 @@ export function SpaceMembers({
 	const shownLog = earlier ? newest : newest.slice(0, 8);
 
 	// Home's row stands under the desk that is Home, and first until it has said which.
-	const homeRow = desktop && (hasServer || hadServer) && <SpaceHome key={`home-${list.space.id}`} list={list} desks={desks} nameOf={nameOf} onHome={setHome} />;
-	const homeListed = ordered.some((desk) => desk.deskId === home);
+	const homeRow = desktop && (hasServer || hadServer) && <SpaceHome key={`home-${list.space.id}`} list={list} desks={desks} nameOf={nameOf} />;
+
 
 	return (
 		<>
@@ -345,8 +340,8 @@ export function SpaceMembers({
 						</TextKey>
 					</Row>
 				)}
-				{/* One list, so Home's row keeps what it is doing as it moves under its desk. */}
-				{[!homeListed && homeRow, ...ordered.flatMap((desk) => [deskRow(desk), desk.deskId === home && homeRow, workRows(desk)])]}
+				{homeRow}
+				{ordered.flatMap((desk) => [deskRow(desk), openable(desk) && <PendingMove key={`pending-${desk.key}`} source={windowDeskId(desk)} list={list} />, workRows(desk)])}
 				{after}
 				<AddRow label="Add a desk" onAdd={onAddDesk} />
 				{note && <Footnote tone="accent">{note}</Footnote>}

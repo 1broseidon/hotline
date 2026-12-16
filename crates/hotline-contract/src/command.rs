@@ -310,6 +310,8 @@ pub enum Command {
     /// This desk's Space, or null for a private, ungrouped desk.
     #[serde(rename = "spaces.status")]
     SpacesStatus {},
+    #[serde(rename = "spaces.move")]
+    SpacesMove { action: MoveAction },
     #[serde(rename = "spaces.setup")]
     SpacesSetup {
         #[serde(default)]

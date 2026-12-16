@@ -1934,6 +1934,16 @@ traffic controls.
 
 ## Spaces
 
+`spaces.move {action}` requires the `teammateMove` capability. An owner
+asks the source for `review` with a destination desk ID, explicit teammate
+IDs and a schedule decision. Verify the destination and both admissions
+before sending the plan to the destination for `approve`. Give the source
+that exact plan and the returned permit in `start`. Read `status` on both
+desks after a disconnect. Before retirement, `cancel` the staged transfer
+and review again. After retirement, `resume` only the original transfer,
+renewing approval on the destination if it still has a staged copy.
+A receipt conveys no authority to connect to a new address or resend work.
+
 `spaces.status {}` returns `null` for an ungrouped desk, otherwise
 `{id, name}`. A phone can read it. `spaces.rename {name}` creates or
 renames the desk's Space and returns it; the desk-only gate applies. Neither

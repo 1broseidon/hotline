@@ -1,3 +1,4 @@
+import { MoveTeammate, type Picked } from "./MoveTeammate";
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { type AvatarRead, avatarReadOn } from "../avatars";
 import { type ReactNode, type FocusEvent, type MouseEvent, useEffect, useRef, useState } from "react";
@@ -114,6 +115,7 @@ export function Rail({
 	/** Updates waiting, just above the dock (RailUpdates.tsx). */
 	updates?: ReactNode;
 }) {
+	const [picked, setPicked] = useState<Picked>();
 	const [tip, setTip] = useState<Tip | null>(null);
 	const [archivedUnfolded, toggleArchived, archivedPressed] = useArchivedFold(archived, archivedOpenId);
 	/* A pin moves along its desk's pins and a row along its desk's list (railDrag.ts). */
@@ -140,6 +142,11 @@ export function Rail({
 		return desk.state === "revoked" || desk.state === "outdated" || calms[`desk:${desk.id}`] === "away";
 	};
 	const onDesk = (row: TeamRow) => row.deskId === here;
+	const moveToDesk = (row: TeamRow) => offline(row) || desks.length < 2 ? undefined : () => {
+		const { id, name } = row.entry.persona;
+		const all = (onDesk(row) ? entries : elsewhere[row.deskId] ?? []).map((e) => e.persona.id);
+		setPicked({ source: row.deskId, id, name, all });
+	};
 	const unread = (row: TeamRow) =>
 		onDesk(row) ? unreadOf(row.entry, selectedId, seen) : unreadOf(row.entry, null, seenOn(row.deskId));
 	const elsewhereId = (row: TeamRow) => (onDesk(row) ? undefined : row.deskId);
@@ -180,6 +187,7 @@ export function Rail({
 			style={width !== undefined ? { width } : undefined}
 		>
 			<SpaceSwitcher compact={compact} />
+			{picked && <MoveTeammate picked={picked} close={() => setPicked(undefined)} />}
 			{/* Down only: nothing in the list may make it scroll sideways (a busy face's turning ring did, on Windows). */}
 			<div ref={list} className="rail-list min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-2 pt-1" onScroll={() => setTip(null)}>
 				{pinned.length + rest.length === 0 ? (
@@ -216,7 +224,8 @@ export function Rail({
 											onSelect={() => onSelect(entry.persona.id, elsewhereId(row))}
 											onEdit={() => onEdit(entry.persona.id, elsewhereId(row))}
 											onWindow={() => void openChatWindow(row.deskId, entry.persona.id, entry.persona.name)}
-											onArchive={() => onArchive(entry.persona.id, entry.persona.name, elsewhereId(row))}
+											onMove={moveToDesk(row)}
+									onArchive={() => onArchive(entry.persona.id, entry.persona.name, elsewhereId(row))}
 											onDelete={() => onDelete(entry.persona.id, entry.persona.name, elsewhereId(row))}
 											alone={alone(row)}
 											onLead={() => onLead(entry.persona.id, entry.lead !== true, elsewhereId(row))}
@@ -251,6 +260,7 @@ export function Rail({
 									onSelect={() => onSelect(entry.persona.id, elsewhereId(row))}
 									onEdit={() => onEdit(entry.persona.id, elsewhereId(row))}
 									onWindow={() => void openChatWindow(row.deskId, entry.persona.id, entry.persona.name)}
+									onMove={moveToDesk(row)}
 									onArchive={() => onArchive(entry.persona.id, entry.persona.name, elsewhereId(row))}
 									onDelete={() => onDelete(entry.persona.id, entry.persona.name, elsewhereId(row))}
 									onPin={() => onPin(entry.persona.id, pins, elsewhereId(row))}
@@ -326,6 +336,7 @@ function Row({
 	onSelect,
 	onEdit,
 	onWindow,
+	onMove,
 	onArchive,
 	onDelete,
 	onPin,
@@ -353,6 +364,7 @@ function Row({
 	onEdit(): void;
 	/** Opens its chat in a window of its own. */
 	onWindow(): void;
+	onMove: (() => void) | undefined;
 	onArchive(): void;
 	onDelete(): void;
 	onPin(): void;
@@ -378,7 +390,7 @@ function Row({
 	const vital = VITAL[state];
 	const busy = state === "starting" || entry.drawing;
 	const blinking = faceBlinks(entry);
-	const line = lineOf(entry);
+	const line = offline && desk ? `On ${desk}, which is unreachable.` : lineOf(entry);
 	const named = desk === undefined ? entry.persona.name : `${entry.persona.name} · ${desk}`;
 	const lead = entry.lead === true;
 	const face = (
@@ -420,6 +432,7 @@ function Row({
 					onOpen: onSelect,
 					onWindow,
 					onEdit,
+					onMove,
 					onArchive,
 					onDelete,
 					pin: { pinned: false, full, onToggle: onPin },
@@ -516,6 +529,7 @@ function PinTile({
 	onSelect,
 	onEdit,
 	onWindow,
+	onMove,
 	onArchive,
 	onDelete,
 	onPin,
@@ -544,6 +558,7 @@ function PinTile({
 	onEdit(): void;
 	/** Opens its chat in a window of its own. */
 	onWindow(): void;
+	onMove: (() => void) | undefined;
 	onArchive(): void;
 	onDelete(): void;
 	/** Moves it to a slot, or unpins it with null. */
@@ -560,7 +575,7 @@ function PinTile({
 	const vital = VITAL[state];
 	const busy = state === "starting" || entry.drawing;
 	const blinking = faceBlinks(entry);
-	const line = lineOf(entry);
+	const line = offline && desk ? `On ${desk}, which is unreachable.` : lineOf(entry);
 	const named = desk === undefined ? persona.name : `${persona.name} · ${desk}`;
 	const lead = entry.lead === true;
 	const face = (
@@ -603,6 +618,7 @@ function PinTile({
 					onOpen: onSelect,
 					onWindow,
 					onEdit,
+					onMove,
 					onArchive,
 					onDelete,
 					pin: {

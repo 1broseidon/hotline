@@ -39,6 +39,9 @@ impl Remote {
         let mut computers = self.computer_tag(None)?;
         match change {
             Some(DeskTagChange::Teammates { enabled }) if *enabled != teammates => {
+                if !enabled && self.receiving_teammates()? {
+                    return Err("Finish the move to this desk before turning off Teammates.".into());
+                }
                 if !enabled && !crate::room::roster(log).is_empty() {
                     return Err("Move or archive the teammates on this desk first.".into());
                 }

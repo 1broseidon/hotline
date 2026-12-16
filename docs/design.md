@@ -1587,12 +1587,9 @@ nowhere as needing the person, since every such count is made from the
 roster, and it waits again once the teammate is restored.
 
 An archived teammate is deleted where it is: `persona.delete` takes it as it
-takes a living one, with the same cleanup. A Home move carries archived
-teammates with their stamp, so each arrives archived on the new Home; with
-the desk archiving unasked, refusing would have blocked moves for good. What
-an archived teammate left unfinished (inbox items, a waiting card) does not
-hold the move and does not travel. One whose own computer is still on does
-hold it, with the reason: restore it and turn the computer off first.
+takes a living one, with the same cleanup. A move carries the people selected from the active roster.
+Restore an archived teammate first if you want to move it. A transfer
+started on Beta 5 can still finish with its original archived entries.
 
 What is not done yet: the phone shows no Archived list, and the window lists
 only the archived teammates of the desk on screen.
@@ -2256,12 +2253,9 @@ files, so a single desk sees what it always did. An earlier build put a
 per-teammate picker in Settings; that made the owner name every teammate
 in a pane about machines, and it is gone.
 
-A teammate's computer is placed by the desk the teammate lives on, not by
-Home. Beta 5 first routed every placement through Home, so a teammate on
-a server could only reach a local runtime there; the Space's computers
-belong to the Space's whole roster. No placement or start begins while
-Home is moving, because the controlling team may be between desks. An
-offer saved by Beta 5 for one Home now covers the Space.
+The desk where the teammate lives chooses where its computer runs.
+An offer saved by Beta 5 now covers the Space. No placement or start
+begins while a teammate move is pending on either desk.
 
 Automatic is decided by that controlling desk, once. The teammate's own
 desk comes first when it has a container runtime, or when the computer
@@ -2364,41 +2358,25 @@ is said to need a Hotline update.
 When the controlling desk is also the host, the window opens the
 container's own page as it does for any local computer.
 
-### Moving Home to a server
+### Moving a teammate
 
-A single laptop remains a complete installation. The first desktop in a
-Space can promote a connected Hotline Server in Settings → Desks. Open
-the server as an owner first. The server checks the same plan over that
-owner connection and its live Space link. Review the named teammates and
-counts, prepare an inactive copy, then cancel it or choose Move Home.
-Both desks must be idle for the switch. A change to the reviewed team or
-its conversation history requires a fresh review.
+Open the teammate's menu and choose Move. Pick a desk with Teammates
+turned on under Runs on. The receiving desk needs the same agent.
+Review the names, both desks and any schedules. The switch to keep
+schedules running starts off. A schedule left paused during a move
+stays paused even if you later enable background work. Add it again
+to run it on the new desk.
 
-The move includes the originating desktop's teammates, their identities,
-conversation text, chapter boundaries, remembered tasks and schedules.
-Other desks keep their own teams. Reconnect providers on the server.
-Workspace files, account sessions, attached files, access to desks and
-running computers stay on their original machines. Attachments appear
-as text markers. Review the server's time zone before agreeing to resume
-scheduled work. Finish pending conversations, approvals and handoffs
-before beginning. Stop using any assigned computers before the move.
+Conversations, notes, memory and schedules travel. Anyone controlling
+the destination can read what moves. Sign-ins, files, permissions and
+running computers stay behind. Finish pending work and stop using
+assigned computers first. Both desks keep their own backups.
 
-A prepared copy can be discarded. After confirmation the old Home saves
-a local backup and retires its teammates before the server can start them.
-The server saves its own backup before importing. A lost connection can
-leave the team paused. Reconnect the original pair and choose Resume
-to finish that same move. Neither a reconnect nor another desk elects
-a replacement. Keep both desks and their memberships intact throughout.
-An earlier backup is for recovery of data, never for restarting a second
-copy of the team. Take new backups after the transfer.
-
-A phone with both desks already paired as owner can keep a direct chat
-open through the move. As the old roster drops that teammate, the phone
-asks each desk to confirm the same completed transfer. Only the chat
-view follows. Drafts, outstanding actions, calls, notifications and
-other threads stay with their original desk. If a confirmation is
-unavailable, open the teammate again from the Space roster. Older apps
-and single-desk pairings keep their existing navigation.
+A change to the team or its history requires a fresh review. A staged
+copy can be discarded before retirement. Once the old desk retires the
+selected teammates, reconnect both desks and choose Resume in Devices
+to finish the same move. Keep both memberships intact. Take new backups
+after the transfer. Never start a second copy from an old backup.
 
 ### Sharing an MCP server with the Space
 

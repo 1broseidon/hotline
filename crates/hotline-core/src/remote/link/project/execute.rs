@@ -139,11 +139,15 @@ impl ProjectChannel {
         if request["method"] == "hotline/home" {
             return self.home_request(desk, who, turn, request).await;
         }
+        // Hold the same activity gate through a remote task as through a
+        // local turn. Movement itself takes the exclusive side of the gate.
+        let room = self.remote.move_activity_room()?;
+        let _activity = room.working()?;
         if request["method"] == "hotline/tools" {
             return self.space_tools(desk, who, request).await;
         }
         if home_pending(&self.remote.root) {
-            return Err("Home is moving.".into());
+            return Err("Teammates are moving.".into());
         }
         if request["method"] == "hotline/computer" {
             return self.space_computer(desk, who, turn, request).await;

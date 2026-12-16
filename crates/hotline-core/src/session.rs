@@ -1300,9 +1300,9 @@ impl Room {
         self.schedule_changed.notify_one();
     }
 
-    fn working(&self) -> Result<tokio::sync::OwnedRwLockReadGuard<()>, String> {
-        if crate::remote::home_pending(self.log.root()) {
-            return Err("Home is moving. Finish the move in Settings → Desks.".into());
+    pub(crate) fn working(&self) -> Result<tokio::sync::OwnedRwLockReadGuard<()>, String> {
+        if self.log.move_blocked() || crate::remote::home_pending(self.log.root()) {
+            return Err("Teammates are moving. Finish the move in Settings → Devices.".into());
         }
         if self.closing() {
             return Err("Hotline is restarting. Try again in a moment.".to_string());

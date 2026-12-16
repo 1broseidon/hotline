@@ -20,7 +20,9 @@ use std::sync::Arc;
 impl Room {
     /// Whether what a restored file brought may not start a turn by itself.
     pub(crate) fn held_after_restore(&self) -> bool {
-        crate::backup::held(self.log.root()) || crate::remote::home_pending(self.log.root())
+        self.log.move_blocked()
+            || crate::backup::held(self.log.root())
+            || crate::remote::home_pending(self.log.root())
     }
 
     /// The person lets the held teammates work: the hold goes, and what the

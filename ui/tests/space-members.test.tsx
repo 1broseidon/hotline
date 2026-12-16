@@ -587,35 +587,16 @@ test("a phone paired with this desk and in the Space is one row, with both ways 
 	await act(async () => root.unmount());
 });
 
-test("Home is a tag on its desk's row, and moving it is in that row's menu, opening under the row", async () => {
+test("Devices has no desk-wide move action or Home tag", async () => {
 	home = { here: "studio", home: "studio", root: KEYS.studio, phase: "original", servers: [], backup: null, plan: null };
-	const { root, group, press, button, sent, act } = await desksPage();
+	const { root, group, act } = await desksPage();
 	const desks = group("Desks")!;
-	const tags = () => Object.fromEntries([...desks.querySelectorAll(".set-row")].map((row) => [row.querySelector(".set-row-name")?.textContent, row.querySelector(".set-tag")?.textContent ?? ""]));
-	expect(tags()["Mac Studio"]).toBe("This browser · Home");
-	expect(tags()["Powerhouse"]).toBe("Server");
-	// Home is said once at rest: no group of its own and no row of its own.
+	expect(desks.textContent).not.toContain("Home");
 	expect(group("Home")).toBeNull();
-	const names = () => [...desks.querySelectorAll(".set-row-name")].map((one) => one.textContent);
-	expect(names()).not.toContain("Home");
-	expect(desks.textContent).not.toContain("Keeps your team available");
-	// The move is the Home desk's own menu, and opens under that desk's row.
-	await press(desks.querySelector('button[aria-label="More for Mac Studio"]'));
-	expect([...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)).toEqual(["Move Home…"]);
-	await press(document.querySelector('[role="menuitem"]'));
-	expect(sent("spaces.home").length).toBeGreaterThan(1);
-	expect(names().indexOf("Home")).toBe(names().indexOf("Mac Studio") + 1);
-	const row = rowOf(desks, "Home")!;
-	expect(row.hasAttribute("data-kid")).toBe(true);
-	expect(desks.textContent).toContain("Home keeps your team available.");
-	// While it is open the menu does not offer it again; Done closes it back to the tag alone.
 	expect(desks.querySelector('button[aria-label="More for Mac Studio"]')).toBeNull();
-	await press(button("Done", row));
-	expect(names()).not.toContain("Home");
-	expect(tags()["Mac Studio"]).toBe("This browser · Home");
-	expect(desks.querySelector('button[aria-label="More for Mac Studio"]')).not.toBeNull();
 	await act(async () => root.unmount());
 });
+
 
 test("Computers is this desk's switch, runtime and image, then the Space's other desks, and names no teammate", async () => {
 	const host = (id: string, key: string, name: string) => ({ id, admission: key, state: "available" as const, name });

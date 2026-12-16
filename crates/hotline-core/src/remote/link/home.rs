@@ -2,6 +2,8 @@
 //! owner-paired server. A single signed appointment changes the placement
 //! authority. The server cannot start until that desktop has stopped.
 mod memory;
+mod moves;
+use moves::{archive, history, terminal};
 mod transfer;
 mod transport;
 use super::compute::pin;
@@ -13,13 +15,13 @@ use crate::remote::members::verify;
 use memory::Pack;
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;
-const INVALID: &str = "The Space or its Home changed. Review the move again.";
+const INVALID: &str = "The Space or desk changed. Review the move again.";
 const OFFLINE: &str = "Reconnect both desks to continue the move.";
 const IO: &str = "The move could not be saved safely. Check storage on both desks.";
 const CHANGED: &str = "Work changed after the review. Cancel this move and review it again.";
-const BUSY: &str = "Another Home move is in progress.";
-const DENIED: &str = "Home transfer was not approved on this server.";
-const UPDATE: &str = "Both desks need a version of Hotline that supports moving Home.";
+const BUSY: &str = "Another teammate move is in progress.";
+const DENIED: &str = "This desk did not approve the move.";
+const UPDATE: &str = "Both desks need a version of Hotline that supports moving teammates.";
 const STATE: &str = "home-move.json";
 const CONTENT: &str = "home-contents.json";
 const ACTIVE: &str = "space-home.json";
@@ -29,6 +31,7 @@ const BARRIER: &str = "home-move.pending";
 pub(in crate::remote) struct Handoff {
     gate: AsyncMutex<()>,
     upload: Mutex<Option<transport::Upload>>,
+    approval: Mutex<Option<moves::Approval>>,
     #[cfg(test)]
     pub(in crate::remote) cut_install: std::sync::atomic::AtomicBool,
 }
@@ -47,6 +50,8 @@ struct Appointment {
     to: HostPin,
     id: String,
     digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -65,13 +70,22 @@ impl From<&HomePlan> for Appointment {
             to: p.to.clone(),
             id: p.id.clone(),
             digest: p.digest.clone(),
+            selection: p
+                .selection
+                .as_ref()
+                .map(|s| digest(&serde_json::to_vec(s).expect("selection"))),
         }
     }
 }
 
 impl Appointment {
     fn bytes(&self, role: &str) -> Vec<u8> {
-        let mut bytes = format!("hotline-space-home-v1/{role}\0").into_bytes();
+        let domain = if self.selection.is_some() {
+            "hotline-teammate-move-v2"
+        } else {
+            "hotline-space-home-v1"
+        };
+        let mut bytes = format!("{domain}/{role}\0").into_bytes();
         bytes.extend(serde_json::to_vec(self).expect("string fields"));
         bytes
     }
@@ -80,7 +94,7 @@ impl Appointment {
         let source = members
             .desks
             .iter()
-            .find(|m| m.admission == members.root() && pin(m) == self.from)
+            .find(|m| pin(m) == self.from)
             .ok_or(INVALID)?;
         let target = members
             .desks
@@ -88,8 +102,11 @@ impl Appointment {
             .find(|m| pin(m) == self.to)
             .ok_or(INVALID)?;
         if members.root() != self.root
-            || source.kind != SpaceMemberKind::Desktop
-            || target.kind != SpaceMemberKind::Server
+            || (self.selection.is_none()
+                && (source.kind != SpaceMemberKind::Desktop
+                    || source.admission != members.root()
+                    || target.kind != SpaceMemberKind::Server))
+            || source.subject.key == target.subject.key
             || !crate::hands::uuid(&self.id)
             || self.digest.len() != 64
             || !self.digest.bytes().all(|b| b.is_ascii_hexdigit())
@@ -216,6 +233,11 @@ impl Remote {
         ))
     }
 
+    pub(in crate::remote) fn move_activity_room(
+        &self,
+    ) -> Result<Arc<crate::session::Room>, String> {
+        self.home_sessions()
+    }
     fn home_sessions(&self) -> Result<Arc<crate::session::Room>, String> {
         self.agents()?
             .parts
@@ -237,7 +259,8 @@ impl Remote {
         // A missing certificate after retirement is a storage failure.
         // The original desk cannot use it to appoint itself again.
         if self.journal().ok()?.is_some_and(|j| {
-            j.plan.root == members.root()
+            j.plan.selection.is_none()
+                && j.plan.root == members.root()
                 && matches!(
                     j.phase,
                     Phase::Retiring
@@ -261,7 +284,8 @@ impl Remote {
         let me = pin(members.trusts(&key).ok_or(INVALID)?);
         let a = Appointment::from(plan);
         a.check(&members)?;
-        if !members.comms
+        if self.agents()?.log.move_blocked()
+            || !members.comms
             || me.desk != self.status_desktop_id()
             || plan.bytes as usize > MAX_BYTES
             || plan.bytes == 0
@@ -271,11 +295,13 @@ impl Remote {
             || crate::backup::pending(&self.root)
             || self.home_sessions()?.closing()
             || me != *if source { &a.from } else { &a.to }
-            || source == self.served.is_some()
+            || (plan.selection.is_none() && source == self.served.is_some())
         {
             return Err(INVALID.into());
         }
-        if let Some(c) = self.certificate()?
+        if let Some(selection) = &plan.selection {
+            self.check_selection(plan, selection, &members, source)?;
+        } else if let Some(c) = self.certificate()?
             && c.appointment != a
         {
             return Err(INVALID.into());
@@ -301,7 +327,21 @@ impl Remote {
         let _gate = tokio::time::timeout(Duration::from_secs(3), self.home.gate.lock())
             .await
             .ok()?;
-        let record = self.journal().ok()??;
+        let events = self
+            .agents()
+            .ok()?
+            .log
+            .try_load_strict(&crate::log::StreamId::Room)
+            .ok()?;
+        let marker = events
+            .iter()
+            .find(|e| e["kind"] == "persona" && e["id"] == who)?;
+        let transfer = marker["homeMove"].as_str()?;
+        let (record, cert) = if let Some(done) = history(&self.root).ok()?.remove(transfer) {
+            (done.record, done.proof)
+        } else {
+            (self.journal().ok()??, self.certificate().ok()??)
+        };
         let source = match record.phase {
             Phase::Done => true,
             Phase::Active => false,
@@ -311,7 +351,6 @@ impl Remote {
             return None;
         }
         let (space, members, key) = self.membership()?;
-        let cert = self.certificate().ok()??;
         if !members.comms || cert.appointment != Appointment::from(&record.plan) {
             return None;
         }
@@ -324,23 +363,27 @@ impl Remote {
         // The room is folded by id. Only follow the imported row while
         // it still holds the original marker. Edits, deletion or reuse
         // of the id all require reopening from the roster.
-        let events = self
-            .agents()
-            .ok()?
-            .log
-            .try_load_strict(&crate::log::StreamId::Room)
-            .ok()?;
-        let marker = events
-            .iter()
-            .find(|e| e["kind"] == "persona" && e["id"] == who)?;
         if marker["homeMove"] != record.plan.id || (marker["deleted"] == true) != source {
             return None;
         }
+        let (persona, arrival) = if let Some(selection) = &record.plan.selection {
+            let old = selection.ids.iter().find(|id| {
+                if source {
+                    id.as_str() == who
+                } else {
+                    memory::arrival(&record.plan.id, id) == who
+                }
+            })?;
+            (old.clone(), Some(memory::arrival(&record.plan.id, old)))
+        } else {
+            (who.into(), None)
+        };
         Some(crate::contract::HomeChat {
+            arrival,
             transfer: record.plan.id,
             space: space.id,
             root: record.plan.root,
-            persona_id: who.into(),
+            persona_id: persona,
             from: from.subject.id.clone(),
             from_key: from.subject.key.clone(),
             to: to.subject.id.clone(),
@@ -425,7 +468,8 @@ impl Remote {
             return;
         };
         let a = &proof.appointment;
-        if a.to.desk == me.subject.id
+        if a.selection.is_some()
+            || a.to.desk == me.subject.id
             || a.from.desk == me.subject.id
             || !matches!(self.certificate(), Ok(None))
             || proof.check(&members).is_err()
@@ -442,45 +486,50 @@ impl Remote {
 /// Refuse older archives on either endpoint, even if the user restarts in
 /// between staging the restore and promoting the server.
 fn receipt(plan: &HomePlan) -> Value {
+    if plan.selection.is_some() {
+        return json!({"kind":"move_receipt","id":format!("home-{}",plan.id),"digest":digest(&serde_json::to_vec(&Appointment::from(plan)).expect("appointment"))});
+    }
     json!({"kind":"home_receipt","id":format!("home-{}",plan.id),"digest":plan.digest})
 }
 
 pub(crate) fn guard_home_restore(root: &Path, incoming: &Path) -> Result<(), String> {
-    const MOVING: &str = "Finish the Home move before restoring this desk.";
+    const MOVING: &str = "Finish the teammate move before restoring this desk.";
     if home_pending(root) {
         return Err(MOVING.into());
     }
-    let Some(j) = get::<Journal>(root, STATE)? else {
-        return Ok(());
-    };
-    if !matches!(j.phase, Phase::Active | Phase::Done) {
+    let current = get::<Journal>(root, STATE)?;
+    let all = history(root)?;
+    if current.as_ref().is_some_and(|j| !terminal(j)) {
         return Err(MOVING.into());
+    }
+    if all.is_empty()
+        && current.is_none()
+        && !root.join(HISTORY_MARKER).try_exists().map_err(|_| IO)?
+    {
+        return Ok(());
     }
     let text = fs::read_to_string(incoming).map_err(|_| IO)?;
     let events = crate::log::fold(crate::log::parse_lines(&text));
-    if !events.contains(&receipt(&j.plan))
-        || (j.phase == Phase::Done
-            && events.iter().any(|e| {
-                e["deleted"] != true
-                    && e["id"]
-                        .as_str()
-                        .is_some_and(|id| j.ids.iter().any(|s| s == id))
-            }))
+    if (all.is_empty() && root.join(HISTORY_MARKER).try_exists().map_err(|_| IO)?)
+        || !moves::recorded(&events, &all, current.as_ref())
+        || all
+            .values()
+            .any(|done| !moves::protects(&events, &done.record))
+        || current
+            .as_ref()
+            .is_some_and(|j| !moves::protects(&events, j))
     {
-        return Err("Choose a backup made on this desk after moving Home. An older copy could restart the same teammate twice.".into());
+        return Err("Choose a backup made on this desk after its latest move. An older copy could restart the same teammate twice.".into());
     }
     Ok(())
 }
 
-/// An already-open editor can still hold a full copy of the old persona.
-/// No ordinary append on this desk may bring it back, even after restart.
+const HISTORY_MARKER: &str = "teammate-moves.started";
+
+/// An already-open editor may still hold the full old row.
 pub(crate) fn load_home_fence(log: &crate::log::Log) {
-    match get::<Journal>(log.root(), STATE) {
-        Ok(Some(j)) if matches!(j.phase, Phase::Retiring | Phase::Released | Phase::Done) => {
-            log.fence_retired(Some(&j.ids));
-        }
-        Ok(Some(j)) if matches!(j.phase, Phase::Applying) => log.hold_import(true),
-        Err(_) => log.fence_retired(None),
-        _ => {}
+    if moves::restore_fences(log).is_err() {
+        log.fence_retired(None);
+        log.hold_import(true);
     }
 }

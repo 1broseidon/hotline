@@ -421,7 +421,7 @@ export function nextText(at: number, now = Date.now()): string {
  * teammate's own jobs remain.
  */
 export function scheduleSummary(jobs: readonly ScheduledJob[], backgroundWork: boolean, nameOf: (personaId: string) => string, now = Date.now()): string {
-	const running = jobs.filter((job) => job.operatorCreated || backgroundWork);
+	const running = jobs.filter((job) => !job.pausedOnMove && (job.operatorCreated || backgroundWork));
 	const next = running
 		.filter((job) => job.awaiting === undefined)
 		.reduce<ScheduledJob | null>((soonest, job) => (soonest === null || job.nextAt < soonest.nextAt ? job : soonest), null);

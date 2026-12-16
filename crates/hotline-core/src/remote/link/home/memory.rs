@@ -20,7 +20,7 @@ pub(super) const NOT_IDLE: &str =
 const MAX_THREADS: usize = 4096;
 const MAX_PEOPLE: usize = 200;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Person {
     id: String,
@@ -44,14 +44,14 @@ struct Person {
     memory: Vec<Value>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Conversation {
     thread: ThreadId,
     lines: Vec<Value>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pack {
     people: Vec<Person>,
@@ -245,6 +245,10 @@ fn children(events: &[Value]) -> impl Iterator<Item = ThreadId> + '_ {
 }
 
 pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
+    selected(log, None)
+}
+
+pub(super) fn selected(log: &Log, chosen: Option<&[String]>) -> Result<Pack, String> {
     let events = read(log, &StreamId::Room)?;
     // An archived teammate moves with the team and arrives archived: left
     // behind, it would be lost with the desk it was on, and a desk that
@@ -275,11 +279,28 @@ pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
     {
         return Err(CORRUPT.into());
     }
+    if let Some(chosen) = chosen {
+        if chosen.is_empty() || chosen.len() > MAX_PEOPLE {
+            return Err(CHANGED.into());
+        }
+        roster.retain(|p| chosen.contains(&p.id));
+        if roster.len() != chosen.len() {
+            return Err(CHANGED.into());
+        }
+        roster.sort_by(|a, b| a.id.cmp(&b.id));
+        if !roster.iter().map(|p| &p.id).eq(chosen) {
+            return Err(CHANGED.into());
+        }
+    }
+    let ids: HashSet<_> = roster.iter().map(|p| p.id.clone()).collect();
     jobs.retain(|job| ids.contains(&job.persona_id));
     let mut queue = VecDeque::new();
     for job in &mut jobs {
         if job.final_firing.is_some() || job.awaiting.as_ref().is_some_and(|a| !a.is_empty()) {
             return Err(NOT_IDLE.into());
+        }
+        if chosen.is_some() {
+            job.operator_created = false;
         }
         job.from_item = None;
         job.awaiting = None;
@@ -351,7 +372,7 @@ pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
             backend: p.backend_id,
             model: p.model_id,
             effort: p.effort_id,
-            background: p.background_work,
+            background: chosen.is_none() && p.background_work,
             created: p.created_at,
             updated: p.updated_at,
             archived: p.archived_at,
@@ -383,7 +404,7 @@ pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
         people,
         jobs,
         conversations,
-        lead: room::team_lead(log),
+        lead: room::team_lead(log).filter(|lead| chosen.is_none() || ids.contains(lead)),
     })
 }
 
@@ -452,6 +473,7 @@ impl Pack {
             .filter(|e| matches!(e["kind"].as_str(), Some("user" | "agent" | "peer")))
             .count();
         Ok(HomePlan {
+            selection: None,
             id,
             root,
             from,
@@ -478,13 +500,29 @@ impl Pack {
     }
 
     pub(super) fn check(&self, plan: &HomePlan) -> Result<(), String> {
-        if &self.describe(
+        let mut actual = self.describe(
             plan.id.clone(),
             plan.root.clone(),
             plan.from.clone(),
             plan.to.clone(),
-        )? != plan
-        {
+        )?;
+        if let Some(selection) = plan.selection.as_ref() {
+            if self.teammate_ids() != selection.ids
+                || self.agents() != selection.agents
+                || self.prompts() != selection.prompts
+                || self.people.iter().any(|p| p.background)
+                || self.jobs.iter().any(|j| j.operator_created)
+                || self
+                    .lead
+                    .as_ref()
+                    .is_some_and(|id| !selection.ids.contains(id))
+                || (selection.resume && selection.prompts.is_empty())
+            {
+                return Err(CHANGED.into());
+            }
+            actual.selection = Some(selection.clone());
+        }
+        if &actual != plan {
             return Err(CHANGED.into());
         }
         Ok(())
@@ -492,6 +530,23 @@ impl Pack {
 
     fn records(&self, log: &Log, plan: &HomePlan, recovering: bool) -> Result<Writes, String> {
         self.check(plan)?;
+        if let Some(selection) = &plan.selection {
+            for agent in &selection.agents {
+                if agent != crate::driver::HOTLINE_BACKEND_ID
+                    && !crate::driver::acp::registry::known(log.root(), agent)
+                        .is_some_and(|b| b.id == *agent && b.unavailable.is_none())
+                {
+                    return Err("Install the teammate’s agent on the destination first.".into());
+                }
+            }
+            return self
+                .arriving(&plan.id, selection.resume)?
+                .validated(log, plan, recovering);
+        }
+        self.validated(log, plan, recovering)
+    }
+
+    fn validated(&self, log: &Log, plan: &HomePlan, recovering: bool) -> Result<Writes, String> {
         if self.people.len() > MAX_PEOPLE
             || self.conversations.len() > MAX_THREADS
             || self.jobs.len() > MAX_THREADS
@@ -509,6 +564,16 @@ impl Pack {
         let mut needed = HashSet::new();
         for p in &self.people {
             if !valid(&p.id) || !workspace_free(log, &p.id) {
+                return Err(IN_USE.into());
+            }
+            if plan.selection.is_some()
+                && [
+                    StreamId::Inbox(p.id.clone()),
+                    StreamId::Asides(p.id.clone()),
+                ]
+                .into_iter()
+                .any(|s| !read(log, &s).is_ok_and(|v| v.is_empty()))
+            {
                 return Err(IN_USE.into());
             }
             let chat = lines(&p.chat, &people)?;
@@ -594,7 +659,8 @@ impl Pack {
         if carried != needed {
             return Err(CORRUPT.into());
         }
-        if let Some(id) = &self.lead
+        if plan.selection.is_none()
+            && let Some(id) = &self.lead
             && people.contains(id)
             && room::team_lead(log).is_none()
         {
@@ -637,8 +703,19 @@ impl Pack {
     }
 
     #[cfg(test)]
-    pub(super) fn write_first_line(&self, writer: &MoveWriter<'_>) -> Result<(), String> {
-        let p = self.people.first().ok_or(CORRUPT)?;
+    pub(super) fn write_first_line(
+        &self,
+        writer: &MoveWriter<'_>,
+        plan: &HomePlan,
+    ) -> Result<(), String> {
+        let data;
+        let source = if let Some(s) = &plan.selection {
+            data = self.arriving(&plan.id, s.resume)?;
+            &data
+        } else {
+            self
+        };
+        let p = source.people.first().ok_or(CORRUPT)?;
         writer
             .append(
                 &StreamId::Tape(p.id.clone()),
@@ -697,5 +774,100 @@ impl Pack {
             return Err(IO.into());
         }
         Ok(())
+    }
+}
+
+/// Use a fresh local incarnation even on a return. Deterministic IDs let
+/// interrupted writes resume without ever reusing a folder, grant or job.
+pub(super) fn arrival(transfer: &str, id: &str) -> String {
+    let hash = Sha256::digest(format!("hotline-arrival-v2/{transfer}/{id}").as_bytes());
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    uuid::Builder::from_random_bytes(bytes)
+        .into_uuid()
+        .to_string()
+}
+
+fn redirect(transfer: &str, thread: &mut ThreadId) -> Result<(), String> {
+    thread.key = if thread.kind == ThreadKind::Pair {
+        let (a, b) = paths::thread_participants(&thread.key).ok_or(CORRUPT)?;
+        paths::thread_key(&arrival(transfer, a), &arrival(transfer, b)).ok_or(CORRUPT)?
+    } else {
+        if !crate::hands::uuid(&thread.key) {
+            return Err(CORRUPT.into());
+        }
+        arrival(transfer, &thread.key)
+    };
+    Ok(())
+}
+
+fn remap(transfer: &str, events: &mut [Value], people: &HashSet<String>) -> Result<(), String> {
+    for event in events {
+        if let Some(mut link) = Link::read(event) {
+            if !thread_ok(&link.thread, people)
+                || link
+                    .persona_id
+                    .as_ref()
+                    .is_some_and(|p| !people.contains(p))
+            {
+                return Err(CORRUPT.into());
+            }
+            redirect(transfer, &mut link.thread)?;
+            link.persona_id = link.persona_id.map(|id| arrival(transfer, &id));
+            *event = link.event();
+        } else if event["kind"] == "peer" {
+            for key in ["from", "to"] {
+                if let Some(id) = event[key].as_str().filter(|id| people.contains(*id)) {
+                    event[key] = json!(arrival(transfer, id));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Pack {
+    pub(super) fn agents(&self) -> Vec<String> {
+        self.people.iter().map(|p| p.backend.clone()).collect()
+    }
+
+    pub(super) fn prompts(&self) -> Vec<String> {
+        self.jobs
+            .iter()
+            .filter(|j| j.ended_at.is_none())
+            .map(|j| j.prompt.clone())
+            .collect()
+    }
+
+    fn arriving(&self, transfer: &str, resume: bool) -> Result<Self, String> {
+        let people: HashSet<_> = self.teammate_ids().into_iter().collect();
+        let mut next = self.clone();
+        for person in &mut next.people {
+            if !valid(&person.id) {
+                return Err(CORRUPT.into());
+            }
+            person.id = arrival(transfer, &person.id);
+            remap(transfer, &mut person.chat, &people)?;
+        }
+        for job in &mut next.jobs {
+            if !crate::hands::uuid(&job.id) || !people.contains(&job.persona_id) {
+                return Err(CORRUPT.into());
+            }
+            job.id = arrival(transfer, &job.id);
+            job.persona_id = arrival(transfer, &job.persona_id);
+            // The only background authorization is the destination owner's
+            // explicit decision for the reviewed, still outstanding jobs.
+            job.operator_created = resume && job.ended_at.is_none();
+            job.paused_on_move = (!resume && job.ended_at.is_none()).then_some(true);
+        }
+        for conversation in &mut next.conversations {
+            if !thread_ok(&conversation.thread, &people) {
+                return Err(CORRUPT.into());
+            }
+            redirect(transfer, &mut conversation.thread)?;
+            remap(transfer, &mut conversation.lines, &people)?;
+        }
+        next.lead = None;
+        Ok(next)
     }
 }

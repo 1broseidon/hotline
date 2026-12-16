@@ -172,7 +172,7 @@ export function SpaceDesks({ hosts, list }: { hosts: Hosts; list: SpaceList }) {
 					</Fragment>
 				);
 			})}
-			{local && !problem && local.hosts.length === 0 && <Footnote tone="accent">Home is moving. Computers wait until it finishes.</Footnote>}
+			{local && !problem && local.hosts.length === 0 && <Footnote tone="accent">Teammates are moving. Computers wait until it finishes.</Footnote>}
 			{!comms && <Footnote>Cross-desk communication is off. No computer starts on another desk.</Footnote>}
 			{local && others.length > 0 && <Footnote>A desk runs one computer at a time for {space}, with 2 CPUs and 4 GB of memory. It shares no folders or sign-ins.</Footnote>}
 		</Group>

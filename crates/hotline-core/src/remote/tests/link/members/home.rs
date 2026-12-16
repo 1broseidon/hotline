@@ -95,7 +95,7 @@ async fn a_signed_move_keeps_identity_text_and_memory_but_no_local_grants() {
             crate::backup::stage(&desk.log, path, None)
                 .err()
                 .unwrap()
-                .contains("after moving Home")
+                .contains("after its latest move")
         );
     }
     assert!(!has_ada(&laptop));
@@ -748,3 +748,5 @@ async fn an_owner_can_prepare_during_a_roster_gap_but_a_revoked_owner_cannot() {
     assert!(second.await.is_err());
     assert!(has_ada(&laptop) && !has_ada(&server));
 }
+
+mod moves;

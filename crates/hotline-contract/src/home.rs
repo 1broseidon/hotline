@@ -9,6 +9,10 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "contract.ts")]
 pub struct HomePlan {
+    /// Absent only on a legacy, one-way desk transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub selection: Option<MoveSelection>,
     pub id: String,
     pub root: String,
     pub from: HostPin,
@@ -53,6 +57,9 @@ pub struct HomeStatus {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "contract.ts")]
 pub struct HomeChat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub arrival: Option<String>,
     pub transfer: String,
     pub space: String,
     pub root: String,
@@ -61,4 +68,44 @@ pub struct HomeChat {
     pub from_key: String,
     pub to: String,
     pub to_key: String,
+}
+
+/// The authenticated owner reviews exactly these incarnations and jobs.
+/// Each parent is the prior acceptance, or null on the original desk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct MoveSelection {
+    pub space: String,
+    pub owner: String,
+    pub ids: Vec<String>,
+    pub parents: Vec<Option<String>>,
+    pub agents: Vec<String>,
+    pub prompts: Vec<String>,
+    pub resume: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "step", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub enum MoveAction {
+    Status,
+    Review {
+        desk: String,
+        ids: Vec<String>,
+        resume: bool,
+    },
+    Approve {
+        plan: Box<HomePlan>,
+    },
+    Start {
+        plan: Box<HomePlan>,
+        permit: String,
+    },
+    Resume {
+        transfer: String,
+    },
+    Cancel {
+        transfer: String,
+    },
 }

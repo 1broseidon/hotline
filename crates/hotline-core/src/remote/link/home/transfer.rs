@@ -25,6 +25,15 @@ async fn checkpoint(log: &crate::log::Log, id: &str) -> Result<String, String> {
 }
 
 impl Remote {
+    fn completed(&self, plan: &HomePlan) -> Result<Certificate, String> {
+        if plan.selection.is_some() {
+            return history(&self.root)?
+                .remove(&plan.id)
+                .map(|r| r.proof)
+                .ok_or_else(|| IO.into());
+        }
+        self.certificate()?.ok_or_else(|| IO.into())
+    }
     pub(crate) async fn preview_home(&self, target: HostPin) -> Result<HomePlan, String> {
         let _gate = self.home.gate.lock().await;
         let status = self.home_status()?;
@@ -54,8 +63,10 @@ impl Remote {
     ) -> Result<HomeStatus, String> {
         let _gate = self.home.gate.lock().await;
         self.check_plan(&plan, true)?;
+        self.consented(&plan)?;
+        self.rotate(&plan)?;
         if self.journal()?.is_some()
-            || self.certificate()?.is_some()
+            || (plan.selection.is_none() && self.certificate()?.is_some())
             || home_pending(&self.root)
             || permit.len() != 64
         {
@@ -67,7 +78,7 @@ impl Remote {
             let _idle = room.prepare_restart()?;
             let log = &self.agents()?.log;
             let _sealed = log.begin_move().map_err(|_| BUSY)?;
-            let pack = memory::snapshot(log)?;
+            let pack = memory::selected(log, plan.selection.as_ref().map(|s| s.ids.as_slice()))?;
             pack.check(&plan)?;
             pack.encoded()?
         };
@@ -79,7 +90,7 @@ impl Remote {
         self.home_status()
     }
 
-    fn transfer(&self, id: &str) -> Result<Journal, String> {
+    pub(super) fn transfer(&self, id: &str) -> Result<Journal, String> {
         let record = self.journal()?.filter(|j| j.plan.id == id).ok_or(INVALID)?;
         self.check_plan(&record.plan, true)?;
         Ok(record)
@@ -91,7 +102,7 @@ impl Remote {
         let _gate = self.home.gate.lock().await;
         let record = self.transfer(id)?;
         if !matches!(record.phase, Phase::Sending | Phase::Prepared)
-            || self.certificate()?.is_some()
+            || (record.plan.selection.is_none() && self.certificate()?.is_some())
         {
             return Err(INVALID.into());
         }
@@ -114,15 +125,26 @@ impl Remote {
         let log = &self.agents()?.log;
         self.check_plan(&record.plan, true)?;
         if record.phase == Phase::Prepared {
-            memory::snapshot(log)?.check(&record.plan)?;
+            self.consented(&record.plan)?;
+            memory::selected(
+                log,
+                record.plan.selection.as_ref().map(|s| s.ids.as_slice()),
+            )?
+            .check(&record.plan)?;
             room.invalidate_all()?;
         }
         let held = log.begin_move().map_err(|_| BUSY)?;
         if record.phase == Phase::Prepared {
-            let pack = memory::snapshot(log)?;
+            let pack = memory::selected(
+                log,
+                record.plan.selection.as_ref().map(|s| s.ids.as_slice()),
+            )?;
             pack.check(&record.plan)?;
             record.backup = Some(checkpoint(log, &record.plan.id).await?);
+            let _members = crate::members::hold_updates();
             self.check_plan(&record.plan, true)?;
+            self.capable_peer(&record.plan, true)?;
+            self.consented(&record.plan)?;
             record.ids = pack.ids();
             save(&self.root, CONTENT, &pack)?;
             save(&self.root, BARRIER, &record.plan.id)?;
@@ -132,6 +154,8 @@ impl Remote {
         if record.phase != Phase::Retiring {
             return Err(INVALID.into());
         }
+        let _members = crate::members::hold_updates();
+        self.check_plan(&record.plan, true)?;
         log.fence_retired(Some(&record.ids));
         self.payload(&record.plan)?
             .retire(log, &record.plan, &held)?;
@@ -148,10 +172,15 @@ impl Remote {
         if certificate.appointment != Appointment::from(&record.plan) {
             return Err(INVALID.into());
         }
-        save(&self.root, ACTIVE, certificate)?;
+        if record.plan.selection.is_some() {
+            archive(&self.root, record, certificate, &members)?;
+        } else {
+            save(&self.root, ACTIVE, certificate)?;
+        }
         self.save_move(record)?;
         clear(&self.root, CONTENT)?;
         clear(&self.root, BARRIER)?;
+        lock(&self.home.approval).take();
         self.agents()?.log.hold_import(false);
         self.home_sessions()?.home_changed();
         self.announce_home();
@@ -163,19 +192,34 @@ impl Remote {
         id: &str,
         resume_background: bool,
     ) -> Result<HomeStatus, String> {
+        self.finish_transfer(id, resume_background, false).await
+    }
+
+    pub(super) async fn finish_transfer(
+        self: &Arc<Self>,
+        id: &str,
+        resume_background: bool,
+        selected: bool,
+    ) -> Result<HomeStatus, String> {
         let _gate = self.home.gate.lock().await;
         let mut record = self.transfer(id)?;
+        if record.plan.selection.is_some() != selected {
+            return Err(INVALID.into());
+        }
         if record.phase == Phase::Done {
-            let c = self.certificate()?.ok_or(IO)?;
+            let c = self.completed(&record.plan)?;
             self.complete(&record, &c)?;
             return self.home_status();
         }
         if record.phase == Phase::Prepared {
             // Only the prepared transition can retire work. A retry
             // after retirement has to finish the original decision.
-            if !resume_background && (record.plan.background > 0 || record.plan.schedules > 0) {
+            if record.plan.selection.is_none()
+                && !resume_background
+                && (record.plan.background > 0 || record.plan.schedules > 0)
+            {
                 return Err(
-                    "Confirm that background work may resume on the server before moving Home."
+                    "Confirm that background work may resume on the server before moving teammates."
                         .into(),
                 );
             }
@@ -206,7 +250,7 @@ impl Remote {
         let appointment = Appointment::from(&record.plan);
         appointment.check_release(&members, &signature)?;
         if record.phase == Phase::Active {
-            let c = self.certificate()?.ok_or(IO)?;
+            let c = self.completed(&record.plan)?;
             if home_pending(&self.root) {
                 self.complete(&record, &c)?;
             }
@@ -225,8 +269,17 @@ impl Remote {
             self.check_owner(&record.plan, record.owner.as_deref())?;
             pack.preflight(log, &record.plan)?;
             record.ids = pack.ids();
+            if record.plan.selection.is_some() {
+                record.ids = record
+                    .ids
+                    .iter()
+                    .map(|id| memory::arrival(&record.plan.id, id))
+                    .collect();
+            }
             record.backup = Some(checkpoint(log, &record.plan.id).await?);
+            let _tag = crate::remote::tags::admit_teammate(&self.root)?;
             self.check_owner(&record.plan, record.owner.as_deref())?;
+            self.capable_peer(&record.plan, false)?;
             record.release = Some(signature.clone());
             save(&self.root, BARRIER, &record.plan.id)?;
             record.phase = Phase::Applying;
@@ -239,11 +292,21 @@ impl Remote {
             .cut_install
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            pack.write_first_line(&held)?;
+            pack.write_first_line(&held, &record.plan)?;
             return Err(IO.into());
         }
+        let membership = crate::remote::tags::admit_teammate(&self.root)?;
+        self.check_plan(&record.plan, false)?;
         pack.install(log, &record.plan, &held)?;
-        room.index_moved(&pack.teammate_ids());
+        let ids = if record.plan.selection.is_some() {
+            pack.teammate_ids()
+                .iter()
+                .map(|id| memory::arrival(&record.plan.id, id))
+                .collect()
+        } else {
+            pack.teammate_ids()
+        };
+        room.index_moved(&ids);
         let certificate = Certificate {
             appointment,
             released: signature,
@@ -251,6 +314,7 @@ impl Remote {
         };
         record.phase = Phase::Active;
         self.complete(&record, &certificate)?;
+        drop(membership);
         drop(held);
         drop(idle);
         room.home_changed();
@@ -271,7 +335,7 @@ impl Remote {
                 self.activate(record, signature).await.map(|_| ())
             }
             Phase::Retiring => self.retire_home(&mut record).await,
-            Phase::Active | Phase::Done => self.complete(&record, &self.certificate()?.ok_or(IO)?),
+            Phase::Active | Phase::Done => self.complete(&record, &self.completed(&record.plan)?),
             Phase::Prepared | Phase::Staged => {
                 // A barrier saved before the intent cannot have changed
                 // any stream. Both endpoint journals are still reversible.

@@ -1,0 +1,310 @@
+//! One authenticated window controls three isolated desks.
+use super::*;
+use crate::contract::MoveAction;
+
+async fn command(window: &Linked, here: &Linked, action: MoveAction) -> Result<Value, String> {
+    if id(window) == id(here) {
+        here.remote.move_teammates(action, None).await
+    } else {
+        desktop(here).move_teammates(action).await
+    }
+}
+
+async fn review(window: &Linked, from: &Linked, to: &Linked, who: &str) -> HomePlan {
+    let action = MoveAction::Review {
+        desk: id(to),
+        ids: vec![who.into()],
+        resume: false,
+    };
+    serde_json::from_value(command(window, from, action).await.unwrap()).unwrap()
+}
+
+async fn consent(window: &Linked, to: &Linked, plan: &HomePlan) -> String {
+    command(
+        window,
+        to,
+        MoveAction::Approve {
+            plan: Box::new(plan.clone()),
+        },
+    )
+    .await
+    .unwrap()
+    .as_str()
+    .unwrap()
+    .to_owned()
+}
+
+async fn send_one(window: &Linked, from: &Linked, to: &Linked, who: &str) -> String {
+    let plan = review(window, from, to, who).await;
+    let selection = plan.selection.as_ref().unwrap();
+    assert_eq!(selection.ids, [who]);
+    assert_eq!(selection.parents[0].is_some(), who != "ada");
+    let permit = consent(window, to, &plan).await;
+    let start = MoveAction::Start {
+        plan: Box::new(plan),
+        permit,
+    };
+    command(window, from, start.clone()).await.unwrap();
+    assert!(command(window, from, start).await.is_err());
+    assert!(crate::room::roster(&from.log).iter().all(|p| p.id != who));
+    let new = crate::room::roster(&to.log)
+        .into_iter()
+        .find(|p| p.name == "Ada")
+        .unwrap();
+    assert_ne!(new.id, who);
+    assert!(!new.background_work);
+    assert_ne!(new.reach, Some(crate::contract::Reach::Machine));
+    let tape = to
+        .log
+        .try_load_strict(&StreamId::Tape(new.id.clone()))
+        .unwrap();
+    let text = json!(tape).to_string();
+    assert!(text.contains("Keep the sky blue."));
+    for denied in ["raw-agent-session", "/private/secret", "sibling-secret"] {
+        assert!(!text.contains(denied));
+    }
+    new.id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_teammate_visits_a_desktop_and_a_server_and_returns_with_fresh_local_ids() {
+    let a = desk("ada", "Ada").await;
+    let b = desk("bob", "Bob").await;
+    let c = server("cleo", "Cleo").await;
+    history(&a);
+    let mut sibling = persona("sibling");
+    sibling.name = "Sibling".into();
+    enrol(&a.log, &sibling);
+    a.log
+        .append(
+            &StreamId::Tape("sibling".into()),
+            &json!({"kind":"user","id":"private","text":"sibling-secret","ts":12}),
+        )
+        .unwrap();
+    crate::spaces::ensure(&a.log).unwrap();
+    a.remote.found_members().unwrap();
+    linked_by(&a, &b).await;
+    linked_by(&a, &c).await;
+    until("three admitted desks", || {
+        knows_on(&b, &id(&c), "Cleo")
+            && knows_on(&c, &id(&b), "Bob")
+            && desktop(&b).owns_work()
+            && desktop(&c).owns_work()
+    })
+    .await;
+    let old = crate::room::roster(&a.log)
+        .into_iter()
+        .find(|p| p.id == "ada")
+        .unwrap();
+    let at_b = send_one(&a, &a, &b, "ada").await;
+    assert_eq!(crate::room::roster(&a.log).len(), 1);
+    assert_eq!(crate::room::roster(&a.log)[0].id, "sibling");
+    let at_c = send_one(&a, &b, &c, &at_b).await;
+    let back = send_one(&a, &c, &a, &at_c).await;
+    assert_ne!(back, "ada");
+    assert_ne!(back, at_b);
+    assert!(crate::room::append_persona(&a.log, &old).is_err());
+    let reopened = Log::open(a.root.path());
+    crate::remote::load_home_fence(&reopened);
+    assert!(crate::room::append_persona(&reopened, &old).is_err());
+    assert!(crate::room::append_persona(&reopened, &sibling).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partial_arrival_resumes_after_restart_and_only_the_reviewed_reminder_fires() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    history(&a);
+    let task = Brief::job(
+        ScheduleKind::Schedule,
+        Some(now_ms() + 7500),
+        None,
+        None,
+        None,
+        "Only at the destination.",
+        false,
+    )
+    .unwrap();
+    a.room.schedule_create("ada", task, true).unwrap();
+    let action = MoveAction::Review {
+        desk: id(&b),
+        ids: vec!["ada".into()],
+        resume: true,
+    };
+    let plan: HomePlan = serde_json::from_value(command(&a, &a, action).await.unwrap()).unwrap();
+    assert_eq!(
+        plan.selection.as_ref().unwrap().prompts,
+        ["Only at the destination."]
+    );
+    let permit = consent(&a, &b, &plan).await;
+    b.remote
+        .home
+        .cut_install
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        command(
+            &a,
+            &a,
+            MoveAction::Start {
+                plan: Box::new(plan.clone()),
+                permit
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(a.room.schedule_list().is_empty() && b.room.schedule_list().is_empty());
+    assert!(a.remote.cancel_home(&plan.id).await.is_err());
+    let b = put_to_sleep(b, &[&id(&a)]).await.wake_server().await;
+    until("source sees the arrival", || knows_on(&a, &id(&b), "Ada")).await;
+    let resume = MoveAction::Resume {
+        transfer: plan.id.clone(),
+    };
+    command(&a, &a, resume.clone()).await.unwrap();
+    command(&a, &a, resume).await.unwrap();
+    let job = b.room.schedule_list().remove(0);
+    let at = b.remote.chat_move(&job.persona_id).await.unwrap();
+    assert_eq!(a.remote.chat_move("ada").await, Some(at.clone()));
+    assert_eq!(at.arrival, Some(job.persona_id.clone()));
+    let posts = || {
+        b.log
+            .load(&StreamId::Tape(job.persona_id.clone()))
+            .iter()
+            .filter(|e| e["scheduled"]["jobId"] == job.id)
+            .count()
+    };
+    tokio::time::timeout(Duration::from_secs(18), async {
+        while posts() == 0 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    assert_eq!(posts(), 1);
+    assert_eq!(a.room.schedule_list().len(), 0);
+}
+
+#[tokio::test]
+async fn selection_changes_and_a_replayed_permit_do_not_retire_the_source() {
+    use crate::contract::DeskTagChange;
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    history(&a);
+    let plan = review(&a, &a, &b, "ada").await;
+    let permit = consent(&a, &b, &plan).await;
+    let off = DeskTagChange::Teammates { enabled: false };
+    assert!(
+        b.remote
+            .desk_tags(Some(&off), None)
+            .unwrap_err()
+            .contains("Finish the move")
+    );
+    a.log
+        .append(
+            &tape(),
+            &json!({"kind":"user","id":"late","text":"Updated","ts":20}),
+        )
+        .unwrap();
+    assert!(
+        command(
+            &a,
+            &a,
+            MoveAction::Start {
+                plan: Box::new(plan.clone()),
+                permit: permit.clone()
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(has_ada(&a));
+    let new = review(&a, &a, &b, "ada").await;
+    assert!(
+        command(
+            &a,
+            &a,
+            MoveAction::Start {
+                plan: Box::new(new.clone()),
+                permit
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(has_ada(&a));
+    command(&a, &a, MoveAction::Cancel { transfer: new.id })
+        .await
+        .unwrap();
+    let duplicate = MoveAction::Review {
+        desk: id(&b),
+        ids: vec!["ada".into(), "ada".into()],
+        resume: false,
+    };
+    assert!(command(&a, &a, duplicate).await.is_err());
+}
+
+#[tokio::test]
+async fn explicit_all_has_no_background_grant_and_a_pre_move_backup_cannot_restore_it() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    let mut sibling = persona("sibling");
+    sibling.name = "Sibling".into();
+    enrol(&a.log, &sibling);
+    let task = Brief::job(
+        ScheduleKind::Schedule,
+        Some(now_ms() + 30000),
+        None,
+        None,
+        None,
+        "Keep paused.",
+        false,
+    )
+    .unwrap();
+    a.room.schedule_create("ada", task, true).unwrap();
+    let review = MoveAction::Review {
+        desk: id(&b),
+        ids: vec!["sibling".into(), "ada".into()],
+        resume: false,
+    };
+    let plan: HomePlan = serde_json::from_value(command(&a, &a, review).await.unwrap()).unwrap();
+    let permit = consent(&a, &b, &plan).await;
+    command(
+        &a,
+        &a,
+        MoveAction::Start {
+            plan: Box::new(plan.clone()),
+            permit,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(crate::room::roster(&a.log).len(), 0);
+    assert_eq!(crate::room::roster(&b.log).len(), 3);
+    let job = b.room.schedule_list().remove(0);
+    assert!(!job.operator_created);
+    assert_eq!(job.paused_on_move, Some(true));
+    let mut moved = crate::room::roster(&b.log)
+        .into_iter()
+        .find(|p| p.id == job.persona_id)
+        .unwrap();
+    moved.background_work = true;
+    enrol(&b.log, &moved);
+    assert!(crate::session::schedule::background_work_allowed(
+        &b.log,
+        &job.persona_id
+    ));
+    assert!(!crate::session::schedule::scheduled_job_allowed(
+        &b.log,
+        &job.persona_id,
+        &job.id
+    ));
+    for d in [&a, &b] {
+        let backup = d.remote.home_status().unwrap().backup.unwrap();
+        assert!(crate::backup::stage(&d.log, Path::new(&backup), None).is_err());
+    }
+    let path = a.root.path().join("teammate-moves.json");
+    let mut proofs: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    proofs[&plan.id]["proof"]["accepted"] = json!("corrupt");
+    fs::write(path, serde_json::to_vec(&proofs).unwrap()).unwrap();
+    let opened = Log::open(a.root.path());
+    crate::remote::load_home_fence(&opened);
+    assert!(opened.move_blocked());
+}

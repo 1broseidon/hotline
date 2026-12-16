@@ -112,6 +112,19 @@ struct Grant {
     /// Space, so a removed desk has no older key to come back in on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     member: Option<String>,
+    /// Only the member's authenticated channel can bind an older window
+    /// pairing for work. An older conversion tie alone is insufficient.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_proof: Option<WorkOwner>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct WorkOwner {
+    key: String,
+    root: String,
+    target: String,
+    local: String,
+    admission: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -406,7 +419,7 @@ pub const RELAY_ONLY: &str = "This server runs only a relay: it has no teammates
 pub(crate) struct Phone {
     /// The signed admission at authentication. Never upgrade an existing
     /// socket when the same public key is later admitted again.
-    work_owner: Option<(String, String)>,
+    work_owner: Option<WorkOwner>,
     remote: Arc<Remote>,
     id: String,
     role: DeviceRole,
@@ -886,6 +899,45 @@ impl Remote {
             serves.push("relay");
         }
         serves
+    }
+
+    /// The only phones that can answer a work card, for availability and
+    /// for delivery. Ordinary notices retain their own registration rules.
+    pub(in crate::remote) fn work_phones(&self) -> Vec<String> {
+        let _updates = crate::members::hold_updates();
+        let Some((_, members, _)) = self.membership() else {
+            return Vec::new();
+        };
+        let s = lock(&self.state);
+        if !s.saved.enabled {
+            return Vec::new();
+        }
+        let eligible = |key: &str| {
+            !s.saved.space_phone_revoked.contains(key)
+                && members
+                    .trusts(key)
+                    .is_some_and(|m| m.kind == crate::contract::SpaceMemberKind::Phone)
+        };
+        let paired = s
+            .saved
+            .grants
+            .iter()
+            .filter(|g| {
+                g.device.kind == Some(PairKind::Phone)
+                    && g.device.role == DeviceRole::Owner
+                    && g.device.public_key.as_deref().is_some_and(eligible)
+            })
+            .filter_map(|g| g.push.as_ref());
+        let admitted = s
+            .saved
+            .member_push
+            .iter()
+            .filter(|(key, _)| eligible(key))
+            .map(|(_, p)| p);
+        let mut tokens: Vec<_> = paired.chain(admitted).map(|p| p.token.clone()).collect();
+        tokens.sort();
+        tokens.dedup();
+        tokens
     }
 
     pub(crate) fn status_desktop_id(&self) -> String {

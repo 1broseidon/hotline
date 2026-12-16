@@ -2176,7 +2176,7 @@ Hello capabilities, for those seats only:
 
 | view | items |
 | --- | --- |
-| `deskAsks` | `DeskAsk[]`, one per teammate with operations waiting, oldest first: `{id, deskId, personaId, name, deskName, action, text, directory?, pattern?, removed?, added?, more, at, reach, scope?}`. The optional scope on both this and `DeskWork` gives `{space, account, server}` for the Always allow confirmation. Omit that choice if scope is absent. Snapshots only. A card leaves the list when it is answered, expires, or its teammate leaves |
+| `deskAsks` | `DeskAsk[]`, one per teammate with operations waiting, oldest first: `{id, deskId, personaId, name, deskName, action, text, directory?, pattern?, removed?, added?, more, at, reach, overwrite?, replaceAll?, scope?}`. The optional scope on both this and `DeskWork` gives `{space, account, server}` for the Always allow confirmation. Omit that choice if scope is absent. Snapshots only. A card leaves the list when it is answered, expires, or its teammate leaves |
 | `deskAnswers` | `DeskAnswered[]`, the last 16 answers, oldest first: `{id, deskId, personaId, answer, by, at}`, `id` the card's. Snapshots only. A client still showing a card whose id appears here says who answered it and how, and offers no keys |
 
 Who could answer. A seat holding a `deskAsks` subscription counts as

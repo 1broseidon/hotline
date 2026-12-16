@@ -107,6 +107,7 @@ impl ProjectChannel {
         access.active.insert(
             id.into(),
             Running {
+                teammate: who.to_owned(),
                 view,
                 window,
                 stop: stop.clone(),

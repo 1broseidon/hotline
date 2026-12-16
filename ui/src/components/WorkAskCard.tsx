@@ -118,6 +118,7 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 	const send = (choice: DeskAnswer) => answer(() => answerWork(on, ask.id, choice));
 	const here = on === LOCAL_DESK;
 	const [confirming, setConfirming] = useState<string | null>(null);
+	if (!desk.trim()) return <p className="ask-why" role="status">This desk is no longer available.</p>;
 	return (
 		<div className="ask-card" data-kind="desk-ask">
 			<p className="ask-head">
@@ -133,6 +134,8 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 					in <span className="selectable">{visibleWords(ask.directory)}</span>
 				</p>
 			)}
+			{ask.overwrite != null && <p className="ask-why">{ask.overwrite ? "Replaces the file if it exists." : "Creates a new file only."}</p>}
+			{ask.replaceAll != null && <p className="ask-why">{ask.replaceAll ? "Replaces every match." : "Requires exactly one match."}</p>}
 			<AskLines rows={shownLines(ask)} />
 			{ask.more > 0 && answered === undefined && <p className="ask-more">{ask.more === 1 ? "1 more is waiting" : `${ask.more} more are waiting`}</p>}
 			{answered !== undefined ? (

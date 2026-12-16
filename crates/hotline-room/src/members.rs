@@ -76,6 +76,12 @@ const LOG_MAX: usize = 50;
 // Founding, joining and merging each read the list and then add to it.
 static WRITE: Mutex<()> = Mutex::new(());
 
+/// Serialize a synchronous authorization decision and its commit with signed
+/// membership writes. No membership changes or awaits inside this guard.
+pub fn hold_updates() -> std::sync::MutexGuard<'static, ()> {
+    WRITE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Checks an Ed25519 signature: the signer's public key and the signature as
 /// the record carries them (base64url), over the message. The room has no
 /// cryptography of its own; the core hands this in.
@@ -1034,8 +1040,10 @@ fn union(
     let joined = |now: &[Member], then: &[Member]| -> Vec<Member> {
         now.iter()
             .filter(|member| {
-                then.iter()
-                    .all(|was| (&was.subject.key, was.kind) != (&member.subject.key, member.kind))
+                then.iter().all(|was| {
+                    (&was.subject.key, was.kind, &was.admission)
+                        != (&member.subject.key, member.kind, &member.admission)
+                })
             })
             .cloned()
             .collect()
@@ -1044,13 +1052,17 @@ fn union(
         .desks
         .iter()
         .chain(&before.devices)
+        .filter(|was| {
+            after
+                .trusts(&was.subject.key)
+                .is_none_or(|now| now.kind != was.kind || now.admission != was.admission)
+        })
         .map(|member| member.subject.key.clone())
-        .filter(|key| after.trusts(key).is_none())
         .collect();
     let change = Change {
         desks: joined(&after.desks, &before.desks),
         devices: joined(&after.devices, &before.devices),
-        removed_self: removed.iter().any(|key| key == me),
+        removed_self: removed.iter().any(|key| key == me) && after.trusts(me).is_none(),
         removed,
         settings: after.comms != before.comms,
         stored: !events.is_empty(),

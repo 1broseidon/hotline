@@ -45,12 +45,11 @@ impl Saved {
             return Err(UNREADABLE.into());
         }
         if saved.admission != admission {
-            // Bind an existing Beta 5 choice once. A fresh admission cannot inherit Always.
-            if saved.admission.is_some() {
-                saved.changes.clear();
-                if saved.mode == DeskMode::Always {
-                    saved.mode = DeskMode::Ask;
-                }
+            // A legacy file cannot prove which Space made this choice.
+            // An old Never stays in force. Never carry an unbound Always into a Space.
+            saved.changes.clear();
+            if saved.mode == DeskMode::Always {
+                saved.mode = DeskMode::Ask;
             }
             saved.admission = admission;
             saved.write(root)?;
@@ -164,9 +163,12 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_choice_is_bound_once_and_never_follows_a_new_admission() {
+    fn only_an_always_bound_to_this_admission_survives_restart() {
         let tmp = tempfile::tempdir().unwrap();
         atomic_write(&tmp.path().join(FILE), br#"{"mode":"always"}"#).unwrap();
+        let mut saved = Saved::read(tmp.path(), Some("a".into())).unwrap();
+        assert_eq!(saved.mode, DeskMode::Ask);
+        saved.change(tmp.path(), DeskMode::Always, "Local").unwrap();
         for _ in 0..2 {
             assert_eq!(
                 Saved::read(tmp.path(), Some("a".into())).unwrap().mode,

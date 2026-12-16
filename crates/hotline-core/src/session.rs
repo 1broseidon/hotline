@@ -1524,6 +1524,10 @@ impl Room {
         self.push.looking(looking);
     }
 
+    pub(crate) fn work_notice(&self, tokens: Vec<String>) {
+        self.push.work_notice(tokens);
+    }
+
     /// A notification about the desk itself, from no teammate: sent under
     /// the same rule as any other, so not while the person is at the desk.
     pub fn desk_notice(&self, title: &str, body: &str) {

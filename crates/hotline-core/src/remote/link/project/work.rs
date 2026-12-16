@@ -49,7 +49,8 @@ use policy::Saved;
 /// What a waiting operation is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
-    Allow,
+    Once,
+    Policy,
     Deny,
     /// The setting became Never allow.
     Off,
@@ -253,7 +254,7 @@ impl Access {
                 self.work.settle_all(Verdict::Off);
                 self.active.clear();
             }
-            DeskMode::Always => self.work.settle_all(Verdict::Allow),
+            DeskMode::Always => self.work.settle_all(Verdict::Policy),
             DeskMode::Ask => {}
         }
         self.work.publish();
@@ -294,7 +295,7 @@ impl Remote {
     pub(in crate::remote) fn who_answers(&self) -> &'static str {
         if lock(&self.access).work.answerers > 0 {
             "connected"
-        } else if crate::remote::push_targets(&self.root).tokens.is_empty() {
+        } else if self.work_phones().is_empty() {
             "nobody"
         } else {
             "push"
@@ -316,7 +317,20 @@ impl Remote {
     /// seat of the person's that chose, by the name this desk knows it by.
     /// Answers it with who last changed it.
     pub(crate) fn desk_work(&self, mode: Option<DeskMode>, by: &str) -> Result<DeskWork, String> {
+        self.desk_work_as(mode, by, None)
+    }
+
+    pub(in crate::remote) fn desk_work_as(
+        &self,
+        mode: Option<DeskMode>,
+        by: &str,
+        owner: Option<&crate::remote::Phone>,
+    ) -> Result<DeskWork, String> {
         let mut access = lock(&self.access);
+        let _updates = crate::members::hold_updates();
+        if owner.is_some_and(|seat| !seat.owns_work()) {
+            return Err(DENIED.into());
+        }
         let mut policy = self.policy()?;
         if let Some(mode) = mode
             && mode != policy.mode
@@ -345,7 +359,21 @@ impl Remote {
         answer: DeskAnswer,
         by: &str,
     ) -> Result<(), String> {
+        self.answer_work_as(ask, answer, by, None)
+    }
+
+    pub(in crate::remote) fn answer_work_as(
+        &self,
+        ask: &str,
+        answer: DeskAnswer,
+        by: &str,
+        owner: Option<&crate::remote::Phone>,
+    ) -> Result<(), String> {
         let mut access = lock(&self.access);
+        let _updates = crate::members::hold_updates();
+        if owner.is_some_and(|seat| !seat.owns_work()) {
+            return Err(DENIED.into());
+        }
         let shown = |queue: &VecDeque<Waiter>| {
             queue.front().is_some_and(|w| {
                 w.view.id == ask
@@ -388,7 +416,7 @@ impl Remote {
                     .and_then(VecDeque::pop_front)
                     .ok_or(MISSING)?;
                 access.work.answered(&card, answer, by);
-                let _ = first.answer.send(Verdict::Allow);
+                let _ = first.answer.send(Verdict::Once);
                 access.work.promote(&work);
             }
             // The card's third key is the setting itself.
@@ -413,11 +441,12 @@ impl Remote {
     /// Space's member, ends nothing.
     pub(in crate::remote) fn work_roster(&self, desk: &str, key: &str, root: &str) {
         let concerned = |access: &Access| {
-            access
-                .work
-                .asks
-                .values()
-                .any(|queue| queue.front().is_some_and(|w| w.view.desk_id == desk))
+            !access.active.is_empty()
+                || access
+                    .work
+                    .asks
+                    .values()
+                    .any(|queue| queue.front().is_some_and(|w| w.view.desk_id == desk))
         };
         if !concerned(&lock(&self.access)) {
             return;
@@ -444,6 +473,13 @@ impl Remote {
                 })
             })
             .map(|(work, _)| work.clone())
+            .chain(
+                access
+                    .active
+                    .values()
+                    .filter(|op| op.work == id(&binding, &op.teammate) && !here(&op.teammate))
+                    .map(|op| op.work.clone()),
+            )
             .collect();
         if gone.is_empty() {
             return;
@@ -663,6 +699,8 @@ impl ProjectChannel {
             let (tx, rx) = oneshot::channel();
             let shown = call.shown(folder);
             let view = DeskAsk {
+                overwrite: shown.overwrite,
+                replace_all: shown.replace_all,
                 scope,
                 id: card_id.clone(),
                 desk_id: desk.into(),
@@ -730,7 +768,8 @@ impl ProjectChannel {
                 }
             };
             return match verdict {
-                Verdict::Allow => Ok(true),
+                Verdict::Once => Ok(true),
+                Verdict::Policy => Ok(false),
                 Verdict::Deny => Err(hands::WORK_DENIED.into()),
                 Verdict::Off => Err(WORK_OFF.into()),
                 Verdict::Left => Err(hands::WORK_LEFT.into()),
@@ -753,9 +792,7 @@ impl ProjectChannel {
     /// person is at this desk, as for any other notice.
     fn notice(&self, _card: &DeskAsk) {
         if let Ok(agents) = self.remote.agents() {
-            agents
-                .room
-                .desk_notice("Hotline", "A teammate is waiting for your answer.");
+            agents.room.work_notice(self.remote.work_phones());
         }
     }
 }

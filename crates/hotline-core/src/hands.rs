@@ -98,6 +98,8 @@ pub(crate) struct Call {
 
 /// What a card says about a call.
 pub(crate) struct Shown {
+    pub overwrite: Option<bool>,
+    pub replace_all: Option<bool>,
     pub text: String,
     pub directory: Option<String>,
     pub pattern: Option<String>,
@@ -174,7 +176,15 @@ impl Call {
     /// the call is walled to it: every relative path starts there.
     pub(crate) fn shown(&self, folder: Option<&str>) -> Shown {
         let shell = self.tool == "shell";
+        let flag = |name: &str, default| {
+            self.args
+                .get(name)
+                .and_then(Value::as_bool)
+                .unwrap_or(default)
+        };
         Shown {
+            overwrite: (self.tool == "write").then(|| flag("overwrite", true)),
+            replace_all: (self.tool == "edit").then(|| flag("replace_all", false)),
             text: if shell {
                 self.text("command").unwrap_or_default()
             } else {

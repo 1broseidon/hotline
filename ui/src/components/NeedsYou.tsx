@@ -176,7 +176,14 @@ export function useNeedsYou({
 
 	/* Where each ask is, when the window shows more than one desk, and the two faces' pictures. */
 	const linkNames = useLinkNames();
-	const deskTag = (deskId: string) => (desks.length > 1 ? deskTagName(desks.find((one) => one.id === deskId), linkNames) : undefined);
+	const targetName = (id: string) => {
+        const target = desks.find((one) => one.id === id);
+        if (!target || (target.state && target.state !== "open")) return "";
+        const name = deskTagName(target, linkNames);
+        if (!name.trim()) return "";
+        return desks.some((one) => one.id !== id && deskTagName(one, linkNames) === name) ? `${name} (${id})` : name;
+    };
+    const deskTag = (deskId: string) => (desks.length > 1 ? deskTagName(desks.find((one) => one.id === deskId), linkNames) : undefined);
 	const faceOf = (deskId: string, personaId: string): AskFace | undefined => {
 		// A teammate of a linked desk is `deskId/personaId`: its picture is that desk's, when the window shows it.
 		const at = personaId.indexOf("/");
@@ -212,7 +219,7 @@ export function useNeedsYou({
 				    is: disabled as the fieldset makes them, and a press caught before it reaches one. */}
 				<fieldset className="ask-hold" disabled={held} onClickCapture={held ? swallow : undefined}>
 					{shown.kind === "work" ? (
-						<WorkAskCard key={shown.key} ask={shown.ask} desk={deskTagName(desks.find((one) => one.id === shown.ask.on), linkNames)} />
+						<WorkAskCard key={shown.key} ask={shown.ask} desk={targetName(shown.ask.on)} />
 					) : shown.kind === "desk" ? (
 						<LinkAskCard key={shown.key} ask={shown.ask} desk={deskTag(shown.ask.deskId)} />
 					) : shown.kind === "teammate" ? (

@@ -5865,7 +5865,8 @@ model would choose to use the tools.
 
 - One setting on the desk that is worked on, desktop or server: Always
   allow, Ask every time, Never allow. A new desk starts on Ask every
-  time, and a desktop that chose before keeps its choice. Each desk keeps
+  time. An existing Never stays in force. A legacy Always without a
+  verifiable admission requires confirmation again. Each desk keeps
   it in its own `desk-work.json` and enforces it alone. `desks.work`
   reads and changes it from the person's own seats on that desk: its own
   window, the person's phone, and any desktop of the Space that opens it
@@ -5880,6 +5881,10 @@ model would choose to use the tools.
   changed local admission clears prior attribution and resets Always to Ask.
   An owner pairing alone is insufficient. The signed kind, key and admission
   must still match at dispatch and when a work snapshot is sent.
+  Older window pairings require proof from the admitted desktop over
+  its authenticated channel, bound to both admissions and this root.
+  Membership updates and owner decisions are serialized through commit.
+  Only signed owner phones are counted or notified about work.
 - Both the picker and a card require confirmation before Always allow.
   Cancel has focus. The warning covers every present and future teammate
   on the other desks of this Space. Each stays in its own folder unless it
@@ -5928,9 +5933,10 @@ model would choose to use the tools.
 - The card shows the call: the command and the folder it starts in, a
   read's or a listing's path, a search's pattern and where it looks, a
   write's path and text, an edit's path with the text it removes and
-  adds. The call that waits is the value that runs. A tool's lesser
-  options (a line range, a search's glob and limits, `overwrite`,
-  `replace_all`, `timeout_seconds`) are not on the card. A command over 2 KiB or 20 lines, or with a control
+  adds. A write says whether it can replace an existing file. An edit
+  says whether it replaces every match. The target supplies the effective
+  values including defaults. The call that waits is the value that runs.
+  Line ranges, search limits and timeouts are omitted. A command over 2 KiB or 20 lines, or with a control
   character other than newline and tab, is refused before a card, and
   so is a write or an edit of more than 64 KiB; the window never cuts a
   line without counting it. Bidirectional and

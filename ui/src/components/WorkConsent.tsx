@@ -3,7 +3,7 @@ import type { DeskWorkScope } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 import { RowText } from "./settings/Rows";
 
-export const OWNER_NOTICE = "An unlocked owner device can allow work and read commands on every desk in the Space. If you lose it, remove it, check settings and activity on every desk and replace exposed keys. Removal takes effect as each desk learns of it.";
+export const OWNER_NOTICE = "An unlocked owner can change Never allow and read commands on every desk. A desktop can approve its own requests. If you lose a device, remove it, check settings and activity on every desk and replace exposed keys. Removal takes effect as each desk learns of it. It cannot undo earlier actions.";
 
 /** Always covers future teammates too, even on a card asking only for its own folder. */
 export function WorkConsent({ desk, scope, card = false, cancel, confirm }: {

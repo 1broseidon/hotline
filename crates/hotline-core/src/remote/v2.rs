@@ -1115,6 +1115,7 @@ impl Remote {
             device: device.clone(),
             push: None,
             space_phone_root: space_phone_root.clone(),
+            work_proof: None,
             member: None,
         };
         // A desktop's grant waits apart until the person here says yes.
@@ -1332,12 +1333,17 @@ impl Remote {
             {
                 Some(grant) => {
                     let cancel = s.devices.get(&grant.device.id)?.child_token();
-                    Some((grant.device.clone(), grant.member.clone(), cancel))
+                    Some((
+                        grant.device.clone(),
+                        grant.member.clone(),
+                        grant.work_proof.clone(),
+                        cancel,
+                    ))
                 }
                 None => None,
             }
         };
-        let Some((device, tied, cancel)) = granted else {
+        let Some((device, tied, proof, cancel)) = granted else {
             return self.member_seat(&public);
         };
         // A pairing a conversion tied to a member stands only while the
@@ -1351,8 +1357,13 @@ impl Remote {
         if cancel.is_cancelled() {
             return None;
         }
-        let key = tied.unwrap_or(public);
-        let work_owner = self.member(&key).map(|m| (key, m.admission));
+        // A converted pairing is not a direct Noise login as the member.
+        let work_owner = match tied {
+            Some(key) => {
+                proof.filter(|p| p.key == key && self.work_binding(&key).as_ref() == Some(p))
+            }
+            None => self.work_binding(&public),
+        };
         Some(Phone {
             work_owner,
             remote: self.clone(),

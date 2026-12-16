@@ -45,6 +45,7 @@ pub(super) struct Binding {
 }
 
 struct Running {
+    teammate: String,
     view: DeskOperation,
     window: ConsentWindow,
     lease: CapabilityLease,

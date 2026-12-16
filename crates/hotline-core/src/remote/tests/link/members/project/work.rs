@@ -1071,3 +1071,52 @@ async fn a_desktop_whose_window_is_closed_with_no_phone_is_listed_as_nobody_ther
     assert!(t.listed(&tools).await);
     t.home.room.cancel("bob").unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawing_always_before_launch_blocks_the_entire_queue() {
+    let t = Trial::new().await;
+    let tools = t.begin().await;
+    let one = spawn(&tools, t.run(APPEND));
+    let card = t.card().await;
+    let two = spawn(&tools, t.run(APPEND));
+    until("two requests share a card", || {
+        t.cards().first().is_some_and(|ask| ask.more == 1)
+    })
+    .await;
+    let remote = t.studio.remote.clone();
+    t.studio.remote.when_admitted(move || {
+        remote.work_here(Some(DeskMode::Ask)).unwrap();
+    });
+    t.answer(&card.id, DeskAnswer::Always).unwrap();
+    assert!(one.await.unwrap().is_err());
+    assert!(two.await.unwrap().is_err());
+    assert_eq!(t.ran(), "");
+    t.studio.remote.when_admitted(|| {});
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn roster_loss_ends_a_running_command_without_a_waiting_card() {
+    for mode in [DeskMode::Always, DeskMode::Ask] {
+        let t = Trial::new().await;
+        t.allow(mode);
+        let tools = t.begin().await;
+        let slow = spawn(&tools, t.run("sleep 30; printf late >> ran.txt"));
+        if mode == DeskMode::Ask {
+            t.answer(&t.card().await.id, DeskAnswer::Once).unwrap();
+        }
+        t.running().await;
+        assert_eq!(t.cards(), []);
+        t.studio.remote.roster_without(&id(&t.home), "bob");
+        assert_eq!(t.studio.remote.watch_access().borrow().len(), 0);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(10), slow)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_err()
+        );
+        assert_eq!(t.ran(), "");
+        t.home.room.cancel("bob").unwrap();
+    }
+}

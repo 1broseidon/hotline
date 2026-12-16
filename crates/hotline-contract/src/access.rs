@@ -85,6 +85,13 @@ pub struct DeskOutcome {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskAsk {
+    /// Effective file flags, including defaults, for write and edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overwrite: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replace_all: Option<bool>,
     /// What standing access means on the receiving desk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

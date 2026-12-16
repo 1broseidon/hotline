@@ -27,7 +27,7 @@ export type WorkAsk = { on: string; ask: DeskAsk; key: string; ts: number; answe
 
 const NO_ASKS: WorkAsk[] = [];
 
-/** The cards this window sent an answer for, by `on` and card id: their leaving needs no word. */
+/** Only answers the target acknowledged from this window, by `on` and card id: their leaving needs no word. */
 const sentHere = new Set<string>();
 
 const cardOf = (on: string, id: string) => `${on}\u0000${id}`;
@@ -106,6 +106,7 @@ export function useWorkAsks(deskIds: readonly string[]): WorkAsk[] {
 				wire.onConnection((state) => {
 					if (state !== "open") {
 						answers.delete(on);
+						for (const [key, one] of gone) if (one.card.on === on) forget(key);
 						byDesk.set(on, []);
 						for (const [key, card] of left) if (card.on === on) left.delete(key);
 						publish();
@@ -127,13 +128,13 @@ export function useWorkAsks(deskIds: readonly string[]): WorkAsk[] {
 /** The person's answer to a card, sent to the desk the work would happen on. The first answer from any window or phone wins. */
 export function answerWork(on: string, ask: string, answer: DeskAnswer): Promise<null> {
 	const card = cardOf(on, ask);
-	sentHere.add(card);
-	return wireFor(on)
-		.command("desks.answer", { ask, answer })
-		.catch((error: unknown) => {
-			sentHere.delete(card);
-			throw error;
-		});
+	return wireFor(on).command("desks.answer", { ask, answer }).then((value) => {
+		// A card may leave before a losing reply. Until the target confirms
+		// our answer, retain it for the authoritative winner snapshot.
+		sentHere.add(card);
+		for (const key of sentHere) if (sentHere.size > 32) sentHere.delete(key);
+		return value;
+	});
 }
 
 /** An answer as a card that was answered elsewhere says it. */

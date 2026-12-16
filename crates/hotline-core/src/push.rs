@@ -115,6 +115,36 @@ impl Push {
             return;
         }
         let targets = remote::push_targets(&self.root);
+        self.deliver(targets, title, body, persona_id, thread, waiting);
+    }
+
+    pub(crate) fn work_notice(&self, tokens: Vec<String>) {
+        if tokens.is_empty() || self.at_the_desk(now_ms()) {
+            return;
+        }
+        let mut targets = remote::push_targets(&self.root);
+        targets.tokens.retain(|token| tokens.contains(token));
+        targets.tokens.sort();
+        targets.tokens.dedup();
+        self.deliver(
+            targets,
+            "Hotline",
+            "A teammate is waiting for your answer.",
+            "",
+            None,
+            None,
+        );
+    }
+
+    fn deliver(
+        &self,
+        targets: remote::PushTargets,
+        title: &str,
+        body: &str,
+        persona_id: &str,
+        thread: Option<&ThreadId>,
+        waiting: Option<Waiting>,
+    ) {
         if targets.tokens.is_empty() {
             return;
         }

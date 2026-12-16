@@ -1405,6 +1405,10 @@ impl RoomHandle for Desk {
         self.room.desk_looking(looking);
     }
 
+    fn work_notice(&self, tokens: Vec<String>) {
+        self.room.work_notice(tokens);
+    }
+
     fn desk_notice(&self, title: &str, body: &str) {
         self.room.desk_notice(title, body);
     }

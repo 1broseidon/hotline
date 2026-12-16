@@ -689,3 +689,98 @@ async fn a_readmitted_phone_must_reconnect_before_it_can_see_or_change_work() {
     t.home.room.cancel("bob").unwrap();
     phone.close();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversion_tie_needs_the_members_own_proof_to_authorize_work() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let t = Trial::anywhere_on_server().await;
+    let member = desk_key(&t.home);
+    let window = {
+        let mut state = lock(&t.studio.remote.state);
+        let grant = state
+            .saved
+            .grants
+            .iter_mut()
+            .find(|g| g.member.as_ref() == Some(&member))
+            .unwrap();
+        grant.work_proof = None;
+        grant.device.public_key.clone().unwrap()
+    };
+    let key = URL_SAFE_NO_PAD.decode(&window).unwrap();
+    let opening = || t.studio.remote.authenticate_v2(&key).unwrap();
+    let unproven = opening();
+    assert!(!unproven.owns_work());
+    t.studio.remote.tie_window(&member, &window).unwrap();
+    assert!(!unproven.owns_work());
+    assert!(opening().owns_work());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_admission_cannot_commit_an_in_flight_decision_or_receive_work_pushes() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let t = Trial::anywhere_on_server().await;
+    let mut unsigned = OwnerSeat::paired(&t.studio, None, "Unlisted", DeviceRole::Owner).await;
+    unsigned
+        .command(
+            "mobile.push_register",
+            json!({"token":"ExponentPushToken[no]","platform":"ios"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(t.studio.remote.who_answers(), "nobody");
+    let mut phone = OwnerSeat::phone(&t.studio, &t.home, "Phone", DeviceRole::Owner).await;
+    phone
+        .command(
+            "mobile.push_register",
+            json!({"token":"ExponentPushToken[yes]","platform":"ios"}),
+        )
+        .await
+        .unwrap();
+    let device = t
+        .studio
+        .remote
+        .devices()
+        .into_iter()
+        .find(|d| d.name == "Phone")
+        .unwrap();
+    let key = device.public_key.as_deref().unwrap();
+    let seat = t
+        .studio
+        .remote
+        .authenticate_v2(&URL_SAFE_NO_PAD.decode(key).unwrap())
+        .unwrap();
+    assert!(seat.owns_work());
+    assert_eq!(t.studio.remote.work_phones(), ["ExponentPushToken[yes]"]);
+    let tools = t.begin().await;
+    let asked = spawn(&tools, t.on("shell", json!({"command": APPEND})));
+    let card = t.first_waiting().await;
+    t.home.remote.remove_member(key, false).unwrap();
+    // Both signed records reach the target in a single merge.
+    t.home.remote.admit_space_phone_member(&device).unwrap();
+    let change = t.studio.remote.merge_members(records_of(&t.home)).unwrap();
+    if change.stored {
+        assert!(change.removed.iter().any(|k| k == key));
+        t.studio.remote.members_changed(&change);
+    }
+    assert!(!seat.owns_work());
+    assert!(
+        t.studio
+            .remote
+            .desk_work_as(Some(DeskMode::Always), "stale", Some(&seat))
+            .is_err()
+    );
+    assert!(
+        t.studio
+            .remote
+            .answer_work_as(&card.id, DeskAnswer::Always, "stale", Some(&seat))
+            .is_err()
+    );
+    assert_eq!(t.studio.remote.work_here(None).unwrap(), DeskMode::Ask);
+    assert_eq!(t.studio.remote.work_phones().len(), 0);
+    t.studio.remote.sleep_through_ask(&card.id);
+    assert!(asked.await.unwrap().is_err());
+    assert_eq!(t.ran_on_server(), "");
+    unsigned.close();
+    phone.close();
+    t.home.room.cancel("bob").unwrap();
+}

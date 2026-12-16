@@ -1351,6 +1351,10 @@ by: string, at: number, };
  */
 export type DeskAsk = { 
 /**
+ * Effective file flags, including defaults, for write and edit.
+ */
+overwrite?: boolean, replaceAll?: boolean, 
+/**
  * What standing access means on the receiving desk.
  */
 scope?: DeskWorkScope, id: string, deskId: string, personaId: string, name: string, deskName: string, 

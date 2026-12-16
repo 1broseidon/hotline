@@ -177,7 +177,9 @@ impl Remote {
             return None;
         }
         Some(Phone {
-            work_owner: Some((key.to_owned(), admitted.admission)),
+            work_owner: self
+                .work_binding(key)
+                .filter(|b| b.admission == admitted.admission),
             remote: self.clone(),
             id,
             role: DeviceRole::Owner,
@@ -656,6 +658,10 @@ impl Remote {
     /// another member. A member that names a key that is not its own gains
     /// nothing: that pairing ends when the member is itself removed.
     pub(super) fn tie_window(&self, member: &str, window: &str) -> Result<(), String> {
+        let _updates = list::hold_updates();
+        let Some(proof) = self.work_binding(member) else {
+            return Ok(());
+        };
         if self
             .member(member)
             .is_none_or(|there| there.kind != SpaceMemberKind::Desktop)
@@ -668,11 +674,13 @@ impl Remote {
             grant.device.public_key.as_deref() == Some(window)
                 && grant.device.role == DeviceRole::Owner
                 && grant.device.kind != Some(PairKind::Phone)
-                && grant.member.is_none()
+                && grant.member.as_deref().is_none_or(|key| key == member)
+                && grant.work_proof.is_none()
         }) else {
             return Ok(());
         };
         grant.member = Some(member.to_string());
+        grant.work_proof = Some(proof);
         self.save(&saved)?;
         s.saved = saved;
         Ok(())
@@ -1061,6 +1069,15 @@ impl Phone {
             .iter_mut()
             .find(|grant| grant.device.id == self.id)
             .ok_or("This pairing has ended.")?;
+        if grant
+            .member
+            .as_ref()
+            .is_some_and(|previous| previous != &key)
+        {
+            return Err("This window belongs to another desktop.".into());
+        }
+        // The pairing itself may only request a revocation tie. Its owner
+        // must separately authenticate the window over the member link.
         grant.member = Some(key);
         remote.save(&saved)?;
         s.saved = saved;

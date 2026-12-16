@@ -65,11 +65,16 @@ export function useDeskWorkSeats(ids: readonly string[]): ReadonlySet<string> {
 	const [seats, setSeats] = useState<ReadonlySet<string>>(NO_SEATS);
 	useEffect(() => {
 		const list = wanted === "" ? [] : wanted.split("\n").filter((id) => allDesks().some((desk) => desk.id === id));
+		const open = new Set<string>();
 		const read = () => {
-			const next = list.filter((id) => wireFor(id).can(DESK_WORK));
+			const next = list.filter((id) => open.has(id) && wireFor(id).can(DESK_WORK));
 			setSeats((known) => (known.size === next.length && next.every((id) => known.has(id)) ? known : new Set(next)));
 		};
-		const stops = list.map((id) => wireFor(id).onConnection(read));
+		const stops = list.map((id) => wireFor(id).onConnection((state) => {
+			if (state === "open") open.add(id);
+			else open.delete(id);
+			read();
+		}));
 		read();
 		return () => {
 			for (const stop of stops) stop();
@@ -154,8 +159,13 @@ export function DeskWorkRow({ deskId, on, name, kind, state }: {
 		if (busy || on === null || !live || !wireFor(on).can(DESK_WORK)) return;
 		setBusy(true);
 		try {
-			await wireFor(on).command("desks.work", { mode });
-			await read();
+			const current = ++ticket.current;
+			const next = await wireFor(on).command("desks.work", { mode });
+			if (current !== ticket.current) return;
+			setData(next);
+			setKnown(next.mode);
+			setProblem("");
+			keep(deskId, next.mode);
 		} catch (err) {
 			setProblem(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -215,28 +225,41 @@ export function DeskActivityRows({ on, name, onHide }: { on: string; name: strin
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
 	const [setting, setSetting] = useState<DeskWork | null>(null);
+	const epoch = useRef(0);
 	const load = useCallback(
 		async (after: DeskOutcome | undefined) => {
+			const connection = epoch.current;
 			setBusy(true);
 			try {
 				const page = await wireFor(on).command("desks.activity", after ? { before: { at: after.at, id: after.id } } : {});
+				if (connection !== epoch.current) return;
 				setRows((known) => (after ? [...(known ?? []), ...page.rows] : page.rows));
 				setMore(page.more);
 				setProblem("");
 			} catch (err) {
-				setProblem(err instanceof Error ? err.message : String(err));
+				if (connection === epoch.current) setProblem(err instanceof Error ? err.message : String(err));
 			} finally {
-				setBusy(false);
+				if (connection === epoch.current) setBusy(false);
 			}
 		},
 		[on],
 	);
 	useEffect(() => {
-		void load(undefined);
-		// Who last chose the setting, and when, heads what ran under it.
-		wireFor(on)
-			.command("desks.work", {})
-			.then(setSetting, () => setSetting(null));
+		const wire = wireFor(on);
+		const stop = wire.onConnection((state) => {
+			const connection = ++epoch.current;
+			setRows(null);
+			setSetting(null);
+			setProblem("");
+			setMore(false);
+			setBusy(false);
+			if (state !== "open" || !wire.can(DESK_WORK)) return;
+			void load(undefined);
+			void wire.command("desks.work", {}).then((next) => {
+				if (connection === epoch.current) setSetting(next);
+			}, () => {});
+		});
+		return () => { epoch.current++; stop(); };
 	}, [load, on]);
 	const changed = setting?.by != null && setting.at != null ? `${modeName(setting.mode)} since ${shortDate(setting.at)}, ${clockTime(setting.at)}, set by ${visibleWords(setting.by)}.` : undefined;
 	const empty = rows !== null && rows.length === 0 ? `Nothing has run on ${name} for a teammate on another desk.` : undefined;

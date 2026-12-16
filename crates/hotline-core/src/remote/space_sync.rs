@@ -46,13 +46,14 @@ impl Phone {
     /// dispatch and snapshot, including after reconnects or a change of root.
     pub(crate) fn owns_work(&self) -> bool {
         use crate::contract::SpaceMemberKind;
-        let Some((key, admission)) = &self.work_owner else {
+        let Some(proof) = &self.work_owner else {
             return false;
         };
         self.role == DeviceRole::Owner
             && !self.cancel.is_cancelled()
-            && self.remote.member(key).is_some_and(|m| {
-                m.admission == *admission
+            && self.remote.work_binding(&proof.key).as_ref() == Some(proof)
+            && self.remote.member(&proof.key).is_some_and(|m| {
+                m.admission == proof.admission
                     && matches!(
                         (self.kind, m.kind),
                         (Some(PairKind::Phone), SpaceMemberKind::Phone)
@@ -65,7 +66,7 @@ impl Phone {
         if !self.owns_work() {
             return Err(DENIED.into());
         }
-        let (key, _) = self.work_owner.as_ref().ok_or(DENIED)?;
+        let key = &self.work_owner.as_ref().ok_or(DENIED)?.key;
         Ok(work_device(&self.shown_name(), key))
     }
 
@@ -76,7 +77,8 @@ impl Phone {
         ask: &str,
         answer: crate::contract::DeskAnswer,
     ) -> Result<(), String> {
-        self.remote.answer_work(ask, answer, &self.work_setter()?)
+        self.remote
+            .answer_work_as(ask, answer, &self.work_setter()?, Some(self))
     }
 
     /// `desks.work` from this owner's seat: the setting, read or set, the
@@ -85,7 +87,8 @@ impl Phone {
         &self,
         mode: Option<crate::contract::DeskMode>,
     ) -> Result<crate::contract::DeskWork, String> {
-        self.remote.desk_work(mode, &self.work_setter()?)
+        self.remote
+            .desk_work_as(mode, &self.work_setter()?, Some(self))
     }
 
     /// What this desk calls the device behind this seat: a paired one by
@@ -257,6 +260,17 @@ fn work_device(name: &str, key: &str) -> String {
 }
 
 impl super::Remote {
+    pub(super) fn work_binding(&self, key: &str) -> Option<super::WorkOwner> {
+        let (_, list, me) = self.membership()?;
+        Some(super::WorkOwner {
+            key: key.into(),
+            root: list.root().into(),
+            local: list.trusts(&me)?.admission.clone(),
+            target: me,
+            admission: list.trusts(key)?.admission.clone(),
+        })
+    }
+
     pub(crate) fn local_work_setter(&self) -> String {
         work_device(&super::desktop_name(), &self.status_desktop_id())
     }

@@ -724,6 +724,9 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// person is at the desk, as every notification is.
     fn desk_notice(&self, _title: &str, _body: &str) {}
 
+    /// A work hint goes only to eligible owners, never to every registered phone.
+    fn work_notice(&self, _tokens: Vec<String>) {}
+
     /// Discovers models through the connection's native Rig client and answers
     /// with the provider's catalogue as [`Self::models_catalog`] would.
     async fn credential_refresh_models(

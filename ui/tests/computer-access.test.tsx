@@ -42,6 +42,13 @@ async function devices(seats: Record<string, Seat> = {}) {
 	const modes: Record<string, DeskWork> = { [LOCAL_DESK]: { mode: "ask" }, powerhouse: { mode: "ask" }, beastie: { mode: "never" } };
 	const activity: Record<string, DeskOutcome[]> = {};
 	const sent: { desk: string; cmd: string; params: unknown }[] = [];
+	const connection = new Map<string, (state: string) => void>();
+	let hold: Promise<void> | undefined;
+	const pause = () => {
+		let release!: () => void;
+		hold = new Promise<void>((resolve) => { release = resolve; });
+		return () => { hold = undefined; release(); };
+	};
 	const defaults: Record<string, Seat> = { [LOCAL_DESK]: { kind: "desktop" }, powerhouse: { kind: "server" }, beastie: { kind: "desktop" } };
 	for (const desk of [LOCAL_DESK, "powerhouse", "beastie"]) {
 		const seat = { state: "open" as const, can: ["deskAsks", "deskWork"], ...defaults[desk], ...seats[desk] };
@@ -54,6 +61,7 @@ async function devices(seats: Record<string, Seat> = {}) {
 			}
 			if (cmd === "desks.activity") {
 				const all = activity[desk] ?? [];
+				if (hold) await hold;
 				const from = params.before === undefined ? 0 : all.findIndex((one) => one.id === params.before?.id) + 1;
 				return { rows: all.slice(from, from + 2), more: from + 2 < all.length };
 			}
@@ -61,6 +69,7 @@ async function devices(seats: Record<string, Seat> = {}) {
 		}) as typeof wire.command);
 		const can = spyOn(wire, "can").mockImplementation((name: string) => seat.state === "open" && seat.can.includes(name));
 		const onConnection = spyOn(wire, "onConnection").mockImplementation(((watcher: (state: string) => void) => {
+			connection.set(desk, watcher);
 			watcher(seat.state);
 			return () => {};
 		}) as typeof wire.onConnection);
@@ -105,7 +114,7 @@ async function devices(seats: Record<string, Seat> = {}) {
 		picker: one.querySelector("[aria-haspopup]")?.textContent ?? "",
 	}));
 	const close = () => act(async () => root.unmount());
-	return { container, render, row, press, pick, picker, rows, sent, modes, activity, close, LOCAL_DESK, DeskActivityRows };
+	return { container, render, connection, pause, act, row, press, pick, picker, rows, sent, modes, activity, close, LOCAL_DESK, DeskActivityRows };
 }
 
 test("each desk of the Space has the row and picker, read and changed on that desk itself, naming it", async () => {
@@ -302,6 +311,12 @@ test("the card says who wants to work where, shows all that would run, and each 
 		const one = { on, ask: { ...ask, ...changes }, key: `${on}\u0000desk-ask:${JSON.stringify(changes)}`, ts: 6 };
 		await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk={on === LOCAL_DESK ? "Mac Studio" : "Mac mini"} />));
 	};
+	const unresolved = { on: "mini", ask, key: "unresolved", ts: 7 };
+	await act(async () => root.render(<WorkAskCard ask={unresolved} desk="" />));
+	expect(buttons()).toEqual([]);
+	expect(container.textContent).not.toContain("git status");
+	await act(async () => root.render(<WorkAskCard ask={unresolved} desk="Renamed" />));
+	expect(container.textContent).toContain("work on Renamed");
 	const well = () => [...container.querySelectorAll(".ask-row")].map((row) => row.textContent);
 	// A command that names a directory says where it starts, over the well.
 	await show({ directory: "~/Projects/hotline" });
@@ -316,6 +331,12 @@ test("the card says who wants to work where, shows all that would run, and each 
 	expect(well()).toEqual(["Search forTODOinsrc"]);
 	await show({ action: "glob", text: ".", pattern: "**/*.rs" });
 	expect(well()).toEqual(["Find**/*.rsin~"]);
+	for (const overwrite of [true, false]) {
+		await show({ action: "write", text: "notes.md", overwrite });
+		expect(container.textContent).toContain(overwrite ? "Replaces the file if it exists." : "Creates a new file only.");
+		await show({ action: "edit", text: "notes.md", replaceAll: overwrite });
+		expect(container.textContent).toContain(overwrite ? "Replaces every match." : "Requires exactly one match.");
+	}
 	// A new file shows its path and all of its text.
 	await show({ action: "write", text: "notes.md", added: "one\ntwo" });
 	expect(well()).toEqual(["Writenotes.md", "+one", "+two"]);
@@ -483,7 +504,38 @@ test("a card answered first on another window or phone stays a moment saying who
 	await act(async () => views.get("deskAnswers")!.snapshot([answered, { ...answered, id: "op-2", answer: "once", by: "Mac Studio" }]));
 	await act(async () => views.get("deskAsks")!.snapshot([]));
 	expect(seen).toEqual([{ id: "op-1", by: "George's iPhone" }]);
+	// Losing Always must not discard a delayed winner, even if the card went first.
+	let reject!: (reason: Error) => void;
+	command.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+	await act(async () => views.get("deskAsks")!.snapshot([{ ...ask, id: "op-3", at: 9 }]));
+	const lost = answerWork("powerhouse", "op-3", "always").catch(() => null);
+	await act(async () => views.get("deskAsks")!.snapshot([]));
+	reject(new Error("Already answered"));
+	await lost;
+	await act(async () => views.get("deskAnswers")!.snapshot([{ ...answered, id: "op-3" }]));
+	expect(seen.filter((one) => one.id === "op-3")).toEqual([{ id: "op-3", by: "George's iPhone" }]);
 	await act(async () => new Promise((done) => setTimeout(done, ANSWERED_MS + 50)));
 	expect(seen).toEqual([]);
 	await act(async () => root.unmount());
 }, 15_000);
+
+test("a dropped owner connection clears activity and cannot restore a stale page", async () => {
+	const { act, render, connection, pause, activity, container, close, DeskActivityRows } = await devices();
+	const entry = (text: string): DeskOutcome => ({ id: text, name: "Ada", deskName: "Mini", text, directory: null, action: "shell", state: "done", at: 1, reach: "workspace" });
+	const notify = (state: string) => act(async () => { connection.get("powerhouse")!(state); });
+	activity["powerhouse"] = [entry("first")];
+	await render(<DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => {}} />);
+	expect(container.textContent).toContain("$ first");
+	await notify("closed");
+	expect(container.textContent).not.toContain("$ first");
+	const release = pause();
+	activity["powerhouse"] = [entry("stale")];
+	await notify("open");
+	await notify("closed");
+	await act(async () => release());
+	expect(container.textContent).not.toContain("$ stale");
+	activity["powerhouse"] = [entry("fresh")];
+	await notify("open");
+	expect(container.textContent).toContain("$ fresh");
+	await close();
+});

@@ -8,6 +8,7 @@ import type { Wire } from "../wire";
 import { SPACE_JOIN_NOTICE, spacedCode } from "./ConnectionSection";
 import type { RemoteAccess } from "./remoteAccess";
 import { Group } from "./settings/Group";
+import { OWNER_NOTICE } from "./WorkConsent";
 import { Footnote, Glyph, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
 type Invite = { pairing: SealedPairing; kind: "desktop" | "desk" };
@@ -145,6 +146,7 @@ function InviteActions({ wire, relayOnly }: { wire: Wire; relayOnly: boolean }) 
 					<Row title="Owner access" detail="Use this desk remotely">
 						<TextKey disabled={busy} onClick={() => void begin("desktop")}>Pair a desktop</TextKey>
 					</Row>
+					<Footnote>{OWNER_NOTICE}</Footnote>
 					<Row title="Teammate messages" detail="No owner access" tip={relayOnly ? "By link · no owner access" : "Nearby or by link · no owner access"}>
 						<TextKey disabled={busy} onClick={() => void begin("desk")}>Link teammates only</TextKey>
 					</Row>
@@ -166,6 +168,7 @@ function InviteActions({ wire, relayOnly }: { wire: Wire; relayOnly: boolean }) 
 							})}>{copied ? "Copied" : "Copy link"}</TextKey>
 						</Row>
 					)}
+					{invite.kind === "desktop" && <Footnote>{OWNER_NOTICE}</Footnote>}
 					<Footnote>{invite.kind === "desk" ? SPACE_JOIN_NOTICE : "Confirming gives the other computer owner access to this desk."}</Footnote>
 				</>
 			)}

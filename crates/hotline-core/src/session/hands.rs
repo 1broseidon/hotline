@@ -144,10 +144,20 @@ const WHY_REACH_UPDATE: &str =
 const WHY_NEVER: &str = "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone.";
 const WHY_NOBODY: &str = "Nobody who could answer its ask is connected to it now: no window or phone of the person's, and no phone that gets its notifications. Tell the person.";
 const WHY_SILENT: &str = "It did not answer.";
+const WHY_CHANGED: &str = "The connection changed while checking this desk. Try again.";
+/// This teammate's own turn stopped, or its access here ended, while the
+/// desk was asked: nothing that desk did.
+const WHY_ENDED_HERE: &str =
+    "This teammate was stopped, or its access here changed, before that desk answered.";
 const WHY_REFUSED: &str = "It turned this teammate away: it does not know this teammate or this desk as one of the Space's right now. Try again in a minute, then tell the person.";
 /// The note `desk_list` adds for a desk whose card only a phone's
 /// notification would bring the person to.
 const NOTE_PUSH: &str = "Nobody of the person's is connected to it now. Its ask goes to their phone and waits up to five minutes for an answer.";
+
+/// A request with no answer by its deadline: the desk may still be
+/// there, and may have done what it was asked.
+const SILENT: &str =
+    "This desk did not answer in time. Do not substitute a local checkout or replay the action.";
 
 const NO_DESK: &str = "No desk in this Space has that name. Use desk_list for the names, then stop and tell the person if it is not there.";
 const TWO_DESKS: &str = "Two desks in this Space have that name. Ask the person to rename one in Settings, under Devices.";
@@ -205,7 +215,7 @@ impl UserCall<'_> {
             biased;
             ()=self.stop.cancelled()=>return Err(DENIED.into()),
             ()=watch=>return Err(DENIED.into()),
-            result=tokio::time::timeout(until,rpc)=>result.map_err(|_|OFFLINE)?
+            result=tokio::time::timeout(until,rpc)=>result.map_err(|_|SILENT)?
         };
         self.lease.check()?;
         if self.room.live_desk(desk) != Some(generation) || self.stop.is_cancelled() {
@@ -244,7 +254,8 @@ impl UserCall<'_> {
     /// between listing peers and asking for projects. Only discovery may
     /// cross that handover. Each attempt rechecks the current membership.
     /// Answers the desk's listing, or why there is none: [`OFFLINE`] for a
-    /// desk that went away or did not answer, or the refusal's sentence.
+    /// desk that went away, [`SILENT`] for one that did not answer, or the
+    /// refusal's sentence.
     async fn listing(&self, desk: &str) -> Result<Value, String> {
         let links = &self.room.links;
         let mut delay = [40, 80, 160, 320].into_iter();
@@ -297,20 +308,17 @@ impl UserCall<'_> {
             return cannot(WHY_REACH_UPDATE);
         }
         // A desk that has just woken is asked once it has said what it takes.
-        let listed = tokio::time::timeout(Duration::from_secs(3), self.listing(id)).await;
+        let listed = tokio::time::timeout(Duration::from_secs(3), self.listing(id))
+            .await
+            .unwrap_or_else(|_| Err(SILENT.into()));
         let result = match listed {
-            Ok(Ok(result)) => result,
-            // Gone while it was asked: say what stands now.
-            Ok(Err(e)) if e == OFFLINE => {
-                return cannot(
-                    self.room
-                        .desk_standing(id)
-                        .err()
-                        .unwrap_or("The connection changed while checking this desk. Try again."),
-                );
+            Ok(result) => result,
+            Err(error) => {
+                let ended_here = self.stop.is_cancelled() || !self.lease.is_current();
+                return cannot(why_unlisted(&error, ended_here, || {
+                    self.room.desk_standing(id).err()
+                }));
             }
-            Ok(Err(_)) => return cannot(WHY_REFUSED),
-            Err(_) => return cannot(WHY_SILENT),
         };
         let work = &result["_meta"]["work"];
         let has = |tool: &str| {
@@ -398,5 +406,60 @@ impl UserCall<'_> {
         };
         journal.finish(&id, "done")?;
         Ok(output)
+    }
+}
+
+/// Why `desk_list` says a desk it asked cannot be worked on, from how the
+/// asking ended. `ended_here` is this teammate's own stop or lease, which
+/// is never the other desk's doing; `standing` is read only for a desk
+/// that went away while it was asked, to say what stands now.
+fn why_unlisted(
+    error: &str,
+    ended_here: bool,
+    standing: impl FnOnce() -> Option<&'static str>,
+) -> &'static str {
+    if ended_here {
+        return WHY_ENDED_HERE;
+    }
+    match error {
+        SILENT => WHY_SILENT,
+        OFFLINE => standing().unwrap_or(WHY_CHANGED),
+        _ => WHY_REFUSED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_way_asking_a_desk_ends_is_said_as_what_happened() {
+        let never = || -> Option<&'static str> { panic!("the standing is not read") };
+        // Silence, from either deadline, is silence.
+        assert_eq!(why_unlisted(SILENT, false, never), WHY_SILENT);
+        // Gone while it was asked: what stands now, or that it changed.
+        assert_eq!(
+            why_unlisted(OFFLINE, false, || Some(WHY_OFFLINE)),
+            WHY_OFFLINE
+        );
+        assert_eq!(why_unlisted(OFFLINE, false, || None), WHY_CHANGED);
+        // This desk's own stop or lease is never blamed on the other desk.
+        for error in [
+            DENIED,
+            SILENT,
+            OFFLINE,
+            "This teammate's capabilities have been revoked.",
+        ] {
+            assert_eq!(why_unlisted(error, true, never), WHY_ENDED_HERE);
+        }
+        // Only a refusal from that desk says it turned the teammate away.
+        assert_eq!(
+            why_unlisted(
+                "The desk refused the operation. Do not repeat it; tell the person.",
+                false,
+                never
+            ),
+            WHY_REFUSED
+        );
     }
 }

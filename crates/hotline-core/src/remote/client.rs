@@ -84,6 +84,7 @@ pub struct Client {
     /// (`Remote::window_client`): every other client opens a desk under a
     /// pairing or not at all.
     member: Option<(MemberIdentity, ToldRemoved)>,
+    routes: Option<std::sync::Weak<super::Remote>>,
 }
 impl Default for Client {
     fn default() -> Self {
@@ -136,6 +137,7 @@ impl Client {
         Self {
             store,
             member: None,
+            routes: None,
         }
     }
 
@@ -145,10 +147,12 @@ impl Client {
         store: Arc<dyn SecretStore>,
         member: MemberIdentity,
         told_removed: ToldRemoved,
+        routes: std::sync::Weak<super::Remote>,
     ) -> Self {
         Self {
             store,
             member: Some((member, told_removed)),
+            routes: Some(routes),
         }
     }
 
@@ -401,7 +405,70 @@ impl Client {
             }
             None => ("v2".into(), String::new()),
         };
-        self.sealed(desk, &path, &payload).await
+        let Some(remote) = &self.routes else {
+            return self.sealed(desk, &path, &payload).await;
+        };
+        let remote = remote.upgrade().ok_or("This window closed.")?;
+        let cancel = super::lock(&remote.state).link_route.clone();
+        let Some(route) = remote.member_route(&desk.desk_key) else {
+            // Never open a scoped URL from a stale shell pairing.
+            if [Some(&desk.url), desk.public.as_ref(), desk.relay.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|s| s.contains("/s/") && relay_desk_id(s).is_some())
+            {
+                return Err("Reopen the Space to check this route.".into());
+            }
+            return self.sealed(desk, &path, &payload).await;
+        };
+        let mut target = desk.clone();
+        let mut direct = [Some(desk.url.clone()), desk.public.clone()]
+            .into_iter()
+            .flatten()
+            .filter(|v| relay_desk_id(v).is_none());
+        let base = route
+            .as_ref()
+            .filter(|v| relay_desk_id(v).is_none())
+            .cloned();
+        target.relay = route.filter(|v| relay_desk_id(v).is_some());
+        target.url = direct
+            .next()
+            .or_else(|| base.clone())
+            .or_else(|| target.relay.clone())
+            .ok_or("Unavailable. Open this desk on its own network, or pair it again.")?;
+        target.public = direct.next().or(base).filter(|v| *v != target.url);
+        target.relay = target.relay.filter(|v| *v != target.url);
+        tokio::select! {
+            biased;
+            ()=cancel.cancelled()=>Err("The Space changed its route.".into()),
+            result=self.sealed(&target,&path,&payload)=>result.map(|wire|wire.until_cancelled(cancel.clone())),
+        }
+    }
+
+    /// A registration uses the desk's admitted Noise identity, including
+    /// when it has a separate owner pairing with the same server.
+    pub(super) async fn register_space(
+        desk: &PairedDesk,
+        private: [u8; 32],
+        name: &str,
+        capability: Option<&str>,
+    ) -> Result<Connection, OpenError> {
+        let identity = Identity {
+            private,
+            desk: decode_key(&desk.desk_key)?,
+        };
+        let (path, payload) = if let Some(ticket) = capability {
+            (
+                "v2/relay/accept",
+                json!({"purpose":"space-accept-v1","registration":name,"capability":ticket}),
+            )
+        } else {
+            (
+                "v2/relay",
+                json!({"purpose":"space-relay-v1","deskId":name}),
+            )
+        };
+        sealed_as(desk, &identity, path, &payload.to_string()).await
     }
 
     /// Stands in for this computer's own desk, `desk_id`, on `desk`'s relay.

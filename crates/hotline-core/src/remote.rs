@@ -26,6 +26,7 @@ mod served;
 mod server;
 mod space_admission;
 mod space_members;
+mod space_relay;
 mod space_sync;
 pub(crate) mod tags;
 mod v2;
@@ -947,6 +948,7 @@ impl Remote {
     pub fn status(&self) -> RemoteStatus {
         let s = lock(&self.state);
         RemoteStatus {
+            space_route: s.relay.revision.as_ref().map(|_| s.saved.links_relay_only),
             enabled: !s.endpoints.is_empty(),
             host: s.saved.host.clone(),
             endpoint: s.endpoints.first().cloned(),
@@ -988,7 +990,7 @@ impl Remote {
     }
     /// Keeps, replaces or clears (`None` or blank) the public address. It is
     /// only advertised, so nothing restarts and no phone is disconnected.
-    pub fn set_public_url(&self, url: Option<&str>) -> Result<RemoteStatus, String> {
+    pub fn set_public_url(self: &Arc<Self>, url: Option<&str>) -> Result<RemoteStatus, String> {
         if self.served.is_some() {
             return Err("A served desk's public URL is set when it starts.".into());
         }
@@ -999,6 +1001,7 @@ impl Remote {
         self.save(&saved)?;
         s.saved = saved;
         drop(s);
+        self.refresh_space_relay(false);
         Ok(self.status())
     }
     pub async fn restore(self: &Arc<Self>) {

@@ -1493,12 +1493,12 @@ export type DeskOutcome = { id: string, name: string, deskName: string, text: st
  */
 reach: Reach, };
 
-export type DeskTagChange = { "tag": "teammates", enabled: boolean, } | { "tag": "computers", enabled: boolean, } | { "tag": "relay", deskId: string, key: string, };
+export type DeskTagChange = { "tag": "teammates", enabled: boolean, } | { "tag": "computers", enabled: boolean, } | { "tag": "offerRelay", previous: string | null, base: string, } | { "tag": "chooseRelay", previous: string | null, route: SpaceRelayOffer | null, };
 
 /**
- * Hosting choices of one desk. relayId is the existing route chosen here.
+ * Hosting choices of one desk.
  */
-export type DeskTags = { teammates: boolean, computers: boolean, relayId: string | null, relayCapable: boolean, };
+export type DeskTags = { teammates: boolean, computers: boolean, relayId: string | null, relayCapable: boolean, spaceRelay?: SpaceRelayStatus, };
 
 export type DeskTeammate = { deskId: string, personaId: string, name: string, deskName: string, stamp: string, };
 
@@ -3281,7 +3281,7 @@ linksRelayOnly: boolean,
  */
 url: string | null, error: string | null, };
 
-export type RemoteStatus = { enabled: boolean, host: string, endpoint: string | null, endpoints: Array<string>, addresses: Array<string>, devices: Array<RemoteDevice>, error: string | null, 
+export type RemoteStatus = { spaceRoute?: boolean, enabled: boolean, host: string, endpoint: string | null, endpoints: Array<string>, addresses: Array<string>, devices: Array<RemoteDevice>, error: string | null, 
 /**
  * The paired desk carrying visitors to this one, when one is chosen.
  */
@@ -4198,6 +4198,14 @@ retired?: Array<SpaceRetired>, records: Array<SpaceMemberRecord>, space: Space, 
  * A short-lived invitation from an owned desk, only carried inside a sealed reply.
  */
 export type SpacePhoneMember = { deskId: string, url: string, };
+
+/**
+ * The host signs its own public listener and the admission of the
+ * desktop making this change. No device pairing or private key travels.
+ */
+export type SpaceRelayOffer = { space: string, root: string, seq: number, previous: string | null, owner: string, deskId: string, key: string, admission: string, base: string, sig: string, };
+
+export type SpaceRelayStatus = { revision: string | null, base: string | null, offer: SpaceRelayOffer | null, registered: boolean, ready: Array<string>, away: Array<string>, affected: Array<string>, };
 
 /**
  * What `spaces.remove` with `dryRun` answers: who else would leave the

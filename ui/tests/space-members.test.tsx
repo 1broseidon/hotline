@@ -642,6 +642,7 @@ test("tag switches change only their own target, and Relay waits for confirmatio
 		{ id: "server", name: "Garden", kind: "remote", origin: "http://127.0.0.1/server", token: "remote", state: "open" },
 	]);
 	const writes: unknown[] = [];
+	const offer = { deskId: "server", key: "server-key", base: "https://garden.test", previous: null };
 	for (const id of [LOCAL_DESK, "server"]) {
 		const wire = wireFor(id);
 		const can = spyOn(wire, "can").mockImplementation((cap) => cap === "deskTags");
@@ -649,7 +650,8 @@ test("tag switches change only their own target, and Relay waits for confirmatio
 		const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: { change?: { tag: string; enabled?: boolean; deskId?: string } }) => {
 			const change = params.change;
 			if (change) writes.push([id, cmd, change]);
-			return { computers: change?.enabled ?? false, teammates: true, relayCapable: id === "server", relayId: change?.deskId ?? null };
+			return { computers: change?.enabled ?? false, teammates: true, relayCapable: id === "server", relayId: change?.tag === "chooseRelay" && writes.length === 3 ? "server" : null,
+				spaceRelay: { base: id === "server" ? offer.base : null, revision: null, offer: change?.tag === "offerRelay" ? offer : null, affected: ["Local"], away: ["Cottage"], ready: [] } };
 		}) as typeof wire.command);
 		restores.push(() => can.mockRestore(), () => onConnection.mockRestore(), () => command.mockRestore());
 	}
@@ -675,7 +677,14 @@ test("tag switches change only their own target, and Relay waits for confirmatio
 	expect(writes).toHaveLength(1);
 	await press("Relay on Garden");
 	await press("Use as Relay");
-	expect(writes[1]).toEqual([LOCAL_DESK, "desks.tags", { tag: "relay", deskId: "server", key: "server-key" }]);
+	expect(writes[1]).toEqual(["server", "desks.tags", { tag: "offerRelay", previous: null, base: offer.base }]);
+	expect(writes[2]).toEqual([LOCAL_DESK, "desks.tags", { tag: "chooseRelay", previous: null, route: offer }]);
+	await press("Relay on Garden");
+	expect(element.textContent).toContain("Cottage");
+	expect(element.textContent).toContain("Local");
+	expect(document.activeElement?.textContent).toBe("Cancel");
+	await press("Remove Relay");
+	expect(writes[3]).toEqual([LOCAL_DESK, "desks.tags", { tag: "chooseRelay", previous: null, route: null }]);
 	await act(async () => root.unmount());
 });
 

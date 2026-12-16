@@ -215,7 +215,38 @@ pub struct DeskWorkScope {
     pub server: bool,
 }
 
-/// Hosting choices of one desk. relayId is the existing route chosen here.
+/// The host signs its own public listener and the admission of the
+/// desktop making this change. No device pairing or private key travels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceRelayOffer {
+    pub space: String,
+    pub root: String,
+    pub seq: u64,
+    pub previous: Option<String>,
+    pub owner: String,
+    pub desk_id: String,
+    pub key: String,
+    pub admission: String,
+    pub base: String,
+    pub sig: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceRelayStatus {
+    pub revision: Option<String>,
+    pub base: Option<String>,
+    pub offer: Option<SpaceRelayOffer>,
+    pub registered: bool,
+    pub ready: Vec<String>,
+    pub away: Vec<String>,
+    pub affected: Vec<String>,
+}
+
+/// Hosting choices of one desk.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
@@ -224,6 +255,9 @@ pub struct DeskTags {
     pub computers: bool,
     pub relay_id: Option<String>,
     pub relay_capable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub space_relay: Option<SpaceRelayStatus>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -235,7 +269,18 @@ pub struct DeskTags {
 )]
 #[ts(export, export_to = "contract.ts")]
 pub enum DeskTagChange {
-    Teammates { enabled: bool },
-    Computers { enabled: bool },
-    Relay { desk_id: String, key: String },
+    Teammates {
+        enabled: bool,
+    },
+    Computers {
+        enabled: bool,
+    },
+    OfferRelay {
+        previous: Option<String>,
+        base: String,
+    },
+    ChooseRelay {
+        previous: Option<String>,
+        route: Option<Box<SpaceRelayOffer>>,
+    },
 }

@@ -2,8 +2,9 @@
 
 `hotline serve` runs the desk with no window: the same room, teammates,
 scheduler and Remote access as the desktop app, on a Linux machine you
-reach over SSH. Or it runs only a relay for your desktops, with no agents
-at all ([What it runs](#what-it-runs-capabilities)). It needs no display and no session bus. This page covers
+reach over SSH. To carry connections for your Space, add the server as a desk,
+leave it without teammates and turn on [Relay](#relay) in Devices.
+It needs no display and no session bus. This page covers
 the sealed phone connection. Owner onboarding from the phone (BRO-116)
 is separate; until then use the local Door for setup.
 
@@ -194,8 +195,9 @@ without it runs what the record says, and `agents,relay` when there is no
 record, which is what every server ran before the choice. A door of a
 capability the server does not run answers `404 not_found` before any
 Noise, as an unknown path does: no `/v2`, `/v2/computer/…` or `/v2/link`
-without agents, no `/v2/relay`, `/v2/relay/accept` or `/relay/<deskId>/…`
-without the relay. See [ADR 0006](adr/0006-relay-only-servers.md).
+without agents. The standalone forwarding service requires `relay`.
+A desk chosen by a Space also accepts scoped registrations on its existing
+public listener. See [ADR 0006](adr/0006-relay-only-servers.md).
 
 ### A relay-only server
 
@@ -245,6 +247,27 @@ every pairing survives and keeps its role:
   and keep trying, and relay grants stay saved for a later return.
 
 ## Relay
+
+Start a full server and add it to the Space. Give it a publicly reachable HTTPS
+address. A desktop with Remote turned on and a public address also works.
+In **Settings → Devices**, open **Tags** on that desk, turn on **Relay** and
+review the choice. This does not open another port or configure your router.
+You can turn off **Teammates** on an empty server.
+
+The choice is signed once for the Space. Each other desk registers itself
+when connected. Desks and phones try a direct connection first. A desk set to
+**Always relay** pauses its links when it has no Relay. The Relay sees addresses,
+timing, traffic volume and who is connecting. It can interrupt a connection.
+It cannot read the sealed traffic it forwards. As a member it still has its own
+copy of the Space records and sees messages addressed to it.
+
+To move, choose the new Relay while both are up. Check progress in Devices.
+To stop, turn off **Relay** and review which desks may lose access. A desk that
+is away can keep trying an old address until it learns the change. Open an
+unreachable desk on its own network or pair it again. Removing a Relay cannot
+erase what it already observed.
+
+### Standalone pairing
 
 A served desk running `relay` carries visitors for desktops paired with it
 as owners or as relays, so a

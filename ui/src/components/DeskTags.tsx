@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, wireFor } from "../desks";
-import type { DeskTagChange, DeskTags } from "../generated/contract";
+import type { DeskTagChange, DeskTags, SpaceRelayStatus } from "../generated/contract";
 import { Footnote, Row, SwitchRow, TextKey } from "./settings/Rows";
 import { visibleWords } from "./deskWords";
 
@@ -52,38 +52,113 @@ export function useDeskTags(seats: [string, string][]) {
 			setBusy(false);
 		}
 	};
-	return { values, change, busy, error, relay: values[LOCAL_DESK]?.relayId };
+	const local = values[LOCAL_DESK];
+	const relay = local?.relayId;
+	const status = local?.spaceRelay;
+	// The selected host knows which authenticated registrations are live.
+	// Never let a late poll overwrite a switch, a reconnect or a new Space.
+	useEffect(() => {
+		if (!relay || busy) return;
+		let active = true;
+		let pending = false;
+		const timer = setInterval(async () => {
+			if (pending) return;
+			pending = true;
+			for (const id of new Set([LOCAL_DESK, relay])) {
+				const rev = revisions.current.get(id);
+				if (!active || !rev || !(JSON.parse(identity) as [string, string][]).some(([seat]) => seat === id)) continue;
+				const wire = wireFor(id);
+				if (!wire.can("deskTags")) continue;
+				const next = await wire.command("desks.tags", {}).catch(() => undefined);
+				if (active && next && revisions.current.get(id) === rev) setValues((old) => old[id] ? { ...old, [id]: next } : old);
+			}
+			pending = false;
+		}, 5000);
+		return () => { active = false; clearInterval(timer); };
+	}, [busy, identity, relay]);
+	const setRelay = async (on: string, deskId: string, key: string, remove: boolean) => {
+		if (busy || !status || remove !== (deskId === relay)) return;
+		const previous = status.revision;
+		const target = revisions.current.get(on);
+		const here = revisions.current.get(LOCAL_DESK);
+		setBusy(true);
+		setError("");
+		try {
+			let route = null;
+			const changed = "The desk or Space changed. Check the Relay again.";
+			if (!remove) {
+				const base = values[on]?.spaceRelay?.base;
+				if (!base) throw new Error(changed);
+				const result = await wireFor(on).command("desks.tags", { change: { tag: "offerRelay", previous, base } });
+				route = result.spaceRelay?.offer;
+				if (!route || route.deskId !== deskId || route.key !== key || route.base !== base || route.previous !== previous) throw new Error(changed);
+			}
+			if (here !== revisions.current.get(LOCAL_DESK) || target !== revisions.current.get(on)) throw new Error(changed);
+			const next = await wireFor(LOCAL_DESK).command("desks.tags", { change: { tag: "chooseRelay", previous, route } });
+			if (here === revisions.current.get(LOCAL_DESK)) setValues(old => ({ ...old, [LOCAL_DESK]: next }));
+		} catch (reason) {
+			if (here === revisions.current.get(LOCAL_DESK)) setError(reason instanceof Error ? reason.message : String(reason));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return { values, change, busy, error, relay, status, setRelay };
 }
 
-export function TagRows({ tags, on, name, deskId, memberKey }: {
+function names(ids: string[], said: (id: string) => string) {
+	return ids.map(id => visibleWords(said(id))).join(", ") || "None";
+}
+
+export function RelayLoss({ status, name, said }: { status: SpaceRelayStatus; name: string; said: (id: string) => string }) {
+	return <>
+		<Row kid whole title="Will not be reachable from outside your network" detail={names(status.affected, said)} />
+		<Row kid whole title="Away, so not known" detail={names(status.away, said)} />
+		<Footnote>{visibleWords(name)} keeps what it has already seen. A desk that is away may keep trying it until it next connects to the Space.</Footnote>
+	</>;
+}
+
+export function TagRows({ tags, on, name, deskId, memberKey, said = id => id, desks = [] }: {
 	tags: ReturnType<typeof useDeskTags>;
 	on: string;
 	name: string;
 	deskId: string;
 	memberKey: string;
+	said?: (id: string) => string;
+	desks?: string[];
 }) {
-	const [confirm, setConfirm] = useState(false);
+	const [review, setReview] = useState<string | null>(null);
 	const cancel = useRef<HTMLButtonElement>(null);
 	const data = tags.values[on];
 	const relay = tags.relay === deskId;
-	const available = data?.relayCapable && on !== LOCAL_DESK && !!tags.values[LOCAL_DESK];
+	const available = tags.status && (relay || data?.spaceRelay?.base);
+	const identity = JSON.stringify([deskId, memberKey, name, tags.status?.revision, data?.spaceRelay?.base, relay]);
+	const confirm = review === identity;
 	useEffect(() => {
-		if (!available || relay) setConfirm(false);
-		else if (confirm) cancel.current?.focus();
-	}, [available, relay, confirm]);
-	if (!data) return null;
+		if (!available || !confirm) setReview(null);
+		else cancel.current?.focus();
+	}, [available, confirm]);
+	const host = data?.spaceRelay;
+	const moving = relay && host && host.revision === tags.status?.revision;
+	const total = desks.filter(d => d !== deskId);
+	const ready = total.filter(d => host?.ready.includes(d));
+	const away = total.filter(d => !ready.includes(d) && tags.status?.away.includes(d));
+	if (!data && !relay) return null;
 	return <>
+		{data && <>
 		<SwitchRow kid title="Teammates" label={`Teammates on ${name}`} detail="Teammates can live and work on this desk." checked={data.teammates} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "teammates", enabled })} />
 		<SwitchRow kid title="Computers" label={`Computers on ${name}`} detail="Runs computers for teammates in this Space." checked={data.computers} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "computers", enabled })} />
-		{confirm && available && !relay ? (
-			<Row kid whole title={`Use ${visibleWords(name)} as the Relay?`} detail={`Desks and phones may connect through ${visibleWords(name)}. It can see where connections come from, when, and how much they send, but not what passes through. It can interrupt connections.`}>
-				<button type="button" ref={cancel} className="set-key set-key-inline" onClick={() => setConfirm(false)}>Cancel</button>
-				<TextKey disabled={tags.busy} onClick={() => { setConfirm(false); void tags.change(LOCAL_DESK, { tag: "relay", deskId, key: memberKey }); }}>Use as Relay</TextKey>
+		</>}
+		{moving && ready.length < total.length && <Footnote>{ready.length} of {total.length} desks have moved to this Relay.{away.length > 0 && " Away and not yet moved — " + names(away, said) + "."}</Footnote>}
+		{confirm && available && tags.status ? <>
+			{relay && <RelayLoss name={name} status={tags.status} said={said} />}
+			<Row kid whole title={relay ? `Remove the Relay from ${visibleWords(name)}?` : `Use ${visibleWords(name)} as the Relay?`} detail={relay ? "Desks and phones will use direct connections." : `Desks and phones may connect through ${visibleWords(name)}. It can see where connections come from, when, and how much they send, but not what passes through. It can interrupt connections.`}>
+				<button type="button" ref={cancel} className="set-key set-key-inline" onClick={() => setReview(null)}>Cancel</button>
+				<TextKey disabled={tags.busy} onClick={() => { setReview(null); void tags.setRelay(on, deskId, memberKey, relay); }}>{relay ? "Remove Relay" : "Use as Relay"}</TextKey>
 			</Row>
-		) : available || relay ? (
-			<SwitchRow kid title="Relay" label={`Relay on ${name}`} detail={relay ? "This desk carries connections for this computer." : "Carries connections from outside your network."} checked={relay} disabled={tags.busy || relay} onChange={() => setConfirm(true)} />
+		</> : available ? (
+			<SwitchRow kid title="Relay" label={`Relay on ${name}`} detail={relay ? "Carries connections for this Space." : "Carries connections from outside your network."} checked={relay} disabled={tags.busy} onChange={() => setReview(identity)} />
 		) : (
-			<Row kid whole title="Relay" detail="This desk has no public Relay available to this computer." />
+			<Row kid whole title="Relay" detail="This desk needs a public HTTPS address and Remote turned on." />
 		)}
 		{tags.error && <Footnote tone="danger">{tags.error}</Footnote>}
 	</>;

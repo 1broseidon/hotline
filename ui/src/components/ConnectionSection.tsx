@@ -106,7 +106,7 @@ export async function keepPairedRelay(deskId: string): Promise<{ relays: PairedR
 	const relay = relays.find((one) => one.deskId === deskId);
 	if (relay === undefined) return { relays, relay, status: null };
 	const status = await core.command("remote.status", {});
-	return { relays, relay, status: status.relay ? status : await core.command("remote.relay", { deskId }) };
+	return { relays, relay, status: status.relay || status.spaceRoute !== undefined ? status : await core.command("remote.relay", { deskId }) };
 }
 
 /**
@@ -255,7 +255,7 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 	const forget = (deskId: string) => run("Couldn't forget the relay", async () => {
 		// The core keeps its chosen relay by id, and forgetting the server
 		// does not clear it: stop standing in on it first.
-		if (relay?.deskId === deskId) setStatus(await wire.command("remote.relay", {}));
+		if (status?.spaceRoute === undefined && relay?.deskId === deskId) setStatus(await wire.command("remote.relay", {}));
 		await forgetRelay(deskId);
 		setRelays(await wire.command("remote.relays", {}));
 	}, reread);
@@ -325,7 +325,9 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 				</Group>
 			)}
 			<Group title="Relay servers" count={relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
-				{(capable.length > 0 || relayOnly.length > 0 || relay) && (
+				{status?.spaceRoute !== undefined && <Row title="Space Relay" detail="Choose a Relay for the Space in Devices." />}
+                {status?.spaceRoute === true && !relay && <Row title="Teammate links" detail="Paused until the Space has a Relay."><TextKey disabled={busy} onClick={() => void run("Couldn't change the route",async()=>setStatus(await wire.command("remote.relay",{linksRelayOnly:false})))}>Use Automatic</TextKey></Row>}
+                {status?.spaceRoute === undefined && (capable.length > 0 || relayOnly.length > 0 || relay) && (
 					<Row title="Relay through" detail={relay?.url ? `Also through ${relay.name}` : "A paired server"}>
 						<Picker
 							updown

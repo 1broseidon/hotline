@@ -1,0 +1,181 @@
+//! Real controls and Noise callbacks, using disposable member lists.
+use super::*;
+use crate::contract::{DeskTagChange, SpaceRelayOffer};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+fn owner(host: &Linked) -> Phone {
+    let device = host
+        .remote
+        .devices()
+        .into_iter()
+        .find(|d| d.kind == Some(PairKind::Desktop))
+        .unwrap();
+    let public = URL_SAFE_NO_PAD.decode(device.public_key.unwrap()).unwrap();
+    host.remote.authenticate_v2(&public).unwrap()
+}
+
+fn proposal(host: &Linked) -> SpaceRelayOffer {
+    let p = owner(host);
+    let status = p.desk_tags(None).unwrap().space_relay.unwrap();
+    p.desk_tags(Some(&DeskTagChange::OfferRelay {
+        previous: status.revision,
+        base: status.base.unwrap(),
+    }))
+    .unwrap()
+    .space_relay
+    .unwrap()
+    .offer
+    .unwrap()
+}
+
+fn select(a: &Linked, offer: Option<SpaceRelayOffer>) -> Result<(), String> {
+    let previous = a.remote.relay_choice().revision;
+    a.remote
+        .desk_tags(
+            Some(&DeskTagChange::ChooseRelay {
+                previous,
+                route: offer.map(Box::new),
+            }),
+            None,
+        )
+        .map(drop)
+}
+
+fn standing(b: &Linked) -> Option<String> {
+    b.remote.status().relay.and_then(|r| r.url)
+}
+
+#[tokio::test]
+async fn signed_choice_reaches_a_sealed_phone_and_desk_then_moves_and_clears() {
+    let a = desk("ada", "Ada").await;
+    let b = desk("bob", "Bob").await;
+    let hub = server("cleo", "Cleo").await;
+    let second = server("dan", "Dan").await;
+    crate::spaces::ensure(&a.log).unwrap();
+    a.remote.found_members().unwrap();
+    for other in [&b, &hub, &second] {
+        linked_by(&a, other).await;
+    }
+    until("all three peers admitted", || {
+        knows_on(&b, &id(&hub), "Cleo") && knows_on(&hub, &id(&second), "Dan")
+    })
+    .await;
+    let first = proposal(&hub);
+    let mut forged = first.clone();
+    forged.base.push_str("/bad");
+    assert!(select(&a, Some(forged)).is_err());
+    select(&a, Some(first.clone())).unwrap();
+    until("b registers", || standing(&b).is_some()).await;
+    let url = standing(&b).unwrap();
+    assert!(url.starts_with(&first.base));
+    let name = url.strip_prefix(&format!("{}/", first.base)).unwrap();
+    let wrong = URL_SAFE_NO_PAD.decode(desk_key(&a)).unwrap();
+    assert!(hub.remote.registrar(name, &wrong).is_none());
+    let good = URL_SAFE_NO_PAD.decode(desk_key(&b)).unwrap();
+    let seat = hub.remote.registrar(name, &good).unwrap();
+    assert!(!seat.owns_work());
+    assert!(seat.desk_tags(None).is_err());
+    let through = |raw: String| client::PairedDesk {
+        desk_id: id(&b),
+        name: "Bob".into(),
+        url: raw,
+        desk_key: desk_key(&b),
+        public: None,
+        relay: None,
+        relay_declined: false,
+    };
+    let window = a.remote.window_client();
+    let before = through(url.clone());
+    let mut active = window.open(&before, None).await.unwrap();
+    drop(window.open(&through(url.clone()), None).await.unwrap());
+    let phone = client::Client::new(Arc::new(MemoryStore::default()));
+    let mut invite = b.remote.pairing_v2(DeviceRole::Owner).unwrap().payload;
+    invite.url = url.clone();
+    invite.public = None;
+    let paired = phone.pair(&invite, "Phone").await.unwrap();
+    assert_eq!(paired.desk_key, desk_key(&b));
+    drop(phone.open(&through(url.clone()), None).await.unwrap());
+    let mut bad = through(url.clone());
+    bad.desk_key = desk_key(&a);
+    assert!(phone.open(&bad, None).await.is_err());
+    until("second sees choice", || {
+        second.remote.relay_choice().host.as_ref() == Some(&first)
+    })
+    .await;
+    let next = proposal(&second);
+    select(&a, Some(next.clone())).unwrap();
+    until("b moves", || {
+        standing(&b).is_some_and(|r| r.starts_with(&next.base))
+    })
+    .await;
+    let moved = standing(&b).unwrap();
+    // A bridge kept a copy of the original pairing. Its existing channel
+    // closes and a dial using that saved object follows the new choice.
+    use futures_util::StreamExt;
+    assert!(active.next().await.is_none());
+    drop(window.open(&before, None).await.unwrap());
+    drop(window.open(&through(moved.clone()), None).await.unwrap());
+    drop(phone.open(&through(moved.clone()), None).await.unwrap());
+    until("old registration retired", || {
+        seat.cancel.is_cancelled() && !hub.remote.relay.confirmed(name)
+    })
+    .await;
+    assert!(phone.open(&through(url), None).await.is_err());
+    select(&a, None).unwrap();
+    until("clear received", || {
+        standing(&b).is_none() && !second.remote.space_hosting()
+    })
+    .await;
+    assert!(select(&a, Some(first)).is_err());
+    assert!(window.open(&before, None).await.is_err());
+    assert!(phone.open(&through(moved), None).await.is_err());
+    drop(
+        window
+            .open(&through(b.remote.status().endpoints[0].clone()), None)
+            .await
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn host_removal_ends_the_choice_even_after_a_stale_merge() {
+    let (studio, hub, b) = studio_and_two_servers().await;
+    select(&studio, Some(proposal(&hub))).unwrap();
+    until("server registers directly", || standing(&b).is_some()).await;
+    let stale = records_of(&b);
+    let (_, change) = studio.remote.remove_member(&desk_key(&hub), true).unwrap();
+    studio.remote.members_changed(&change);
+    until("server drops route", || {
+        b.remote.member(&desk_key(&hub)).is_none() && standing(&b).is_none()
+    })
+    .await;
+    let change = b.remote.merge_members(stale).unwrap();
+    b.remote.members_changed(&change);
+    let c = b.remote.relay_choice();
+    assert!(c.host.is_none() && c.revision.is_some());
+}
+
+#[tokio::test]
+async fn a_desktop_can_host_without_enabling_legacy_grants_or_a_new_listener() {
+    let a = desk("ada", "Ada").await;
+    let b = desk("bob", "Bob").await;
+    crate::spaces::ensure(&a.log).unwrap();
+    a.remote.found_members().unwrap();
+    linked_by(&a, &b).await;
+    let base = a.remote.status().endpoints[0].clone();
+    a.remote.set_public_url(Some(&base)).unwrap();
+    let offer = a.remote.authorize_host(None, &base, None).unwrap();
+    select(&a, Some(offer)).unwrap();
+    until("desktop relay ready", || standing(&b).is_some()).await;
+    let route = standing(&b).unwrap();
+    let name = route.strip_prefix(&format!("{base}/")).unwrap();
+    let public = URL_SAFE_NO_PAD.decode(desk_key(&b)).unwrap();
+    let role = a.remote.registrar(name, &public).unwrap();
+    assert!(!role.owns_work());
+    assert!(role.desk_tags(None).is_err());
+    assert!(!a.remote.relays());
+    a.remote.set_public_url(None).unwrap();
+    assert!(role.cancel.is_cancelled());
+    assert!(!a.remote.forwarding());
+    assert!(a.remote.status().enabled);
+}

@@ -1045,3 +1045,4 @@ async fn a_new_server_switches_only_on_review_then_joins_over_the_owner_link() {
     .await;
     assert_eq!(crate::spaces::stored(&node.log).unwrap(), Some(space));
 }
+mod relay_space;

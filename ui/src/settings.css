@@ -291,7 +291,9 @@
 		color: var(--ink-3);
 	}
 	/* A detail that says what a choice risks is read whole: a second line where a row's would be cut. */
+	.set-row-text:has(> .set-row-detail[data-whole]) .set-row-name,
 	.set-row-detail[data-whole] {
+		overflow-wrap: anywhere;
 		white-space: normal;
 		text-wrap: pretty;
 	}

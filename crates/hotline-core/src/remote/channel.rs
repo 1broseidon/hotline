@@ -20,6 +20,7 @@ fn invalid(reason: impl Into<String>) -> Error {
 
 pub(super) struct Channel<S> {
     socket: WebSocketStream<S>,
+    route: Option<Pin<Box<dyn Future<Output = ()> + Send + Sync>>>,
     state: snow::TransportState,
     decoder: sealed::Decoder,
     /// The largest text frame read or sent, in bytes.
@@ -42,11 +43,21 @@ impl<S> Channel<S> {
     pub(super) fn new(socket: WebSocketStream<S>, state: snow::TransportState) -> Self {
         Self {
             socket,
+            route: None,
             state,
             decoder: sealed::Decoder::new(FRAME_MAX),
             max: FRAME_MAX,
             pending: VecDeque::new(),
         }
+    }
+    pub(super) fn until_cancelled(mut self, token: tokio_util::sync::CancellationToken) -> Self {
+        self.route = Some(Box::pin(token.cancelled_owned()));
+        self
+    }
+    fn retired(&mut self, cx: &mut Context<'_>) -> bool {
+        self.route
+            .as_mut()
+            .is_some_and(|f| f.as_mut().poll(cx).is_ready())
     }
     /// The same channel, reading and sending frames of at most `max` bytes.
     /// Called before the first frame, so nothing is half-read.
@@ -60,6 +71,9 @@ impl<S> Channel<S> {
 }
 impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
     fn drain(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+        if self.retired(cx) {
+            return Poll::Ready(Err(Error::ConnectionClosed));
+        }
         while !self.pending.is_empty() {
             ready!(Pin::new(&mut self.socket).poll_ready(cx))?;
             let bytes = self
@@ -75,6 +89,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Stream for Channel<S> {
     type Item = Result<Message, Error>;
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
+        if this.retired(cx) {
+            return Poll::Ready(None);
+        }
         // Yield after a bounded number of chunks, including control traffic.
         for _ in 0..32 {
             let Some(message) = ready!(Pin::new(&mut this.socket).poll_next(cx)) else {

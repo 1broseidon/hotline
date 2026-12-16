@@ -583,6 +583,9 @@ impl Remote {
         if change.removed_self {
             self.end_space_grants();
         }
+        if change.stored {
+            self.refresh_space_relay(change.removed_self || !change.removed.is_empty());
+        }
         let records = linked::records(log);
         // A removed desk's channel, calls and dialler end before anything
         // else is looked at; what was held for it closes right after. A
@@ -712,6 +715,14 @@ impl Remote {
         for address in hinted.map(addresses).unwrap_or_default() {
             if !known.contains(&address) {
                 known.push(address);
+            }
+        }
+        if let Some(route) = self.member_route(key) {
+            known.retain(|raw| client::relay_desk_id(raw).is_none());
+            if let Some(url) = route
+                && !known.contains(&url)
+            {
+                known.push(url);
             }
         }
         known

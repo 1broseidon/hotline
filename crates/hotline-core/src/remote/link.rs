@@ -669,7 +669,36 @@ impl Remote {
         &self,
         record: &Record,
     ) -> Result<Option<client::PairedDesk>, String> {
-        if lock(&self.state).saved.links_relay_only {
+        let private = lock(&self.state).saved.links_relay_only;
+        if let Some(route) = record.key.as_deref().and_then(|key| self.member_route(key)) {
+            let base = route
+                .as_ref()
+                .filter(|v| client::relay_desk_id(v).is_none())
+                .cloned();
+            // A relay-only policy forbids a direct fallback, even to
+            // a host whose listener is otherwise public.
+            let mut reach = if private {
+                LinkReach::default()
+            } else {
+                self.endpoints_of(record)
+                    .or_else(|| {
+                        self.pairing_of(record).map(|d| LinkReach {
+                            url: Some(d.url),
+                            public: d.public,
+                            relay: None,
+                        })
+                    })
+                    .unwrap_or_default()
+            };
+            reach.url = reach.url.filter(|v| client::relay_desk_id(v).is_none());
+            reach.public = reach.public.filter(|v| client::relay_desk_id(v).is_none());
+            if !private && base.is_some() {
+                reach.public = base;
+            }
+            reach.relay = route.filter(|v| client::relay_desk_id(v).is_some());
+            return Ok(Self::target(record, reach));
+        }
+        if private {
             return Ok(None);
         }
         let Some(reach) = self.endpoints_of(record) else {
@@ -775,6 +804,15 @@ impl Remote {
         let client = Client::new(self.store.clone());
         let me = self.status_desktop_id();
         let opened = client.link(desk, &private, &me, self.generation()).await;
+        // A signed choice (including clear) already supplied all legal routes.
+        // A failure never gives a legacy hint or pairing another chance.
+        if record
+            .key
+            .as_deref()
+            .is_some_and(|key| self.member_route(key).is_some())
+        {
+            return opened;
+        }
         // A later owner pairing may know where the desk moved. Try it only
         // after an unreachable Automatic route, never after a sealed refusal
         // or when the invitation offered only a relay.

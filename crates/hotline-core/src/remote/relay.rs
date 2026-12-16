@@ -122,6 +122,30 @@ pub(super) enum Visit {
 }
 
 impl Hub {
+    pub(super) fn any_left(&self, revision: &str) -> bool {
+        let prefix = format!("s/{revision}/");
+        lock(&self.hosts)
+            .desks
+            .iter()
+            .any(|(key, h)| key.starts_with(&prefix) && !h.generation.cancel.is_cancelled())
+    }
+    pub(super) fn confirmed(&self, name: &str) -> bool {
+        lock(&self.hosts)
+            .desks
+            .get(name)
+            .is_some_and(|h| !h.generation.cancel.is_cancelled())
+    }
+    pub(super) fn keep_space_registrations(&self, names: Vec<String>) {
+        let stale: Vec<_> = lock(&self.hosts)
+            .desks
+            .keys()
+            .filter(|k| k.starts_with("s/") && !names.contains(k))
+            .cloned()
+            .collect();
+        for name in stale {
+            self.retire(&name);
+        }
+    }
     fn register(
         &self,
         desk: &str,
@@ -320,7 +344,19 @@ pub(super) enum Route {
 }
 impl Route {
     pub(super) fn of(path: &str) -> Option<Self> {
-        let rest = path.strip_prefix("/relay/")?;
+        let (prefix, rest) = if let Some(scope) = path.strip_prefix("/s/") {
+            let (choice, rest) = scope.split_once('/')?;
+            let (admission, rest) = rest.split_once("/relay/")?;
+            if ![choice, admission]
+                .iter()
+                .all(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return None;
+            }
+            (format!("s/{choice}/{admission}/relay/"), rest)
+        } else {
+            (String::new(), path.strip_prefix("/relay/")?)
+        };
         let (head, tail) = rest.split_once('/')?;
         if !valid_desk(head) {
             return None;
@@ -334,7 +370,7 @@ impl Route {
                     || super::server::screen_path(rest, "browser").is_some()
             });
         known.then(|| Self::Visit {
-            desk: head.to_owned(),
+            desk: format!("{prefix}{head}"),
             path,
         })
     }
@@ -367,6 +403,7 @@ where
     #[serde(deny_unknown_fields)]
     struct Claim {
         purpose: String,
+        registration: Option<String>,
         capability: String,
     }
     let cancel = lock(&remote.state).cancel.clone();
@@ -383,11 +420,12 @@ where
         let mut payload = [0; 4096];
         let size = noise.read_message(&first, &mut payload).ok()?;
         let claim: Claim = serde_json::from_slice(&payload[..size]).ok()?;
-        if claim.purpose != "relay-accept" {
-            return None;
-        }
         let public = noise.get_remote_static()?;
-        let phone = remote.authenticate_v2(public)?;
+        let phone = match (claim.purpose.as_str(), claim.registration) {
+            ("space-accept-v1", Some(name)) => remote.callback_registrar(&name, public)?,
+            ("relay-accept", None) if remote.relays() => remote.authenticate_v2(public)?,
+            _ => return None,
+        };
         if !Purpose::RelayAccept.admits(phone.role) {
             return None;
         }
@@ -526,10 +564,16 @@ pub(super) async fn host<S>(
         .await;
         return;
     };
-    let url = remote
-        .served
-        .as_ref()
-        .map(|options| format!("{}/relay/{desk}", options.public_url.trim_end_matches('/')));
+    let url = if desk.starts_with("s/") {
+        remote
+            .public_endpoint()
+            .map(|base| format!("{base}/{desk}"))
+    } else {
+        remote
+            .served
+            .as_ref()
+            .map(|options| format!("{}/relay/{desk}", options.public_url.trim_end_matches('/')))
+    };
     let ready = json!({"type": "ready", "url": url, "serves": remote.serves()}).to_string();
     if matches!(
         tokio::time::timeout(IO_WITHIN, control.send(Message::Text(ready.into()))).await,
@@ -559,11 +603,23 @@ pub(super) async fn host<S>(
     remote.relay.unregister(&desk, id);
 }
 
+/// A successor can keep an existing control alive until the new host
+/// acknowledges this desk. This is never restored, redialled or advertised.
+pub(super) struct Drain {
+    pub revision: String,
+    pub host: bool,
+    pub cancel: CancellationToken,
+}
+
 #[derive(Default)]
 pub(super) struct Standing {
+    pub(super) drain: Option<Drain>,
+    pub(super) revision: Option<String>,
+    pub(super) choice: Option<String>,
+    pub(super) hosting: bool,
     pub(super) url: Option<String>,
     pub(super) error: Option<String>,
-    cancel: Option<CancellationToken>,
+    pub(super) cancel: Option<CancellationToken>,
 }
 
 /// The desks this computer has paired with as an owner, as the shell keeps
@@ -646,6 +702,21 @@ impl Remote {
         desk_id: Option<String>,
         links_relay_only: Option<bool>,
     ) -> Result<RemoteStatus, String> {
+        if s.relay.revision.is_some() {
+            if let Some(only) = links_relay_only
+                && desk_id == s.relay.choice
+            {
+                let mut saved = s.saved.clone();
+                saved.links_relay_only = only;
+                self.save(&saved)?;
+                s.saved = saved;
+                s.link_route.cancel();
+                s.link_route = CancellationToken::new();
+                drop(s);
+                return Ok(self.status());
+            }
+            return Err("Choose the Relay for this Space in Devices.".into());
+        }
         if self.served.is_some() {
             return Err("A served desk is a relay; it does not use one.".into());
         }
@@ -693,6 +764,16 @@ impl Remote {
     }
 
     pub(super) fn relay_status(&self, s: &Live) -> Option<RemoteRelay> {
+        if s.relay.revision.is_some() {
+            let id = s.relay.choice.as_ref()?;
+            return Some(RemoteRelay {
+                desk_id: id.clone(),
+                name: "Space Relay".into(),
+                url: s.relay.url.clone(),
+                error: s.relay.error.clone(),
+                links_relay_only: s.saved.links_relay_only,
+            });
+        }
         let id = s.saved.relay.as_ref()?;
         let name = stand_ins(&self.root)
             .into_iter()
@@ -713,22 +794,91 @@ impl Remote {
     /// (Re)starts standing in to match the saved choice and whether Remote
     /// is on. Called after either changes.
     pub(super) fn stand(self: &Arc<Self>) {
+        self.replace_standing(false);
+    }
+
+    pub(super) fn replace_standing(self: &Arc<Self>, planned: bool) {
+        let selected = self.relay_choice();
+        let space = self.registration(&selected);
+        let hosting = self.space_hosting();
         let (desk, cancel) = {
             let mut s = lock(&self.state);
-            if let Some(cancel) = s.relay.cancel.take() {
-                cancel.cancel();
+            if let Some(drain) = s.relay.drain.take() {
+                drain.cancel.cancel();
             }
-            s.relay = Standing::default();
-            let on = !s.endpoints.is_empty() && !s.cancel.is_cancelled();
-            let Some(id) = s.saved.relay.clone().filter(|_| on) else {
-                return;
+            let mut drain = None;
+            if let Some(cancel) = s.relay.cancel.take() {
+                if planned
+                    && !hosting
+                    && !cancel.is_cancelled()
+                    && (s.relay.hosting || s.relay.url.is_some())
+                    && let Some(prior) = selected.host.as_ref().and_then(|o| o.previous.clone())
+                    && s.relay.revision.as_ref() == Some(&prior)
+                    && s.relay.choice.is_some()
+                {
+                    let host = s.relay.hosting;
+                    let hub = self.relay.clone();
+                    let old = cancel.clone();
+                    let previous = prior.clone();
+                    tokio::spawn(async move {
+                        // No live registrations means the old hub is done.
+                        // Bound the resources of an abandoned control too.
+                        let finished = async {
+                            if !host {
+                                std::future::pending::<()>().await;
+                            }
+                            while hub.any_left(&previous) {
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                            }
+                        };
+                        tokio::select! {
+                            ()=old.cancelled()=>{},
+                            _=tokio::time::timeout(PING_EVERY*3,finished)=>old.cancel(),
+                        }
+                    });
+                    drain = Some(Drain {
+                        revision: prior,
+                        host,
+                        cancel,
+                    });
+                } else {
+                    cancel.cancel();
+                }
+            }
+            s.relay = Standing {
+                drain,
+                revision: selected.revision.clone(),
+                choice: selected.host.as_ref().map(|o| o.desk_id.clone()),
+                hosting,
+                ..Standing::default()
             };
-            let Some(desk) = stand_ins(&self.root).into_iter().find(|d| d.desk_id == id) else {
-                s.relay.error = Some("This computer no longer pairs with that desk.".into());
+            if selected.revision.is_some() && s.saved.relay.take().is_some() {
+                // Signed clears and host changes never fall back to the
+                // original automatic selection on a later start.
+                if self.save(&s.saved).is_err() {
+                    s.relay.error = Some("Could not save the Relay change.".into());
+                    return;
+                }
+            }
+            if s.endpoints.is_empty() || s.cancel.is_cancelled() {
                 return;
-            };
+            }
             let cancel = s.cancel.child_token();
             s.relay.cancel = Some(cancel.clone());
+            let desk = if let Some(reg) = &space {
+                reg.host.clone()
+            } else if selected.revision.is_some() {
+                return;
+            } else {
+                let Some(id) = s.saved.relay.clone() else {
+                    return;
+                };
+                let Some(desk) = stand_ins(&self.root).into_iter().find(|d| d.desk_id == id) else {
+                    s.relay.error = Some("This computer no longer pairs with that desk.".into());
+                    return;
+                };
+                desk
+            };
             (desk, cancel)
         };
         let remote = self.clone();
@@ -736,12 +886,22 @@ impl Remote {
             let visits = remote.relayed.clone();
             let mut tries = 0u32;
             loop {
+                if let Some(reg) = &space
+                    && !remote.current_registration(reg)
+                {
+                    return;
+                }
                 let mut ready = false;
                 let stood = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return,
-                    stood = remote.stand_once(&desk, &visits, &cancel, &mut ready) => stood,
+                    stood = remote.stand_once(&desk, &visits, &cancel, &mut ready,space.as_ref()) => stood,
                 };
+                if let Some(reg) = &space
+                    && !remote.current_registration(reg)
+                {
+                    return;
+                }
                 if ready {
                     tries = 0;
                 }
@@ -792,6 +952,7 @@ impl Remote {
         visits: &Arc<Semaphore>,
         cancel: &CancellationToken,
         ready: &mut bool,
+        space: Option<&super::space_relay::Registration>,
     ) -> Result<(), OpenError> {
         #[derive(Deserialize)]
         struct Notice {
@@ -807,7 +968,11 @@ impl Remote {
         }
         let me = self.status_desktop_id();
         let client = Client::new(self.store.clone());
-        let mut control = client.host_relay(desk, &me).await?;
+        let mut control = if let Some(reg) = space {
+            Client::register_space(desk, self.noise_keys()?.0, &reg.name, None).await?
+        } else {
+            client.host_relay(desk, &me).await?
+        };
         // Every reconnect is a new local standing generation. Losing its
         // control socket cancels its callbacks before another generation starts.
         let generation = cancel.child_token();
@@ -826,9 +991,19 @@ impl Remote {
             match notice.r#type.as_str() {
                 "ready" => {
                     let url = notice.url.ok_or("The relay did not say where it is.")?;
+                    if space.is_some_and(|reg| reg.url != url) {
+                        return Err("The Relay named a different registration.".into());
+                    }
                     let mut s = lock(&self.state);
-                    if cancel.is_cancelled() {
+                    if cancel.is_cancelled()
+                        || space.is_some_and(|reg| s.relay.revision.as_ref() != Some(&reg.revision))
+                    {
                         return Ok(());
+                    }
+                    if s.relay.drain.as_ref().is_some_and(|d| !d.host)
+                        && let Some(drain) = s.relay.drain.take()
+                    {
+                        drain.cancel.cancel();
                     }
                     s.relay.url = Some(url);
                     s.relay.error = None;
@@ -839,6 +1014,9 @@ impl Remote {
                     return Err(notice.reason.unwrap_or("The relay refused.".into()).into());
                 }
                 "visit" => {
+                    if space.is_some_and(|reg| !self.current_registration(reg)) {
+                        continue;
+                    }
                     let (Some(id), Some(path)) = (notice.id, notice.path) else {
                         continue;
                     };
@@ -851,13 +1029,22 @@ impl Remote {
                     };
                     let remote = self.clone();
                     let desk = desk.clone();
+                    if matches!(purpose, Purpose::Relay | Purpose::RelayAccept) {
+                        continue;
+                    }
                     let client = client.clone();
+                    let registration = space.cloned();
                     let cancel = generation.clone();
                     tokio::spawn(async move {
                         let dialed = tokio::select! {
                             biased;
                             () = cancel.cancelled() => return,
-                            dialed = tokio::time::timeout(ACCEPT_WITHIN, client.accept_relay(&desk, &id)) => dialed,
+                            dialed = tokio::time::timeout(ACCEPT_WITHIN, async {
+                                if let Some(reg)=registration {
+                                    if !remote.current_registration(&reg) {return Err(OpenError::Revoked);}
+                                    Ok(Client::register_space(&desk,remote.noise_keys()?.0,&reg.name,Some(&id)).await?.into_socket())
+                                } else {client.accept_relay(&desk,&id).await}
+                            }) => dialed,
                         };
                         if let Ok(Ok(socket)) = dialed {
                             sealed_session(
@@ -876,7 +1063,9 @@ impl Remote {
                 _ => {}
             }
         }
-        self.stood_down(cancel, Some("The relay closed the connection.".into()));
+        if space.is_none_or(|reg| self.current_registration(reg)) {
+            self.stood_down(cancel, Some("The relay closed the connection.".into()));
+        }
         if stood {
             Ok(())
         } else {

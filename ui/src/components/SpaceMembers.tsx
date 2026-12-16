@@ -1,4 +1,4 @@
-import { TagRows, useDeskTags } from "./DeskTags";
+import { RelayLoss, TagRows, useDeskTags } from "./DeskTags";
 import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { PendingMove } from "./MoveTeammate";
@@ -209,6 +209,7 @@ export function SpaceMembers({
 						</DangerButton>
 					</span>
 				</div>
+				{tags.status && (tags.relay === one.id || also.some(d => d.id === tags.relay)) && <RelayLoss status={tags.status} name={said(tags.relay ?? one.id)} said={said} />}
 				{also.length > 0 && (
 					<ul className="set-list" aria-label={`Removed with ${one.name}`}>
 						{names(also)}
@@ -257,11 +258,11 @@ export function SpaceMembers({
 				glyph={<Glyph state={state.glyph} label={state.label} />}
 				title={name}
 				tag={desk.self ? ComputerWord() : kind && KIND[kind]}
-				detail={<>{[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, state.detail].filter(Boolean).join(" · ")}{settings && <span className="desk-tags">{[settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean).map((label) => <span key={String(label)} className="set-tag">{label}</span>)}</span>}</>}
+				detail={<>{[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, desk.state === "offline" && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail].filter(Boolean).join(" · ")}{settings && <span className="desk-tags">{[settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean).map((label) => <span key={String(label)} className="set-tag">{label}</span>)}</span>}</>}
 				tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
 				tone={state.tone}
 			>
-				{settings && <TextKey expanded={opened} label={`Tags for ${name}`} onClick={() => setExpanded(opened ? null : identityOf(desk))}>{opened ? "Hide" : "Tags"}</TextKey>}
+				{(settings || tags.relay === desk.deskId) && <TextKey expanded={opened} label={`Tags for ${name}`} onClick={() => setExpanded(opened ? null : identityOf(desk))}>{opened ? "Hide" : "Tags"}</TextKey>}
 				{entries.length > 0 && <MoreKey label={`More for ${name}`} entries={entries} />}
 			</Row>
 		);
@@ -283,7 +284,7 @@ export function SpaceMembers({
 		if (tags.values[id] && expanded !== cacheKey && activityOf !== desk.deskId) return null;
 		return (
 			<Fragment key={cacheKey}>
-				{expanded === cacheKey && <TagRows tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={name} />}
+				{expanded === cacheKey && <TagRows said={said} desks={list.desks.map(d => d.deskId)} tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={name} />}
 				{working && <DeskWorkRow deskId={cacheKey} on={openable(desk) ? id : null} name={name} kind={kind} state={desk.state} />}
 				{activityOf === desk.deskId && workSeats.has(id) && <DeskActivityRows on={id} name={name} onHide={() => setActivityOf(null)} />}
 			</Fragment>
@@ -299,6 +300,7 @@ export function SpaceMembers({
 		const who = said(entry.signer);
 		const what = said(entry.subject.id, entry.subject.key);
 		const own = entry.signer === entry.subject.id;
+		if (entry.type === "setting" && entry.subject.id === "space-relay-v1") return `${who} changed the Relay`;
 		if (entry.type === "setting") return `${who} changed cross-desk communications`;
 		if (entry.type === "remove") return own ? `${what} left${passive ? ` ${space}` : ""}` : passive ? `${what} was removed from ${space} by ${who}` : `${who} removed ${what}`;
 		if (own) return `${what} created ${space}`;

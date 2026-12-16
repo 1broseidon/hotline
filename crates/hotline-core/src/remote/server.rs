@@ -125,8 +125,12 @@ async fn handle(
         return Ok(sealed_door(remote, request, slot, &path).await);
     }
     if request.method() == "GET"
-        && remote.relays()
         && let Some(route) = super::relay::Route::of(&path)
+        && (if path.starts_with("/s/") {
+            remote.forwarding()
+        } else {
+            remote.relays()
+        })
     {
         return Ok(relay_door(remote, request, slot, route).await);
     }
@@ -303,7 +307,7 @@ impl Purpose {
             }
         };
         let runs = match purpose {
-            Self::Relay | Self::RelayAccept => remote.relays(),
+            Self::Relay | Self::RelayAccept => remote.relays() || remote.forwarding(),
             _ => remote.agents.is_some(),
         };
         runs.then_some(purpose)
@@ -410,6 +414,7 @@ pub(super) async fn sealed_session<S>(
         let size = noise.read_message(&first, &mut payload).ok()?;
         let public = noise.get_remote_static()?.to_vec();
         let mut desk = None;
+        let mut registrar = None;
         let mut site = None;
         // A grant made for a phone whose confirmation does not get sent is
         // taken back, whether the send fails or this future is dropped first.
@@ -497,13 +502,19 @@ pub(super) async fn sealed_session<S>(
                 }
                 Purpose::Relay => {
                     let binding: Binding = serde_json::from_slice(&payload[..size]).ok()?;
-                    if binding.purpose != "relay" || binding.persona_id.is_some() {
+                    if binding.persona_id.is_some() || binding.site.is_some() {
                         return None;
                     }
-                    desk = Some(binding.desk_id.filter(|id| super::relay::valid_desk(id))?);
+                    let name = binding.desk_id?;
+                    match binding.purpose.as_str() {
+                        "space-relay-v1" => registrar = Some(remote.registrar(&name, &public)?),
+                        "relay" if remote.relays() && super::relay::valid_desk(&name) => {}
+                        _ => return None,
+                    }
+                    desk = Some(name);
                 }
             }
-            let phone = remote.authenticate_v2(&public);
+            let phone = registrar.or_else(|| remote.authenticate_v2(&public));
             // Disabling Remote also refuses authentication, but does not
             // revoke saved grants. Do not turn shutdown into a key refusal.
             if phone.is_none() && cancel.is_cancelled() {

@@ -84,6 +84,7 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 		}
 	};
 
+	if(status?.spaceRoute !== undefined) return <Footnote>Choose a Relay for the Space in Devices.</Footnote>;
 	// A relay-only pairing has no desk socket. Its grant says what we may
 	// ask, not whether the server will answer. Registration checks that.
 	const choices = [

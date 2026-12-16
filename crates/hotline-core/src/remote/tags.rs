@@ -30,7 +30,16 @@ impl Remote {
         change: Option<&DeskTagChange>,
         owner: Option<&Phone>,
     ) -> Result<DeskTags, String> {
+        // Choosing commits a signed member record under the member writer.
+        // Only the local desktop may sign, never an owner seat on its behalf.
+        if let Some(DeskTagChange::ChooseRelay { previous, route }) = change {
+            if owner.is_some() {
+                return Err("Choose the Relay from this Space’s desktop window.".into());
+            }
+            self.choose_relay(previous.as_deref(), route.as_deref())?;
+        }
         let _updates = crate::members::hold_updates();
+        let mut offer = None;
         if owner.is_some_and(|seat| !seat.owns_work() || !Arc::ptr_eq(self, &seat.remote)) {
             return Err("This device no longer owns this desk.".into());
         }
@@ -55,28 +64,18 @@ impl Remote {
             Some(DeskTagChange::Computers { enabled }) => {
                 computers = self.computer_tag(Some(*enabled))?;
             }
-            Some(DeskTagChange::Relay { desk_id, key }) => {
-                // Only choose a route already paired and verified on this desk.
-                // No new listeners, owner grants or changes to Always relay.
-                if !self.member(key).is_some_and(|m| {
-                    m.subject.id == *desk_id && m.kind != crate::contract::SpaceMemberKind::Phone
-                }) || !super::relay::paired(&self.root)
-                    .iter()
-                    .any(|d| d.desk_id == *desk_id && d.desk_key == *key)
-                {
-                    return Err("Pair this desk with the Relay first.".into());
-                }
-                self.relay_when_automatic(Some(desk_id.clone()))
-                    .ok_or("This desk has Always relay turned on.")??;
+            Some(DeskTagChange::OfferRelay { previous, base }) => {
+                offer = Some(self.authorize_host(previous.as_deref(), base, owner)?);
             }
             _ => {}
         }
-        let s = lock(&self.state);
+        let (relay_id, space_relay) = self.space_relay_status(offer);
         Ok(DeskTags {
             teammates,
             computers,
-            relay_id: s.saved.relay.clone(),
-            relay_capable: self.relays() && s.saved.enabled && !s.endpoints.is_empty(),
+            relay_id,
+            relay_capable: space_relay.base.is_some(),
+            space_relay: Some(space_relay),
         })
     }
 }

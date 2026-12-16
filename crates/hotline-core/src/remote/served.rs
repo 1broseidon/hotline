@@ -229,6 +229,7 @@ impl Remote {
                                 s.devices.insert(id, cancel.child_token());
                             }
                         }
+                        remote.stand();
                         server::run(remote, listener, tls, cancel).await;
                         return;
                     }

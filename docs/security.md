@@ -6297,3 +6297,30 @@ Threats, most serious first:
   results, and
   `only_an_owning_desktop_can_see_share_or_grant_its_servers_to_the_space`
   covers seats.
+
+### The Space Relay
+
+The member setting `space-relay-v1` uses the existing signed record envelope.
+The first predecessor is the pinned root. Further choices name the preceding
+record hash. The host signs a separate domain-bound offer covering the current
+author and host admissions, host transport key, HTTPS base, counter and Space.
+A clear carries `route: false`. The highest authenticated counter wins. Ties,
+an invalid predecessor or a lost admission leave no route. A restore preserves
+this desk’s membership history, including clears, outside the incoming backup.
+
+A scoped registration authenticates with the registering desk’s own Noise key
+and a forwarding-only purpose. Its name includes both the choice hash and the
+target admission. A legacy grant cannot name it. The public route accepts only
+the existing sealed visitor doors. A registration grants no owner session or
+local bridge. The ultimate peer must still prove its pinned key on each visit.
+Membership and all ordinary role checks still apply at that peer.
+
+A planned successor may drain existing controls of the exact predecessor.
+The old host accepts no new registration for it. An informed desk stops new
+visits and retries on the predecessor, and disconnects its old control once
+the successor replies ready. Disconnected registrations cannot return. The
+old hub releases the generation when no registrations remain. A three-ping
+timeout bounds abandoned controls. Clear, removal and shutdown cancel without
+draining. A slow migration can therefore interrupt access. Uninformed peers
+may keep trying obsolete routes until they receive the signed change. Legacy
+standalone pairings are independent of the Space registration namespace.

@@ -288,7 +288,10 @@ impl Remote {
 
     /// Stores a record this desk just signed, or says why its list did not
     /// take it: a server's word about another member, say.
-    fn apply(&self, record: SpaceMemberRecord) -> Result<(SpaceMemberRecord, Change), String> {
+    pub(super) fn apply(
+        &self,
+        record: SpaceMemberRecord,
+    ) -> Result<(SpaceMemberRecord, Change), String> {
         let change = self.merge_members(vec![record.clone()])?;
         if !change.stored && change.full {
             return Err(list::FULL.into());

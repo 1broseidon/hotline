@@ -323,6 +323,9 @@ pub struct RemoteDevice {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct RemoteStatus {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub space_route: Option<bool>,
     pub enabled: bool,
     pub host: String,
     pub endpoint: Option<String>,

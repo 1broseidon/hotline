@@ -223,6 +223,7 @@ impl Remote {
                     remote.told_removed(from, records);
                 }
             }),
+            Arc::downgrade(self),
         )
     }
 

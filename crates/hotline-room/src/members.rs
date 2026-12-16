@@ -58,6 +58,8 @@ pub const KIND: &str = "space_member";
 pub const ROOT_KIND: &str = "space_root";
 /// The `subject.id` of the setting that says whether the Space's desks'
 /// teammates may reach each other. Its value is `ext.on`.
+/// The record ID is also the namespace for the registrations it authorizes.
+pub const RELAY: &str = "space-relay-v1";
 pub const COMMS: &str = "comms";
 pub const DESKS_MAX: usize = 16;
 pub const DEVICES_MAX: usize = 16;
@@ -284,10 +286,22 @@ fn shaped(record: &SpaceMemberRecord, space: &str) -> bool {
                     && record.ext.contains_key("keeps")
                     && record.seq == 0
             }
-            // The one setting there is: any other id would only be a way
-            // to fill the list with records that outlast their signer.
             SpaceMemberType::Setting => {
-                subject.id == COMMS
+                (subject.id == COMMS
+                    || (subject.id == RELAY
+                        && record.seq > 0
+                        && record.seq <= 9_007_199_254_740_991
+                        && record
+                            .ext
+                            .get("prior")
+                            .is_some_and(|v| v.as_str().is_some_and(id_shaped))
+                        && record.ext.get("route").is_some_and(|v| {
+                            v.as_bool() == Some(false)
+                                || serde_json::from_value::<hotline_contract::SpaceRelayOffer>(
+                                    v.clone(),
+                                )
+                                .is_ok()
+                        })))
                     && subject.key.is_empty()
                     && subject.sign_key.is_none()
                     && subject.kind.is_none()

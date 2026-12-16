@@ -191,15 +191,14 @@ impl Remote {
         }
         let journal = Journal::open(&self.root)?;
         let page = usize::try_from(hands::journal::RECENT).unwrap_or(20);
-        let mut from = before.map(|cursor| (cursor.at, cursor.id));
+        // The page before ends at its last row's operation, wherever that
+        // row's time has moved since: the journal pages by when each started.
+        let mut from = before.map(|cursor| cursor.id);
         loop {
-            let read = journal.page(
-                from.as_ref().map(|(at, id)| (*at, id.as_str())),
-                hands::journal::RECENT,
-            )?;
+            let read = journal.page(from.as_deref(), hands::journal::RECENT)?;
             let ended = read.len() < page;
             for row in read {
-                from = Some((row.at, row.id.clone()));
+                from = Some(row.id.clone());
                 if rows.len() == page {
                     return Ok(DeskActivity { rows, more: true });
                 }

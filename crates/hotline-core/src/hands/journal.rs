@@ -16,6 +16,12 @@
 //! answers a peer reads the table.
 //!
 //! The work setting and its history are written together in desk-work.json.
+//!
+//! Rows are in the order they were reserved, which is the order their
+//! operations started: SQLite's rowid, which each insert takes one past the
+//! largest. `at` is when a row last changed, for display, and moves when an
+//! operation finishes, so nothing is ordered or paged by it. The rowid only
+//! keeps that order while the file is never vacuumed, which renumbers it.
 
 use crate::contract::Reach;
 use crate::session::now_ms;
@@ -112,7 +118,7 @@ impl Journal {
         self.0
             .execute(
                 "DELETE FROM operations WHERE at < ?1 OR rowid IN
-                 (SELECT rowid FROM operations ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?2)",
+                 (SELECT rowid FROM operations ORDER BY rowid DESC LIMIT -1 OFFSET ?2)",
                 params![now_ms() - KEPT_DAYS * 86_400_000, KEPT - 1],
             )
             .map_err(|_| FAILED)?;
@@ -156,7 +162,7 @@ impl Journal {
         self.0
             .execute(
                 "DELETE FROM shown WHERE id NOT IN
-                 (SELECT id FROM operations WHERE incoming=1 ORDER BY at DESC, id DESC LIMIT ?1)",
+                 (SELECT id FROM operations WHERE incoming=1 ORDER BY rowid DESC LIMIT ?1)",
                 params![RECENT],
             )
             .map_err(|_| FAILED)?;
@@ -177,16 +183,12 @@ impl Journal {
         Ok(())
     }
 
-    /// At most `limit` incoming operations, newest first, older than
-    /// `before` (a row's time and id) when it is given.
-    pub(crate) fn page(
-        &self,
-        before: Option<(i64, &str)>,
-        limit: i64,
-    ) -> Result<Vec<Recent>, String> {
-        let (at, id) = before.unwrap_or((i64::MAX, ""));
-        let mut q = self.0.prepare("SELECT o.id,grant_id,peer,teammate,action,state,at,s.text,s.directory,s.walled FROM operations o LEFT JOIN shown s ON s.id=o.id WHERE incoming=1 AND (at < ?1 OR (at = ?1 AND o.id < ?2) OR ?3) ORDER BY at DESC, o.id DESC LIMIT ?4").map_err(|_| FAILED)?;
-        q.query_map(params![at, id, before.is_none(), limit], |r| {
+    /// At most `limit` incoming operations, newest first, that started
+    /// before the operation `before` when it is given. One no longer kept
+    /// has nothing before it: the oldest rows are the ones let go.
+    pub(crate) fn page(&self, before: Option<&str>, limit: i64) -> Result<Vec<Recent>, String> {
+        let mut q = self.0.prepare("SELECT o.id,grant_id,peer,teammate,action,state,at,s.text,s.directory,s.walled FROM operations o LEFT JOIN shown s ON s.id=o.id WHERE incoming=1 AND (?1 IS NULL OR o.rowid < (SELECT rowid FROM operations WHERE id=?1)) ORDER BY o.rowid DESC LIMIT ?2").map_err(|_| FAILED)?;
+        q.query_map(params![before, limit], |r| {
             Ok(Recent {
                 id: r.get(0)?,
                 grant: r.get(1)?,
@@ -391,14 +393,12 @@ mod tests {
         })
         .unwrap();
         let mut seen = Vec::new();
-        let mut before: Option<(i64, String)> = None;
+        let mut before: Option<String> = None;
         loop {
-            let page = db
-                .page(before.as_ref().map(|(at, id)| (*at, id.as_str())), RECENT)
-                .unwrap();
+            let page = db.page(before.as_deref(), RECENT).unwrap();
             assert!(page.len() as i64 <= RECENT);
             let Some(last) = page.last() else { break };
-            before = Some((last.at, last.id.clone()));
+            before = Some(last.id.clone());
             seen.extend(page.into_iter().map(|row| (row.id, row.text.is_some())));
         }
         assert_eq!(seen.len(), 45);
@@ -409,6 +409,39 @@ mod tests {
         // Only the newest page keeps what ran.
         assert_eq!(seen.iter().filter(|(_, text)| *text).count() as i64, RECENT);
         assert!(seen[..RECENT as usize].iter().all(|(_, text)| *text));
+    }
+
+    /// An operation that finishes after the page it is on was read is on
+    /// the next page still: rows are paged by when they started, and their
+    /// time moves only for display.
+    #[test]
+    fn an_operation_finishing_while_its_page_is_unread_is_still_on_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Journal::open(tmp.path()).unwrap();
+        for n in 0..25 {
+            db.reserve(&Record {
+                id: &format!("op-{n:02}"),
+                grant: "grant",
+                peer: "desk",
+                teammate: "person",
+                turn: "turn",
+                action: "shell",
+                incoming: true,
+            })
+            .unwrap();
+        }
+        let first = db.page(None, RECENT).unwrap();
+        assert_eq!(first.len() as i64, RECENT);
+        let last = first.last().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        db.finish("op-02", "done").unwrap();
+        let next = db.page(Some(&last.id), RECENT).unwrap();
+        let ids: Vec<&str> = next.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["op-04", "op-03", "op-02", "op-01", "op-00"]);
+        assert_eq!(next[2].state, "done");
+        assert!(next[2].at > last.at, "its time is when it finished");
+        // An operation no longer kept has no page after it.
+        assert!(db.page(Some("gone"), RECENT).unwrap().is_empty());
     }
 
     #[test]

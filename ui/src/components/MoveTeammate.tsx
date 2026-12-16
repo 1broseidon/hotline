@@ -172,7 +172,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 				{plan.schedules > 0 && <>
 					<SwitchRow checked={resume} title={`Keep its ${plan.schedules} ${plan.schedules === 1 ? "schedule" : "schedules"} running on ${to}`} disabled={busy} onChange={(on) => { setPlan(undefined); setResume(on); }} />
 					<Footnote>{resume ? "These schedules will run." : "Schedules arrive paused."} Other schedules stay paused or ended.</Footnote>
-					{plan.selection?.running.map((job) => <ScheduleReview key={job.id} job={job} plan={plan} />)}
+					{plan.selection?.running.map((job) => <ScheduleReview key={job.id} job={job} plan={plan} resume={resume} />)}
 				</>}
 			</>}
 			{(error || missing || tags.error) && <Refusal message={error || missing || tags.error} />}
@@ -184,7 +184,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 	</Sheet>;
 }
 
-function ScheduleReview({ job, plan }: { job: ScheduledJob; plan: HomePlan }) {
+function ScheduleReview({ job, plan, resume }: { job: ScheduledJob; plan: HomePlan; resume: boolean }) {
 	const [expanded, setExpanded] = useState(false);
 	const owner = visibleWords(plan.teammates[plan.selection?.ids.indexOf(job.personaId) ?? -1] ?? "");
 	const when = new Date(job.nextAt).toLocaleString();
@@ -201,8 +201,10 @@ function ScheduleReview({ job, plan }: { job: ScheduledJob; plan: HomePlan }) {
 	return <Row whole title={`${owner} · ${timing}`} detail={<>
 		{extra && <span className="block">{extra}</span>}
 		{job.goal && <span className="block">Goal · {visibleWords(job.goal)}</span>}
-		<button type="button" className="move-prompt" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-			{visibleWords(job.prompt)}
-		</button>
+		{resume ? <span className="move-prompt">{visibleWords(job.prompt)}</span> : (
+			<button type="button" className="move-prompt" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+				{visibleWords(job.prompt)}
+			</button>
+		)}
 	</>} />;
 }

@@ -678,3 +678,46 @@ test("tag switches change only their own target, and Relay waits for confirmatio
 	expect(writes[1]).toEqual([LOCAL_DESK, "desks.tags", { tag: "relay", deskId: "server", key: "server-key" }]);
 	await act(async () => root.unmount());
 });
+
+test("a move shows the whole schedule as plain text while authorizing it to run", async () => {
+	const { root, act, press, settle } = await desksPage();
+	const { wireFor, LOCAL_DESK } = await import("../src/desks");
+	const { MoveTeammate } = await import("../src/components/MoveTeammate");
+	const prompt = "First line\nSecond line\nReview the last instruction as well. ".repeat(12);
+	for (const id of [LOCAL_DESK, "powerhouse"]) {
+		const wire = wireFor(id);
+		const can = spyOn(wire, "can").mockImplementation((cap) => cap === "deskTags" || cap === "teammateMove");
+		const on = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
+		const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: { action?: { resume: boolean } }) => {
+			if (cmd === "spaces.members") return members;
+			if (cmd === "spaces.status") return DFAM;
+			if (cmd === "desks.tags") return { teammates: true };
+			if (cmd === "backends.list") return [{ id: "codex" }];
+			if (cmd === "spaces.move") return {
+				from: { desk: "studio" }, to: { desk: "powerhouse" }, schedules: 1, teammates: ["Ada"],
+				selection: { space: DFAM.id, ids: ["ada"], agents: ["codex"], resume: params.action?.resume,
+					running: [{ id: "job", personaId: "ada", prompt, nextAt: Date.now() + 30_000 }] },
+			};
+			return null;
+		}) as typeof wire.command);
+		restores.push(() => can.mockRestore(), () => on.mockRestore(), () => command.mockRestore());
+	}
+	try {
+		await act(async () => root.render(<MoveTeammate picked={{ id: "ada", name: "Ada", source: LOCAL_DESK, all: ["ada"] }} close={() => {}} />));
+		await settle();
+		await press(document.querySelector('button[aria-label="Runs on"]'));
+		await press(document.querySelector('[role="menuitem"]'));
+		const preview = document.querySelector("button.move-prompt");
+		expect(preview?.getAttribute("aria-expanded")).toBe("false");
+		await press(preview);
+		expect(preview?.getAttribute("aria-expanded")).toBe("true");
+		await press(document.querySelector('[role="switch"]'));
+		const full = document.querySelector("span.move-prompt");
+		expect(full?.textContent).toBe(prompt);
+		expect(full?.hasAttribute("aria-expanded")).toBe(false);
+		expect(full?.closest("button")).toBeNull();
+		expect(document.querySelector("button.move-prompt")).toBeNull();
+	} finally {
+		await act(async () => root.unmount());
+	}
+});

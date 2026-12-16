@@ -41,7 +41,10 @@ fn history(laptop: &Linked) {
     ] {
         laptop.log.append(&tape(), &event).unwrap();
     }
-    laptop.log.append(&StreamId::Loops("ada".into()), &json!({"kind":"open_loop","id":"loop-1","key":"sky","summary":"Check the blue.","state":"active","source":"chapter","createdAt":1,"updatedAt":2,"ts":2})).unwrap();
+    // Keep this loop current through the test. A background sweep may
+    // legitimately change old loops, invalidating the reviewed digest.
+    let now = now_ms();
+    laptop.log.append(&StreamId::Loops("ada".into()), &json!({"kind":"open_loop","id":"loop-1","key":"sky","summary":"Check the blue.","state":"active","source":"chapter","createdAt":now,"updatedAt":now,"ts":now})).unwrap();
 }
 
 pub(super) async fn staged(laptop: &Linked, server: &Linked, target: HostPin) -> HomePlan {

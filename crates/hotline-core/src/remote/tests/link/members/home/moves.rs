@@ -470,7 +470,7 @@ async fn a_second_move_can_resume_only_active_reviewed_jobs_and_preserves_comple
     let paused = job_on(&a, "ada", "Stay paused");
     for (key, job) in [("own", paused.id.as_str()), ("other", "missing")] {
         a.log.append(&StreamId::Loops("ada".into()),&json!({
-            "id":key,"kind":"open_loop","key":key,"summary":"Follow the job","state":"active","source":"chapter","createdAt":1,"updatedAt":2,"jobId":job
+            "id":key,"kind":"open_loop","key":key,"summary":"Follow the job","state":"active","source":"chapter","createdAt":now_ms(),"updatedAt":now_ms(),"jobId":job
         })).unwrap();
     }
     let at_b = send_one(&a, &a, &b, "ada").await;

@@ -1846,6 +1846,15 @@ mod tests {
         );
     }
 
+    /// A streaming command's progress and its end, after the firing said
+    /// its report, leave that report the firing's note.
+    #[tokio::test]
+    async fn a_streaming_commands_progress_cannot_hide_a_jobs_report() {
+        use crate::session::tests::{STREAMED_REPORT, driven_through_a_streaming_command};
+        let driven = driven_through_a_streaming_command().await;
+        assert_eq!(report_of(&driven).as_deref(), Some(STREAMED_REPORT));
+    }
+
     #[test]
     fn a_job_that_never_ran_has_no_standing() {
         assert_eq!(standing(&[]), None);

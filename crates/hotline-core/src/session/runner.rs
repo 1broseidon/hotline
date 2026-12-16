@@ -61,8 +61,10 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct Driven {
     /// Every agent line, in order.
     pub replies: Vec<String>,
-    /// The agent lines since the last tool card: what it said once the work
-    /// was done, which is the report.
+    /// The agent lines since the last tool call began: what it said once the
+    /// work was done, which is the report. A call already running that is
+    /// written again, says its progress or finishes began before them, and
+    /// leaves them the report.
     pub last_words: Vec<String>,
     /// The version written to be heard of each of those lines that wrote
     /// one: what a helper's result is said as on a live call, which the
@@ -232,6 +234,11 @@ pub(super) async fn drive_updates(
             None => (voice.finish(witness.awaited()), true),
         };
         for update in batch {
+            // Only a call that was not running yet is new work.
+            let new_work = matches!(
+                &update,
+                Update::ToolCall { call_id, .. } if !in_flight.contains_key(call_id)
+            );
             match &update {
                 Update::ToolCall { .. } | Update::Permission { .. } => driven.model_progress = true,
                 Update::Turn { usage, .. } => {
@@ -282,7 +289,7 @@ pub(super) async fn drive_updates(
                         driven.replies.push(text.clone());
                         driven.last_words.push(text.clone());
                     }
-                    TranscriptEvent::Tool { .. } => {
+                    TranscriptEvent::Tool { .. } if new_work => {
                         driven.last_words.clear();
                         driven.last_spoken.clear();
                     }
@@ -1304,6 +1311,16 @@ mod tests {
             .collect();
         assert_eq!(said, [("| test | result |", &None)]);
         assert_eq!(driven.replies, ["| test | result |"]);
+    }
+
+    /// A streaming command's progress and its end, after the run said its
+    /// report, leave that report what the run hands back.
+    #[tokio::test]
+    async fn a_streaming_commands_progress_cannot_hide_a_runs_report() {
+        use crate::session::tests::{STREAMED_REPORT, driven_through_a_streaming_command};
+        let done = outcome_of(driven_through_a_streaming_command().await);
+        assert_eq!(done.end, RunEnd::Done);
+        assert_eq!(done.report, STREAMED_REPORT);
     }
 
     #[test]

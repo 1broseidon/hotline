@@ -1114,6 +1114,11 @@ mod budget_tests {
         hub.keep_space_registrations(vec![first]);
         assert!(b.generation.cancel.is_cancelled());
         assert!(!legacy.generation.cancel.is_cancelled());
+        // A retired control cannot serve another visit. Its slot remains
+        // accounted for until its control task finishes cleanup.
+        assert!(matches!(hub.visit(&second), Visit::Offline));
+        assert_eq!(hub.counts(), (3, 0));
+        hub.unregister(&second, b.generation.id);
         assert_eq!(hub.counts(), (2, 0));
     }
 

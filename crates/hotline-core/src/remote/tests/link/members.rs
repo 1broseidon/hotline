@@ -995,3 +995,53 @@ mod fixture;
 mod home;
 mod project;
 mod tools;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_server_switches_only_on_review_then_joins_over_the_owner_link() {
+    let studio = desk("ada", "Ada").await;
+    let space = crate::spaces::rename(&studio.log, "Team").unwrap();
+    let node = serve_on(
+        tempfile::tempdir().unwrap(),
+        Arc::new(MemoryStore::default()),
+        loopback(),
+    )
+    .await;
+    crate::spaces::bootstrap(&node.log, true, false, "New server").unwrap();
+    let starter = crate::spaces::stored(&node.log).unwrap().unwrap();
+    connect(&studio, &node).await;
+    let mut window = client::Client::new(studio.store.clone())
+        .open(&paired(&studio), None)
+        .await
+        .unwrap();
+    for (number, cmd, params) in [
+        (1, "client.hello", json!({"capabilities":["threads2"]})),
+        (2, "spaces.releaseStarter", json!({"id":space.id})),
+        (3, "spaces.releaseStarter", json!({"id":starter.id})),
+        (4, "spaces.releaseStarter", json!({"id":starter.id})),
+    ] {
+        let frame = json!({"id":number, "cmd":cmd, "params":params});
+        window.send(Message::text(frame.to_string())).await.unwrap();
+        let reply = answered(&mut window, number).await.unwrap();
+        assert_eq!(reply["ok"], number == 1 || number == 3, "{reply}");
+        if number == 1 {
+            assert!(
+                reply["result"]["capabilities"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("serverStarter"))
+            );
+        }
+    }
+    assert!(crate::spaces::stored(&node.log).unwrap().is_none());
+    studio
+        .remote
+        .link(&id(&node), expected(&studio, &node))
+        .await
+        .unwrap();
+    until("both desks have the same signed admissions", || {
+        let list = keys(&[&studio, &node]);
+        members_of(&studio) == list && members_of(&node) == list
+    })
+    .await;
+    assert_eq!(crate::spaces::stored(&node.log).unwrap(), Some(space));
+}

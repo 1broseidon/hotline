@@ -1,3 +1,4 @@
+import { SpaceSetup } from "./components/SpaceSetup";
 import { ComputerActivity } from "./components/ComputerAccess";
 import { useSpaceNotices } from "./components/SpaceSwitcher";
 import { spaceDesks, switchSpace, useActiveSpace, useSpaces, useSpaceWatch } from "./spaces";
@@ -82,7 +83,8 @@ export function DeskRoot() {
 	if (chatWindow !== null && !desk) return <p className="m-auto text-ink-3">This desk is no longer available.</p>;
 	// Keyed by the endpoint too: a desk paired again has a new bridge, and its
 	// old connection (and everything subscribed on it) is gone.
-	return <App key={desk === null ? "none" : `${desk.id} ${desk.origin} ${desk.token}`} />;
+	const app = <App key={desk === null ? "none" : `${desk.id} ${desk.origin} ${desk.token}`} />;
+	return chatWindow === null ? <SpaceSetup>{app}</SpaceSetup> : app;
 }
 
 export function App() {

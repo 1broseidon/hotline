@@ -65,11 +65,104 @@ pub fn hold_membership(log: &Log, id: &str) -> Result<std::sync::MutexGuard<'sta
 }
 
 fn save(log: &Log, space: &Space) -> Result<(), String> {
-    validate(space)?;
-    let event = json!({"id": KIND, "kind": KIND, "space": space, "ts": chrono::Utc::now().timestamp_millis()});
+    persist(log, Some(space), "chosen")
+}
+
+fn persist(log: &Log, space: Option<&Space>, source: &str) -> Result<(), String> {
+    if let Some(space) = space {
+        validate(space)?;
+    }
+    let event = json!({"id": KIND, "kind": KIND, "space": space, "source": source,
+        "deleted": space.is_none(), "ts": chrono::Utc::now().timestamp_millis()});
     log.append(&StreamId::Room, &event)
         .map_err(|e| e.to_string())?;
     log.sync(&StreamId::Room).map_err(|e| e.to_string())
+}
+
+fn events(log: &Log) -> Result<Vec<Value>, String> {
+    log.try_load_strict(&StreamId::Room)
+        .map_err(|e| e.to_string())
+}
+
+fn source(events: &[Value]) -> Option<&str> {
+    events.iter().find(|event| event["id"] == KIND)?["source"].as_str()
+}
+
+/// A fresh desktop may restart between opening its door and deciding. Keep
+/// that choice pending even though startup will have saved remote.json.
+pub fn bootstrap(log: &Log, server: bool, installed: bool, name: &str) -> Result<(), String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let room = events(log)?;
+    if read(&room)?.is_some() {
+        return Ok(());
+    }
+    if !server {
+        if source(&room) == Some("waiting") {
+            return Ok(());
+        }
+        if !installed && !crate::room::has_had_a_teammate(&room) {
+            return persist(log, None, "waiting");
+        }
+    }
+    let mut space = personal();
+    let label = plain(name, 48);
+    if !label.is_empty() {
+        space.name = label;
+    }
+    persist(log, Some(&space), if server { "server" } else { "upgrade" })
+}
+
+/// Starting is a compare-and-set. If a link won the race it must not be
+/// renamed by a stale name form. Acknowledgement pins the upgrade too.
+pub fn setup(log: &Log, name: Option<&str>, ack: Option<&str>) -> Result<Value, String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let room = events(log)?;
+    let mut space = read(&room)?;
+    let mut upgraded = source(&room) == Some("upgrade");
+    match (name, ack) {
+        (None, None) => (),
+        (Some(name), None) if space.is_none() => {
+            let mut new = personal();
+            name.trim().clone_into(&mut new.name);
+            save(log, &new)?;
+            space = Some(new);
+        }
+        (None, Some(id)) if upgraded && space.as_ref().is_some_and(|s| s.id == id) => {
+            persist(log, space.as_ref(), "chosen")?;
+            upgraded = false;
+        }
+        _ => return Err("This desk’s Space changed. Check it again.".into()),
+    }
+    Ok(json!({"space": space, "upgraded": upgraded}))
+}
+
+fn unused_server(room: &[Value]) -> bool {
+    source(room) == Some("server")
+        && !crate::room::has_had_a_teammate(room)
+        && !room.iter().any(|e| {
+            matches!(
+                e["kind"].as_str(),
+                Some(crate::linked::KIND | crate::members::KIND | crate::members::ROOT_KIND)
+            )
+        })
+}
+
+pub fn server_starter(log: &Log) -> bool {
+    log.read(&StreamId::Room, unused_server)
+}
+
+/// Only a paired desktop can ask an unused server to give up the Space
+/// assigned at first boot. A real link still goes through the sealed
+/// exchange. Never delete records or bypass either desk's ID comparison.
+pub fn release_starter(log: &Log, id: &str) -> Result<(), String> {
+    let _links = crate::linked::records_held();
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let _members = crate::members::hold_updates();
+    let room = events(log)?;
+    if !unused_server(&room) || read(&room)?.is_none_or(|s| s.id != id) {
+        return Err("This server’s Space changed or is already in use.".into());
+    }
+    persist(log, None, "waiting")
 }
 
 /// Only the confirmed link exchange may adopt a peer's identity. Reconnecting
@@ -104,10 +197,7 @@ pub fn leave(log: &Log, id: &str) -> Result<(), String> {
         return Err("Unlink all desks before leaving this Space.".into());
     }
     crate::members::forget(log, &events, id)?;
-    let event = json!({"id": KIND, "kind": KIND, "deleted": true, "ts": chrono::Utc::now().timestamp_millis()});
-    log.append(&StreamId::Room, &event)
-        .map_err(|e| e.to_string())?;
-    log.sync(&StreamId::Room).map_err(|e| e.to_string())
+    persist(log, None, "waiting")
 }
 
 pub(crate) fn personal() -> Space {
@@ -149,6 +239,65 @@ fn set_name(log: &Log, name: Option<&str>) -> Result<Space, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_run_waits_across_restarts_and_never_renames_a_joined_space() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        bootstrap(&log, false, false, "Studio").unwrap();
+        bootstrap(&log, false, true, "Studio").unwrap();
+        assert!(stored(&log).unwrap().is_none());
+        assert!(setup(&log, Some(" "), None).is_err());
+        let chosen = setup(&log, Some("Team"), None).unwrap();
+        assert_eq!(chosen["space"]["name"], "Team");
+        assert!(setup(&log, Some("Late"), None).is_err());
+        leave(&log, chosen["space"]["id"].as_str().unwrap()).unwrap();
+        bootstrap(&log, false, true, "Studio").unwrap();
+        join(&log, &personal()).unwrap();
+        assert!(setup(&log, Some("Late"), None).is_err());
+        assert_eq!(stored(&log).unwrap().unwrap().name, "Personal");
+    }
+
+    #[test]
+    fn upgrade_names_once_and_keeps_the_roster() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        let teammate = json!({"id":"keep","kind":"persona","name":"Taylor"});
+        log.append(&StreamId::Room, &teammate).unwrap();
+        bootstrap(&log, false, false, "My  desk").unwrap();
+        let space = stored(&log).unwrap().unwrap();
+        assert_eq!(space.name, "My desk");
+        assert_eq!(setup(&log, None, None).unwrap()["upgraded"], true);
+        assert!(setup(&log, None, Some("other")).is_err());
+        setup(&log, None, Some(&space.id)).unwrap();
+        bootstrap(&log, false, true, "New name").unwrap();
+        assert_eq!(stored(&log).unwrap().unwrap(), space);
+        assert_eq!(setup(&log, None, None).unwrap()["upgraded"], false);
+        assert!(events(&log).unwrap().contains(&teammate));
+    }
+
+    #[test]
+    fn a_server_can_release_only_its_own_unused_starter() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        bootstrap(&log, true, false, "Server").unwrap();
+        let space = stored(&log).unwrap().unwrap();
+        assert!(server_starter(&log));
+        assert!(release_starter(&log, "other").is_err());
+        release_starter(&log, &space.id).unwrap();
+        assert!(stored(&log).unwrap().is_none());
+        bootstrap(&log, true, true, "Server").unwrap();
+        let new = stored(&log).unwrap().unwrap();
+        assert_ne!(space.id, new.id);
+        log.append(
+            &StreamId::Room,
+            &json!({"id":"pin","kind":crate::members::ROOT_KIND}),
+        )
+        .unwrap();
+        assert!(!server_starter(&log));
+        assert!(release_starter(&log, &new.id).is_err());
+        assert_eq!(stored(&log).unwrap().unwrap(), new);
+    }
 
     #[test]
     fn a_name_is_not_membership_and_a_reconnect_cannot_rename_or_move_a_desk() {

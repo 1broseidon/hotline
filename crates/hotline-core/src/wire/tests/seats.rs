@@ -1336,3 +1336,53 @@ async fn a_desktop_disconnect_does_not_drop_an_inflight_mutation() {
         .unwrap();
     assert!(pending.completed.is_cancelled());
 }
+
+#[tokio::test]
+async fn space_setup_belongs_to_the_desk_and_only_a_paired_desktop_can_ask_a_server_to_switch() {
+    for seat in [
+        Seat::Desk,
+        Seat::Phone,
+        Seat::Owner,
+        Seat::PhoneOwner,
+        Seat::DesktopOwner,
+        Seat::Link,
+    ] {
+        assert_eq!(
+            seat.permits(&Command::SpacesSetup {
+                name: None,
+                ack: None
+            }),
+            seat == Seat::Desk
+        );
+        assert_eq!(
+            seat.capabilities().contains(&"spaceSetup"),
+            seat == Seat::Desk
+        );
+        assert_eq!(
+            seat.permits(&Command::SpacesReleaseStarter {
+                id: "starter".into()
+            }),
+            seat == Seat::DesktopOwner
+        );
+    }
+    let (_root, log, port) = door("space-setup");
+    let mut socket = desk(port).await;
+    ask(
+        &mut socket,
+        json!({"id":1,"cmd":"spaces.setup","params":{}}),
+    )
+    .await;
+    let status = heard(&mut socket).await;
+    assert_eq!(status["result"], json!({"space":null,"upgraded":false}));
+    ask(
+        &mut socket,
+        json!({"id":2,"cmd":"spaces.setup","params":{"name":"Studio"}}),
+    )
+    .await;
+    let answer = heard(&mut socket).await;
+    assert_eq!(answer["result"]["space"]["name"], "Studio");
+    assert_eq!(
+        crate::spaces::stored(&log).unwrap().unwrap().id,
+        answer["result"]["space"]["id"]
+    );
+}

@@ -91,6 +91,8 @@ impl Seat {
         // Neither a local command nor a legacy owner can stand in for these
         // authenticated seats. A phone can never mint admissions itself.
         match command {
+            Command::SpacesSetup { .. } => return self == Seat::Desk,
+            Command::SpacesReleaseStarter { .. } => return self == Seat::DesktopOwner,
             Command::SpacesSyncPhone {} => return self == Seat::PhoneOwner,
             Command::SpacesAdmitPhone { .. }
             | Command::SpacesAllowHome { .. }
@@ -358,6 +360,9 @@ impl Seat {
     /// those.
     pub(super) fn capabilities(self) -> Vec<&'static str> {
         let mut capabilities = PHONE_CAPABILITIES.to_vec();
+        if self == Seat::Desk {
+            capabilities.push("spaceSetup");
+        }
         if self == Seat::Desk || self.is_owner() {
             capabilities.push("agentSwitch");
         }

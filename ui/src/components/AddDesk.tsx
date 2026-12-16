@@ -42,7 +42,7 @@ function teammatesOnly(link: string): boolean {
  * In a Space with a member list (spaces.ts) pairing is the first half of adding the desk to
  * the Space, and Desks asks the second: a link alone adds nobody, and the page says so.
  */
-export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: string | undefined; onOpen(deskId: string): void; finish?: Target | undefined }) {
+export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back; onLinked?(): void; scope?: string | undefined; onOpen(deskId: string): void; finish?: Target | undefined }) {
 	const [method, setMethod] = useState<Method>("link");
 	const [link, setLink] = useState("");
 	const [target, setTarget] = useState("");
@@ -91,7 +91,8 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 		setRefusal(null);
 		try {
 			await foundLink.settle(yes);
-			back.onBack();
+			if (yes && onLinked) onLinked();
+			else back.onBack();
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 			setBusy(false);
@@ -140,11 +141,12 @@ export function AddDesk({ back, scope, onOpen, finish }: { back: Back; scope?: s
 		if (!code) void connect();
 		else if (code.found) void settleFound(true);
 		else if (code.deskId !== undefined) onOpen(code.deskId);
+		else if (onLinked) onLinked();
 		else back.onBack();
 	};
 
 	return (
-		<SettingsPage title={finish ? (space ? `Add ${finish.name} to ${space}` : `Finish setup for ${finish.name}`) : "Add a desk"} back={back} scope={scope}>
+		<SettingsPage title={finish ? (space ? `Add ${finish.name} to ${space}` : `Finish setup for ${finish.name}`) : onLinked ? "Join a Space" : "Add a desk"} back={back} scope={scope}>
 			<form onSubmit={(event) => { event.preventDefault(); submit(); }}>
 				{code ? (
 					<Group title="Code">

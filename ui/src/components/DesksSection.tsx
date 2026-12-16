@@ -27,6 +27,7 @@ function linkSpaces(home?: Space, peer?: Space): LinkSpaces | null {
 
 type Confirmation =
 	| { deskId: string; action: "review" }
+	| { deskId: string; action: "server"; from: string; to: string }
 	| { deskId: string; action: "leave"; spaceId: string }
 	| { deskId: string; action: "forget" | "unlink" }
 	| { deskId: string; action: "link"; expected: LinkSpaces };
@@ -82,6 +83,10 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 		const desk = desks.find((one) => one.id === deskId);
 		const peer = spaces.find((space) => space.deskIds.includes(deskId));
 		if (desk?.kind !== "remote" || desk.state !== "open" || !peer || peer.unverified || !home || home.unverified) return;
+		if (!home.ungrouped && !peer.ungrouped && home.id !== peer.id && wireFor(deskId).can("serverStarter")) {
+			setConfirming({ deskId, action: "server", from: peer.id, to: home.id });
+			return;
+		}
 		const expected = linkSpaces(home, peer);
 		setConfirming(expected && { deskId, action: "link", expected });
 	}, [confirming, desks, home, links, list, spaces]);
@@ -111,7 +116,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 			setConfirming(null);
 			setRenaming(null);
 		} catch (error) {
-			if (confirming?.action === "link") {
+			if (confirming?.action === "link" || confirming?.action === "server") {
 				setConfirming(null);
 				refreshSpaces();
 			}
@@ -203,6 +208,17 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 					onCancel={() => setRenaming(null)}
 				/>
 			);
+		const starter = desk.kind === "remote" && desk.state === "open" && !link && home && !home.unverified && !home.ungrouped
+			&& space && !space.unverified && !space.ungrouped && space.id !== home.id && wireFor(desk.id).can("serverStarter");
+		if (starter && asking?.action === "server" && asking.from === space.id && asking.to === home.id) {
+			return <ConfirmRow key={desk.id} question={`Move ${name} from ${space.name} to ${home.name}?`}
+				detail={`This closes the server’s empty Space. ${grantWords("server", home.name)}.`}
+				act="Move" busy={linking === desk.id} holdCancel={false} onCancel={() => setConfirming(null)}
+				onAct={() => void act(desk.id, async () => {
+					await wireFor(desk.id).command("spaces.releaseStarter", { id: asking.from });
+					await linkDesk(desk.id, { local: asking.to, peer: null });
+				})} />;
+		}
 		// A refresh must never retarget an open confirmation, even to an identically named Space.
 		if (!list && asking?.action === "link" && home && space && desk.state === "open" && !link
 			&& asking.expected.local === expected?.local && asking.expected.peer === expected.peer) {
@@ -249,7 +265,9 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 				tip={[link?.ownName, detail(desk, shown(desk)), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
 				tone={shown(desk) === "revoked" ? "danger" : needsPairing || needsYou(shown(desk)) ? "warn" : undefined}
 			>
-				{list && needsPairing && linking !== desk.id ? (
+				{starter && linking !== desk.id ? (
+					<TextKey onClick={() => setConfirming({ deskId: desk.id, action: "server", from: space.id, to: home.id })}>Add to {home.name}</TextKey>
+				) : list && needsPairing && linking !== desk.id ? (
 					<TextKey onClick={() => onAddDesk()}>Add to {list.space.name}</TextKey>
 				) : desk.kind === "remote" && !link && expected && desk.state === "open" && linking !== desk.id && (
 					<TextKey onClick={() => setConfirming({ deskId: desk.id, action: "link", expected })}>{list ? `Add to ${list.space.name}` : space?.id === home?.id ? "Link teammates" : "Join Space"}</TextKey>
@@ -324,11 +342,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 			<RenameRow key={home.id} space initial={home.ungrouped ? "" : home.name} busy={linking === LOCAL_DESK}
 				onCancel={() => { setEditingSpace(false); setRefusal(null); }}
 				onSave={(name) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.rename", { name }); })} />
-		) : home.ungrouped && (
-			<Row title="Just this desk" detail="Name a new Space or add a desk to join its Space.">
-				<TextKey onClick={editSpace}>Create Space</TextKey>
-			</Row>
-		))}
+		) : null)}
 		{editingSpace && refusal !== null && <Refusal message={refusal} />}
 	</>;
 	/* Adding a desk to a Space with a member list is one question, asked at the head of the Space: the

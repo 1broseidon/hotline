@@ -276,6 +276,10 @@ pub(crate) async fn run(
         Command::SpacesSyncPhone {} | Command::SpacesAdmitPhone { .. } => {
             Err("This command requires a paired device.".into())
         }
+        Command::SpacesSetup { name, ack } => {
+            crate::spaces::setup(log, name.as_deref(), ack.as_deref())
+        }
+        Command::SpacesReleaseStarter { .. } => Err("Use a paired desktop on a new server.".into()),
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
         Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
         Command::SpacesLeave { id } => {

@@ -1110,7 +1110,21 @@ async fn answered(
                         seat.is_remote() && capabilities.iter().any(|name| name == LEAN),
                         std::sync::atomic::Ordering::Relaxed,
                     );
-                    Ok(json!({ "capabilities": seat.capabilities_with(parts, room.as_ref()) }))
+                    let mut caps = seat.capabilities_with(parts, room.as_ref());
+                    if seat == Seat::DesktopOwner
+                        && phone.is_some_and(|owner| owner.desk_kind() == "server")
+                        && crate::spaces::server_starter(log)
+                    {
+                        caps.push("serverStarter");
+                    }
+                    Ok(json!({ "capabilities": caps }))
+                }
+                (Command::SpacesReleaseStarter { id }, Some(phone))
+                    if seat == Seat::DesktopOwner
+                        && phone.desk_kind() == "server"
+                        && !phone.cancel.is_cancelled() =>
+                {
+                    crate::spaces::release_starter(log, id).map(|()| Value::Null)
                 }
                 (Command::SpacesSyncPhone {}, Some(phone)) if seat == Seat::PhoneOwner => {
                     phone.sync_space().await

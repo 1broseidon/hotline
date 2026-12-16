@@ -35,7 +35,7 @@ export function Hello({ onStart }: { onStart(): void }) {
  * greeting: lit from above by a gradient the theme names, its pupils
  * punched through so the ground shows in them.
  */
-function LiveMark({ width, className }: { width: number; className: string }) {
+export function LiveMark({ width, className }: { width: number; className: string }) {
 	const id = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	return (
 		<svg className={`wz-live-mark ${className}`} viewBox="4 19.5 56 28.5" width={width} aria-hidden="true" focusable="false">

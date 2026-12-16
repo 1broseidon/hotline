@@ -78,6 +78,14 @@ pub async fn boot(
     // The real desk looks at its agents' models and sign-in as it starts,
     // quietly, so the picker never waits on them.
     if let Some(desk) = &desk {
+        crate::spaces::bootstrap(
+            &desk.log,
+            served.is_some(),
+            root.join("remote.json")
+                .try_exists()
+                .map_err(|error| error.to_string())?,
+            &crate::remote::desktop_name(),
+        )?;
         desk.look_at_agents();
         // And at the models it knows: models.dev and the providers' own
         // lists, when the last look is half a day old.

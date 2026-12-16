@@ -211,13 +211,10 @@ test("leaving a Space needs confirmation and sends the local ID, not the name sh
 	await act(async () => root.unmount());
 });
 
-test("creating a Space needs a name and cancelling never links or names the desk", async () => {
+test("Space setup is not a later step in Devices", async () => {
 	links = [];
 	const { container, root, act } = await settings("open");
-	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Create Space")!.click());
-	expect(container.querySelector('input[aria-label="Space name"]')).not.toBeNull();
-	expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
-	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Cancel")!.click());
+	expect(container.textContent).not.toContain("Create Space");
 	expect(asked.filter(({ cmd }) => cmd === "spaces.rename" || cmd === "desks.link")).toEqual([]);
 	await act(async () => root.unmount());
 });

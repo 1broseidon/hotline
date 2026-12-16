@@ -310,6 +310,17 @@ pub enum Command {
     /// This desk's Space, or null for a private, ungrouped desk.
     #[serde(rename = "spaces.status")]
     SpacesStatus {},
+    #[serde(rename = "spaces.setup")]
+    SpacesSetup {
+        #[serde(default)]
+        #[ts(optional)]
+        name: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        ack: Option<String>,
+    },
+    #[serde(rename = "spaces.releaseStarter")]
+    SpacesReleaseStarter { id: String },
     /// Name the Space on this desk. Naming a private desk starts a new Space.
     #[serde(rename = "spaces.rename")]
     SpacesRename { name: String },

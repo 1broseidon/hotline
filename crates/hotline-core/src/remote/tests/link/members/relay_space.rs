@@ -211,6 +211,17 @@ async fn a_cold_start_keeps_the_latest_registration_and_never_undoes_a_clear() {
 async fn archive_restore_is_bound_to_the_reviewed_entry_and_tag() {
     let (_a, hub, _b) = studio_and_two_servers().await;
     let seat = owner(&hub);
+    let brief = crate::session::Brief::job(
+        crate::contract::ScheduleKind::Schedule,
+        Some(crate::session::now_ms() + 300_000),
+        None,
+        None,
+        None,
+        "Before the archive",
+        false,
+    )
+    .unwrap();
+    let job = hub.room.schedule_create("bob", brief, true).unwrap();
     hub.room.archive("bob").await.unwrap();
     let rows = seat.desk_archive(None, None).await.unwrap();
     assert_eq!(rows[0]["id"], "bob");
@@ -230,4 +241,12 @@ async fn archive_restore_is_bound_to_the_reviewed_entry_and_tag() {
         json!([])
     );
     assert!(seat.desk_archive(Some("bob"), Some(when)).await.is_err());
+    // Restored from afar, its schedules come back paused, not running.
+    let restored = hub
+        .room
+        .schedule_list()
+        .into_iter()
+        .find(|j| j.id == job.id)
+        .unwrap();
+    assert_eq!(restored.paused_on_move, Some(true));
 }

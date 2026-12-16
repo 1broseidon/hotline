@@ -312,7 +312,7 @@ impl Remote {
             return self.stage_part(peer, transfer, &permit, offset, &data);
         }
         if let Action::Release { signature } = &action
-            && let Some(done) = history(&self.root)?.done.get(transfer)
+            && let Some(done) = history(&self.root)?.get(transfer)
         {
             let (_, members, _) = self.membership().ok_or(INVALID)?;
             if done.record.phase != Phase::Active

@@ -345,13 +345,7 @@ async fn explicit_all_has_no_background_grant_and_a_pre_move_backup_cannot_resto
     let path = a.root.path().join("teammate-moves.json");
     let mut proofs: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     proofs[&plan.id]["proof"]["accepted"] = json!("corrupt");
-    fs::write(&path, serde_json::to_vec(&proofs).unwrap()).unwrap();
-    let opened = Log::open(a.root.path());
-    crate::remote::load_home_fence(&opened);
-    // A proof that does not check out keeps every teammate it names
-    // fenced. A history that cannot be read at all still holds the desk.
-    assert!(!opened.can_restore_teammate("ada") && !opened.can_restore_teammate("sibling"));
-    fs::write(&path, b"not a history").unwrap();
+    fs::write(path, serde_json::to_vec(&proofs).unwrap()).unwrap();
     let opened = Log::open(a.root.path());
     crate::remote::load_home_fence(&opened);
     assert!(opened.move_blocked());
@@ -947,17 +941,16 @@ async fn a_review_holds_its_teammates_own_work_until_it_starts_ends_or_the_desk_
     until("her reminder posts after the restart", || posted(&a, &held)).await;
 }
 
+/// Each finished move's proof is checked once while it stays as it was.
+/// One that no longer checks out closes the whole desk at its next start:
+/// it cannot say which teammates it fences, so a teammate that arrived,
+/// started and was bound before gets no driver, prompt, reminder, restore
+/// or onward move, and neither does any teammate beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_move_proof_is_checked_once_and_one_that_fails_fences_only_what_it_names() {
+async fn a_move_proof_is_checked_once_and_one_that_fails_closes_the_whole_desk() {
+    const CLOSED: &str = "Teammates are moving. Finish the move in Settings → Devices.";
     let (a, b, _, _, _) = super::super::fixture::pair().await;
-    let mut sibling = persona("sibling");
-    sibling.name = "Sibling".into();
-    enrol(&a.log, &sibling);
     history(&a);
-    let old = crate::room::roster(&a.log)
-        .into_iter()
-        .find(|p| p.id == "ada")
-        .unwrap();
     let plan = review(&a, &a, &b, "ada").await;
     let permit = consent(&a, &b, &plan).await;
     let start = MoveAction::Start {
@@ -965,10 +958,6 @@ async fn a_move_proof_is_checked_once_and_one_that_fails_fences_only_what_it_nam
         permit,
     };
     command(&a, &a, start).await.unwrap();
-    let arrived = crate::room::roster(&b.log)
-        .into_iter()
-        .find(|p| p.name == "Ada")
-        .unwrap();
     for _ in 0..3 {
         assert!(a.remote.chat_move("ada").await.is_some());
         crate::remote::load_home_fence(&Log::open(a.root.path()));
@@ -977,31 +966,70 @@ async fn a_move_proof_is_checked_once_and_one_that_fails_fences_only_what_it_nam
     }
     assert_eq!(a.remote.proofs_checked(&plan.id), 1);
 
-    for d in [&a, &b] {
-        let path = d.root.path().join("teammate-moves.json");
-        let mut proofs: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        proofs[&plan.id]["proof"]["accepted"] = json!("corrupt");
-        fs::write(&path, serde_json::to_vec(&proofs).unwrap()).unwrap();
-    }
-    let opened = Log::open(a.root.path());
-    crate::remote::load_home_fence(&opened);
-    assert!(!opened.move_blocked());
-    assert!(crate::room::append_persona(&opened, &old).is_err());
-    assert!(crate::room::append_persona(&opened, &sibling).is_ok());
-    assert!(a.remote.chat_move("ada").await.is_none());
-    // The changed entry was checked again, and failed.
-    assert!(a.remote.proofs_checked(&plan.id) >= 2);
-    let latest = a.root.path().join("latest.hotlinebackup");
-    crate::backup::write_backup(&a.log, &latest, true).unwrap();
-    assert!(crate::backup::stage(&a.log, &latest, None).is_err());
-
-    let opened = Log::open(b.root.path());
-    crate::remote::load_home_fence(&opened);
-    assert!(!opened.move_blocked());
-    assert!(crate::room::append_persona(&opened, &arrived).is_err());
-    let bob = crate::room::roster(&b.log)
+    // On the destination she starts, is bound to her folder and answers.
+    let arrived = crate::room::roster(&b.log)
         .into_iter()
-        .find(|p| p.id == "bob")
+        .find(|p| p.name == "Ada")
         .unwrap();
-    assert!(crate::room::append_persona(&opened, &bob).is_ok());
+    b.room.start(&arrived.id).await.unwrap();
+    b.room
+        .prompt(&arrived.id, "Hello from here", None, None)
+        .await
+        .unwrap();
+    until("she answers on her new desk", || turns(&b, &arrived.id) > 0).await;
+    let answered = turns(&b, &arrived.id);
+
+    let path = b.root.path().join("teammate-moves.json");
+    let mut proofs: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    proofs[&plan.id]["proof"]["accepted"] = json!("corrupt");
+    fs::write(&path, serde_json::to_vec(&proofs).unwrap()).unwrap();
+    // Reminders written before the restart, due after it.
+    let due: Vec<_> = [arrived.id.as_str(), "bob"]
+        .into_iter()
+        .map(|who| due_in(&b, who, 4000, &format!("{who} after the restart")))
+        .collect();
+    let b = put_to_sleep(b, &[&id(&a)]).await.wake_server().await;
+    assert!(b.log.move_blocked());
+    let latest = b.root.path().join("latest.hotlinebackup");
+    crate::backup::write_backup(&b.log, &latest, true).unwrap();
+    assert!(crate::backup::stage(&b.log, &latest, None).is_err());
+    for who in [arrived.id.as_str(), "bob"] {
+        let before = turns(&b, who);
+        assert_eq!(b.room.start(who).await.err().as_deref(), Some(CLOSED));
+        assert_eq!(
+            b.room
+                .prompt(who, "Still there?", None, None)
+                .await
+                .err()
+                .as_deref(),
+            Some(CLOSED)
+        );
+        assert!(due_in_fails(&b, who));
+        assert!(!b.log.can_restore_teammate(who));
+        let onward = MoveAction::Review {
+            desk: id(&a),
+            ids: vec![who.into()],
+            resume: false,
+        };
+        assert!(command(&a, &b, onward).await.is_err());
+        assert_eq!(turns(&b, who), before);
+    }
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(due.iter().all(|job| !posted(&b, job)));
+    assert_eq!(turns(&b, &arrived.id), answered);
+}
+
+/// Whether a new reminder for `who` is refused here.
+fn due_in_fails(d: &Linked, who: &str) -> bool {
+    let brief = Brief::job(
+        ScheduleKind::Schedule,
+        Some(now_ms() + 60_000),
+        None,
+        None,
+        None,
+        "Refused",
+        false,
+    )
+    .unwrap();
+    d.room.schedule_create(who, brief, true).is_err()
 }

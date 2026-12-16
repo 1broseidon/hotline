@@ -362,7 +362,7 @@ impl Remote {
             .iter()
             .find(|e| e["kind"] == "persona" && e["id"] == who)?;
         let transfer = marker["homeMove"].as_str()?;
-        let (record, cert) = if let Some(done) = history(&self.root).ok()?.done.remove(transfer) {
+        let (record, cert) = if let Some(done) = history(&self.root).ok()?.remove(transfer) {
             (done.record, done.proof)
         } else {
             (self.journal().ok()??, self.certificate().ok()??)
@@ -527,11 +527,6 @@ pub(crate) fn guard_home_restore(root: &Path, incoming: &Path) -> Result<(), Str
     if current.as_ref().is_some_and(|j| !terminal(j)) {
         return Err(MOVING.into());
     }
-    // A restore must keep every fence, and an entry that does not check
-    // out cannot say which a backup would need.
-    if !all.all_proved() {
-        return Err(IO.into());
-    }
     if all.is_empty()
         && current.is_none()
         && !root.join(HISTORY_MARKER).try_exists().map_err(|_| IO)?
@@ -543,7 +538,6 @@ pub(crate) fn guard_home_restore(root: &Path, incoming: &Path) -> Result<(), Str
     if (all.is_empty() && root.join(HISTORY_MARKER).try_exists().map_err(|_| IO)?)
         || !moves::recorded(&events, &all, current.as_ref())
         || all
-            .done
             .values()
             .any(|done| !moves::protects(&events, &done.record))
         || current

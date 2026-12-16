@@ -21,88 +21,7 @@ pub(super) struct Finished {
     source_key: String,
     target_key: String,
 }
-
-/// The finished moves this desk keeps, each entry checked once.
-#[derive(Default)]
-pub(super) struct Moves {
-    /// The entries whose signatures and shape check out.
-    pub(super) done: BTreeMap<String, Finished>,
-    /// The entries that do not, kept as they were stored so that saving
-    /// the history never drops one. Every identity one names stays fenced.
-    bad: BTreeMap<String, Value>,
-}
-
-impl Moves {
-    pub(super) fn is_empty(&self) -> bool {
-        self.done.is_empty() && self.bad.is_empty()
-    }
-
-    /// Whether this move is on record here, checked or not.
-    pub(super) fn contains(&self, id: &str) -> bool {
-        self.done.contains_key(id) || self.bad.contains_key(id)
-    }
-
-    /// Whether every entry checked out. A restore needs them all.
-    pub(super) fn all_proved(&self) -> bool {
-        self.bad.is_empty()
-    }
-
-    /// Every identity an entry that did not check out could stand for, read
-    /// as plainly as it can be: the ids its record and selection name, the
-    /// fresh ids those became on arrival, and whatever the room marked with
-    /// its move. Nothing it says is trusted, so all of them stay fenced.
-    pub(super) fn unproved(&self, events: &[Value]) -> Vec<String> {
-        let mut ids = BTreeSet::new();
-        for (key, entry) in &self.bad {
-            let record = &entry["record"];
-            let selection = &record["plan"]["selection"];
-            let transfers: Vec<&str> = [Some(key.as_str()), record["plan"]["id"].as_str()]
-                .into_iter()
-                .flatten()
-                .collect();
-            let named: Vec<String> = [&record["ids"], &selection["ids"]]
-                .into_iter()
-                .filter_map(Value::as_array)
-                .flatten()
-                .chain(
-                    selection["running"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|job| &job["id"]),
-                )
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            for id in &named {
-                for transfer in &transfers {
-                    ids.insert(memory::arrival(transfer, id));
-                }
-            }
-            ids.extend(named);
-            ids.extend(
-                events
-                    .iter()
-                    .filter(|e| {
-                        e["homeMove"]
-                            .as_str()
-                            .is_some_and(|m| transfers.contains(&m))
-                    })
-                    .filter_map(|e| e["id"].as_str().map(str::to_owned)),
-            );
-        }
-        ids.into_iter().collect()
-    }
-
-    /// The history as it is saved: every entry, checked or not.
-    fn stored(&self) -> Result<BTreeMap<String, Value>, String> {
-        let mut all = self.bad.clone();
-        for (id, done) in &self.done {
-            all.insert(id.clone(), serde_json::to_value(done).map_err(|_| IO)?);
-        }
-        Ok(all)
-    }
-}
+type History = BTreeMap<String, Finished>;
 
 pub(super) fn terminal(j: &Journal) -> bool {
     matches!(j.phase, Phase::Done | Phase::Active)
@@ -111,25 +30,20 @@ pub(super) fn terminal(j: &Journal) -> bool {
 /// The entries that checked out, by the digest of the move id with the
 /// entry as stored. Each check is two signatures, and the history is read
 /// on every move, start, chat redirect and restore. An entry that changed
-/// has a new digest and is checked again.
+/// has a new digest and is checked again; one that fails is never cached.
 static CHECKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// Reads the finished moves. A file that cannot be read or parsed fails as
-/// a whole; one entry that does not check out is set apart, not trusted.
-pub(super) fn history(root: &Path) -> Result<Moves, String> {
+/// Reads the finished moves. Any entry that does not check out fails the
+/// whole history, and with it the desk: a proof that cannot be verified
+/// cannot say which teammates it fences, so none is trusted to run.
+pub(super) fn history(root: &Path) -> Result<History, String> {
     let stored: BTreeMap<String, Value> = get(root, HISTORY)?.unwrap_or_default();
-    let mut moves = Moves::default();
+    let mut all = History::new();
     for (id, entry) in stored {
-        match checked(&id, &entry) {
-            Some(done) => {
-                moves.done.insert(id, done);
-            }
-            None => {
-                moves.bad.insert(id, entry);
-            }
-        }
+        let done = checked(&id, &entry).ok_or(IO)?;
+        all.insert(id, done);
     }
-    Ok(moves)
+    Ok(all)
 }
 
 fn checked(id: &str, entry: &Value) -> Option<Finished> {
@@ -192,16 +106,13 @@ pub(super) fn archive(
     cert.check(members)?;
     let (source, target) = cert.appointment.check(members)?;
     let mut all = history(root)?;
-    if let Some(was) = all.done.get(&j.plan.id) {
+    if let Some(was) = all.get(&j.plan.id) {
         if was.proof != *cert || was.record.phase != j.phase {
             return Err(INVALID.into());
         }
         return Ok(());
     }
-    if all.contains(&j.plan.id) {
-        return Err(IO.into());
-    }
-    all.done.insert(
+    all.insert(
         j.plan.id.clone(),
         Finished {
             record: j.clone(),
@@ -210,7 +121,7 @@ pub(super) fn archive(
             target_key: target.subject.sign_key.clone().ok_or(INVALID)?,
         },
     );
-    save(root, HISTORY, &all.stored()?)?;
+    save(root, HISTORY, &all)?;
     save(root, HISTORY_MARKER, &true)
 }
 
@@ -228,7 +139,7 @@ pub(super) fn protects(events: &[Value], j: &Journal) -> bool {
             }))
 }
 
-pub(super) fn recorded(events: &[Value], all: &Moves, pending: Option<&Journal>) -> bool {
+pub(super) fn recorded(events: &[Value], all: &History, pending: Option<&Journal>) -> bool {
     events
         .iter()
         .filter(|e| e["kind"] == "move_receipt")
@@ -237,25 +148,17 @@ pub(super) fn recorded(events: &[Value], all: &Moves, pending: Option<&Journal>)
                 .as_str()
                 .and_then(|id| id.strip_prefix("home-"))
                 .is_some_and(|id| {
-                    all.contains(id) || pending.is_some_and(|j| j.plan.id == id && !terminal(j))
+                    all.contains_key(id) || pending.is_some_and(|j| j.plan.id == id && !terminal(j))
                 })
         })
 }
 
-fn parents(log: &crate::log::Log, ids: &[String]) -> Result<Vec<Option<String>>, String> {
-    let all = history(log.root())?;
-    // A teammate whose arrival cannot be proved here cannot move on.
-    if !all.all_proved() {
-        let events = log.try_load_strict(&StreamId::Room).map_err(|_| IO)?;
-        let unproved = all.unproved(&events);
-        if ids.iter().any(|id| unproved.contains(id)) {
-            return Err(IO.into());
-        }
-    }
+fn parents(root: &Path, ids: &[String]) -> Result<Vec<Option<String>>, String> {
+    let all = history(root)?;
     Ok(ids
         .iter()
         .map(|id| {
-            all.done.values().find_map(|done| {
+            all.values().find_map(|done| {
                 let j = &done.record;
                 (j.phase == Phase::Active && j.ids.contains(id))
                     .then(|| digest(&serde_json::to_vec(&done.proof).expect("receipt")))
@@ -368,7 +271,7 @@ impl Remote {
                 m.admission == s.owner
                     && matches!(m.kind, SpaceMemberKind::Desktop | SpaceMemberKind::Phone)
             })
-            || (source && parents(&self.agents()?.log, &s.ids)? != s.parents)
+            || (source && parents(&self.root, &s.ids)? != s.parents)
         {
             return Err(INVALID.into());
         }
@@ -395,7 +298,7 @@ impl Remote {
         if plan.selection.is_none() {
             return Ok(());
         }
-        if home_pending(&self.root) || history(&self.root)?.contains(&plan.id) {
+        if home_pending(&self.root) || history(&self.root)?.contains_key(&plan.id) {
             return Err(BUSY.into());
         }
         let Some(old) = self.journal()? else {
@@ -448,7 +351,7 @@ impl Remote {
         plan.selection = Some(MoveSelection {
             space: space.id,
             owner,
-            parents: parents(log, &ids)?,
+            parents: parents(&self.root, &ids)?,
             ids,
             agents: pack.agents(),
             running: pack.running(),
@@ -508,16 +411,13 @@ impl Remote {
                 // again changes nothing and says where things stand.
                 if !cancel
                     && self.journal()?.is_none_or(|j| j.plan.id != transfer)
-                    && history(&self.root)?
-                        .done
-                        .get(&transfer)
-                        .is_some_and(|done| {
-                            done.record
-                                .plan
-                                .selection
-                                .as_ref()
-                                .is_some_and(|s| s.owner == owner)
-                        })
+                    && history(&self.root)?.get(&transfer).is_some_and(|done| {
+                        done.record
+                            .plan
+                            .selection
+                            .as_ref()
+                            .is_some_and(|s| s.owner == owner)
+                    })
                 {
                     return Ok(json!(self.home_status()?));
                 }
@@ -553,7 +453,7 @@ pub(super) fn restore_fences(log: &crate::log::Log) -> Result<(), String> {
     {
         return Err(IO.into());
     }
-    for done in all.done.values() {
+    for done in all.values() {
         if !protects(&events, &done.record) {
             return Err(IO.into());
         }
@@ -561,10 +461,6 @@ pub(super) fn restore_fences(log: &crate::log::Log) -> Result<(), String> {
             log.fence_retired(Some(&done.record.ids));
         }
     }
-    // An entry that does not check out proves nothing either way: every
-    // identity it could stand for stays fenced, and the rest of the desk
-    // goes on.
-    log.fence_retired(Some(&all.unproved(&events)));
     if let Some(j) = current {
         if retired(&j) {
             log.fence_retired(Some(&j.ids));

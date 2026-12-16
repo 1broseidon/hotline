@@ -33,7 +33,6 @@ impl Remote {
     fn completed(&self, plan: &HomePlan) -> Result<Certificate, String> {
         if plan.selection.is_some() {
             return history(&self.root)?
-                .done
                 .remove(&plan.id)
                 .map(|r| r.proof)
                 .ok_or_else(|| IO.into());
@@ -462,7 +461,7 @@ impl Remote {
         };
         if record.plan.selection.is_some()
             && terminal(&record)
-            && history(&self.root)?.done.contains_key(&record.plan.id)
+            && history(&self.root)?.contains_key(&record.plan.id)
         {
             clear(&self.root, STATE)?;
         }

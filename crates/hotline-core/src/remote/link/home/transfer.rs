@@ -33,6 +33,7 @@ impl Remote {
     fn completed(&self, plan: &HomePlan) -> Result<Certificate, String> {
         if plan.selection.is_some() {
             return history(&self.root)?
+                .done
                 .remove(&plan.id)
                 .map(|r| r.proof)
                 .ok_or_else(|| IO.into());
@@ -461,7 +462,7 @@ impl Remote {
         };
         if record.plan.selection.is_some()
             && terminal(&record)
-            && history(&self.root)?.contains_key(&record.plan.id)
+            && history(&self.root)?.done.contains_key(&record.plan.id)
         {
             clear(&self.root, STATE)?;
         }
@@ -471,6 +472,10 @@ impl Remote {
 
 #[cfg(test)]
 impl Remote {
+    pub(in crate::remote) fn proofs_checked(&self, id: &str) -> usize {
+        moves::proofs_checked(id)
+    }
+
     /// Stop at the loss-of-authority boundary with no RELEASE sent.
     pub(in crate::remote) async fn retire_for_trial(&self, id: &str) -> Result<(), String> {
         let _gate = self.home.gate.lock().await;

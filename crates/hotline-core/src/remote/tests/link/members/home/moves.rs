@@ -338,7 +338,13 @@ async fn explicit_all_has_no_background_grant_and_a_pre_move_backup_cannot_resto
     let path = a.root.path().join("teammate-moves.json");
     let mut proofs: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     proofs[&plan.id]["proof"]["accepted"] = json!("corrupt");
-    fs::write(path, serde_json::to_vec(&proofs).unwrap()).unwrap();
+    fs::write(&path, serde_json::to_vec(&proofs).unwrap()).unwrap();
+    let opened = Log::open(a.root.path());
+    crate::remote::load_home_fence(&opened);
+    // A proof that does not check out keeps every teammate it names
+    // fenced. A history that cannot be read at all still holds the desk.
+    assert!(!opened.can_restore_teammate("ada") && !opened.can_restore_teammate("sibling"));
+    fs::write(&path, b"not a history").unwrap();
     let opened = Log::open(a.root.path());
     crate::remote::load_home_fence(&opened);
     assert!(opened.move_blocked());
@@ -932,4 +938,63 @@ async fn a_review_holds_its_teammates_own_work_until_it_starts_ends_or_the_desk_
     let (_, held) = held_while_reviewed(&a, &b, "fourth").await;
     let a = put_to_sleep(a, &[&id(&b)]).await.wake().await;
     until("her reminder posts after the restart", || posted(&a, &held)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_proof_is_checked_once_and_one_that_fails_fences_only_what_it_names() {
+    let (a, b, _, _, _) = super::super::fixture::pair().await;
+    let mut sibling = persona("sibling");
+    sibling.name = "Sibling".into();
+    enrol(&a.log, &sibling);
+    history(&a);
+    let old = crate::room::roster(&a.log)
+        .into_iter()
+        .find(|p| p.id == "ada")
+        .unwrap();
+    let plan = review(&a, &a, &b, "ada").await;
+    let permit = consent(&a, &b, &plan).await;
+    let start = MoveAction::Start {
+        plan: Box::new(plan.clone()),
+        permit,
+    };
+    command(&a, &a, start).await.unwrap();
+    let arrived = crate::room::roster(&b.log)
+        .into_iter()
+        .find(|p| p.name == "Ada")
+        .unwrap();
+    for _ in 0..3 {
+        assert!(a.remote.chat_move("ada").await.is_some());
+        crate::remote::load_home_fence(&Log::open(a.root.path()));
+        let status = MoveAction::Status;
+        command(&a, &a, status).await.unwrap();
+    }
+    assert_eq!(a.remote.proofs_checked(&plan.id), 1);
+
+    for d in [&a, &b] {
+        let path = d.root.path().join("teammate-moves.json");
+        let mut proofs: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        proofs[&plan.id]["proof"]["accepted"] = json!("corrupt");
+        fs::write(&path, serde_json::to_vec(&proofs).unwrap()).unwrap();
+    }
+    let opened = Log::open(a.root.path());
+    crate::remote::load_home_fence(&opened);
+    assert!(!opened.move_blocked());
+    assert!(crate::room::append_persona(&opened, &old).is_err());
+    assert!(crate::room::append_persona(&opened, &sibling).is_ok());
+    assert!(a.remote.chat_move("ada").await.is_none());
+    // The changed entry was checked again, and failed.
+    assert!(a.remote.proofs_checked(&plan.id) >= 2);
+    let latest = a.root.path().join("latest.hotlinebackup");
+    crate::backup::write_backup(&a.log, &latest, true).unwrap();
+    assert!(crate::backup::stage(&a.log, &latest, None).is_err());
+
+    let opened = Log::open(b.root.path());
+    crate::remote::load_home_fence(&opened);
+    assert!(!opened.move_blocked());
+    assert!(crate::room::append_persona(&opened, &arrived).is_err());
+    let bob = crate::room::roster(&b.log)
+        .into_iter()
+        .find(|p| p.id == "bob")
+        .unwrap();
+    assert!(crate::room::append_persona(&opened, &bob).is_ok());
 }

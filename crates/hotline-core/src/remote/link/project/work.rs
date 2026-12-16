@@ -666,7 +666,7 @@ impl ProjectChannel {
         // The peer owns the operation id. Only this desk chooses the card id.
         let card_id = Uuid::new_v4().to_string();
         let scope = self.remote.work_scope();
-        let (mut answer, _asking, card) = {
+        let (mut answer, _asking, push) = {
             if !self.takes_work(desk) || policy::privileged_server(self.remote.served.is_some()) {
                 return Err(WORK_OFF.into());
             }
@@ -717,7 +717,6 @@ impl ProjectChannel {
                 at: now_ms(),
                 reach,
             };
-            let shown = view.clone();
             queue.push_back(Waiter {
                 operation: id.to_owned(),
                 generation: self.generation,
@@ -729,7 +728,7 @@ impl ProjectChannel {
                 answer: tx,
             });
             // One push a card, and none close on the last about this teammate.
-            let card = (first && access.work.may_push(&work)).then_some(shown);
+            let push = first && access.work.may_push(&work);
             access.work.promote(&work);
             access.work.publish();
             let asking = Asking {
@@ -737,10 +736,10 @@ impl ProjectChannel {
                 work: work.clone(),
                 id: card_id.clone(),
             };
-            (rx, asking, card)
+            (rx, asking, push)
         };
-        if let Some(card) = card {
-            self.notice(&card);
+        if push {
+            self.notice();
         }
         // Whether a seat of the person's watched the cards while this one
         // waited: with none, the teammate is told nobody was there to ask.
@@ -790,7 +789,7 @@ impl ProjectChannel {
 
     /// Tells the owner's phones that a card is waiting. Not sent while the
     /// person is at this desk, as for any other notice.
-    fn notice(&self, _card: &DeskAsk) {
+    fn notice(&self) {
         if let Ok(agents) = self.remote.agents() {
             agents.room.work_notice(self.remote.work_phones());
         }
@@ -816,16 +815,28 @@ mod tests {
     #[test]
     fn every_desk_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(Saved::read(tmp.path(), None).unwrap().mode, DeskMode::Ask);
+        assert_eq!(
+            Saved::read(tmp.path(), policy::Bound::NoSpace)
+                .unwrap()
+                .mode,
+            DeskMode::Ask
+        );
         let mut policy = Saved::default();
         policy
             .change(tmp.path(), DeskMode::Always, "Local")
             .unwrap();
         assert_eq!(
-            Saved::read(tmp.path(), None).unwrap().mode,
+            Saved::read(tmp.path(), policy::Bound::NoSpace)
+                .unwrap()
+                .mode,
             DeskMode::Always
         );
         atomic_write(&tmp.path().join(FILE), br#"{"allowed":true,"always":[]}"#).unwrap();
-        assert_eq!(Saved::read(tmp.path(), None).unwrap().mode, DeskMode::Never);
+        assert_eq!(
+            Saved::read(tmp.path(), policy::Bound::NoSpace)
+                .unwrap()
+                .mode,
+            DeskMode::Never
+        );
     }
 }

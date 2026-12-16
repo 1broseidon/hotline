@@ -2236,7 +2236,7 @@ mod browser_pick_tests {
 /// preamble reads the same every day and stays a cached prefix, and a
 /// chapter that runs past midnight still knows what day it is.
 pub(crate) fn timed(ts: i64, text: &str) -> String {
-    timed_from(ts, None, None, text)
+    timed_from(ts, None, text)
 }
 
 /// The same, naming which of the person's apps wrote it when the door it came
@@ -2277,10 +2277,11 @@ fn failed_line(tape: &[Value]) -> Option<FailedLine> {
     })
 }
 
+/// A line from the person, stamped with when it was said and which of their
+/// apps said it: for a desktop of the Space, by that desk's name.
 pub(crate) fn timed_from(
     ts: i64,
-    client: Option<Client>,
-    desk: Option<&str>,
+    client: Option<&crate::wire::commands::PromptClient>,
     text: &str,
 ) -> String {
     let at = Local
@@ -2289,23 +2290,21 @@ pub(crate) fn timed_from(
         .unwrap_or_else(Local::now);
     let remote;
     let from = match client {
-        Some(Client::Desktop) if let Some(name) = desk => {
-            // Keep a peer's display name inside the timestamp.
-            let name: String = name
-                .chars()
-                .filter(|ch| ch.is_alphanumeric() || " ._-'".contains(*ch))
-                .take(80)
-                .collect();
-            let name = if name.trim().is_empty() {
+        Some(client) if client.app == Client::Desktop && client.desk.is_some() => {
+            // A peer's display name stays inside the timestamp: its words
+            // alone, and no bracket that would end the stamp early.
+            let name = client.desk.as_deref().unwrap_or_default();
+            let name = crate::linked::plain(&name.replace(['[', ']'], " "), 80);
+            let name = if name.is_empty() {
                 "another desk"
             } else {
-                name.trim()
+                &name
             };
             remote = format!(" · desktop, from {name}'s window");
             &remote
         }
-        Some(Client::Desktop) => " · desktop",
-        Some(Client::Phone) => " · phone",
+        Some(client) if client.app == Client::Desktop => " · desktop",
+        Some(_) => " · phone",
         None => "",
     };
     format!("[{}{from}] {text}", at.format("%a %-d %b %Y, %H:%M"))

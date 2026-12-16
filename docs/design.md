@@ -2186,7 +2186,8 @@ The text is cut to 500 characters and kept for the 20 operations the list
 shows, in `desk-operations.sqlite3` in the desk's data folder, readable
 by its owner alone. It is in no backup and not in the room log, and no
 peer's request is answered from it. The person's seats read it, a page of
-twenty at a time, newest first: Settings → Devices opens a desk's Recent
+twenty at a time, newest first by when each operation started, so one that
+finishes while its page is unread stays on it: Settings → Devices opens a desk's Recent
 activity from its row's menu, and the phone reads it the same way. Its
 head says who last chose the setting and when, from the newest twenty
 changes the desk keeps beside the operations.

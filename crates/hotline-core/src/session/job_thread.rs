@@ -1262,12 +1262,7 @@ impl Room {
                     return_for: None,
                     said: None,
                     voice: None,
-                    text: timed_from(
-                        ts,
-                        client.as_ref().map(|c| c.app),
-                        client.as_ref().and_then(|c| c.desk.as_deref()),
-                        &heard,
-                    ),
+                    text: timed_from(ts, client.as_ref(), &heard),
                     attachments: attachments.unwrap_or_default(),
                     request: None,
                     from: None,
@@ -1844,6 +1839,15 @@ mod tests {
             last_note(&events).as_deref(),
             Some("Will skip the next check.")
         );
+    }
+
+    /// A streaming command's progress and its end, after the firing said
+    /// its report, leave that report the firing's note.
+    #[tokio::test]
+    async fn a_streaming_commands_progress_cannot_hide_a_jobs_report() {
+        use crate::session::tests::{STREAMED_REPORT, driven_through_a_streaming_command};
+        let driven = driven_through_a_streaming_command().await;
+        assert_eq!(report_of(&driven).as_deref(), Some(STREAMED_REPORT));
     }
 
     #[test]

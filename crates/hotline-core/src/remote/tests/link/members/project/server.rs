@@ -554,6 +554,40 @@ async fn recent_activity_on_a_server_is_read_by_the_persons_seats_a_page_at_a_ti
     t.home.room.cancel("bob").unwrap();
 }
 
+/// Older rows that no binding of now shows make no older page: the page
+/// says there is more only once a row it would show is found.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recent_activity_says_there_is_more_only_for_a_row_it_would_show() {
+    use crate::hands::journal::{Journal, Record};
+    let t = Trial::anywhere_on_server().await;
+    let journal = Journal::open(t.studio.root.path()).unwrap();
+    for n in 0..5 {
+        journal
+            .reserve(&Record {
+                id: &format!("elsewhere-{n}"),
+                grant: "a binding that is gone",
+                peer: "a desk that left",
+                teammate: "bob",
+                turn: "turn",
+                action: "ls",
+                incoming: true,
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        t.studio.remote.work_here(Some(DeskMode::Always)),
+        Ok(DeskMode::Always)
+    );
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    for _ in 0..20 {
+        tools.desk(&t.on("ls", json!({}))).await.unwrap();
+    }
+    let first = t.studio.remote.desk_activity(None).unwrap();
+    assert_eq!((first.rows.len(), first.more), (20, false));
+    t.home.room.cancel("bob").unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_server_too_old_to_host_is_named_and_sent_nothing_and_an_older_asker_hears_the_old_sentence()
  {

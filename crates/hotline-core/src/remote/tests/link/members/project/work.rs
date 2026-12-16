@@ -1120,3 +1120,35 @@ async fn roster_loss_ends_a_running_command_without_a_waiting_card() {
         t.home.room.cancel("bob").unwrap();
     }
 }
+
+/// A desk that leaves its Space reads its setting again, an Always made
+/// in that Space put back to Ask every time. A room that cannot say
+/// whether this desk is still in its Space keeps refusing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_the_space_reads_the_setting_as_ask_and_an_unreadable_list_refuses() {
+    let lone = desk("ada", "Ada").await;
+    let space = crate::spaces::ensure(&lone.log).unwrap();
+    lone.remote.found_members().unwrap();
+    assert_eq!(
+        lone.remote.work_here(Some(DeskMode::Always)),
+        Ok(DeskMode::Always)
+    );
+    crate::spaces::leave(&lone.log, &space.id).unwrap();
+    for _ in 0..2 {
+        assert_eq!(lone.remote.work_here(None), Ok(DeskMode::Ask));
+    }
+
+    crate::spaces::ensure(&lone.log).unwrap();
+    lone.remote.found_members().unwrap();
+    assert_eq!(
+        lone.remote.work_here(Some(DeskMode::Always)),
+        Ok(DeskMode::Always)
+    );
+    // A crash in the middle of an append leaves the last line torn.
+    let mut room = fs::OpenOptions::new()
+        .append(true)
+        .open(lone.root.path().join("room.jsonl"))
+        .unwrap();
+    std::io::Write::write_all(&mut room, br#"{"kind":"setting","id":"to"#).unwrap();
+    assert!(lone.remote.work_here(None).is_err());
+}

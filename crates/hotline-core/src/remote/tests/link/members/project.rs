@@ -383,6 +383,33 @@ impl OwnerSeat {
     }
 }
 
+/// A desk that does not answer its listing in time is listed as silent,
+/// whichever of the two deadlines on the way ends the wait first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_desk_that_does_not_answer_its_listing_is_listed_as_silent() {
+    let t = Trial::new().await;
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    // Studio answers a listing only once it has read its setting, under
+    // this lock: held here, it says nothing for four seconds.
+    let (studio, (taken, held)) = (t.studio.remote.clone(), std::sync::mpsc::channel());
+    let holder = std::thread::spawn(move || {
+        let _access = lock(&studio.access);
+        taken.send(()).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+    });
+    held.recv().unwrap();
+    assert_eq!(
+        t.entry(&tools).await,
+        json!({"name": t.studio_name(), "canWork": false, "why": "It did not answer."})
+    );
+    tokio::task::spawn_blocking(move || holder.join().unwrap())
+        .await
+        .unwrap();
+    assert!(t.listed(&tools).await);
+    t.home.room.cancel("bob").unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_user_turn_reaches_the_other_desk_through_mcp_without_a_second_model() {
     let t = Trial::new().await;

@@ -529,6 +529,58 @@ impl Driver for Scripted {
     }
 }
 
+/// What a run or a job's firing hands back of
+/// [`driven_through_a_streaming_command`].
+pub(super) const STREAMED_REPORT: &str =
+    "Two tests fail.\n\nThe log is at https://ci.example/runs/7.";
+
+/// A turn nobody watches that starts a streaming command, says its report
+/// while the command still runs, and only then hears the command's progress
+/// and its end. The line with a web address is said at once, and says the
+/// line held before it, so the whole report is written before the command
+/// is heard of again.
+pub(super) async fn driven_through_a_streaming_command() -> runner::Driven {
+    struct Unwatched;
+    impl runner::Witness for Unwatched {
+        fn write(&mut self, _: TranscriptEvent, _: bool) {}
+    }
+    let says = |id: &str, text: &str| Update::Message {
+        kind: MessageKind::Agent,
+        id: id.to_string(),
+        text: text.to_string(),
+    };
+    let command = |title: &str| Update::ToolCall {
+        call_id: "cmd".to_string(),
+        title: title.to_string(),
+        kind: "bash".to_string(),
+    };
+    let driver = Scripted::new(vec![
+        says("m0", "On it."),
+        command("cargo test"),
+        says("m1", "Two tests fail."),
+        says("m2", "The log is at https://ci.example/runs/7."),
+        command("cargo test (finishing)"),
+        Update::ToolResult {
+            call_id: "cmd".to_string(),
+            ok: true,
+            output: "ok".to_string(),
+            images: Vec::new(),
+        },
+        Update::Turn {
+            stop_reason: "end_turn".to_string(),
+            usage: None,
+        },
+    ]);
+    let updates = driver
+        .prompt(
+            timed(now_ms(), "Run the tests."),
+            Vec::new(),
+            Reach::Workspace,
+        )
+        .await;
+    runner::drive_updates(&driver, updates, None, None, &mut Unwatched).await
+}
+
 /// The words of a line a driver heard, once it is checked for the day and
 /// time it was said: every line reaches a driver timed, so every test that
 /// reads what a driver heard checks that, and reads the words.

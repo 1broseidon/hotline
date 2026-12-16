@@ -82,6 +82,17 @@ describe("a thread's lines, whatever its kind", () => {
 		expect(run([{ type: "snapshot", items: many.slice(1) }]).more).toBe(false);
 	});
 
+	test("a short snapshot the desk cut to its budget has more above it, until a page says otherwise", () => {
+		const cut = run([{ type: "snapshot", items: [said("c"), said("d")], more: true }]);
+		expect(cut.more).toBe(true);
+		// A short thread from a desk that says nothing of a cut is the whole thread.
+		expect(run([{ type: "snapshot", items: [said("c"), said("d")], more: false }]).more).toBe(false);
+		// Nothing above after all: the page settles it, and no way up is offered again.
+		const settled = reduceThread(cut, { type: "page", events: [], more: false });
+		expect(settled.more).toBe(false);
+		expect(settled.events.map((one) => one.id)).toEqual(["c", "d"]);
+	});
+
 	test("a reconnect's second snapshot keeps the pages loaded above the window", () => {
 		const held = run([
 			{ type: "snapshot", items: [said("c"), said("d")] },

@@ -63,7 +63,8 @@ type Held = ThreadState & {
 
 /** What can happen to a thread's lines on this window. */
 export type Fold =
-	| { type: "snapshot"; items: TranscriptEvent[] }
+	/** `more`: the desk said it left older lines out of this snapshot. */
+	| { type: "snapshot"; items: TranscriptEvent[]; more?: boolean }
 	| { type: "event"; item: TranscriptEvent }
 	| { type: "words"; deltas: ThreadDelta[] }
 	| { type: "page"; events: TranscriptEvent[]; more: boolean }
@@ -89,7 +90,7 @@ export function reduceThread(held: Held, fold: Fold): Held {
 			const window = foldById(fold.items);
 			const inWindow = new Set(window.map((one) => one.id));
 			const older = held.older.filter((one) => !inWindow.has(one.id));
-			const more = older.length > 0 ? held.olderMore : window.length >= WINDOWED;
+			const more = older.length > 0 ? held.olderMore : fold.more === true || window.length >= WINDOWED;
 			return { ...held, events: [...older, ...window], streaming: [], pulling: null, loaded: true, more, older, refused: null };
 		}
 		case "event":
@@ -141,7 +142,9 @@ export function reduceThread(held: Held, fold: Fold): Held {
 /**
  * A window opens on a thread's last lines (400 for the window, 200 for a
  * phone seat), not the whole of it: a busy teammate's tape runs to megabytes.
- * A snapshot this long may have more above it; a shorter one is the whole thing.
+ * A snapshot this long may have more above it; a shorter one is the whole
+ * thing, unless the desk says it left older lines out (a window of screen
+ * captures is cut to a budget of bytes, however few lines that leaves).
  */
 const WINDOWED = 200;
 
@@ -246,9 +249,9 @@ export class ThreadStore {
 
 	private open() {
 		this.unsub = watchWhenOpen<TranscriptEvent, StreamDelta>(this.wire, { threadId: this.id }, {
-			snapshot: (items) => {
+			snapshot: (items, more) => {
 				this.drop();
-				this.apply({ type: "snapshot", items });
+				this.apply({ type: "snapshot", items, more: more === true });
 			},
 			event: (item) => {
 				this.queued.push({ type: "event", item });
@@ -485,7 +488,7 @@ function watchWhenOpen<Item, Ephemeral = never>(
 	wire: Wire,
 	target: Target,
 	handlers: {
-		snapshot(items: Item[]): void;
+		snapshot(items: Item[], more?: boolean): void;
 		event(item: Item): void;
 		ephemeral?(frame: Ephemeral): void;
 		refused?(reason: string): void;

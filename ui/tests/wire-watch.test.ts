@@ -134,3 +134,33 @@ test("the conversation says, in a few words, that it is not updating", async () 
 	expect(notUpdating(null)).toBeNull();
 	expect(notUpdating("That teammate is not on this desk.")).toBe("This conversation isn't updating. That teammate is not on this desk.");
 });
+
+test("a short snapshot the desk cut to its budget offers the lines above it, and an empty page takes the offer back", async () => {
+	const { ThreadStore } = await import("../src/tape");
+	const wire = new Wire({ origin: "ws://desk", token: "t" });
+	wire.connect();
+	const store = new ThreadStore(wire, thread);
+	store.acquire();
+	const socket = FakeSocket.all[0]!;
+	await socket.open();
+	const id = socket.subs()[0]!["id"];
+	await socket.answer({ id, ok: true });
+
+	// A desk before the budget, or a thread within it: a short snapshot is the whole thread.
+	await socket.answer({ sub: id, snapshot: [line] });
+	expect(store.state.more).toBe(false);
+
+	// The desk left older lines out of the window: they are offered however few lines it opened with.
+	await socket.answer({ sub: id, snapshot: [line], more: true });
+	expect(store.state.more).toBe(true);
+
+	const paging = store.earlier();
+	const page = socket.sent.find((frame) => frame["cmd"] === "thread.page")!;
+	expect(page["params"]).toEqual({ thread, before: "u1" });
+	await socket.answer({ id: page["id"], ok: true, result: { events: [], more: false } });
+	await paging;
+	expect(store.state.more).toBe(false);
+	expect(store.state.events).toEqual([line]);
+	store.release();
+	wire.close();
+});

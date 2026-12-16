@@ -1480,6 +1480,7 @@ mod consent;
 #[cfg(unix)]
 mod cookie_asks;
 mod deltas;
+mod desk_budget;
 mod discovery;
 mod door;
 mod files;
@@ -1510,6 +1511,7 @@ fn snapshot_for_seat(log: &Log, stream: &StreamId, seat: Seat, threads2: bool) -
         None,
         threads2,
     )
+    .0
 }
 
 mod concurrency;

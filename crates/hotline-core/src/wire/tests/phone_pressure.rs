@@ -419,7 +419,7 @@ async fn a_phone_opening_a_long_tape_reads_no_whole_tape_when_the_cache_is_warm(
             None,
             "{seat:?} {window:?}: the window must not parse the whole tape"
         );
-        let shaped = super::super::phone::snapshot_shaped(
+        let (shaped, _) = super::super::phone::snapshot_shaped(
             log.load(&tape),
             &tape,
             seat == Seat::Phone,

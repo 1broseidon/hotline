@@ -184,6 +184,51 @@ pub(super) fn opening_start(
 pub(super) const PHONE_WINDOW: usize = 200;
 /// The most a phone's snapshot or page carries, in bytes of JSON.
 const PHONE_BYTES: usize = 512 * 1024;
+/// The most a desk or owner seat's opening of a thread, or page of older
+/// lines, carries, in bytes of JSON. A capture of a screen is a line of up to
+/// a couple of megabytes, so a window of 400 lines can run past what one
+/// frame may carry (32 MB on the sealed link between desks, its bridge and an
+/// owner's socket) and would never arrive. This is well under all of them,
+/// and a slow desk (a Raspberry Pi) sends it in a moment.
+pub(super) const DESK_BYTES: usize = 8 * 1024 * 1024;
+
+/// Events cut for a desk or owner seat, newest kept first until
+/// [`DESK_BYTES`] is spent, and always at least the newest. Each event is
+/// measured once, as it is written out, and none past the budget is. True
+/// when older lines were left out, which are then still above.
+pub(super) fn desk_budget(events: Vec<Value>) -> (Vec<Value>, bool) {
+    let total = events.len();
+    let mut used = 0;
+    let mut kept = Vec::new();
+    for event in events.into_iter().rev() {
+        used += json_len(&event);
+        if used > DESK_BYTES && !kept.is_empty() {
+            break;
+        }
+        kept.push(event);
+    }
+    let cut = kept.len() < total;
+    kept.reverse();
+    (kept, cut)
+}
+
+/// The length of an event's JSON, counted as it is written and not kept.
+fn json_len(event: &Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // Writing a `Value` to a sink that cannot fail does not fail.
+    let _ = serde_json::to_writer(&mut count, event);
+    count.0
+}
 
 /// Events cut for a phone, newest kept first until the budget is spent:
 /// what a page of older lines or a window comes to on a phone's link.
@@ -228,34 +273,44 @@ fn phone_room(events: Vec<Value>, window: usize) -> Vec<Value> {
     settings
 }
 
-/// A stream's opening lines as this socket is sent them. A phone gets a
-/// window of `window` lines (or [`PHONE_WINDOW`]), cut and within budget;
-/// on the room, every live setting besides (see [`phone_room`]).
+/// A stream's opening lines as this socket is sent them, and whether older
+/// lines were left out for [`DESK_BYTES`]. A phone gets a window of `window`
+/// lines (or [`PHONE_WINDOW`]), cut and within budget; on the room, every
+/// live setting besides (see [`phone_room`]). A desk or owner seat gets a
+/// tape's last lines, and a thread's within [`DESK_BYTES`].
 pub(super) fn snapshot_shaped(
     events: Vec<Value>,
     stream: &StreamId,
     phone: bool,
     window: Option<usize>,
     threads2: bool,
-) -> Vec<Value> {
+) -> (Vec<Value>, bool) {
     let events = public_snapshot(events, stream, threads2);
     if !phone {
         // The desk and its owner device open a tape on its last lines and
         // page back with `tape.page`; a whole tape is too much to draw.
-        if matches!(stream, StreamId::Tape(_)) && events.len() > DESK_TAPE_WINDOW {
+        let events = if matches!(stream, StreamId::Tape(_)) && events.len() > DESK_TAPE_WINDOW {
             let skip = window_start(&events, DESK_TAPE_WINDOW);
-            return events.into_iter().skip(skip).collect();
-        }
-        return events;
+            events.into_iter().skip(skip).collect()
+        } else {
+            events
+        };
+        // The threads whose lines can carry a capture of a screen.
+        return match stream {
+            StreamId::Tape(_) | StreamId::Side(_) | StreamId::Run(_) | StreamId::Job(_) => {
+                desk_budget(events)
+            }
+            _ => (events, false),
+        };
     }
     let window = window.unwrap_or(PHONE_WINDOW).min(PHONE_WINDOW);
     if *stream == StreamId::Room {
-        return phone_room(events, window);
+        return (phone_room(events, window), false);
     }
     let skip = if matches!(stream, StreamId::Tape(_)) {
         window_start(&events, window)
     } else {
         events.len().saturating_sub(window)
     };
-    phone_budget(events.into_iter().skip(skip).collect())
+    (phone_budget(events.into_iter().skip(skip).collect()), false)
 }

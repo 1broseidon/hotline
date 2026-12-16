@@ -484,8 +484,12 @@ export type Commands = {
  * was never written down — a streaming delta — and `removed` is a tombstone.
  */
 export type Handlers<Item, Ephemeral = never> = {
-	/** The whole of what is watched: a list, or for a view sent whole (`{"inbox": id}`) the one object, as it came. */
-	snapshot(items: Item[]): void;
+	/**
+	 * The whole of what is watched: a list, or for a view sent whole (`{"inbox": id}`) the one object, as it came.
+	 * `more` is true when the desk left a thread's older lines out to keep the snapshot within its budget; a desk
+	 * before that budget never says so.
+	 */
+	snapshot(items: Item[], more?: boolean): void;
 	event(item: Item): void;
 	ephemeral?(frame: Ephemeral): void;
 	removed?(id: string): void;
@@ -795,7 +799,7 @@ export class Wire {
 				const items = frame["snapshot"];
 				sub.rosterCatalogs?.clear();
 				// A view sent whole (an inbox) is one object, not a list: it is handed on as it came.
-				sub.handlers.snapshot(Array.isArray(items) ? items.map((item) => restoreRosterCatalogs(sub, item)) : (items as unknown[]));
+				sub.handlers.snapshot(Array.isArray(items) ? items.map((item) => restoreRosterCatalogs(sub, item)) : (items as unknown[]), frame["more"] === true);
 			} else if ("event" in frame) sub.handlers.event(restoreRosterCatalogs(sub, frame["event"]));
 			else if ("ephemeral" in frame) sub.handlers.ephemeral?.(frame["ephemeral"]);
 			else if ("removed" in frame) {

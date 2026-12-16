@@ -1,6 +1,8 @@
 //! Subscriptions: a stream's snapshot, its events and its live deltas.
 
-use super::phone::{PHONE_WINDOW, link_as_sent, opening_start, phone_event, snapshot_shaped};
+use super::phone::{
+    PHONE_WINDOW, desk_budget, link_as_sent, opening_start, phone_event, snapshot_shaped,
+};
 use super::seat::Seat;
 use super::socket::{FORBIDDEN, Outbox, Refused, UNKNOWN_TEAMMATE, UNREADABLE, reply};
 use super::{Agents, RoomHandle, roster, schedules, send};
@@ -356,6 +358,20 @@ pub(super) fn thread_page(
     json!({ "events": page, "more": more })
 }
 
+/// A page as a desk or owner seat is sent it: within the budget its opening
+/// has (see [`desk_budget`]), the newest lines kept, and `more` when lines
+/// were left out, since they are still above.
+pub(super) fn desk_page(mut page: Value) -> Value {
+    if let Some(events) = page.get_mut("events").and_then(Value::as_array_mut) {
+        let (kept, cut) = desk_budget(std::mem::take(events));
+        *events = kept;
+        if cut {
+            page["more"] = Value::Bool(true);
+        }
+    }
+    page
+}
+
 async fn stream_events(
     id: i64,
     stream: StreamId,
@@ -382,14 +398,19 @@ async fn stream_events(
         _ => None,
     };
     let scope = delta_scope(&stream);
+    // A snapshot whose older lines were left out for its budget says so, so
+    // the window offers them however few lines it opened with. Only then:
+    // every other snapshot is the frame it has always been.
     let snapshot = |events, window| {
         let window = if phone() { window } else { None };
-        snapshot_shaped(events, &stream, phone(), window, sender.threads2())
+        let (events, more) = snapshot_shaped(events, &stream, phone(), window, sender.threads2());
+        let mut frame = json!({ "sub": id, "snapshot": events });
+        if more {
+            frame["more"] = Value::Bool(true);
+        }
+        frame
     };
-    if !send(
-        &sender,
-        json!({ "sub": id, "snapshot": snapshot(initial, window) }),
-    ) {
+    if !send(&sender, snapshot(initial, window)) {
         return;
     }
 
@@ -423,7 +444,7 @@ async fn stream_events(
                         return;
                     };
                     events = following;
-                    if !send(&sender, json!({ "sub": id, "snapshot": snapshot(current, None) })) {
+                    if !send(&sender, snapshot(current, None)) {
                         return;
                     }
                 }

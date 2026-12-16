@@ -1236,6 +1236,16 @@ async fn answered(
                             page
                         })
                 }
+                // And for a desk or owner seat, within the budget its
+                // opening has: a page of captures would otherwise outgrow
+                // what one frame may carry.
+                (Command::TapePage { .. } | Command::ThreadPage { .. }, _)
+                    if seat != Seat::Phone && !sender.lean() =>
+                {
+                    commands::run(command, log, room, parts)
+                        .await
+                        .map(super::subscribe::desk_page)
+                }
                 // Why a harness is unavailable can name the machine's
                 // accounts and folders. That is the owner's to read; a
                 // companion sees that it is unavailable, not why.

@@ -183,8 +183,10 @@ impl Call {
                 .unwrap_or(default)
         };
         Shown {
-            overwrite: (self.tool == "write").then(|| flag("overwrite", true)),
-            replace_all: (self.tool == "edit").then(|| flag("replace_all", false)),
+            overwrite: (self.tool == "write")
+                .then(|| flag("overwrite", crate::tools::WRITE_OVERWRITES)),
+            replace_all: (self.tool == "edit")
+                .then(|| flag("replace_all", crate::tools::EDIT_REPLACES_ALL)),
             text: if shell {
                 self.text("command").unwrap_or_default()
             } else {
@@ -339,6 +341,43 @@ mod tests {
         let mut odd = call.rpc(&id, None);
         odd["params"]["_meta"] = json!("machine");
         assert_eq!(read(odd), Err(INVALID.into()));
+    }
+
+    /// What a card says a write or an edit does when the call leaves its
+    /// flag out is what the tool then does.
+    #[tokio::test]
+    async fn a_card_shows_the_flags_the_file_tools_take_when_none_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let workspace =
+            crate::tools::Workspace::open(root.clone(), Reach::Workspace, root.join(".overflow"))
+                .unwrap();
+        std::fs::write(root.join("a.txt"), "one one").unwrap();
+        let write = json!({"path": "a.txt", "content": "two two"});
+        assert_eq!(
+            Call::new("write", &write).unwrap().shown(None).overwrite,
+            Some(true)
+        );
+        crate::tools::call_file_tool(&workspace, "write", write)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "two two"
+        );
+        let edit = json!({"path": "a.txt", "old_text": "two", "new_text": "three"});
+        assert_eq!(
+            Call::new("edit", &edit).unwrap().shown(None).replace_all,
+            Some(false)
+        );
+        // Two matches, and only one may change.
+        assert!(
+            crate::tools::call_file_tool(&workspace, "edit", edit)
+                .await
+                .unwrap()
+                .is_err()
+        );
     }
 
     #[test]

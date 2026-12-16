@@ -35,6 +35,11 @@ const MAX_PATTERN_CHARS: usize = 1_000;
 /// An absurd ceiling, not a working limit: a teammate writing source and notes
 /// never hits it, and a call that does is a mistake we refuse to land.
 const MAX_WRITE_BYTES: usize = 64 * 1024 * 1024;
+/// What `write` and `edit` do when the call leaves the flag out: a write
+/// replaces a file that is there, and an edit changes one match. A card on
+/// another desk shows the same (`hands::Call::shown`).
+pub const WRITE_OVERWRITES: bool = true;
+pub const EDIT_REPLACES_ALL: bool = false;
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
 struct WorkspaceInner {
@@ -975,7 +980,7 @@ impl Workspace {
         }
         let (place, relative) = self.writable_path(&args.path)?;
         let before = self.read_optional(place, &relative)?;
-        if before.is_some() && !args.overwrite.unwrap_or(true) {
+        if before.is_some() && !args.overwrite.unwrap_or(WRITE_OVERWRITES) {
             return Err(ToolError::new(format!(
                 "{} already exists and overwrite is false.",
                 args.path
@@ -1008,7 +1013,7 @@ impl Workspace {
                 args.path
             )));
         }
-        let replace_all = args.replace_all.unwrap_or(false);
+        let replace_all = args.replace_all.unwrap_or(EDIT_REPLACES_ALL);
         if matches > 1 && !replace_all {
             return Err(ToolError::new(format!(
                 "old_text occurs {matches} times in {}; provide more context or set replace_all.",

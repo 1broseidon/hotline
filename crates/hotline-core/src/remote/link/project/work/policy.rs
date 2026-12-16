@@ -33,10 +33,12 @@ pub(super) struct Change {
 
 impl Saved {
     pub(super) fn read(root: &Path, bound: Bound) -> Result<Self, String> {
-        let (admission, unread) = match bound {
-            Bound::Admission(admission) => (Some(admission), false),
-            Bound::NoSpace => (None, false),
-            Bound::Unread => (None, true),
+        let admission = match bound {
+            Bound::Admission(admission) => Some(admission),
+            Bound::NoSpace => None,
+            // A desk in a Space whose list cannot be read has no choice it
+            // can prove, whatever the file says or whether it is there.
+            Bound::Unread => return Err(UNREADABLE.into()),
         };
         let mut saved: Self = match crate::credentials::private_read(&root.join(FILE)) {
             Ok(file) => match serde_json::from_reader(file) {
@@ -56,13 +58,9 @@ impl Saved {
             }
             Err(_) => return Err(UNREADABLE.into()),
         };
-        if saved.admission.is_some() && unread {
-            // A temporarily unavailable list must not erase a durable binding.
-            // A desk that left its Space has none to keep, and is let go of
-            // it below as a desk that moved to another Space is.
-            return Err(UNREADABLE.into());
-        }
         if saved.admission != admission {
+            // A desk that left its Space has no binding to keep, and is let
+            // go of it here as a desk that moved to another Space is.
             // A legacy file cannot prove which Space made this choice.
             // An old Never stays in force. Never carry an unbound Always into a Space.
             saved.changes.clear();
@@ -260,6 +258,31 @@ mod tests {
                 .unwrap()
                 .mode,
             DeskMode::Always
+        );
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_read_refuses_before_any_file_or_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        // No file yet: no default Ask, and nothing written.
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Unread).err().as_deref(),
+            Some(UNREADABLE)
+        );
+        assert!(!tmp.path().join(FILE).exists());
+        // A choice bound to no Space is not accepted either, nor rewritten.
+        let unbound = br#"{"mode":"always","changes":[]}"#;
+        atomic_write(&tmp.path().join(FILE), unbound).unwrap();
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Unread).err().as_deref(),
+            Some(UNREADABLE)
+        );
+        assert_eq!(fs::read(tmp.path().join(FILE)).unwrap(), unbound);
+        // A file that is no setting is not read as Never under Unread.
+        atomic_write(&tmp.path().join(FILE), b"torn").unwrap();
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Unread).err().as_deref(),
+            Some(UNREADABLE)
         );
     }
 

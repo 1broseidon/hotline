@@ -816,15 +816,17 @@ async fn an_unconfirmed_delivery_never_fires_again_after_restart() {
     job.operator_created = true;
     job.reminder = Some(true);
     room::append_schedule(&log, &job).unwrap();
-    assert!(claim_slot(&room, &job));
+    assert!(claim_slot(&room, &job).unwrap());
     room.remind(&job).unwrap();
     // No finish. The post may have landed, even if an error followed.
-    retry(&room, &job, "interrupted");
+    missed(&room, &job, Missed::Unsure("interrupted".into()));
     drop(room);
     let opened = Log::open(log.root());
     let room = Room::new(opened.clone(), Arc::new(super::super::tests::DeskKeys));
     let current = room::schedules(&opened);
     assert_eq!(current[0].dispatching, Some(job.next_at));
+    // What the Schedules list reads to say it stopped before confirming.
+    assert_eq!(entry(current[0].clone()).dispatching, Some(job.next_at));
     assert_eq!(due(&room, &current, now_ms()).len(), 0);
     fire(&room, job.clone());
     assert_eq!(
@@ -835,4 +837,47 @@ async fn an_unconfirmed_delivery_never_fires_again_after_restart() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn a_reminder_refused_before_its_line_is_written_waits_and_then_fires_once() {
+    use crate::log::StreamId;
+    let log = super::super::tests::scratch("refused-before-delivery");
+    super::super::tests::enrol(&log, &super::super::tests::persona("ada"));
+    let room = Room::new(log.clone(), Arc::new(super::super::tests::DeskKeys));
+    let chat = StreamId::Tape("ada".into());
+    log.append(
+        &chat,
+        &serde_json::json!({"kind":"user","id":"hello","ts":1,"text":"Hello"}),
+    )
+    .unwrap();
+    // A chat with both its old flat file and a first segment refuses every
+    // write before a byte is written.
+    let flat = crate::paths::transcript_path(log.root(), "ada");
+    std::fs::write(&flat, "").unwrap();
+    let mut job = calendar_job("refused", calendar("12:00", "daily"), now_ms() - 1);
+    job.persona_id = "ada".into();
+    job.operator_created = true;
+    job.reminder = Some(true);
+    room::append_schedule(&log, &job).unwrap();
+    let posts = || {
+        log.load(&chat)
+            .iter()
+            .filter(|e| e["scheduled"]["jobId"] == job.id)
+            .count()
+    };
+    let before = now_ms();
+    fire(&room, job.clone());
+    let waiting = room::schedules(&log).remove(0);
+    assert_eq!(waiting.dispatching, None, "nothing was delivered");
+    assert!(waiting.next_at >= before + RETRY_WAIT);
+    assert_eq!(posts(), 0);
+
+    std::fs::remove_file(&flat).unwrap();
+    let mut due = waiting;
+    due.next_at = now_ms() - 1;
+    room::append_schedule(&log, &due).unwrap();
+    fire(&room, due);
+    assert_eq!(posts(), 1);
+    assert_eq!(room::schedules(&log)[0].dispatching, None);
 }

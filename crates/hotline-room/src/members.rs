@@ -56,10 +56,12 @@ pub const KIND: &str = "space_member";
 /// The room-stream kind of a pinned root; its event id is
 /// `space_root:<Space id>`, so a Space id keeps its root after a leave.
 pub const ROOT_KIND: &str = "space_root";
+/// The `subject.id` of the setting that chooses the Space's Relay, one
+/// record a choice, each counting one past the last. A choice's record id
+/// is also the namespace for the registrations it authorizes.
+pub const RELAY: &str = "space-relay-v1";
 /// The `subject.id` of the setting that says whether the Space's desks'
 /// teammates may reach each other. Its value is `ext.on`.
-/// The record ID is also the namespace for the registrations it authorizes.
-pub const RELAY: &str = "space-relay-v1";
 pub const COMMS: &str = "comms";
 pub const DESKS_MAX: usize = 16;
 pub const DEVICES_MAX: usize = 16;
@@ -291,6 +293,11 @@ fn shaped(record: &SpaceMemberRecord, space: &str) -> bool {
                     && record.ext.contains_key("keeps")
                     && record.seq == 0
             }
+            // The two settings there are: any other id would only be a way
+            // to fill the list with records that outlast their signer. These
+            // two do as well: every comms change and every Relay choice is a
+            // record kept for good, counted against RECORDS_MAX with the
+            // admissions.
             SpaceMemberType::Setting => {
                 (subject.id == COMMS
                     || (subject.id == RELAY

@@ -11,6 +11,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 const CHANGED: &str = "The Space or its Relay changed. Review the choice again.";
 const UNAVAILABLE: &str = "This desk needs a public HTTPS address and Remote turned on.";
+/// A Relay choice refused at the list's cap. Every choice stays on the list
+/// for good, so removing a desk or a device is not the way to make room.
+const NO_ROOM: &str = "This Space’s member list is full, and every Relay choice stays on it for good, so this one could not be recorded. The Relay stays as it is.";
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct Choice {
@@ -145,6 +148,14 @@ pub(super) struct Registration {
     pub host: client::PairedDesk,
 }
 
+/// The name a member desk registers under at the Relay a choice names:
+/// `s/{choice}/{admission}/relay/{desk}`. It keeps a recognizable
+/// `/relay/<desk>` suffix for older readers, and its `s/` prefix is one a
+/// legacy (bare desk id) control can never claim.
+fn registration_name(revision: &str, desk: &Member) -> String {
+    format!("s/{revision}/{}/relay/{}", desk.admission, desk.subject.id)
+}
+
 impl Choice {
     fn registration(&self, desk: &Member) -> Option<Registration> {
         let route = self.host.as_ref()?;
@@ -152,9 +163,7 @@ impl Choice {
         if desk.admission == route.admission || !relay::valid_desk(&desk.subject.id) {
             return None;
         }
-        // A route has a recognizable /relay/<desk> suffix for older readers.
-        // The prefix is unclaimable by a legacy (bare desk ID) control.
-        let name = format!("s/{revision}/{}/relay/{}", desk.admission, desk.subject.id);
+        let name = registration_name(revision, desk);
         Some(Registration {
             revision: revision.into(),
             name: name.clone(),
@@ -267,13 +276,17 @@ impl Remote {
         {
             return Err(CHANGED.into());
         }
-        let revision = list::record_id(&record);
-        let (_, change) = self.apply(record)?;
+        // Once the list has stored this record the choice is made: a later
+        // choice another member signed meanwhile is that member's to report,
+        // and saying CHANGED here would ask the person to sign again.
+        let (_, change) = self.apply(record).map_err(|error| {
+            if error == list::FULL {
+                NO_ROOM.to_string()
+            } else {
+                error
+            }
+        })?;
         self.members_changed(&change);
-        let after = self.relay_choice();
-        if after.revision != revision || after.host.as_ref() != route {
-            return Err(CHANGED.into());
-        }
         Ok(())
     }
 
@@ -394,11 +407,7 @@ impl Remote {
         let drain = state.relay.drain.as_ref()?;
         if !drain.host
             || drain.cancel.is_cancelled()
-            || name
-                != format!(
-                    "s/{}/{}/relay/{}",
-                    drain.revision, desk.admission, desk.subject.id
-                )
+            || name != registration_name(&drain.revision, desk)
         {
             return None;
         }

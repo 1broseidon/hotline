@@ -219,27 +219,33 @@ fn safety_path(root: &Path) -> PathBuf {
     path
 }
 
-/// Keeps the newest [`SAFETY_KEPT`] backups made before a restore, by name,
-/// which sorts by when they were made.
+/// Keeps the newest [`SAFETY_KEPT`] backups made before a restore.
 fn prune_safety(root: &Path) {
-    let Ok(entries) = fs::read_dir(root.join(BACKUPS_DIR)) else {
+    keep_newest(&root.join(BACKUPS_DIR), SAFETY_PREFIX, SAFETY_KEPT, &[]);
+}
+
+/// Deletes all but the newest `keep` backups in `dir` whose names start
+/// with `prefix`, newest by when each was written, since a name need not
+/// sort by time. One named in `spare` is never deleted, whatever its age.
+pub(crate) fn keep_newest(dir: &Path, prefix: &str, keep: usize, spare: &[PathBuf]) {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut safety: Vec<PathBuf> = entries
+    let mut made: Vec<(std::time::SystemTime, PathBuf)> = entries
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with(SAFETY_PREFIX) && name.ends_with(&format!(".{EXTENSION}"))
-                })
+        .filter(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name.starts_with(prefix) && name.ends_with(&format!(".{EXTENSION}"))
+            })
         })
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
-    safety.sort();
-    let extra = safety.len().saturating_sub(SAFETY_KEPT);
-    for path in safety.into_iter().take(extra) {
-        let _ = fs::remove_file(path);
+    made.sort();
+    let extra = made.len().saturating_sub(keep);
+    for (_, path) in made.into_iter().take(extra) {
+        if !spare.contains(&path) {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 

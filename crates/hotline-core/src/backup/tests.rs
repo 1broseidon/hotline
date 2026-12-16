@@ -3199,3 +3199,33 @@ fn a_live_restore_requires_teammates_during_staging_and_application() {
     assert!(apply(log.root(), &held).unwrap().is_none());
     assert!(!pending(log.root()));
 }
+
+#[test]
+fn only_the_newest_backups_of_a_kind_are_kept_and_a_spared_one_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = |name: &str, hours_ago: u64| {
+        let path = dir.path().join(name);
+        fs::write(&path, b"backup").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(hours_ago * 3600);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+        path
+    };
+    // Names that do not sort by time: the age is what counts.
+    let oldest = made("before-home-f0.hotlinebackup", 50);
+    let old = made("before-home-e1.hotlinebackup", 40);
+    let newer = made("before-home-a2.hotlinebackup", 30);
+    let newest = made("before-home-03.hotlinebackup", 1);
+    let middle = made("before-home-b4.hotlinebackup", 20);
+    let other = made("Hotline-backup-desk.hotlinebackup", 60);
+    let unrelated = made("before-home-notes.txt", 60);
+    keep_newest(dir.path(), "before-home-", 3, std::slice::from_ref(&oldest));
+    for kept in [&oldest, &newer, &middle, &newest, &other, &unrelated] {
+        assert!(kept.exists(), "{} was deleted", kept.display());
+    }
+    assert!(!old.exists());
+}

@@ -487,17 +487,85 @@ fn should_consider(log: &Log, job: &ScheduledJob) -> bool {
 
 /// The jobs to fire at `now`: none while the desk is held after a restore of
 /// a file it did not make (`session/restored.rs`); the person's letting go
-/// wakes the clock.
+/// wakes the clock. A teammate a reviewed move names waits too ([`MoveHold`]).
 pub(super) fn due(room: &Room, jobs: &[ScheduledJob], now: i64) -> Vec<ScheduledJob> {
     if room.held_after_restore() {
         return Vec::new();
     }
     jobs.iter()
         .filter(|job| {
-            job.final_firing.is_none() && job.next_at <= now && should_consider(&room.log, job)
+            job.final_firing.is_none()
+                && job.next_at <= now
+                && should_consider(&room.log, job)
+                && !room.held_for_move(&job.persona_id)
         })
         .cloned()
         .collect()
+}
+
+/// The teammates a person is reviewing a move of. The reviewed plan names
+/// each of their jobs with its times and each memory as it is, so what the
+/// desk would do by itself for them waits: their schedules do not fire and
+/// the idle sweep leaves their chapters, memory and archiving alone. Only
+/// what starts by itself waits; the person's own words still go through,
+/// and a change they make needs a new review. The hold ends when the move
+/// is started or cancelled, when another review replaces it, and when the
+/// same window an owner's approval of the plan has runs out. It is held in
+/// memory only, so a restart ends it.
+pub(crate) struct MoveHold {
+    plan: String,
+    ids: Vec<String>,
+    window: crate::remote::ConsentWindow,
+}
+
+impl Room {
+    /// Holds these teammates' own work for the reviewed `plan`, in place of
+    /// any earlier review's hold. The loop sweep is shut out while it is
+    /// set, so no sweep that looked before can write after.
+    pub(crate) fn hold_for_move(
+        &self,
+        plan: &str,
+        ids: &[String],
+        window: crate::remote::ConsentWindow,
+    ) {
+        let _loops = lock(&self.loops_lock);
+        *lock(&self.move_hold) = Some(MoveHold {
+            plan: plan.to_string(),
+            ids: ids.to_vec(),
+            window,
+        });
+        // An earlier review's teammates may have work due.
+        self.schedule_changed.notify_one();
+    }
+
+    /// Lets the held teammates' work go on once `plan` started or was
+    /// cancelled. Another review's hold is left as it is.
+    pub(crate) fn release_move_hold(&self, plan: &str) {
+        let mut hold = lock(&self.move_hold);
+        if hold.as_ref().is_some_and(|held| held.plan == plan) {
+            *hold = None;
+            self.schedule_changed.notify_one();
+        }
+    }
+
+    /// Whether a reviewed move holds this teammate's own work now. A hold
+    /// whose window ran out is gone; the clock finds what waited on its
+    /// next look.
+    pub(crate) fn held_for_move(&self, persona_id: &str) -> bool {
+        let mut hold = lock(&self.move_hold);
+        if hold.as_ref().is_some_and(|held| held.window.expired()) {
+            *hold = None;
+        }
+        hold.as_ref()
+            .is_some_and(|held| held.ids.iter().any(|id| id == persona_id))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sleep_through_move_hold(&self) {
+        if let Some(held) = lock(&self.move_hold).as_mut() {
+            held.window.simulate_sleep();
+        }
+    }
 }
 
 /// Starts the clock. One task for the whole room, holding it weakly so the
@@ -530,7 +598,11 @@ pub(super) fn start(room: Weak<Room>, changed: Arc<Notify>) {
             }
             let wait = jobs
                 .iter()
-                .filter(|job| job.final_firing.is_none() && should_consider(&room.log, job))
+                .filter(|job| {
+                    job.final_firing.is_none()
+                        && should_consider(&room.log, job)
+                        && !room.held_for_move(&job.persona_id)
+                })
                 .map(|job| job.next_at.saturating_sub(now))
                 .min()
                 .map_or(LOOK_AGAIN, |ms| Duration::from_millis(ms as u64))
@@ -574,21 +646,36 @@ enum Slot {
 
 /// Claim the exact slot before posting or queuing anything. An unresolved
 /// claim survives a crash, a failed advancement write, or another move.
-/// Only finish() of the current dispatch may clear it.
-fn claim_slot(room: &Room, expected: &ScheduledJob) -> bool {
+/// Only finish() of the current dispatch, or retry() of a firing that
+/// provably reached nobody, may clear it. Answers whether the slot is this
+/// firing's now; an error is a claim that could not be made durable, with
+/// nothing delivered yet.
+fn claim_slot(room: &Room, expected: &ScheduledJob) -> Result<bool, String> {
     let _mutations = lock(&room.schedule_mutations);
     let Some(mut job) = room::schedules(&room.log)
         .into_iter()
         .find(|j| j == expected)
     else {
-        return false;
+        return Ok(false);
     };
     if job.dispatching.is_some() || job.final_firing.is_some() || job.paused_on_move == Some(true) {
-        return false;
+        return Ok(false);
     }
     job.dispatching = Some(job.next_at);
-    room::append_schedule(&room.log, &job).is_ok()
-        && room.log.sync(&crate::log::StreamId::Room).is_ok()
+    room::append_schedule(&room.log, &job)?;
+    room.log
+        .sync(&crate::log::StreamId::Room)
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+/// Why a claimed firing did not run.
+#[derive(Debug)]
+pub(super) enum Missed {
+    /// Refused before any of it was written or handed to an agent.
+    Before(String),
+    /// Its words may already be on the chat or its thread.
+    Unsure(String),
 }
 
 /// Fires one due job: a reminder is posted, any other job's firing is handed
@@ -601,6 +688,11 @@ fn fire(room: &Arc<Room>, job: ScheduledJob) {
     let Ok(_working) = room.working() else {
         return;
     };
+    // A review sets its hold while it holds the room idle, so a job found
+    // due before it began is caught here.
+    if room.held_for_move(&job.persona_id) {
+        return;
+    }
     let Some(current) = room::schedules(&room.log)
         .into_iter()
         .find(|living| living.id == job.id && living.final_firing.is_none())
@@ -624,18 +716,36 @@ fn fire(room: &Arc<Room>, job: ScheduledJob) {
         finish(room, &current.id, Slot::TooLate);
         return;
     }
-    if !claim_slot(room, &current) {
-        return;
+    match claim_slot(room, &current) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => return retry(room, &current, &error),
     }
     let ran = if current.reminder == Some(true) {
         room.remind(&current).map(|()| true)
     } else {
-        room.fire_job(&current)
+        // The firing's prompt is on its thread before its agent is handed
+        // it, so a failure after that may have been seen.
+        room.fire_job(&current).map_err(Missed::Unsure)
     };
     match ran {
         Ok(true) => finish(room, &current.id, Slot::Ran),
         Ok(false) => finish(room, &current.id, Slot::Overlapped),
-        Err(error) => retry(room, &current, &error),
+        Err(why) => missed(room, &current, why),
+    }
+}
+
+/// A firing that reached nobody tries again later. One that may have been
+/// delivered is never repeated by itself: its claim stays, the job stays
+/// paused, and the Schedules list says it stopped before it could confirm
+/// its last run.
+pub(super) fn missed(room: &Room, job: &ScheduledJob, why: Missed) {
+    match why {
+        Missed::Before(error) => retry(room, job, &error),
+        Missed::Unsure(error) => eprintln!(
+            "a scheduled job for {} may have run and stays paused: {error}",
+            job.persona_id
+        ),
     }
 }
 
@@ -645,6 +755,9 @@ fn write_or_log(result: Result<(), String>) {
     }
 }
 
+/// A firing that provably reached nobody: its own claim comes off, and the
+/// job waits [`RETRY_WAIT`] before it fires again. Any other claim is left
+/// as it is.
 fn retry(room: &Room, job: &ScheduledJob, error: &str) {
     eprintln!(
         "a scheduled job for {} could not fire: {error}",
@@ -657,10 +770,10 @@ fn retry(room: &Room, job: &ScheduledJob, error: &str) {
     else {
         return;
     };
-    if retry.dispatching.is_some() {
-        // Delivery may have succeeded before the error was observed.
+    if retry.dispatching.is_some_and(|slot| slot != job.next_at) {
         return;
     }
+    retry.dispatching = None;
     retry.next_at = now_ms().saturating_add(RETRY_WAIT);
     write_or_log(room::append_schedule(&room.log, &retry));
 }
@@ -1007,15 +1120,26 @@ impl Room {
 
     /// A plain reminder: its words, posted to the chat as the teammate's,
     /// stamped with the job. Nothing is asked of any agent.
-    fn remind(&self, job: &ScheduledJob) -> Result<(), String> {
-        self.post(
-            &job.persona_id,
-            &ThreadId::dm(&job.persona_id),
-            Post {
-                scheduled: Some(run_of(job)),
-                ..Post::words(&job.prompt)
-            },
-        )
+    ///
+    /// The reminder is its one line: `post` writes it before anything else
+    /// and does nothing more when that write fails. So a line that is not
+    /// on the chat after an error was never seen, and one that is may have
+    /// been.
+    fn remind(&self, job: &ScheduledJob) -> Result<(), Missed> {
+        let post = Post {
+            scheduled: Some(run_of(job)),
+            ..Post::words(&job.prompt)
+        };
+        let line = post.id.clone();
+        let chat = crate::log::StreamId::Tape(job.persona_id.clone());
+        self.post(&job.persona_id, &ThreadId::dm(&job.persona_id), post)
+            .map_err(|error| {
+                if self.log.contains(&chat, &line) {
+                    Missed::Unsure(error)
+                } else {
+                    Missed::Before(error)
+                }
+            })
     }
 
     /// Notes a job's post on its record, for the listing.

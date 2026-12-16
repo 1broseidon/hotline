@@ -877,6 +877,9 @@ pub struct Room {
     /// fire never holds this across its session start or prompt: it takes the
     /// lock only when it is ready to re-fold and append the next durable word.
     schedule_mutations: Mutex<()>,
+    /// The teammates a reviewed move names, whose own work waits until it
+    /// starts (`schedule::MoveHold`).
+    move_hold: Mutex<Option<schedule::MoveHold>>,
     /// The collaboration grants, and the cards waiting to give one.
     peers: peers::Peers,
     /// The side threads that are live: second conversations with a teammate.
@@ -1186,6 +1189,7 @@ impl Room {
             deltas: broadcast::channel(BROADCAST_DEPTH).0,
             schedule_changed: Arc::new(Notify::new()),
             schedule_mutations: Mutex::new(()),
+            move_hold: Mutex::new(None),
             peers: peers::Peers::default(),
             sides: sides::Sides::default(),
             voice_questions: Mutex::new(HashMap::new()),

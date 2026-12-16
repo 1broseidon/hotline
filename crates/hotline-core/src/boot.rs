@@ -23,6 +23,9 @@ use crate::wire::{Agents, Door, Parts};
 use std::path::Path;
 use std::sync::Arc;
 
+/// Why a desk whose Space could not be settled did not open, and what to do.
+const UNSETTLED: &str = "this desk's room could not be read whole, so Hotline stopped before joining its Space. Opening Hotline again usually repairs it: a change cut off by a crash is left out as the room opens.";
+
 /// How `hotline serve` differs from the app's desk.
 pub struct Served {
     /// Whether the room opens; without it the server runs only a relay.
@@ -78,23 +81,25 @@ pub async fn boot(
     // The real desk looks at its agents' models and sign-in as it starts,
     // quietly, so the picker never waits on them.
     if let Some(desk) = &desk {
-        // Settling the Space reads the room strictly and writes to it. A
-        // crash in the middle of an append leaves a torn last line, which
-        // that read refuses and which holds the room read-only for the run
-        // (`load_home_fence`). The desk still opens: it stays out of any
-        // Space, and starting or joining one goes on refusing.
+        // Settling the Space reads the room strictly and may write to it.
+        // A desk that cannot is not opened at all: the member list it would
+        // run on is not whole, so nothing here may admit, listen, dial or
+        // fall back to a route by it. A crash in the middle of an append
+        // leaves a torn last line, which holds the room read-only for this
+        // run (`load_home_fence`); opening the desk has already left that
+        // line out (`Room::settle` compacts the room), so the next start
+        // reads the room whole.
         let installed = root
             .join("remote.json")
             .try_exists()
             .map_err(|error| error.to_string())?;
-        if let Err(error) = crate::spaces::bootstrap(
+        crate::spaces::bootstrap(
             &desk.log,
             served.is_some(),
             installed,
             &crate::remote::desktop_name(),
-        ) {
-            eprintln!("[startup] this desk's Space was not settled: {error}");
-        }
+        )
+        .map_err(|error| format!("{UNSETTLED} ({error})"))?;
         desk.look_at_agents();
         // And at the models it knows: models.dev and the providers' own
         // lists, when the last look is half a day old.
@@ -177,27 +182,158 @@ mod tests {
         assert_eq!(std::fs::read(root.join("remote.json")).unwrap(), broken);
     }
 
-    /// A crash in the middle of an append leaves the room's last line torn,
-    /// and settling the Space fails over it. The desk still opens.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_room_with_a_torn_last_line_still_boots() {
+    /// A runtime of a boot's own: shutting it down ends everything that
+    /// boot started, as quitting the app does, before the next one opens.
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    fn tear(root: &Path) {
+        let mut room = std::fs::OpenOptions::new()
+            .append(true)
+            .open(root.join("room.jsonl"))
+            .unwrap();
+        std::io::Write::write_all(
+            &mut room,
+            br#"{"kind":"persona","id":"torn","backendId":"cur"#,
+        )
+        .unwrap();
+    }
+
+    fn room_reads_whole(root: &Path) -> bool {
+        crate::log::Log::open(root)
+            .try_load_strict(&crate::log::StreamId::Room)
+            .is_ok()
+    }
+
+    /// A crash in the middle of an append leaves the room's last line torn.
+    /// The first start cannot settle a Space over it and stops, saying so;
+    /// opening the desk has already left that line out, so the next start
+    /// opens.
+    #[test]
+    fn a_room_with_a_torn_last_line_stops_the_boot_and_the_next_start_opens() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let held = RoomLock::take(root).unwrap();
         std::fs::write(
             root.join("room.jsonl"),
-            concat!(
-                r#"{"kind":"setting","id":"theme","value":"dark"}"#,
-                "\n",
-                r#"{"kind":"persona","id":"torn","backendId":"cur"#,
-            ),
+            concat!(r#"{"kind":"setting","id":"theme","value":"dark"}"#, "\n"),
         )
         .unwrap();
-        let booted = boot(root, &held, Backend::File, None).await.unwrap();
-        // The room is held read-only for this run, so no Space was chosen
-        // for it on the way up.
-        assert!(crate::spaces::current(&booted.desk.unwrap().log).is_none());
-        std::net::TcpStream::connect(("127.0.0.1", booted.port)).unwrap();
+        tear(root);
+        let first = runtime();
+        let Err(error) = first.block_on(boot(root, &held, Backend::File, None)) else {
+            panic!("the boot went on over a room it could not settle a Space in")
+        };
+        first.shutdown_timeout(std::time::Duration::from_secs(5));
+        assert!(error.starts_with(UNSETTLED), "{error}");
+        assert!(room_reads_whole(root));
+
+        let second = runtime();
+        second.block_on(async {
+            let booted = boot(root, &held, Backend::File, None).await.unwrap();
+            let log = &booted.desk.as_ref().unwrap().log;
+            assert!(crate::spaces::stored(log).is_ok());
+            assert!(!log.move_blocked());
+            std::net::TcpStream::connect(("127.0.0.1", booted.port)).unwrap();
+        });
+        second.shutdown_timeout(std::time::Duration::from_secs(5));
+    }
+
+    /// A desk admitted to its Space, its Relay cleared, whose room the next
+    /// start cannot read whole: the boot stops before Remote opens, so it
+    /// listens for nobody, admits nobody and dials no route, cached or not.
+    /// A room the start could repair opens as it was, the clear and all.
+    #[test]
+    fn an_admitted_desk_whose_room_cannot_be_read_whole_admits_nobody_and_dials_no_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let held = RoomLock::take(root).unwrap();
+        let first = runtime();
+        let listener = first.block_on(async {
+            let booted = boot(root, &held, Backend::File, None).await.unwrap();
+            let log = &booted.desk.as_ref().unwrap().log;
+            crate::spaces::ensure(log).unwrap();
+            let members = booted.remote.found_members().unwrap();
+            assert_eq!(members.desks.len(), 1);
+            let clear = crate::contract::DeskTagChange::ChooseRelay {
+                previous: None,
+                route: None,
+            };
+            booted.remote.desk_tags(Some(&clear), None).unwrap();
+            cleared(&booted);
+            booted.remote.configure(true, "all").await.unwrap();
+            let listener = listening(&booted);
+            std::net::TcpStream::connect(listener).unwrap();
+            listener
+        });
+        first.shutdown_timeout(std::time::Duration::from_secs(5));
+        assert!(std::net::TcpStream::connect(listener).is_err());
+
+        // Torn, and the start cannot write the room to leave the line out.
+        tear(root);
+        let room = root.join("room.jsonl");
+        let mut permissions = std::fs::metadata(&room).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&room, permissions.clone()).unwrap();
+        let second = runtime();
+        let Err(error) = second.block_on(async {
+            let booted = boot(root, &held, Backend::File, None).await;
+            // Nothing came up to listen on the desk's Remote address.
+            assert!(std::net::TcpStream::connect(listener).is_err());
+            booted.map(drop)
+        }) else {
+            panic!("an admitted desk went on over a room it could not read whole")
+        };
+        second.shutdown_timeout(std::time::Duration::from_secs(5));
+        assert!(error.starts_with(UNSETTLED), "{error}");
+        assert!(!room_reads_whole(root));
+
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o600);
+        std::fs::set_permissions(&room, permissions).unwrap();
+        let third = runtime();
+        third.block_on(async {
+            let booted = boot(root, &held, Backend::File, None).await.unwrap();
+            assert!(room_reads_whole(root));
+            cleared(&booted);
+            until_listening(listener).await;
+        });
+        third.shutdown_timeout(std::time::Duration::from_secs(5));
+    }
+
+    /// This desk's Space has a signed Relay choice, and it is a clear: no
+    /// Relay is registered with.
+    fn cleared(booted: &Booted) {
+        let relay = booted
+            .remote
+            .desk_tags(None, None)
+            .unwrap()
+            .space_relay
+            .unwrap();
+        assert!(relay.revision.is_some());
+        assert!(!relay.registered);
+        assert!(booted.remote.status().relay.is_none());
+    }
+
+    /// The loopback address of this desk's Remote listener.
+    fn listening(booted: &Booted) -> std::net::SocketAddr {
+        let endpoint = booted.remote.status().endpoint.unwrap();
+        let port = endpoint.rsplit(':').next().unwrap().parse().unwrap();
+        std::net::SocketAddr::from(([127, 0, 0, 1], port))
+    }
+
+    async fn until_listening(listener: std::net::SocketAddr) {
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(listener).is_ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the Remote listener did not come back");
     }
 
     #[tokio::test(flavor = "multi_thread")]

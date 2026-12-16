@@ -621,8 +621,15 @@ impl Room {
         // link made again can never meet an old Always: one accepted while
         // this waited for the policy lock would have found no record and
         // been saved beside grants not yet forgotten.
+        //
+        // The record goes only once every grant has: an end that could not
+        // read the room whole or write one grant's end keeps it, says why,
+        // and is tried again. A record kept under an earlier admission is
+        // still refused at the door and in a dial, and each refusal ends it
+        // again (`Remote::end_stale_link`), so the desk admitted again never
+        // gets a fresh record beside an Always the end did not take away.
         let forgotten = self.forget_linked_grants(desk_id).await;
-        if record.is_some() {
+        if forgotten.is_ok() && record.is_some() {
             linked::remove(&self.log, desk_id)?;
         }
         // A teammate's `send` to that desk while this waited for the policy
@@ -644,7 +651,8 @@ impl Room {
     }
 
     /// Takes away every Always a teammate of that desk held here, and any
-    /// one of this desk's held for one of theirs.
+    /// one of this desk's held for one of theirs, from the room read whole:
+    /// a room that cannot be read whole is an error, never a partial forget.
     async fn forget_linked_grants(&self, desk_id: &str) -> Result<(), String> {
         let _held = self.policy_updates.lock().await;
         super::consent::forget_where(&self.log, |id| {

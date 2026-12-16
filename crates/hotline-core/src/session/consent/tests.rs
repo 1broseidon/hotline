@@ -333,6 +333,22 @@ fn deleting_either_teammate_or_unlinking_the_senders_desk_leaves_no_live_record(
     assert_eq!(live, ["collaboration:cy:dee"]);
 }
 
+/// An unlinked desk's Always are forgotten from the room read whole: over a
+/// room with a line that cannot be read, the forget is an error before it
+/// writes anything, so the link's end is not taken as done.
+#[test]
+fn an_unlinked_desks_always_is_not_forgotten_over_a_room_that_cannot_be_read_whole() {
+    let log = scratch("consent-forget-strict");
+    grant(&log, "laptop/lou", "dee", "hotline").unwrap();
+    let mut room = std::fs::OpenOptions::new()
+        .append(true)
+        .open(crate::paths::room_path(log.root()))
+        .unwrap();
+    std::io::Write::write_all(&mut room, b"{\"kind\":\"persona\",\"id\":\"torn\n").unwrap();
+    assert!(forget_where(&log, |id| id.starts_with("laptop/")).is_err());
+    assert!(standing(&log.load(&StreamId::Room), "laptop/lou", "dee"));
+}
+
 #[test]
 fn the_card_that_asks_again_says_where_it_was_allowed_and_where_the_receiver_is() {
     let root = scratch("consent-again-words");

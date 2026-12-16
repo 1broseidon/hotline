@@ -149,24 +149,35 @@ pub(crate) fn revoke(log: &Log, caller: &str, target: &str) -> Result<bool, Stri
     }
 }
 
-/// Every live record naming a teammate `gone` says is gone, either way:
-/// a deleted teammate, or one of an unlinked desk.
+/// Every live record naming a teammate of an unlinked desk, either way,
+/// from the room stream read strictly: one that cannot be read whole is an
+/// error before anything is written, so the link's end is not taken as done
+/// over a record it never saw. The first grant that cannot be ended is an
+/// error too; the caller keeps what it would have removed after.
 pub(crate) fn forget_where(log: &Log, gone: impl Fn(&str) -> bool) -> Result<(), String> {
-    for event in log.load(&StreamId::Room) {
+    let room = log
+        .try_load_strict(&StreamId::Room)
+        .map_err(|error| error.to_string())?;
+    forget_in(log, &room, gone)
+}
+
+fn forget_in(log: &Log, room: &[Value], gone: impl Fn(&str) -> bool) -> Result<(), String> {
+    for event in room {
         let names = [&event["from"], &event["to"]]
             .iter()
             .any(|id| id.as_str().is_some_and(&gone));
         if event["kind"] == INFORMED && names {
-            tombstone(log, &event)?;
+            tombstone(log, event)?;
         }
     }
     Ok(())
 }
 
 /// A deleted teammate's Always records, in both directions: they name
-/// nobody any more.
+/// nobody any more. Best effort over what the room stream reads, as it
+/// always was; ending a link uses [`forget_where`] instead.
 pub(crate) fn forget(log: &Log, persona: &str) {
-    if let Err(error) = forget_where(log, |id| id == persona) {
+    if let Err(error) = forget_in(log, &log.load(&StreamId::Room), |id| id == persona) {
         eprintln!("forget informed collaboration: {error}");
     }
 }

@@ -520,6 +520,64 @@ async fn a_restart_before_an_old_link_ended_ends_it_and_links_under_the_new_admi
     }
 }
 
+/// The end of the old link reads the room and goes, but one Always of it
+/// cannot be ended: that write fails while every other one works. The end
+/// says so and keeps the record, so the desk admitted again stays refused
+/// under its old admission. After a restart, where the write works, the
+/// record is ended with its Always, and the link is made again under the
+/// new admission with nothing inherited: a request across it asks afresh.
+#[tokio::test]
+async fn an_old_link_whose_always_could_not_be_ended_is_kept_and_its_desk_inherits_nothing() {
+    let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+    let (studio_id, beastie_id) = (id(&studio), id(&beastie));
+    let cleo = format!("{beastie_id}/cleo");
+    crate::session::consent::grant(&powerhouse.log, &cleo, "bob", "hotline").unwrap();
+    // The log refuses an append to a retired id, and only to that id: the
+    // fence makes exactly the write of this Always's end fail in this run,
+    // while the link record's own end and everything else are written.
+    powerhouse
+        .log
+        .fence_retired(Some(&[format!("collaboration:{cleo}:bob")]));
+
+    let (old, now) = removed_and_added_again(&studio, &powerhouse, &beastie);
+    // Ends the old link as the change does, behind the same door, so by
+    // the time this answers every end that started has finished.
+    let ended = powerhouse.room.unlinked(&beastie_id).await;
+    assert!(ended.is_err(), "{ended:?}");
+    let kept = linked::record(&powerhouse.log, &beastie_id);
+    let room = powerhouse.log.load(&crate::log::StreamId::Room);
+    assert!(crate::session::consent::in_force(
+        &room, &cleo, "bob", "hotline"
+    ));
+
+    let powerhouse = put_to_sleep(powerhouse, &[&studio_id, &beastie_id])
+        .await
+        .wake_server()
+        .await;
+    until("the link is made again under the new admission", || {
+        linked_again_under(&powerhouse, &beastie_id, &now, &cleo)
+    })
+    .await;
+    let room = powerhouse.log.load(&crate::log::StreamId::Room);
+    assert!(!crate::session::consent::standing(&room, &cleo, "bob"));
+    // Cleo's next item to Bob is held for a card, as a first one is.
+    let powerhouse_id = id(&powerhouse);
+    until("beastie sees Bob again", || {
+        knows_on(&beastie, &powerhouse_id, "Bob")
+    })
+    .await;
+    sent_across(&beastie.room, "cleo", "Bob", "After the admission").await;
+    until("the item is held for the card on powerhouse", || {
+        held_from_there(&powerhouse, "bob", "After the admission")
+    })
+    .await;
+    // The record of the old admission was kept until its end could finish.
+    assert_eq!(
+        kept.and_then(|record| record.admission).as_deref(),
+        Some(old.as_str())
+    );
+}
+
 #[tokio::test]
 async fn a_desk_removed_while_it_was_away_learns_of_it_from_the_first_member_it_dials_and_leaves() {
     let (studio, powerhouse, beastie) = studio_and_two_servers().await;

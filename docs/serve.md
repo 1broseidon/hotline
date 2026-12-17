@@ -177,8 +177,10 @@ brackets (`--listen '[2001:db8::10]:9443'`). For a supplied certificate use
 `--tls-cert /path/fullchain.pem --tls-key /path/key.pem` instead of
 `--tls self`; both PEM files must be readable by the service account. The
 desk looks at the two files' modified time and size at each new connection
-and serves a changed pair from then on, so a renewed certificate needs no
-restart. Connections already open keep the old one. A replacement that
+and serves a changed pair from then on, so from 0.53.0-beta.7 a renewed
+certificate needs no restart. Connections already open keep the old one. An
+older server reads its certificate only when it starts, and the installer's
+hook restarts it after each renewal. A replacement that
 cannot be read, whose key does not match, or that is not valid yet or any
 more is refused: the desk keeps the certificate it has and logs one line,
 `[remote] still serving the previous certificate, because …`.
@@ -244,6 +246,8 @@ for name in privkey fullchain; do
     install -o "$owner" -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
     mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
 done
+# A server before 0.53.0-beta.7 reads its certificate only at start.
+# systemctl try-restart hotline
 HOOK
 sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/hotline
 sudo certbot certonly --standalone --non-interactive --agree-tos \

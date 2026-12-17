@@ -843,7 +843,7 @@ as_root() {{
             *hotline-hook*) echo "$*" >>"$LOG"; cp "$4" {q(str(self.root / "hook"))} ;;
             *) echo "$*" >>"$LOG" ;;
             esac ;;
-        */certbot) "$@" ;;
+        env) case "$*" in *"/certbot "*) "$@" ;; *) echo "$*" >>"$LOG" ;; esac ;;
         *) echo "$*" >>"$LOG" ;;
     esac
 }}
@@ -869,10 +869,10 @@ as_root() {{
         actions = self.actions()
         hook = str(self.root / "letsencrypt/renewal-hooks/deploy/hotline")
         self.assertTrue(any(a.endswith(f"hotline-hook {hook}") for a in actions), actions)
-        self.assertIn(f"env RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}", actions)
+        self.assertIn(f"env HOTLINE_INSTALLING=1 RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}", actions)
         self.assertIn("systemctl enable --now snap.certbot.renew.timer", actions)
         # The certificate is in place before the desk first starts.
-        self.assertLess(actions.index(f"env RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}"),
+        self.assertLess(actions.index(f"env HOTLINE_INSTALLING=1 RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}"),
                         next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
         for said in ("installs certbot", "subscriber", "no\nemail address", "port 80", "six-day",
                      "Keep port 80 open"):
@@ -992,6 +992,53 @@ as_root() {{
             out = self.run_shell(f"main --server --version 0.26.0 --yes {args}")
             self.assertEqual(self.actions(), ["INSTALL"] if installs else [], args)
             self.assertEqual("Already up to date" in out, not installs, args)
+
+    def test_the_hook_restarts_only_a_desk_too_old_to_read_a_renewed_certificate(self):
+        self.certbot()
+        me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + f"desk_user() {{ echo {me}; }}\n")
+        hook = self.root / "hook"
+        lineage = self.root / "letsencrypt/live/hotline"
+        lineage.mkdir(parents=True)
+        for name in ("fullchain.pem", "privkey.pem"):
+            (lineage / name).write_text("PEM\n")
+        said = self.root / "version"
+        desk = self.root / "desk-binary"
+        desk.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && cat {shlex.quote(str(said))}\n")
+        desk.chmod(0o755)
+        # The hook runs real commands but these two, which the harness's stubs would refuse.
+        hookbin = self.root / "hookbin"
+        hookbin.mkdir()
+        restarts = self.root / "restarts"
+        for name, body in (("runuser", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"'),
+                           ("systemctl", f'echo "$*" >>{shlex.quote(str(restarts))}; [ ! -e {shlex.quote(str(self.root / "refuse"))} ]')):
+            (hookbin / name).write_text(f"#!/bin/sh\n{body}\n")
+            (hookbin / name).chmod(0o755)
+
+        def renew(version, binary=desk, **env):
+            said.write_text(version)
+            self.unit.write_text(f"ExecStart={binary} serve --store file\n")
+            restarts.unlink(missing_ok=True)
+            ran = subprocess.run(["sh", str(hook)], capture_output=True, text=True,
+                                 env={**os.environ, "PATH": f"{hookbin}:/usr/bin:/bin", "RENEWED_LINEAGE": str(lineage), **env})
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            return restarts.exists() and restarts.read_text() == "try-restart hotline.service\n", ran.stderr
+
+        for version, restarted in (("hotline 0.53.0-beta.6", True), ("hotline 0.53.0-beta.7", False),
+                                   ("hotline 0.53.0-beta.12", False), ("hotline 0.53.0", False),
+                                   ("hotline 0.53.1", False), ("hotline 0.54.0-beta.1", False),
+                                   ("hotline 1.0.0", False), ("hotline 0.52.4", True),
+                                   ("hotline 0.9.99", True), ("garbage", True), ("hotline 0.53.0-rc.1", True), ("", True)):
+            self.assertEqual(renew(version)[0], restarted, version)
+        # A desk binary that is not there is restarted too, the safe side.
+        self.assertTrue(renew("hotline 0.53.0", binary=self.root / "missing")[0])
+        # The installer starts or restarts the desk itself just after its own run.
+        self.assertFalse(renew("hotline 0.53.0-beta.6", HOTLINE_INSTALLING="1")[0])
+        # A restart that fails never fails certbot's renewal; it says so once.
+        (self.root / "refuse").touch()
+        restarted, stderr = renew("hotline 0.53.0-beta.6")
+        self.assertIn("could not be restarted to serve its renewed certificate", stderr)
+        self.assertEqual(len(stderr.strip().splitlines()), 1, stderr)
 
     def test_addresses_are_sorted_into_what_lets_encrypt_can_reach(self):
         cases = {

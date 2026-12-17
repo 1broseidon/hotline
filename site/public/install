@@ -559,15 +559,19 @@ find_certbot() {
 
 # The deploy hook certbot runs after it gets or renews the hotline
 # certificate: a copy for the desk's user, written beside the room and
-# renamed into place, so the desk never reads half a file.
+# renamed into place, so the desk never reads half a file. A desk from
+# before 0.53.0-beta.7 reads its certificate only when it starts, so the
+# hook restarts one; the installer's own runs say HOTLINE_INSTALLING=1,
+# since the installer starts or restarts the desk itself just after.
 install_hook() {
     owner=$(desk_user)
     cat >"$work/hotline-hook" <<HOOK
 #!/bin/sh
 # Written by the Hotline installer (https://hotline.dev/docs/server/install/).
 # After certbot gets or renews the $CERT_NAME certificate, this copies it to
-# $TLS for the desk, which runs as $owner. The desk serves
-# the new files to its next connection; nothing restarts.
+# $TLS for the desk, which runs as $owner. A desk from
+# 0.53.0-beta.7 serves the new files to its next connection without a
+# restart; an older one reads them only at start, so it is restarted.
 set -eu
 [ "\${RENEWED_LINEAGE:-}" = "$LETSENCRYPT/live/$CERT_NAME" ] || exit 0
 install -d -o "$owner" -m 0700 "$TLS"
@@ -575,6 +579,31 @@ for name in privkey fullchain; do
     install -o "$owner" -m 0600 "\$RENEWED_LINEAGE/\$name.pem" "$TLS/.\$name.pem.new"
     mv -f "$TLS/.\$name.pem.new" "$TLS/\$name.pem"
 done
+[ -z "\${HOTLINE_INSTALLING:-}" ] || exit 0
+
+# Whether a desk of version \$1 reads a renewed certificate by itself: 0.53.0
+# and later, and 0.53.0-beta.7 and later betas. A version it cannot read is
+# taken as one that cannot, so the desk is restarted.
+reloads() {
+    printf '%s\\n' "\$1" | awk '
+        !/^[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[0-9]+)?\$/ { exit 1 }
+        {
+            split(\$0, part, /[.-]/)
+            have = sprintf("%06d%06d%06d", part[1], part[2], part[3])
+            if (have != "000000000053000000") exit !(have > "000000000053000000")
+            exit !(part[4] == "" || part[5] + 0 >= 7)
+        }'
+}
+
+# The desk's binary, from the unit, asked as the desk's user so root runs
+# nothing that user could have changed.
+binary=\$(sed -n 's|^ExecStart=\\([^ ]*\\).*|\\1|p' "$UNIT" | head -n 1)
+version=\$(runuser -u "$owner" -- "\${binary:-$BINARY}" --version 2>/dev/null |
+    sed -n 's/^[Hh]otline \\([^ ]*\\)\$/\\1/p' | head -n 1) || version=
+if ! reloads "\$version"; then
+    systemctl try-restart hotline.service ||
+        echo "hotline: the desk (\${version:-version unknown}) could not be restarted to serve its renewed certificate; run: systemctl restart hotline" >&2
+fi
 HOOK
     as_root install -d -m 0755 "$LETSENCRYPT/renewal-hooks/deploy"
     as_root install -m 0755 "$work/hotline-hook" "$LETSENCRYPT/renewal-hooks/deploy/hotline"
@@ -616,7 +645,7 @@ get_certificate() {
     install_hook
     # --keep-until-expiring: a re-run keeps a certificate that is not due,
     # rather than spending Let's Encrypt's limits on a new one.
-    if ! as_root "$certbot" certonly --standalone --non-interactive --agree-tos \
+    if ! as_root env HOTLINE_INSTALLING=1 "$certbot" certonly --standalone --non-interactive --agree-tos \
         --register-unsafely-without-email --keep-until-expiring --cert-name "$CERT_NAME" "$@"; then
         say ""
         say "Let's Encrypt could not give $host a certificate; most often port 80 is closed. Open TCP port 80 to the internet, in your provider's firewall and on this machine, then run the installer again with --letsencrypt."
@@ -625,7 +654,7 @@ get_certificate() {
     fi
     # The hook runs by itself after a new certificate, but not when a re-run
     # keeps the one there, so it is run here too.
-    as_root env RENEWED_LINEAGE="$LETSENCRYPT/live/$CERT_NAME" "$LETSENCRYPT/renewal-hooks/deploy/hotline" || {
+    as_root env HOTLINE_INSTALLING=1 RENEWED_LINEAGE="$LETSENCRYPT/live/$CERT_NAME" "$LETSENCRYPT/renewal-hooks/deploy/hotline" || {
         say "The certificate could not be copied to $TLS; the server keeps its own certificate."
         return 1
     }

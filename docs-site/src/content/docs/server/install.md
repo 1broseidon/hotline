@@ -132,8 +132,9 @@ says so and carries on with the server's own certificate; run it again with
 An IP address gets a six-day certificate (160 hours) and a hostname an
 ordinary one. Certbot renews it from a timer that runs twice a day, about
 three days before a six-day certificate ends, and a hook copies it to
-`/var/lib/hotline/tls`. The desk serves the new certificate to its next
-connection without a restart, and `hotline status` says when it expires.
+`/var/lib/hotline/tls`. From 0.53.0-beta.7 the desk serves the new
+certificate to its next connection without a restart; the hook restarts an
+older one, and `hotline status` says when it expires.
 Running the installer again keeps a certificate that is not due. The steps
 by hand, and how to undo them, are in
 [docs/serve.md](https://github.com/1broseidon/hotline/blob/main/docs/serve.md#a-certificate-for-a-public-address).
@@ -268,7 +269,7 @@ hotline serve --store file --listen 192.0.2.10:9443 --public-url https://desk.ex
   key.pem`, which the account the desk runs as must be able to read. `--tls self`
   says the default out loud. Self-signed is fine on a private network; on a
   public address iPhone needs a [trusted certificate](#a-certificate-for-a-public-address).
-  The desk picks up a renewed certificate file without a restart. The phone
+  From 0.53.0-beta.7 the desk picks up a renewed certificate file without a restart. The phone
   trusts the server's key, not its certificate, so rotating certificates
   never breaks a pairing.
 - `--store file` keeps secrets as owner-only files under the room. Encrypt

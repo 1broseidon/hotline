@@ -5,7 +5,8 @@
  * A port of the desktop's `session/pacing.rs`, so the bubbles the phone draws
  * while text streams are the ones the desktop writes when the turn ends.
  * Blank-line units outside fences become bubbles, lists stay whole, a
- * colon-intro and a stub join their neighbour.
+ * colon-intro and a stub join their neighbour, and a draft or a card joins
+ * the words that hand it over.
  */
 
 /** A stub shorter than this is a lead-in ("Here's the fix:") or a leftover ("ok."), not a bubble. */
@@ -88,8 +89,9 @@ function pushUnit(out: string[], lines: string[]) {
 
 /**
  * Join a lead-in to what it introduces, left to right, once. A unit that ends
- * with `:` introduces the next. A stub shorter than SHORT_UNIT_CHARS joins the
- * next unit, or the previous when it is last and the text is finished.
+ * with `:` introduces the next, and so do words followed by a draft or a card
+ * (`handsOver`). A stub shorter than SHORT_UNIT_CHARS joins the next unit, or
+ * the previous when it is last and the text is finished.
  */
 function merge(units: string[], live: boolean): string[] {
 	if (units.length <= 1) return units;
@@ -99,7 +101,7 @@ function merge(units: string[], live: boolean): string[] {
 	while (i < n) {
 		const unit = units[i]!;
 		const short = Array.from(unit).length < SHORT_UNIT_CHARS;
-		const introduces = unit.endsWith(":");
+		const introduces = unit.endsWith(":") || (i + 1 < n && handsOver(unit, units[i + 1]!));
 		if (i + 1 < n && (introduces || short)) {
 			out.push(`${unit}\n\n${units[i + 1]}`);
 			i += 2;
@@ -114,6 +116,14 @@ function merge(units: string[], live: boolean): string[] {
 		i += 1;
 	}
 	return out;
+}
+
+/**
+ * Whether `next` is a draft or a card handed over by the words in `unit`: the
+ * sentence that says what it is sits in its bubble, over its sheet.
+ */
+function handsOver(unit: string, next: string): boolean {
+	return openFence(unit.split("\n", 1)[0]!) === null && /^(`{3,}|~{3,})[ \t]*(draft|card)(?=\s|$)/i.test(next);
 }
 
 function openFence(line: string): { marker: string; count: number } | null {

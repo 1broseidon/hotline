@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Attachment } from "../generated/contract";
 import type { Sent } from "../serverFiles";
@@ -135,6 +135,18 @@ function noteOf(shown: Shown, file: Attachment, media: Media): string | null {
 }
 
 /**
+ * What keeps the file in the viewer: it cannot be dragged out as its blob
+ * URL, and it has no system menu, whose Open in New Window or Download
+ * would take that URL out of the viewer, as the window has none on its
+ * chrome (App.tsx). The band's Save is the way to keep it. Each of the
+ * picture, the video and the sound is drawn `draggable={false}` with it.
+ */
+const keptIn = (event: SyntheticEvent) => event.preventDefault();
+
+/** The engine's controls with no Download or cast of their own (a video has no picture-in-picture either): the band's Save keeps the file. */
+const CONTROLS_LIST = "nodownload noremoteplayback";
+
+/**
  * A picture, video or sound file a teammate sent, opened over the window as
  * a picture is (ui/Viewer.tsx): the band with its name, kind and size and
  * the keys to save it, and the file on the stage under it, fitted to the
@@ -212,15 +224,15 @@ export function MediaPreview({ sent, media, actions, onClose }: { sent: Sent; me
 			>
 				{shown.phase === "ready" && media.kind === "picture" && (
 					// biome-ignore lint/a11y/useKeyWithClickEvents: its own size is the pointer's look closer, as in the picture viewer (ui/Viewer.tsx); the picture fitted is all of it.
-					<img src={shown.url} alt={file.name} draggable={false} title={actual ? "Fit to the window" : "Show at full size"} onClick={() => setActual((was) => !was)} onError={unplayable} />
+					<img src={shown.url} alt={file.name} draggable={false} onDragStart={keptIn} onContextMenu={keptIn} title={actual ? "Fit to the window" : "Show at full size"} onClick={() => setActual((was) => !was)} onError={unplayable} />
 				)}
 				{shown.phase === "ready" && media.kind === "video" && (
 					// biome-ignore lint/a11y/useMediaCaption: a teammate's video comes with no captions to give it.
-					<video className="viewer-video" src={shown.url} controls playsInline preload="auto" aria-label={file.name} onError={unplayable} />
+					<video className="viewer-video" src={shown.url} controls controlsList={CONTROLS_LIST} disablePictureInPicture draggable={false} onDragStart={keptIn} onContextMenu={keptIn} playsInline preload="auto" aria-label={file.name} onError={unplayable} />
 				)}
 				{shown.phase === "ready" && media.kind === "audio" && (
 					// biome-ignore lint/a11y/useMediaCaption: a teammate's sound comes with no captions to give it.
-					<audio className="viewer-sound" src={shown.url} controls preload="metadata" aria-label={file.name} onError={unplayable} />
+					<audio className="viewer-sound" src={shown.url} controls controlsList={CONTROLS_LIST} draggable={false} onDragStart={keptIn} onContextMenu={keptIn} preload="metadata" aria-label={file.name} onError={unplayable} />
 				)}
 				{note !== null && (
 					<p className="viewer-note" role={shown.phase === "reading" ? "status" : "alert"}>

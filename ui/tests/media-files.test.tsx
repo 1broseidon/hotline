@@ -244,6 +244,40 @@ describe("a picture, video or sound opens over the window", () => {
 		expect(dialog().querySelector("img")).toBeNull();
 	});
 
+	test("the file stays in the viewer: no link to it, no drag out, no system menu, and controls with no Download", async () => {
+		const held = (element: Element) => {
+			expect(element.getAttribute("draggable")).toBe("false");
+			for (const kind of ["dragstart", "contextmenu"]) {
+				const event = new window.Event(kind, { bubbles: true, cancelable: true });
+				element.dispatchEvent(event);
+				expect(event.defaultPrevented).toBe(true);
+			}
+		};
+		await serve(new Uint8Array(16), { served: "image/png" });
+		await open(file("shot.png", "image/png", 16));
+		held(dialog().querySelector("img")!);
+		expect(dialog().querySelector("a")).toBeNull();
+		await act(async () => root.render(null));
+
+		await serve(new Uint8Array(16), { served: "video/mp4" });
+		await open(file("demo.mp4", "video/mp4", 16));
+		const video = dialog().querySelector("video")!;
+		held(video);
+		expect(video.hasAttribute("controls")).toBe(true);
+		expect(video.getAttribute("controlslist")).toBe("nodownload noremoteplayback");
+		expect(video.hasAttribute("disablepictureinpicture")).toBe(true);
+		expect(dialog().querySelector("a")).toBeNull();
+		await act(async () => root.render(null));
+
+		await serve(new Uint8Array(16), { served: "audio/mpeg" });
+		await open(file("memo.mp3", "audio/mpeg", 16));
+		const audio = dialog().querySelector("audio")!;
+		held(audio);
+		expect(audio.hasAttribute("controls")).toBe(true);
+		expect(audio.getAttribute("controlslist")).toBe("nodownload noremoteplayback");
+		expect(dialog().querySelector("a")).toBeNull();
+	});
+
 	test("closed, its URL is let go and no more of it is read", async () => {
 		await serve(new Uint8Array(32), { served: "video/webm" });
 		await open(file("talk.webm", "video/webm", 32));

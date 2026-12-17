@@ -343,3 +343,101 @@ async fn a_deleted_or_moved_teammates_threads_are_not_paged() {
         }
     }
 }
+
+/// A delete that lands while a stream that fell behind is reading its window
+/// again: the window read is held there, the teammate deleted, and the stream
+/// let go. It ends with `removed`, and the window it read is never sent.
+#[tokio::test]
+async fn a_delete_while_a_window_is_read_again_sends_no_window() {
+    for seat in [Seat::Phone, Seat::Owner, Seat::Desk] {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
+        let tape = StreamId::Tape("ada".into());
+        let line = |n: i32| json!({"kind": "user", "id": format!("m{n}"), "ts": n, "text": "line"});
+        log.append(&tape, &line(0)).unwrap();
+        let hold = super::super::subscribe::hold::set(log.root());
+        let (mut phone, serving) = phone_socket(log.clone(), Arc::new(Quiet::new()), seat).await;
+        write(&mut phone, json!({"id": 2, "sub": {"tape": "ada"}})).await;
+        assert_eq!(next(&mut phone).await["ok"], true);
+        assert!(next(&mut phone).await["snapshot"].is_array());
+
+        // No await: the stream falls behind the broadcast before it runs.
+        for n in 1..1200 {
+            log.append(&tape, &line(n)).unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(30), hold.reached.notified())
+            .await
+            .expect("the stream reads its window again");
+        log.append(
+            &StreamId::Room,
+            &json!({"kind": "persona", "id": "ada", "deleted": true}),
+        )
+        .unwrap();
+        hold.resume.notify_one();
+
+        assert_eq!(
+            next(&mut phone).await,
+            json!({"sub": 2, "removed": "ada"}),
+            "{seat:?}"
+        );
+        // Nothing after it: the next frame is the answer to a ping.
+        write(&mut phone, json!({"id": 3, "cmd": "ping"})).await;
+        assert_eq!(next(&mut phone).await["id"], 3, "{seat:?}");
+        serving.abort();
+    }
+}
+
+/// A line and a word already waiting when the teammate is deleted are not
+/// sent ahead of the delete: the stream finds all three ready at once, and
+/// whichever it takes first, it ends with `removed` and sends neither.
+#[tokio::test]
+async fn a_line_and_a_word_queued_behind_a_delete_are_never_sent() {
+    for round in 0..64 {
+        for seat in [Seat::Phone, Seat::Owner, Seat::Desk] {
+            let root = tempfile::tempdir().unwrap();
+            let log = Log::open(root.path());
+            crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
+            let tape = StreamId::Tape("ada".into());
+            log.append(
+                &tape,
+                &json!({"kind": "user", "id": "m0", "ts": 0, "text": "hello"}),
+            )
+            .unwrap();
+            let quiet = Arc::new(Quiet::new());
+            let deltas = quiet.deltas.clone();
+            let (mut phone, serving) = phone_socket(log.clone(), quiet, seat).await;
+            write(&mut phone, json!({"id": 2, "sub": {"tape": "ada"}})).await;
+            assert_eq!(next(&mut phone).await["ok"], true);
+            assert!(next(&mut phone).await["snapshot"].is_array());
+
+            // No await between them: on this current-thread runtime the
+            // stream wakes to all three waiting.
+            log.append(
+                &tape,
+                &json!({"kind": "agent", "id": "a1", "ts": 1, "text": "secret"}),
+            )
+            .unwrap();
+            let _ = deltas.send(StreamDelta::ThreadDelta {
+                thread: ThreadId::dm("ada"),
+                message_id: "a2".to_string(),
+                kind: DeltaKind::Text,
+                text: "secr".to_string(),
+            });
+            log.append(
+                &StreamId::Room,
+                &json!({"kind": "persona", "id": "ada", "deleted": true}),
+            )
+            .unwrap();
+
+            assert_eq!(
+                next(&mut phone).await,
+                json!({"sub": 2, "removed": "ada"}),
+                "round {round} {seat:?}"
+            );
+            write(&mut phone, json!({"id": 3, "cmd": "ping"})).await;
+            assert_eq!(next(&mut phone).await["id"], 3, "round {round} {seat:?}");
+            serving.abort();
+        }
+    }
+}

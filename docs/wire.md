@@ -1087,7 +1087,9 @@ no teammate <id>.", "code": "unknown_teammate"}`; the lines stay on disk and
 in backups. One open when its teammate is deleted ends with `{"sub": n,
 "removed": "<personaId>"}`, as the views below do, and frees its id; one
 that falls behind is not sent its lines again once the teammate is gone,
-and ends the same way. A pair is two teammates' and is not held to either.
+nor the window it read again if the delete lands while it reads, and ends
+the same way. A line or a streaming word waiting behind the delete is never
+sent ahead of `removed`, and nothing follows it. A pair is two teammates' and is not held to either.
 A run written before links named its teammate has nobody to check and opens
 as before. The voice dispatcher's tape is the desk's and no teammate's, and
 the desk and owner seats still open it by that exact name.

@@ -310,10 +310,12 @@ pub(super) fn subscribe(
     // deleted teammate's tape stays on disk, and no seat opens it. The room
     // is subscribed to before the check, so a delete that lands between the
     // check and the stream's first wait is still seen and ends it.
-    let owner = teammate_of(log, &stream);
-    let room_events = owner.as_ref().map(|_| log.subscribe(&StreamId::Room));
+    let owner = teammate_of(log, &stream).map(|persona_id| Owner {
+        room_events: Some(log.subscribe(&StreamId::Room)),
+        persona_id,
+    });
     if let Some(owner) = &owner {
-        super::commands::persona::kept_teammate(log, owner)
+        super::commands::persona::kept_teammate(log, &owner.persona_id)
             .map_err(|error| Refused::because(UNKNOWN_TEAMMATE, error))?;
     }
 
@@ -326,7 +328,7 @@ pub(super) fn subscribe(
     let forward = stream_events(
         id,
         stream,
-        owner.zip(room_events),
+        owner,
         window,
         seat,
         log.clone(),
@@ -420,6 +422,60 @@ fn gone(log: &Log, persona_id: &str) -> bool {
     super::commands::persona::kept_teammate(log, persona_id).is_err()
 }
 
+/// The teammate a stream's lines belong to, and the room stream that says
+/// when it is deleted, subscribed to before the stream was checked.
+struct Owner {
+    persona_id: String,
+    room_events: Option<broadcast::Receiver<Value>>,
+}
+
+impl Owner {
+    /// Whether a room event can have taken this teammate off the room.
+    fn concerns(&self, event: &Value) -> bool {
+        concerns(&self.persona_id, event)
+    }
+
+    /// Whether the teammate is gone, by what the room stream has already
+    /// said: every room event waiting is read, without waiting for more,
+    /// and the room is asked only when one concerns this teammate or some
+    /// were missed. So a line or a word already queued behind a delete is
+    /// never sent ahead of it. Costs a `try_recv` per line forwarded, and a
+    /// read of the room's cached fold only when its record moved.
+    fn revoked(&mut self, log: &Log) -> bool {
+        use broadcast::error::TryRecvError;
+        let Some(room_events) = self.room_events.as_mut() else {
+            return false;
+        };
+        let mut moved = false;
+        loop {
+            match room_events.try_recv() {
+                Ok(event) => moved |= concerns(&self.persona_id, &event),
+                Err(TryRecvError::Lagged(_)) => moved = true,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Closed) => {
+                    self.room_events = None;
+                    moved = true;
+                    break;
+                }
+            }
+        }
+        moved && gone(log, &self.persona_id)
+    }
+
+    /// The same, and the room asked whatever the stream said: after a read
+    /// that awaited, before its lines are sent.
+    fn revoked_now(&mut self, log: &Log) -> bool {
+        self.revoked(log) || gone(log, &self.persona_id)
+    }
+}
+
+/// Whether a room event is `persona_id`'s own record, rewritten or
+/// tombstoned: the only kind that can take it off the room.
+fn concerns(persona_id: &str, event: &Value) -> bool {
+    event.get("kind").and_then(Value::as_str) == Some("persona")
+        && event.get("id").and_then(Value::as_str) == Some(persona_id)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one subscription's task, handed each thing it forwards from"
@@ -429,7 +485,7 @@ async fn stream_events(
     stream: StreamId,
     // The teammate whose conversation this is, and the room stream that
     // says when it is deleted.
-    owner: Option<(String, broadcast::Receiver<Value>)>,
+    mut owner: Option<Owner>,
     window: Option<usize>,
     seat: Seat,
     log: Log,
@@ -443,22 +499,29 @@ async fn stream_events(
         let (log, stream, phone) = (log.clone(), stream.clone(), phone());
         tokio::task::spawn_blocking(move || opening(&log, &stream, phone, window))
     };
-    let (owner, mut room_events) = owner.unzip();
     // Ends the subscription with `removed` when its teammate is gone, as the
-    // schedules, inbox and loops views end. Whether it ended.
-    let removed = || match &owner {
-        Some(persona_id) if gone(&log, persona_id) => {
-            send(&sender, json!({ "sub": id, "removed": persona_id }));
-            true
+    // schedules, inbox and loops views end: before anything more of its
+    // conversation is sent, and nothing after. Whether it ended. `now` asks
+    // the room whatever the room stream said, after a read that awaited.
+    let removed = |owner: &mut Option<Owner>, now: bool| {
+        let Some(owner) = owner else {
+            return false;
+        };
+        let gone = if now {
+            owner.revoked_now(&log)
+        } else {
+            owner.revoked(&log)
+        };
+        if gone {
+            send(&sender, json!({ "sub": id, "removed": owner.persona_id }));
         }
-        _ => false,
+        gone
     };
     let Ok((initial, mut events)) = open(window).await else {
         return;
     };
-    // Deleted while the opening was read: the tombstone is waiting on
-    // `room_events`, but the lines are not sent first.
-    if removed() {
+    // Deleted while the opening was read: the lines are not sent.
+    if removed(&mut owner, true) {
         return;
     }
     let mut deltas = match &stream {
@@ -492,7 +555,7 @@ async fn stream_events(
             }
         };
         let room_event = async {
-            match room_events.as_mut() {
+            match owner.as_mut().and_then(|owner| owner.room_events.as_mut()) {
                 Some(room_events) => room_events.recv().await,
                 None => std::future::pending().await,
             }
@@ -500,6 +563,9 @@ async fn stream_events(
         tokio::select! {
             event = events.recv() => match event {
                 Ok(event) => {
+                    if removed(&mut owner, false) {
+                        return;
+                    }
                     let event = if stream == StreamId::Room { crate::mcp::public_room_event(event) } else { link_as_sent(event, sender.threads2()) };
                     let tool = event["kind"] == "tool";
                     let frame = json!({ "sub": id, "event": if phone() { phone_event(event) } else { event } });
@@ -516,12 +582,18 @@ async fn stream_events(
                 // the current window instead. A phone replaces its snapshot,
                 // so recover its full window, not a small background seed.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if removed() {
+                    if removed(&mut owner, true) {
                         return;
                     }
                     let Ok((current, following)) = open(None).await else {
                         return;
                     };
+                    #[cfg(test)]
+                    hold::wait(log.root()).await;
+                    // Deleted while the window was read again: not sent.
+                    if removed(&mut owner, true) {
+                        return;
+                    }
                     events = following;
                     if !send(&sender, snapshot(current, None)) {
                         return;
@@ -533,6 +605,9 @@ async fn stream_events(
                 // The phone draws words; a download ring is the desk's.
                 Ok(StreamDelta::ComputerPull { .. }) if phone() => {}
                 Ok(delta) => {
+                    if removed(&mut owner, false) {
+                        return;
+                    }
                     let heard = scope.as_ref().and_then(|scope| delta_for(delta, scope, sender.threads2()));
                     if let Some(heard) = heard
                         && sender
@@ -551,19 +626,22 @@ async fn stream_events(
             // room event nobody could read might have been its tombstone.
             room_event = room_event => match room_event {
                 Ok(event) => {
-                    if event.get("kind").and_then(Value::as_str) == Some("persona")
-                        && event.get("id").and_then(Value::as_str) == owner.as_deref()
-                        && removed()
+                    if owner.as_ref().is_some_and(|owner| owner.concerns(&event))
+                        && removed(&mut owner, true)
                     {
                         return;
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if removed() {
+                    if removed(&mut owner, true) {
                         return;
                     }
                 }
-                Err(broadcast::error::RecvError::Closed) => room_events = None,
+                Err(broadcast::error::RecvError::Closed) => {
+                    if let Some(owner) = owner.as_mut() {
+                        owner.room_events = None;
+                    }
+                }
             },
         }
     }
@@ -652,5 +730,47 @@ fn delta_for(delta: StreamDelta, scope: &ThreadId, threads2: bool) -> Option<Str
         // The older shapes are what a `ThreadDelta` is sent as. The room
         // broadcasts only the one, so none of them is a thread's to forward.
         _ => None,
+    }
+}
+
+/// A test's hold on a stream between reading its recovered window and
+/// sending it, so a delete can land exactly there.
+#[cfg(test)]
+pub(super) mod hold {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use tokio::sync::Notify;
+
+    /// `reached` is told when a stream on that data directory has read its
+    /// recovered window; the stream then waits for `resume`.
+    #[derive(Clone, Default)]
+    pub(in crate::wire) struct Hold {
+        pub reached: Arc<Notify>,
+        pub resume: Arc<Notify>,
+    }
+
+    static HOLDS: Mutex<Option<HashMap<PathBuf, Hold>>> = Mutex::new(None);
+
+    pub(in crate::wire) fn set(root: &Path) -> Hold {
+        let hold = Hold::default();
+        HOLDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(HashMap::new)
+            .insert(root.to_path_buf(), hold.clone());
+        hold
+    }
+
+    pub(in crate::wire) async fn wait(root: &Path) {
+        let hold = HOLDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|holds| holds.get(root).cloned());
+        if let Some(hold) = hold {
+            hold.reached.notify_one();
+            hold.resume.notified().await;
+        }
     }
 }

@@ -157,5 +157,6 @@ The **More** menu in the conversation's header also has:
 - **Reveal working directory**, which opens the teammate's folder.
 - **Show teammate**, which opens its pane
   (<kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>I</kbd>, or press the teammate's name).
-- **Remove teammate…**, which deletes the teammate and its conversation
-  after asking.
+- **Remove teammate…**, which takes the teammate off the list after asking.
+  Its conversation, files and screen captures stay on the desk and in its
+  backups.

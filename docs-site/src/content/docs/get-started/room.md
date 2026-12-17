@@ -24,7 +24,9 @@ doing, and its handset rings when it is waiting on you.
 - Drag the list's edge to resize it. Drag it narrow and it becomes a column
   of faces; <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>B</kbd> hides and shows it.
 
-Removing a teammate removes its conversation too; Hotline asks first.
+Removing a teammate takes it off the list, and you can no longer open its
+conversation. Its conversation, files and screen captures stay on the desk and
+in its backups: removing is not a secure erase. Hotline asks first.
 
 ## Conversations and chapters
 

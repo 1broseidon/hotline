@@ -741,7 +741,7 @@ Capabilities for the main window are
 | --- | --- |
 | `window-state` | size, place, maximised, restored on launch |
 | `notification` | a toast when a teammate finishes or blocks while the window is not focused |
-| `dialog` | the folder picker, and "Remove …? Their conversation goes too." |
+| `dialog` | the folder picker, and "Remove …?", which says the conversation, files and screen captures stay on the desk and in backups |
 | `opener` | open a link, reveal a path in the file manager |
 | `clipboard-manager` | write the clipboard |
 | `updater` | signed updates, through desktop commands with an idle-room guard |

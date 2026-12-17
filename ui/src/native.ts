@@ -97,9 +97,16 @@ export async function writeClipboard(text: string): Promise<void> {
 	}
 }
 
+/**
+ * Asked before a teammate is removed. It leaves the list and its
+ * conversation can no longer be opened, but nothing is erased: the
+ * conversation, the files it sent and its screen captures stay on the
+ * desk's disk and in its backups, those made after included
+ * (docs/security.md, backup/snapshot.rs).
+ */
 export async function confirmRemove(name: string): Promise<boolean> {
 	try {
-		return await ask(`Remove ${name}? Their conversation goes too.`, {
+		return await ask(`Remove ${name}? They leave your teammates and you can no longer open their conversation. Their conversation, files and screen captures stay on this desk and in its backups, so this is not a secure erase.`, {
 			title: "Hotline",
 			kind: "warning",
 		});

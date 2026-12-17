@@ -127,7 +127,13 @@ account with no email address. Let's Encrypt checks the address over port
 80, so TCP port 80 must be open to the internet now and at each renewal, in
 your provider's firewall and on the machine. If it is closed, the installer
 says so and carries on with the server's own certificate; run it again with
-`--letsencrypt` once the port is open.
+`--letsencrypt` once the port is open. Let's Encrypt can issue on a check it
+made of the same address a few hours earlier, so once the certificate is in
+place the installer also rehearses a renewal (`certbot renew --dry-run`,
+against Let's Encrypt's staging server, which changes nothing). If that
+fails, it says the renewal would fail and prints the command that opens port
+80 in this machine's firewall when it finds ufw, firewalld or iptables in
+use; it never changes the firewall itself.
 
 An IP address gets a six-day certificate (160 hours) and a hostname an
 ordinary one. Certbot renews it from a timer that runs twice a day, about

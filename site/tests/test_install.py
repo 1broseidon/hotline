@@ -821,13 +821,17 @@ main --server --version 0.26.0 --yes {args}
     PUBLIC = "--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443"
     TLS_FLAGS = " --tls-cert {tls}/fullchain.pem --tls-key {tls}/privkey.pem"
 
-    def certbot(self, exit_code=0, ip_capable=True):
+    def certbot(self, exit_code=0, ip_capable=True, renew_exit=0):
         """A certbot on PATH that records what it is asked and answers --help as 5.12 or 2.9 would."""
         flags = "--ip-address --required-profile" if ip_capable else "--domains"
         self.stub("certbot", f'''case "$1" in
     --help) echo "{flags}" ;;
+    renew) echo "CERTBOT $*" >>{shlex.quote(str(self.log))}; exit {renew_exit} ;;
     *) echo "CERTBOT $*" >>{shlex.quote(str(self.log))}; exit {exit_code} ;;
 esac''')
+        # No firewall here unless a test says so.
+        for tool in ("ufw", "firewall-cmd", "iptables", "netfilter-persistent"):
+            (self.bin / tool).unlink(missing_ok=True)
 
     def le_before(self, tty=None):
         """Certbot's folders in the scratch root, the snap's timer present, and the hook kept to read."""
@@ -844,6 +848,7 @@ as_root() {{
             *) echo "$*" >>"$LOG" ;;
             esac ;;
         env) case "$*" in *"/certbot "*) "$@" ;; *) echo "$*" >>"$LOG" ;; esac ;;
+        */certbot | ufw | firewall-cmd | iptables) "$@" ;;
         *) echo "$*" >>"$LOG" ;;
     esac
 }}
@@ -853,7 +858,13 @@ as_root() {{
         return before
 
     def certbot_calls(self):
-        return [a for a in self.actions() if a.startswith("CERTBOT ")]
+        """What certbot was asked for a certificate; rehearsals() has the renewals it tried."""
+        return [a for a in self.actions() if a.startswith("CERTBOT certonly")]
+
+    def rehearsals(self):
+        return [a for a in self.actions() if a.startswith("CERTBOT renew")]
+
+    REHEARSAL = "CERTBOT renew --dry-run --quiet --cert-name hotline"
 
     def test_a_public_ip_gets_a_six_day_certificate_without_an_email_and_the_unit_serves_it(self):
         self.certbot()
@@ -877,6 +888,71 @@ as_root() {{
         for said in ("installs certbot", "subscriber", "no\nemail address", "port 80", "six-day",
                      "Keep port 80 open"):
             self.assertIn(said, out)
+
+    ORACLE_INPUT = """-P INPUT ACCEPT
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p icmp -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p udp -m udp --sport 123 -j ACCEPT
+-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited
+"""
+
+    def test_a_renewal_is_rehearsed_once_the_certificate_is_in_place(self):
+        self.certbot()
+        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
+        actions = self.actions()
+        self.assertEqual(self.rehearsals(), [self.REHEARSAL])
+        hook = next(i for i, a in enumerate(actions) if "RENEWED_LINEAGE" in a)
+        self.assertLess(hook, actions.index(self.REHEARSAL))
+        self.assertLess(actions.index(self.REHEARSAL), next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
+        self.assertIn("The server now uses a Let's Encrypt certificate for 5.6.7.8, renewed by certbot.", out)
+        self.assertNotIn("renewing it would fail", out)
+
+    def rehearsal_fails(self, firewall=()):
+        """An install whose certificate came but whose rehearsed renewal did not, with `firewall` stubs on PATH."""
+        self.certbot(renew_exit=1)
+        for name, body in firewall:
+            self.stub(name, body)
+        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
+        self.assertIn("The server now uses a Let's Encrypt certificate for 5.6.7.8, and it works for six days,\n"
+                      "but renewing it would fail: Let's Encrypt could not check 5.6.7.8 over port 80,\n"
+                      "most likely because the port is closed. Open TCP port 80 to the internet in your\n"
+                      "provider's firewall (its security list or group), and on this machine:\n", out)
+        self.assertIn("Then run the installer again with --letsencrypt to check.", out)
+        self.assertNotIn("renewed by certbot.", out)
+        # The certificate works today, so the desk serves it and the install goes on.
+        self.assertIn("--tls-cert", self.exec_start()[0])
+        self.assertTrue(any("enable --now hotline" in a for a in self.actions()))
+        return out.split("and on this machine:\n")[1].split("Then run the installer")[0]
+
+    def test_a_failed_rehearsal_names_ufw_when_it_is_active(self):
+        hint = self.rehearsal_fails([("ufw", '[ "$1" = status ] && echo "Status: active"'),
+                                     ("iptables", f"printf %s {shlex.quote(self.ORACLE_INPUT)}")])
+        self.assertEqual(hint, "  sudo ufw allow 80/tcp\n")
+
+    def test_a_failed_rehearsal_names_firewalld_when_it_is_running(self):
+        hint = self.rehearsal_fails([("ufw", 'echo "Status: inactive"'), ("firewall-cmd", "echo running")])
+        self.assertEqual(hint, "  sudo firewall-cmd --permanent --add-service=http && sudo firewall-cmd --reload\n")
+
+    def test_a_failed_rehearsal_on_oracles_iptables_names_the_rule_before_its_reject_and_saves_it(self):
+        hint = self.rehearsal_fails([("iptables", f"printf %s {shlex.quote(self.ORACLE_INPUT)}"),
+                                     ("netfilter-persistent", "exit 0")])
+        self.assertEqual(hint, "  sudo iptables -I INPUT 6 -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT"
+                               " && sudo netfilter-persistent save\n")
+
+    def test_a_failed_rehearsal_with_iptables_dropping_by_policy_appends_and_says_to_keep_it(self):
+        hint = self.rehearsal_fails([("iptables", "printf '%s\\n' '-P INPUT DROP' '-A INPUT -i lo -j ACCEPT'")])
+        self.assertEqual(hint, "  sudo iptables -A INPUT -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT\n"
+                               "  (and add it to the rules this machine loads at boot)\n")
+
+    def test_a_failed_rehearsal_without_a_firewall_in_use_says_so(self):
+        for firewall in ((), [("ufw", 'echo "Status: inactive"'), ("firewall-cmd", "echo not running; exit 252"),
+                              ("iptables", "printf '%s\\n' '-P INPUT ACCEPT' '-A INPUT -i lo -j ACCEPT'")]):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            hint = self.rehearsal_fails(firewall)
+            self.assertEqual(hint, "  (no firewall found in use here; if this machine has one, allow TCP port 80)\n")
 
     def test_a_public_hostname_gets_an_ordinary_certificate(self):
         self.certbot(ip_capable=False)
@@ -949,9 +1025,11 @@ as_root() {{
             self.assertFalse([a for a in self.actions() if a.startswith("PROMPT")], args)
             calls = self.certbot_calls()
             if "--letsencrypt" in args.split():
-                # certbot itself keeps a certificate that is not due (--keep-until-expiring).
+                # certbot itself keeps a certificate that is not due (--keep-until-expiring),
+                # and a kept certificate's renewal is rehearsed all the same.
                 self.assertEqual(len(calls), 1, args)
                 self.assertIn("--keep-until-expiring", calls[0])
+                self.assertEqual(self.rehearsals(), [self.REHEARSAL], args)
             else:
                 self.assertEqual(calls, [], args)
         # A new address for the server keeps the certificate flags too.

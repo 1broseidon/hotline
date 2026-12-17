@@ -633,13 +633,50 @@ renewal_timer() {
     as_root systemctl enable --now hotline-certbot.timer
 }
 
+# The command that opens TCP port 80 in this machine's own firewall, printed
+# only for one found in use: ufw when it is active, firewalld when it is
+# running, or iptables rules that refuse what they do not allow, saved with
+# netfilter-persistent as on Oracle Cloud's Ubuntu images. Nothing is
+# changed here; the person runs it.
+firewall_hint() {
+    if command -v ufw >/dev/null 2>&1 && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
+        say "  sudo ufw allow 80/tcp"
+        return 0
+    fi
+    if command -v firewall-cmd >/dev/null 2>&1 && [ "$(as_root firewall-cmd --state 2>/dev/null)" = running ]; then
+        say "  sudo firewall-cmd --permanent --add-service=http && sudo firewall-cmd --reload"
+        return 0
+    fi
+    command -v iptables >/dev/null 2>&1 || return 0
+    rules=$(as_root iptables -S INPUT 2>/dev/null) || return 0
+    # The rule's place: before the first rule that rejects or drops, or at
+    # the end when only the chain's policy drops.
+    place=$(printf '%s\n' "$rules" | awk '
+        /^-A INPUT / { n++; if (/ -j (REJECT|DROP)( |$)/) { print n; exit } }
+        /^-P INPUT DROP/ { drops = 1 }
+        END { if (drops) print "end" }' | head -n 1)
+    [ -n "$place" ] || return 0
+    if [ "$place" = end ]; then
+        rule="sudo iptables -A INPUT -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT"
+    else
+        rule="sudo iptables -I INPUT $place -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT"
+    fi
+    if command -v netfilter-persistent >/dev/null 2>&1; then
+        say "  $rule && sudo netfilter-persistent save"
+    else
+        say "  $rule"
+        say "  (and add it to the rules this machine loads at boot)"
+    fi
+}
+
 # Gets a certificate for host $1 of kind $2 (ip or name) and hands it to the
 # desk. When it cannot, it says why and returns 1, and the install goes on
 # with the server's own certificate.
 get_certificate() {
     find_certbot "$2" || return 1
     host=$1
-    if [ "$2" = ip ]; then
+    kind=$2
+    if [ "$kind" = ip ]; then
         # Let's Encrypt gives an IP address only its six-day profile.
         set -- --ip-address "$host" --required-profile shortlived
     else
@@ -662,7 +699,28 @@ get_certificate() {
         return 1
     }
     renewal_timer
-    say "The server now uses a Let's Encrypt certificate for $host, renewed by certbot."
+    # Let's Encrypt can issue on a proof it checked within the last hours, so
+    # a certificate in hand does not prove port 80 is open now. A dry run
+    # renews against Let's Encrypt's staging server and proves it afresh,
+    # without touching the certificate or running the deploy hook.
+    if as_root "$certbot" renew --dry-run --quiet --cert-name "$CERT_NAME"; then
+        say "The server now uses a Let's Encrypt certificate for $host, renewed by certbot."
+        return 0
+    fi
+    lasts="until it expires"
+    [ "$kind" != ip ] || lasts="for six days"
+    say ""
+    say "The server now uses a Let's Encrypt certificate for $host, and it works $lasts,"
+    say "but renewing it would fail: Let's Encrypt could not check $host over port 80,"
+    say "most likely because the port is closed. Open TCP port 80 to the internet in your"
+    say "provider's firewall (its security list or group), and on this machine:"
+    hint=$(firewall_hint)
+    if [ -n "$hint" ]; then
+        say "$hint"
+    else
+        say "  (no firewall found in use here; if this machine has one, allow TCP port 80)"
+    fi
+    say "Then run the installer again with --letsencrypt to check."
 }
 
 # The host typed in place of a private one, printed when it is a public IP

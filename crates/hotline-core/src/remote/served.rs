@@ -9,6 +9,9 @@ pub struct ServeOptions {
     pub public_url: String,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
+    /// The server gets and renews its own certificate from this ACME server
+    /// (`--tls letsencrypt`), in place of `tls_cert` and `tls_key`.
+    pub letsencrypt: Option<letsencrypt::LetsEncrypt>,
     /// Whether this server carries a relay for desktops (ADR 0006). Whether
     /// it runs agents is whether it is opened with a room.
     pub relay: bool,
@@ -41,8 +44,28 @@ impl ServeOptions {
                 "Supply both a TLS certificate and its key, or neither for self-signed TLS.".into(),
             );
         }
+        if self.letsencrypt.is_some() {
+            if self.tls_cert.is_some() {
+                return Err("Let's Encrypt gives the server its certificate, so it takes no certificate files.".into());
+            }
+            // The validator connects to port 443 and nowhere else, so a
+            // desk reached on another port could never be checked. Where it
+            // listens locally is its own affair: a mapping may stand between.
+            if url.port_or_known_default() != Some(443) {
+                return Err("Let's Encrypt only checks port 443, so the public URL must be on port 443 (https://host, with no port) to get a certificate from it.".into());
+            }
+        }
         Ok(())
     }
+}
+
+/// How a served listener does TLS: its acceptor, and for a desk that gets
+/// its own certificate, the configuration a validator's handshake gets and
+/// the task that keeps the certificate.
+struct ServedTls {
+    acceptor: TlsAcceptor,
+    challenge: Option<Arc<rustls::ServerConfig>>,
+    renewer: Option<letsencrypt::Renewer>,
 }
 impl Remote {
     /// A served desk, with the room it runs agents on, or none for a server
@@ -99,17 +122,62 @@ impl Remote {
         }
     }
 
-    fn served_tls(&self, options: &ServeOptions) -> Result<TlsAcceptor, String> {
-        if let (Some(cert), Some(key)) = (&options.tls_cert, &options.tls_key) {
-            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-            let files = certificate::FileCertificate::load(cert, key, provider.clone())?;
-            let config = rustls::ServerConfig::builder_with_provider(provider)
+    fn served_tls(&self, options: &ServeOptions) -> Result<ServedTls, String> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let from_files = |files: certificate::FileCertificate| {
+            rustls::ServerConfig::builder_with_provider(provider.clone())
                 .with_safe_default_protocol_versions()
-                .map_err(message)?
-                .with_no_client_auth()
-                .with_cert_resolver(Arc::new(files));
-            return Ok(TlsAcceptor::from(Arc::new(config)));
+                .map(|config| {
+                    TlsAcceptor::from(Arc::new(
+                        config
+                            .with_no_client_auth()
+                            .with_cert_resolver(Arc::new(files)),
+                    ))
+                })
+                .map_err(message)
+        };
+        if let (Some(cert), Some(key)) = (&options.tls_cert, &options.tls_key) {
+            let files = certificate::FileCertificate::load(cert, key, provider.clone())?;
+            return Ok(ServedTls {
+                acceptor: from_files(files)?,
+                challenge: None,
+                renewer: None,
+            });
         }
+        let identity = self.served_identity(options)?;
+        let Some(acme) = &options.letsencrypt else {
+            return Ok(ServedTls {
+                acceptor: server::tls(&identity)?,
+                challenge: None,
+                renewer: None,
+            });
+        };
+        let challenges = Arc::new(letsencrypt::Challenges::default());
+        let renewer = letsencrypt::Renewer::new(
+            acme.clone(),
+            &options.public_url,
+            &self.root,
+            challenges.clone(),
+            provider.clone(),
+        )?;
+        let own = rustls::sign::CertifiedKey::from_der(
+            vec![identity.certificate.into()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(identity.key).into(),
+            &provider,
+        )
+        .map_err(message)?;
+        let path = renewer.certificate();
+        let files = certificate::FileCertificate::load_or(&path, &path, provider.clone(), own);
+        Ok(ServedTls {
+            acceptor: from_files(files)?,
+            challenge: Some(letsencrypt::challenge_config(challenges, provider.clone())?),
+            renewer: Some(renewer),
+        })
+    }
+
+    /// The desk's self-signed certificate for the public URL's host and the
+    /// listen address, made again when either is new to it.
+    fn served_identity(&self, options: &ServeOptions) -> Result<Identity, String> {
         let url = url::Url::parse(&options.public_url).map_err(message)?;
         let host = url
             .host_str()
@@ -141,7 +209,7 @@ impl Remote {
                 identity
             }
         };
-        server::tls(&identity)
+        Ok(identity)
     }
 
     pub(super) async fn configure_served(
@@ -182,6 +250,7 @@ impl Remote {
         self.noise_keys()?;
         let tls = self.served_tls(&options)?;
         let cancel = CancellationToken::new();
+        let (tls, challenge, mut renewer) = (tls.acceptor, tls.challenge, tls.renewer);
         {
             let mut s = lock(&self.state);
             s.saved.enabled = true;
@@ -218,7 +287,12 @@ impl Remote {
                             }
                         }
                         remote.stand();
-                        server::run(remote, listener, tls, cancel).await;
+                        // Let's Encrypt is asked only once the validator
+                        // can be answered, and for as long as this serves.
+                        if let Some(renewer) = renewer.take() {
+                            tokio::spawn(renewer.run(cancel.clone()));
+                        }
+                        server::run(remote, listener, tls, challenge, cancel).await;
                         return;
                     }
                     Err(error) => {

@@ -26,6 +26,7 @@ fn open(root: &Path, desk: &Arc<Desk>, store: Arc<dyn SecretStore>, server: bool
         public_url: "https://server.example".into(),
         tls_cert: None,
         tls_key: None,
+        letsencrypt: None,
         relay: false,
     });
     Remote::open_options(root, Some(agents), store, served, None).unwrap()

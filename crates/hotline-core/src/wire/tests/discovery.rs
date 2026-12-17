@@ -183,6 +183,7 @@ async fn a_served_desk_says_no_desk_discovery() {
             public_url: format!("https://{listen}/room"),
             tls_cert: None,
             tls_key: None,
+            letsencrypt: None,
             relay: true,
         },
     )

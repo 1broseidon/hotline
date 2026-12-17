@@ -12,6 +12,7 @@ async fn served_listener_waits_for_exact_socket_and_has_no_legacy_routes() {
         public_url: format!("https://{listen}/room"),
         tls_cert: None,
         tls_key: None,
+        letsencrypt: None,
         relay: true,
     };
     let remote =
@@ -77,6 +78,7 @@ fn served_listen_validation_never_permits_wildcard_or_implicit_tls() {
         public_url: "https://desk.example/room".into(),
         tls_cert: None,
         tls_key: None,
+        letsencrypt: None,
         relay: true,
     };
     assert!(options.validate().is_ok());
@@ -104,6 +106,44 @@ fn served_listen_validation_never_permits_wildcard_or_implicit_tls() {
     assert!(options.validate().is_err());
 }
 
+#[test]
+fn lets_encrypt_is_refused_at_startup_where_its_validator_could_never_reach_the_desk() {
+    let mut options = ServeOptions {
+        listen: "10.0.0.5:9443".parse().unwrap(),
+        public_url: "https://203.0.113.5".into(),
+        tls_cert: None,
+        tls_key: None,
+        letsencrypt: Some(super::super::letsencrypt::LetsEncrypt::production()),
+        relay: true,
+    };
+    // Port 443 outside, whatever the desk listens on behind a mapping.
+    for url in [
+        "https://203.0.113.5",
+        "https://203.0.113.5:443/room",
+        "https://desk.example.com",
+    ] {
+        options.public_url = url.into();
+        assert_eq!(options.validate(), Ok(()), "{url}");
+    }
+    for url in [
+        "https://203.0.113.5:9443",
+        "https://desk.example.com:8443/room",
+    ] {
+        options.public_url = url.into();
+        let refused = options.validate().unwrap_err();
+        assert!(refused.contains("only checks port 443"), "{url}: {refused}");
+    }
+    options.public_url = "https://203.0.113.5".into();
+    options.tls_cert = Some("cert.pem".into());
+    options.tls_key = Some("key.pem".into());
+    assert!(
+        options
+            .validate()
+            .unwrap_err()
+            .contains("no certificate files")
+    );
+}
+
 #[tokio::test]
 async fn served_listener_uses_supplied_pem_certificate_and_key() {
     let root = tempfile::tempdir().unwrap();
@@ -121,6 +161,7 @@ async fn served_listener_uses_supplied_pem_certificate_and_key() {
         public_url: format!("https://{listen}"),
         tls_cert: Some(cert_path),
         tls_key: Some(key_path),
+        letsencrypt: None,
         relay: true,
     };
     let remote = Remote::open_served_on(
@@ -194,6 +235,7 @@ async fn served_listener_serves_a_renewed_pem_pair_without_a_restart() {
         public_url: format!("https://{listen}"),
         tls_cert: Some(cert_path.clone()),
         tls_key: Some(key_path.clone()),
+        letsencrypt: None,
         relay: true,
     };
     let remote = Remote::open_served_on(

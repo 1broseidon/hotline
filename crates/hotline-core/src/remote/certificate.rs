@@ -8,6 +8,10 @@
 //! certificate they began with. A replacement that cannot be read, whose key
 //! does not match, or that is not valid now is refused: the desk keeps
 //! serving what it has and says so once for each change of the files.
+//!
+//! A desk that gets its own certificate (`letsencrypt.rs`) is served the
+//! same way, from the one file its renewer writes, with its self-signed
+//! certificate standing in until there is one.
 use super::message;
 use std::{
     fs,
@@ -63,6 +67,43 @@ impl FileCertificate {
                 refused: None,
             }),
         })
+    }
+
+    /// The pair in the files when it can be served now, and `fallback` until
+    /// files that can be appear: a desk that gets its own certificate from
+    /// Let's Encrypt serves its self-signed one meanwhile, and from then on
+    /// each renewal is picked up as any changed files are.
+    pub(super) fn load_or(
+        cert: &Path,
+        key: &Path,
+        provider: Arc<CryptoProvider>,
+        fallback: CertifiedKey,
+    ) -> Self {
+        let stamp = stamp(cert, key);
+        let loaded = read_pair(cert, key, &provider)
+            .and_then(|pair| valid_at(&pair, SystemTime::now()).map(|()| pair));
+        let serving = match loaded {
+            Ok(pair) => pair,
+            Err(why) => {
+                if stamp.iter().any(Option::is_some) {
+                    eprintln!(
+                        "[remote] serving the server's own certificate for now, because the one in {} {why}",
+                        cert.display()
+                    );
+                }
+                fallback
+            }
+        };
+        Self {
+            cert: cert.to_path_buf(),
+            key: key.to_path_buf(),
+            provider,
+            state: Mutex::new(State {
+                serving: Arc::new(serving),
+                stamp,
+                refused: None,
+            }),
+        }
     }
 
     /// The certificate for a connection starting `now`, reloaded first when
@@ -174,7 +215,7 @@ fn dates(der: &[u8]) -> Result<Dates, String> {
     })
 }
 
-fn at(seconds: i64) -> SystemTime {
+pub(super) fn at(seconds: i64) -> SystemTime {
     match u64::try_from(seconds) {
         Ok(after) => UNIX_EPOCH + Duration::from_secs(after),
         Err(_) => UNIX_EPOCH - Duration::from_secs(seconds.unsigned_abs()),

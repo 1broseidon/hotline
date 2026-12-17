@@ -63,6 +63,7 @@ async fn served() -> Harness {
         public_url: format!("https://{listen}"),
         tls_cert: None,
         tls_key: None,
+        letsencrypt: None,
         relay: false,
     };
     let remote = Remote::open_served_on(

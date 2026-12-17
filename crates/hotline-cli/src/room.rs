@@ -340,6 +340,7 @@ mod tests {
                 store: "file".into(),
                 capabilities: Vec::new(),
                 tls_cert: None,
+                letsencrypt: false,
             },
         )
         .unwrap();

@@ -123,6 +123,12 @@ tokio-rustls = "0.26"
 # A served certificate's dates and issuer (`remote/certificate.rs`). The
 # version the voice engine's DTLS already builds, so nothing new is compiled.
 x509-parser = "0.16"
+# A served desk's own Let's Encrypt certificate (`remote/letsencrypt.rs`):
+# IP identifiers, the shortlived profile and renewal information (ARI), over
+# the hyper, hyper-rustls, rustls, rcgen and aws-lc-rs this tree already
+# builds. Without its x509-parser feature, which would compile a second
+# version: the ARI certificate id is read with the one above.
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "rcgen", "time"] }
 hyper = { version = "1", features = ["server", "client", "http1"] }
 # The desk shell's key proxy checks an upstream against the web roots built
 # into the binary, never the machine's own store (`keyproxy`).

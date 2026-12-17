@@ -25,7 +25,7 @@
 use crate::door;
 use hotline_core::boot::{Served, boot};
 use hotline_core::credentials::{Backend, atomic_write};
-use hotline_core::remote::ServeOptions;
+use hotline_core::remote::{ServeOptions, letsencrypt};
 use hotline_core::room_lock::RoomLock;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -159,6 +159,8 @@ fn serve(
     flag: Option<Capabilities>,
     mut options: ServeOptions,
 ) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    keep_capabilities_to_itself();
     let root = std::path::absolute(&root).map_err(|error| error.to_string())?;
     let room = RoomLock::take(&root).map_err(|error| error.to_string())?;
     let capabilities = capabilities(&root, flag)?;
@@ -175,11 +177,19 @@ fn serve(
             .map_err(|error| format!("SIGTERM could not be watched: {error}"))?;
         let mut interrupt = signal(SignalKind::interrupt())
             .map_err(|error| format!("SIGINT could not be watched: {error}"))?;
-        let tls_cert = options
-            .tls_cert
-            .as_ref()
-            .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()))
-            .map(|path| path.display().to_string());
+        let letsencrypt = options.letsencrypt.is_some();
+        let tls_cert = if letsencrypt {
+            Some(
+                root.join(letsencrypt::DIRECTORY)
+                    .join(letsencrypt::CERTIFICATE),
+            )
+        } else {
+            options
+                .tls_cert
+                .as_ref()
+                .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()))
+        }
+        .map(|path| path.display().to_string());
         let served = Served {
             agents: capabilities.agents,
             options,
@@ -209,6 +219,7 @@ fn serve(
                     .map(str::to_owned)
                     .collect(),
                 tls_cert,
+                letsencrypt,
             },
         )
         .map_err(|error| format!("door.json could not be written: {error}"))?;
@@ -251,6 +262,36 @@ fn serve(
         eprintln!("Stopped.");
         Ok(())
     })
+}
+
+/// A unit may grant `CAP_NET_BIND_SERVICE` as an ambient capability, so the
+/// desk can listen on port 443 as an ordinary user: the installer writes
+/// one for a port below 1024. An ambient capability passes to every program
+/// the process runs, which here is every teammate's shell and tool, so the
+/// desk clears its ambient set before it starts anything. It keeps the
+/// capability itself, in its permitted and effective sets, and its children
+/// get none. Capabilities belong to each thread, so this runs before the
+/// runtime makes any. A kernel too old to have ambient capabilities refuses
+/// the call, and there is nothing to clear.
+#[cfg(target_os = "linux")]
+fn keep_capabilities_to_itself() {
+    // SAFETY: PR_CAP_AMBIENT_CLEAR_ALL takes no pointers; it changes only
+    // this thread's ambient set.
+    let cleared = unsafe {
+        libc::prctl(
+            libc::PR_CAP_AMBIENT,
+            libc::PR_CAP_AMBIENT_CLEAR_ALL,
+            0,
+            0,
+            0,
+        )
+    };
+    if cleared != 0 {
+        eprintln!(
+            "hotline: ambient capabilities could not be cleared: {}",
+            std::io::Error::last_os_error()
+        );
+    }
 }
 
 #[cfg(test)]

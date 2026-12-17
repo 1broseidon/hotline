@@ -52,10 +52,15 @@ fn response(status: StatusCode, value: Value) -> Response<Full<Bytes>> {
 fn error(status: StatusCode, code: &str) -> Response<Full<Bytes>> {
     response(status, json!({"error": code}))
 }
+/// Serves `listener` until `cancel`. With a `challenge` configuration (a
+/// desk that gets its own Let's Encrypt certificate), each ClientHello is
+/// read first: a tls-alpn-01 validator's is finished with that
+/// configuration and closed, and every other goes on with `tls` as before.
 pub(super) fn run(
     remote: Arc<Remote>,
     listener: TcpListener,
     tls: TlsAcceptor,
+    challenge: Option<Arc<rustls::ServerConfig>>,
     cancel: CancellationToken,
 ) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
@@ -73,15 +78,16 @@ pub(super) fn run(
             };
             let remote = remote.clone();
             let tls = tls.clone();
+            let challenge = challenge.clone();
             let cancel = cancel.clone();
             tokio::spawn(async move {
                 let accepted = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return,
                     () = slot.expired() => return,
-                    accepted = tls.accept(socket) => accepted,
+                    accepted = accept(socket, &tls, challenge) => accepted,
                 };
-                let Ok(socket) = accepted else {
+                let Some(socket) = accepted else {
                     return;
                 };
                 let pending = slot.clone();
@@ -98,6 +104,25 @@ pub(super) fn run(
             });
         }
     })
+}
+/// The TLS stream for a connection the desk serves, or none for one that
+/// failed its handshake or was a validator's, which carries nothing more.
+pub(super) async fn accept(
+    socket: TcpStream,
+    tls: &TlsAcceptor,
+    challenge: Option<Arc<rustls::ServerConfig>>,
+) -> Option<tokio_rustls::server::TlsStream<TcpStream>> {
+    let Some(challenge) = challenge else {
+        return tls.accept(socket).await.ok();
+    };
+    let start = tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), socket)
+        .await
+        .ok()?;
+    if super::letsencrypt::is_challenge(&start.client_hello()) {
+        let _ = start.into_stream(challenge).await;
+        return None;
+    }
+    start.into_stream(tls.config().clone()).await.ok()
 }
 async fn handle(
     remote: Arc<Remote>,

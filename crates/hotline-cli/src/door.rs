@@ -10,6 +10,7 @@
 
 use crate::room::Room;
 use futures_util::{SinkExt, StreamExt};
+use hotline_core::remote::letsencrypt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
@@ -36,10 +37,15 @@ pub struct DoorFile {
     /// there was a choice, which ran both.
     #[serde(default)]
     pub capabilities: Vec<String>,
-    /// The PEM certificate `serve` was given with --tls-cert, so `status`
-    /// can say when it runs out. Absent for the server's own certificate.
+    /// The PEM certificate `serve` was given with --tls-cert, or the one it
+    /// gets itself with --tls letsencrypt, so `status` can say when it runs
+    /// out. Absent for the server's own certificate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_cert: Option<String>,
+    /// Whether the server gets and renews its certificate itself
+    /// (--tls letsencrypt), so `status` reads how renewing goes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub letsencrypt: bool,
 }
 
 pub fn path(root: &Path) -> PathBuf {
@@ -216,7 +222,10 @@ pub fn status(room: &Room) -> ExitCode {
         println!("  runs    {}", door.capabilities.join(", "));
     }
     if let Some(path) = &door.tls_cert {
-        certificate_status(Path::new(path), std::time::SystemTime::now());
+        let renewing = door.letsencrypt.then(|| Path::new(&door.data_dir));
+        for line in certificate_lines(Path::new(path), renewing, std::time::SystemTime::now()) {
+            println!("{line}");
+        }
     }
     if !door.capabilities.is_empty() && !door.capabilities.iter().any(|name| name == "agents") {
         return relay_status(&door);
@@ -286,15 +295,36 @@ fn relay_status(door: &DoorFile) -> ExitCode {
 /// certificate this close has missed at least one renewal.
 const CERTIFICATE_WARNING: Duration = Duration::from_hours(48);
 
-fn certificate_status(path: &Path, now: std::time::SystemTime) {
-    for line in certificate_lines(path, now) {
-        println!("{line}");
+/// The certificate's lines in `hotline status`. `renewing` is the data
+/// directory of a server that gets its own certificate from Let's Encrypt,
+/// whose renewer says there when a try failed and what to check.
+fn certificate_lines(
+    path: &Path,
+    renewing: Option<&Path>,
+    now: std::time::SystemTime,
+) -> Vec<String> {
+    let mut lines = certificate_dates(path, renewing.is_some(), now);
+    if let Some(renewal) = renewing.and_then(letsencrypt::renewal) {
+        let retry =
+            chrono::DateTime::parse_from_rfc3339(&renewal.retry).map_or(renewal.retry, |at| {
+                at.with_timezone(&chrono::Utc)
+                    .format("%Y-%m-%d %H:%M UTC")
+                    .to_string()
+            });
+        lines.push(format!(
+            "  ! {}. {} Next try: {retry}.",
+            renewal.problem, renewal.check
+        ));
     }
+    lines
 }
 
-fn certificate_lines(path: &Path, now: std::time::SystemTime) -> Vec<String> {
+fn certificate_dates(path: &Path, renews_itself: bool, now: std::time::SystemTime) -> Vec<String> {
     let summary = match hotline_core::remote::certificate::describe(path) {
         Ok(summary) => summary,
+        Err(_) if renews_itself && !path.exists() => {
+            return vec!["  tls     the server's own, until Let's Encrypt's arrives".into()];
+        }
         Err(why) => {
             return vec![format!(
                 "  ! The certificate in {} could not be read: {why}",
@@ -302,11 +332,16 @@ fn certificate_lines(path: &Path, now: std::time::SystemTime) -> Vec<String> {
             )];
         }
     };
+    let check = if renews_itself {
+        "The server renews it itself; the line below or its log (journalctl -u hotline) says why it has not"
+    } else {
+        "Check its renewal: sudo certbot renew --dry-run"
+    };
     let Ok(left) = summary.expires.duration_since(now) else {
         return vec![
             format!("  tls     {} · expired", summary.issuer),
             format!(
-                "  ! The certificate in {} has expired, so phones refuse this server.",
+                "  ! The certificate in {} has expired, so phones refuse this server. {check}.",
                 path.display()
             ),
         ];
@@ -323,7 +358,7 @@ fn certificate_lines(path: &Path, now: std::time::SystemTime) -> Vec<String> {
     )];
     if left < CERTIFICATE_WARNING {
         lines.push(format!(
-            "  ! The certificate in {} expires in {within}. Check its renewal: sudo certbot renew --dry-run",
+            "  ! The certificate in {} expires in {within}. {check}.",
             path.display()
         ));
     }
@@ -394,16 +429,65 @@ mod tests {
         params.not_after = expires.into();
         fs::write(&path, params.self_signed(&key).unwrap().pem()).unwrap();
         let before = |hours: u64| expires - Duration::from_hours(hours);
-        let lines = certificate_lines(&path, before(5 * 24 + 3));
+        let lines = certificate_lines(&path, None, before(5 * 24 + 3));
         assert_eq!(lines, ["  tls     self-signed · expires in 5 days"]);
-        let lines = certificate_lines(&path, before(47));
+        let lines = certificate_lines(&path, None, before(47));
         assert_eq!(lines[0], "  tls     self-signed · expires in 47 hours");
         assert!(lines[1].starts_with("  ! The certificate in "), "{lines:?}");
         assert!(lines[1].contains("expires in 47 hours"), "{lines:?}");
-        let lines = certificate_lines(&path, expires + Duration::from_secs(1));
+        let lines = certificate_lines(&path, None, expires + Duration::from_secs(1));
         assert_eq!(lines[0], "  tls     self-signed · expired");
         assert!(lines[1].contains("has expired"), "{lines:?}");
-        let lines = certificate_lines(&dir.path().join("missing.pem"), SystemTime::now());
+        let lines = certificate_lines(&dir.path().join("missing.pem"), None, SystemTime::now());
         assert!(lines[0].contains("could not be read"), "{lines:?}");
+        assert!(
+            certificate_lines(&path, None, before(47))[1].contains("sudo certbot renew --dry-run")
+        );
+    }
+
+    #[test]
+    fn status_says_how_a_server_that_renews_its_own_certificate_is_doing() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(letsencrypt::DIRECTORY);
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(letsencrypt::CERTIFICATE);
+        // Before the first certificate arrives the server serves its own.
+        let lines = certificate_lines(&path, Some(root.path()), SystemTime::now());
+        assert_eq!(
+            lines,
+            ["  tls     the server's own, until Let's Encrypt's arrives"]
+        );
+        // A try that failed is said with what to check, until one succeeds.
+        let failing = letsencrypt::Renewal {
+            problem: "Let's Encrypt could not check this server on port 443".into(),
+            check: "Check that TCP port 443 is open to the internet.".into(),
+            retry: "2026-12-17T15:04:05+00:00".into(),
+        };
+        fs::write(
+            dir.join("renewal.json"),
+            serde_json::to_vec(&failing).unwrap(),
+        )
+        .unwrap();
+        let lines = certificate_lines(&path, Some(root.path()), SystemTime::now());
+        assert_eq!(
+            lines[1],
+            "  ! Let's Encrypt could not check this server on port 443. Check that TCP port 443 is open to the internet. Next try: 2026-12-17 15:04 UTC."
+        );
+        // Two days from its end, it points at the server and its log, not certbot.
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["203.0.113.5".into()]).unwrap();
+        let expires = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+        params.not_after = expires.into();
+        fs::write(&path, params.self_signed(&key).unwrap().pem()).unwrap();
+        let lines = certificate_lines(&path, Some(root.path()), expires - Duration::from_hours(30));
+        assert_eq!(lines[0], "  tls     self-signed · expires in 30 hours");
+        assert!(lines[1].contains("renews it itself"), "{lines:?}");
+        assert!(!lines[1].contains("certbot"), "{lines:?}");
+        assert!(lines[2].contains("Next try"), "{lines:?}");
+        fs::remove_file(dir.join("renewal.json")).unwrap();
+        assert_eq!(
+            certificate_lines(&path, Some(root.path()), expires - Duration::from_hours(30)).len(),
+            2
+        );
     }
 }

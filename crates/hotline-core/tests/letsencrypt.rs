@@ -204,14 +204,16 @@ async fn a_served_desk_gets_its_own_certificate_for_its_address_over_tls_alpn() 
     assert!((518_000..=518_400).contains(&lasts), "{lasts} seconds");
     assert!(hotline_core::remote::letsencrypt::renewal(root.path()).is_none());
 
-    // Renewal: Pebble's renewal information says the window has opened, as
-    // Let's Encrypt's would for a certificate it is about to revoke. The desk
-    // asks again when it starts serving, renews by itself, and serves the
-    // new certificate to the next connection.
+    // Renewal: Pebble's renewal information says the window has closed, as
+    // Let's Encrypt's would for a certificate it is about to revoke. It
+    // closes now, after the certificate began: a window that closed before
+    // it began is for no certificate of this one's, and is set aside. The
+    // desk asks again when it starts serving, renews by itself, and serves
+    // the new certificate to the next connection.
     let now = chrono::Utc::now();
     let window = serde_json::json!({ "suggestedWindow": {
         "start": (now - chrono::Duration::minutes(2)).to_rfc3339(),
-        "end": (now - chrono::Duration::minutes(1)).to_rfc3339(),
+        "end": now.to_rfc3339(),
     }});
     let first = String::from_utf8(pem.clone()).unwrap();
     let set = http

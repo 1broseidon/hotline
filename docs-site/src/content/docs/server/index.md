@@ -36,8 +36,9 @@ the server? [Run a relay](/docs/server/relay/): a Raspberry Pi is enough.
   will browse. The installer adds them [with `--browser`](/docs/server/install/#a-browser-for-teammates).
 - Node.js 22 or later for Claude Code and Codex, which start through `npx`.
   The installer offers it [with `--node`](/docs/server/install/#nodejs-for-claude-code-and-codex).
-- On a public address, a certificate iPhone trusts. The installer can get one
-  from Let's Encrypt [with `--letsencrypt`](/docs/server/install/#a-certificate-for-a-public-address).
+- On a public address, a certificate iPhone trusts. On port 443 the server
+  [gets its own](/docs/server/install/#a-certificate-for-a-public-address)
+  from Let's Encrypt, and TCP port 443 is the one port to open.
 
 ## How the phone and the server trust each other
 

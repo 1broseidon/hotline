@@ -202,15 +202,106 @@ The certificate still decides whether iPhone connects at all. On a home or
 private network the server's own certificate (`--tls self`) is fine. On a
 public address iPhone refuses a self-signed certificate, so a server there
 needs a publicly trusted one: from Let's Encrypt, for an IP address or a
-hostname, or from a proxy in front of it. The other way is to open no port
+hostname, which the server gets itself on port 443 (below) or certbot gets
+on another port, or from a proxy in front of it. The other way is to open no port
 and reach the desk [through a relay](#relay). A relay on a public address
 needs a trusted certificate of its own.
 
 ### A certificate for a public address
 
-The installer offers a Let's Encrypt certificate at a terminal whenever it
-sets the address phones and other desks connect to, if the host in `--public-url` is a
-public IP address or a hostname. It never asks about a private, loopback,
+A server on a public IP address or a hostname gets its own certificate from
+Let's Encrypt with `--tls letsencrypt`, and needs one open port, TCP 443:
+
+```sh
+hotline serve --store file --listen 10.0.0.5:443 \
+  --public-url https://203.0.113.7 --tls letsencrypt
+```
+
+Let's Encrypt checks the address with tls-alpn-01
+([RFC 8737](https://www.rfc-editor.org/rfc/rfc8737)): its validator opens a
+TLS connection to port 443 of the public URL's host and offers only the
+protocol `acme-tls/1`. The desk answers that one connection on the port it
+already serves, with a certificate made for the check that names the address
+and nothing else, and closes it. Every other connection gets the desk's own
+certificate as before, so nothing listens on port 80 and nothing changes on
+the wire. Since the check comes to port 443 and no other, the desk refuses to
+start unless `--public-url` has no port (or `:443`). `--listen` may use
+another port when the provider maps 443 to it. A private, loopback,
+link-local, CGNAT or documentation address, or a name under `.local`, `.lan`,
+`.internal`, `.home.arpa` and the like, is refused as well, since Let's
+Encrypt could never reach it: use `--tls self` there.
+
+Choosing `--tls letsencrypt` accepts Let's Encrypt's
+[subscriber agreement](https://letsencrypt.org/repository/), and the desk
+says so in its log when it starts. It registers an account with no email
+address; Let's Encrypt learns the address being certified and nothing about
+you.
+
+The desk never waits for Let's Encrypt. It starts at once with its own
+certificate and serves Let's Encrypt's to new connections from the moment it
+arrives, without a restart. An IP address gets a certificate from the
+`shortlived` profile, valid for 160 hours (about six days); a hostname gets
+an ordinary one. The desk renews when Let's Encrypt's renewal information
+(ARI) says to, at a random point in the window it gives, or else halfway
+through the certificate's life, and names the certificate it replaces, so a
+renewal that ARI asked for is exempt from Let's Encrypt's rate limits. A try that fails is
+tried again after five minutes, then after twice as long each time up to an
+hour, each wait shortened by a random part of up to half so that many
+servers do not retry together. Meanwhile the desk keeps serving the
+certificate it has. It logs one line for each new kind of failure, not for
+each try, and writes it where `hotline status` reads it (see
+[Check on it](#check-on-it)):
+
+```text
+[remote] Let's Encrypt: Let's Encrypt could not check this server on port 443 (…). Check that TCP port 443 is open to the internet, in your provider's firewall and on this machine. Trying again at 2026-12-17T15:04:05+00:00; the server keeps the certificate it has.
+```
+
+What it keeps is in `letsencrypt/` in the data directory, a folder only the
+desk's user can open (0700): `account.json` (the account's key),
+`certificate.pem` (the chain and its private key together) and, while tries
+are failing, `renewal.json`. Each file is 0600 and written whole, to a
+temporary file renamed into place. Deleting the folder while the desk is
+stopped makes it register a new account and ask for a new certificate when
+it starts.
+
+Port 443 is below 1024, which an ordinary user may not bind. The installer
+adds `AmbientCapabilities=CAP_NET_BIND_SERVICE` to the unit for such a port,
+and that is the only privilege it grants. An ambient capability passes to
+every program the desk runs, which includes every teammate's shell and tool,
+so the desk clears its ambient set before it starts anything: it keeps
+binding the port itself and its children get no capability. By hand, add the
+line under `[Service]` with `sudo systemctl edit --full hotline`. Behind a
+mapping (443 outside, 9443 on the machine) the unit needs no capability.
+
+The installer sets all of this up on a first install whose address is
+public and on port 443, which is the port it suggests. It prints one
+sentence about the subscriber agreement and, at the end, that the one thing
+left is to open TCP port 443 to the internet, in the provider's firewall and
+on this machine, with the command for this machine's firewall when it finds
+ufw, firewalld or Oracle-style iptables rules in use. It changes no firewall
+itself. `--no-letsencrypt` keeps the server's own certificate. When
+something on the machine already has port 443 it suggests 9443 instead, and
+the certbot route below applies. A re-run never moves an installed server to
+another port or another way of getting its certificate by itself:
+`--letsencrypt` on a server whose public URL is on port 443 moves it to this
+one, and moving a server that has it off port 443 drops it, with a sentence
+saying so.
+
+To go back to the server's own certificate, take `--tls letsencrypt` out of
+the unit's `ExecStart` (or put `--tls self` in its place), restart, and
+delete `/var/lib/hotline/room/letsencrypt`.
+
+### Through certbot, on another port
+
+A server whose public URL is on a port other than 443 can get a certificate
+through certbot, which Let's Encrypt checks over port 80 instead. Servers
+installed before the desk could get its own certificate use this route, and
+keep it until they are moved.
+
+The installer offers a certificate through certbot at a terminal whenever
+it sets the address phones and other desks connect to, if the host in
+`--public-url` is a public IP address or a hostname on a port other than
+443. It never asks about a private, loopback,
 link-local or CGNAT address. `--letsencrypt` asks for one without a
 terminal, and `--no-letsencrypt` declines. Saying yes installs certbot (the
 snap where snapd is, else the system's package), accepts Let's Encrypt's
@@ -660,10 +751,21 @@ journalctl -u hotline
 `hotline status` asks the running desk, through its loopback Door, for its
 version, uptime, store, what it runs, teammates and connected models (a
 relay-only server has no teammates or models, and reports its address and
-paired devices instead). A server given `--tls-cert` adds a line such as
-`tls     Let's Encrypt · expires in 5 days`, and a `!` line once the
-certificate is within 48 hours of its end or past it. When the service is
-down it says so and exits 3.
+paired devices instead). A server given `--tls-cert` or `--tls letsencrypt`
+adds a line such as `tls     Let's Encrypt · expires in 5 days`, and a `!`
+line once the certificate is within 48 hours of its end or past it. That
+line says to rehearse certbot's renewal for a server given `--tls-cert`, and
+for one with `--tls letsencrypt` that the server renews it itself and where
+to look if it has not. Before such a server's first certificate arrives the
+line reads `tls     the server's own, until Let's Encrypt's arrives`. While
+its tries are failing, a `!` line says what failed, what to check and
+when it tries next:
+
+```text
+  ! Let's Encrypt could not check this server on port 443. Check that TCP port 443 is open to the internet, in your provider's firewall and on this machine. Next try: 2026-12-17 15:04 UTC.
+```
+
+When the service is down it says so and exits 3.
 
 `hotline wire <command>` sends one wire command (`docs/wire.md`) on the
 desk seat and prints the result. It reads the params as JSON on stdin,
@@ -779,6 +881,7 @@ is dropped. None of this is exactly-once. A desk killed outright
 | `door.json` | The Door's loopback port and this process's token, 0600, removed on a clean stop. |
 | `store.json` | Which secret store the room uses. |
 | `serve.json` | What the server runs, `{"capabilities":[…]}`; absent means both. |
+| `letsencrypt/` | With `--tls letsencrypt`, 0700: `account.json`, the Let's Encrypt account's key; `certificate.pem`, the certificate's chain and private key; `renewal.json`, the last failed try, while tries fail. Each 0600. |
 | `secrets/` | The file store, 0700, one 0600 file per record. |
 | `pending.json` | Lines kept by the last stop for the next start; absent otherwise. |
 | `desk-browser/` | Each teammate's browser storage (cookies, sign-ins, cache), a folder each; a deleted teammate's goes with it. |

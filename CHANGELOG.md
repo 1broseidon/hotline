@@ -24,12 +24,21 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Archive a teammate from its menu. It keeps everything it had, leaves the team list and does no work until you restore it. Settings can archive a quiet teammate after a time you choose.
 - Move your team from a desktop to a Hotline Server in Settings → Devices. Teammates, conversations, notes and schedules move; sign-ins and permissions stay on the desk they were given on.
 - A native Antigravity teammate can be set to Always approve. It is off by default.
+- Each desk in Settings → Devices is one row that opens to its roles (Teammates, Computers, Relay), its work setting, Recent activity and removal. Several rows can be open at once. Recent activity and the Space's Recent changes open in a sheet.
+- A new desk asks whether to start a Space or join one before it shows the team. Existing desks keep everything on upgrade.
+- Move chosen teammates between desks of a Space from Settings → Devices, after a review of what moves. Their schedules hold until the move starts.
+- A Space can choose a desk as its Relay. The choice is signed, and each desk registers on its own sealed route.
+- A picture, video or sound a teammate sends as a file opens in the window's viewer, up to 25 MB.
 
 ### Changed
 
 - A 0.53 desktop requires 0.53 or later to open or link another desk. Pre-Space teammate links need to be made again. A teammate-only link does not grant owner access.
 - Either end can reconnect a teammate link. Add a desk now opens inside Settings → Desks.
 - Settings is organised around the Space: Devices, Computers, Tools and Connection. Devices replaces Desks, and every phone is listed once.
+- A screen capture is kept as a file beside its conversation and shown as a small picture that loads whole when pressed.
+- A removed teammate's conversation, side threads, runs and search results are refused to every desk and phone. Its conversation, files and captures stay on disk and in backups, and the question before removing says so.
+- The desk's windows never leave their own page and open no windows of their own. Links still open in your browser.
+- When a teammate's activity words change, the line eases to its new width and the words fade, with one pass of light. Teammates are asked to keep it to a few words.
 
 ### Fixed
 
@@ -37,6 +46,9 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - A sign-in returns to the desk that started it, even if you switch desks while signing in.
 - Control borders and radio dots line up on standard-density displays.
 - Hotline on Linux no longer crashes when cookies are shared with a browser that has closed.
+- A teammate's conversation full of screen captures opens from another desk. Before, it never arrived.
+- A file from another desk is shown only when every part arrives in order and adds up to the size the desk gave.
+- A desk removed from a Space and added again while offline shows its new work setting, not the old one.
 - A teammate's report reaches the chat when it is followed by the teammate saying what the turn left behind. A turn that worked and then said nothing in the chat shows its last line as the reply, or says "Finished without a reply."
 - A message with a link, such as a sign-in, reaches the chat at once, even when the teammate keeps working or waits for you after it.
 - A teammate's reply after its own background helper or command finishes reaches the chat and your phone, as does what it says after sending you a file. Before, it stayed in the turn's steps unless the teammate posted it.

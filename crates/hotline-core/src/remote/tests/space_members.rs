@@ -1239,6 +1239,15 @@ async fn two_removals_at_capacity_both_cut_off_live_access_and_reach_the_phone()
     founded(&studio);
     admit(&studio, &mini);
     admit(&studio, &den);
+    // Both are seated before the list fills. At capacity a seat reads every
+    // one of the 1024 signed records three times (a second in a debug build
+    // here), and on a loaded runner that outlasts the five seconds a
+    // connection has to authenticate: the desk answers the handshake, then
+    // drops it. What this test is about, the removals, happen at capacity.
+    let mut live = Vec::new();
+    for peer in [&mini, &den] {
+        live.push(seated(&studio, &private(peer)).await.unwrap().0);
+    }
     let mut junk = Vec::new();
     for i in 0..crate::members::REMOVALS_MAX {
         let subject = SpaceMemberSubject {
@@ -1260,8 +1269,7 @@ async fn two_removals_at_capacity_both_cut_off_live_access_and_reach_the_phone()
     }
     let filled = studio.remote.merge_members(junk).unwrap();
     assert!(filled.stored && !filled.full && filled.dropped == 0);
-    for peer in [&mini, &den] {
-        let (mut live, _) = seated(&studio, &private(peer)).await.unwrap();
+    for (peer, live) in [&mini, &den].into_iter().zip(&mut live) {
         studio
             .remote
             .space_remove(&id(peer), Some(&key(peer)), false, false)

@@ -3,9 +3,9 @@ use super::*;
 use tokio::io::DuplexStream;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-type PhoneSocket = WebSocketStream<DuplexStream>;
+pub(super) type PhoneSocket = WebSocketStream<DuplexStream>;
 
-async fn phone_socket(
+pub(super) async fn phone_socket(
     log: Log,
     quiet: Arc<Quiet>,
     seat: Seat,
@@ -27,11 +27,11 @@ async fn phone_socket(
     (client, serving)
 }
 
-async fn write(socket: &mut PhoneSocket, frame: Value) {
+pub(super) async fn write(socket: &mut PhoneSocket, frame: Value) {
     socket.send(Message::text(frame.to_string())).await.unwrap();
 }
 
-async fn next(socket: &mut PhoneSocket) -> Value {
+pub(super) async fn next(socket: &mut PhoneSocket) -> Value {
     let frame = tokio::time::timeout(Duration::from_secs(30), socket.next())
         .await
         .expect("the phone receives a frame")
@@ -168,6 +168,7 @@ async fn a_lagging_phone_is_resnapshotted_with_its_full_phone_window() {
     for seat in [Seat::Phone, Seat::Owner, Seat::Desk] {
         let root = tempfile::tempdir().unwrap();
         let log = Log::open(root.path());
+        crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
         let tape = StreamId::Tape("ada".into());
         for n in 0..300 {
             log.append(
@@ -400,6 +401,7 @@ async fn a_phone_opening_a_long_tape_reads_no_whole_tape_when_the_cache_is_warm(
         let root = tempfile::tempdir().unwrap();
         // Over the fold budget, as a 50 MB tape is on a desk.
         let log = Log::open(root.path()).with_fold_budget(0);
+        crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
         let tape = StreamId::Tape("ada".into());
         long_tape(&log, &tape, 1500);
         // Anything that read the tape once since the desk opened warms it.
@@ -451,6 +453,7 @@ async fn a_tape_opened_while_it_is_written_to_loses_and_repeats_no_line() {
     for round in 0..20 {
         let root = tempfile::tempdir().unwrap();
         let log = Log::open(root.path()).with_fold_budget(0);
+        crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
         let tape = StreamId::Tape("ada".into());
         long_tape(&log, &tape, 600);
         log.chapter_activity(&tape);

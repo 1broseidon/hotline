@@ -66,23 +66,18 @@ async fn a_command_naming_a_teammate_with_no_id_is_answered() {
     assert_eq!(created["name"], "Ada");
 }
 
-/// A subscription to a tape that cannot exist is still a subscription: it is
-/// acknowledged, snapshotted empty, and closed by an unsubscribe.
+/// A tape no teammate the room keeps could own is no conversation to read:
+/// a subscription to it is refused as a teammate's schedules or inbox are,
+/// with `unknown_teammate`, never acknowledged and snapshotted empty.
 #[tokio::test]
-async fn a_tape_subscription_for_a_teammate_with_no_id_snapshots_nothing() {
+async fn a_tape_subscription_for_a_teammate_with_no_id_is_refused() {
     let (_root, _log, port) = door("blank-id-sub");
     let mut socket = desk(port).await;
 
     ask(&mut socket, json!({ "id": 1, "sub": { "tape": "" } })).await;
-    let opened = answered(&mut socket, 1).await;
-    assert_eq!(opened["ok"], true, "{opened}");
-    let snapshot = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        heard_where(&mut socket, |frame| frame["sub"] == 1),
-    )
-    .await
-    .expect("the snapshot never arrived");
-    assert_eq!(snapshot["snapshot"], json!([]));
+    let refused = answered(&mut socket, 1).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["code"], "unknown_teammate", "{refused}");
 }
 
 #[test]
@@ -684,6 +679,9 @@ fn a_companion_names_no_desk_path_as_an_attachment() {
 #[tokio::test]
 async fn a_companion_cannot_reach_the_dispatcher_tape_by_another_spelling() {
     let log = Log::open(scratch("companion-dispatcher-spelling"));
+    for teammate in ["ada", "3fbb7d63-0a3e-4c6a-9c0e-8f6f8e8e6b39"] {
+        crate::session::tests::enrol(&log, &crate::session::tests::persona(teammate));
+    }
     log.append(
         &StreamId::Tape("voice-dispatcher".into()),
         &json!({"id": "said", "kind": "user", "ts": 1, "text": "what was said on a call"}),

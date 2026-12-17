@@ -810,4 +810,4 @@ fn phone_may_read_tape(id: &str) -> bool {
 
 /// The historical tape of the voice dispatcher, which no seat away from the
 /// desk reads (`docs/security.md`, Voice calls).
-const VOICE_DISPATCHER: &str = "voice-dispatcher";
+pub(super) const VOICE_DISPATCHER: &str = "voice-dispatcher";

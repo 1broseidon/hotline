@@ -1077,6 +1077,20 @@ carries `"code": "forbidden"`.
 | `{"inbox": id}` | that teammate's `InboxView` ([The inbox](#the-inbox)) | the whole view again as a `snapshot` whenever an item it holds or sent changes; `removed` when the teammate is deleted. The phone seat may subscribe |
 | `{"loops": id}` | that teammate's `OpenLoop`s, as `loops.list` answers them ([Open loops](#open-loops)) | the whole list again as a `snapshot` whenever it changes, never one loop as an `event`; `removed` when the teammate is deleted. The phone seat may subscribe |
 
+A teammate's conversation is read while the room keeps the teammate, on the
+team or archived, as `file.read` and `thread.page` are. A tape, a DM's
+`threadId`, and a side thread, run, job or call whose link names a teammate
+the room does not keep — deleted, moved to another desk, or never there —
+are refused, on every seat, with `{"id": n, "ok": false, "error": "There is
+no teammate <id>.", "code": "unknown_teammate"}`; the lines stay on disk and
+in backups. One open when its teammate is deleted ends with `{"sub": n,
+"removed": "<personaId>"}`, as the views below do, and frees its id; one
+that falls behind is not sent its lines again once the teammate is gone,
+and ends the same way. A pair is two teammates' and is not held to either.
+A run written before links named its teammate has nobody to check and opens
+as before. The voice dispatcher's tape is the desk's and no teammate's, and
+the desk and owner seats still open it by that exact name.
+
 An `agent` event on a tape may carry `spoken`, what was said on a call for
 it ([Voice calls](#voice-calls)).
 
@@ -1120,7 +1134,8 @@ alone; a tape never receives them. A closed delta channel is not recovered: the 
 carries the characters anyway. A socket that declared `threads2` is sent
 `thread_delta` instead of all four ([Threads](#threads)).
 
-A view row that goes away:
+A view row that goes away, or the teammate whose conversation a stream is,
+deleted:
 
 ```json
 {"sub": 3, "removed": "<personaId>"}

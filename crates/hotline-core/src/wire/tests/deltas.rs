@@ -21,7 +21,9 @@ async fn subscribed_empty(socket: &mut Socket, id: i64, target: Value) {
 async fn a_tape_carries_the_deltas_nobody_writes_down() {
     let quiet = Arc::new(Quiet::new());
     let deltas = quiet.deltas.clone();
-    let (_root, _log, port) = door_with("ephemeral", quiet);
+    let (_root, log, port) = door_with("ephemeral", quiet);
+    // A tape is read while the room keeps its teammate.
+    crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
 
     let mut socket = desk(port).await;
     subscribed_empty(&mut socket, 1, json!({ "tape": "ada" })).await;
@@ -75,7 +77,9 @@ async fn a_side_thread_carries_only_its_own_deltas_and_never_the_teammates() {
 async fn a_tape_subscription_never_hears_a_side_threads_deltas() {
     let quiet = Arc::new(Quiet::new());
     let deltas = quiet.deltas.clone();
-    let (_root, _log, port) = door_with("side-not-on-tape", quiet);
+    let (_root, log, port) = door_with("side-not-on-tape", quiet);
+    // A tape is read while the room keeps its teammate.
+    crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
 
     let mut socket = desk(port).await;
     subscribed_empty(&mut socket, 1, json!({ "tape": "ada" })).await;
@@ -92,7 +96,9 @@ async fn a_tape_subscription_never_hears_a_side_threads_deltas() {
 async fn a_threads2_client_is_sent_one_thread_delta_for_every_kind() {
     let quiet = Arc::new(Quiet::new());
     let deltas = quiet.deltas.clone();
-    let (_root, _log, port) = door_with("thread-delta", quiet);
+    let (_root, log, port) = door_with("thread-delta", quiet);
+    // A tape is read while the room keeps its teammate.
+    crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
 
     let mut socket = desk(port).await;
     hello_threads2(&mut socket, 1).await;
@@ -146,7 +152,9 @@ async fn a_threads2_client_is_sent_one_thread_delta_for_every_kind() {
 async fn an_old_client_is_sent_no_delta_for_a_kind_that_never_had_one() {
     let quiet = Arc::new(Quiet::new());
     let deltas = quiet.deltas.clone();
-    let (_root, _log, port) = door_with("run-delta", quiet);
+    let (_root, log, port) = door_with("run-delta", quiet);
+    // A tape is read while the room keeps its teammate.
+    crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
 
     let mut socket = desk(port).await;
     subscribed_empty(&mut socket, 1, json!({ "run": "r1" })).await;

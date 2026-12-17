@@ -1178,6 +1178,17 @@ async fn discovery_answers_while_a_settings_command_waits_on_the_policy_gate() {
 async fn a_lagging_client_recovers_its_window_and_keeps_receiving_the_core() {
     use hotline_core::log::StreamId;
     let root = tempfile::tempdir().unwrap();
+    // A tape is read while the room keeps its teammate.
+    hotline_core::log::Log::open(root.path())
+        .append(
+            &StreamId::Room,
+            &json!({
+                "kind": "persona", "id": "ada", "name": "Ada", "goal": "", "backendId": "hotline",
+                "cwd": root.path(), "mcpPolicy": { "mode": "none", "serverIds": [] },
+                "sessionCheckpoints": [], "createdAt": 1, "updatedAt": 1
+            }),
+        )
+        .unwrap();
     let desk = Arc::new(common::open_desk(root.path()).unwrap());
     let tape = StreamId::Tape("ada".into());
     for n in 0..300 {

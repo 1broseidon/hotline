@@ -305,6 +305,18 @@ pub(super) fn subscribe(
         Target::Side(id) => StreamId::Side(id),
     };
 
+    // A teammate's conversation is read while the room keeps the teammate,
+    // on the team or archived, as `file.read` and `thread.page` are: a
+    // deleted teammate's tape stays on disk, and no seat opens it. The room
+    // is subscribed to before the check, so a delete that lands between the
+    // check and the stream's first wait is still seen and ends it.
+    let owner = teammate_of(log, &stream);
+    let room_events = owner.as_ref().map(|_| log.subscribe(&StreamId::Room));
+    if let Some(owner) = &owner {
+        super::commands::persona::kept_teammate(log, owner)
+            .map_err(|error| Refused::because(UNKNOWN_TEAMMATE, error))?;
+    }
+
     reply(sender, id, Ok(Value::Null));
     // A phone shows the last lines of a thread, as many as it asked for.
     let window = frame
@@ -314,6 +326,7 @@ pub(super) fn subscribe(
     let forward = stream_events(
         id,
         stream,
+        owner.zip(room_events),
         window,
         seat,
         log.clone(),
@@ -372,9 +385,41 @@ pub(super) fn desk_page(mut page: Value) -> Value {
     page
 }
 
+/// The teammate whose conversation a stream is: a tape is its own, and a
+/// side thread, a run, a job and a call are the one their link names. None
+/// for a stream that is no one teammate's — the room, a pair (two teammates
+/// share it, and either may be on a linked desk), the voice dispatcher's
+/// tape (the desk's, never a teammate's), or a thread with no link naming
+/// its teammate, such as a run written before links said whose it was.
+fn teammate_of(log: &Log, stream: &StreamId) -> Option<String> {
+    let linked = |thread: ThreadId| log.thread_link(&thread)?.persona_id;
+    let teammate = match stream {
+        StreamId::Tape(persona_id) => Some(persona_id.clone()),
+        StreamId::Side(key) => linked(ThreadId::side(key)),
+        StreamId::Run(key) => linked(ThreadId::run(key)),
+        StreamId::Job(key) => linked(ThreadId::job(key)),
+        StreamId::Call(key) => linked(ThreadId::call(key)),
+        _ => None,
+    };
+    teammate.filter(|persona_id| persona_id != super::seat::VOICE_DISPATCHER)
+}
+
+/// Whether the room no longer keeps `persona_id`: deleted, or moved to
+/// another desk. An archived teammate is kept.
+fn gone(log: &Log, persona_id: &str) -> bool {
+    super::commands::persona::kept_teammate(log, persona_id).is_err()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one subscription's task, handed each thing it forwards from"
+)]
 async fn stream_events(
     id: i64,
     stream: StreamId,
+    // The teammate whose conversation this is, and the room stream that
+    // says when it is deleted.
+    owner: Option<(String, broadcast::Receiver<Value>)>,
     window: Option<usize>,
     seat: Seat,
     log: Log,
@@ -388,9 +433,24 @@ async fn stream_events(
         let (log, stream, phone) = (log.clone(), stream.clone(), phone());
         tokio::task::spawn_blocking(move || opening(&log, &stream, phone, window))
     };
+    let (owner, mut room_events) = owner.unzip();
+    // Ends the subscription with `removed` when its teammate is gone, as the
+    // schedules, inbox and loops views end. Whether it ended.
+    let removed = || match &owner {
+        Some(persona_id) if gone(&log, persona_id) => {
+            send(&sender, json!({ "sub": id, "removed": persona_id }));
+            true
+        }
+        _ => false,
+    };
     let Ok((initial, mut events)) = open(window).await else {
         return;
     };
+    // Deleted while the opening was read: the tombstone is waiting on
+    // `room_events`, but the lines are not sent first.
+    if removed() {
+        return;
+    }
     let mut deltas = match &stream {
         StreamId::Tape(_) | StreamId::Side(_) | StreamId::Run(_) | StreamId::Job(_) => {
             Some(room.subscribe_deltas())
@@ -421,6 +481,12 @@ async fn stream_events(
                 None => std::future::pending().await,
             }
         };
+        let room_event = async {
+            match room_events.as_mut() {
+                Some(room_events) => room_events.recv().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             event = events.recv() => match event {
                 Ok(event) => {
@@ -440,6 +506,9 @@ async fn stream_events(
                 // the current window instead. A phone replaces its snapshot,
                 // so recover its full window, not a small background seed.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if removed() {
+                        return;
+                    }
                     let Ok((current, following)) = open(None).await else {
                         return;
                     };
@@ -467,6 +536,24 @@ async fn stream_events(
                 // Nothing to recover: a delta nobody saw is a few characters
                 // the durable line will carry anyway.
                 Err(broadcast::error::RecvError::Closed) => deltas = None,
+            },
+            // Only this teammate's record can take it off the room, and a
+            // room event nobody could read might have been its tombstone.
+            room_event = room_event => match room_event {
+                Ok(event) => {
+                    if event.get("kind").and_then(Value::as_str) == Some("persona")
+                        && event.get("id").and_then(Value::as_str) == owner.as_deref()
+                        && removed()
+                    {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if removed() {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => room_events = None,
             },
         }
     }

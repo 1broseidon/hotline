@@ -267,6 +267,108 @@ describe("a picture, video or sound opens over the window", () => {
 	});
 });
 
+/**
+ * A desk that answers `file.read` as `answer` says for the part it is
+ * asked for; every offset asked for is kept.
+ */
+async function script(answer: (offset: number) => { size: number; offset: number; bytes: number; next?: number }) {
+	const { wire } = await import("../src/wire");
+	const offsets: number[] = [];
+	spyOn(wire, "command").mockImplementation((async (_cmd: string, params: { offset: number }) => {
+		const { bytes, ...said } = answer(params.offset);
+		offsets.push(params.offset);
+		return { name: "clip.mp4", mimeType: "video/mp4", data: Buffer.alloc(bytes, 7).toString("base64"), ...said };
+	}) as unknown as typeof wire.command);
+	return offsets;
+}
+
+/** Nothing the desk sent was kept: no URL made, nothing drawn, and the stage says the read failed. */
+function refused(reason: string) {
+	expect(urls.size).toBe(0);
+	expect(dialog().querySelector("video")).toBeNull();
+	expect(note()).toBe(`clip.mp4 could not be read. ${reason}`);
+}
+
+describe("a desk that answers a file it does not have", () => {
+	const OUT_OF_ORDER = "The desk sent a part of this file out of order.";
+
+	test("whole in several parts, each where the last ended, it is drawn", async () => {
+		const offsets = await script((offset) => ({ size: 1300, offset, bytes: Math.min(500, 1300 - offset), ...(offset + 500 < 1300 ? { next: offset + 500 } : {}) }));
+		await open(file("clip.mp4", "video/mp4", 1300));
+		expect(offsets).toEqual([0, 500, 1000]);
+		expect(urls.get(dialog().querySelector("video")!.getAttribute("src")!)?.size).toBe(1300);
+	});
+
+	test("a part that repeats one already read is refused", async () => {
+		// Asked for 500, it answers the first part again.
+		const offsets = await script(() => ({ size: 1000, offset: 0, bytes: 500, next: 500 }));
+		await open(file("clip.mp4", "video/mp4", 1000));
+		expect(offsets).toEqual([0, 500]);
+		refused(OUT_OF_ORDER);
+	});
+
+	test("a part that skips ahead of where the last ended is refused", async () => {
+		// Its first part brings 500 bytes but says the next starts at 700.
+		const offsets = await script((offset) => (offset === 0 ? { size: 1000, offset, bytes: 500, next: 700 } : { size: 1000, offset, bytes: 1000 - offset }));
+		await open(file("clip.mp4", "video/mp4", 1000));
+		expect(offsets).toEqual([0]);
+		refused(OUT_OF_ORDER);
+	});
+
+	test("more bytes than the size it gave are refused", async () => {
+		const offsets = await script((offset) => ({ size: 600, offset, bytes: 500, ...(offset === 0 ? { next: 500 } : {}) }));
+		await open(file("clip.mp4", "video/mp4"));
+		expect(offsets).toEqual([0, 500]);
+		refused("The desk sent more of this file than it said it has.");
+	});
+
+	test("an end before the size it gave is refused", async () => {
+		const offsets = await script((offset) => ({ size: 2000, offset, bytes: 500, ...(offset === 0 ? { next: 500 } : {}) }));
+		await open(file("clip.mp4", "video/mp4", 2000));
+		expect(offsets).toEqual([0, 500]);
+		refused("The desk stopped before the end of this file.");
+	});
+
+	test("a size that changes part way is refused", async () => {
+		const offsets = await script((offset) => (offset === 0 ? { size: 1000, offset, bytes: 500, next: 500 } : { size: 1500, offset, bytes: 1000, next: 1500 }));
+		await open(file("clip.mp4", "video/mp4", 1000));
+		expect(offsets).toEqual([0, 500]);
+		refused(OUT_OF_ORDER);
+	});
+
+	test("a size past the most the window reads, given in the first part, reads no further and keeps nothing", async () => {
+		const offsets = await script((offset) => ({ size: MEDIA_BYTES + 1, offset, bytes: 512, next: offset + 512 }));
+		await open(file("clip.mp4", "video/mp4"));
+		expect(offsets).toEqual([0]);
+		expect(urls.size).toBe(0);
+		expect(note()).toBe("clip.mp4 is too large to show here. Save it to open it in another app.");
+	});
+
+	test("an empty part that is not the end is refused, not asked for again and again", async () => {
+		const offsets = await script((offset) => ({ size: 1000, offset, bytes: 0, next: offset }));
+		await open(file("clip.mp4", "video/mp4", 1000));
+		expect(offsets).toEqual([0]);
+		refused("The desk stopped before the end of this file.");
+	});
+
+	test("a size that is no whole number, or nothing at all, is refused", async () => {
+		await script((offset) => ({ size: 12.5, offset, bytes: 12 }));
+		await open(file("clip.mp4", "video/mp4"));
+		refused(OUT_OF_ORDER);
+		await act(async () => root.render(null));
+		await script((offset) => ({ size: 0, offset, bytes: 0 }));
+		await open(file("clip.mp4", "video/mp4"));
+		refused(OUT_OF_ORDER);
+	});
+
+	test("a picture or a screen capture in the conversation is read as strictly", async () => {
+		await script(() => ({ size: 1000, offset: 0, bytes: 500, next: 500 }));
+		const { sentUrl } = await import("../src/components/SentFile");
+		await expect(sentUrl("ada", "strict", 0)).rejects.toThrow(OUT_OF_ORDER);
+		expect(urls.size).toBe(0);
+	});
+});
+
 describe("in the conversation", () => {
 	test("a video's row is the file row, with an Open that opens it in the window", async () => {
 		await serve(new Uint8Array(32), { served: "video/mp4" });

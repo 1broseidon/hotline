@@ -748,7 +748,7 @@ describe("the page while the window moves", () => {
 	test("a picture already read is drawn in the render that brings its row back, not after a placeholder", async () => {
 		const { wire } = await import("../src/wire");
 		const reads = spyOn(wire, "command").mockImplementation((async (name: string) => {
-			if (name === "file.read") return { mimeType: "image/png", data: "iVBORw0KGgo=" };
+			if (name === "file.read") return { name: "pass.png", mimeType: "image/png", size: 8, offset: 0, data: "iVBORw0KGgo=" };
 			return null;
 		}) as typeof wire.command);
 		const picture = { kind: "image", name: "pass.png", path: "/tmp/pass.png", mimeType: "image/png", size: 8 } as const;

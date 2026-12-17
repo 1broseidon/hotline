@@ -1,12 +1,13 @@
 import { type ReactNode, useEffect, useState } from "react";
-import type { Attachment, FileChunk } from "../generated/contract";
+import type { Attachment } from "../generated/contract";
 import { FolderIcon, OpenOutsideIcon, ProgressRing, SaveIcon } from "../icons";
 import { openSentFile } from "../native";
 import { onServer, openSent, type Progress, revealLabel, saveSent, showPath, type Sent } from "../serverFiles";
+import { readWhole } from "../sentRead";
 import { sizeText } from "../sizes";
 import { Viewer } from "../ui/Viewer";
 import { wire } from "../wire";
-import { bytesOf, MediaPreview, mediaOf } from "./SentMedia";
+import { MEDIA_BYTES, MediaPreview, mediaOf } from "./SentMedia";
 import { SentPreview, isMarkdown, opensIn } from "./SentPreview";
 
 /** One file a message carried: the message, its place in it, and the file. */
@@ -429,16 +430,9 @@ export function sentUrl(personaId: string, eventId: string, index: number, edge?
 }
 
 async function readSent(personaId: string, eventId: string, index: number, edge?: number): Promise<string> {
-	const parts: Uint8Array<ArrayBuffer>[] = [];
-	let type = "";
-	let offset: number | undefined = 0;
-	while (offset !== undefined) {
-		const chunk: FileChunk = await wire.command("file.read", { personaId, eventId, index, offset, ...(edge !== undefined ? { size: edge } : {}) });
-		type = chunk.mimeType;
-		parts.push(await bytesOf(chunk.data));
-		offset = chunk.next;
-	}
-	return URL.createObjectURL(new Blob(parts, { type }));
+	const read = (offset: number) => wire.command("file.read", { personaId, eventId, index, offset, ...(edge !== undefined ? { size: edge } : {}) });
+	const whole = (await readWhole(read, { cap: MEDIA_BYTES }))!;
+	return URL.createObjectURL(new Blob(whole.parts, { type: whole.mimeType }));
 }
 
 function useSentFile(personaId: string, eventId: string, index: number, edge?: number, ready = true): string | null | undefined {

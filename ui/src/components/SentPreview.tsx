@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Attachment, FileChunk } from "../generated/contract";
+import type { Attachment } from "../generated/contract";
 import type { Sent } from "../serverFiles";
+import { type ReadWhole, readWhole, TooLarge } from "../sentRead";
 import { sizeText } from "../sizes";
 import { wire } from "../wire";
 import { ViewerBar } from "../ui/Viewer";
@@ -137,21 +138,18 @@ function DocumentPage({ sent, separator, onShape, onUnreadable }: { sent: Sent; 
 	useEffect(() => {
 		let gone = false;
 		(async () => {
-			const parts: Uint8Array[] = [];
-			let read = 0;
-			let offset: number | undefined = 0;
-			while (offset !== undefined && read <= DOCUMENT_BYTES) {
-				const chunk: FileChunk = await wire.command("file.read", { personaId, eventId, index, offset });
-				const bytes = bytesOf(chunk.data);
-				parts.push(bytes);
-				read += bytes.length;
-				offset = chunk.next;
+			let read: ReadWhole | null;
+			try {
+				read = await readWhole((offset) => wire.command("file.read", { personaId, eventId, index, offset }), { cap: DOCUMENT_BYTES, empty: true, gone: () => gone });
+			} catch (failure) {
+				if (!(failure instanceof TooLarge)) throw failure;
+				if (!gone) onUnreadable();
+				return;
 			}
-			if (gone) return;
-			if (offset !== undefined) return onUnreadable();
-			const whole = new Uint8Array(read);
+			if (gone || read === null) return;
+			const whole = new Uint8Array(read.size);
 			let at = 0;
-			for (const part of parts) {
+			for (const part of read.parts) {
 				whole.set(part, at);
 				at += part.length;
 			}

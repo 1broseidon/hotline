@@ -137,3 +137,27 @@ describe("a CSV opens as a table", () => {
 		expect(dialog().querySelector("pre")?.textContent).toBe("name,city\nZo�,Paris\n");
 	});
 });
+
+describe("a desk that answers a table it does not have", () => {
+	test("a size past 2 MB in its first part reads no further and opens as text", async () => {
+		const { wire } = await import("../src/wire");
+		const offsets: number[] = [];
+		spyOn(wire, "command").mockImplementation((async (_cmd: string, params: { offset: number }) => {
+			offsets.push(params.offset);
+			return { name: "file", mimeType: "text/csv", size: 2 * 1024 * 1024 + 1, offset: params.offset, data: Buffer.from(WEEK).toString("base64"), next: params.offset + WEEK.length };
+		}) as unknown as typeof wire.command);
+		await open({ kind: "file", name: "week-46.csv", path: "/files/week-46.csv", mimeType: "text/csv", size: WEEK.length });
+		expect(dialog().querySelector("table")).toBeNull();
+		expect(dialog().textContent).toContain("Text preview");
+		// Once for the whole, refused at its first part; once for the text's first page.
+		expect(offsets).toEqual([0, 0]);
+	});
+
+	test("a part that repeats one already read is refused, and nothing is drawn from it", async () => {
+		const { wire } = await import("../src/wire");
+		spyOn(wire, "command").mockImplementation((async () => ({ name: "file", mimeType: "text/csv", size: 2 * WEEK.length, offset: 0, data: Buffer.from(WEEK).toString("base64"), next: WEEK.length })) as unknown as typeof wire.command);
+		await open({ kind: "file", name: "week-46.csv", path: "/files/week-46.csv", mimeType: "text/csv", size: 2 * WEEK.length });
+		expect(dialog().querySelector("table")).toBeNull();
+		expect(dialog().textContent).toContain("The desk sent a part of this file out of order.");
+	});
+});

@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Attachment, FileChunk } from "../generated/contract";
+import type { Attachment } from "../generated/contract";
 import type { Sent } from "../serverFiles";
+import { readWhole, TooLarge } from "../sentRead";
 import { sizeText } from "../sizes";
 import { ViewerBar } from "../ui/Viewer";
 import { wire } from "../wire";
@@ -107,35 +108,16 @@ export function tooLargeToShow(size: number | undefined): boolean {
 	return size !== undefined && size > MEDIA_BYTES;
 }
 
-/** Base64 to bytes by the engine's own decoder where there is one: a loop over a megabyte of characters is its own wait. */
-export async function bytesOf(base64: string): Promise<Uint8Array<ArrayBuffer>> {
-	const native = (Uint8Array as unknown as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> }).fromBase64;
-	if (native !== undefined) return native.call(Uint8Array, base64);
-	const response = await fetch(`data:application/octet-stream;base64,${base64}`);
-	return new Uint8Array(await response.arrayBuffer());
-}
-
-/** Why a read stopped before the file was whole: it was larger than the window reads. */
-class TooLarge extends Error {}
-
 /**
- * The whole file read from the desk a part at a time, as one Blob of the
- * list's own type for it. `gone` stops it between parts once the viewer is
- * closed; `onProgress` hears how far it is.
+ * The whole file read from the desk a part at a time (readWhole: a desk
+ * that skips, repeats, grows or cuts short a file is refused), as one Blob
+ * of the list's own type for it. `gone` stops it between parts once the
+ * viewer is closed; `onProgress` hears how far it is.
  */
 async function readMedia(sent: Sent, media: Media, gone: () => boolean, onProgress: (fraction: number) => void): Promise<Blob | null> {
 	const { personaId, eventId, index } = sent;
-	const parts: Uint8Array<ArrayBuffer>[] = [];
-	let offset: number | undefined = 0;
-	while (offset !== undefined) {
-		if (gone()) return null;
-		const chunk: FileChunk = await wire.command("file.read", { personaId, eventId, index, offset });
-		if (tooLargeToShow(chunk.size)) throw new TooLarge();
-		parts.push(await bytesOf(chunk.data));
-		offset = chunk.next;
-		onProgress(chunk.size > 0 && offset !== undefined ? offset / chunk.size : 1);
-	}
-	return new Blob(parts, { type: media.type });
+	const whole = await readWhole((offset) => wire.command("file.read", { personaId, eventId, index, offset }), { cap: MEDIA_BYTES, gone, onProgress });
+	return whole === null ? null : new Blob(whole.parts, { type: media.type });
 }
 
 type Shown = { phase: "reading"; progress: number } | { phase: "ready"; url: string } | { phase: "large" } | { phase: "failed"; reason: string } | { phase: "unplayable" };

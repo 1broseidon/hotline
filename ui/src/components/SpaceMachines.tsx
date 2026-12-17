@@ -130,7 +130,7 @@ export function HostRows({ hosts }: { hosts: Hosts }) {
 	const state = view.hosts.find((h) => h.id === view.here)?.state;
 	const trouble = view.offering ? blocked(state, where) : undefined;
 	return <>
-		{wire.can("deskTags") ? <Row title="Computers" detail={trouble ?? "Change this desk’s Computers tag in Devices."}><Value>{view.offering ? "On" : "Off"}</Value></Row> : <SwitchRow title="Run teammates’ computers here" checked={view.offering}
+		{wire.can("deskTags") ? <Row title="Computers" detail={trouble ?? "Change this desk’s Computers role in Devices."}><Value>{view.offering ? "On" : "Off"}</Value></Row> : <SwitchRow title="Run teammates’ computers here" checked={view.offering}
 			detail={trouble ?? `Teammates on other desks in ${hosts.space} can run their computers on ${where}.`} tone={trouble ? "warn" : undefined}
 			disabled={hosts.busy || (!hosts.comms && !view.offering)}
 			onChange={(enabled) => void hosts.refresh(() => wire.command("spaces.offer", { root: view.root, enabled }))} />}

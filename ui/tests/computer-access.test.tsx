@@ -78,7 +78,7 @@ async function devices(seats: Record<string, Seat> = {}) {
 	}
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
-	const { DeskActivityRows, DeskWorkRow } = await import("../src/components/ComputerAccess");
+	const { DeskActivityRow, DeskActivitySheet, DeskWorkRow } = await import("../src/components/ComputerAccess");
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
@@ -114,7 +114,15 @@ async function devices(seats: Record<string, Seat> = {}) {
 		picker: one.querySelector("[aria-haspopup]")?.textContent ?? "",
 	}));
 	const close = () => act(async () => root.unmount());
-	return { container, render, connection, pause, act, row, press, pick, picker, rows, sent, modes, activity, close, LOCAL_DESK, DeskActivityRows };
+	/** The sheet over the window, and its keys, outside the page's own tree. */
+	const sheet = () => document.querySelector<HTMLElement>("[role=dialog]");
+	const pressIn = async (within: ParentNode, label: string) => {
+		const button = [...within.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label);
+		if (!button) throw new Error(`Missing ${label} in ${(within as HTMLElement).textContent}`);
+		await act(async () => button.click());
+		await settle();
+	};
+	return { container, render, connection, pause, act, row, press, pressIn, pick, picker, rows, sent, modes, activity, close, sheet, LOCAL_DESK, DeskActivityRow, DeskActivitySheet };
 }
 
 test("each desk of the Space has the row and picker, read and changed on that desk itself, naming it", async () => {
@@ -175,35 +183,51 @@ test("a desk this window cannot ask shows what it said last, read only, and one 
 	await close();
 });
 
-test("a desk's recent activity is read from that desk a page at a time", async () => {
-	const { render, press, sent, activity, container, close, DeskActivityRows } = await devices();
+test("a desk's recent activity opens in a sheet, read from that desk a page at a time, and gives the keyboard back on close", async () => {
+	const { render, press, pressIn, sent, activity, container, close, sheet, act, DeskActivityRow } = await devices();
 	const at = Date.UTC(2026, 11, 15, 9, 30);
-	activity["powerhouse"] = ["a", "b", "c"].map((id, n) => ({ id, name: "Laszlo", deskName: "Mac Studio", text: `make ${id}`, directory: null, action: "shell", state: "done", at: at - n, reach: "workspace" }));
-	let hidden = false;
-	await render(<DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => { hidden = true; }} />);
-	const names = () => [...container.querySelectorAll(".set-row")].map((one) => one.querySelector(".set-row-detail .set-mono")?.textContent ?? one.querySelector(".set-row-name")?.textContent);
-	expect(names()).toEqual(["Recent activity", "$ make a", "$ make b", "Earlier activity"]);
-	await press("Show");
-	expect(names()).toEqual(["Recent activity", "$ make a", "$ make b", "$ make c"]);
+	activity["powerhouse"] = ["a", "b", "c"].map((id, n) => ({ id, name: "Laszlo", deskName: "Mac Studio", text: `make ${id}`, directory: null, action: "shell", state: n === 1 ? "denied" : "done", at: at - n, reach: "workspace" }));
+	await render(<DeskActivityRow on="powerhouse" name="Powerhouse" />);
+	// The row reads nothing of the list until it is shown.
+	expect(sent.filter((one) => one.cmd === "desks.activity")).toHaveLength(0);
+	expect(sheet()).toBeNull();
+	const show = [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Show recent activity on Powerhouse")!;
+	await act(async () => show.focus());
+	await press("Show recent activity on Powerhouse");
+	const dialog = sheet()!;
+	expect(dialog.getAttribute("aria-label")).toBe("Recent activity");
+	expect(dialog.querySelector(".wz-others-lead")?.textContent).toBe("on Powerhouse");
+	const entries = () => [...sheet()!.querySelectorAll(".set-row")].map((one) => one.querySelector(".set-entry-second")?.textContent ?? one.querySelector(".set-row-name")?.textContent);
+	expect(entries()).toEqual(["$ make a", "$ make b", "Earlier activity"]);
+	// Who, from which desk and where, quiet over what ran; how it ended over when, a tone only where it did not go as asked.
+	expect(dialog.querySelector(".set-entry-first")?.textContent).toBe("Laszlo · Mac Studio · its own folder");
+	const ends = [...dialog.querySelectorAll(".set-entry-end > :first-child")].map((one) => [one.textContent, one.getAttribute("data-tone")]);
+	expect(ends).toEqual([["Completed", null], ["Not allowed", "warn"]]);
+	await pressIn(dialog, "Show");
+	expect(entries()).toEqual(["$ make a", "$ make b", "$ make c"]);
 	expect(sent.filter((one) => one.cmd === "desks.activity").map((one) => [one.desk, one.params])).toEqual([["powerhouse", {}], ["powerhouse", { before: { at: at - 1, id: "b" } }]]);
 	expect(sent.every((one) => one.desk === "powerhouse")).toBe(true);
-	expect(container.querySelector(".set-tag")?.textContent).toBe("Mac Studio · its own folder");
-	await press("Hide recent activity on Powerhouse");
-	expect(hidden).toBe(true);
+	// Escape closes it, and the keyboard is back on Show.
+	await act(async () => { sheet()!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event); });
+	expect(sheet()).toBeNull();
+	expect(document.activeElement).toBe(show);
 	await close();
 });
 
-test("a desk with no activity says so", async () => {
-	const { render, container, close, DeskActivityRows } = await devices();
-	await render(<DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => {}} />);
-	expect(container.querySelector(".set-row-detail")?.textContent).toBe("Nothing has run on Powerhouse for a teammate on another desk.");
+test("a desk with no activity says so, and the head of the list says who chose its setting and when", async () => {
+	const { render, close, sheet, DeskActivitySheet } = await devices();
+	await render(<DeskActivitySheet on="powerhouse" name="Powerhouse" onClose={() => {}} />);
+	expect(sheet()!.querySelector(".set-empty")?.textContent).toBe("Nothing yet.");
+	expect(sheet()!.querySelector(".set-read-lead")).toBeNull();
 	await close();
 	for (const restore of restores.splice(0).reverse()) restore();
-	// Once someone has chosen, the head of the list says who and when, as the desk recorded it.
+	// Once someone has chosen, the row and the head of the list say who and when, as the desk recorded it.
 	const again = await devices();
 	again.modes["powerhouse"] = { mode: "always", by: "George's iPhone", at: Date.UTC(2026, 11, 15, 9, 30) };
-	await again.render(<again.DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => {}} />);
-	expect(again.container.querySelector(".set-row-detail")?.textContent).toMatch(/^Always allow since .+, set by George's iPhone\. Nothing has run on Powerhouse for a teammate on another desk\.$/);
+	await again.render(<again.DeskActivityRow on="powerhouse" name="Powerhouse" />);
+	expect(again.container.querySelector(".set-row-detail")?.textContent).toMatch(/^Always allow since .+, set by George's iPhone\.$/);
+	await again.press("Show recent activity on Powerhouse");
+	expect(again.sheet()!.querySelector(".set-read-lead")?.textContent).toMatch(/^Always allow since .+, set by George's iPhone\.$/);
 	await again.close();
 });
 
@@ -520,11 +544,12 @@ test("a card answered first on another window or phone stays a moment saying who
 }, 15_000);
 
 test("a dropped owner connection clears activity and cannot restore a stale page", async () => {
-	const { act, render, connection, pause, activity, container, close, DeskActivityRows } = await devices();
+	const { act, render, connection, pause, activity, close, sheet, DeskActivitySheet } = await devices();
 	const entry = (text: string): DeskOutcome => ({ id: text, name: "Ada", deskName: "Mini", text, directory: null, action: "shell", state: "done", at: 1, reach: "workspace" });
 	const notify = (state: string) => act(async () => { connection.get("powerhouse")!(state); });
 	activity["powerhouse"] = [entry("first")];
-	await render(<DeskActivityRows on="powerhouse" name="Powerhouse" onHide={() => {}} />);
+	await render(<DeskActivitySheet on="powerhouse" name="Powerhouse" onClose={() => {}} />);
+	const container = { get textContent() { return sheet()?.textContent ?? ""; } };
 	expect(container.textContent).toContain("$ first");
 	await notify("closed");
 	expect(container.textContent).not.toContain("$ first");

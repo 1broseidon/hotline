@@ -214,6 +214,8 @@
 	/* The hairline between rows, on the words' edges, not under the fill's bleed;
 	 * a row with what belongs to it (a refusal, a note) is one unit. */
 	.set-row + .set-row::before,
+	.set-disclosed + .set-row::before,
+	.set-entry-more + .set-row::before,
 	.set-unit + .set-unit > .set-row:first-child::before {
 		content: "";
 		position: absolute;
@@ -451,6 +453,11 @@
 	.set-row + .set-row[data-kid]::before {
 		display: none;
 	}
+	/* What takes something away, last under its row, parted from the rest by the hairline, on the kid's words. */
+	.set-row + .set-row.set-parted[data-kid]::before {
+		display: block;
+		left: calc(var(--set-over) + 20px);
+	}
 
 	/* ----------------------------------------------------------- adding */
 	.set-add {
@@ -579,10 +586,22 @@
 			color var(--dur-press) var(--ease-out);
 	}
 	.set-more:hover,
-	.set-more[aria-expanded="true"] {
+	.set-more:not(.set-caret)[aria-expanded="true"] {
 		background: var(--fill-active);
 		border-color: var(--line-strong);
 		color: var(--ink);
+	}
+	/* A desk's chevron: the "…" key's box, the window's disclosure, right while closed and down while open. */
+	.set-caret > svg {
+		transition: transform var(--dur-press) var(--ease-out);
+	}
+	.set-caret[aria-expanded="true"] > svg {
+		transform: rotate(90deg);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.set-caret > svg {
+			transition: none;
+		}
 	}
 
 	/* ----------------------------------------------------------- switch
@@ -1580,5 +1599,87 @@
 		font: var(--text-xs)/1.5 var(--font-mono);
 		border-radius: var(--radius-control);
 		background: var(--canvas);
+	}
+
+	/* ------------------------------------------------- a list to read
+	 * Opened from a row in a sheet over the window (ReadSheet.tsx): the
+	 * column's width of words, an entry two lines, who and where quiet over
+	 * what it was in mono, how it ended over when at the right. */
+	.wz-others.set-read {
+		width: min(608px, calc(100% - 32px));
+	}
+	/* The rows' words on the head's edge, and their boxed keys on Done's. */
+	.set-read .wz-others-body {
+		padding-inline: 8px;
+	}
+	.set-read-lead {
+		margin: 0 0 4px;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink-2);
+	}
+	.set-row.set-entry {
+		min-height: 56px;
+	}
+	.set-entry-first,
+	.set-entry-second {
+		display: block;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.set-entry-first {
+		font-size: var(--text-md);
+		line-height: 20px;
+		color: var(--ink-3);
+	}
+	.set-entry-second {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		line-height: var(--text-md--line-height);
+		letter-spacing: 0;
+		color: var(--ink);
+	}
+	.set-entry[data-says="first"] > .set-row-text > .set-entry-first {
+		color: var(--ink);
+	}
+	.set-entry[data-says="first"] > .set-row-text > .set-entry-second {
+		color: var(--ink-3);
+	}
+	.set-value.set-entry-end {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 2px;
+		color: var(--ink-2);
+	}
+	.set-entry-end > [data-tone="warn"] {
+		color: var(--warn-ink);
+	}
+	.set-entry-end > [data-tone="danger"] {
+		color: var(--danger);
+	}
+	.set-entry-when {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
+	}
+	.set-entry > .set-end > .set-slot {
+		transition:
+			color var(--dur-press) var(--ease-out),
+			transform var(--dur-press) var(--ease-out);
+	}
+	.set-entry[aria-expanded="true"] > .set-end > .set-slot {
+		transform: rotate(90deg);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.set-entry > .set-end > .set-slot {
+			transition: none;
+		}
+	}
+	.set-entry-more {
+		padding-left: 0;
 	}
 }

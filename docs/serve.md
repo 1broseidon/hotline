@@ -250,7 +250,7 @@ every pairing survives and keeps its role:
 
 Start a full server and add it to the Space. Give it a publicly reachable HTTPS
 address. A desktop with Remote turned on and a public address also works.
-In **Settings → Devices**, open **Tags** on that desk, turn on **Relay** and
+In **Settings → Devices**, open that desk's row, turn on its **Relay** role and
 review the choice. This does not open another port or configure your router.
 You can turn off **Teammates** on an empty server.
 

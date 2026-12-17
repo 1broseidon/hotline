@@ -6,7 +6,8 @@ import type { DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../generate
 import type { Connection } from "../wire";
 import { Picker } from "../ui/Menu";
 import { clockTime, shortDate } from "./settings/format";
-import { Row, TextKey, Value } from "./settings/Rows";
+import { ReadSheet, SheetEntry } from "./settings/ReadSheet";
+import { EmptyRow, Footnote, Row, TextKey, Value } from "./settings/Rows";
 
 const verbs: Record<string, string> = { shell: "Ran a command", read: "Read a file", ls: "Listed files", grep: "Searched files", glob: "Found files", write: "Wrote a file", edit: "Edited a file" };
 const asks: Record<string, string> = { read: "Read", ls: "List", grep: "Search", glob: "Find in", write: "Write", edit: "Edit" };
@@ -54,6 +55,18 @@ function keep(deskId: string, mode: DeskMode): void {
 }
 
 const modeName = (mode: DeskMode) => MODES.find((one) => one.id === mode)?.name ?? mode;
+
+/** Who last chose a desk's setting and when, as the desk recorded it, in a sentence; nothing until someone has. */
+function changedWords(setting: DeskWork | null): string | undefined {
+	return setting?.by != null && setting.at != null ? `${modeName(setting.mode)} since ${shortDate(setting.at)}, ${clockTime(setting.at)}, set by ${visibleWords(setting.by)}.` : undefined;
+}
+
+/**
+ * What a desk's closed row says in place of its quiet line while something
+ * there needs the person: a few words, in the tone the whole sentence has
+ * inside the row.
+ */
+export type DeskNote = { words: string; tone: "warn" | "danger" };
 
 /**
  * The desks in `ids` this window holds a seat on that may read and change
@@ -110,7 +123,7 @@ function useReach(on: string | null): { state: Connection | "absent"; can: boole
  * plainly while it is Always allow. A desk this window cannot ask now
  * shows the last setting it said, read only, and one sentence why.
  */
-export function DeskWorkRow({ deskId, on, name, kind, state }: {
+export function DeskWorkRow({ deskId, on, name, kind, state, open = true, onNote }: {
 	deskId: string;
 	/** The desk as this window opens it, or null when it cannot. */
 	on: string | null;
@@ -120,6 +133,9 @@ export function DeskWorkRow({ deskId, on, name, kind, state }: {
 
 	/** The desk's standing in the Space, as its row says it. */
 	state: "inSpace" | "offline" | "needsUpdate";
+	/** Shown; closed, the row draws nothing and says only what needs the person, through `onNote`. */
+	open?: boolean;
+	onNote?: ((note: DeskNote | null) => void) | undefined;
 }) {
 	const reach = useReach(on);
 	const [data, setData] = useState<DeskWork | null>(null);
@@ -173,6 +189,24 @@ export function DeskWorkRow({ deskId, on, name, kind, state }: {
 		}
 	};
 	const title = "Teammates on other desks can work here";
+	// Read only: what it said last, and why it cannot be asked now.
+	const old = !(live && data) && (state === "needsUpdate" || reach.state === "outdated" || (reach.state === "open" && !reach.can));
+	const note: DeskNote | null = problem
+		? { words: data ? "Couldn't change who can work here" : "Couldn't read who can work here", tone: "danger" }
+		: old
+			? { words: "Needs a Hotline update", tone: "warn" }
+			: null;
+	const said = useRef(onNote);
+	said.current = onNote;
+	const noteWords = note?.words ?? "";
+	const noteTone = note?.tone ?? "warn";
+	useEffect(() => {
+		said.current?.(noteWords === "" ? null : { words: noteWords, tone: noteTone });
+	}, [noteWords, noteTone]);
+	useEffect(() => {
+		if (!open) setConfirming(false);
+	}, [open]);
+	if (!open) return null;
 	if (live && data) {
 		if (confirming && data.scope) {
 			return <WorkConsent desk={name} scope={data.scope} cancel={() => setConfirming(false)} confirm={() => void choose("always")} />;
@@ -190,8 +224,6 @@ export function DeskWorkRow({ deskId, on, name, kind, state }: {
 		);
 	}
 	if (live && !problem) return null;
-	// Read only: what it said last, and why it cannot be asked now.
-	const old = state === "needsUpdate" || reach.state === "outdated" || (reach.state === "open" && !reach.can);
 	const server = kind === "server" || reach.kind === "server";
 	const why = problem
 		? problem
@@ -214,17 +246,47 @@ export function DeskWorkRow({ deskId, on, name, kind, state }: {
 }
 
 /**
- * A desk's Recent activity, opened from its row's menu on Settings ›
- * Devices: what teammates on other desks did there, newest first, a page
- * of twenty at a time, read from the desk itself over this window's seat
- * there.
+ * A desk's Recent activity, in its opened row on Settings › Devices: who
+ * last chose its setting and when, and Show, which opens the list in a
+ * sheet.
  */
-export function DeskActivityRows({ on, name, onHide }: { on: string; name: string; onHide(): void }) {
+export function DeskActivityRow({ on, name }: { on: string; name: string }) {
+	const [setting, setSetting] = useState<DeskWork | null>(null);
+	const [open, setOpen] = useState(false);
+	useEffect(() => {
+		const wire = wireFor(on);
+		let epoch = 0;
+		const stop = wire.onConnection((state) => {
+			const connection = ++epoch;
+			setSetting(null);
+			if (state !== "open" || !wire.can(DESK_WORK)) return;
+			void wire.command("desks.work", {}).then((next) => {
+				if (connection === epoch) setSetting(next);
+			}, () => {});
+		});
+		return () => { epoch++; stop(); };
+	}, [on]);
+	const changed = changedWords(setting);
+	return (
+		<>
+			<Row kid title="Recent activity" detail={changed ?? `What teammates on other desks did on ${name}.`}>
+				<TextKey label={`Show recent activity on ${name}`} onClick={() => setOpen(true)}>Show</TextKey>
+			</Row>
+			{open && <DeskActivitySheet on={on} name={name} changed={changed} onClose={() => setOpen(false)} />}
+		</>
+	);
+}
+
+/**
+ * A desk's Recent activity, in a sheet over the window: what teammates on
+ * other desks did there, newest first, a page of twenty at a time, read
+ * from the desk itself over this window's seat there.
+ */
+export function DeskActivitySheet({ on, name, changed, onClose }: { on: string; name: string; changed?: string | undefined; onClose(): void }) {
 	const [rows, setRows] = useState<DeskOutcome[] | null>(null);
 	const [more, setMore] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
-	const [setting, setSetting] = useState<DeskWork | null>(null);
 	const epoch = useRef(0);
 	const load = useCallback(
 		async (after: DeskOutcome | undefined) => {
@@ -247,79 +309,72 @@ export function DeskActivityRows({ on, name, onHide }: { on: string; name: strin
 	useEffect(() => {
 		const wire = wireFor(on);
 		const stop = wire.onConnection((state) => {
-			const connection = ++epoch.current;
+			++epoch.current;
 			setRows(null);
-			setSetting(null);
 			setProblem("");
 			setMore(false);
 			setBusy(false);
 			if (state !== "open" || !wire.can(DESK_WORK)) return;
 			void load(undefined);
-			void wire.command("desks.work", {}).then((next) => {
-				if (connection === epoch.current) setSetting(next);
-			}, () => {});
 		});
 		return () => { epoch.current++; stop(); };
 	}, [load, on]);
-	const changed = setting?.by != null && setting.at != null ? `${modeName(setting.mode)} since ${shortDate(setting.at)}, ${clockTime(setting.at)}, set by ${visibleWords(setting.by)}.` : undefined;
-	const empty = rows !== null && rows.length === 0 ? `Nothing has run on ${name} for a teammate on another desk.` : undefined;
 	return (
-		<>
-			<Row kid whole title="Recent activity" detail={problem || [changed, empty].filter(Boolean).join(" ") || undefined} tone={problem ? "danger" : undefined}>
-				<TextKey expanded label={`Hide recent activity on ${name}`} onClick={onHide}>Hide</TextKey>
-			</Row>
+		<ReadSheet label="Recent activity" lead={`on ${visibleWords(name)}`} onClose={onClose}>
+			{changed !== undefined && <p className="set-read-lead">{changed}</p>}
 			{rows?.map((event) => <Outcome key={event.id} event={event} />)}
+			{rows !== null && rows.length === 0 && !problem && <EmptyRow>Nothing yet.</EmptyRow>}
+			{rows === null && !problem && <EmptyRow>Reading…</EmptyRow>}
 			{more && (
-				<Row kid title="Earlier activity">
+				<Row title="Earlier activity">
 					<TextKey disabled={busy} onClick={() => void load(rows?.at(-1))}>Show</TextKey>
 				</Row>
 			)}
-		</>
+			{problem && <Footnote tone="danger">{problem}</Footnote>}
+		</ReadSheet>
 	);
 }
 
 /**
- * Where an operation ran, after its desk in the row's tag: the teammate's
- * own folder here (its Whole machine off), or anywhere here. The same fact
- * the card said.
+ * Who did it and where, on an entry's first line: the teammate, the desk it
+ * came from, and its own folder here (its Whole machine off) or anywhere
+ * here. The same fact the card said.
  */
 function where(event: DeskOutcome): string {
-	return `${visibleWords(event.deskName)} · ${event.reach === "workspace" ? "its own folder" : "anywhere"}`;
+	return `${visibleWords(event.name)} · ${visibleWords(event.deskName)} · ${event.reach === "workspace" ? "its own folder" : "anywhere"}`;
 }
 
+/** How it ended, in a tone only where it did not go as asked. */
+const TONES: Record<string, "warn" | "danger"> = { denied: "warn", failed: "danger", uncertain: "warn" };
+
 /**
- * One thing a teammate did here: who and from which desk, and where, then what ran on
- * one line in mono (a command after `$`, a file action's path after its
- * verb), with how it ended and when at the right. A line that may be cut
- * has Show, which opens the whole text and its directory in place. A
- * row whose text is gone keeps its action's words.
+ * One thing a teammate did here: who, from which desk and where, then what
+ * ran in mono (a command after `$`, a file action's path after its verb),
+ * with how it ended and when at the right. A line that may be cut opens the
+ * whole text and its directory in place. An entry whose text is gone keeps
+ * its action's words.
  */
 function Outcome({ event }: { event: DeskOutcome }) {
-	const [open, setOpen] = useState(false);
-	// Today says its time alone, so the row keeps room for who ran it under a desk's row on a narrow window.
+	// Today says its time alone.
 	const today = new Date(event.at).toDateString() === new Date().toDateString();
-	const ended = `${states[event.state] ?? event.state} · ${today ? "" : `${shortDate(event.at)}, `}${clockTime(event.at)}`;
-	const tone = event.state === "uncertain" ? "warn" : undefined;
+	const when = `${today ? "" : `${shortDate(event.at)}, `}${clockTime(event.at)}`;
+	const state = states[event.state] ?? event.state;
+	const tone = TONES[event.state];
 	if (event.text == null) {
-		return <Row kid title={`${visibleWords(event.name)} · ${verbs[event.action] ?? event.action}`} tag={where(event)} detail={ended} tone={tone} />;
+		return <SheetEntry first={where(event)} second={verbs[event.action] ?? event.action} state={state} tone={tone} when={when} />;
 	}
 	const text = visibleWords(event.text);
 	const mark = event.action === "shell" ? "$" : (asks[event.action] ?? event.action);
 	const long = text.length > 56 || text.includes("\n") || event.directory != null;
 	return (
-		<>
-			<Row kid title={visibleWords(event.name)} tag={where(event)} tone={tone}
-				detail={<span className="set-mono">{`${mark} ${text.split("\n")[0]}`}</span>} tip={text}>
-				<Value tone={tone === "warn" ? "warn" : "quiet"}>{ended}</Value>
-				{long && <TextKey expanded={open} label={`${open ? "Hide" : "Show"} what ${visibleWords(event.name)} ran`} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</TextKey>}
-			</Row>
-			{open && (
-				<div className="set-ran">
+		<SheetEntry first={where(event)} second={`${mark} ${text.split("\n")[0]}`} tip={text} state={state} tone={tone} when={when}
+			label={long ? `What ${visibleWords(event.name)} ran: ${mark} ${text.split("\n")[0]}` : undefined}
+			more={long ? (
+				<>
 					{event.directory != null && event.reach !== "workspace" && <p className="ask-in">in <span className="selectable">{visibleWords(event.directory)}</span></p>}
 					<p className="ask-command"><span className="ask-prompt" aria-hidden="true">{mark}</span><span className="selectable">{text}</span></p>
-				</div>
-			)}
-		</>
+				</>
+			) : undefined} />
 	);
 }
 

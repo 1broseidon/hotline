@@ -7,17 +7,21 @@ import { visibleWords } from "./deskWords";
 type Values = Record<string, DeskTags | undefined>;
 
 /** Only an open seat advertising the new owner command can show switches.
- * A reconnect, new admission or Space invalidates outstanding reads. */
+ * A reconnect, new admission or Space invalidates outstanding reads. A
+ * refusal is kept by the desk it came from, so its row can say so while it
+ * is closed; `error` is the first, for a page with no rows of its own. */
 export function useDeskTags(seats: [string, string][]) {
 	const identity = JSON.stringify(seats);
 	const [values, setValues] = useState<Values>({});
-	const [error, setError] = useState("");
+	const [errors, setErrors] = useState<Record<string, string>>({});
+	const fail = (id: string, words: string) => setErrors((old) => ({ ...old, [id]: words }));
+	const clear = (id: string) => setErrors((old) => (old[id] ? { ...old, [id]: "" } : old));
 	const [busy, setBusy] = useState(false);
 	const revisions = useRef(new Map<string, number>());
 	useEffect(() => {
 		const wires = JSON.parse(identity) as [string, string][];
 		setValues({});
-		setError("");
+		setErrors({});
 		setBusy(false);
 		const stops = wires.map(([id]) => {
 			const wire = wireFor(id);
@@ -25,11 +29,12 @@ export function useDeskTags(seats: [string, string][]) {
 				const rev = (revisions.current.get(id) ?? 0) + 1;
 				revisions.current.set(id, rev);
 				setValues((old) => ({ ...old, [id]: undefined }));
+				setErrors((old) => (old[id] ? { ...old, [id]: "" } : old));
 				if (state !== "open" || !wire.can("deskTags")) return;
 				void wire.command("desks.tags", {}).then((data) => {
 					if (revisions.current.get(id) === rev) setValues((old) => ({ ...old, [id]: data }));
 				}, () => {
-					if (revisions.current.get(id) === rev) setError("Could not read the tags for this desk.");
+					if (revisions.current.get(id) === rev) setErrors((old) => ({ ...old, [id]: "Could not read the roles on this desk." }));
 				});
 			});
 		});
@@ -42,12 +47,12 @@ export function useDeskTags(seats: [string, string][]) {
 		if (busy || !values[id]) return;
 		const rev = revisions.current.get(id);
 		setBusy(true);
-		setError("");
+		clear(id);
 		try {
 			const next = await wireFor(id).command("desks.tags", { change: choice });
 			if (revisions.current.get(id) === rev) setValues((old) => ({ ...old, [id]: next }));
 		} catch (reason) {
-			if (revisions.current.get(id) === rev) setError(reason instanceof Error ? reason.message : String(reason));
+			if (revisions.current.get(id) === rev) fail(id, reason instanceof Error ? reason.message : String(reason));
 		} finally {
 			setBusy(false);
 		}
@@ -82,7 +87,7 @@ export function useDeskTags(seats: [string, string][]) {
 		const target = revisions.current.get(on);
 		const here = revisions.current.get(LOCAL_DESK);
 		setBusy(true);
-		setError("");
+		clear(on);
 		try {
 			let route = null;
 			const changed = "The desk or Space changed. Check the Relay again.";
@@ -97,12 +102,13 @@ export function useDeskTags(seats: [string, string][]) {
 			const next = await wireFor(LOCAL_DESK).command("desks.tags", { change: { tag: "chooseRelay", previous, route } });
 			if (here === revisions.current.get(LOCAL_DESK)) setValues(old => ({ ...old, [LOCAL_DESK]: next }));
 		} catch (reason) {
-			if (here === revisions.current.get(LOCAL_DESK)) setError(reason instanceof Error ? reason.message : String(reason));
+			if (here === revisions.current.get(LOCAL_DESK)) fail(on, reason instanceof Error ? reason.message : String(reason));
 		} finally {
 			setBusy(false);
 		}
 	};
-	return { values, change, busy, error, relay, status, setRelay };
+	const error = Object.values(errors).find(Boolean) ?? "";
+	return { values, change, busy, errors, error, relay, status, setRelay };
 }
 
 function names(ids: string[], said: (id: string) => string) {
@@ -124,7 +130,12 @@ export function RelayLoss({ status, name, said, plain = false }: { status: Space
 	</>;
 }
 
-export function TagRows({ tags, on, name, deskId, memberKey, said = id => id, desks = [] }: {
+/**
+ * A desk's roles, inside its opened row on Settings › Devices: Teammates and
+ * Computers as switches, and the Relay, chosen after a confirmation. A desk
+ * whose roles could not be read says so in their place.
+ */
+export function RoleRows({ tags, on, name, deskId, memberKey, said = id => id, desks = [] }: {
 	tags: ReturnType<typeof useDeskTags>;
 	on: string;
 	name: string;
@@ -149,7 +160,8 @@ export function TagRows({ tags, on, name, deskId, memberKey, said = id => id, de
 	const total = desks.filter(d => d !== deskId);
 	const ready = total.filter(d => host?.ready.includes(d));
 	const away = total.filter(d => !ready.includes(d) && tags.status?.away.includes(d));
-	if (!data && !relay) return null;
+	const error = tags.errors[on];
+	if (!data && !relay) return error ? <Row kid whole title="Roles" detail={error} tone="danger" /> : null;
 	return <>
 		{data && <>
 		<SwitchRow kid title="Teammates" label={`Teammates on ${name}`} detail="Teammates can live and work on this desk." checked={data.teammates} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "teammates", enabled })} />
@@ -171,6 +183,6 @@ export function TagRows({ tags, on, name, deskId, memberKey, said = id => id, de
 		) : (
 			<Row kid whole title="Relay" detail="This desk needs a public HTTPS address and Remote turned on." />
 		)}
-		{tags.error && <Footnote tone="danger">{tags.error}</Footnote>}
+		{error && <Footnote tone="danger">{error}</Footnote>}
 	</>;
 }

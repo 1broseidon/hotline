@@ -1,4 +1,4 @@
-import { RelayLoss, TagRows, useDeskTags } from "./DeskTags";
+import { RelayLoss, RoleRows, useDeskTags } from "./DeskTags";
 import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { PendingMove } from "./MoveTeammate";
@@ -9,12 +9,13 @@ import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
 import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceOffer, type SpaceRemovalRead, windowDeskId } from "../spaces";
 import { Refusal } from "../ui/Refusal";
-import { DeskActivityRows, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
-import type { MenuEntry } from "../ui/Menu";
+import { DeskActivityRow, type DeskNote, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
 import { openOnDesk } from "../useNavigation";
 import { clockTime, computerWord, ComputerWord, count, shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
-import { AddRow, DangerButton, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
+import { ReadSheet, SheetEntry } from "./settings/ReadSheet";
+import { AddRow, DangerButton, Footnote, Glyph, type GlyphState, OpenRow, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
+import { ChevronRightIcon } from "../icons";
 
 type ListedDesk = SpaceList["desks"][number];
 
@@ -120,8 +121,8 @@ export function SpaceMembers({
 	const [changes, setChanges] = useState(false);
 	const [earlier, setEarlier] = useState(false);
 	const [seen, setSeen] = useState(() => readSeen(list.space.id));
-	/** The desk whose Recent activity is open under its row. */
-	const [activityOf, setActivityOf] = useState<string | null>(null);
+	/** The desk asked how it leaves: from the Space, or as lost or compromised. */
+	const [choosing, setChoosing] = useState<string | null>(null);
 	/* Teammates on other desks can work on a desk only where there is another desk. */
 	const working = list.desks.length > 1;
 	const sharedId = (desk: ListedDesk) => list.desks.some((other) => other.deskId === desk.deskId && other.key !== desk.key);
@@ -130,7 +131,17 @@ export function SpaceMembers({
 
 	const identityOf = (desk: ListedDesk) => JSON.stringify([list.space.id, desk.deskId, desk.key, list.records.filter((r) => r.subject.key === desk.key && (r.type === "desk" || r.type === "remove")).map((r) => r.sig).sort()]);
 	const tags = useDeskTags(list.desks.filter((desk) => openable(desk) && desk.state === "inSpace").map((desk) => [windowDeskId(desk), identityOf(desk)]));
-	const [expanded, setExpanded] = useState<string | null>(null);
+	/* Which desks' rows are open, by the identity their settings are kept under, for as long as the page is:
+	 * each on its own, all closed at first. What needs the person inside a closed one is said on its row. */
+	const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+	const [notes, setNotes] = useState<Record<string, DeskNote | null>>({});
+	const toggle = (key: string) => setOpened((was) => {
+		const next = new Set(was);
+		if (!next.delete(key)) next.add(key);
+		return next;
+	});
+	const noteOf = (key: string) => (note: DeskNote | null) =>
+		setNotes((old) => (old[key]?.words === note?.words && old[key]?.tone === note?.tone ? old : { ...old, [key]: note }));
 
 	const run = async (action: () => Promise<void>) => {
 		setRefusal(null);
@@ -138,6 +149,7 @@ export function SpaceMembers({
 		try {
 			await action();
 			setAsking(null);
+			setChoosing(null);
 			setRenaming(null);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
@@ -159,6 +171,7 @@ export function SpaceMembers({
 	const askRemoval = (next: Asking) => {
 		setRefusal(null);
 		setRenaming(null);
+		setChoosing(null);
 		setRead(null);
 		setAsking(next);
 		wanted.current = next;
@@ -227,66 +240,100 @@ export function SpaceMembers({
 		);
 	};
 
+	/**
+	 * How a desk leaves, asked first where both ways are open: from the
+	 * Space, or as lost or compromised. Each goes on to its own confirmation.
+	 */
+	const leaving = (desk: ListedDesk, name: string): ReactNode => {
+		const ask = (lost: boolean) => askRemoval({ id: desk.deskId, key: desk.key, name, lost, phone: false });
+		return (
+			<section key={desk.key} className="set-callout" aria-label={`Remove ${name}`}>
+				<div className="set-row set-ask">
+					<RowText title={`Remove ${name}?`} detail="Choose how it leaves." />
+					<span className="set-end">
+						<TextKey onClick={() => setChoosing(null)}>Cancel</TextKey>
+					</span>
+				</div>
+				<OpenRow title={`Remove from ${space}`} detail="It leaves every desk and phone. Add it again to bring it back." onOpen={() => ask(false)} />
+				<OpenRow title="Remove as lost or compromised" detail="Also removes what it added, and whatever those added" onOpen={() => ask(true)} />
+			</section>
+		);
+	};
+
+	/**
+	 * A desk: its state, name and kind, and one quiet line, its roles or its
+	 * state; the chevron at the right opens the rest under it, set in on the
+	 * tree line. A desk that needs the person says so on that line, in a few
+	 * words, open or closed, so the line does not move as it opens; the whole
+	 * sentence is inside.
+	 */
 	const deskRow = (desk: ListedDesk): ReactNode => {
 		const id = windowDeskId(desk);
 		const name = nameOf(desk);
 		const link = linkOf(desk);
 		if (asking?.key === desk.key && asking.id === desk.deskId) return removal(asking);
+		if (choosing === desk.key) return leaving(desk, name);
 		if (renaming === desk.deskId && link)
 			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
 		const state = STATE[desk.state] ?? STATE.offline;
 		const kind = memberKind(list, desk);
 		const settings = tags.values[id];
-		const opened = expanded === identityOf(desk);
-		const opens = !sharedId(desk) && desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
-		const entries: MenuEntry[] = [];
-		if (opens) entries.push({ kind: "item", id: "open", text: "Open", onSelect: () => openOnDesk(id, {}) });
-		if (link) entries.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.deskId) });
-		if (working && workSeats.has(id)) {
-			const open = activityOf === desk.deskId;
-			entries.push({ kind: "item", id: "activity", text: open ? "Hide recent activity" : "Recent activity", onSelect: () => setActivityOf(open ? null : desk.deskId) });
-		}
-		if (!desk.self) {
-			if (entries.length > 0) entries.push({ kind: "rule" });
-			const ask = (lost: boolean) => askRemoval({ id: desk.deskId, key: desk.key, name, lost, phone: false });
-			entries.push({ kind: "item", id: "remove", text: `Remove from ${space}…`, danger: true, onSelect: () => ask(false) });
-			entries.push({ kind: "item", id: "remove-lost", text: "Remove as lost or compromised…", danger: true, onSelect: () => ask(true) });
-		}
-		return (
-			<Row
-				key={desk.key}
-				glyph={<Glyph state={state.glyph} label={state.label} />}
-				title={name}
-				tag={desk.self ? ComputerWord() : kind && KIND[kind]}
-				detail={<>{[sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, desk.state === "offline" && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail].filter(Boolean).join(" · ")}{settings && <span className="desk-tags">{[settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean).map((label) => <span key={String(label)} className="set-tag">{label}</span>)}</span>}</>}
-				tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
-				tone={state.tone}
-			>
-				{(settings || tags.relay === desk.deskId) && <TextKey expanded={opened} label={`Tags for ${name}`} onClick={() => setExpanded(opened ? null : identityOf(desk))}>{opened ? "Hide" : "Tags"}</TextKey>}
-				{entries.length > 0 && <MoreKey label={`More for ${name}`} entries={entries} />}
-			</Row>
-		);
-	};
-
-	/**
-	 * Under a desk: whether teammates on other desks can work there, set on
-	 * that desk from here, and its Recent activity when its menu opened it.
-	 * A desk being removed or renamed in place has only that row.
-	 */
-	const workRows = (desk: ListedDesk): ReactNode => {
-		const kind = memberKind(list, desk);
-		if (kind === "phone" || (asking?.key === desk.key && asking.id === desk.deskId) || renaming === desk.deskId) return null;
-		const id = windowDeskId(desk);
-		const word = computerWord();
-		const name = desk.self && word !== "this browser" ? word : nameOf(desk);
-		// A new key or a fresh admission never inherits an offline value.
 		const cacheKey = identityOf(desk);
-		if (tags.values[id] && expanded !== cacheKey && activityOf !== desk.deskId) return null;
+		const open = opened.has(cacheKey);
+		const opens = !sharedId(desk) && desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
+		const roles = Boolean(settings || tags.relay === desk.deskId || tags.errors[id]);
+		const works = working && kind !== "phone";
+		const activity = working && workSeats.has(id);
+		const has = roles || works || opens || Boolean(link) || activity || !desk.self;
+		const word = computerWord();
+		const own = desk.self && word !== "this browser" ? word : name;
+		const failed = tags.errors[id] ? { words: settings ? "Couldn't change its roles" : "Couldn't read its roles", tone: "danger" as const } : undefined;
+		// One signal a line: a state that already needs the person keeps its own words.
+		const note = state.tone ? undefined : (failed ?? notes[cacheKey] ?? undefined);
+		const panel = `desk-${desk.key.slice(0, 12).replace(/[^A-Za-z0-9_-]/g, "")}-${list.desks.indexOf(desk)}`;
+		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
+		const labels = settings && !note ? [settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean) : [];
 		return (
-			<Fragment key={cacheKey}>
-				{expanded === cacheKey && <TagRows said={said} desks={list.desks.map(d => d.deskId)} tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={name} />}
-				{working && <DeskWorkRow deskId={cacheKey} on={openable(desk) ? id : null} name={name} kind={kind} state={desk.state} />}
-				{activityOf === desk.deskId && workSeats.has(id) && <DeskActivityRows on={id} name={name} onHide={() => setActivityOf(null)} />}
+			<Fragment key={desk.key}>
+				<Row
+					glyph={<Glyph state={state.glyph} label={state.label} />}
+					title={name}
+					tag={desk.self ? ComputerWord() : kind && KIND[kind]}
+					detail={lead === "" && labels.length === 0 ? undefined : <>{lead}{labels.length > 0 && <span className="desk-tags">{labels.map((label) => <span key={String(label)} className="set-tag">{label}</span>)}</span>}</>}
+					tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
+					tone={note?.tone ?? state.tone}
+				>
+					{has && (
+						<button type="button" className="set-more set-caret" aria-expanded={open} aria-controls={panel} aria-label={`${roles ? "Roles" : "Settings"} for ${name}`} onClick={() => toggle(cacheKey)}>
+							<ChevronRightIcon />
+						</button>
+					)}
+				</Row>
+				{has && (
+					<div id={panel} className="set-disclosed" hidden={!open}>
+						{open && roles && <RoleRows said={said} desks={list.desks.map(d => d.deskId)} tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={own} />}
+						{works && <DeskWorkRow deskId={cacheKey} on={openable(desk) ? id : null} name={own} kind={kind} state={desk.state} open={open} onNote={noteOf(cacheKey)} />}
+						{open && opens && (
+							<Row kid title={`Open ${name}`} detail={`Switches this window to ${name}.`}>
+								<TextKey label={`Open ${name}`} onClick={() => openOnDesk(id, {})}>Open</TextKey>
+							</Row>
+						)}
+						{open && link && (
+							<Row kid title={`Rename ${name}`} detail="The name this desk calls it by.">
+								<TextKey label={`Rename ${name}`} onClick={() => setRenaming(desk.deskId)}>Rename…</TextKey>
+							</Row>
+						)}
+						{open && activity && <DeskActivityRow on={id} name={own} />}
+						{open && !desk.self && (
+							<div className="set-row set-parted" data-kid="">
+								<RowText title={`Remove ${name}`} detail={`From ${space}, or as lost or compromised.`} />
+								<span className="set-end">
+									<TextKey danger label={`Remove ${name}…`} onClick={() => { setRefusal(null); setRenaming(null); setChoosing(desk.key); }}>Remove…</TextKey>
+								</span>
+							</div>
+						)}
+					</div>
+				)}
 			</Fragment>
 		);
 	};
@@ -343,7 +390,7 @@ export function SpaceMembers({
 					</Row>
 				)}
 				{homeRow}
-				{ordered.flatMap((desk) => [deskRow(desk), openable(desk) && <PendingMove key={`pending-${desk.key}`} source={windowDeskId(desk)} list={list} />, workRows(desk)])}
+				{ordered.flatMap((desk) => [deskRow(desk), openable(desk) && <PendingMove key={`pending-${desk.key}`} source={windowDeskId(desk)} list={list} />])}
 				{after}
 				<AddRow label="Add a desk" onAdd={onAddDesk} />
 				{note && <Footnote tone="accent">{note}</Footnote>}
@@ -364,23 +411,25 @@ export function SpaceMembers({
 					disabled={busy}
 					onChange={(on) => void run(() => setSpaceComms(on))}
 				/>
-				{newest.length > 0 && (
-					<Row title="Recent changes" detail={changes || !newest[0] ? undefined : `${sentence(newest[0])} · ${whenWords(newest[0].ts)}`}>
+				{newest[0] && (
+					<Row title="Recent changes" detail={`${sentence(newest[0])} · ${whenWords(newest[0].ts)}`}>
 						<Value mono>{newest.length}</Value>
-						<TextKey label={`${changes ? "Hide" : "Show"} recent changes`} expanded={changes} onClick={() => setChanges(!changes)}>
-							{changes ? "Hide" : "Show"}
+						<TextKey label="Show recent changes" onClick={() => setChanges(true)}>
+							Show
 						</TextKey>
 					</Row>
 				)}
-				{changes && shownLog.map((entry) => (
-					<Row key={entryKey(entry)} title={sentence(entry)} tag={codeOf(entry)}>
-						<Value mono>{whenWords(entry.ts)}</Value>
-					</Row>
-				))}
-				{changes && !earlier && newest.length > shownLog.length && (
-					<Row title={count(newest.length - shownLog.length, "earlier change")}>
-						<TextKey onClick={() => setEarlier(true)}>Show</TextKey>
-					</Row>
+				{changes && (
+					<ReadSheet label="Recent changes" lead={`in ${space}`} onClose={() => { setChanges(false); setEarlier(false); }}>
+						{shownLog.map((entry) => (
+							<SheetEntry key={entryKey(entry)} says="first" first={sentence(entry)} second={codeOf(entry)} when={whenWords(entry.ts)} />
+						))}
+						{!earlier && newest.length > shownLog.length && (
+							<Row title={count(newest.length - shownLog.length, "earlier change")}>
+								<TextKey onClick={() => setEarlier(true)}>Show</TextKey>
+							</Row>
+						)}
+					</ReadSheet>
 				)}
 			</Group>
 			{refusal !== null && <Refusal message={refusal} />}

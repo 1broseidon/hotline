@@ -1645,7 +1645,8 @@ relaying never adds a desk. Separate Spaces cannot be merged, even with the
 same name. Rename changes the local label, not the ID. A server's own
 window, and a Space of servers alone, keep pairing desk by desk.
 
-A desk leaves the Space from its row, in one of two ways. **Remove from
+A desk leaves the Space from its opened row: **Remove…** asks which of
+two ways first. **Remove from
 <Space>** takes that desk out and keeps the desks and phones it added.
 **Remove as lost or compromised** also removes everything it added, and
 whatever those added; the question lists what goes with it, and what it
@@ -2202,7 +2203,7 @@ by its owner alone. It is in no backup and not in the room log, and no
 peer's request is answered from it. The person's seats read it, a page of
 twenty at a time, newest first by when each operation started, so one that
 finishes while its page is unread stays on it: Settings → Devices opens a desk's Recent
-activity from its row's menu, and the phone reads it the same way. Its
+activity in a sheet from its opened row, and the phone reads it the same way. Its
 head says who last chose the setting and when, from the newest twenty
 changes the desk keeps beside the operations.
 The journal's other rows stay ids and outcomes, the newest 2,000 and
@@ -2248,9 +2249,9 @@ The two journals still record each operation's id and outcome.
 ### An isolated computer belongs to one Space
 
 Settings → Computers holds what a desk provides and no teammate's name.
-Tags appear under each available desk on Settings → Devices. Open Tags
-to change Teammates or Computers, choose a paired Relay, and see the work
-setting for the same desk. Computers uses the existing hosting offer.
+Roles appear under each available desk on Settings → Devices. Open the
+desk's row with its chevron to change Teammates or Computers, choose a
+paired Relay, and see the work setting for the same desk. Computers uses the existing hosting offer.
 Settings → Computers keeps the runtime, image, hosting status and Stop
 and Resume controls. An older host without `deskTags` keeps its switch.
 A desk cannot give up Teammates until its active roster is empty. To

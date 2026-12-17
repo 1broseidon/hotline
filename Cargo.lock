@@ -4689,6 +4689,7 @@ dependencies = [
  "hotline-core",
  "libc",
  "qrcode",
+ "rcgen",
  "reqwest 0.13.4",
  "semver",
  "serde",

@@ -339,6 +339,7 @@ mod tests {
                 data_dir: root.to_string_lossy().into(),
                 store: "file".into(),
                 capabilities: Vec::new(),
+                tls_cert: None,
             },
         )
         .unwrap();

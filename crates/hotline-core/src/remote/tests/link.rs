@@ -130,7 +130,10 @@ async fn connect(laptop: &Linked, grizzly: &Linked) {
 
 /// The desk goes away, asleep or quit, with every channel and dial it had,
 /// and comes back on the same address, as a desk does: its Remote keeps its
-/// port.
+/// port. It says nothing as it goes. Its links end before its listener
+/// does: a link still open as Remote turned off would carry the roster
+/// that says it can be dialled nowhere, and the desk that heard it would
+/// rightly only wait to be dialled from then on.
 async fn sleep_and_wake(desk: Linked, linked_with: &[&str]) -> Linked {
     let Linked {
         root,
@@ -146,10 +149,10 @@ async fn sleep_and_wake(desk: Linked, linked_with: &[&str]) -> Linked {
         .trim_start_matches("https://")
         .parse()
         .unwrap();
-    remote.configure(false, network::ALL).await.unwrap();
     for other in linked_with {
         room.links().forget(other);
     }
+    remote.configure(false, network::ALL).await.unwrap();
     drop((remote, room));
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_reuseaddr(true).unwrap();

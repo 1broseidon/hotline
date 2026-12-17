@@ -161,6 +161,78 @@ async fn served_listener_uses_supplied_pem_certificate_and_key() {
     remote.configure(false, &listen.to_string()).await.unwrap();
 }
 
+/// Let's Encrypt renews an IP address's certificate every few days; the
+/// desk hands the new one to the next connection without a restart.
+#[tokio::test]
+async fn served_listener_serves_a_renewed_pem_pair_without_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let listener = loopback();
+    let listen = listener.local_addr().unwrap();
+    let cert_path = root.path().join("fullchain.pem");
+    let key_path = root.path().join("privkey.pem");
+    let put = |pair: &rcgen::CertifiedKey<rcgen::KeyPair>, seconds: u64| {
+        for (path, pem) in [
+            (&cert_path, pair.cert.pem()),
+            (&key_path, pair.signing_key.serialize_pem()),
+        ] {
+            fs::write(path, pem).unwrap();
+            // Set, so the change does not depend on the filesystem's clock.
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        }
+    };
+    let first = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    put(&first, 1_000);
+    let store = Arc::new(MemoryStore::default());
+    let desk = Arc::new(Desk::open_with_store(root.path(), store.clone()).unwrap());
+    let options = ServeOptions {
+        listen,
+        public_url: format!("https://{listen}"),
+        tls_cert: Some(cert_path.clone()),
+        tls_key: Some(key_path.clone()),
+        relay: true,
+    };
+    let remote = Remote::open_served_on(
+        listener,
+        root.path(),
+        Some(agents(&desk)),
+        store,
+        options.clone(),
+    )
+    .unwrap();
+    remote.restore().await;
+    tokio::time::timeout(ANSWER, async {
+        while !remote.status().enabled {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // A fresh client each time, so no pooled connection hides a handshake.
+    let reaches = |trusted: &rcgen::CertifiedKey<rcgen::KeyPair>| {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .add_root_certificate(reqwest::Certificate::from_der(trusted.cert.der()).unwrap())
+            .build()
+            .unwrap();
+        let url = format!("{}/v2/pair", options.public_url);
+        async move { client.get(url).send().await.is_ok() }
+    };
+    assert!(reaches(&first).await);
+    let renewed = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    put(&renewed, 2_000);
+    assert!(reaches(&renewed).await, "the renewed pair is served");
+    assert!(!reaches(&first).await, "the old pair is not");
+    // A broken replacement leaves the renewed pair in place.
+    fs::write(&key_path, "not a key").unwrap();
+    assert!(reaches(&renewed).await);
+    remote.configure(false, &listen.to_string()).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_failed_start_at_boot_keeps_the_saved_intent_and_the_next_boot_tries_again() {
     let root = tempfile::tempdir().unwrap();

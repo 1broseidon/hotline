@@ -15,9 +15,11 @@ It downloads the server build for your architecture, checks it against the
 release's checksums, installs `hotline` to `/usr/local/bin`, writes the unit
 below, and starts the desk. It asks for `sudo` when it needs it, and for the
 [listen address and public URL](#listen-address-and-tls), or takes them as
-`--listen` and `--public-url`. Before it starts the desk it offers, at a terminal, a
-[Let's Encrypt certificate](#a-certificate-for-a-public-address) when
-phones connect at a public address. Once the desk is up it shows a pairing QR for
+`--listen` and `--public-url`. Before it starts the desk it offers two things at a terminal:
+a [Let's Encrypt certificate](#a-certificate-for-a-public-address) when
+phones connect at a public address, and
+[Node.js](#nodejs-for-claude-code-and-codex) when the desk has none. Once
+the desk is up it shows a pairing QR for
 [Hotline on your iPhone](/docs/phone/); press Ctrl-C to
 [pair later](/docs/server/pair/).
 
@@ -136,6 +138,16 @@ Running the installer again keeps a certificate that is not due. The steps
 by hand, and how to undo them, are in
 [docs/serve.md](https://github.com/1broseidon/hotline/blob/main/docs/serve.md#a-certificate-for-a-public-address).
 To avoid opening ports at all, reach the desk [through a relay](/docs/server/relay/).
+
+## Node.js for Claude Code and Codex
+
+Claude Code and Codex start through adapters that `npx` runs, so they need
+Node.js 22 or later on the desk's `PATH`. Hotline Agent, and agents with a
+program of their own such as Antigravity, run without it. When the desk has
+none, a first install at a terminal offers the system's `nodejs` and `npm`
+packages, if they are 22 or later. When they are older, as on Ubuntu 24.04,
+it prints NodeSource's commands instead and carries on. Pass `--node` to
+install without a terminal, or `--no-node` to skip it.
 
 ## Beta releases
 

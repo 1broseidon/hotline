@@ -34,7 +34,8 @@ the server? [Run a relay](/docs/server/relay/): a Raspberry Pi is enough.
 - Docker or Podman, only if a teammate will have a computer.
 - WebKitGTK and Xvfb, about 500 MB, only if teammates without a computer
   will browse. The installer adds them [with `--browser`](/docs/server/install/#a-browser-for-teammates).
-- Node, if your teammates will run harnesses installed through `npx`.
+- Node.js 22 or later for Claude Code and Codex, which start through `npx`.
+  The installer offers it [with `--node`](/docs/server/install/#nodejs-for-claude-code-and-codex).
 - On a public address, a certificate iPhone trusts. The installer can get one
   from Let's Encrypt [with `--letsencrypt`](/docs/server/install/#a-certificate-for-a-public-address).
 

@@ -18,6 +18,9 @@
 #                                phones connect to, IP or hostname, renewed by certbot;
 #                                iPhone needs one off the local network (needs port 80;
 #                                offered at a terminal whenever the address is set)
+#   --node, --no-node            Node.js for Claude Code and Codex, from the system's
+#                                packages when they are new enough (offered on a
+#                                first install at a terminal when the desk has none)
 # A server installed with --relay stays a relay, and one without it keeps its
 # agents: a re-run says how to change which it is and stops.
 # And, on a first install of a full server:
@@ -660,6 +663,80 @@ choose_certificate() {
     want_certificate=1
 }
 
+# Claude Code and Codex reach the desk through adapters that npx starts, so
+# they need Node.js where the desk looks: on its unit's PATH. Claude's adapter,
+# @agentclientprotocol/claude-agent-acp, asks for Node.js 22 or later.
+NODE_MAJOR=22
+
+# The major version of the node beside the first npx on the unit's PATH,
+# asked as the desk's user so nothing in their home runs as root.
+service_node() {
+    unit_path=$(sed -n 's/^Environment=PATH=//p' "$UNIT" | tail -n 1)
+    old_ifs=$IFS
+    IFS=:
+    for dir in $unit_path; do
+        if [ -x "$dir/npx" ]; then
+            IFS=$old_ifs
+            [ ! -x "$dir/node" ] || as_desk "$dir/node" --version 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\).*/\1/p'
+            return 0
+        fi
+    done
+    IFS=$old_ifs
+}
+
+# Offers Node.js when the desk has none it can use: asked for with --node, or
+# offered at a terminal on a first install. Only the system's package goes
+# in, and only when it is new enough; otherwise this says how. It never stops
+# the install.
+node_setup() {
+    [ "$node" != no ] || return 0
+    have=$(service_node)
+    if [ -n "$have" ] && [ "$have" -ge "$NODE_MAJOR" ]; then
+        return 0
+    fi
+    say ""
+    if [ -n "$have" ]; then
+        say "Claude Code and Codex need Node.js $NODE_MAJOR or later, and the desk's PATH has Node.js $have."
+    else
+        say "Claude Code and Codex need Node.js $NODE_MAJOR or later, and the desk's PATH has none."
+    fi
+    say "Hotline Agent, and agents with a program of their own such as Antigravity, run without it."
+    if [ -z "$node" ] && [ -n "$fresh" ] && has_tty; then
+        ask "Install Node.js now? y/n" y
+        case "$answer" in [Yy]*) node=yes ;; esac
+    fi
+    if [ "$node" != yes ]; then
+        say "To add it later, install Node.js $NODE_MAJOR or later into /usr/bin or /usr/local/bin (https://nodejs.org/en/download), then: sudo systemctl restart hotline"
+        return 0
+    fi
+    if command -v apt-get >/dev/null 2>&1; then
+        as_root apt-get update -q
+        nodesource="curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt-get install -y nodejs"
+    elif command -v dnf >/dev/null 2>&1; then
+        nodesource="curl -fsSL https://rpm.nodesource.com/setup_24.x | sudo bash - && sudo dnf install -y nodejs"
+    else
+        say "Install Node.js $NODE_MAJOR or later from https://nodejs.org/en/download so node and npx are in /usr/bin or /usr/local/bin, then: sudo systemctl restart hotline"
+        return 0
+    fi
+    packaged=$(package_version nodejs)
+    if [ -z "$packaged" ] || ! at_least "$packaged" "$NODE_MAJOR"; then
+        say "This system's Node.js package is ${packaged:-missing}, older than $NODE_MAJOR. Install Node.js from NodeSource instead:"
+        say "  $nodesource"
+        say "then: sudo systemctl restart hotline"
+        return 0
+    fi
+    # Debian and Ubuntu keep npm, and with it npx, in a package of its own.
+    say "Installing Node.js $packaged"
+    if ! package_install nodejs npm; then
+        say "Node.js did not install; the log is above. Claude Code and Codex wait for it."
+        return 0
+    fi
+    have=$(service_node)
+    if [ -z "$have" ] || [ "$have" -lt "$NODE_MAJOR" ]; then
+        say "Node.js $packaged is installed, but the desk's PATH ($unit_path) finds ${have:+Node.js $have before it}${have:-no npx}. Change the PATH with: sudo systemctl edit hotline"
+    fi
+}
+
 server() {
     [ "$(uname -s)" = Linux ] || fail "the server install is for Linux with systemd; see https://hotline.dev/docs/server/"
     command -v systemctl >/dev/null 2>&1 || fail "the server install needs systemd; see https://hotline.dev/docs/server/install/"
@@ -796,6 +873,7 @@ server() {
             -e '/^ExecStart=/s/ --tls self//' \
             -e "/^ExecStart=/s|\$|$tls_flags|"
     fi
+    [ -n "$relay" ] || node_setup
     as_root systemctl daemon-reload
     if [ -n "$fresh" ]; then
         as_root systemctl enable --now hotline
@@ -889,6 +967,7 @@ main() {
     yes=
     force=
     letsencrypt=
+    node=
     while [ $# -gt 0 ]; do
         case "$1" in
             --server) mode=server ;;
@@ -896,6 +975,8 @@ main() {
             --browser) browser=1 ;;
             --letsencrypt) letsencrypt=yes ;;
             --no-letsencrypt) letsencrypt=no ;;
+            --node) node=yes ;;
+            --no-node) node=no ;;
             -y | --yes) yes=1 ;;
             --force) force=1 ;;
             --version) version=${2:?--version needs a value}; shift ;;
@@ -913,7 +994,7 @@ main() {
             --user) run_as=${2:?--user needs a value}; shift ;;
             --user=*) run_as=${1#*=} ;;
             -h | --help)
-                say "usage: install [--server [--track stable|beta] [--relay] [--listen IP:PORT] [--public-url https://HOST:PORT] [--user NAME] [--browser] [--letsencrypt | --no-letsencrypt]] [--version X.Y.Z] [--yes] [--force]"
+                say "usage: install [--server [--track stable|beta] [--relay] [--listen IP:PORT] [--public-url https://HOST:PORT] [--user NAME] [--browser] [--letsencrypt | --no-letsencrypt] [--node | --no-node]] [--version X.Y.Z] [--yes] [--force]"
                 say "--track selects a server release once (default: stable); use it instead of --version."
                 say "Docs: https://hotline.dev/docs/"
                 return
@@ -922,8 +1003,11 @@ main() {
         esac
         shift
     done
-    if [ "$mode" = desktop ] && [ -n "$listen$public_url$run_as$relay$browser$letsencrypt" ]; then
-        fail "--relay, --listen, --public-url, --user, --browser and --letsencrypt are for --server"
+    if [ "$mode" = desktop ] && [ -n "$listen$public_url$run_as$relay$browser$letsencrypt$node" ]; then
+        fail "--relay, --listen, --public-url, --user, --browser, --letsencrypt and --node are for --server"
+    fi
+    if [ -n "$relay" ] && [ "$node" = yes ]; then
+        fail "a relay runs no agents, so it needs no Node.js; leave out --node"
     fi
     if [ -n "$track" ]; then
         [ "$mode" = server ] || fail "--track is for --server"

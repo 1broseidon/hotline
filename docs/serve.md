@@ -30,7 +30,15 @@ The unit runs `hotline serve --store file` with explicit network flags as
 `hotline` (or the user the installer was told to use, below), with the room at
 `/var/lib/hotline/room`. It sets `HOME`, `PATH` and `HOTLINE_DATA_DIR`
 itself instead of reading a login shell, so add to its `PATH` whatever
-your teammates' tools need (Node for `npx`, a harness's install directory).
+your teammates' tools need (a harness's install directory, say). Claude Code
+and Codex start through adapters that `npx` runs, so they need Node.js 22 or
+later on that `PATH` (Claude's adapter, `@agentclientprotocol/claude-agent-acp`,
+asks for 22). Hotline Agent and agents with a program of their own, such as
+Antigravity, do not. The installer looks for `node` and `npx` on the unit's
+`PATH`. On a first install at a terminal, or with `--node`, it installs the
+system's `nodejs` and `npm` packages when they are 22 or later; when they are
+older it prints NodeSource's commands instead and carries on. `--no-node`
+skips the check.
 Docker or Podman is needed only for teammates with a computer.
 
 ## Harnesses, and the account the desk runs as

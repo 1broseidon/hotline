@@ -1054,11 +1054,93 @@ cat "$work/hotline-certbot.timer" "$work/hotline-certbot.service"
         self.assertIn("OnCalendar=*-*-* 00,12:00:00", out)
         self.assertIn("ExecStart=/usr/bin/certbot -q renew", out)
 
+    # -- Node.js for Claude Code and Codex --------------------------------------
+
+    NODE_INSTALL = "env DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm"
+
+    def node_run(self, args, node="", candidate="22.22.0+dfsg-1", answer=None, success=True, **kwargs):
+        """server() where the desk's PATH finds Node.js `node` (a major version, or nothing), and apt offers `candidate`."""
+        self.stub("apt-cache", f'echo "  Installed: (none)"; echo "  Candidate: {candidate}"')
+        state = self.root / "node-version"
+        state.write_text(node)
+        before = f'''service_node() {{ unit_path=/usr/bin; cat {shlex.quote(str(state))}; }}
+package_install() {{ as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" && echo 22 >{shlex.quote(str(state))}; }}
+'''
+        if answer is not None:
+            before += f'has_tty() {{ return 0; }}; ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in *Node*) answer={answer} ;; *) answer=n ;; esac; }}\n'
+        return self.server_run(args, before=before, success=success, **kwargs)
+
+    def node_prompts(self):
+        return [a for a in self.actions() if a.startswith("PROMPT") and "Node" in a]
+
+    def test_a_desk_that_finds_node_22_is_not_asked_about_it(self):
+        out = self.node_run(self.LISTEN, node="22", answer="y")
+        self.assertEqual(self.node_prompts(), [])
+        self.assertNotIn("Claude Code and Codex need Node.js", out)
+        self.assertNotIn(self.NODE_INSTALL, self.actions())
+
+    def test_a_desk_without_node_is_offered_the_systems_package_and_yes_installs_it_before_the_desk_starts(self):
+        out = self.node_run(self.LISTEN, answer="y")
+        self.assertIn("Claude Code and Codex need Node.js 22 or later, and the desk's PATH has none.", out)
+        self.assertEqual(self.node_prompts(), ["PROMPT Install Node.js now? y/n"])
+        actions = self.actions()
+        self.assertIn(self.NODE_INSTALL, actions)
+        self.assertLess(actions.index(self.NODE_INSTALL), next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
+        self.assertNotIn("no npx", out)
+
+    def test_no_says_in_one_line_how_to_add_node_later(self):
+        for args, answer in ((self.LISTEN, "n"), (self.LISTEN, None), (f"{self.LISTEN} --no-node", "y")):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            out = self.node_run(args, answer=answer)
+            self.assertNotIn(self.NODE_INSTALL, self.actions())
+            if "--no-node" in args:
+                self.assertNotIn("Node.js", out)
+                self.assertEqual(self.node_prompts(), [])
+            else:
+                self.assertIn("To add it later, install Node.js 22 or later", out)
+
+    def test_a_package_too_old_for_claudes_adapter_is_not_installed_and_nodesource_is_named(self):
+        out = self.node_run(f"{self.LISTEN} --node", node="18", candidate="18.19.1+dfsg-6ubuntu5")
+        self.assertIn("the desk's PATH has Node.js 18.", out)
+        self.assertIn("This system's Node.js package is 18.19.1, older than 22.", out)
+        self.assertIn("curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt-get install -y nodejs", out)
+        self.assertNotIn(self.NODE_INSTALL, self.actions())
+        self.assertTrue(any("enable --now hotline" in a for a in self.actions()))
+
+    def test_an_installed_desk_gets_node_only_when_asked(self):
+        out = self.node_run("", answer="y", unit_exists=True, hotline_exists=True)
+        self.assertEqual(self.node_prompts(), [])
+        self.assertIn("To add it later", out)
+        self.log.unlink()
+        self.node_run("--node", unit_exists=True, hotline_exists=True)
+        self.assertIn(self.NODE_INSTALL, self.actions())
+
+    def test_a_relay_runs_no_agents_and_needs_no_node(self):
+        out = self.node_run(f"--relay {self.LISTEN}", answer="y")
+        self.assertNotIn("Node.js", out)
+        out = self.node_run(f"--relay {self.LISTEN} --node", success=False)
+        self.assertIn("leave out --node", out)
+
+    def test_node_is_looked_for_on_the_units_path_and_asked_as_the_desks_user(self):
+        first, second = self.root / "first", self.root / "second"
+        for folder in (first, second):
+            folder.mkdir()
+        for name, body in (("npx", "exit 0"), ("node", "echo v24.3.0")):
+            (second / name).write_text(f"#!/bin/sh\n{body}\n")
+            (second / name).chmod(0o755)
+        self.unit.write_text(f"Environment=PATH={first}:{second}:/nonexistent\n")
+        out = self.run_shell('as_desk() { echo "AS_DESK $1" >>"$LOG"; "$@"; }; echo "found $(service_node)"')
+        self.assertIn("found 24", out)
+        self.assertEqual(self.actions(), [f"AS_DESK {second}/node"])
+        (second / "npx").unlink()
+        self.assertIn("found \n", self.run_shell('as_desk() { "$@"; }; echo "found $(service_node)"'))
+
     def test_help_lists_user_and_the_desktop_install_refuses_it(self):
         self.assertIn("--user NAME", self.run_shell("main --help"))
         self.assertIn("--relay", self.run_shell("main --help"))
         self.assertIn("--browser", self.run_shell("main --help"))
-        for args in ("--user agent", "--relay", "--browser", "--letsencrypt"):
+        for args in ("--user agent", "--relay", "--browser", "--letsencrypt", "--node"):
             out = self.run_shell(f"main {args}", success=False)
             self.assertIn("are for --server", out)
             self.assertEqual(self.actions(), [])

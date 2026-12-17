@@ -32,6 +32,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - The Linux server installer offers a free Let's Encrypt certificate when phones connect at a public IP address or hostname, where iPhone refuses the server's own certificate. It asks at a terminal and never about a private address; `--letsencrypt` and `--no-letsencrypt` answer without one. Certbot renews it, and port 80 must stay open for that. An IP address gets six-day certificates.
 - A server given `--tls-cert` and `--tls-key` serves a renewed certificate to new connections without a restart. A replacement it cannot use is refused with one line in the log, and the old certificate stays.
 - `hotline status` says who issued a server's supplied certificate and when it expires, and warns from two days before.
+- The Linux server installer offers Node.js when the desk has none, since Claude Code and Codex need Node.js 22 or later. It installs the system's package when that is new enough and otherwise names NodeSource's; `--node` and `--no-node` answer without a terminal.
 
 ### Changed
 

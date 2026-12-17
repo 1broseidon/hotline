@@ -17,6 +17,8 @@
 
 mod update;
 
+#[cfg(any(target_os = "linux", test))]
+mod ambient;
 #[cfg(unix)]
 mod backup;
 #[cfg(unix)]

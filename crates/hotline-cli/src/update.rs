@@ -124,6 +124,44 @@ fn latest() -> Result<Version> {
     Ok(version)
 }
 
+/// The first release that clears the ambient capability its unit may grant
+/// for a port below 1024, and that gets its own certificate with
+/// `--tls letsencrypt`: the installer's CLEARS_AMBIENT. The release after
+/// 0.53.0-beta.7, the last without either.
+#[cfg(any(target_os = "linux", test))]
+const CLEARS_AMBIENT: &str = "0.53.0-beta.8";
+
+/// Refuses to install `target` under a unit it cannot run safely: one that
+/// grants CAP_NET_BIND_SERVICE as an ambient capability, which an older
+/// release would pass to every program teammates run, or one that runs
+/// `--tls letsencrypt`, which an older release does not know.
+#[cfg(any(target_os = "linux", test))]
+fn unit_allows(target: &Version, ambient: &str, exec: &str) -> Result<()> {
+    let first = Version::parse(CLEARS_AMBIENT).expect("CLEARS_AMBIENT is a version");
+    if target.cmp_precedence(&first).is_ge() {
+        return Ok(());
+    }
+    if ambient
+        .split_whitespace()
+        .any(|capability| capability.eq_ignore_ascii_case("cap_net_bind_service"))
+    {
+        return Err(format!(
+            "this server's unit lets it use a port below 1024, and Hotline {target} would pass that permission on to every program teammates run; only {CLEARS_AMBIENT} and later keep it to themselves. Nothing changed. Stay on this version, or move the server to a port above 1023 first (sudo systemctl edit --full hotline)"
+        ));
+    }
+    if exec
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| pair == ["--tls", "letsencrypt"])
+    {
+        return Err(format!(
+            "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline {target} cannot do; only {CLEARS_AMBIENT} and later can. Nothing changed"
+        ));
+    }
+    Ok(())
+}
+
 fn should_update(current: &Version, target: &Version, explicit: bool) -> bool {
     // Build metadata does not change precedence. An automatic update can never downgrade.
     let order = target.cmp_precedence(current);
@@ -335,6 +373,8 @@ mod linux {
         if !should_update(&current, &target, options.version.is_some()) {
             return Ok(());
         }
+        // Before anything is downloaded or replaced.
+        unit_allows(&target, &before.ambient, &before.exec)?;
         let arch = match std::env::consts::ARCH {
             "x86_64" => "x86_64",
             "aarch64" => "aarch64",
@@ -484,6 +524,8 @@ mod linux {
         active: bool,
         pid: u32,
         exec: String,
+        /// The unit's AmbientCapabilities, as systemctl names them.
+        ambient: String,
     }
 
     trait Service {
@@ -544,14 +586,20 @@ mod linux {
             .next()
             .unwrap_or(exec)
             .to_owned();
-        Ok(Snapshot { active, pid, exec })
+        let ambient = get("AmbientCapabilities").to_owned();
+        Ok(Snapshot {
+            active,
+            pid,
+            exec,
+            ambient,
+        })
     }
 
     impl Service for SystemService {
         fn snapshot(&mut self) -> Result<Snapshot> {
             parse_snapshot(&systemctl(&[
                 "show",
-                "--property=LoadState,FragmentPath,NeedDaemonReload,ExecStart,ActiveState,SubState,MainPID",
+                "--property=LoadState,FragmentPath,NeedDaemonReload,ExecStart,ActiveState,SubState,MainPID,AmbientCapabilities",
             ])?)
         }
 
@@ -821,6 +869,7 @@ mod linux {
                     active,
                     pid: if active { 123 } else { 0 },
                     exec: BINARY.into(),
+                    ambient: String::new(),
                 },
                 restarts: vec![],
                 results: VecDeque::new(),
@@ -1083,6 +1132,37 @@ mod tests {
             assert!(options(&args).is_err(), "{args:?}");
         }
     }
+    #[test]
+    fn an_older_release_is_never_put_under_a_unit_it_cannot_run_safely() {
+        let low_port = "cap_net_bind_service";
+        let own = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:443 --public-url https://203.0.113.5 --tls letsencrypt";
+        let plain = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 --public-url https://203.0.113.5:9443";
+        let old = Version::new(0, 52, 1);
+        let refused = unit_allows(&old, low_port, plain).unwrap_err();
+        assert!(refused.contains("every program teammates run"), "{refused}");
+        assert!(refused.contains("0.53.0-beta.8"), "{refused}");
+        let refused = unit_allows(&old, "", own).unwrap_err();
+        assert!(refused.contains("--tls letsencrypt"), "{refused}");
+        assert!(
+            unit_allows(
+                &parse_version("0.53.0-beta.7").unwrap(),
+                "CAP_NET_BIND_SERVICE",
+                plain
+            )
+            .is_err()
+        );
+        // An older release under a unit that needs neither is as before.
+        assert_eq!(unit_allows(&old, "", plain), Ok(()));
+        // The release that clears it, and every later one, may have both.
+        for target in ["0.53.0-beta.8", "0.53.0", "0.54.1"] {
+            assert_eq!(
+                unit_allows(&parse_version(target).unwrap(), low_port, own),
+                Ok(()),
+                "{target}"
+            );
+        }
+    }
+
     #[test]
     fn semantic_versions_never_accidentally_downgrade() {
         let current = Version::new(1, 9, 0);

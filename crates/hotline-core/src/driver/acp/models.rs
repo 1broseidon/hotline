@@ -14,6 +14,15 @@
 //! spends nothing. An agent that answers the session with "sign in first" is
 //! remembered as needing it, until a session of its opens.
 //!
+//! A look runs the agent the way its sessions will start it: for an adapter
+//! Hotline pins, the version the ACP registry publishes, which is newer than
+//! the pin. Each list keeps the command its look started, and an agent the
+//! desk would now start another way (the registry fetched after the look,
+//! or moved to a newer adapter) is due a look at once. The sweep fetches the
+//! registry first when its copy is missing or a day old, so a new desk's
+//! first look does not read Claude Code's models from the pinned adapter,
+//! whose own Claude Code lists the models of its day.
+//!
 //! Claude Code's adapter (`claude-agent-acp`, `newSession`) starts the CLI
 //! for `session/new` and answers with its modes, models and settings; it
 //! asks for a title only on a prompt, and the CLI writes no transcript until
@@ -98,6 +107,10 @@ struct Seen {
     /// modes is not started again for them more than once a day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     looked_at: Option<i64>,
+    /// The command the last look started ([`registry::Launch::line`]):
+    /// a look that would start another is due, whatever the list's age.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch: Option<String>,
     /// The [`SHAPE`] of the offer kept: 0 in a file from before it was.
     #[serde(default)]
     shape: u32,
@@ -311,12 +324,15 @@ pub fn remember(root: &Path, backend_id: &str, offer: &BackendOffer) {
     write(root, &seen);
 }
 
-/// Whether an agent is due a look: it has no list from the last day, or
-/// it has never offered modes here and was not looked at in the last day.
-fn due(was: Option<&Seen>, now: i64) -> bool {
+/// Whether an agent is due a look: it has no list from the last day, it
+/// has never offered modes here and was not looked at in the last day, or
+/// no look here has started it with `launch`, the command a look would
+/// start now.
+fn due(was: Option<&Seen>, now: i64, launch: &str) -> bool {
     was.is_none_or(|was| {
         was.shape < SHAPE
             || now - was.at >= FRESH_MS
+            || was.launch.as_deref() != Some(launch)
             || (was.modes.is_empty() && was.looked_at.is_none_or(|at| now - at >= FRESH_MS))
     })
 }
@@ -332,6 +348,9 @@ pub fn refresh_in_background(root: &Path, changed: impl Fn(&str) + Send + 'stati
     }
     let root = root.to_path_buf();
     tokio::spawn(async move {
+        // The registry first, so each look starts the adapter version the
+        // agent's sessions will, not Hotline's pin.
+        registry::refresh_and_wait(&root).await;
         for backend in registry::cached_backends(&root) {
             if backend.unavailable.is_none() && look_if_due(&root, &backend.id).await {
                 changed(&backend.id);
@@ -442,13 +461,17 @@ fn first_look_of(root: &Path, backend_id: &str, launch: Option<registry::Launch>
 /// start for it, and keeps what it offers. Whether what the desk offers for
 /// it, or its need to be signed in, changed.
 pub async fn look_if_due(root: &Path, backend_id: &str) -> bool {
-    if !plain_id(backend_id) || !due(read(root).get(backend_id), now_ms()) {
+    if !plain_id(backend_id) {
         return false;
     }
     let Ok(launch) = registry::launch(root, backend_id) else {
         return false;
     };
     let launch = registry::for_a_look(root, backend_id, launch);
+    let line = launch.line();
+    if !due(read(root).get(backend_id), now_ms(), &line) {
+        return false;
+    }
     let before = registry::started_before(root, &launch);
     if !before && !registry::named(backend_id) {
         return false;
@@ -464,6 +487,7 @@ pub async fn look_if_due(root: &Path, backend_id: &str) -> bool {
     keep_look(
         root,
         backend_id,
+        Some(line),
         looked.map(|offer| completed(backend_id, offer)),
     )
 }
@@ -478,14 +502,21 @@ fn completed(backend_id: &str, mut offer: BackendOffer) -> BackendOffer {
 
 /// Keeps what an agent offered as a session opened after a sign-in from the
 /// switcher: its list, and that it no longer asks to be signed in. Whether
-/// that changed what the desk offers for it.
+/// that changed what the desk offers for it. The command the last look
+/// started stays the one kept.
 pub(super) fn keep_signed_in(root: &Path, backend_id: &str, offer: BackendOffer) -> bool {
-    keep_look(root, backend_id, Ok(completed(backend_id, offer)))
+    keep_look(root, backend_id, None, Ok(completed(backend_id, offer)))
 }
 
-/// Keeps what a look found. A failed look waits a day like a good one, and
-/// the offer it had stays. Whether the offer or the sign-in changed.
-fn keep_look(root: &Path, backend_id: &str, looked: Result<BackendOffer, Missed>) -> bool {
+/// Keeps what a look that started `launch` found. A failed look waits a
+/// day like a good one, unless the desk would start the agent another way,
+/// and the offer it had stays. Whether the offer or the sign-in changed.
+fn keep_look(
+    root: &Path,
+    backend_id: &str,
+    launch: Option<String>,
+    looked: Result<BackendOffer, Missed>,
+) -> bool {
     let (offer, sign_in) = match looked {
         Ok(offer) => (offer, false),
         Err(Missed::SignIn) => (BackendOffer::default(), true),
@@ -500,6 +531,9 @@ fn keep_look(root: &Path, backend_id: &str, looked: Result<BackendOffer, Missed>
     let now = now_ms();
     entry.at = now;
     entry.looked_at = Some(now);
+    if launch.is_some() {
+        entry.launch = launch;
+    }
     entry.sign_in = sign_in;
     entry.take(&offer);
     entry.shape = SHAPE;
@@ -1020,7 +1054,7 @@ mod tests {
         assert_eq!(offer.current_mode_id.as_deref(), Some("default"));
         // Kept, the agent offers its modes to a teammate at rest on it.
         let root = tempfile::tempdir().unwrap();
-        assert!(keep_look(root.path(), "claude-acp", Ok(offer)));
+        assert!(keep_look(root.path(), "claude-acp", None, Ok(offer)));
         let kept = super::offer(root.path(), "claude-acp").expect("the offer is kept");
         assert_eq!(kept.modes.len(), 2);
         // Nothing but the two requests reached the agent: no prompt.
@@ -1038,53 +1072,107 @@ mod tests {
     fn an_agent_with_no_modes_is_due_a_look_once_a_day() {
         let now = now_ms();
         let hour = 60 * 60 * 1000;
-        assert!(due(None, now));
+        let line = "cursor-agent acp";
+        assert!(due(None, now, line));
         let listed = Seen {
             at: now - hour,
             models: vec![choice("opus")],
+            launch: Some(line.into()),
             shape: SHAPE,
             ..Seen::default()
         };
-        assert!(due(Some(&listed), now), "a fresh list with no modes");
+        assert!(due(Some(&listed), now, line), "a fresh list with no modes");
         let looked = Seen {
             looked_at: Some(now - hour),
             ..listed.clone()
         };
-        assert!(!due(Some(&looked), now), "looked at an hour ago");
+        assert!(!due(Some(&looked), now, line), "looked at an hour ago");
         let with_modes = Seen {
             modes: vec![choice("default")],
             ..listed
         };
-        assert!(!due(Some(&with_modes), now));
+        assert!(!due(Some(&with_modes), now, line));
         // An offer kept before it held all it holds now is looked at again.
         let older = Seen {
             shape: SHAPE - 1,
             ..with_modes.clone()
         };
-        assert!(due(Some(&older), now), "kept before fast mode was");
+        assert!(due(Some(&older), now, line), "kept before fast mode was");
         let stale = Seen {
             at: now - FRESH_MS,
             ..with_modes
         };
-        assert!(due(Some(&stale), now));
+        assert!(due(Some(&stale), now, line));
 
         // A look that finds nothing new still counts, and changes nothing.
         let root = tempfile::tempdir().unwrap();
         remember(root.path(), "cursor", &offered(&[choice("auto")]));
-        assert!(due(read(root.path()).get("cursor"), now_ms()));
+        assert!(due(read(root.path()).get("cursor"), now_ms(), line));
         assert!(!keep_look(
             root.path(),
             "cursor",
+            Some(line.into()),
             Ok(offered(&[choice("auto")]))
         ));
-        assert!(!due(read(root.path()).get("cursor"), now_ms()));
+        assert!(!due(read(root.path()).get("cursor"), now_ms(), line));
         assert!(!keep_look(
             root.path(),
             "cursor",
+            Some(line.into()),
             Err(Missed::Failed("gone".into()))
         ));
         assert_eq!(cached(root.path())["cursor"], vec![choice("auto")]);
-        assert!(keep_look(root.path(), "cursor", Err(Missed::SignIn)));
+        assert!(keep_look(
+            root.path(),
+            "cursor",
+            Some(line.into()),
+            Err(Missed::SignIn)
+        ));
+    }
+
+    /// A new desk looks at Claude Code before the ACP registry is fetched,
+    /// so the look starts Hotline's pinned adapter, whose own Claude Code
+    /// lists the models of its day (Opus 5). Once the desk would start the
+    /// registry's newer adapter, the list is due a look again however fresh
+    /// it is, and what that look finds replaces it; a sign-in kept between
+    /// leaves the command looked with as it was.
+    #[test]
+    fn a_list_read_with_another_adapter_than_the_desk_now_starts_is_due_a_look() {
+        let root = tempfile::tempdir().unwrap();
+        let pinned = "/usr/bin/npx -y @agentclientprotocol/claude-agent-acp@0.78.0";
+        let published = "/usr/bin/npx -y @agentclientprotocol/claude-agent-acp@0.118.1";
+        let with_modes = |models: &[ConfigChoice]| BackendOffer {
+            modes: vec![choice("default")],
+            ..offered(models)
+        };
+        keep_look(
+            root.path(),
+            "claude-acp",
+            Some(pinned.into()),
+            Ok(with_modes(&[choice("opus[1m]"), choice("sonnet")])),
+        );
+        let due_for = |line: &str| due(read(root.path()).get("claude-acp"), now_ms(), line);
+        assert!(!due_for(pinned));
+        assert!(due_for(published), "not looked at with this adapter");
+
+        assert!(keep_look(
+            root.path(),
+            "claude-acp",
+            Some(published.into()),
+            Ok(with_modes(&[choice("opus"), choice("fable")])),
+        ));
+        assert_eq!(
+            cached(root.path())["claude-acp"],
+            vec![choice("opus"), choice("fable")]
+        );
+        assert!(!due_for(published));
+
+        keep_signed_in(root.path(), "claude-acp", with_modes(&[choice("opus")]));
+        assert!(!due_for(published));
+        // A list kept before the command was: looked at once more.
+        let mut seen = read(root.path());
+        seen.get_mut("claude-acp").unwrap().launch = None;
+        assert!(due(seen.get("claude-acp"), now_ms(), published));
     }
 
     /// An agent that refuses the session until it is signed in is marked so
@@ -1174,6 +1262,7 @@ mod tests {
         keep_look(
             root.path(),
             "codex-acp",
+            None,
             Err(Missed::Failed("never answered".into())),
         );
         assert!(!first_look_of(

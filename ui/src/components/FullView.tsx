@@ -5,12 +5,16 @@ import { Markdown } from "./Markdown";
 import { DiagramStage, unfenced } from "./Mermaid";
 import { CopyKey, type FullObject, OpenFull, SheetKey } from "./Sheet";
 
-/** What Copy takes from an object: a block of code without its fence, else its markdown as written. */
+/** What Copy takes from an object: what it says it takes, a block of code without its fence, else its markdown as written. */
 function copyText(object: FullObject): string {
+	if (object.copy !== undefined) return object.copy;
 	if (object.kind !== "code") return object.text;
 	const lines = object.text.split("\n");
 	return lines.slice(1, lines.at(-1)?.startsWith("```") ? -1 : undefined).join("\n");
 }
+
+/** What the band's Copy says it takes, where that is not the markdown. */
+const COPY_TITLES: Partial<Record<FullObject["kind"], string>> = { code: "Copy the code", draft: "Copy the draft as plain text" };
 
 /** The grow and the fade, as the tokens time them. */
 const GROW_MS = 220;
@@ -123,7 +127,7 @@ export function FullView({ object, onClose }: { object: FullObject; onClose(): v
 							onClick={() => setShowSource((was) => !was)}
 						/>
 					)}
-					<CopyKey text={copyText(object)} title={object.kind === "code" ? "Copy the code" : "Copy as Markdown"} />
+					<CopyKey text={copyText(object)} title={COPY_TITLES[object.kind] ?? "Copy as Markdown"} />
 				</OpenBand>
 			</div>
 			<div className="full-view-scroll">

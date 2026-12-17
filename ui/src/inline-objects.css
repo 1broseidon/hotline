@@ -427,6 +427,392 @@
 		color: var(--ink);
 	}
 
+	/* A cut draft's line leads with what a press does, then how long it is. */
+	.sheet-cut b {
+		font-weight: 500;
+		color: var(--ink-2);
+	}
+
+	/* A bubble that hands over a draft or a card takes the column, as one
+	 * with a table may, so every such sheet in a conversation is one width. */
+	.speech:has(> .md > .sheet:is([data-sheet="draft"], [data-sheet="card"])) {
+		width: calc(100% - 40px);
+	}
+
+	/* ------------------------------------------------------ keys that stand
+	 * A draft's keys are on its head at rest, each a glyph with its word, in
+	 * or out of a bubble: copying it out is what it is for. */
+	.sheet-keys[data-standing] {
+		opacity: 1;
+	}
+	.sheet .sheet-keys[data-standing] .sheet-key {
+		width: auto;
+		padding: 0 8px;
+		color: var(--ink-2);
+	}
+	.sheet .sheet-keys[data-standing] .sheet-key:hover,
+	.sheet .sheet-keys[data-standing] .sheet-key:focus-visible {
+		color: var(--ink);
+	}
+	.sheet .sheet-keys[data-standing] .sheet-key-word {
+		position: static;
+		width: auto;
+		height: auto;
+		overflow: visible;
+		clip-path: none;
+	}
+
+	/* ---------------------------------------------------------------- draft
+	 * Text the person copies out: the header's fields over a hairline, a
+	 * name column in the instrument face and each value a press to copy it,
+	 * then the body at reading size on a measure that does not stretch with
+	 * the window. Past about sixteen lines it folds, faded at the foot, with
+	 * Show all and its length under it, as a long table does. */
+	.draft-fields {
+		display: grid;
+		grid-template-columns: minmax(56px, max-content) minmax(0, 1fr);
+		column-gap: 8px;
+		row-gap: 4px;
+		margin: 0;
+		padding: 4px 12px 10px;
+		border-bottom: var(--hairline) solid var(--line);
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+	}
+	.draft-field {
+		display: contents;
+	}
+	.draft-field dt {
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-md--line-height);
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
+		user-select: none;
+	}
+	.draft-field dd {
+		min-width: 0;
+		margin: 0;
+	}
+	.draft-value {
+		max-width: 100%;
+		margin: 0 -4px;
+		padding: 0 4px;
+		border-radius: var(--radius-chip);
+		text-align: left;
+		color: var(--ink);
+		overflow-wrap: anywhere;
+		transition: background var(--dur-press) var(--ease-out);
+	}
+	.draft-value:hover,
+	.draft-value:focus-visible {
+		background: var(--fill-hover);
+	}
+	.draft-field[data-subject] .draft-value {
+		font-weight: 500;
+	}
+	.draft-body {
+		max-width: 72ch;
+		padding: 10px 12px 12px;
+		font-size: var(--text-read);
+		line-height: var(--text-read--line-height);
+		color: var(--ink);
+		overflow-wrap: break-word;
+	}
+	.sheet-head + .draft-body {
+		padding-top: 4px;
+	}
+	.draft-body > :first-child {
+		margin-top: 0;
+	}
+	.draft-body > :last-child {
+		margin-bottom: 0;
+	}
+	.sheet[data-cut~="tall"] > .draft-body {
+		max-height: 176px;
+		overflow: hidden;
+		padding-bottom: 0;
+		pointer-events: none;
+		user-select: none;
+		mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
+	}
+	/* Open, the draft stands at its measure from the view's inset, its fields over it. */
+	.full-view-object .draft-fields {
+		padding-inline: 0;
+	}
+	.full-view-object .draft-body {
+		padding: 0 0 16px;
+	}
+	.full-view-object .draft-fields + .draft-body {
+		padding-top: 12px;
+	}
+
+	/* ----------------------------------------------------------------- card
+	 * An object read at a glance, from the blocks the teammate chose, each
+	 * made of the window's own type and planes. Figures are tabular, so they
+	 * line up; a figure is the largest size there is, a title the next. */
+	.card-body {
+		padding: 4px 12px 12px;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink);
+	}
+	.sheet[data-bare] > .card-body {
+		padding-top: 12px;
+	}
+	.card-body::after {
+		content: "";
+		display: block;
+		clear: both;
+	}
+	/* A card's lists are its own, not the bubble's (.md ul, .md li): no
+	 * bullet, no inset, no gap but the card's. */
+	.md .card-body ul {
+		margin: 0;
+		padding: 0;
+	}
+	.md .card-body li {
+		padding-left: 0;
+	}
+	.md .card-body li::before {
+		content: none;
+	}
+	.md .card-body li + li {
+		margin-top: 0;
+	}
+	/* Blocks stand 12 apart, a title 8 over what it heads; all but a title
+	 * clear a badge, which stands at the body's top right beside it. */
+	.md .card-body > :not(:first-child) {
+		margin-top: 12px;
+	}
+	.md .card-body > :is(.card-title, .card-badge) + :not(:first-child) {
+		margin-top: 8px;
+	}
+	.md .card-body > .card-badge + .card-title {
+		margin-top: 0;
+	}
+	.card-body > :not(.card-badge, .card-title) {
+		clear: both;
+	}
+	.card-title {
+		font-size: var(--text-lg);
+		line-height: var(--text-lg--line-height);
+		font-weight: 600;
+		overflow-wrap: break-word;
+	}
+	.card-text {
+		color: var(--ink-2);
+		overflow-wrap: break-word;
+	}
+	.card-badge {
+		float: right;
+		max-width: 50%;
+		margin: 0 0 4px 12px;
+		padding: 6px 10px;
+		border-radius: var(--radius-card);
+		background: var(--warn-soft);
+		color: var(--warn-ink);
+		font-weight: 600;
+		text-align: center;
+	}
+	.card-badge small {
+		display: block;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 400;
+		letter-spacing: 0.04em;
+	}
+	.card-value {
+		font-size: var(--text-xl);
+		line-height: var(--text-xl--line-height);
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		font-variant-numeric: tabular-nums;
+		color: var(--ink);
+	}
+	/* A unit sits on the figure's baseline without growing its line. */
+	.card-value small {
+		line-height: 1;
+		font-size: var(--text-md);
+		font-weight: 400;
+		letter-spacing: 0;
+		color: var(--ink-3);
+	}
+	.card-figure .card-figure-label {
+		margin-left: 2px;
+		color: var(--ink-3);
+	}
+	.card-figures {
+		display: grid;
+		grid-template-columns: repeat(var(--figures, 4), minmax(0, 1fr));
+	}
+	.card-figures[data-count="1"] {
+		--figures: 1;
+	}
+	.card-figures[data-count="2"] {
+		--figures: 2;
+	}
+	.card-figures[data-count="3"] {
+		--figures: 3;
+	}
+	/* Four figures in a narrow bubble stand two by two, so a change line keeps to a line. */
+	.card-body {
+		container-type: inline-size;
+	}
+	@container (max-width: 420px) {
+		.card-figures[data-count="4"] {
+			--figures: 2;
+			row-gap: 12px;
+		}
+		.card-figures[data-count="4"] > .card-figure-item:nth-child(3) {
+			padding-left: 0;
+			border-left: 0;
+		}
+	}
+	.card-figure-item {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		padding-right: 12px;
+	}
+	.card-figure-item + .card-figure-item {
+		padding-left: 12px;
+		border-left: var(--hairline) solid var(--line);
+	}
+	.card-figure-item .card-value {
+		overflow-wrap: anywhere;
+	}
+	.card-figure-item .card-figure-label {
+		margin-top: 2px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.card-change {
+		margin-top: 4px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
+	}
+	.card-change[data-tone="up"] {
+		color: var(--accent-ink);
+	}
+	.card-change[data-tone="warn"] {
+		color: var(--warn-ink);
+	}
+	/* A share as a bar: a track in the hairline's colour, the share in the accent, rounded at half its height. */
+	.card-meter {
+		height: 6px;
+		overflow: hidden;
+		border-radius: 3px;
+		background: var(--line);
+	}
+	.card-meter > span {
+		display: block;
+		height: 100%;
+		border-radius: 3px;
+		background: var(--accent);
+	}
+	.card-ends {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		margin-top: 6px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
+	}
+	.card-row {
+		display: flex;
+		align-items: baseline;
+		gap: 12px;
+		padding: 7px 0;
+		border-top: var(--hairline) solid var(--line);
+	}
+	.card-row:last-child {
+		padding-bottom: 0;
+	}
+	.card-row-title {
+		min-width: 0;
+		flex: 1;
+		overflow-wrap: break-word;
+	}
+	.card-row-note {
+		margin-left: 2px;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	.card-row-value {
+		flex: none;
+		color: var(--ink-2);
+		font-variant-numeric: tabular-nums;
+	}
+	.card-columns {
+		display: grid;
+		grid-template-columns: repeat(var(--columns, 3), minmax(0, 1fr));
+		gap: 8px;
+	}
+	.card-columns[data-count="1"] {
+		--columns: 1;
+	}
+	.card-columns[data-count="2"] {
+		--columns: 2;
+	}
+	/* A column is a card's ring, its width out of the padding; the pick takes the accent edge, and only the edge. */
+	.md .card-body .card-column {
+		min-width: 0;
+		padding: 9px 11px 11px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-card);
+	}
+	.card-column[data-pick] {
+		border-color: var(--accent);
+	}
+	.card-column-name {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px;
+		font-weight: 600;
+	}
+	.card-column-name > span:first-child {
+		min-width: 0;
+		overflow-wrap: break-word;
+	}
+	.card-column-pick {
+		flex: none;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 400;
+		letter-spacing: 0.04em;
+		color: var(--accent-ink);
+	}
+	.card-column-value {
+		margin-top: 4px;
+	}
+	.card-column-value small {
+		font-size: var(--text-sm);
+	}
+	.md .card-column-lines {
+		margin-top: 8px;
+		padding-top: 8px;
+		border-top: var(--hairline) solid var(--line);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-2);
+	}
+	.md .card-column-lines > li + li {
+		margin-top: 4px;
+	}
+	.card-column-lines > [data-lacks] {
+		color: var(--ink-4);
+	}
+
 	/* -------------------------------------------------------------- diagram */
 	.diagram-body {
 		overflow-x: auto;

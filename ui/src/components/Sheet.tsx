@@ -11,14 +11,17 @@ export { SaidBy };
  * An object a message carries, as the open view draws it: its kind; its
  * markdown, which the view renders with the same components the bubble did
  * (a diagram's is its mermaid source); the object as a fact for the band
- * ("Table · 7 rows × 8 columns"); the sentence that introduced it, if one
+ * ("Table · 7 rows × 8 columns"); what Copy takes when that is not its
+ * markdown; the sentence that introduced it, if one
  * did; and, once opened from a bubble, who said it and the sheet it grows
  * from and goes back to.
  */
 export type FullObject = {
-	kind: "table" | "code" | "diagram";
+	kind: SheetKind;
 	text: string;
 	fact: string;
+	/** What Copy takes, when it is not the markdown as written (a draft's body as plain text). */
+	copy?: string | undefined;
 	caption?: string | undefined;
 	from?: Said | undefined;
 	sheet?: HTMLElement | undefined;
@@ -69,27 +72,41 @@ export const BubbleToolbar = createContext<BubbleTools | null>(null);
  * what fits, faded at the edge it goes on past, and opens whole on a click,
  * as the phone's card does; nothing in a bubble scrolls sideways.
  */
-export type Cut = { summary: string; wide: boolean; tall: boolean };
+export type Cut = { summary: string; wide: boolean; tall: boolean; lead?: string | undefined };
+
+/** What a message can carry on a sheet. */
+export type SheetKind = "table" | "code" | "diagram" | "draft" | "card";
 
 /**
  * The one sheet every object in a message sits on: the full width of its
  * bubble, edge to edge, no border and no card, with a quiet band under it.
  * A head names it, when naming it says something the object does not, and
  * its keys wait for a hover. A table needs no name: its keys float over its
- * head row.
+ * head row. A draft's keys stand on its head with their words, since
+ * copying it out is what it is for (`standing`), and a cut one has Open
+ * among them (`openKey`).
  */
 export function Sheet({
 	kind,
+	name,
 	label,
 	keys,
+	standing,
+	openKey = false,
 	copy,
 	open,
 	cut,
 	children,
 }: {
-	kind: "table" | "code" | "diagram";
+	kind: SheetKind;
+	/** What a screen reader calls the sheet, when its kind alone says too little ("Draft, Email, 168 words"). */
+	name?: string | undefined;
 	label?: ReactNode;
 	keys: ReactNode;
+	/** Keys always on the head, with their words, in or out of a bubble. */
+	standing?: ReactNode;
+	/** Open stands among them while the sheet is cut. */
+	openKey?: boolean;
 	/** What Copy takes from this sheet: the bubble's one Copy while pointed at, else a key of its own. */
 	copy?: BlockCopy;
 	/** What a click opens full screen once the sheet is cut. */
@@ -131,7 +148,7 @@ export function Sheet({
 			: {
 					tabIndex: 0,
 					role: "group",
-					"aria-label": KIND_NAMES[kind],
+					"aria-label": name ?? KIND_NAMES[kind],
 					onBlur: (event: FocusEvent<HTMLDivElement>) => {
 						const to = event.relatedTarget as Node | null;
 						if (to === null || (!self.current?.contains(to) && !(to instanceof Element && to.closest(".bubble-actions")))) tools.release(id);
@@ -158,14 +175,23 @@ export function Sheet({
 			{...keyboard}
 			{...(opens !== null ? { onClick: opens } : {})}
 		>
-			{(label !== undefined || tools === null) && (
+			{(label !== undefined || tools === null || standing !== undefined) && (
 				<div className="sheet-head">
 					{label !== undefined && <span className="sheet-label">{label}</span>}
-					{tools === null && (
-						<span className="sheet-keys">
-							{keys}
-							{copy !== undefined && <CopyKey text={copy.text} title={copy.title} />}
+					{standing !== undefined ? (
+						// A press on a key is the key's, not the sheet's, which opens when it is cut.
+						// biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: only keeps the keys' own presses from reaching the sheet.
+						<span className="sheet-keys" data-standing="" onClick={(event) => event.stopPropagation()}>
+							{openKey && opens !== null && <SheetKey icon={<ExpandIcon />} label="Open" title="Open it whole" onClick={opens} />}
+							{standing}
 						</span>
+					) : (
+						tools === null && (
+							<span className="sheet-keys">
+								{keys}
+								{copy !== undefined && <CopyKey text={copy.text} title={copy.title} />}
+							</span>
+						)
 					)}
 				</div>
 			)}
@@ -181,8 +207,17 @@ export function Sheet({
 						opens();
 					}}
 				>
-					<span>{cut?.summary}</span>
-					<ExpandIcon />
+					{cut?.lead !== undefined ? (
+						<>
+							<b>{cut.lead}</b>
+							<span>{cut.summary}</span>
+						</>
+					) : (
+						<>
+							<span>{cut?.summary}</span>
+							<ExpandIcon />
+						</>
+					)}
 				</button>
 			)}
 		</div>
@@ -190,7 +225,7 @@ export function Sheet({
 }
 
 /** What a sheet is, for a screen reader, when it takes the keyboard's focus in a bubble. */
-const KIND_NAMES: Record<"table" | "code" | "diagram", string> = { table: "Table", code: "Code", diagram: "Diagram" };
+const KIND_NAMES: Record<SheetKind, string> = { table: "Table", code: "Code", diagram: "Diagram", draft: "Draft", card: "Card" };
 
 /** A quiet key on a sheet's head: a glyph, its word kept for a screen reader and the tooltip; `pressed` when it is a toggle. */
 export function SheetKey({

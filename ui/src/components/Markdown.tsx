@@ -3,7 +3,10 @@ import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm";
 import { WarningIcon } from "../icons";
 import { openLink } from "../native";
+import { CARD, DRAFT, parseCard } from "../messageObjects";
+import { CardSheet } from "./CardSheet";
 import { CodeSheet, fenceOf } from "./CodeSheet";
+import { DraftSheet } from "./DraftSheet";
 import { Favicon } from "./Favicon";
 import { chainOf, FlowChain } from "./FlowChain";
 import { Mermaid } from "./Mermaid";
@@ -27,7 +30,10 @@ type ElementContent = Element["children"][number];
  * Everything here comes out of a language model, so what matters is that no
  * HTML is ever interpreted: `react-markdown` builds React nodes and never
  * touches `innerHTML`, and `rehype-raw` is deliberately absent. A ```mermaid
- * block is drawn, as an image that cannot run anything (see Mermaid.tsx).
+ * block is drawn, as an image that cannot run anything (see Mermaid.tsx). A
+ * ```draft is text to copy out and a ```card an object read at a glance
+ * (messageObjects.ts), each on its sheet; a card that is not one the window
+ * can draw is its source, as code.
  *
  * Only an agent's bubbles come through here, and a release's notes in
  * Settings › Updates. What you typed is shown as you typed it. A markdown
@@ -178,7 +184,8 @@ const COMPONENTS: Components = {
 		);
 	},
 
-	/* A fenced block tagged mermaid is a diagram; every other block is code. */
+	/* A fenced block tagged mermaid is a diagram, draft a draft and card a
+	 * card when it is one; every other block is code. */
 	pre: function Pre({ children, node }) {
 		const source = useContext(MarkdownSource);
 		const code = codeOf(children, node);
@@ -187,6 +194,10 @@ const COMPONENTS: Components = {
 			const steps = chainOf(code.text);
 			return steps === null ? <Mermaid source={code.text} caption={captionOf(source, node)} /> : <FlowChain steps={steps} />;
 		}
+		const language = code.language?.toLowerCase();
+		if (language === DRAFT) return <DraftSheet source={code.text} caption={captionOf(source, node)} />;
+		const card = language === CARD ? parseCard(code.text) : null;
+		if (card !== null) return <CardSheet card={card} />;
 		return <CodeSheet code={code.text} {...fenceOf(code.language, code.meta)} caption={captionOf(source, node)} />;
 	},
 

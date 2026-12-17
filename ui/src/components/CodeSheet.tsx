@@ -108,7 +108,7 @@ function summaryOf(lines: number, tall: boolean): string {
 }
 
 /** The block as a fence again, so the full view draws it the same way. */
-function fence(code: string, language: string | undefined, file: string | undefined): string {
+export function fence(code: string, language: string | undefined, file: string | undefined): string {
 	const info = [language ?? "", file !== undefined ? `title="${file}"` : ""].join(" ").trim();
 	const ticks = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map((run) => run[0].length + 1)));
 	return `${ticks}${info}\n${code}\n${ticks}`;

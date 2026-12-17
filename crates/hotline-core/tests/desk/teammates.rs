@@ -1022,6 +1022,21 @@ async fn a_teammate_is_archived_and_restored_over_the_wire_with_everything_it_ha
     assert!(before.get("archivedAt").is_none(), "{before}");
 
     let roster = client.subscribe(json!({ "view": "roster" })).await;
+    // The roster's snapshot is read after its `ok`: once it has come, with
+    // Bob on it, his leaving is an event on it, never already left out.
+    let listed = client
+        .next_where(Duration::from_secs(5), |frame| {
+            is_sub(frame, roster, "snapshot")
+        })
+        .await;
+    assert!(
+        listed["snapshot"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["persona"]["id"] == bob.as_str()),
+        "{listed}"
+    );
     let archived = client.call("persona.archive", json!({ "id": bob })).await;
     assert_eq!(archived["ok"], true, "{archived}");
     let removed = client

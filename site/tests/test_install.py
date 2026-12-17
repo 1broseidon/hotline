@@ -1279,6 +1279,146 @@ cat "$work/hotline-certbot.timer" "$work/hotline-certbot.service"
         self.assertEqual(self.address_prompts(), [])
         self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
 
+    # -- Let's Encrypt from the server itself, on port 443 ----------------------
+
+    BUILTIN = "--listen 10.0.0.5:443 --public-url https://5.6.7.8"
+    CAPABILITY = "AmbientCapabilities=CAP_NET_BIND_SERVICE"
+
+    def fresh_run(self, guess, answers=(), in_use=False, **kwargs):
+        """A first install at a terminal on a machine whose own address is `guess`: Listen on and
+        Phones and other desks take their suggestion, each Address question the next of `answers`
+        ("" is Enter), every other question no. `in_use` has something listening on 443 already."""
+        self.certbot()
+        if in_use:
+            self.stub("ss", 'echo "LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*"')
+        else:
+            self.stub("ss", "exit 0")
+        queue = self.root / "answers"
+        queue.write_text("".join(f"{a}\n" for a in answers))
+        q = shlex.quote(str(queue))
+        before = self.le_before() + f'''host_address() {{ echo {guess}; }}
+has_tty() {{ return 0; }}
+ask() {{
+    echo "PROMPT $1 [$2]" >>"$LOG"
+    case "$1" in
+        Listen*|Phones*) answer=$2 ;;
+        Address*) answer=$(sed -n 1p {q}); sed -i.x 1d {q}; [ -n "$answer" ] || answer=$2 ;;
+        *) answer=n ;;
+    esac
+}}
+'''
+        return self.server_run("", before=before + kwargs.pop("before", ""), **kwargs)
+
+    def prompts(self):
+        return [a for a in self.actions() if a.startswith("PROMPT")]
+
+    def where_prompts(self):
+        return [a for a in self.prompts() if a.startswith(("PROMPT Listen", "PROMPT Phones"))]
+
+    def assert_builtin(self, out, listen, url):
+        self.assertEqual(self.exec_start(), [
+            f"ExecStart=/usr/local/bin/hotline serve --store file --listen {listen} --public-url {url} --tls letsencrypt"])
+        self.assertEqual(self.certbot_calls(), [])
+        self.assertEqual(self.rehearsals(), [])
+        unit = self.unit.read_text().splitlines()
+        self.assertEqual(unit[unit.index("UMask=0077") + 1], self.CAPABILITY)
+        for said in ("renews it\nitself", "subscriber agreement", "no email address is sent", "--no-letsencrypt",
+                     "The one thing left to do: open TCP port 443 to the internet"):
+            self.assertIn(said, out)
+        self.assertNotIn("port 80", out)
+        self.assertNotIn("Open the port for your phones", out)
+
+    def test_a_first_install_suggests_443_and_a_public_address_gets_its_certificate_from_the_server_unasked(self):
+        out = self.fresh_run("5.6.7.8")
+        self.assertEqual(self.where_prompts(), ["PROMPT Listen on [5.6.7.8:443]",
+                                              "PROMPT Phones and other desks connect to [https://5.6.7.8]"])
+        self.assertFalse([a for a in self.prompts() if "Encrypt" in a], self.prompts())
+        self.assert_builtin(out, "5.6.7.8:443", "https://5.6.7.8")
+
+    def test_a_cloud_machine_types_its_public_address_for_its_private_one_and_keeps_443(self):
+        out = self.fresh_run("10.0.0.250", ["5.6.7.8"])
+        self.assertEqual(self.address_prompts(), ["PROMPT Address for phones and other desks [10.0.0.250]"])
+        self.assert_builtin(out, "10.0.0.250:443", "https://5.6.7.8")
+
+    def test_a_home_server_on_443_keeps_its_own_certificate(self):
+        out = self.fresh_run("192.168.1.20", [""])
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 192.168.1.20:443 --public-url https://192.168.1.20"])
+        self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
+        self.assertFalse([a for a in self.prompts() if "Encrypt" in a], self.prompts())
+        self.assertNotIn("subscriber", out)
+        self.assertIn("Open the port for your phones and other desks and nothing else.", out)
+
+    def test_443_in_use_is_said_and_9443_suggested_with_certbot_offered_as_before(self):
+        out = self.fresh_run("5.6.7.8", in_use=True)
+        self.assertIn("Port 443 is in use on this machine, so the server takes 9443.", out)
+        self.assertEqual(self.where_prompts(), ["PROMPT Listen on [5.6.7.8:9443]",
+                                              "PROMPT Phones and other desks connect to [https://5.6.7.8:9443]"])
+        self.assertTrue([a for a in self.prompts() if a.startswith("PROMPT Get a free Let's Encrypt")], self.prompts())
+        self.assertNotIn("--tls letsencrypt", self.exec_start()[0])
+        self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+
+    def test_flags_on_443_choose_the_server_itself_and_no_letsencrypt_keeps_its_own(self):
+        self.certbot()
+        for url in ("https://5.6.7.8", "https://5.6.7.8:443", "https://desk.hotline-test.net/room"):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            out = self.server_run(f"--listen 10.0.0.5:443 --public-url {url}", before=self.le_before())
+            self.assert_builtin(out, "10.0.0.5:443", url)
+        self.log.unlink()
+        self.unit.unlink()
+        out = self.server_run(f"{self.BUILTIN} --no-letsencrypt", before=self.le_before())
+        self.assertNotIn("--tls", self.exec_start()[0])
+        self.assertIn(self.CAPABILITY, self.unit.read_text())
+        self.assertNotIn("subscriber", out)
+
+    def test_the_one_thing_left_names_this_machines_firewall_command_for_443(self):
+        for firewall, hint in (
+                ([("ufw", '[ "$1" = status ] && echo "Status: active"')], "  sudo ufw allow 443/tcp\n"),
+                ([("firewall-cmd", "echo running")],
+                 "  sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload\n"),
+                ([("iptables", f"printf %s {shlex.quote(self.ORACLE_INPUT)}"), ("netfilter-persistent", "exit 0")],
+                 "  sudo iptables -I INPUT 6 -p tcp --dport 443 -m conntrack --ctstate NEW -j ACCEPT"
+                 " && sudo netfilter-persistent save\n"),
+                ((), "  (no firewall found in use here; if this machine has one, allow TCP port 443)\n")):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            self.certbot()
+            for name, body in firewall:
+                self.stub(name, body)
+            out = self.server_run(self.BUILTIN, before=self.le_before())
+            said = out.split("again at each renewal:\n")[1].split("Until then")[0]
+            self.assertEqual(said, hint)
+
+    def test_an_installed_server_moves_to_the_server_itself_only_when_asked_and_keeps_it(self):
+        self.certbot()
+        self.server_run(f"{self.BUILTIN} --no-letsencrypt", before=self.le_before())
+        own = self.unit.read_text()
+        # A re-run with nothing asked changes nothing.
+        self.log.unlink()
+        self.server_run("", hotline_exists=True, before=self.le_before(tty="y"))
+        self.assertEqual(self.unit.read_text(), own)
+        self.assertFalse(self.prompts(), self.actions())
+        # --letsencrypt on 443 is the server itself, never certbot, and later re-runs keep it.
+        self.server_run("--letsencrypt", hotline_exists=True, before=self.le_before())
+        self.assertTrue(self.exec_start()[0].endswith(" --tls letsencrypt"), self.exec_start())
+        self.assertEqual(self.certbot_calls(), [])
+        served = self.exec_start()
+        for args in ("", self.BUILTIN):
+            self.server_run(args, hotline_exists=True, before=self.le_before())
+            self.assertEqual(self.exec_start(), served, args)
+            self.assertEqual(self.unit.read_text().count(self.CAPABILITY), 1, args)
+        # Moved to another port it could never be checked on: its own certificate, and no capability.
+        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", hotline_exists=True,
+                              before=self.le_before())
+        self.assertIn("Let's Encrypt only checks port 443, so on port 9443 the server uses its own certificate", out)
+        self.assertNotIn("--tls", self.exec_start()[0])
+        self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+
+    def test_ports_are_read_from_urls_with_443_when_none_is_named(self):
+        out = self.run_shell("for u in https://h https://h/x https://h:9443/x https://[::1] https://[::1]:8443/x; do url_port $u; done")
+        self.assertEqual(out.split(), ["443", "443", "9443", "443", "8443"])
+
     # -- Node.js for Claude Code and Codex --------------------------------------
 
     NODE_INSTALL = "env DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm"

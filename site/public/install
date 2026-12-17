@@ -17,10 +17,12 @@
 #                                offered on a first install at a terminal)
 #   --letsencrypt, --no-letsencrypt
 #                                a Let's Encrypt certificate for the public address
-#                                phones and other desks connect to, IP or hostname,
-#                                renewed by certbot;
-#                                iPhone needs one off the local network (needs port 80;
-#                                offered at a terminal whenever the address is set)
+#                                phones and other desks connect to, IP or hostname;
+#                                iPhone needs one off the local network. On port 443
+#                                the server gets and renews it itself, and a first
+#                                install on a public address does this unasked; on
+#                                another port certbot does, through port 80 (offered
+#                                at a terminal whenever the address is set)
 #   --node, --no-node            Node.js for Claude Code and Codex, from the system's
 #                                packages when they are new enough (offered on a
 #                                first install at a terminal when the desk has none)
@@ -457,6 +459,23 @@ url_host() {
     printf '%s\n' "$host"
 }
 
+# The port in a URL like https://HOST:PORT/path, or 443 when it names none.
+url_port() {
+    authority=${1#*://}
+    authority=${authority%%/*}
+    case "$authority" in
+        \[*\]:*) echo "${authority##*:}" ;;
+        \[*) echo 443 ;;
+        *:*) echo "${authority##*:}" ;;
+        *) echo 443 ;;
+    esac
+}
+
+# Whether something on this machine already listens on TCP port $1.
+port_in_use() {
+    command -v ss >/dev/null 2>&1 && ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+}
+
 # What Let's Encrypt can make of a host: ip or name for an address the
 # internet reaches, private for one only a local network reaches (private,
 # loopback, link-local, shared CGNAT and documentation ranges, and names
@@ -633,18 +652,20 @@ renewal_timer() {
     as_root systemctl enable --now hotline-certbot.timer
 }
 
-# The command that opens TCP port 80 in this machine's own firewall, printed
-# only for one found in use: ufw when it is active, firewalld when it is
-# running, or iptables rules that refuse what they do not allow, saved with
-# netfilter-persistent as on Oracle Cloud's Ubuntu images. Nothing is
-# changed here; the person runs it.
+# The command that opens TCP port $1 (80 or 443) in this machine's own
+# firewall, printed only for one found in use: ufw when it is active,
+# firewalld when it is running, or iptables rules that refuse what they do
+# not allow, saved with netfilter-persistent as on Oracle Cloud's Ubuntu
+# images. Nothing is changed here; the person runs it.
 firewall_hint() {
     if command -v ufw >/dev/null 2>&1 && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
-        say "  sudo ufw allow 80/tcp"
+        say "  sudo ufw allow $1/tcp"
         return 0
     fi
     if command -v firewall-cmd >/dev/null 2>&1 && [ "$(as_root firewall-cmd --state 2>/dev/null)" = running ]; then
-        say "  sudo firewall-cmd --permanent --add-service=http && sudo firewall-cmd --reload"
+        service=http
+        [ "$1" != 443 ] || service=https
+        say "  sudo firewall-cmd --permanent --add-service=$service && sudo firewall-cmd --reload"
         return 0
     fi
     command -v iptables >/dev/null 2>&1 || return 0
@@ -657,9 +678,9 @@ firewall_hint() {
         END { if (drops) print "end" }' | head -n 1)
     [ -n "$place" ] || return 0
     if [ "$place" = end ]; then
-        rule="sudo iptables -A INPUT -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT"
+        rule="sudo iptables -A INPUT -p tcp --dport $1 -m conntrack --ctstate NEW -j ACCEPT"
     else
-        rule="sudo iptables -I INPUT $place -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT"
+        rule="sudo iptables -I INPUT $place -p tcp --dport $1 -m conntrack --ctstate NEW -j ACCEPT"
     fi
     if command -v netfilter-persistent >/dev/null 2>&1; then
         say "  $rule && sudo netfilter-persistent save"
@@ -714,13 +735,18 @@ get_certificate() {
     say "but renewing it would fail: Let's Encrypt could not check $host over port 80,"
     say "most likely because the port is closed. Open TCP port 80 to the internet in your"
     say "provider's firewall (its security list or group), and on this machine:"
-    hint=$(firewall_hint)
+    open_port 80
+    say "Then run the installer again with --letsencrypt to check."
+}
+
+# Prints the command that opens TCP port $1 on this machine, or says none was found.
+open_port() {
+    hint=$(firewall_hint "$1")
     if [ -n "$hint" ]; then
         say "$hint"
     else
-        say "  (no firewall found in use here; if this machine has one, allow TCP port 80)"
+        say "  (no firewall found in use here; if this machine has one, allow TCP port $1)"
     fi
-    say "Then run the installer again with --letsencrypt to check."
 }
 
 # The host typed in place of a private one, printed when it is a public IP
@@ -786,17 +812,31 @@ check_public_address() {
     say "Phones and other desks will reach this server at $public_url."
 }
 
-# Whether this run gets a Let's Encrypt certificate, in want_certificate:
-# asked for, or offered at a terminal whenever the address is set, for an
-# address the internet reaches.
+# Whether this run gets a Let's Encrypt certificate, and how. On port 443
+# the server gets and renews its own (builtin): on a first install, or when
+# asked for. Elsewhere certbot gets it through port 80 (want_certificate):
+# asked for, or offered at a terminal whenever the address is set. Only for
+# an address the internet reaches.
 choose_certificate() {
     want_certificate=
+    builtin=
     [ "$letsencrypt" != no ] || return 0
     cert_host=$(url_host "$address_url")
     cert_kind=$(address_kind "$cert_host")
     if [ "$cert_kind" = private ]; then
         [ "$letsencrypt" != yes ] ||
             say "Let's Encrypt cannot reach $cert_host from the internet, so the server keeps its own certificate, which phones on this network accept."
+        return 0
+    fi
+    if [ "$(url_port "$address_url")" = 443 ]; then
+        # A re-run never changes how an installed server gets its certificate by itself.
+        [ -n "$fresh" ] || [ "$letsencrypt" = yes ] || return 0
+        builtin=1
+        say ""
+        say "The server gets its own certificate for $cert_host from Let's Encrypt and renews it"
+        say "itself. That accepts Let's Encrypt's subscriber agreement"
+        say "(https://letsencrypt.org/repository/); no email address is sent. For the server's"
+        say "own certificate instead, run the installer again with --no-letsencrypt."
         return 0
     fi
     if [ -z "$letsencrypt" ]; then
@@ -950,13 +990,24 @@ server() {
         guess=$(host_address)
         if [ -z "$listen" ]; then
             has_tty || fail "pass --listen IP:PORT (and --public-url) when no terminal is attached"
-            ask "Listen on" "${guess:-127.0.0.1}:9443"
+            # 443 is the one port Let's Encrypt checks, so with it a server on
+            # a public address needs no other. A cloud machine's own address
+            # is private with its public one mapped to it port for port, and
+            # that public address is only asked next, so 443 is suggested for
+            # any address, unless something here has it.
+            port=443
+            if port_in_use 443; then
+                port=9443
+                say "Port 443 is in use on this machine, so the server takes 9443."
+            fi
+            ask "Listen on" "${guess:-127.0.0.1}:$port"
             listen=$answer
         fi
         if [ -z "$public_url" ]; then
             has_tty || fail "pass --public-url https://HOST:PORT when no terminal is attached"
-            port=${listen##*:}
-            ask "Phones and other desks connect to" "https://${guess:-${listen%:*}}:$port"
+            port=":${listen##*:}"
+            [ "$port" != ":443" ] || port=
+            ask "Phones and other desks connect to" "https://${guess:-${listen%:*}}$port"
             public_url=$answer
         fi
         check_public_address
@@ -1008,12 +1059,22 @@ server() {
     tls_flags=
     if [ -z "$fresh" ]; then
         tls_flags=$(sed -n -e 's/^ExecStart=.*\( --tls-cert [^ ]* --tls-key [^ ]*\).*/\1/p' \
-            -e 's/^ExecStart=.*\( --tls self\).*/\1/p' "$UNIT" | head -n 1)
+            -e 's/^ExecStart=.*\( --tls [a-z]*\).*/\1/p' "$UNIT" | head -n 1)
+    fi
+    # A server that gets its own certificate, moved to another port, would
+    # never be checked there: it falls back to its own.
+    if [ "$tls_flags" = " --tls letsencrypt" ] && [ -n "$public_url" ] && [ "$(url_port "$public_url")" != 443 ]; then
+        tls_flags=
+        say "Let's Encrypt only checks port 443, so on port $(url_port "$public_url") the server uses its own certificate; run the installer again with --letsencrypt to get one through certbot."
     fi
     certificate=
     if [ -n "$want_certificate" ] && get_certificate "$cert_host" "$cert_kind"; then
         certificate=1
         tls_flags=" --tls-cert $TLS/fullchain.pem --tls-key $TLS/privkey.pem"
+    fi
+    if [ -n "$builtin" ]; then
+        certificate=1
+        tls_flags=" --tls letsencrypt"
     fi
     if [ -z "$fresh" ] && [ -n "$listen$certificate" ]; then
         as_root cp "$UNIT" "$UNIT.previous"
@@ -1024,8 +1085,18 @@ server() {
             -e "s|^ExecStart=.*|$exec_start|"
     elif [ -n "$certificate" ]; then
         edit_unit -e '/^ExecStart=/s/ --tls-cert [^ ]* --tls-key [^ ]*//' \
-            -e '/^ExecStart=/s/ --tls self//' \
+            -e '/^ExecStart=/s/ --tls [a-z]*//' \
             -e "/^ExecStart=/s|\$|$tls_flags|"
+    fi
+    # A port below 1024 is bound with CAP_NET_BIND_SERVICE, given as an
+    # ambient capability because the desk runs as an ordinary user. The desk
+    # clears it from what it passes on, so teammates' tools never hold it.
+    if [ -n "$listen" ]; then
+        edit_unit -e '/^AmbientCapabilities=CAP_NET_BIND_SERVICE$/d'
+        if [ "${listen##*:}" -lt 1024 ]; then
+            edit_unit -e '/^UMask=/a\
+AmbientCapabilities=CAP_NET_BIND_SERVICE'
+        fi
     fi
     [ -n "$relay" ] || node_setup
     as_root systemctl daemon-reload
@@ -1058,7 +1129,14 @@ server() {
     else
         say "Next time, update with: sudo hotline update (or sudo hotline update --check)"
     fi
-    if [ -n "$certificate" ]; then
+    if [ -n "$builtin" ]; then
+        say ""
+        say "The one thing left to do: open TCP port 443 to the internet, in your provider's"
+        say "firewall (its security list or group) and on this machine. Let's Encrypt checks"
+        say "the server there before it gives a certificate, and again at each renewal:"
+        open_port 443
+        say "Until then the server uses its own certificate; hotline status says how it is going."
+    elif [ -n "$certificate" ]; then
         say "Keep port 80 open to the internet as well: certbot renews the certificate through it."
     fi
     if [ -z "$fresh" ]; then
@@ -1067,7 +1145,7 @@ server() {
         return
     fi
     if [ -n "$relay" ]; then
-        say "Open the port for your desktop and phones and nothing else."
+        [ -n "$builtin" ] || say "Open the port for your desktop and phones and nothing else."
         say ""
         if has_tty; then
             as_desk /usr/local/bin/hotline pair --link </dev/tty ||
@@ -1078,8 +1156,8 @@ server() {
         say "Then choose the relay on the desktop: https://hotline.dev/docs/server/relay/"
         return
     fi
-    say "Open the port for your phones and other desks and nothing else. Teammates that run"
-    say "through npx need Node on the unit's PATH: sudo systemctl edit hotline."
+    [ -n "$builtin" ] || say "Open the port for your phones and other desks and nothing else."
+    say "Teammates that run through npx need Node on the unit's PATH: sudo systemctl edit hotline."
     say ""
     if [ "$(desk_user)" = hotline ]; then
         say "The desk runs as the hotline service account, which has no claude or codex"
@@ -1148,7 +1226,7 @@ main() {
             --user) run_as=${2:?--user needs a value}; shift ;;
             --user=*) run_as=${1#*=} ;;
             -h | --help)
-                say "usage: install [--server [--track stable|beta] [--relay] [--listen IP:PORT] [--public-url https://HOST:PORT] [--user NAME] [--browser] [--letsencrypt | --no-letsencrypt] [--node | --no-node]] [--version X.Y.Z] [--yes] [--force]"
+                say "usage: install [--server [--track stable|beta] [--relay] [--listen IP:PORT] [--public-url https://HOST[:PORT]] [--user NAME] [--browser] [--letsencrypt | --no-letsencrypt] [--node | --no-node]] [--version X.Y.Z] [--yes] [--force]"
                 say "--track selects a server release once (default: stable); use it instead of --version."
                 say "Docs: https://hotline.dev/docs/"
                 return

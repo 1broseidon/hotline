@@ -46,6 +46,7 @@ mod laptop;
     reason = "Linux only: no console window to keep off"
 )]
 mod linux_package;
+mod own_page;
 mod signin_return;
 mod speech;
 mod transfer;
@@ -208,15 +209,7 @@ fn allow_microphone(window: &tauri::WebviewWindow) {
     let Ok(home) = window.url() else {
         return;
     };
-    // Scheme, host and port, compared by hand: `Url::origin` is opaque for
-    // `tauri://`, and two opaque origins are never equal.
-    let place = |url: &tauri::Url| {
-        (
-            url.scheme().to_string(),
-            url.host_str().map(str::to_string),
-            url.port_or_known_default(),
-        )
-    };
+    let place = own_page::place;
     let home = place(&home);
     let _ = window.with_webview(move |view| {
         use webkit2gtk::glib::object::Cast;
@@ -278,7 +271,18 @@ pub(crate) fn desk_window(
     // and a dark theme notices. Shown once: a reload of the page
     // while the window is hidden in the tray must not raise it.
     let shown = std::sync::Once::new();
+    // The window keeps to its own page and opens no window of its own: a
+    // link goes to the system browser (`openLink`), never here.
+    let home = own_page::page_home(tauri::is_dev(), &app.config().build);
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+        .on_navigation(move |url| {
+            let stays = own_page::stays_home(&home, url);
+            if !stays {
+                eprintln!("[window] refused a move to a {}: address", url.scheme());
+            }
+            stays
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .title(title)
         .inner_size(if main { 1280.0 } else { 760.0 }, 860.0)
         .min_inner_size(520.0, 420.0)

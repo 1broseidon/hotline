@@ -1292,10 +1292,15 @@ mod native {
             #[cfg(target_os = "macos")]
             super::passkeys::attach(&page, persona_id);
             let hash = format!("persona={}", urlencode(persona_id));
+            // The bar is the desk's own page, held to it as the desk's
+            // window is (`own_page`): it never leaves it or opens a window.
+            let home = crate::own_page::page_home(tauri::is_dev(), &self.app.config().build);
             let bar = WebviewBuilder::new(
                 &bar_label,
                 WebviewUrl::App(format!("browser.html#{hash}").into()),
-            );
+            )
+            .on_navigation(move |url| crate::own_page::stays_home(&home, url))
+            .on_new_window(|_, _| NewWindowResponse::Deny);
             let bar = window
                 .add_child(
                     bar,

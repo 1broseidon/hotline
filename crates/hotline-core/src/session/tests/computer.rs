@@ -2737,8 +2737,14 @@ fn made_with(fixture: &ComputerRoom) -> String {
     std::fs::read_to_string(fixture.root.join("state.envtoken")).unwrap_or_default()
 }
 
+/// Where the desk's own watch asks a computer, every two seconds, for the
+/// uses it holds and the sign-ins waiting to be finished.
+const WATCH_LOOKS: [&str; 2] = ["/secrets/uses", "/signin/pending"];
+
 /// What the desk did with the computer `bearer` opens, once it is made:
-/// every request since carried that bearer or met no container at all, the
+/// every request since carried that bearer or met no container at all, but
+/// for a look of the desk's own watch that took the computer before it was
+/// made again and asks with the bearer just before, which is refused. The
 /// desk presents it and keeps the boot's key under it, the computer proved
 /// itself under the key its own boot handed, and a protected key reached
 /// it. Each bearer before it is refused by it, and a `Ready` still holding
@@ -2769,9 +2775,17 @@ async fn only_the_new_bearer(
     room.secrets_changed().await;
     assert_eq!(taken.sets().len(), sets + 1);
     assert!(taken.sets().last().unwrap()["GITHUB_TOKEN"]["use"].is_object());
+    // The watch looks by itself, unaware of the swap: a look under way as
+    // the computer was made again still asks with what it took. Nothing
+    // else, and no bearer older than the last, is presented.
+    let in_flight = |presented: &String, path: &String| {
+        before.last() == Some(presented) && WATCH_LOOKS.contains(&path.as_str())
+    };
     let reused: Vec<_> = taken.bearers()[*seen..]
         .iter()
-        .filter(|(presented, made)| !made.is_empty() && presented != made)
+        .filter(|(presented, made, path)| {
+            !made.is_empty() && presented != made && !in_flight(presented, path)
+        })
         .cloned()
         .collect();
     assert!(reused.is_empty(), "an old bearer was presented: {reused:?}");
@@ -2811,7 +2825,8 @@ async fn only_the_new_bearer(
 /// Update, a restart for new limits between turns or at the next start,
 /// and a removal the runtime refused followed by the next one that worked. The computer made opens only to
 /// its own bearer, the desk presents only that one from then on (never one
-/// a computer before it had, whose programs may have read it), the boot's
+/// a computer before it had, whose programs may have read it; a look of the
+/// desk's watch already under way is refused), the boot's
 /// v2 key is taken and kept under it, and a protected key goes to it once
 /// it proved itself with that key.
 #[tokio::test]

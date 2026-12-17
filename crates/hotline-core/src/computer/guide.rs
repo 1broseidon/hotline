@@ -118,6 +118,10 @@ pub(crate) mod fake {
     /// the domains named, in order.
     type Forgotten = Arc<Mutex<Vec<(String, Vec<String>)>>>;
 
+    /// A bearer a request carried, the bearer the container there was made
+    /// with then (empty with none there), and the request's path.
+    pub(crate) type Presented = (String, String, String);
+
     /// Where the fake's passkey arming stands: the site, the request a
     /// page parked under it with the person's answer so far, and whether
     /// the browser has since "minted" one.
@@ -186,8 +190,9 @@ pub(crate) mod fake {
         /// Every answer `POST /migration/answer` was given.
         pub(crate) migration_answers: Arc<Mutex<Vec<Value>>>,
         /// Every bearer a request carried, beside the bearer the container
-        /// there then was made with (empty with none there), in order.
-        bearers: Arc<Mutex<Vec<(String, String)>>>,
+        /// there then was made with (empty with none there) and the
+        /// request's path, in order.
+        bearers: Arc<Mutex<Vec<Presented>>>,
         /// Where the scripted runtime keeps the bearer it made the
         /// container with, once a test says the fake is that container:
         /// then it opens to that bearer alone, and each container made is
@@ -226,9 +231,9 @@ pub(crate) mod fake {
         }
 
         /// Every bearer presented so far, beside the bearer of the
-        /// container there when it was.
+        /// container there when it was and the path it was presented at.
         #[cfg(unix)]
-        pub(crate) fn bearers(&self) -> Vec<(String, String)> {
+        pub(crate) fn bearers(&self) -> Vec<Presented> {
             self.bearers.lock().unwrap().clone()
         }
 
@@ -446,11 +451,11 @@ pub(crate) mod fake {
             }
         }
         if let Some(presented) = &presented {
-            taken
-                .bearers
-                .lock()
-                .unwrap()
-                .push((presented.clone(), made.clone().unwrap_or_default()));
+            taken.bearers.lock().unwrap().push((
+                presented.clone(),
+                made.clone().unwrap_or_default(),
+                request.uri().path().to_owned(),
+            ));
             if made.as_ref().is_some_and(|made| made != presented) {
                 return axum::http::StatusCode::UNAUTHORIZED.into_response();
             }

@@ -263,6 +263,9 @@ pub(super) fn page(
         super::commands::persona::kept_teammate(log, &thread.key)?;
     }
     let stream = StreamId::of_thread(thread).ok_or("That thread has no lines.")?;
+    // A side thread, run, job or call is paged while the room keeps the
+    // teammate its link names, as it is subscribed to.
+    super::subscribe::readable(log, &stream)?;
     Ok(super::subscribe::thread_page(
         log,
         &stream,

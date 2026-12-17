@@ -391,7 +391,7 @@ pub(super) fn desk_page(mut page: Value) -> Value {
 /// share it, and either may be on a linked desk), the voice dispatcher's
 /// tape (the desk's, never a teammate's), or a thread with no link naming
 /// its teammate, such as a run written before links said whose it was.
-fn teammate_of(log: &Log, stream: &StreamId) -> Option<String> {
+pub(super) fn teammate_of(log: &Log, stream: &StreamId) -> Option<String> {
     let linked = |thread: ThreadId| log.thread_link(&thread)?.persona_id;
     let teammate = match stream {
         StreamId::Tape(persona_id) => Some(persona_id.clone()),
@@ -402,6 +402,16 @@ fn teammate_of(log: &Log, stream: &StreamId) -> Option<String> {
         _ => None,
     };
     teammate.filter(|persona_id| persona_id != super::seat::VOICE_DISPATCHER)
+}
+
+/// Refuses a read of a stream's lines when the teammate they belong to
+/// ([`teammate_of`]) is no longer kept: what a subscription is refused, a
+/// page (`thread.page`, `tape.page`) is refused too.
+pub(super) fn readable(log: &Log, stream: &StreamId) -> Result<(), String> {
+    match teammate_of(log, stream) {
+        Some(persona_id) => super::commands::persona::kept_teammate(log, &persona_id).map(drop),
+        None => Ok(()),
+    }
 }
 
 /// Whether the room no longer keeps `persona_id`: deleted, or moved to

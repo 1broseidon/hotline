@@ -243,7 +243,7 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `thread.close` | `{thread}` | none; ends a work thread, transcript kept (`side.archive`: on one a taken item opened, the person's End thread, which ends the handoff too), or cancels a job (`schedule.cancel`) |
 | `thread.continue` | `{thread}` | the thread's `ThreadSummary`, live again. A parked or closed work thread, or, on a pair, a paused exchange |
 | `thread.answer` | `{thread, answer}` | none; `answer` is `{kind: "permission", requestId, optionId}` or `{kind: "human", actionId, status: "done"\|"declined", note?}`, routed by the thread's kind |
-| `thread.page` | `{thread, before, limit?, through?}` | `{events, more}`: older lines of any thread than its subscription opened with (`tape.page` on a DM) |
+| `thread.page` | `{thread, before, limit?, through?}` | `{events, more}`: older lines of any thread than its subscription opened with (`tape.page` on a DM); refused, as its subscription is, for a DM, side thread, run, job or call whose teammate the room no longer keeps |
 | `aside.list` | `{personaId}` | `Aside[]`, newest first, heard or not: what an inbound source, or before the inbox a colleague, left the teammate without telling the person ([Asides](#asides)). The desk, owner and phone seats |
 | `aside.seen` | `{personaId}` | none; the person has read the teammate's asides (its Threads list shown with its notes): each not yet `seen` is marked so, and the row's `asidesNew` goes. Whether a turn has heard them does not change. The desk, owner and phone seats |
 | `inbox.list` | `{personaId}` | `InboxView` `{personaId, open, closed, sent, unread, newer?}`: the teammate's open items and its closed ones, newest first, the items it sent others, newest first, how many open ones it has not read, and the items a newer Hotline saved that this desk cannot read ([The inbox](#the-inbox)). The desk, owner and phone seats |
@@ -1078,10 +1078,11 @@ carries `"code": "forbidden"`.
 | `{"loops": id}` | that teammate's `OpenLoop`s, as `loops.list` answers them ([Open loops](#open-loops)) | the whole list again as a `snapshot` whenever it changes, never one loop as an `event`; `removed` when the teammate is deleted. The phone seat may subscribe |
 
 A teammate's conversation is read while the room keeps the teammate, on the
-team or archived, as `file.read` and `thread.page` are. A tape, a DM's
-`threadId`, and a side thread, run, job or call whose link names a teammate
-the room does not keep — deleted, moved to another desk, or never there —
-are refused, on every seat, with `{"id": n, "ok": false, "error": "There is
+team or archived, as `file.read` is. A tape, a DM's `threadId`, and a side
+thread, run, job or call whose link names a teammate the room does not keep
+— deleted, moved to another desk, or never there — are refused, on every
+seat, and so is a `tape.page` or `thread.page` of any of them, by the same
+check; a subscription is refused with `{"id": n, "ok": false, "error": "There is
 no teammate <id>.", "code": "unknown_teammate"}`; the lines stay on disk and
 in backups. One open when its teammate is deleted ends with `{"sub": n,
 "removed": "<personaId>"}`, as the views below do, and frees its id; one

@@ -264,3 +264,82 @@ async fn a_lagging_tape_of_a_kept_teammate_is_sent_again() {
         serving.abort();
     }
 }
+
+/// Paging is reading too: `thread.page` on a side thread, run, job or call
+/// whose link names a teammate deleted, or moved to another desk, is refused
+/// on every seat that may page it, as `tape.page` on its DM is, while an
+/// archived teammate's and a kept one's still page.
+#[tokio::test]
+async fn a_deleted_or_moved_teammates_threads_are_not_paged() {
+    let log = Log::open(scratch("deleted-pages"));
+    let said = json!({"kind": "user", "id": "u1", "ts": 1, "text": "hello"});
+    for persona_id in ["ada", "bob", "cy", "dee"] {
+        crate::session::tests::enrol(&log, &crate::session::tests::persona(persona_id));
+        log.append(&StreamId::Tape(persona_id.into()), &said)
+            .unwrap();
+        for (kind, stream) in [
+            ("side", StreamId::Side(format!("s-{persona_id}"))),
+            ("run", StreamId::Run(format!("r-{persona_id}"))),
+            ("job", StreamId::Job(format!("j-{persona_id}"))),
+            ("call", StreamId::Call(format!("c-{persona_id}"))),
+        ] {
+            let key = format!("{}-{persona_id}", &kind[..1]);
+            log.append(&stream, &link(kind, &key, persona_id)).unwrap();
+            log.append(&stream, &said).unwrap();
+        }
+    }
+    // Ada deleted, Bob moved home to another desk, Cy archived, Dee kept.
+    log.append(
+        &StreamId::Room,
+        &json!({"kind": "persona", "id": "ada", "deleted": true}),
+    )
+    .unwrap();
+    log.append(
+        &StreamId::Room,
+        &json!({"kind": "persona", "id": "bob", "deleted": true, "homeMove": "plan-1"}),
+    )
+    .unwrap();
+    archive(&log, "cy");
+
+    let pages = |persona_id: &str, seat: Seat| {
+        let mut pages = vec![
+            json!({"cmd": "tape.page", "params": {"personaId": persona_id, "before": ""}}),
+            json!({"cmd": "thread.page", "params": {"thread": {"kind": "dm", "key": persona_id}, "before": ""}}),
+        ];
+        for kind in ["side", "run", "job", "call"] {
+            // A call is a voice surface the phone is not seated on.
+            if kind == "call" && seat == Seat::Phone {
+                continue;
+            }
+            let key = format!("{}-{persona_id}", &kind[..1]);
+            pages.push(json!({"cmd": "thread.page", "params": {"thread": {"kind": kind, "key": key}, "before": ""}}));
+        }
+        pages
+    };
+    let room: Arc<dyn RoomHandle> = Arc::new(Quiet::new());
+    for seat in [Seat::Desk, Seat::Owner, Seat::Phone] {
+        for persona_id in ["ada", "bob"] {
+            for mut frame in pages(persona_id, seat) {
+                frame["id"] = json!(1);
+                let refused =
+                    remote_control_answer(seat, &room, &log, &Parts::default(), frame.clone())
+                        .await;
+                assert_eq!(refused["ok"], false, "{seat:?} {frame}: {refused}");
+                assert_eq!(
+                    refused["error"],
+                    format!("There is no teammate {persona_id}."),
+                    "{seat:?} {frame}"
+                );
+            }
+        }
+        for persona_id in ["cy", "dee"] {
+            for mut frame in pages(persona_id, seat) {
+                frame["id"] = json!(1);
+                let paged =
+                    remote_control_answer(seat, &room, &log, &Parts::default(), frame.clone())
+                        .await;
+                assert_eq!(paged["ok"], true, "{seat:?} {frame}: {paged}");
+            }
+        }
+    }
+}

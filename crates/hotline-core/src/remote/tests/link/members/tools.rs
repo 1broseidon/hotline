@@ -490,10 +490,32 @@ async fn a_space_at_rest_writes_nothing_about_shared_servers() {
                 .ok()
         })
     };
-    // Let anything still settling land, then watch several ticks go by.
+    // The Space is at rest once every desk has heard both others' catalogs,
+    // Powerhouse and Beastie each other's too over their own link, and
+    // Beastie has Cleo's tools: until then a write is news, not churn.
+    let desks = [&t.studio, &t.powerhouse, &t.beastie];
+    let heard = |desk: &Linked| -> Value {
+        fs::read(desk.root.path().join("space-tools-heard.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    };
+    until("every desk has heard every other and Cleo's tools", || {
+        desks.iter().all(|desk| {
+            let hosts = &heard(desk)["hosts"];
+            desks
+                .iter()
+                .filter(|other| id(other) != id(desk))
+                .all(|other| hosts.get(id(other)).is_some())
+        }) && heard(&t.beastie)["hosts"][id(&t.studio)]["tools"]
+            .as_object()
+            .is_some_and(|tools| tools.len() == 1)
+    })
+    .await;
+    // Let a write already under way land, then watch several ticks go by.
     tokio::time::sleep(Duration::from_millis(600)).await;
-    let before = [&t.studio, &t.powerhouse, &t.beastie].map(written);
+    let before = desks.map(written);
     assert!(before[2][0].is_some(), "Beastie kept what it heard");
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!([&t.studio, &t.powerhouse, &t.beastie].map(written), before);
+    assert_eq!(desks.map(written), before);
 }

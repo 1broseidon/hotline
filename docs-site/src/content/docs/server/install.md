@@ -15,7 +15,9 @@ It downloads the server build for your architecture, checks it against the
 release's checksums, installs `hotline` to `/usr/local/bin`, writes the unit
 below, and starts the desk. It asks for `sudo` when it needs it, and for the
 [listen address and public URL](#listen-address-and-tls), or takes them as
-`--listen` and `--public-url`. Once the desk is up it shows a pairing QR for
+`--listen` and `--public-url`. Before it starts the desk it offers, at a terminal, a
+[Let's Encrypt certificate](#a-certificate-for-a-public-address) when
+phones connect at a public address. Once the desk is up it shows a pairing QR for
 [Hotline on your iPhone](/docs/phone/); press Ctrl-C to
 [pair later](/docs/server/pair/).
 
@@ -103,6 +105,37 @@ and a teammate browsing heavy sites takes 500 to 600 MB of its own. If it
 stops, the desk starts it again at the next page; one that keeps stopping
 waits first, from a second doubling up to a minute, and the teammate is told
 how long.
+
+## A certificate for a public address
+
+On a home or private network the server's own certificate is fine. On a
+public address iPhone refuses it, so the server needs a certificate iPhone
+trusts. The installer can get one from Let's Encrypt for the address in
+`--public-url`, an IP address or a hostname. At a terminal it asks whenever
+it sets that address; it never asks about a private address. Without a
+terminal, pass `--letsencrypt`, or `--no-letsencrypt` to decline:
+
+```sh
+curl -fsSL https://hotline.dev/install | sh -s -- --server --letsencrypt
+```
+
+It installs certbot, accepts Let's Encrypt's
+[subscriber agreement](https://letsencrypt.org/repository/) and registers an
+account with no email address. Let's Encrypt checks the address over port
+80, so TCP port 80 must be open to the internet now and at each renewal, in
+your provider's firewall and on the machine. If it is closed, the installer
+says so and carries on with the server's own certificate; run it again with
+`--letsencrypt` once the port is open.
+
+An IP address gets a six-day certificate (160 hours) and a hostname an
+ordinary one. Certbot renews it from a timer that runs twice a day, about
+three days before a six-day certificate ends, and a hook copies it to
+`/var/lib/hotline/tls`. The desk serves the new certificate to its next
+connection without a restart, and `hotline status` says when it expires.
+Running the installer again keeps a certificate that is not due. The steps
+by hand, and how to undo them, are in
+[docs/serve.md](https://github.com/1broseidon/hotline/blob/main/docs/serve.md#a-certificate-for-a-public-address).
+To avoid opening ports at all, reach the desk [through a relay](/docs/server/relay/).
 
 ## Beta releases
 
@@ -221,8 +254,11 @@ hotline serve --store file --listen 192.0.2.10:9443 --public-url https://desk.ex
   pairing QR. Don't put credentials or a query in it.
 - TLS is self-signed unless you pass `--tls-cert fullchain.pem --tls-key
   key.pem`, which the account the desk runs as must be able to read. `--tls self`
-  says the default out loud. The phone trusts the server's key, not its
-  certificate, so rotating certificates never breaks a pairing.
+  says the default out loud. Self-signed is fine on a private network; on a
+  public address iPhone needs a [trusted certificate](#a-certificate-for-a-public-address).
+  The desk picks up a renewed certificate file without a restart. The phone
+  trusts the server's key, not its certificate, so rotating certificates
+  never breaks a pairing.
 - `--store file` keeps secrets as owner-only files under the room. Encrypt
   the disk, and its snapshots and backups. `native` uses the OS credential
   store, which a server usually doesn't have.

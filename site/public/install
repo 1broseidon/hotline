@@ -13,6 +13,11 @@
 #   --browser                    a web browser for teammates without a computer:
 #                                WebKitGTK, Xvfb and fonts, about 500 MB (apt only;
 #                                offered on a first install at a terminal)
+#   --letsencrypt, --no-letsencrypt
+#                                a Let's Encrypt certificate for the public address
+#                                phones connect to, IP or hostname, renewed by certbot;
+#                                iPhone needs one off the local network (needs port 80;
+#                                offered at a terminal whenever the address is set)
 # A server installed with --relay stays a relay, and one without it keeps its
 # agents: a re-run says how to change which it is and stops.
 # And, on a first install of a full server:
@@ -427,6 +432,234 @@ browser_packages() {
     fi
 }
 
+# A Let's Encrypt certificate for a public address: certbot keeps it in
+# $LETSENCRYPT under the name hotline, and after each renewal its deploy
+# hook copies it into $TLS, where the desk reads it. The desk serves new
+# files to its next connection, so a renewal restarts nothing.
+LETSENCRYPT=/etc/letsencrypt
+TLS=/var/lib/hotline/tls
+CERT_NAME=hotline
+
+# The host in a URL like https://HOST:PORT/path, without IPv6's brackets.
+url_host() {
+    host=${1#*://}
+    host=${host%%/*}
+    case "$host" in
+        \[*) host=${host#\[} && host=${host%%\]*} ;;
+        *) host=${host%:*} ;;
+    esac
+    printf '%s\n' "$host"
+}
+
+# What Let's Encrypt can make of a host: ip or name for an address the
+# internet reaches, private for one only a local network reaches (private,
+# loopback, link-local, shared CGNAT and documentation ranges, and names
+# like desk.local), where the server's own certificate is enough.
+address_kind() {
+    case "$1" in
+        *:*)
+            case "$1" in
+                ::1 | :: | [Ff][CcDd]* | [Ff][Ee][89AaBb]* | 2001:[Dd][Bb]8:*) echo private ;;
+                *) echo ip ;;
+            esac
+            ;;
+        *[!0-9.]*)
+            case "$1" in
+                *.*) ;;
+                *) echo private && return 0 ;;
+            esac
+            case "$1" in
+                *.localhost | *.local | *.lan | *.internal | *.home.arpa | *.example | *.test | *.invalid) echo private ;;
+                *) echo name ;;
+            esac
+            ;;
+        *)
+            printf '%s\n' "$1" | awk -F. '{
+                a = $1 + 0; b = $2 + 0
+                if (NF != 4 || a == 0 || a == 10 || a == 127 || a >= 224 ||
+                    (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
+                    (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127) ||
+                    $0 ~ /^(192\.0\.2|198\.51\.100|203\.0\.113)\./) print "private"
+                else print "ip"
+            }'
+            ;;
+    esac
+}
+
+# Whether version $1 is $2 or later, comparing up to three numbers.
+at_least() {
+    awk -v have="$1" -v want="$2" 'BEGIN {
+        split(have, a, /[^0-9]+/); split(want, b, /[^0-9]+/)
+        for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit (a[i] + 0 < b[i] + 0)
+    }'
+}
+
+# The version the system's package manager would install for package $1,
+# without the packaging's epoch and revision: 22.22.1, not 22.22.1+dfsg-1.
+package_version() {
+    if command -v apt-cache >/dev/null 2>&1; then
+        version=$(apt-cache policy "$1" 2>/dev/null | sed -n 's/^ *Candidate: //p' | head -n 1)
+        version=${version#*:}
+    elif command -v dnf >/dev/null 2>&1; then
+        version=$(dnf -q repoquery --latest-limit 1 --qf '%{version}\n' "$1" 2>/dev/null | tail -n 1)
+    else
+        version=
+    fi
+    version=${version%%[+~-]*}
+    case "$version" in [0-9]*) printf '%s\n' "$version" ;; esac
+}
+
+package_install() {
+    if command -v apt-get >/dev/null 2>&1; then
+        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
+    else
+        as_root dnf install -y "$@"
+    fi
+}
+
+# Puts certbot in $certbot, installing it when it is missing: the snap where
+# snapd is, which keeps itself current, else the system's package when it is
+# new enough. A certificate for an IP address needs certbot 5.3 or later,
+# the first with --ip-address; an older one is named, never run.
+find_certbot() {
+    certbot=$(command -v certbot || true)
+    [ -n "$certbot" ] || [ ! -x /snap/bin/certbot ] || certbot=/snap/bin/certbot
+    if [ -z "$certbot" ] && command -v snap >/dev/null 2>&1; then
+        say "Installing certbot from snap"
+        as_root snap install --classic certbot && certbot=/snap/bin/certbot
+    fi
+    if [ -z "$certbot" ] && { command -v apt-get >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1; }; then
+        ! command -v apt-get >/dev/null 2>&1 || as_root apt-get update -q
+        packaged=$(package_version certbot)
+        if [ -z "$packaged" ]; then
+            say "This system has no certbot package. Install certbot (https://certbot.eff.org/instructions), then run the installer again with --letsencrypt."
+            return 1
+        fi
+        if [ "$1" = ip ] && ! at_least "$packaged" 5.3; then
+            say "This system's certbot package is $packaged, and a certificate for an IP address needs 5.3 or later."
+            say "Install certbot with snap instead (https://certbot.eff.org/instructions), then run the installer again with --letsencrypt."
+            return 1
+        fi
+        say "Installing certbot $packaged"
+        package_install certbot && certbot=$(command -v certbot || true)
+    fi
+    if [ -z "$certbot" ]; then
+        say "certbot could not be installed here. Install it (https://certbot.eff.org/instructions), then run the installer again with --letsencrypt."
+        return 1
+    fi
+    if [ "$1" = ip ] && ! "$certbot" --help certonly 2>/dev/null | grep -q -- --ip-address; then
+        say "The certbot at $certbot cannot get a certificate for an IP address (that needs certbot 5.3 or later)."
+        say "Remove it and install certbot with snap (https://certbot.eff.org/instructions), then run the installer again with --letsencrypt."
+        return 1
+    fi
+}
+
+# The deploy hook certbot runs after it gets or renews the hotline
+# certificate: a copy for the desk's user, written beside the room and
+# renamed into place, so the desk never reads half a file.
+install_hook() {
+    owner=$(desk_user)
+    cat >"$work/hotline-hook" <<HOOK
+#!/bin/sh
+# Written by the Hotline installer (https://hotline.dev/docs/server/install/).
+# After certbot gets or renews the $CERT_NAME certificate, this copies it to
+# $TLS for the desk, which runs as $owner. The desk serves
+# the new files to its next connection; nothing restarts.
+set -eu
+[ "\${RENEWED_LINEAGE:-}" = "$LETSENCRYPT/live/$CERT_NAME" ] || exit 0
+install -d -o "$owner" -m 0700 "$TLS"
+for name in privkey fullchain; do
+    install -o "$owner" -m 0600 "\$RENEWED_LINEAGE/\$name.pem" "$TLS/.\$name.pem.new"
+    mv -f "$TLS/.\$name.pem.new" "$TLS/\$name.pem"
+done
+HOOK
+    as_root install -d -m 0755 "$LETSENCRYPT/renewal-hooks/deploy"
+    as_root install -m 0755 "$work/hotline-hook" "$LETSENCRYPT/renewal-hooks/deploy/hotline"
+}
+
+# Certbot renews from a timer: the snap's runs twice a day, and a package's
+# is turned on here (Fedora ships certbot-renew.timer off). With none, one is
+# written that runs certbot renew twice a day, as certbot's own docs do with cron.
+renewal_timer() {
+    for timer in snap.certbot.renew.timer certbot.timer certbot-renew.timer; do
+        if systemctl cat "$timer" >/dev/null 2>&1; then
+            as_root systemctl enable --now "$timer"
+            return 0
+        fi
+    done
+    printf '%s\n' "[Unit]" "Description=Renew the Let's Encrypt certificate for Hotline" "" \
+        "[Service]" "Type=oneshot" "ExecStart=$certbot -q renew" >"$work/hotline-certbot.service"
+    printf '%s\n' "[Unit]" "Description=Renew the Let's Encrypt certificate for Hotline twice a day" "" \
+        "[Timer]" "OnCalendar=*-*-* 00,12:00:00" "RandomizedDelaySec=1h" "Persistent=true" "" \
+        "[Install]" "WantedBy=timers.target" >"$work/hotline-certbot.timer"
+    as_root install -m 0644 "$work/hotline-certbot.service" /etc/systemd/system/hotline-certbot.service
+    as_root install -m 0644 "$work/hotline-certbot.timer" /etc/systemd/system/hotline-certbot.timer
+    as_root systemctl daemon-reload
+    as_root systemctl enable --now hotline-certbot.timer
+}
+
+# Gets a certificate for host $1 of kind $2 (ip or name) and hands it to the
+# desk. When it cannot, it says why and returns 1, and the install goes on
+# with the server's own certificate.
+get_certificate() {
+    find_certbot "$2" || return 1
+    host=$1
+    if [ "$2" = ip ]; then
+        # Let's Encrypt gives an IP address only its six-day profile.
+        set -- --ip-address "$host" --required-profile shortlived
+    else
+        set -- -d "$host"
+    fi
+    install_hook
+    # --keep-until-expiring: a re-run keeps a certificate that is not due,
+    # rather than spending Let's Encrypt's limits on a new one.
+    if ! as_root "$certbot" certonly --standalone --non-interactive --agree-tos \
+        --register-unsafely-without-email --keep-until-expiring --cert-name "$CERT_NAME" "$@"; then
+        say ""
+        say "Let's Encrypt could not give $host a certificate; most often port 80 is closed. Open TCP port 80 to the internet, in your provider's firewall and on this machine, then run the installer again with --letsencrypt."
+        say "Until then the server uses its own certificate, which iPhone accepts only on the same network."
+        return 1
+    fi
+    # The hook runs by itself after a new certificate, but not when a re-run
+    # keeps the one there, so it is run here too.
+    as_root env RENEWED_LINEAGE="$LETSENCRYPT/live/$CERT_NAME" "$LETSENCRYPT/renewal-hooks/deploy/hotline" || {
+        say "The certificate could not be copied to $TLS; the server keeps its own certificate."
+        return 1
+    }
+    renewal_timer
+    say "The server now uses a Let's Encrypt certificate for $host, renewed by certbot."
+}
+
+# Whether this run gets a Let's Encrypt certificate, in want_certificate:
+# asked for, or offered at a terminal whenever the address is set, for an
+# address the internet reaches.
+choose_certificate() {
+    want_certificate=
+    [ "$letsencrypt" != no ] || return 0
+    cert_host=$(url_host "$address_url")
+    cert_kind=$(address_kind "$cert_host")
+    if [ "$cert_kind" = private ]; then
+        [ "$letsencrypt" != yes ] ||
+            say "Let's Encrypt cannot reach $cert_host from the internet, so the server keeps its own certificate, which phones on this network accept."
+        return 0
+    fi
+    if [ -z "$letsencrypt" ]; then
+        [ -n "$fresh$listen$public_url" ] && has_tty || return 0
+    fi
+    renewals="at each renewal"
+    [ "$cert_kind" != ip ] || renewals="at each renewal, every few days (an IP address gets six-day certificates)"
+    say ""
+    say "A Let's Encrypt certificate installs certbot, accepts Let's Encrypt's subscriber"
+    say "agreement (https://letsencrypt.org/repository/), and registers an account with no"
+    say "email address. Let's Encrypt checks $cert_host over port 80, which must be open to"
+    say "the internet now and $renewals."
+    if [ -z "$letsencrypt" ]; then
+        ask "Get a free Let's Encrypt certificate for $cert_host? iPhone needs one to reach a server on a public address. y/n" n
+        case "$answer" in [Yy]*) ;; *) return 0 ;; esac
+    fi
+    want_certificate=1
+}
+
 server() {
     [ "$(uname -s)" = Linux ] || fail "the server install is for Linux with systemd; see https://hotline.dev/docs/server/"
     command -v systemctl >/dev/null 2>&1 || fail "the server install needs systemd; see https://hotline.dev/docs/server/install/"
@@ -497,6 +730,11 @@ server() {
             public_url=$answer
         fi
     fi
+    # Where phones reach the server: as given now, or as the unit says.
+    address_url=$public_url
+    [ -n "$address_url" ] || [ -n "$fresh" ] ||
+        address_url=$(sed -n 's/^ExecStart=.* --public-url \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
+    choose_certificate
 
     as_root install -m 0755 "$work/$dir/hotline" /usr/local/bin/hotline
     # The desk links libdbus for a keyring a server never opens, a minimal
@@ -535,13 +773,28 @@ server() {
             run_unit_as "$run_user" "$run_group" "$run_home"
         fi
     fi
-    if [ -z "$fresh" ] && [ -n "$listen" ]; then
+    # The certificate the unit serves with, kept when its ExecStart is written again.
+    tls_flags=
+    if [ -z "$fresh" ]; then
+        tls_flags=$(sed -n -e 's/^ExecStart=.*\( --tls-cert [^ ]* --tls-key [^ ]*\).*/\1/p' \
+            -e 's/^ExecStart=.*\( --tls self\).*/\1/p' "$UNIT" | head -n 1)
+    fi
+    certificate=
+    if [ -n "$want_certificate" ] && get_certificate "$cert_host" "$cert_kind"; then
+        certificate=1
+        tls_flags=" --tls-cert $TLS/fullchain.pem --tls-key $TLS/privkey.pem"
+    fi
+    if [ -z "$fresh" ] && [ -n "$listen$certificate" ]; then
         as_root cp "$UNIT" "$UNIT.previous"
     fi
     if [ -n "$listen" ]; then
-        exec_start="ExecStart=/usr/local/bin/hotline serve --store file $capabilities--listen $listen --public-url $public_url"
+        exec_start="ExecStart=/usr/local/bin/hotline serve --store file $capabilities--listen $listen --public-url $public_url$tls_flags"
         edit_unit -e '/^# Replace this documentation address/d' \
             -e "s|^ExecStart=.*|$exec_start|"
+    elif [ -n "$certificate" ]; then
+        edit_unit -e '/^ExecStart=/s/ --tls-cert [^ ]* --tls-key [^ ]*//' \
+            -e '/^ExecStart=/s/ --tls self//' \
+            -e "/^ExecStart=/s|\$|$tls_flags|"
     fi
     as_root systemctl daemon-reload
     if [ -n "$fresh" ]; then
@@ -577,6 +830,9 @@ server() {
         as_root rm -f "$UNIT.previous"
         say "Hotline $version is running, with the same room and pairings."
         return
+    fi
+    if [ -n "$certificate" ]; then
+        say "Keep port 80 open to the internet as well: certbot renews the certificate through it."
     fi
     if [ -n "$relay" ]; then
         say "Open the port for your desktop and phones and nothing else."
@@ -632,11 +888,14 @@ main() {
     browser=
     yes=
     force=
+    letsencrypt=
     while [ $# -gt 0 ]; do
         case "$1" in
             --server) mode=server ;;
             --relay) relay=1 ;;
             --browser) browser=1 ;;
+            --letsencrypt) letsencrypt=yes ;;
+            --no-letsencrypt) letsencrypt=no ;;
             -y | --yes) yes=1 ;;
             --force) force=1 ;;
             --version) version=${2:?--version needs a value}; shift ;;
@@ -654,7 +913,7 @@ main() {
             --user) run_as=${2:?--user needs a value}; shift ;;
             --user=*) run_as=${1#*=} ;;
             -h | --help)
-                say "usage: install [--server [--track stable|beta] [--relay] [--listen IP:PORT] [--public-url https://HOST:PORT] [--user NAME] [--browser]] [--version X.Y.Z] [--yes] [--force]"
+                say "usage: install [--server [--track stable|beta] [--relay] [--listen IP:PORT] [--public-url https://HOST:PORT] [--user NAME] [--browser] [--letsencrypt | --no-letsencrypt]] [--version X.Y.Z] [--yes] [--force]"
                 say "--track selects a server release once (default: stable); use it instead of --version."
                 say "Docs: https://hotline.dev/docs/"
                 return
@@ -663,8 +922,8 @@ main() {
         esac
         shift
     done
-    if [ "$mode" = desktop ] && [ -n "$listen$public_url$run_as$relay$browser" ]; then
-        fail "--relay, --listen, --public-url, --user and --browser are for --server"
+    if [ "$mode" = desktop ] && [ -n "$listen$public_url$run_as$relay$browser$letsencrypt" ]; then
+        fail "--relay, --listen, --public-url, --user, --browser and --letsencrypt are for --server"
     fi
     if [ -n "$track" ]; then
         [ "$mode" = server ] || fail "--track is for --server"

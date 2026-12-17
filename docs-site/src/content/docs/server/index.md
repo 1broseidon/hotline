@@ -35,13 +35,18 @@ the server? [Run a relay](/docs/server/relay/): a Raspberry Pi is enough.
 - WebKitGTK and Xvfb, about 500 MB, only if teammates without a computer
   will browse. The installer adds them [with `--browser`](/docs/server/install/#a-browser-for-teammates).
 - Node, if your teammates will run harnesses installed through `npx`.
+- On a public address, a certificate iPhone trusts. The installer can get one
+  from Let's Encrypt [with `--letsencrypt`](/docs/server/install/#a-certificate-for-a-public-address).
 
 ## How the phone and the server trust each other
 
 Pairing gives the phone the server's own key, from the QR code. Every
 connection after that is a sealed channel (Noise) to that key, inside TLS.
-TLS only carries the bytes, so a self-signed certificate is fine, and so is
-a proxy in front. A server that cannot prove it holds the key from the QR
-never gets a connection. No password or token travels over the network. The
+TLS only carries the bytes, and a proxy in front is fine. The certificate
+still has to be one iPhone accepts: the server's own (self-signed) one is
+fine on a home or private network, but on a public address iPhone refuses
+it, so the server needs a publicly trusted certificate, or none of its own
+and [a relay](/docs/server/relay/) instead. A server that cannot prove it
+holds the key from the QR never gets a connection. No password or token travels over the network. The
 server knows each paired phone by the phone's key, and forgets it when you
 revoke it.

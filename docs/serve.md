@@ -167,7 +167,13 @@ is late at boot, Remote waits for it without widening; the local Door stays
 available for status. `--listen` and `--public-url` are required. IPv6 uses
 brackets (`--listen '[2001:db8::10]:9443'`). For a supplied certificate use
 `--tls-cert /path/fullchain.pem --tls-key /path/key.pem` instead of
-`--tls self`; both PEM files must be readable by the service account.
+`--tls self`; both PEM files must be readable by the service account. The
+desk looks at the two files' modified time and size at each new connection
+and serves a changed pair from then on, so a renewed certificate needs no
+restart. Connections already open keep the old one. A replacement that
+cannot be read, whose key does not match, or that is not valid yet or any
+more is refused: the desk keeps the certificate it has and logs one line,
+`[remote] still serving the previous certificate, because …`.
 
 The remote endpoint still uses TLS, but phone identity trust is the desk's
 persistent X25519 Noise key, not the TLS certificate. Certificates can
@@ -176,6 +182,93 @@ forwards WebSockets to the desk's TLS listener; it only sees Noise
 ciphertext for the handshake payloads and application frames. It can
 still observe connection timing and sizes and deny service. Do not put
 credentials in `--public-url` or its query string.
+
+The certificate still decides whether iPhone connects at all. On a home or
+private network the server's own certificate (`--tls self`) is fine. On a
+public address iPhone refuses a self-signed certificate, so a server there
+needs a publicly trusted one: from Let's Encrypt, for an IP address or a
+hostname, or from a proxy in front of it. The other way is to open no port
+and reach the desk [through a relay](#relay). A relay on a public address
+needs a trusted certificate of its own.
+
+### A certificate for a public address
+
+The installer offers a Let's Encrypt certificate at a terminal whenever it
+sets the address phones connect to, if the host in `--public-url` is a
+public IP address or a hostname. It never asks about a private, loopback,
+link-local or CGNAT address. `--letsencrypt` asks for one without a
+terminal, and `--no-letsencrypt` declines. Saying yes installs certbot (the
+snap where snapd is, else the system's package), accepts Let's Encrypt's
+[subscriber agreement](https://letsencrypt.org/repository/) and registers an
+account with no email address. Let's Encrypt checks the address over port
+80, so TCP port 80 must be open to the internet when the certificate is
+issued and at each renewal. If it is closed, the installer says so and
+carries on with the server's own certificate. Run it again with
+`--letsencrypt` once the port is open.
+
+A certificate for an IP address needs certbot 5.3 or later. Let's Encrypt
+gives one only from its `shortlived` profile, valid for 160 hours (about six
+days). A hostname gets an ordinary certificate. Certbot renews either from
+a timer that runs twice a day: the snap's `snap.certbot.renew.timer`, a
+package's `certbot.timer` or `certbot-renew.timer` (the installer turns it
+on, since Fedora ships it off), or, with none of those, a
+`hotline-certbot.timer` the installer writes. Certbot renews when Let's
+Encrypt's renewal information (ARI) says to, or else halfway through a
+certificate that lasts under ten days: about three days before a six-day
+certificate ends. Renewals that ARI asks for are exempt from Let's Encrypt's
+rate limits. Running the installer again keeps a certificate that is not due
+(`--keep-until-expiring`), reuses the account and writes the same hook.
+
+The same by hand, for an IP address. For a hostname, use
+`-d desk.example.com` in place of the last two certbot flags.
+
+```sh
+sudo snap install --classic certbot
+sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/hotline >/dev/null <<'HOOK'
+#!/bin/sh
+# Copies a new or renewed certificate to where the desk reads it.
+set -eu
+[ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/hotline ] || exit 0
+owner=$(systemctl show -p User --value hotline)
+install -d -o "$owner" -m 0700 /var/lib/hotline/tls
+for name in privkey fullchain; do
+    install -o "$owner" -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
+    mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
+done
+HOOK
+sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/hotline
+sudo certbot certonly --standalone --non-interactive --agree-tos \
+  --register-unsafely-without-email --keep-until-expiring --cert-name hotline \
+  --ip-address 203.0.113.7 --required-profile shortlived
+sudo RENEWED_LINEAGE=/etc/letsencrypt/live/hotline /etc/letsencrypt/renewal-hooks/deploy/hotline
+sudo systemctl edit --full hotline   # add the two flags below to ExecStart
+sudo systemctl restart hotline
+sudo certbot renew --dry-run         # tries a renewal against Let's Encrypt's staging server
+```
+
+The flags are `--tls-cert /var/lib/hotline/tls/fullchain.pem --tls-key
+/var/lib/hotline/tls/privkey.pem`. The hook is run by hand once because
+certbot runs it after a new certificate but not when it keeps one. The desk
+reads copies, not `/etc/letsencrypt/live`, because that folder is root's
+alone.
+
+To undo it, take the two flags out of the unit and restart, then delete the
+certificate, the hook and, if the installer wrote it, the timer:
+
+```sh
+sudo systemctl edit --full hotline   # remove --tls-cert … --tls-key …
+sudo systemctl restart hotline
+sudo certbot delete --cert-name hotline
+sudo rm -f /etc/letsencrypt/renewal-hooks/deploy/hotline
+sudo rm -rf /var/lib/hotline/tls
+sudo systemctl disable --now hotline-certbot.timer
+sudo rm -f /etc/systemd/system/hotline-certbot.service /etc/systemd/system/hotline-certbot.timer
+```
+
+Paired phones keep their pairing either way, since they trust the desk's
+key and not its certificate. An iPhone away from the server's network
+reaches it only while its certificate is publicly trusted.
 
 ## What it runs: capabilities
 
@@ -535,7 +628,9 @@ journalctl -u hotline
 `hotline status` asks the running desk, through its loopback Door, for its
 version, uptime, store, what it runs, teammates and connected models (a
 relay-only server has no teammates or models, and reports its address and
-paired devices instead). When the service is
+paired devices instead). A server given `--tls-cert` adds a line such as
+`tls     Let's Encrypt · expires in 5 days`, and a `!` line once the
+certificate is within 48 hours of its end or past it. When the service is
 down it says so and exits 3.
 
 `hotline wire <command>` sends one wire command (`docs/wire.md`) on the

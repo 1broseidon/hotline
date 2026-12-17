@@ -29,6 +29,9 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Move chosen teammates between desks of a Space from Settings → Devices, after a review of what moves. Their schedules hold until the move starts.
 - A Space can choose a desk as its Relay. The choice is signed, and each desk registers on its own sealed route.
 - A picture, video or sound a teammate sends as a file opens in the window's viewer, up to 25 MB.
+- The Linux server installer offers a free Let's Encrypt certificate when phones connect at a public IP address or hostname, where iPhone refuses the server's own certificate. It asks at a terminal and never about a private address; `--letsencrypt` and `--no-letsencrypt` answer without one. Certbot renews it, and port 80 must stay open for that. An IP address gets six-day certificates.
+- A server given `--tls-cert` and `--tls-key` serves a renewed certificate to new connections without a restart. A replacement it cannot use is refused with one line in the log, and the old certificate stays.
+- `hotline status` says who issued a server's supplied certificate and when it expires, and warns from two days before.
 
 ### Changed
 

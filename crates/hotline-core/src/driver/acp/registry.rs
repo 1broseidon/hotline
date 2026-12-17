@@ -433,6 +433,7 @@ fn adapted_backend(
         });
     let launch = published.unwrap_or_else(|| npx(adapted.package, &[]));
     let unavailable = missing_command_from(
+        adapted.name,
         adapted.client,
         &launch.command,
         &which,
@@ -1112,7 +1113,7 @@ fn adapter_missing(machine: &Machine, client: &str, launcher: &str) -> Option<St
 }
 
 /// [`adapter_missing`], with where a command is looked for on PATH and in
-/// winget's packages handed in.
+/// winget's packages handed in, for an agent named Claude Code.
 #[cfg(test)]
 fn missing_from(
     machine: &Machine,
@@ -1121,12 +1122,26 @@ fn missing_from(
     on_path: &dyn Fn(&str) -> Option<PathBuf>,
     in_winget: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Option<String> {
-    missing_command_from(client, launcher, on_path, in_winget, &mut |cmd| {
-        machine.missing(cmd)
-    })
+    missing_command_from(
+        "Claude Code",
+        client,
+        launcher,
+        on_path,
+        in_winget,
+        &mut |cmd| machine.missing(cmd),
+    )
 }
 
+/// What keeps the agent `name`, whose own CLI is `client` and whose adapter
+/// `launcher` starts, from starting here, if anything does.
+///
+/// A client that is here with no launcher is said as that, naming the
+/// runtime the launcher comes with, unless the desk can say where the
+/// launcher is instead: "Not installed" would send the person to install an
+/// agent they already have, and a phone leaves an agent that is plainly not
+/// installed out of its list.
 fn missing_command_from(
+    name: &str,
     client: &str,
     launcher: &str,
     on_path: &dyn Fn(&str) -> Option<PathBuf>,
@@ -1136,7 +1151,25 @@ fn missing_command_from(
     if on_path(client).is_none() && in_winget(client).is_none() {
         return Some(explain(client));
     }
-    on_path(launcher).is_none().then(|| explain(launcher))
+    on_path(launcher).is_none().then(|| {
+        let said = explain(launcher);
+        match runtime_of(launcher) {
+            Some(runtime) if said == NOT_INSTALLED => format!(
+                "{name} is installed, but it needs {runtime}, which is not on this computer."
+            ),
+            _ => said,
+        }
+    })
+}
+
+/// What a person installs to have `launcher`: npx comes with Node.js, uvx
+/// with uv.
+fn runtime_of(launcher: &str) -> Option<&'static str> {
+    match launcher {
+        "npx" => Some("Node.js"),
+        "uvx" => Some("uv"),
+        _ => None,
+    }
 }
 
 fn npx(package: &str, extra: &[String]) -> Launch {
@@ -1360,6 +1393,9 @@ const PER_USER_BINS: &[&str] = &[".local/bin", ".npm-global/bin", ".claude/local
 #[cfg(unix)]
 const SYSTEM_BINS: &[&str] = &["/usr/local/bin", "/usr/bin"];
 
+/// What [`Machine::missing`] says when it can say nothing more.
+const NOT_INSTALLED: &str = "Not installed";
+
 /// A login account on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Account {
@@ -1443,7 +1479,7 @@ impl Machine {
             .collect();
         let own = &self.own_name;
         match owners.as_slice() {
-            [] => "Not installed".to_string(),
+            [] => NOT_INSTALLED.to_string(),
             [only] => format!(
                 "{command} is installed for {only}, but the desk runs as {own}. Run the desk as {only} (see docs/serve.md), or install {command} for {own}."
             ),
@@ -2587,8 +2623,87 @@ mod tests {
         );
         assert_eq!(
             missing_from(&nobody_else, "claude", "npx", &nothing, &in_winget),
-            Some("Not installed".to_string()),
+            Some(
+                "Claude Code is installed, but it needs Node.js, which is not on this computer."
+                    .to_string()
+            ),
             "npx is not looked for in winget's packages"
+        );
+    }
+
+    /// An agent that is here with nothing to start its adapter says so, and
+    /// which runtime to install: "Not installed" sent the person to install
+    /// an agent they had, and a phone leaves a plainly missing agent out.
+    #[test]
+    fn an_installed_agent_without_its_launcher_names_the_runtime_it_needs() {
+        let only_clients = |command: &str| {
+            ["claude", "codex"]
+                .contains(&command)
+                .then(|| PathBuf::from(command))
+        };
+        let nothing = |_: &str| None;
+        let plain = |_: &str| NOT_INSTALLED.to_string();
+        let found = |name: &str, client: &str, launcher: &str| {
+            missing_command_from(
+                name,
+                client,
+                launcher,
+                &only_clients,
+                &nothing,
+                &mut plain.clone(),
+            )
+        };
+        assert_eq!(
+            found("Codex", "codex", "npx").as_deref(),
+            Some("Codex is installed, but it needs Node.js, which is not on this computer.")
+        );
+        assert_eq!(
+            found("Claude Code", "claude", "uvx").as_deref(),
+            Some("Claude Code is installed, but it needs uv, which is not on this computer.")
+        );
+        // A launcher with no runtime to name keeps the plain fact.
+        assert_eq!(
+            found("Claude Code", "claude", "bunx").as_deref(),
+            Some(NOT_INSTALLED)
+        );
+        // The agent itself missing is not installed, whatever else is.
+        assert_eq!(
+            found("Grok Build", "grok", "npx").as_deref(),
+            Some(NOT_INSTALLED)
+        );
+        // Both here: nothing keeps it from starting.
+        let everything = |command: &str| Some(PathBuf::from(command));
+        let ready = missing_command_from(
+            "Codex",
+            "codex",
+            "npx",
+            &everything,
+            &nothing,
+            &mut plain.clone(),
+        );
+        assert_eq!(ready, None);
+    }
+
+    /// Where the desk can say more about the launcher (it is off PATH, or
+    /// installed for another account), it says that instead.
+    #[test]
+    fn a_launcher_the_desk_can_place_keeps_its_own_words() {
+        let only_claude = |command: &str| (command == "claude").then(|| PathBuf::from("claude"));
+        let nothing = |_: &str| None;
+        let off_path = |command: &str| {
+            format!("{command} is at /opt/node/bin/{command}, which is not on the desk's PATH.")
+        };
+        let found = missing_command_from(
+            "Claude Code",
+            "claude",
+            "npx",
+            &only_claude,
+            &nothing,
+            &mut |command| off_path(command),
+        );
+        assert_eq!(
+            found.as_deref(),
+            Some("npx is at /opt/node/bin/npx, which is not on the desk's PATH.")
         );
     }
 

@@ -712,6 +712,20 @@ test("Antigravity not installed is set up as every agent is: its reason, then Se
 	expect(core().asked("session.set_backend")).toEqual([]);
 });
 
+test("an agent installed without the runtime its adapter needs says which, never that the desk can't see it", async () => {
+	const needs = (runtime: string) => `Codex is installed, but it needs ${runtime}, which is not on this computer.`;
+	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { unavailable: needs("Node.js") }) : one));
+	await showPage();
+	await look("Codex");
+	expect(line()).toBe("Needs Node.js");
+	expect(key()?.textContent).toBe("Set up↗");
+	expect(models()).toEqual([]);
+	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { unavailable: needs("uv") }) : one));
+	await reopen();
+	await look("Codex");
+	expect(line()).toBe("Needs uv");
+});
+
 test("a sign-in the desk says is done at the desk is said calmly as the state line, with no key", async () => {
 	signInRefusal = "Sign in at the desk.";
 	await showPage();

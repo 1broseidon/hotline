@@ -4750,6 +4750,7 @@ dependencies = [
  "http",
  "http-body-util",
  "hyper",
+ "hyper-rustls",
  "hyper-util",
  "iana-time-zone",
  "if-addrs 0.14.0",

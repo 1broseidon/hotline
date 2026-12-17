@@ -129,13 +129,18 @@ x509-parser = "0.16"
 # builds. Without its x509-parser feature, which would compile a second
 # version: the ARI certificate id is read with the one above.
 instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "rcgen", "time"] }
+# The HTTPS client instant-acme is given, built as its own default is (the
+# same features, so nothing new is compiled), wrapped so each answer has a
+# deadline and a size limit and a rate limit's Retry-After is kept.
+hyper-rustls = { version = "0.27.7", default-features = false, features = ["aws-lc-rs", "http1", "http2", "native-tokio", "tls12", "rustls-platform-verifier"] }
 hyper = { version = "1", features = ["server", "client", "http1"] }
 # The desk shell's key proxy checks an upstream against the web roots built
 # into the binary, never the machine's own store (`keyproxy`).
 webpki-roots = "1"
 # `client-proxy`: a ChatGPT session asks the same proxy matcher reqwest
 # builds whether a proxy applies before it dials a WebSocket past it.
-hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
+# `client-legacy`, `http1`, `http2`: the Let's Encrypt client above.
+hyper-util = { version = "0.1", features = ["tokio", "client-proxy", "client-legacy", "http1", "http2"] }
 http-body-util = "0.1"
 if-addrs = "0.14"
 # Same-network discovery for Add a desk (task-606, discovery): a desk

@@ -150,6 +150,10 @@ async fn a_served_desk_gets_its_own_certificate_for_its_address_over_tls_alpn() 
             letsencrypt: Some(LetsEncrypt {
                 directory,
                 root: Some(minica),
+                // Pebble's renewal information below calls the certificate
+                // due at once; Let's Encrypt's two hours would hold the test
+                // that long. That hold has its own unit test.
+                fresh: std::time::Duration::ZERO,
             }),
             relay: true,
         },

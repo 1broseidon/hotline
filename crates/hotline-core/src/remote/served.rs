@@ -166,8 +166,13 @@ impl Remote {
             &provider,
         )
         .map_err(message)?;
-        let path = renewer.certificate();
-        let files = certificate::FileCertificate::load_or(&path, &path, provider.clone(), own);
+        let files = certificate::FileCertificate::kept_or(
+            &renewer.certificate(),
+            renewer.name().clone(),
+            renewer.served(),
+            provider.clone(),
+            own,
+        );
         Ok(ServedTls {
             acceptor: from_files(files)?,
             challenge: Some(letsencrypt::challenge_config(challenges, provider.clone())?),

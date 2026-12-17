@@ -44,6 +44,23 @@ fn only_an_address_or_name_the_internet_reaches_can_ask_lets_encrypt() {
         let refused = check_public(private).unwrap_err();
         assert!(refused.contains("--tls self"), "{private}: {refused}");
     }
+    // Judged as the installer judges them: a name's case and final dot are
+    // no part of it, and an IPv4 address written as IPv6 is that address.
+    for private in [
+        "https://DESK.LOCAL.",
+        "https://Desk.Home.Arpa",
+        "https://[::FFFF:10.0.0.1]",
+        "https://[FD00::1]",
+    ] {
+        assert!(check_public(private).is_err(), "{private}");
+    }
+    let mapped = check_public("https://[::ffff:5.6.7.8]").unwrap_err();
+    assert!(mapped.contains("https://5.6.7.8"), "{mapped}");
+    assert!(Name::of("https://[::ffff:5.6.7.8]").is_err());
+    assert_eq!(
+        Name::of("https://DESK.Example.com.").unwrap(),
+        Name::Dns("desk.example.com".into())
+    );
 }
 
 #[test]
@@ -244,7 +261,7 @@ fn held(from: SystemTime, hours: u64) -> Held {
 #[test]
 fn the_schedule_goes_from_none_to_issued_to_due_and_backs_off_failures_until_one_succeeds() {
     let start = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000_000);
-    let mut schedule = Schedule::new(0.5);
+    let mut schedule = Schedule::new(0.5, Duration::ZERO);
     // No certificate: at once.
     assert_eq!(schedule.due(start, None, None), start);
     // Issued for 160 hours: without ARI, at half its life.
@@ -267,22 +284,23 @@ fn the_schedule_goes_from_none_to_issued_to_due_and_backs_off_failures_until_one
     assert!(schedule.due(later, Some(&issued), Some(window)) <= later);
 
     // Failures: five minutes, then twice as long each time, up to an hour,
-    // and each wait at most half shortened by its jitter. The same failure
-    // is said once; a different one is said again.
+    // and each wait lengthened by up to half again by its jitter, never
+    // shortened. The same failure is said once; a different one is said again.
     let port = Failure::new("closed", CHECK_PORT, "connection refused");
     let reached = Failure::new("unreachable", CHECK_LOG, "dns");
     let mut now = later;
     let mut said = Vec::new();
     for (failure, jitter, wait) in [
         (&port, 0.0, 5),
-        (&port, 1.0, 5),
+        (&port, 1.0, 15),
         (&port, 0.0, 20),
         (&reached, 0.0, 40),
         (&reached, 0.0, 60),
-        (&port, 0.5, 45),
+        (&port, 0.5, 75),
         (&port, 0.0, 60),
+        (&port, 1.0, 90),
     ] {
-        said.push(schedule.failed(failure, now, jitter));
+        said.push(schedule.failed(failure, now, jitter, None));
         let retry = schedule.retry.unwrap();
         assert_eq!(retry, now + Duration::from_mins(wait), "{wait}");
         // While failing, the retry time is what is due, certificate or not.
@@ -290,8 +308,7 @@ fn the_schedule_goes_from_none_to_issued_to_due_and_backs_off_failures_until_one
         assert_eq!(schedule.due(now, None, None), retry);
         now = retry;
     }
-    // jitter 1.0 halves the second wait, ten minutes, to five.
-    assert_eq!(said, [true, false, false, true, false, true, false]);
+    assert_eq!(said, [true, false, false, true, false, true, false, false]);
     // Recovery: a new certificate starts the schedule over.
     schedule.succeeded(0.0);
     assert_eq!(schedule.failures, 0);
@@ -301,7 +318,186 @@ fn the_schedule_goes_from_none_to_issued_to_due_and_backs_off_failures_until_one
         schedule.due(now, Some(&renewed), None),
         now + Duration::from_hours(80)
     );
-    assert_eq!(schedule.due(now, Some(&renewed), Some(window)), window.0);
+    let ahead = (
+        now + Duration::from_hours(90),
+        now + Duration::from_hours(100),
+    );
+    assert_eq!(schedule.due(now, Some(&renewed), Some(ahead)), ahead.0);
+}
+
+/// Never fewer than five minutes between tries, so never five failed
+/// validations in an hour, Let's Encrypt's limit for one address, whatever
+/// the jitter: the first five tries span at least 75 minutes.
+#[test]
+fn jitter_only_ever_lengthens_a_wait() {
+    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+    let failure = Failure::new("closed", CHECK_PORT, "refused");
+    for jitter in [0.0, 0.25, 0.999, 1.0, -3.0, 7.0] {
+        let mut schedule = Schedule::new(0.5, Duration::ZERO);
+        let mut now = start;
+        for _ in 0..4 {
+            schedule.failed(&failure, now, jitter, None);
+            now = schedule.retry.unwrap();
+        }
+        assert!(now - Duration::from_mins(75) >= start, "{jitter}");
+        let mut schedule = Schedule::new(0.5, Duration::ZERO);
+        schedule.failed(&failure, start, jitter, None);
+        let wait = schedule.retry.unwrap().duration_since(start).unwrap();
+        assert!(
+            wait >= FIRST_RETRY && wait <= FIRST_RETRY * 3 / 2,
+            "{jitter}"
+        );
+    }
+}
+
+#[test]
+fn an_unsafe_window_is_set_aside_and_a_certificate_just_issued_is_never_ordered_again_at_once() {
+    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+    let hours = Duration::from_hours;
+    let issued = held(start, 160);
+    let half = start + hours(80);
+    let latest = start + hours(128);
+    let schedule = Schedule::new(0.5, Duration::ZERO);
+    let now = start + hours(1);
+    // Ends before it opens; closed before the certificate began; opens in
+    // the last fifth of its life, or after it: half its life, as with none.
+    for unsafe_window in [
+        (start + hours(100), start + hours(90)),
+        (start - hours(10), start - hours(1)),
+        (start - hours(10), start),
+        (latest, latest + hours(10)),
+        (start + hours(200), start + hours(300)),
+    ] {
+        assert_eq!(schedule.due(now, Some(&issued), Some(unsafe_window)), half);
+    }
+    // One that runs into the last fifth is cut short at its start.
+    let late = (start + hours(120), start + hours(160));
+    assert_eq!(
+        schedule.due(now, Some(&issued), Some(late)),
+        start + hours(124)
+    );
+    // One that has closed within the certificate's life is the server
+    // asking for a renewal now.
+    let closed = (start + hours(2), start + hours(3));
+    let later = start + hours(10);
+    assert!(schedule.due(later, Some(&issued), Some(closed)) <= later);
+    // A certificate just issued is kept for `fresh` first, so one that
+    // arrives already inside its window is not ordered again straight away.
+    let fresh = Schedule::new(0.5, hours(2));
+    let arrived = held(now, 160);
+    let open = (now - hours(1), now + hours(1));
+    assert_eq!(fresh.due(now, Some(&arrived), Some(open)), now + hours(2));
+    let closed = (now + Duration::from_secs(1), now + Duration::from_secs(2));
+    assert_eq!(fresh.due(now, Some(&arrived), Some(closed)), now + hours(2));
+}
+
+#[test]
+fn a_retry_time_and_the_failures_before_it_outlast_a_restart() {
+    let now = SystemTime::now();
+    let at = |time: SystemTime| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339();
+    let renewal = |retry: String, failures| Renewal {
+        problem: "Let's Encrypt's rate limit was reached".into(),
+        check: BY_ITSELF.into(),
+        retry,
+        failures,
+    };
+    let later = now + Duration::from_hours(3);
+    let restored = Schedule::restore(Some(&renewal(at(later), 4)), now, 0.5, Duration::ZERO);
+    // Kept to whole seconds, as RFC 3339 keeps it.
+    let kept = restored.retry.unwrap();
+    assert!(kept.duration_since(later).unwrap_or_else(|e| e.duration()) < Duration::from_secs(1));
+    assert_eq!(restored.failures, 4);
+    // Due then, certificate or not.
+    assert_eq!(restored.due(now, None, None), kept);
+    // A time already past is not kept to; one absurdly far is cut to a week.
+    let past = Schedule::restore(
+        Some(&renewal(at(now - Duration::from_hours(1)), 2)),
+        now,
+        0.5,
+        Duration::ZERO,
+    );
+    assert_eq!(past.retry, None);
+    assert_eq!(past.failures, 2);
+    let far = Schedule::restore(
+        Some(&renewal(at(now + Duration::from_hours(24 * 365)), 1)),
+        now,
+        0.5,
+        Duration::ZERO,
+    );
+    assert_eq!(far.retry, Some(now + LONGEST_HINT));
+    // An older renewal.json, without failures, still reads.
+    let old: Renewal =
+        serde_json::from_str(r#"{"problem":"p","check":"c","retry":"2026-12-17T15:00:00+00:00"}"#)
+            .unwrap();
+    assert_eq!(old.failures, 0);
+}
+
+#[test]
+fn a_retry_after_later_than_the_backoff_is_kept_to() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+    let limited = Failure::new("Let's Encrypt's rate limit was reached", BY_ITSELF, "429");
+    let mut schedule = Schedule::new(0.5, Duration::ZERO);
+    schedule.failed(&limited, now, 0.0, Some(now + Duration::from_hours(3)));
+    assert_eq!(schedule.retry, Some(now + Duration::from_hours(3)));
+    // A sooner one never shortens the backoff; a far one is cut to a week.
+    schedule.failed(&limited, now, 0.0, Some(now + Duration::from_secs(1)));
+    assert_eq!(schedule.retry, Some(now + Duration::from_mins(10)));
+    schedule.failed(
+        &limited,
+        now,
+        0.0,
+        Some(now + Duration::from_hours(24 * 30)),
+    );
+    assert_eq!(schedule.retry, Some(now + LONGEST_HINT));
+    // Retry-After in seconds or as an HTTP date; anything else is none.
+    let header = |value: &str| {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(http::header::RETRY_AFTER, value.parse().unwrap());
+        retry_after(&headers, now)
+    };
+    assert_eq!(header("3600"), Some(now + Duration::from_hours(1)));
+    assert_eq!(
+        header("Wed, 21 Oct 2015 07:28:00 GMT"),
+        Some(SystemTime::from(
+            chrono::DateTime::parse_from_rfc3339("2015-10-21T07:28:00Z").unwrap()
+        ))
+    );
+    assert_eq!(header("soon"), None);
+}
+
+#[test]
+fn only_a_refusal_of_the_replacement_itself_is_ordered_again_without_it() {
+    let problem = |kind: &str, status: u16, detail: &str| {
+        instant_acme::Error::Api(Problem {
+            r#type: Some(format!("urn:ietf:params:acme:error:{kind}")),
+            detail: Some(detail.into()),
+            status: Some(status),
+            subproblems: Vec::new(),
+        })
+    };
+    assert!(replacement_refused(&instant_acme::Error::Unsupported(
+        "ARI"
+    )));
+    assert!(replacement_refused(&problem(
+        "alreadyReplaced",
+        409,
+        "already replaced"
+    )));
+    assert!(replacement_refused(&problem(
+        "malformed",
+        400,
+        "unable to find the replaced certificate"
+    )));
+    for kept in [
+        problem("rateLimited", 429, "too many new orders"),
+        problem("serverInternal", 500, "boom"),
+        problem("malformed", 400, "bad identifier"),
+        problem("badNonce", 400, "nonce"),
+        instant_acme::Error::Other("connection reset".into()),
+        instant_acme::Error::Other("replaces field mismatch".into()),
+    ] {
+        assert!(!replacement_refused(&kept), "{kept}");
+    }
 }
 
 #[test]
@@ -348,14 +544,6 @@ fn a_held_certificate_gives_its_dates_and_its_ari_id() {
     assert_eq!(held.not_after, from + Duration::from_hours(160));
     // RFC 9773 §4.1: base64url of the key identifier, a dot, base64url of the serial.
     assert_eq!(held.id.unwrap().to_string(), "qrvM.AQID");
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(CERTIFICATE);
-    fs::write(&path, format!("{}{}", leaf.pem(), key.serialize_pem())).unwrap();
-    assert!(Held::read(&path, from).is_some());
-    // One that has run out is as good as none: it is replaced, not renewed.
-    assert!(Held::read(&path, from + Duration::from_hours(161)).is_none());
-    assert!(Held::read(&dir.path().join("missing.pem"), from).is_none());
 }
 
 #[cfg(unix)]
@@ -380,6 +568,15 @@ fn what_lets_encrypt_gives_is_kept_where_only_the_desks_user_can_read_it() {
     )
     .unwrap();
     assert_eq!(mode(&renewer.dir), 0o700);
+    // A new one is made 0700 as it is made, not opened up and closed after.
+    let fresh = tempfile::tempdir().unwrap();
+    let made = fresh.path().join(DIRECTORY);
+    private_directory(&made).unwrap();
+    assert_eq!(mode(&made), 0o700);
+    // A file where the directory should be is refused.
+    let filed = tempfile::tempdir().unwrap();
+    fs::write(filed.path().join(DIRECTORY), b"").unwrap();
+    assert!(private_directory(&filed.path().join(DIRECTORY)).is_err());
     // Each file is written whole by renaming a private temporary into place.
     atomic_write(&renewer.certificate(), b"pair").unwrap();
     assert_eq!(mode(&renewer.certificate()), 0o600);
@@ -408,6 +605,7 @@ fn status_reads_the_last_failure_until_a_renewal_clears_it() {
         problem: "Let's Encrypt could not check this server on port 443".into(),
         check: CHECK_PORT.into(),
         retry: "2026-12-17T15:00:00+00:00".into(),
+        failures: 1,
     };
     fs::write(
         root.path().join(DIRECTORY).join(RENEWAL),
@@ -415,4 +613,784 @@ fn status_reads_the_last_failure_until_a_renewal_clears_it() {
     )
     .unwrap();
     assert_eq!(renewal(root.path()), Some(failing));
+}
+
+// -- A faked ACME server, in process ------------------------------------------
+//
+// Enough of RFC 8555 for one order of one IP address, answered without a
+// network, so a test can make Let's Encrypt refuse, stall, lose an answer or
+// send back a certificate the desk must not keep.
+
+mod fake {
+    use super::*;
+    use base64::Engine as _;
+    use http_body_util::Full;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub(super) const BASE: &str = "https://acme.test";
+    pub(super) const HOST: &str = "203.0.113.5";
+
+    /// How the faked server answers an order.
+    pub(super) enum Refusal {
+        /// A problem document: status, ACME error type, detail, Retry-After seconds.
+        Problem(u16, &'static str, &'static str, Option<u64>),
+        /// The connection drops with no answer, as a lost one would.
+        Lost,
+    }
+
+    /// The public key a CSR names, for a test CA to certify.
+    pub(super) struct CsrKey(Vec<u8>);
+
+    impl rcgen::PublicKeyData for CsrKey {
+        fn der_bytes(&self) -> &[u8] {
+            &self.0
+        }
+        fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
+            &rcgen::PKCS_ECDSA_P384_SHA384
+        }
+    }
+
+    type Issue = Box<dyn Fn(&CsrKey) -> String + Send + Sync>;
+    type Refuse = Box<dyn Fn(usize, bool) -> Option<Refusal> + Send + Sync>;
+
+    pub(super) struct Fake {
+        /// ARI's window; none for a server without renewal information.
+        pub ari: Option<(SystemTime, SystemTime)>,
+        pub stall_ari: bool,
+        pub stall_challenge: bool,
+        pub huge_directory: bool,
+        /// The nth order (from 0), and whether it names what it replaces.
+        pub refuse: Refuse,
+        pub issue: Issue,
+        pub challenges: Arc<Challenges>,
+        /// What was asked, in order.
+        pub log: Mutex<Vec<String>>,
+        finalized: AtomicBool,
+        csr: Mutex<Option<Vec<u8>>>,
+    }
+
+    pub(super) enum Step {
+        Reply(Answer),
+        Stall,
+        Lost,
+    }
+
+    fn reply(status: u16, body: impl Into<Bytes>, headers: &[(&str, String)]) -> Step {
+        let mut builder = http::Response::builder()
+            .status(status)
+            .header("Replay-Nonce", "nonce");
+        for (name, value) in headers {
+            builder = builder.header(*name, value);
+        }
+        Step::Reply(
+            builder
+                .body(
+                    Full::new(body.into())
+                        .map_err(|never| match never {})
+                        .boxed_unsync(),
+                )
+                .unwrap(),
+        )
+    }
+
+    fn json(status: u16, value: &serde_json::Value, headers: &[(&str, String)]) -> Step {
+        reply(status, serde_json::to_vec(value).unwrap(), headers)
+    }
+
+    fn rfc3339(time: SystemTime) -> String {
+        chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()
+    }
+
+    impl Fake {
+        pub(super) fn new(issue: Issue) -> Self {
+            Self {
+                ari: None,
+                stall_ari: false,
+                stall_challenge: false,
+                huge_directory: false,
+                refuse: Box::new(|_, _| None),
+                issue,
+                challenges: Arc::default(),
+                log: Mutex::default(),
+                finalized: AtomicBool::new(false),
+                csr: Mutex::default(),
+            }
+        }
+
+        pub(super) fn asked(&self, what: &str) -> usize {
+            lock(&self.log)
+                .iter()
+                .filter(|line| line.starts_with(what))
+                .count()
+        }
+
+        fn order(&self, replaces: Option<&serde_json::Value>) -> serde_json::Value {
+            let finalized = self.finalized.load(Ordering::SeqCst);
+            let mut order = serde_json::json!({
+                "status": if finalized { "valid" } else { "ready" },
+                "identifiers": [{"type": "ip", "value": HOST}],
+                "authorizations": [format!("{BASE}/authz/1")],
+                "finalize": format!("{BASE}/finalize/1"),
+            });
+            if finalized {
+                order["certificate"] = format!("{BASE}/cert/1").into();
+            }
+            if let Some(replaces) = replaces {
+                order["replaces"] = replaces.clone();
+            }
+            order
+        }
+
+        fn answer(&self, method: &http::Method, path: &str, body: &[u8]) -> Step {
+            let payload = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|jws| jws["payload"].as_str().map(str::to_owned))
+                .and_then(|payload| {
+                    base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .decode(payload)
+                        .ok()
+                })
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .unwrap_or_default();
+            match (method.as_str(), path) {
+                ("GET", "/dir") => {
+                    if self.huge_directory {
+                        return reply(200, vec![b' '; ANSWER_LIMIT + 1], &[]);
+                    }
+                    let mut directory = serde_json::json!({
+                        "newNonce": format!("{BASE}/nonce"),
+                        "newAccount": format!("{BASE}/account"),
+                        "newOrder": format!("{BASE}/order"),
+                    });
+                    if self.ari.is_some() || self.stall_ari {
+                        directory["renewalInfo"] = format!("{BASE}/ari").into();
+                    }
+                    json(200, &directory, &[])
+                }
+                ("HEAD", "/nonce") => reply(200, Bytes::new(), &[]),
+                ("POST", "/account") => {
+                    lock(&self.log).push("newAccount".into());
+                    json(
+                        201,
+                        &serde_json::json!({"status": "valid"}),
+                        &[("Location", format!("{BASE}/acct/1"))],
+                    )
+                }
+                ("POST", "/order") => {
+                    let replaces = payload.get("replaces");
+                    let n = self.asked("newOrder");
+                    lock(&self.log).push(
+                        if replaces.is_some() {
+                            "newOrder replaces"
+                        } else {
+                            "newOrder"
+                        }
+                        .into(),
+                    );
+                    match (self.refuse)(n, replaces.is_some()) {
+                        Some(Refusal::Lost) => Step::Lost,
+                        Some(Refusal::Problem(status, kind, detail, after)) => {
+                            let headers: Vec<_> = after
+                                .map(|seconds| ("Retry-After", seconds.to_string()))
+                                .into_iter()
+                                .collect();
+                            json(
+                                status,
+                                &serde_json::json!({
+                                    "type": format!("urn:ietf:params:acme:error:{kind}"),
+                                    "detail": detail,
+                                    "status": status,
+                                }),
+                                &headers,
+                            )
+                        }
+                        None => {
+                            let mut order = self.order(replaces);
+                            order["status"] = "pending".into();
+                            json(201, &order, &[("Location", format!("{BASE}/order/1"))])
+                        }
+                    }
+                }
+                ("POST", "/order/1") => json(200, &self.order(None), &[]),
+                ("POST", "/authz/1") => json(
+                    200,
+                    &serde_json::json!({
+                        "status": "pending",
+                        "identifier": {"type": "ip", "value": HOST},
+                        "challenges": [{
+                            "type": "tls-alpn-01",
+                            "url": format!("{BASE}/chall/1"),
+                            "token": "token",
+                            "status": "pending",
+                        }],
+                    }),
+                    &[],
+                ),
+                ("POST", "/chall/1") => {
+                    lock(&self.log)
+                        .push(format!("challenge offered={}", self.challenges.offered()));
+                    if self.stall_challenge {
+                        return Step::Stall;
+                    }
+                    json(
+                        200,
+                        &serde_json::json!({
+                            "type": "tls-alpn-01",
+                            "url": format!("{BASE}/chall/1"),
+                            "token": "token",
+                            "status": "processing",
+                        }),
+                        &[],
+                    )
+                }
+                ("POST", "/finalize/1") => {
+                    let csr = payload["csr"]
+                        .as_str()
+                        .and_then(|csr| {
+                            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                .decode(csr)
+                                .ok()
+                        })
+                        .unwrap();
+                    *lock(&self.csr) = Some(csr);
+                    self.finalized.store(true, Ordering::SeqCst);
+                    json(200, &self.order(None), &[])
+                }
+                ("POST", "/cert/1") => {
+                    let der = lock(&self.csr).clone().unwrap();
+                    let (_, csr) =
+                        <x509_parser::certification_request::X509CertificationRequest as x509_parser::prelude::FromDer<_>>::from_der(
+                            &der,
+                        )
+                        .unwrap();
+                    let key = CsrKey(
+                        csr.certification_request_info
+                            .subject_pki
+                            .subject_public_key
+                            .data
+                            .to_vec(),
+                    );
+                    reply(200, (self.issue)(&key), &[])
+                }
+                ("GET", ari) if ari.starts_with("/ari/") => {
+                    lock(&self.log).push("ari".into());
+                    if self.stall_ari {
+                        return Step::Stall;
+                    }
+                    let (start, end) = self.ari.unwrap();
+                    json(
+                        200,
+                        &serde_json::json!({"suggestedWindow": {
+                            "start": rfc3339(start),
+                            "end": rfc3339(end),
+                        }}),
+                        &[("Retry-After", "21600".into())],
+                    )
+                }
+                _ => json(
+                    404,
+                    &serde_json::json!({"type": "urn:ietf:params:acme:error:malformed", "detail": path}),
+                    &[],
+                ),
+            }
+        }
+    }
+
+    pub(super) struct Client(pub Arc<Fake>);
+
+    impl Transport for Client {
+        fn send(&self, request: http::Request<BodyWrapper<Bytes>>) -> Sending {
+            let fake = self.0.clone();
+            Box::pin(async move {
+                let (parts, body) = request.into_parts();
+                let body = body
+                    .collect()
+                    .await
+                    .map(http_body_util::Collected::to_bytes)
+                    .unwrap_or_default();
+                match fake.answer(&parts.method, parts.uri.path(), &body) {
+                    Step::Reply(answer) => Ok(answer),
+                    Step::Stall => std::future::pending().await,
+                    Step::Lost => Err("connection reset by peer".into()),
+                }
+            })
+        }
+    }
+
+    /// A test CA whose certificates carry an authority key identifier, so
+    /// they have an ARI id.
+    pub(super) struct Ca(rcgen::Issuer<'static, KeyPair>);
+
+    impl Ca {
+        pub(super) fn new() -> Self {
+            let key = KeyPair::generate().unwrap();
+            let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+            params.is_ca = IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+            params.key_identifier_method = rcgen::KeyIdMethod::PreSpecified(vec![0xaa, 0xbb, 0xcc]);
+            params
+                .distinguished_name
+                .push(rcgen::DnType::CommonName, "Test CA");
+            Self(rcgen::Issuer::new(params, key))
+        }
+
+        /// A certificate for `names` and `key`, valid from `from` for `hours`.
+        pub(super) fn certify(
+            &self,
+            key: &impl rcgen::PublicKeyData,
+            names: &[&str],
+            from: SystemTime,
+            hours: u64,
+        ) -> String {
+            let mut params = CertificateParams::new(
+                names
+                    .iter()
+                    .map(|name| (*name).to_string())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            params.use_authority_key_identifier_extension = true;
+            params.serial_number = Some(random_fraction().to_bits().to_be_bytes().to_vec().into());
+            params.not_before = from.into();
+            params.not_after = (from + Duration::from_hours(hours)).into();
+            params.signed_by(key, &self.0).unwrap().pem()
+        }
+
+        /// A chain and its key in one PEM, as the desk keeps them.
+        pub(super) fn pair(&self, names: &[&str], from: SystemTime, hours: u64) -> String {
+            let key = KeyPair::generate().unwrap();
+            format!(
+                "{}{}",
+                self.certify(&key, names, from, hours),
+                key.serialize_pem()
+            )
+        }
+    }
+
+    pub(super) fn renewer(root: &Path, fake: &Arc<Fake>) -> Renewer {
+        let mut renewer = Renewer::new(
+            LetsEncrypt {
+                directory: format!("{BASE}/dir"),
+                root: None,
+                fresh: Duration::ZERO,
+            },
+            &format!("https://{HOST}"),
+            root,
+            fake.challenges.clone(),
+            provider(),
+        )
+        .unwrap();
+        renewer.transport = Some(Arc::new(Client(fake.clone())));
+        renewer
+    }
+}
+
+use fake::{BASE, Ca, Fake, HOST, Refusal};
+
+fn hour_ago() -> SystemTime {
+    SystemTime::now() - Duration::from_hours(1)
+}
+
+/// The desk's good certificate, kept, and what the renewer makes of it.
+fn keep_good(renewer: &mut Renewer, ca: &Ca, from: SystemTime) -> (Vec<u8>, Held) {
+    let good = ca.pair(&[HOST], from, 160);
+    atomic_write(&renewer.certificate(), good.as_bytes()).unwrap();
+    let held = renewer
+        .held(SystemTime::now())
+        .expect("the good pair is usable");
+    assert!(held.id.is_some());
+    (good.into_bytes(), held)
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_lets_encrypt_sends_is_kept_only_once_it_can_be_served() {
+    type Make = fn(&Ca, &fake::CsrKey) -> String;
+    let cases: [(&str, Make); 5] = [
+        ("another address", |ca, key| {
+            ca.certify(key, &["198.51.100.7"], hour_ago(), 160)
+        }),
+        ("an address beside it", |ca, key| {
+            ca.certify(key, &[HOST, "desk.example.com"], hour_ago(), 160)
+        }),
+        ("another key", |ca, _| {
+            ca.certify(&KeyPair::generate().unwrap(), &[HOST], hour_ago(), 160)
+        }),
+        ("expired", |ca, key| {
+            ca.certify(
+                key,
+                &[HOST],
+                SystemTime::now() - Duration::from_hours(200),
+                160,
+            )
+        }),
+        ("not valid yet", |ca, key| {
+            ca.certify(
+                key,
+                &[HOST],
+                SystemTime::now() + Duration::from_hours(24),
+                160,
+            )
+        }),
+    ];
+    for (case, make) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let ca = Arc::new(Ca::new());
+        let issuing = ca.clone();
+        let fake = Arc::new(Fake::new(Box::new(move |key| make(&issuing, key))));
+        let mut renewer = fake::renewer(root.path(), &fake);
+        let (good, held) = keep_good(&mut renewer, &ca, hour_ago());
+        let failure = renewer.attempt(&mut None, Some(&held)).await.unwrap_err();
+        assert_eq!(
+            failure.what, "Let's Encrypt sent a certificate this server cannot use",
+            "{case}: {failure:?}"
+        );
+        assert_eq!(fs::read(renewer.certificate()).unwrap(), good, "{case}");
+        assert!(renewer.held(SystemTime::now()).is_some(), "{case}");
+    }
+    // What can be served replaces the good one, as a renewal does.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Arc::new(Ca::new());
+    let issuing = ca.clone();
+    let mut fake = Fake::new(Box::new(move |key| {
+        issuing.certify(key, &[HOST], hour_ago(), 160)
+    }));
+    fake.ari = Some((hour_ago(), SystemTime::now()));
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    let (good, held) = keep_good(&mut renewer, &ca, hour_ago());
+    renewer.attempt(&mut None, Some(&held)).await.unwrap();
+    assert_ne!(fs::read(renewer.certificate()).unwrap(), good);
+    assert!(renewer.held(SystemTime::now()).is_some());
+    assert_eq!(fake.asked("newOrder replaces"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_certificate_that_cannot_be_served_is_as_good_as_none() {
+    let root = tempfile::tempdir().unwrap();
+    let ca = Ca::new();
+    let fake = Arc::new(Fake::new(Box::new(|_| String::new())));
+    let mut renewer = fake::renewer(root.path(), &fake);
+    let now = SystemTime::now();
+    let other_key = KeyPair::generate().unwrap();
+    let key = KeyPair::generate().unwrap();
+    for (case, pem) in [
+        // The public URL's host changed from what the certificate names.
+        (
+            "another address",
+            ca.pair(&["198.51.100.7"], hour_ago(), 160),
+        ),
+        (
+            "expired",
+            ca.pair(&[HOST], now - Duration::from_hours(200), 160),
+        ),
+        (
+            "another key",
+            format!(
+                "{}{}",
+                ca.certify(&key, &[HOST], hour_ago(), 160),
+                other_key.serialize_pem()
+            ),
+        ),
+        (
+            "damaged",
+            ca.pair(&[HOST], hour_ago(), 160)[..300].to_string(),
+        ),
+    ] {
+        atomic_write(&renewer.certificate(), pem.as_bytes()).unwrap();
+        assert!(renewer.held(now).is_none(), "{case}");
+    }
+    #[cfg(unix)]
+    {
+        // Through a link, or open to others: refused, never read.
+        use std::os::unix::fs::PermissionsExt;
+        let good = ca.pair(&[HOST], hour_ago(), 160);
+        let elsewhere = root.path().join("elsewhere.pem");
+        fs::write(&elsewhere, &good).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::remove_file(renewer.certificate()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, renewer.certificate()).unwrap();
+        assert!(renewer.held(now).is_none(), "linked");
+        fs::remove_file(renewer.certificate()).unwrap();
+        fs::write(renewer.certificate(), &good).unwrap();
+        fs::set_permissions(renewer.certificate(), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(renewer.held(now).is_none(), "open to others");
+        fs::set_permissions(renewer.certificate(), fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(renewer.held(now).is_some(), "the same file, private");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_or_a_lost_answer_on_a_replacement_orders_nothing_more() {
+    type Case = (&'static str, fn() -> Refusal, &'static str);
+    let refusals: [Case; 3] = [
+        (
+            "rate limited",
+            || Refusal::Problem(429, "rateLimited", "too many new orders", Some(3600)),
+            "Let's Encrypt's rate limit was reached",
+        ),
+        (
+            "server error",
+            || {
+                Refusal::Problem(
+                    500,
+                    "serverInternal",
+                    "the order may or may not stand",
+                    None,
+                )
+            },
+            "Let's Encrypt refused the request",
+        ),
+        (
+            "lost",
+            || Refusal::Lost,
+            "Let's Encrypt could not be reached",
+        ),
+    ];
+    for (case, refusal, what) in refusals {
+        let root = tempfile::tempdir().unwrap();
+        let ca = Ca::new();
+        let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+        fake.ari = Some((hour_ago(), SystemTime::now()));
+        fake.refuse = Box::new(move |_, _| Some(refusal()));
+        let fake = Arc::new(fake);
+        let mut renewer = fake::renewer(root.path(), &fake);
+        let (good, held) = keep_good(&mut renewer, &ca, hour_ago());
+        let before = SystemTime::now();
+        let failure = renewer.attempt(&mut None, Some(&held)).await.unwrap_err();
+        assert_eq!(failure.what, what, "{case}");
+        assert_eq!(fake.asked("newOrder"), 1, "{case}: {:?}", lock(&fake.log));
+        assert_eq!(fake.asked("newOrder replaces"), 1, "{case}");
+        assert_eq!(fs::read(renewer.certificate()).unwrap(), good, "{case}");
+        // The rate limit's Retry-After is what the schedule keeps to.
+        let hint = lock(&renewer.hint).take();
+        if case == "rate limited" {
+            let hint = hint.unwrap();
+            assert!(hint >= before + Duration::from_secs(3599), "{case}");
+            let mut schedule = Schedule::new(0.5, Duration::ZERO);
+            schedule.failed(&failure, before, 0.0, Some(hint));
+            assert_eq!(schedule.retry, Some(hint));
+        } else {
+            assert_eq!(hint, None, "{case}");
+        }
+    }
+    // Only Let's Encrypt saying it will not take the replacement is asked
+    // again without it.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Arc::new(Ca::new());
+    let issuing = ca.clone();
+    let mut fake = Fake::new(Box::new(move |key| {
+        issuing.certify(key, &[HOST], hour_ago(), 160)
+    }));
+    fake.ari = Some((hour_ago(), SystemTime::now()));
+    fake.refuse = Box::new(|n, replaces| {
+        (n == 0 && replaces).then_some(Refusal::Problem(
+            409,
+            "alreadyReplaced",
+            "the certificate is already replaced",
+            None,
+        ))
+    });
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    let (_, held) = keep_good(&mut renewer, &ca, hour_ago());
+    renewer.attempt(&mut None, Some(&held)).await.unwrap();
+    assert_eq!(
+        *lock(&fake.log)
+            .iter()
+            .filter(|line| line.starts_with("newOrder"))
+            .collect::<Vec<_>>(),
+        ["newOrder replaces", "newOrder"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_try_or_renewal_information_has_a_deadline_and_withdraws_its_challenge() {
+    let root = tempfile::tempdir().unwrap();
+    let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+    fake.stall_challenge = true;
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    // One request that never answers is ended at REQUEST_WAIT, and the
+    // challenge withdrawn with the try.
+    let failure = renewer.attempt(&mut None, None).await.unwrap_err();
+    assert!(
+        failure.detail.contains("no answer within 60 seconds"),
+        "{failure:?}"
+    );
+    assert_eq!(fake.challenges.offered(), 0);
+    // A try whose requests each answer in time but which runs on is ended
+    // by its own deadline (here shorter than one request's, to stall it).
+    renewer.try_wait = Duration::from_secs(20);
+    let started = tokio::time::Instant::now();
+    let failure = renewer.attempt(&mut None, None).await.unwrap_err();
+    assert_eq!(failure.what, "Let's Encrypt did not finish in time");
+    assert!(
+        failure
+            .detail
+            .contains("the try took longer than 20 seconds"),
+        "{failure:?}"
+    );
+    assert!(started.elapsed() >= renewer.try_wait);
+    // The challenge was on offer while Let's Encrypt was being asked, and
+    // is withdrawn with the try.
+    assert_eq!(
+        fake.asked("challenge offered=1"),
+        2,
+        "{:?}",
+        lock(&fake.log)
+    );
+    assert_eq!(fake.challenges.offered(), 0);
+    assert!(!renewer.certificate().exists());
+
+    let root = tempfile::tempdir().unwrap();
+    let ca = Ca::new();
+    let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+    fake.stall_ari = true;
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    let (_, held) = keep_good(&mut renewer, &ca, hour_ago());
+    let started = tokio::time::Instant::now();
+    let failure = renewer.renewal_window(&mut None, &held).await.unwrap_err();
+    assert!(
+        failure.detail.contains("renewal information"),
+        "{failure:?}"
+    );
+    assert!(started.elapsed() >= ARI_WAIT && started.elapsed() < TRY_WAIT);
+    assert_eq!(fake.asked("ari"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_larger_than_any_lets_encrypt_sends_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+    fake.huge_directory = true;
+    let fake = Arc::new(fake);
+    let renewer = fake::renewer(root.path(), &fake);
+    let failure = renewer.account(&mut None).await.err().unwrap();
+    assert!(failure.detail.contains("length limit"), "{failure:?}");
+    assert_eq!(fake.asked("newAccount"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saved_account_for_another_acme_server_is_never_used() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Fake::new(Box::new(|_| panic!("nothing is issued"))));
+    let renewer = fake::renewer(root.path(), &fake);
+    let path = renewer.dir.join(ACCOUNT);
+    atomic_write(
+        &path,
+        br#"{"id":"https://staging.test/acct/9","key_pkcs8":"AAAA","directory":"https://staging.test/dir"}"#,
+    )
+    .unwrap();
+    renewer.account(&mut None).await.unwrap();
+    assert_eq!(fake.asked("newAccount"), 1);
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["directory"], format!("{BASE}/dir"));
+    assert_eq!(saved["id"], format!("{BASE}/acct/1"));
+    // The account now saved for this server is used as it is.
+    renewer.account(&mut None).await.unwrap();
+    assert_eq!(fake.asked("newAccount"), 1);
+    #[cfg(unix)]
+    {
+        // One others could have changed is refused, not used.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let failure = renewer.account(&mut None).await.err().unwrap();
+        assert!(
+            failure.detail.contains("not this user's alone"),
+            "{failure:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kept_file_is_read_only_as_a_small_private_regular_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kept");
+    fs::write(&path, b"{}").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(read_kept(&path, 16, true).unwrap(), b"{}");
+    // Larger than the limit.
+    assert!(read_kept(&path, 1, true).is_err());
+    // Open to others: refused for the server, read for `hotline status`.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(read_kept(&path, 16, true).is_err());
+    assert!(read_kept(&path, 16, false).is_ok());
+    // A link, or a directory.
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    assert!(read_kept(&link, 16, false).is_err());
+    assert!(read_kept(dir.path(), 16, false).is_err());
+}
+
+/// Waits, in real time, for `done`.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{what} never happened");
+}
+
+#[tokio::test]
+async fn a_rate_limited_renewal_waits_its_retry_after_across_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let ca = Ca::new();
+    let rate_limited = || {
+        let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+        fake.ari = Some((SystemTime::now() - Duration::from_hours(2), hour_ago()));
+        fake.refuse = Box::new(|_, _| {
+            Some(Refusal::Problem(
+                429,
+                "rateLimited",
+                "too many new orders",
+                Some(3600),
+            ))
+        });
+        Arc::new(fake)
+    };
+    // A certificate past the window its renewal information gives: due now.
+    let fake = rate_limited();
+    let mut renewer = fake::renewer(root.path(), &fake);
+    keep_good(
+        &mut renewer,
+        &ca,
+        SystemTime::now() - Duration::from_hours(100),
+    );
+    let renewal_path = renewer.dir.join(RENEWAL);
+    let cancel = CancellationToken::new();
+    let started = SystemTime::now();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("the rate limit is recorded", || renewal_path.exists()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    cancel.cancel();
+    running.await.unwrap();
+    assert_eq!(fake.asked("newOrder"), 1, "{:?}", lock(&fake.log));
+    let renewal: Renewal = serde_json::from_slice(&fs::read(&renewal_path).unwrap()).unwrap();
+    assert_eq!(renewal.failures, 1);
+    let retry = SystemTime::from(chrono::DateTime::parse_from_rfc3339(&renewal.retry).unwrap());
+    assert!(retry >= started + Duration::from_secs(3599), "{renewal:?}");
+
+    // A restart keeps to it: nothing is asked of Let's Encrypt before then.
+    let fake = rate_limited();
+    let renewer = fake::renewer(root.path(), &fake);
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    cancel.cancel();
+    running.await.unwrap();
+    assert!(lock(&fake.log).is_empty(), "{:?}", lock(&fake.log));
+
+    // Without that record the same start asks at once.
+    fs::remove_file(&renewal_path).unwrap();
+    let fake = rate_limited();
+    let renewer = fake::renewer(root.path(), &fake);
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("a new order", || fake.asked("newOrder") == 1).await;
+    cancel.cancel();
+    running.await.unwrap();
 }

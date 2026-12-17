@@ -17,29 +17,57 @@
 //! gets Let's Encrypt's `shortlived` profile, the only one it issues for
 //! addresses (160 hours); a hostname gets the default.
 //!
+//! What Let's Encrypt sends is kept only once it can be served: the key
+//! goes with the certificate, the chain parses, the certificate is valid now
+//! and names the public URL's host and nothing else, all checked in the one
+//! buffer that is then written whole. A certificate kept earlier is checked
+//! the same way whenever it is read, and one that fails is treated as none.
+//!
 //! A certificate is renewed inside the window Let's Encrypt's renewal
 //! information (ARI, RFC 9773) suggests, or at half its life where there is
-//! none. A failure keeps the certificate being served, says so once in the
-//! log and in `renewal.json` for `hotline status`, and is tried again after
-//! a wait that doubles from five minutes to an hour, jittered.
+//! none or the window is unsafe (closing before the certificate began, or
+//! opening in the last fifth of its life, which is always kept for retries).
+//! A certificate just issued is never ordered again before [`LetsEncrypt::fresh`]
+//! has passed, whatever the window says. One try, from the account to the
+//! certificate written, has ten minutes; asking for renewal information has
+//! thirty seconds, and a failure there is asked again within the hour. A
+//! failed try keeps the certificate being served, says so once in the log
+//! and in `renewal.json` for `hotline status`, and is tried again after a
+//! wait that doubles from five minutes to an hour, plus up to half again at
+//! random, or later when Let's Encrypt's Retry-After says so. That time is
+//! kept in `renewal.json` and kept to after a restart. A renewal names the
+//! certificate it replaces; it is asked for again without that only when
+//! Let's Encrypt says it will not take the replacement, never after a rate
+//! limit or an answer that was lost.
 //!
 //! What is kept is in `letsencrypt/` in the data directory, a directory only
-//! the desk's user may open: the account's key and the certificate with its
-//! key, each written whole and renamed into place, readable by that user
-//! alone. No email address or other contact is ever sent.
-use super::{lock, message};
-use crate::credentials::{atomic_write, check_private_path};
+//! the desk's user may open, made so when it is made: the account's key and
+//! the certificate with its key, each written whole and renamed into place,
+//! readable by that user alone, and read back only as a regular file of that
+//! user's, never through a link and never more than a few kilobytes. No email
+//! address or other contact is ever sent. Choosing it accepts Let's Encrypt's
+//! subscriber agreement, and the certificate, with the address it names, is
+//! published in public certificate logs, as every certificate Let's Encrypt
+//! issues is.
+use super::{certificate, lock, message};
+use crate::credentials::{atomic_write, private_read};
+use bytes::Bytes;
+use http_body_util::{BodyExt as _, Limited, combinators::UnsyncBoxBody};
 use instant_acme::{
-    Account, AccountCredentials, AuthorizationStatus, CertificateIdentifier, ChallengeType,
-    Identifier, NewAccount, NewOrder, Order, OrderStatus, Problem, RetryPolicy,
+    Account, AccountBuilder, AccountCredentials, AuthorizationStatus, BodyWrapper, BytesResponse,
+    CertificateIdentifier, ChallengeType, HttpClient, Identifier, NewAccount, NewOrder, Order,
+    OrderStatus, Problem, RetryPolicy,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    fs, io,
+    fs,
+    future::Future,
+    io::{self, Read as _},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
@@ -57,8 +85,11 @@ pub const DIRECTORY: &str = "letsencrypt";
 /// The certificate chain and its private key, in one file so that a
 /// renewal replaces both at once and a connection never reads half a pair.
 pub const CERTIFICATE: &str = "certificate.pem";
-/// The last try's failure, while there is one, for `hotline status`.
+/// The last try's failure, while there is one, for `hotline status`, and
+/// when to try again, for the next start.
 const RENEWAL: &str = "renewal.json";
+/// What the running server serves, for `hotline status`.
+pub(super) const SERVED: &str = "served.json";
 /// The ACME account: its URL and its private key.
 const ACCOUNT: &str = "account.json";
 /// The subscriber agreement choosing `--tls letsencrypt` accepts.
@@ -68,14 +99,35 @@ const ACME_TLS: &[u8] = b"acme-tls/1";
 
 /// The first wait after a failed try, doubled after each one up to [`SLOWEST`].
 const FIRST_RETRY: Duration = Duration::from_mins(5);
-/// The longest wait between failed tries. Let's Encrypt allows five failed
-/// validations an hour for one address, so tries an hour apart never reach it.
+/// The longest wait between failed tries, before its jitter. Let's Encrypt
+/// allows five failed validations an hour for one address; waits that only
+/// grow from five minutes never make five tries in one.
 const SLOWEST: Duration = Duration::from_hours(1);
 /// How often renewal information is asked for again at most, and at least,
-/// whatever the server's Retry-After says.
+/// whatever the server's Retry-After says. A failure to get it is asked
+/// again after the first.
 const RECHECK: (Duration, Duration) = (Duration::from_hours(1), Duration::from_hours(24));
-/// How long an order may take to be validated, or issued, before the try fails.
+/// How long an order may take to be validated, or issued, while polled.
 const ORDER_WAIT: Duration = Duration::from_mins(3);
+/// How long one whole try may take, from the account to the certificate
+/// written. A try that takes longer is stopped, its challenge withdrawn,
+/// and counted as failed.
+const TRY_WAIT: Duration = Duration::from_mins(10);
+/// How long asking for renewal information may take.
+const ARI_WAIT: Duration = Duration::from_secs(30);
+/// How long one request may wait for Let's Encrypt's answer to begin.
+const REQUEST_WAIT: Duration = Duration::from_secs(60);
+/// The most one answer from Let's Encrypt may hold. A chain is a few
+/// kilobytes; the largest answer, a directory or an order, is smaller.
+const ANSWER_LIMIT: usize = 1 << 20;
+/// The most a file kept here is read: an account or a failure is a few
+/// hundred bytes.
+const KEPT_LIMIT: u64 = 1 << 14;
+/// The longest Retry-After kept to; a longer one is kept to this long.
+const LONGEST_HINT: Duration = Duration::from_hours(7 * 24);
+/// The share of a certificate's life kept at its end for retries: a renewal
+/// is due before it, whatever the renewal information suggests.
+const KEPT_SHARE: u32 = 5;
 
 /// Which ACME server a desk asks. Always Let's Encrypt's own from the
 /// command line; a test points it at a local Pebble and trusts Pebble's root.
@@ -83,6 +135,12 @@ const ORDER_WAIT: Duration = Duration::from_mins(3);
 pub struct LetsEncrypt {
     pub directory: String,
     pub root: Option<PathBuf>,
+    /// How long after its notBefore a certificate just issued is kept
+    /// before it may be renewed, whatever its renewal information says, so
+    /// one that arrives already inside its window never sends the desk
+    /// straight back to order another. Let's Encrypt dates its certificates
+    /// an hour back, so two hours from it is an hour from issue.
+    pub fresh: Duration,
 }
 
 impl LetsEncrypt {
@@ -90,18 +148,31 @@ impl LetsEncrypt {
         Self {
             directory: instant_acme::LetsEncrypt::Production.url().into(),
             root: None,
+            fresh: Duration::from_hours(2),
         }
     }
 }
 
 /// Refuses a public URL Let's Encrypt cannot reach from the internet: a
 /// private, loopback, link-local, shared or documentation address, or a name
-/// only a local network resolves, as the installer judges them.
+/// only a local network resolves, as the installer judges them (a name's
+/// case and a final dot aside, and an IPv4 address written as IPv6 judged as
+/// the IPv4 address it is). Passing is not proof the address is reachable:
+/// that is what Let's Encrypt's own check finds out.
 pub fn check_public(public_url: &str) -> Result<(), String> {
     let url = url::Url::parse(public_url).map_err(message)?;
     let public = match url.host() {
         Some(url::Host::Ipv4(ip)) => public_v4(ip),
-        Some(url::Host::Ipv6(ip)) => public_v6(ip),
+        Some(url::Host::Ipv6(ip)) => {
+            if let Some(v4) = ip.to_ipv4_mapped()
+                && public_v4(v4)
+            {
+                return Err(format!(
+                    "--tls letsencrypt needs the IPv4 address itself in --public-url (https://{v4}), not written as the IPv6 address {ip}"
+                ));
+            }
+            public_v6(ip)
+        }
         Some(url::Host::Domain(name)) => public_name(name),
         None => false,
     };
@@ -155,26 +226,27 @@ fn public_name(name: &str) -> bool {
         ".test",
         ".invalid",
     ];
-    let name = name.trim_end_matches('.');
+    let name = sni_key(name);
     name.contains('.') && !LOCAL.iter().any(|suffix| name.ends_with(suffix))
 }
 
 /// What a certificate is for: the public URL's host.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Name {
+pub(super) enum Name {
     Ip(IpAddr),
     Dns(String),
 }
 
 impl Name {
-    fn of(public_url: &str) -> Result<Self, String> {
+    pub(super) fn of(public_url: &str) -> Result<Self, String> {
         let url = url::Url::parse(public_url).map_err(message)?;
         match url.host() {
+            Some(url::Host::Ipv6(ip)) if ip.to_ipv4_mapped().is_some() => Err(format!(
+                "Let's Encrypt is asked for an IPv4 address as itself, not as the IPv6 address {ip}."
+            )),
             Some(url::Host::Ipv4(ip)) => Ok(Self::Ip(ip.into())),
             Some(url::Host::Ipv6(ip)) => Ok(Self::Ip(ip.into())),
-            Some(url::Host::Domain(name)) => {
-                Ok(Self::Dns(name.trim_end_matches('.').to_ascii_lowercase()))
-            }
+            Some(url::Host::Domain(name)) => Ok(Self::Dns(sni_key(name))),
             None => Err("The public URL needs a host.".into()),
         }
     }
@@ -220,6 +292,53 @@ impl Name {
             Self::Dns(name) => name.clone(),
         }
     }
+
+    /// Whether `leaf`'s subject alternative names are this name and no other.
+    pub(super) fn only_one_named(
+        &self,
+        leaf: &x509_parser::certificate::X509Certificate<'_>,
+    ) -> Result<(), String> {
+        use x509_parser::extensions::GeneralName;
+        let names = leaf
+            .subject_alternative_name()
+            .map_err(|error| format!("has names that do not parse: {error}"))?
+            .map(|extension| extension.value.general_names.clone())
+            .unwrap_or_default();
+        let only = match (names.as_slice(), self) {
+            ([GeneralName::DNSName(dns)], Self::Dns(name)) => sni_key(dns) == *name,
+            ([GeneralName::IPAddress(bytes)], Self::Ip(IpAddr::V4(ip))) => {
+                *bytes == ip.octets().as_slice()
+            }
+            ([GeneralName::IPAddress(bytes)], Self::Ip(IpAddr::V6(ip))) => {
+                *bytes == ip.octets().as_slice()
+            }
+            _ => false,
+        };
+        if only {
+            return Ok(());
+        }
+        let named: Vec<String> = names
+            .iter()
+            .map(|name| match name {
+                GeneralName::DNSName(dns) => (*dns).to_string(),
+                GeneralName::IPAddress(bytes) => match <[u8; 4]>::try_from(*bytes) {
+                    Ok(v4) => Ipv4Addr::from(v4).to_string(),
+                    Err(_) => <[u8; 16]>::try_from(*bytes)
+                        .map_or_else(|_| "an address".into(), |v6| Ipv6Addr::from(v6).to_string()),
+                },
+                other => other.to_string(),
+            })
+            .collect();
+        Err(format!(
+            "is for {}, not {} alone",
+            if named.is_empty() {
+                "no name".into()
+            } else {
+                named.join(", ")
+            },
+            self.text()
+        ))
+    }
 }
 
 /// The challenge certificates the listener answers tls-alpn-01 with, by the
@@ -247,7 +366,7 @@ fn sni_key(name: &str) -> String {
 }
 
 /// A challenge certificate on offer; withdrawn when this is dropped, however
-/// the try ends.
+/// the try ends, its deadline included.
 struct Answering<'a> {
     challenges: &'a Challenges,
     name: String,
@@ -261,6 +380,11 @@ impl Challenges {
             challenges: self,
             name,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn offered(&self) -> usize {
+        lock(&self.0).len()
     }
 }
 
@@ -341,13 +465,8 @@ impl Failure {
     }
 
     fn from_problem(problem: &Problem) -> Self {
-        let kind = problem
-            .r#type
-            .as_deref()
-            .and_then(|kind| kind.rsplit(':').next())
-            .unwrap_or_default();
         let detail = problem.to_string();
-        match kind {
+        match problem_kind(problem) {
             "connection" | "tls" | "unauthorized" | "incorrectResponse" | "dns" => Self::new(
                 "Let's Encrypt could not check this server on port 443",
                 CHECK_PORT,
@@ -362,6 +481,24 @@ impl Failure {
             _ => Self::new("Let's Encrypt refused the request", CHECK_LOG, detail),
         }
     }
+
+    fn timed_out(what: &str, wait: Duration) -> Self {
+        Self::new(
+            "Let's Encrypt did not finish in time",
+            BY_ITSELF,
+            format!("{what} took longer than {} seconds", wait.as_secs()),
+        )
+    }
+}
+
+/// The last part of an ACME error type: `rateLimited` for
+/// `urn:ietf:params:acme:error:rateLimited`.
+fn problem_kind(problem: &Problem) -> &str {
+    problem
+        .r#type
+        .as_deref()
+        .and_then(|kind| kind.rsplit(':').next())
+        .unwrap_or_default()
 }
 
 impl From<instant_acme::Error> for Failure {
@@ -387,6 +524,27 @@ impl From<instant_acme::Error> for Failure {
     }
 }
 
+/// Whether Let's Encrypt refused an order naming the certificate it
+/// replaces because of that naming alone, so the same order without it is
+/// the next thing to ask: a server with no renewal information, or one that
+/// says the certificate is already replaced or is not one it can replace.
+/// A rate limit, a server error, or an answer that never arrived is not:
+/// the order may stand, and asking again would spend the limit twice.
+fn replacement_refused(error: &instant_acme::Error) -> bool {
+    match error {
+        instant_acme::Error::Unsupported(_) => true,
+        instant_acme::Error::Api(problem) => match problem_kind(problem) {
+            "alreadyReplaced" => true,
+            "malformed" => problem
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.to_ascii_lowercase().contains("replace")),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn kept(what: &str) -> impl Fn(io::Error) -> Failure + '_ {
     move |error| {
         Failure::new(
@@ -397,20 +555,74 @@ fn kept(what: &str) -> impl Fn(io::Error) -> Failure + '_ {
     }
 }
 
+/// Reads a file this desk keeps: a regular file, never through a link, of
+/// at most `limit` bytes, and with `own`, the desk's user's and open to no
+/// one else. `hotline status`, which may run as root, reads without `own`.
+pub(super) fn read_kept(path: &Path, limit: u64, own: bool) -> io::Result<Vec<u8>> {
+    let file = private_read(path)?;
+    #[cfg(unix)]
+    if own {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        // SAFETY: geteuid takes no arguments and cannot fail.
+        if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "it is not this user's alone",
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = own;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::other(format!("it is larger than {limit} bytes")));
+    }
+    Ok(bytes)
+}
+
 /// The last try's failure as `hotline status` reads it, from `renewal.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Renewal {
     pub problem: String,
     /// A sentence on what to check.
     pub check: String,
-    /// When it is tried again, RFC 3339.
+    /// When it is tried again, RFC 3339: not before then, after a restart too.
     pub retry: String,
+    /// How many tries in a row have failed, so the wait goes on growing
+    /// after a restart.
+    #[serde(default)]
+    pub failures: u32,
 }
 
 /// The failure the desk running in `root` last had, or none while its
 /// certificate is in hand and renewing.
 pub fn renewal(root: &Path) -> Option<Renewal> {
-    let bytes = fs::read(root.join(DIRECTORY).join(RENEWAL)).ok()?;
+    let bytes = read_kept(&root.join(DIRECTORY).join(RENEWAL), KEPT_LIMIT, false).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The certificate the running server serves, as it says in `served.json`:
+/// Let's Encrypt's, or its own while it has none it can serve, and why a
+/// file it was given was refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Served {
+    /// The server process that said so, so a stale file is never believed.
+    pub pid: u32,
+    /// Whether this is the server's own self-signed certificate.
+    pub own: bool,
+    pub issuer: String,
+    /// RFC 3339.
+    pub expires: String,
+    /// Why the certificate in `certificate.pem` is not the one served.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// What the server running in `root` says it serves.
+pub fn served(root: &Path) -> Option<Served> {
+    let bytes = read_kept(&root.join(DIRECTORY).join(SERVED), KEPT_LIMIT, false).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -424,14 +636,6 @@ struct Held {
 }
 
 impl Held {
-    /// The certificate in `path`, unless there is none or it has run out.
-    fn read(path: &Path, now: SystemTime) -> Option<Self> {
-        let pem = fs::read(path).ok()?;
-        let leaf = CertificateDer::pem_slice_iter(&pem).next()?.ok()?;
-        let held = Self::parse(&leaf)?;
-        (held.not_after > now).then_some(held)
-    }
-
     fn parse(leaf: &[u8]) -> Option<Self> {
         let (_, parsed) = x509_parser::parse_x509_certificate(leaf).ok()?;
         let validity = parsed.validity();
@@ -451,10 +655,37 @@ impl Held {
                     _ => None,
                 });
         Some(Self {
-            not_before: super::certificate::at(validity.not_before.timestamp()),
-            not_after: super::certificate::at(validity.not_after.timestamp()),
+            not_before: certificate::at(validity.not_before.timestamp()),
+            not_after: certificate::at(validity.not_after.timestamp()),
             id,
         })
+    }
+
+    /// The last moment a renewal is due by: a fifth of the certificate's
+    /// life before it ends, so failed tries still have time.
+    fn latest(&self) -> SystemTime {
+        let life = self
+            .not_after
+            .duration_since(self.not_before)
+            .unwrap_or_default();
+        self.not_after - life / KEPT_SHARE
+    }
+
+    /// The part of ARI's window that is safe to renew in: none when it ends
+    /// before the certificate began, ends before it opens, or opens in the
+    /// last fifth of the certificate's life or after it; else no earlier
+    /// than the certificate's start and no later than [`Self::latest`]. A
+    /// window that has already closed is the server asking for a renewal
+    /// now (RFC 9773 §4.2), as for a certificate it is about to revoke.
+    fn safe_window(
+        &self,
+        (start, end): (SystemTime, SystemTime),
+    ) -> Option<(SystemTime, SystemTime)> {
+        let latest = self.latest();
+        if end < start || end <= self.not_before || start >= latest {
+            return None;
+        }
+        Some((start.max(self.not_before), end.min(latest)))
     }
 }
 
@@ -469,21 +700,42 @@ struct Schedule {
     /// Where in ARI's window this certificate is renewed, from 0 to 1: chosen
     /// once per certificate, so asking again does not move it earlier.
     pick: f64,
+    /// [`LetsEncrypt::fresh`].
+    fresh: Duration,
 }
 
 impl Schedule {
-    fn new(pick: f64) -> Self {
+    fn new(pick: f64, fresh: Duration) -> Self {
         Self {
             failures: 0,
             retry: None,
             said: None,
             pick,
+            fresh,
         }
     }
 
+    /// The schedule a start picks up from `renewal.json`: the failures so
+    /// far, and a retry time not yet reached, kept to, unless it is further
+    /// off than any Retry-After this would keep to.
+    fn restore(renewal: Option<&Renewal>, now: SystemTime, pick: f64, fresh: Duration) -> Self {
+        let mut schedule = Self::new(pick, fresh);
+        let Some(renewal) = renewal else {
+            return schedule;
+        };
+        schedule.failures = renewal.failures;
+        schedule.retry = chrono::DateTime::parse_from_rfc3339(&renewal.retry)
+            .ok()
+            .map(SystemTime::from)
+            .filter(|retry| *retry > now)
+            .map(|retry| retry.min(now + LONGEST_HINT));
+        schedule
+    }
+
     /// When the next try is due: at once with no certificate in hand, at its
-    /// retry time after a failure, else inside ARI's window, or at half the
-    /// certificate's life without one.
+    /// retry time after a failure, else inside ARI's window where it is safe,
+    /// or at half the certificate's life without one; never before the
+    /// certificate has been held [`Self::fresh`].
     fn due(
         &self,
         now: SystemTime,
@@ -496,35 +748,53 @@ impl Schedule {
         let Some(held) = held else {
             return now;
         };
-        let (start, end) = window.unwrap_or_else(|| {
-            let half = held
-                .not_after
-                .duration_since(held.not_before)
-                .unwrap_or_default()
-                / 2;
-            (held.not_before + half, held.not_before + half)
-        });
-        start
+        let (start, end) = window
+            .and_then(|window| held.safe_window(window))
+            .unwrap_or_else(|| {
+                let half = held
+                    .not_after
+                    .duration_since(held.not_before)
+                    .unwrap_or_default()
+                    / 2;
+                (held.not_before + half, held.not_before + half)
+            });
+        let due = start
             + end
                 .duration_since(start)
                 .unwrap_or_default()
-                .mul_f64(self.pick)
+                .mul_f64(self.pick);
+        due.max(held.not_before + self.fresh)
     }
 
     /// A try failed at `now`: when it is tried again, and whether the failure
-    /// is new enough to log. `jitter` (0 to 1) takes up to half off the wait.
-    fn failed(&mut self, failure: &Failure, now: SystemTime, jitter: f64) -> bool {
+    /// is new enough to log. The wait doubles from [`FIRST_RETRY`] to
+    /// [`SLOWEST`], and `jitter` (0 to 1) adds up to half again; a
+    /// Retry-After `hint` from Let's Encrypt that is later is kept to instead,
+    /// up to [`LONGEST_HINT`].
+    fn failed(
+        &mut self,
+        failure: &Failure,
+        now: SystemTime,
+        jitter: f64,
+        hint: Option<SystemTime>,
+    ) -> bool {
         self.failures = self.failures.saturating_add(1);
         let doubled = FIRST_RETRY.saturating_mul(1 << self.failures.saturating_sub(1).min(16));
-        let wait = doubled.min(SLOWEST).mul_f64(1.0 - jitter / 2.0);
-        self.retry = Some(now + wait);
+        let wait = doubled
+            .min(SLOWEST)
+            .mul_f64(1.0 + jitter.clamp(0.0, 1.0) / 2.0);
+        let mut retry = now + wait;
+        if let Some(hint) = hint {
+            retry = retry.max(hint.min(now + LONGEST_HINT));
+        }
+        self.retry = Some(retry);
         let new = self.said.as_ref() != Some(failure);
         self.said = Some(failure.clone());
         new
     }
 
     fn succeeded(&mut self, pick: f64) {
-        *self = Self::new(pick);
+        *self = Self::new(pick, self.fresh);
     }
 }
 
@@ -535,6 +805,122 @@ fn random_fraction() -> f64 {
     bits as f64 / (1_u64 << 53) as f64
 }
 
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+type Answer = http::Response<UnsyncBoxBody<Bytes, BoxError>>;
+type Sending = Pin<Box<dyn Future<Output = Result<Answer, BoxError>> + Send>>;
+
+/// How requests reach the ACME server: HTTPS from this machine, or a test's
+/// server in the same process.
+pub(super) trait Transport: Send + Sync + 'static {
+    fn send(&self, request: http::Request<BodyWrapper<Bytes>>) -> Sending;
+}
+
+type Https = hyper_util::client::legacy::Client<
+    hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>,
+    BodyWrapper<Bytes>,
+>;
+
+impl Transport for Https {
+    fn send(&self, request: http::Request<BodyWrapper<Bytes>>) -> Sending {
+        let sent = self.request(request);
+        Box::pin(async move {
+            let answer = sent.await?;
+            Ok(answer.map(|body| body.map_err(BoxError::from).boxed_unsync()))
+        })
+    }
+}
+
+/// instant-acme's client, as its own default is, HTTPS only and verified
+/// by the platform, or by `root` alone for a test's server.
+fn https(root: Option<&Path>) -> Result<Https, Failure> {
+    let unusable = |error: String| {
+        Failure::new(
+            "Let's Encrypt could not be reached",
+            CHECK_LOG,
+            format!("the HTTPS client could not be made: {error}"),
+        )
+    };
+    let builder = hyper_rustls::HttpsConnectorBuilder::new();
+    let builder = match root {
+        Some(root) => {
+            let der =
+                CertificateDer::from_pem_file(root).map_err(|error| unusable(error.to_string()))?;
+            let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+            roots
+                .add(der)
+                .map_err(|error| unusable(error.to_string()))?;
+            builder.with_tls_config(
+                tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
+                    tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .map_err(|error| unusable(error.to_string()))?
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+            )
+        }
+        None => builder
+            .try_with_platform_verifier()
+            .map_err(|error| unusable(error.to_string()))?,
+    };
+    Ok(
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build(builder.https_only().enable_http1().enable_http2().build()),
+    )
+}
+
+/// The client instant-acme is given: each answer must begin within
+/// [`REQUEST_WAIT`] and hold at most [`ANSWER_LIMIT`] bytes, and a
+/// Retry-After on a rate limit or an unavailable server is kept in `hint`
+/// for the schedule.
+struct Bounded {
+    transport: Arc<dyn Transport>,
+    hint: Arc<Mutex<Option<SystemTime>>>,
+}
+
+impl HttpClient for Bounded {
+    fn request(
+        &self,
+        request: http::Request<BodyWrapper<Bytes>>,
+    ) -> Pin<Box<dyn Future<Output = Result<BytesResponse, instant_acme::Error>> + Send>> {
+        let sent = self.transport.send(request);
+        let hint = self.hint.clone();
+        Box::pin(async move {
+            let answer = tokio::time::timeout(REQUEST_WAIT, sent)
+                .await
+                .map_err(|_| {
+                    instant_acme::Error::Other(
+                        format!("no answer within {} seconds", REQUEST_WAIT.as_secs()).into(),
+                    )
+                })?
+                .map_err(instant_acme::Error::Other)?;
+            if matches!(answer.status().as_u16(), 429 | 503)
+                && let Some(at) = retry_after(answer.headers(), SystemTime::now())
+            {
+                *lock(&hint) = Some(at);
+            }
+            Ok(BytesResponse::from(
+                answer.map(|body| Limited::new(body, ANSWER_LIMIT)),
+            ))
+        })
+    }
+}
+
+/// A Retry-After header: seconds, or an HTTP date.
+fn retry_after(headers: &http::HeaderMap, now: SystemTime) -> Option<SystemTime> {
+    let value = headers
+        .get(http::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(now + Duration::from_secs(seconds));
+    }
+    chrono::DateTime::parse_from_rfc2822(value)
+        .ok()
+        .map(SystemTime::from)
+}
+
 /// The desk's certificate keeper, run for as long as it serves.
 pub(super) struct Renewer {
     acme: LetsEncrypt,
@@ -542,6 +928,15 @@ pub(super) struct Renewer {
     dir: PathBuf,
     challenges: Arc<Challenges>,
     provider: Arc<CryptoProvider>,
+    /// A test's ACME server; none for HTTPS.
+    transport: Option<Arc<dyn Transport>>,
+    /// The last Retry-After a rate limit or an unavailable server gave.
+    hint: Arc<Mutex<Option<SystemTime>>>,
+    /// Why the certificate kept here was last refused, said once.
+    refused: Option<String>,
+    /// [`TRY_WAIT`]; a test's own is shorter than one request's
+    /// [`REQUEST_WAIT`], so a stall is ended by the whole try's deadline.
+    try_wait: Duration,
 }
 
 impl Renewer {
@@ -565,6 +960,10 @@ impl Renewer {
             dir,
             challenges,
             provider,
+            transport: None,
+            hint: Arc::default(),
+            refused: None,
+            try_wait: TRY_WAIT,
         })
     }
 
@@ -572,25 +971,83 @@ impl Renewer {
         self.dir.join(CERTIFICATE)
     }
 
-    pub(super) async fn run(self, cancel: CancellationToken) {
+    pub(super) fn served(&self) -> PathBuf {
+        self.dir.join(SERVED)
+    }
+
+    pub(super) fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// The certificate kept here, if it can be served now for this name; a
+    /// kept file that cannot is as good as none, and is replaced.
+    fn held(&mut self, now: SystemTime) -> Option<Held> {
+        let path = self.certificate();
+        let read = read_kept(&path, certificate::PEM_LIMIT, true)
+            .map_err(|error| format!("could not be read: {error}"))
+            .and_then(|pem| certificate::usable(&pem, &self.provider, now, &self.name));
+        match read {
+            Ok(pair) => {
+                self.refused = None;
+                Held::parse(pair.end_entity_cert().ok()?)
+            }
+            Err(why) => {
+                if path.exists() && self.refused.as_ref() != Some(&why) {
+                    eprintln!(
+                        "[remote] Let's Encrypt: the certificate kept in {} {why}, so a new one is asked for",
+                        path.display()
+                    );
+                }
+                self.refused = Some(why);
+                None
+            }
+        }
+    }
+
+    pub(super) async fn run(mut self, cancel: CancellationToken) {
         eprintln!(
-            "[remote] Let's Encrypt: this server gets and renews its own certificate for {}, checked on port 443. Choosing --tls letsencrypt accepts Let's Encrypt's subscriber agreement ({AGREEMENT}); no email address is sent.",
+            "[remote] Let's Encrypt: this server gets and renews its own certificate for {}, checked on port 443. Choosing --tls letsencrypt accepts Let's Encrypt's subscriber agreement ({AGREEMENT}); no email address is sent; the certificate, and so this address, is published in public certificate logs.",
             self.name.text()
         );
-        let mut schedule = Schedule::new(random_fraction());
+        let renewal = read_kept(&self.dir.join(RENEWAL), KEPT_LIMIT, true)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Renewal>(&bytes).ok());
+        let mut schedule = Schedule::restore(
+            renewal.as_ref(),
+            SystemTime::now(),
+            random_fraction(),
+            self.acme.fresh,
+        );
         let mut account = None;
+        let mut ari_said = false;
         loop {
             let now = SystemTime::now();
-            let held = Held::read(&self.certificate(), now);
+            let held = self.held(now);
             let mut recheck = None;
             let window = match (&held, schedule.retry) {
                 (Some(held), None) => {
-                    self.window(&mut account, held)
-                        .await
-                        .map(|(window, again)| {
+                    match tokio::select! {
+                        () = cancel.cancelled() => return,
+                        asked = self.renewal_window(&mut account, held) => asked,
+                    } {
+                        Ok(Some((window, again))) => {
+                            ari_said = false;
                             recheck = Some(now + again.clamp(RECHECK.0, RECHECK.1));
-                            window
-                        })
+                            Some(window)
+                        }
+                        Ok(None) => None,
+                        Err(failure) => {
+                            let why = failure.detail;
+                            if !ari_said {
+                                eprintln!(
+                                    "[remote] Let's Encrypt: its renewal information could not be read ({why}); renewing at half the certificate's life meanwhile and asking again within the hour"
+                                );
+                                ari_said = true;
+                            }
+                            recheck = Some(now + RECHECK.0);
+                            None
+                        }
+                    }
                 }
                 _ => None,
             };
@@ -605,7 +1062,7 @@ impl Renewer {
             }
             let tried = tokio::select! {
                 () = cancel.cancelled() => return,
-                tried = self.obtain(&mut account, held.as_ref()) => tried,
+                tried = self.attempt(&mut account, held.as_ref()) => tried,
             };
             match tried {
                 Ok(until) => {
@@ -619,7 +1076,8 @@ impl Renewer {
                 }
                 Err(failure) => {
                     let now = SystemTime::now();
-                    let new = schedule.failed(&failure, now, random_fraction());
+                    let hint = lock(&self.hint).take();
+                    let new = schedule.failed(&failure, now, random_fraction(), hint);
                     let retry = schedule.retry.unwrap_or(now);
                     let retry = chrono::DateTime::<chrono::Utc>::from(retry).to_rfc3339();
                     if new {
@@ -632,6 +1090,7 @@ impl Renewer {
                         problem: failure.what,
                         check: failure.check.into(),
                         retry,
+                        failures: schedule.failures,
                     };
                     if let Ok(bytes) = serde_json::to_vec(&renewal) {
                         let _ = atomic_write(&self.dir.join(RENEWAL), &bytes);
@@ -641,77 +1100,153 @@ impl Renewer {
         }
     }
 
-    /// The account, loaded from its file or registered with no contact.
+    /// ARI's window for `held`, given [`ARI_WAIT`]: a server that has not
+    /// answered by then has failed to.
+    async fn renewal_window(
+        &self,
+        account: &mut Option<Account>,
+        held: &Held,
+    ) -> Result<Option<((SystemTime, SystemTime), Duration)>, Failure> {
+        tokio::time::timeout(ARI_WAIT, self.window(account, held))
+            .await
+            .unwrap_or_else(|_| {
+                Err(Failure::timed_out(
+                    "asking for renewal information",
+                    ARI_WAIT,
+                ))
+            })
+    }
+
+    /// One try, given [`TRY_WAIT`]: one that has not finished by then is
+    /// stopped, which withdraws its challenge, and has failed. The
+    /// Retry-After it is given, if any, is left in `hint`.
+    async fn attempt(
+        &self,
+        account: &mut Option<Account>,
+        held: Option<&Held>,
+    ) -> Result<SystemTime, Failure> {
+        *lock(&self.hint) = None;
+        tokio::time::timeout(self.try_wait, self.obtain(account, held))
+            .await
+            .unwrap_or_else(|_| Err(Failure::timed_out("the try", self.try_wait)))
+    }
+
+    /// The client for one account: HTTPS, or a test's server.
+    fn builder(&self) -> Result<AccountBuilder, Failure> {
+        let transport: Arc<dyn Transport> = match &self.transport {
+            Some(transport) => transport.clone(),
+            None => Arc::new(https(self.acme.root.as_deref())?),
+        };
+        Ok(Account::builder_with_http(Box::new(Bounded {
+            transport,
+            hint: self.hint.clone(),
+        })))
+    }
+
+    /// The account, loaded from its file or registered with no contact. A
+    /// saved account for another ACME server is never used: one is
+    /// registered with this one in its place.
     async fn account(&self, account: &mut Option<Account>) -> Result<Account, Failure> {
         if let Some(account) = account {
             return Ok(account.clone());
         }
-        // instant-acme's client takes rustls's process default, which a
-        // relay-only server, opening no desk, has not chosen yet.
+        // The HTTPS client takes rustls's process default for the platform's
+        // verifier, which a relay-only server, opening no desk, has not
+        // chosen yet.
         crate::desk::install_crypto_provider();
-        let builder = match &self.acme.root {
-            Some(root) => Account::builder_with_root(root)?,
-            None => Account::builder()?,
-        };
         let path = self.dir.join(ACCOUNT);
-        let loaded = match fs::read(&path) {
+        let saved = match read_kept(&path, KEPT_LIMIT, true) {
             Ok(bytes) => {
-                let credentials: AccountCredentials =
-                    serde_json::from_slice(&bytes).map_err(|error| {
-                        Failure::new(
-                            "The Let's Encrypt account file could not be read",
-                            CHECK_LOG,
-                            format!("{}: {error}", path.display()),
-                        )
-                    })?;
-                builder.from_credentials(credentials).await?
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let contact: [&str; 0] = [];
-                let (account, credentials) = builder
-                    .create(
-                        &NewAccount {
-                            contact: &contact,
-                            terms_of_service_agreed: true,
-                            only_return_existing: false,
-                        },
-                        self.acme.directory.clone(),
-                        None,
-                    )
-                    .await?;
-                let bytes = serde_json::to_vec(&credentials).map_err(|error| {
+                let unreadable = |error: serde_json::Error| {
                     Failure::new(
-                        "The account could not be kept",
+                        "The Let's Encrypt account file could not be read",
                         CHECK_LOG,
-                        error.to_string(),
+                        format!("{}: {error}", path.display()),
                     )
-                })?;
-                atomic_write(&path, &bytes).map_err(kept("account"))?;
-                account
+                };
+                let value: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(unreadable)?;
+                let directory = value
+                    .get("directory")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+                if directory.as_deref() == Some(self.acme.directory.as_str()) {
+                    Some(serde_json::from_value::<AccountCredentials>(value).map_err(unreadable)?)
+                } else {
+                    eprintln!(
+                        "[remote] Let's Encrypt: the saved account is for {}, not {}; registering a new one there",
+                        directory
+                            .as_deref()
+                            .unwrap_or("an ACME server it does not name"),
+                        self.acme.directory
+                    );
+                    None
+                }
             }
-            Err(error) => return Err(kept("account")(error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(Failure::new(
+                    "The Let's Encrypt account file could not be read",
+                    CHECK_LOG,
+                    format!("{}: {error}", path.display()),
+                ));
+            }
+        };
+        let loaded = if let Some(credentials) = saved {
+            self.builder()?.from_credentials(credentials).await?
+        } else {
+            let contact: [&str; 0] = [];
+            let (account, credentials) = self
+                .builder()?
+                .create(
+                    &NewAccount {
+                        contact: &contact,
+                        terms_of_service_agreed: true,
+                        only_return_existing: false,
+                    },
+                    self.acme.directory.clone(),
+                    None,
+                )
+                .await?;
+            let bytes = serde_json::to_vec(&credentials).map_err(|error| {
+                Failure::new(
+                    "The account could not be kept",
+                    CHECK_LOG,
+                    error.to_string(),
+                )
+            })?;
+            atomic_write(&path, &bytes).map_err(kept("account"))?;
+            account
         };
         *account = Some(loaded.clone());
         Ok(loaded)
     }
 
-    /// ARI's suggested window for `held` and when to ask again, or none
-    /// where the server has no renewal information or could not say.
+    /// ARI's suggested window for `held` and when to ask again, none where
+    /// the certificate has no ARI id or the server has no renewal
+    /// information, or why it could not say.
     async fn window(
         &self,
         account: &mut Option<Account>,
         held: &Held,
-    ) -> Option<((SystemTime, SystemTime), Duration)> {
-        let id = held.id.as_ref()?;
-        let account = self.account(account).await.ok()?;
-        let (info, again) = account.renewal_info(id).await.ok()?;
-        let window = info.suggested_window;
-        Some(((window.start.into(), window.end.into()), again))
+    ) -> Result<Option<((SystemTime, SystemTime), Duration)>, Failure> {
+        let Some(id) = held.id.as_ref() else {
+            return Ok(None);
+        };
+        let account = self.account(account).await?;
+        match account.renewal_info(id).await {
+            Ok((info, again)) => {
+                let window = info.suggested_window;
+                Ok(Some(((window.start.into(), window.end.into()), again)))
+            }
+            Err(instant_acme::Error::Unsupported(_)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// One try: an order for the name, its challenge answered on the
-    /// listener, and the certificate written in place of the one held.
-    /// Returns when the new certificate stops being valid.
+    /// listener, and the certificate written in place of the one held once
+    /// it is checked. Returns when the new certificate stops being valid.
     async fn obtain(
         &self,
         account: &mut Option<Account>,
@@ -727,13 +1262,19 @@ impl Renewer {
             }
         };
         // A renewal ARI knows about is exempt from Let's Encrypt's rate
-        // limits. A server without ARI, or one that will not take this
-        // certificate as replaced, is asked again without it.
+        // limits. Only a refusal of the replacement itself is asked again
+        // without it (see `replacement_refused`).
         let replacing = held.and_then(|held| held.id.clone());
         let mut order = match replacing {
             Some(id) => match account.new_order(&new().replaces(id)).await {
                 Ok(order) => order,
-                Err(_) => account.new_order(&new()).await?,
+                Err(error) if replacement_refused(&error) => {
+                    eprintln!(
+                        "[remote] Let's Encrypt: it would not take this order as the certificate's replacement ({error}); ordering a new certificate instead"
+                    );
+                    account.new_order(&new()).await?
+                }
+                Err(error) => return Err(error.into()),
             },
             None => account.new_order(&new()).await?,
         };
@@ -784,10 +1325,26 @@ impl Renewer {
         }
         let key = order.finalize().await?;
         let chain = order.poll_certificate(&waiting).await?;
-        let leaf = CertificateDer::pem_slice_iter(chain.as_bytes())
-            .next()
-            .and_then(Result::ok)
-            .and_then(|leaf| Held::parse(&leaf))
+        // Checked whole, in the bytes that are then written, before they
+        // replace the certificate being served.
+        let pair = format!("{}\n{key}", chain.trim_end());
+        let served = certificate::usable(
+            pair.as_bytes(),
+            &self.provider,
+            SystemTime::now(),
+            &self.name,
+        )
+        .map_err(|why| {
+            Failure::new(
+                "Let's Encrypt sent a certificate this server cannot use",
+                CHECK_LOG,
+                format!("the certificate it sent {why}"),
+            )
+        })?;
+        let leaf = served
+            .end_entity_cert()
+            .ok()
+            .and_then(|leaf| Held::parse(leaf))
             .ok_or_else(|| {
                 Failure::new(
                     "Let's Encrypt sent a certificate that could not be read",
@@ -795,7 +1352,6 @@ impl Renewer {
                     "the chain has no certificate this server can parse",
                 )
             })?;
-        let pair = format!("{}\n{key}", chain.trim_end());
         atomic_write(&self.certificate(), pair.as_bytes()).map_err(kept("certificate"))?;
         Ok(leaf.not_after)
     }
@@ -823,21 +1379,50 @@ async fn why_invalid(order: &mut Order) -> Failure {
     )
 }
 
-/// Makes `dir` the desk's user's alone, as the room is.
+/// Makes `dir` the desk's user's alone, as the room is: made with mode 0700
+/// when it is new, so it is never open to anyone else even for a moment;
+/// and when it is already there, a directory of this user's, not a link,
+/// closed to anyone else through a handle that does not follow links.
 fn private_directory(dir: &Path) -> io::Result<()> {
-    match fs::create_dir(dir) {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(dir) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
     }
-    check_private_path(dir)?;
-    if !dir.is_dir() {
-        return Err(io::Error::other("it is not a directory"));
-    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(dir)
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("it is not a directory ({error})"))
+            })?;
+        let metadata = handle.metadata()?;
+        // SAFETY: geteuid takes no arguments and cannot fail.
+        if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "it is not a directory of this user's",
+            ));
+        }
+        if metadata.mode() & 0o077 != 0 {
+            handle.set_permissions(fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        crate::credentials::check_private_path(dir)?;
+        if !dir.is_dir() {
+            return Err(io::Error::other("it is not a directory"));
+        }
     }
     Ok(())
 }

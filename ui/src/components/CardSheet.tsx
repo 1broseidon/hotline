@@ -51,7 +51,7 @@ function Block({ block }: { block: CardBlock }): ReactNode {
 			return <div className="card-text">{block.text}</div>;
 		case "badge":
 			return (
-				<div className="card-badge">
+				<div className="card-badge" data-tone={block.tone}>
 					{block.text}
 					{block.sub !== undefined && <small> {block.sub}</small>}
 				</div>

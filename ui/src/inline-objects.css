@@ -604,24 +604,48 @@
 		color: var(--ink-2);
 		overflow-wrap: break-word;
 	}
+	/* A badge is one quiet line by itself, and stands at the top right on two
+	 * lines only beside a title. It is neutral unless the teammate gives it a
+	 * tone: amber for what is due or wrong, the accent for what went well. */
 	.card-badge {
-		float: right;
-		max-width: 50%;
-		margin: 0 0 4px 12px;
-		padding: 6px 10px;
-		border-radius: var(--radius-card);
+		display: inline-flex;
+		max-width: 100%;
+		align-items: baseline;
+		gap: 6px;
+		padding: 3px 8px;
+		border-radius: var(--radius-control);
+		background: var(--fill-active);
+		color: var(--ink-2);
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+	.card-badge[data-tone="warn"] {
 		background: var(--warn-soft);
 		color: var(--warn-ink);
-		font-weight: 600;
-		text-align: center;
+	}
+	.card-badge[data-tone="up"] {
+		background: var(--accent-soft);
+		color: var(--accent-ink);
 	}
 	.card-badge small {
-		display: block;
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
 		line-height: var(--text-xs--line-height);
 		font-weight: 400;
 		letter-spacing: 0.04em;
+	}
+	.card-badge:has(+ .card-title) {
+		display: block;
+		float: right;
+		max-width: 50%;
+		margin: 0 0 4px 12px;
+		padding: 6px 10px;
+		border-radius: var(--radius-card);
+		font-weight: 600;
+		text-align: center;
+	}
+	.card-badge:has(+ .card-title) small {
+		display: block;
 	}
 	.card-value {
 		font-size: var(--text-xl);
@@ -665,7 +689,7 @@
 			--figures: 2;
 			row-gap: 12px;
 		}
-		.card-figures[data-count="4"] > .card-figure-item:nth-child(3) {
+		.md .card-body .card-figures[data-count="4"] > .card-figure-item:nth-child(3) {
 			padding-left: 0;
 			border-left: 0;
 		}
@@ -676,7 +700,7 @@
 		flex-direction: column;
 		padding-right: 12px;
 	}
-	.card-figure-item + .card-figure-item {
+	.md .card-body .card-figure-item + .card-figure-item {
 		padding-left: 12px;
 		border-left: var(--hairline) solid var(--line);
 	}
@@ -798,7 +822,7 @@
 	.card-column-value small {
 		font-size: var(--text-sm);
 	}
-	.md .card-column-lines {
+	.md .card-body .card-column-lines {
 		margin-top: 8px;
 		padding-top: 8px;
 		border-top: var(--hairline) solid var(--line);

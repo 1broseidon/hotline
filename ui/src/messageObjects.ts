@@ -169,7 +169,7 @@ type Column = { name: string; value: string; unit?: string | undefined; lines: s
 
 export type CardBlock =
 	| { type: "title"; text: string }
-	| { type: "badge"; text: string; sub?: string | undefined }
+	| { type: "badge"; text: string; sub?: string | undefined; tone?: "up" | "warn" | undefined }
 	| { type: "figure"; value: string; unit?: string | undefined; label?: string | undefined }
 	| { type: "figures"; items: Figure[] }
 	| { type: "text"; text: string }
@@ -242,7 +242,8 @@ function blockOf(raw: unknown): CardBlock | null {
 		}
 		case "badge": {
 			const words = text(raw["text"], short);
-			return words === undefined ? null : { type: "badge", text: words, sub: text(raw["sub"], short) };
+			const tone = raw["tone"] === "up" || raw["tone"] === "warn" ? raw["tone"] : undefined;
+			return words === undefined ? null : { type: "badge", text: words, sub: text(raw["sub"], short), tone };
 		}
 		case "figure": {
 			const value = text(raw["value"], short);

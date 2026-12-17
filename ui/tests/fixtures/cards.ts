@@ -145,7 +145,7 @@ export const TUITION = [
 		detail: "Primrose",
 		blocks: [
 			{ type: "title", text: "Primrose tuition, December" },
-			{ type: "badge", text: "Dec 15", sub: "tomorrow" },
+			{ type: "badge", text: "Dec 15", sub: "tomorrow", tone: "warn" },
 			{ type: "figure", value: "$664.50", label: "second half" },
 			{ type: "text", text: "First half paid Dec 2. The second has not posted yet." },
 			{ type: "progress", value: 0.5, left: "$664.50 paid", right: "$1,329 total" },

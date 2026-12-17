@@ -113,6 +113,8 @@ describe("a card", () => {
 		expect(parseCard(inside(DISK))?.blocks.map((block) => block.type)).toEqual(["figure", "progress", "rows"]);
 		expect(parseCard(inside(PLANS))?.blocks.map((block) => block.type)).toEqual(["columns", "text"]);
 		expect(parseCard(inside(TUITION))?.blocks.map((block) => block.type)).toEqual(["title", "badge", "figure", "text", "progress"]);
+		expect(parseCard(inside(TUITION))?.blocks.find((block) => block.type === "badge")).toEqual({ type: "badge", text: "Dec 15", sub: "tomorrow", tone: "warn" });
+		expect(parseCard('{"blocks":[{"type":"badge","text":"Passed","tone":"loud"}]}')?.blocks[0]).toEqual({ type: "badge", text: "Passed", sub: undefined, tone: undefined });
 		const checks = parseCard(inside(CHECKS))!;
 		expect(checks.label).toBe("Checks");
 		expect(checks.detail).toBe("Beta 7 candidate · today 13:12");

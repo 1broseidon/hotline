@@ -120,6 +120,9 @@ ring = "0.17"
 snow = "0.10"
 rcgen = "0.14"
 tokio-rustls = "0.26"
+# A served certificate's dates and issuer (`remote/certificate.rs`). The
+# version the voice engine's DTLS already builds, so nothing new is compiled.
+x509-parser = "0.16"
 hyper = { version = "1", features = ["server", "client", "http1"] }
 # The desk shell's key proxy checks an upstream against the web roots built
 # into the binary, never the machine's own store (`keyproxy`).

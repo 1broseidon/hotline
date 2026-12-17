@@ -175,6 +175,11 @@ fn serve(
             .map_err(|error| format!("SIGTERM could not be watched: {error}"))?;
         let mut interrupt = signal(SignalKind::interrupt())
             .map_err(|error| format!("SIGINT could not be watched: {error}"))?;
+        let tls_cert = options
+            .tls_cert
+            .as_ref()
+            .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()))
+            .map(|path| path.display().to_string());
         let served = Served {
             agents: capabilities.agents,
             options,
@@ -203,6 +208,7 @@ fn serve(
                     .into_iter()
                     .map(str::to_owned)
                     .collect(),
+                tls_cert,
             },
         )
         .map_err(|error| format!("door.json could not be written: {error}"))?;

@@ -1,13 +1,7 @@
 //! A served desk retries exactly the operator's named socket, never a fallback.
 use super::*;
 use std::{net::SocketAddr, time::Duration};
-use tokio_rustls::{
-    TlsAcceptor,
-    rustls::{
-        self,
-        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
-    },
-};
+use tokio_rustls::{TlsAcceptor, rustls};
 
 #[derive(Clone)]
 pub struct ServeOptions {
@@ -107,19 +101,13 @@ impl Remote {
 
     fn served_tls(&self, options: &ServeOptions) -> Result<TlsAcceptor, String> {
         if let (Some(cert), Some(key)) = (&options.tls_cert, &options.tls_key) {
-            let certificates = CertificateDer::pem_slice_iter(&fs::read(cert).map_err(message)?)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(message)?;
-            let key =
-                PrivateKeyDer::from_pem_slice(&fs::read(key).map_err(message)?).map_err(message)?;
-            let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::aws_lc_rs::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(message)?
-            .with_no_client_auth()
-            .with_single_cert(certificates, key)
-            .map_err(message)?;
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let files = certificate::FileCertificate::load(cert, key, provider.clone())?;
+            let config = rustls::ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(message)?
+                .with_no_client_auth()
+                .with_cert_resolver(Arc::new(files));
             return Ok(TlsAcceptor::from(Arc::new(config)));
         }
         let url = url::Url::parse(&options.public_url).map_err(message)?;

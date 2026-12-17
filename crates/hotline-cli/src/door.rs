@@ -36,6 +36,10 @@ pub struct DoorFile {
     /// there was a choice, which ran both.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// The PEM certificate `serve` was given with --tls-cert, so `status`
+    /// can say when it runs out. Absent for the server's own certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_cert: Option<String>,
 }
 
 pub fn path(root: &Path) -> PathBuf {
@@ -211,6 +215,9 @@ pub fn status(room: &Room) -> ExitCode {
     if !door.capabilities.is_empty() {
         println!("  runs    {}", door.capabilities.join(", "));
     }
+    if let Some(path) = &door.tls_cert {
+        certificate_status(Path::new(path), std::time::SystemTime::now());
+    }
     if !door.capabilities.is_empty() && !door.capabilities.iter().any(|name| name == "agents") {
         return relay_status(&door);
     }
@@ -274,6 +281,55 @@ fn relay_status(door: &DoorFile) -> ExitCode {
     }
 }
 
+/// Within this much of its end a certificate is a warning: Let's Encrypt's
+/// six-day certificates are renewed with about three days left, so a
+/// certificate this close has missed at least one renewal.
+const CERTIFICATE_WARNING: Duration = Duration::from_hours(48);
+
+fn certificate_status(path: &Path, now: std::time::SystemTime) {
+    for line in certificate_lines(path, now) {
+        println!("{line}");
+    }
+}
+
+fn certificate_lines(path: &Path, now: std::time::SystemTime) -> Vec<String> {
+    let summary = match hotline_core::remote::certificate::describe(path) {
+        Ok(summary) => summary,
+        Err(why) => {
+            return vec![format!(
+                "  ! The certificate in {} could not be read: {why}",
+                path.display()
+            )];
+        }
+    };
+    let Ok(left) = summary.expires.duration_since(now) else {
+        return vec![
+            format!("  tls     {} · expired", summary.issuer),
+            format!(
+                "  ! The certificate in {} has expired, so phones refuse this server.",
+                path.display()
+            ),
+        ];
+    };
+    let hours = left.as_secs() / 3600;
+    let within = if hours < 48 {
+        format!("{hours} hours")
+    } else {
+        format!("{} days", hours / 24)
+    };
+    let mut lines = vec![format!(
+        "  tls     {} · expires in {within}",
+        summary.issuer
+    )];
+    if left < CERTIFICATE_WARNING {
+        lines.push(format!(
+            "  ! The certificate in {} expires in {within}. Check its renewal: sudo certbot renew --dry-run",
+            path.display()
+        ));
+    }
+    lines
+}
+
 fn describe(elapsed: chrono::TimeDelta) -> String {
     let minutes = elapsed.num_minutes().max(0);
     match minutes {
@@ -320,5 +376,34 @@ pub fn wire(room: &Room, cmd: &str) -> ExitCode {
             eprintln!("{problem}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn status_says_when_a_file_certificate_runs_out_and_warns_two_days_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fullchain.pem");
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+        let expires = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+        params.not_after = expires.into();
+        fs::write(&path, params.self_signed(&key).unwrap().pem()).unwrap();
+        let before = |hours: u64| expires - Duration::from_hours(hours);
+        let lines = certificate_lines(&path, before(5 * 24 + 3));
+        assert_eq!(lines, ["  tls     self-signed · expires in 5 days"]);
+        let lines = certificate_lines(&path, before(47));
+        assert_eq!(lines[0], "  tls     self-signed · expires in 47 hours");
+        assert!(lines[1].starts_with("  ! The certificate in "), "{lines:?}");
+        assert!(lines[1].contains("expires in 47 hours"), "{lines:?}");
+        let lines = certificate_lines(&path, expires + Duration::from_secs(1));
+        assert_eq!(lines[0], "  tls     self-signed · expired");
+        assert!(lines[1].contains("has expired"), "{lines:?}");
+        let lines = certificate_lines(&dir.path().join("missing.pem"), SystemTime::now());
+        assert!(lines[0].contains("could not be read"), "{lines:?}");
     }
 }

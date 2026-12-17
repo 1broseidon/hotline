@@ -5,6 +5,7 @@ mod attachments;
 mod backoff;
 pub mod bridge;
 mod browser_screen;
+pub mod certificate;
 mod channel;
 pub mod client;
 pub mod floor;

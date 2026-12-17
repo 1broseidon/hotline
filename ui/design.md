@@ -450,7 +450,8 @@ transition and animation, and holds the mark still.
   from one speaker tightens the corners that face each other. A reply
   arrives paced, as a few bubbles in one run. Length is the agent's to
   keep down, not the window's to fold: a long reply is a long bubble,
-  and the fix is the prompt, not a card. Under a reply is one quiet line
+  and the fix is the prompt, not a card; only text written to be copied
+  out is an object, a draft, on a sheet. Under a reply is one quiet line
   of what the turn left behind, in the teammate's words — sent, made,
   changed, still open, yours to do, a failure first in red — then the
   sites of the web pages it opened, then how long it took; a turn that
@@ -501,8 +502,8 @@ transition and animation, and holds the mark still.
   so hover and keyboard focus are the hover fill and nothing rings, and a
   screen reader hears it as "Said on the call" before the words. It is a
   transcript, not speech: no bubble, no plane, no accent.
-- Message objects: a table, a block of code and a diagram sit on one
-  sheet sunk into the bubble (`--sheet`), never a card in a card: a head
+- Message objects: a table, a block of code, a diagram, a draft and a
+  card sit on one sheet sunk into the bubble (`--sheet`), never a card in a card: a head
   naming it in the instrument face, its keys joining the bubble's one
   toolbar, the object under it. Table rows are plain, divided by
   hairlines, with no fill. A quote has a neutral edge; only a warning or
@@ -515,7 +516,24 @@ transition and animation, and holds the mark still.
   Until a diagram has been drawn its source stands in its place; once
   its size is known, an empty box of exactly that size does while its
   picture is made again (another palette, a picture let go), so nothing
-  around it moves when the picture arrives.
+  around it moves when the picture arrives. A draft (```` ```draft ````)
+  is text the person copies out: the head says Draft, its kind and its
+  words, with Copy standing on it with its word; its fields (To, Subject)
+  over a hairline, a name column in the instrument face and each value a
+  press that copies it; the body at reading size on a 72ch measure that
+  never stretches. It is never split or paced: the sentence that hands it
+  over shares its bubble, and past about sixteen lines it folds as a long
+  table is cut, faded at its foot over Show all and its length, and
+  opens whole. Copy always takes the whole body as plain text. A card
+  (```` ```card ````) is an object read at a glance, from blocks the
+  teammate fills and the window draws: a title, a badge (the warn wash,
+  at the body's top right), a figure or two to four in a row on
+  hairlines (20/26 tabular, a change line in the instrument face, accent
+  ink up, warn ink for a warning), a sentence, a share as a 6px bar,
+  rows, and up to three columns in rings, the pick by its accent edge and
+  the word Pick. Every string is drawn as text, and a card the window
+  cannot draw is its source, as code. Its figures, rows and columns go to
+  the bubble's Copy as tab-separated lines; no block acts yet.
 - The open view (docs/design/open-view.html): an object opens as a pane
   in the conversation's place, the rail beside it, never a float over it.
   It wears the 40px band with no line under it: ← back (Esc too, focus
@@ -591,6 +609,15 @@ there is one, and never in the row.
   or a shadow other than the float.
 
 ## Log
+
+- 2026-12-17 Drafts and cards (feat/cards, from the mock-up George approved
+  that day, mocks/cards/cards.html): two fence languages drawn on the
+  message's sheet, `draft` and `card`, read in `messageObjects.ts`. The
+  draft amends the speech rule above: text written to be copied out is an
+  object, not a long bubble, and joins the sentence that hands it over
+  (pacing). The mock-up's 24 and 28px figures are 20/26, the largest
+  size there is. Rules added in `inline-objects.css` (draft, card, keys
+  that stand on a head with their words), made of tokens.
 
 - 2026-12-14 Archived (feat/archive-teammate): the fold at the rail's foot,
   the read-only conversation with its Restore bar, Archive ahead of Remove

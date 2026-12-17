@@ -1469,8 +1469,10 @@
 	 * while the conversation stays pinned to its foot so the bubbles glide.
 	 * Word changes and handoffs keep the row open (StatusRow in
 	 * StatusPill.tsx). The pill fades in, and fades out as the mark goes back
-	 * to sleep. The mark is the only thing in it that moves. A line too long
-	 * for the pill ends in an ellipsis where a bubble would stop. */
+	 * to sleep. The mark is the only thing in it that moves, but for a change
+	 * of words: the width eases, the words cross-fade, and one sweep of light
+	 * crosses the new words, once (useWordMotion, wordMotion.ts). A line too
+	 * long for the pill ends in an ellipsis where a bubble would stop. */
 	/* Closed: an 18px gap between the last line and the message box. Open: its
 	 * top tucks 8px into the conversation's foot room, so the pill sits as
 	 * near the last line as a reply's own time line does. */
@@ -1488,6 +1490,10 @@
 		margin: -8px 0 10px;
 	}
 	.status-pill {
+		/* The sweep: the words come in at the voice under their own and are
+		 * lit to it as it passes. */
+		--sweep-lit: var(--ink);
+		--sweep-dim: var(--ink-2);
 		display: flex;
 		width: fit-content;
 		min-width: 0;
@@ -1546,19 +1552,58 @@
 	.status-pill .glyph .g-boom {
 		stroke: var(--raised);
 	}
+	/* The words' place: the new in the flow, the old over them while they fade,
+	 * both cut at the pill's inner edge. */
+	.status-pill-words {
+		position: relative;
+		display: flex;
+		min-width: 0;
+		overflow: hidden;
+	}
 	.status-pill-word {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.status-pill-was {
+		position: absolute;
+		top: 0;
+		left: 0;
+		white-space: nowrap;
+	}
+	.status-pill-was::before {
+		content: attr(data-words);
+	}
+	/* While the width eases, the words fill it and are cut, not ellipsed. */
+	.status-pill[data-moving] .status-pill-key,
+	.status-pill[data-moving] .status-pill-words {
+		flex-grow: 1;
+	}
+	.status-pill[data-moving] .status-pill-word {
+		text-overflow: clip;
+	}
+	/* The one sweep, its place driven by StatusPill.tsx: lit to the left of
+	 * the edge, still at the lower voice to its right. */
+	.status-pill-word[data-sweep],
+	.status-pill-was[data-sweep] {
+		background: linear-gradient(100deg, var(--sweep-lit) 42%, var(--sweep-dim) 58%) 100% 0 / 250% 100% no-repeat;
+		-webkit-background-clip: text;
+		background-clip: text;
+		-webkit-text-fill-color: transparent;
+	}
 	/* The mark alone, no words of the teammate's own: even room either side. */
 	.status-pill-key[data-bare] {
 		padding: 0 12px;
 	}
 	/* Waiting on helpers, the turn read as done: the mark rests, the words step back. */
-	.status-pill[data-resting] .status-pill-word {
+	.status-pill[data-resting] .status-pill-word,
+	.status-pill[data-resting] .status-pill-was {
 		color: var(--ink-2);
+	}
+	.status-pill[data-resting] {
+		--sweep-lit: var(--ink-2);
+		--sweep-dim: var(--ink-3);
 	}
 	/* Something needs the person: the amber the card is, and the stare. */
 	.status-pill[data-blocked] .status-pill-key {

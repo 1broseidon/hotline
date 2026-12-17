@@ -134,6 +134,30 @@ impl Trial {
         assert_eq!(self.studio.remote.work_here(Some(mode)), Ok(mode));
     }
 
+    /// Waits until Studio has nothing new to tell Home, so a roster Home
+    /// is made to hear from it holds. Studio has one more to send once it
+    /// has heard Home take dialling back: the same roster, now saying where
+    /// Home can dial it, which would put back any word a test took away. A
+    /// channel publishes before each call it sends, so once Home has
+    /// answered a call from Studio, that roster has landed before it.
+    async fn studio_has_said_all(&self) {
+        let home = id(&self.home);
+        until("Studio has heard Home take dialling back", || {
+            self.studio.room.links().takes(&home, linked::DIALS_BACK) == Some(true)
+        })
+        .await;
+        let rpc = json!({"jsonrpc":"2.0","id":Uuid::new_v4().to_string(),"method":"tools/list"});
+        let params =
+            json!({"target":home,"teammate":"bob","turn":Uuid::new_v4().to_string(),"request":rpc});
+        // Its answer, or refusal, is only the sign that it crossed.
+        let _ = self
+            .studio
+            .room
+            .links()
+            .call(&home, "federation.mcp", params)
+            .await;
+    }
+
     async fn begin(&self) -> TeammateTools {
         self.home.room.start("bob").await.unwrap();
         self.home

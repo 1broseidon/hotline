@@ -169,7 +169,12 @@ hotline serve --store file --listen 192.0.2.10:9443 \
   --public-url https://desk.example:9443 --tls self
 ```
 
-Replace the example address with this host's actual address. Wildcards,
+Replace the example address with this host's actual address. When the
+host in `--public-url` is a private address, the installer says that phones
+and other desks will reach the server only on this network or over a VPN
+into it, and at a terminal offers to put a public IP address or hostname in
+its place, keeping the port. It never looks at `--listen` for this: a cloud
+machine listens on a private address with a public one mapped to it. Wildcards,
 port zero and fallback to a different address are refused. If the address
 is late at boot, Remote waits for it without widening; the local Door stays
 available for status. `--listen` and `--public-url` are required. IPv6 uses
@@ -204,7 +209,7 @@ needs a trusted certificate of its own.
 ### A certificate for a public address
 
 The installer offers a Let's Encrypt certificate at a terminal whenever it
-sets the address phones connect to, if the host in `--public-url` is a
+sets the address phones and other desks connect to, if the host in `--public-url` is a
 public IP address or a hostname. It never asks about a private, loopback,
 link-local or CGNAT address. `--letsencrypt` asks for one without a
 terminal, and `--no-letsencrypt` declines. Saying yes installs certbot (the

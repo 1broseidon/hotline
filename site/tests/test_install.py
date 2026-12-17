@@ -1109,6 +1109,98 @@ cat "$work/hotline-certbot.timer" "$work/hotline-certbot.service"
         self.assertIn("OnCalendar=*-*-* 00,12:00:00", out)
         self.assertIn("ExecStart=/usr/bin/certbot -q renew", out)
 
+    # -- a private address for phones and other desks ---------------------------
+
+    PRIVATE = "--listen 10.0.0.250:9443 --public-url https://10.0.0.250:9443"
+    WARNING = ("Phones and other desks will reach this server at https://10.0.0.250:9443.\n"
+               "That address only works on this network, or over a VPN into it.\n"
+               "If that is how you will connect, keep it.\n")
+
+    def address_run(self, args, answers=(), tty=True, **kwargs):
+        """server() where each address question gets the next of `answers` ("" is Enter) and every other question no."""
+        queue = self.root / "answers"
+        queue.write_text("".join(f"{a}\n" for a in answers))
+        q = shlex.quote(str(queue))
+        before = f'''ask() {{
+    echo "PROMPT $1 [$2]" >>"$LOG"
+    case "$1" in
+        Address*) answer=$(sed -n 1p {q}); sed -i.x 1d {q}; [ -n "$answer" ] || answer=$2 ;;
+        *) answer=n ;;
+    esac
+}}
+'''
+        if tty:
+            before += "has_tty() { return 0; }\n"
+        return self.server_run(args, before=before, **kwargs)
+
+    def address_prompts(self):
+        return [a for a in self.actions() if a.startswith("PROMPT Address")]
+
+    def public_url(self):
+        return self.exec_start()[0].split("--public-url ")[1].split(" ")[0]
+
+    def test_a_private_address_is_explained_and_enter_keeps_it(self):
+        out = self.address_run(self.PRIVATE, [""])
+        self.assertIn(self.WARNING + "\nTo connect from anywhere, the server needs an address the internet\n"
+                      "can reach: a public IP that does not change, or a hostname.\n", out)
+        self.assertEqual(self.address_prompts(), ["PROMPT Address for phones and other desks [10.0.0.250]"])
+        self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
+        self.assertFalse([a for a in self.actions() if "Encrypt" in a], self.actions())
+
+    def test_a_public_ip_typed_for_a_private_one_keeps_the_port_and_is_offered_a_certificate(self):
+        self.address_run(self.PRIVATE, ["5.6.7.8"])
+        self.assertEqual(self.public_url(), "https://5.6.7.8:9443")
+        self.assertIn("--listen 10.0.0.250:9443 ", self.exec_start()[0])
+        prompts = [a for a in self.actions() if a.startswith("PROMPT")]
+        address = prompts.index("PROMPT Address for phones and other desks [10.0.0.250]")
+        certificate = next(i for i, a in enumerate(prompts) if a.startswith("PROMPT Get a free Let's Encrypt certificate for 5.6.7.8?"))
+        self.assertLess(address, certificate)
+
+    def test_a_hostname_or_ipv6_address_takes_the_private_ones_place_with_its_path(self):
+        for typed, url in (("desk.hotline-test.net", "https://desk.hotline-test.net:9443/room"),
+                           ("https://desk.hotline-test.net:1234/x", "https://desk.hotline-test.net:9443/room"),
+                           ("2606:4700::1111", "https://[2606:4700::1111]:9443/room")):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            self.address_run("--listen 10.0.0.250:9443 --public-url https://10.0.0.250:9443/room", [typed])
+            self.assertEqual(self.public_url(), url, typed)
+
+    def test_something_that_is_not_a_public_address_is_asked_for_once_more_then_the_private_one_is_kept(self):
+        out = self.address_run(self.PRIVATE, ["not a host!", "192.168.1.9"])
+        self.assertEqual(len(self.address_prompts()), 2)
+        self.assertIn("not a host! is not a public IP address or hostname; try again, or press Enter to keep 10.0.0.250.", out)
+        self.assertIn("192.168.1.9 is not a public IP address or hostname; keeping 10.0.0.250.", out)
+        self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
+        self.log.unlink()
+        self.unit.unlink()
+        self.address_run(self.PRIVATE, ["desk|x", "5.6.7.8"])
+        self.assertEqual(self.public_url(), "https://5.6.7.8:9443")
+
+    def test_without_a_terminal_a_private_address_is_explained_and_left_as_it_is(self):
+        out = self.address_run(self.PRIVATE, tty=False)
+        self.assertIn(self.WARNING + "To connect from anywhere, pass --public-url with a public IP that does not change, or a hostname.\n", out)
+        self.assertEqual(self.address_prompts(), [])
+        self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
+
+    def test_a_public_address_is_never_questioned_even_when_the_server_listens_on_a_private_one(self):
+        for url in ("https://5.6.7.8:9443", "https://desk.hotline-test.net:9443"):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            out = self.address_run(f"--listen 10.0.0.5:9443 --public-url {url}", ["9.9.9.9"])
+            self.assertEqual(self.address_prompts(), [])
+            self.assertNotIn("only works on this network", out)
+            self.assertEqual(self.public_url(), url)
+
+    def test_loopback_and_a_rerun_that_sets_no_address_are_not_questioned(self):
+        out = self.address_run("--listen 127.0.0.1:9443 --public-url https://127.0.0.1:9443", ["5.6.7.8"])
+        self.assertEqual(self.address_prompts(), [])
+        self.assertNotIn("only works on this network", out)
+        self.unit.write_text(self.unit.read_text().replace("127.0.0.1", "10.0.0.250"))
+        self.log.unlink()
+        out = self.address_run("", ["5.6.7.8"], hotline_exists=True)
+        self.assertEqual(self.address_prompts(), [])
+        self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
+
     # -- Node.js for Claude Code and Codex --------------------------------------
 
     NODE_INSTALL = "env DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm"

@@ -106,7 +106,7 @@ export async function writeClipboard(text: string): Promise<void> {
  */
 export async function confirmRemove(name: string): Promise<boolean> {
 	try {
-		return await ask(`Remove ${name}? They leave your teammates and you can no longer open their conversation. Their conversation, files and screen captures stay on this desk and in its backups, so this is not a secure erase.`, {
+		return await ask(`Remove ${name}? You can no longer open their conversation. It stays on this desk and in its backups, with its files and screen captures: removing does not erase them.`, {
 			title: "Hotline",
 			kind: "warning",
 		});

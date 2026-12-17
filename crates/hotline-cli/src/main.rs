@@ -65,7 +65,8 @@ links, unlink, space and wire use the room of the hotline service on this machin
 so a secret in them does not reach shell history or the process list.
 `--tls letsencrypt` gets and renews the server's own certificate from Let's
 Encrypt, which checks the public URL's host on port 443 (and accepts Let's
-Encrypt's subscriber agreement, https://letsencrypt.org/repository/).
+Encrypt's subscriber agreement, https://letsencrypt.org/repository/). The
+host appears in public certificate logs.
 `--capabilities` is remembered in serve.json in the data directory; without it,
 a server runs what it ran last, and agents,relay the first time.
 `backup` writes one .hotlinebackup file of the desk's teammates, conversations

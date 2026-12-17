@@ -235,7 +235,9 @@ Choosing `--tls letsencrypt` accepts Let's Encrypt's
 [subscriber agreement](https://letsencrypt.org/repository/), and the desk
 says so in its log when it starts. It registers an account with no email
 address; Let's Encrypt learns the address being certified and nothing about
-you.
+you. Every certificate Let's Encrypt issues goes into public Certificate
+Transparency logs, so the address or hostname in it can be found by anyone
+who searches them.
 
 The desk never waits for Let's Encrypt. It starts at once with its own
 certificate and serves Let's Encrypt's to new connections from the moment it
@@ -244,10 +246,23 @@ arrives, without a restart. An IP address gets a certificate from the
 an ordinary one. The desk renews when Let's Encrypt's renewal information
 (ARI) says to, at a random point in the window it gives, or else halfway
 through the certificate's life, and names the certificate it replaces, so a
-renewal that ARI asked for is exempt from Let's Encrypt's rate limits. A try that fails is
+renewal that ARI asked for is exempt from Let's Encrypt's rate limits. A
+window that ends before the certificate began, or opens in the last fifth of
+its life, is set aside for the halfway point; a window is cut short so the
+last fifth stays for retries; and a certificate is never ordered again within
+two hours of its start, whatever the window says. Only Let's Encrypt refusing
+the replacement itself makes the desk order again without naming the old
+certificate; a rate limit, an error or an answer that never came counts as a
+failed try. A try that fails is
 tried again after five minutes, then after twice as long each time up to an
-hour, each wait shortened by a random part of up to half so that many
-servers do not retry together. Meanwhile the desk keeps serving the
+hour, each wait lengthened by a random part of up to half so that many
+servers do not retry together. A `Retry-After` from Let's Encrypt (up to a
+week) is waited out when it is later than that, and the time and the count
+of failures are kept in `renewal.json`, so a restart does not try sooner.
+Asking for renewal information may take 30 seconds, each request a minute
+and a whole try ten minutes; a try that takes longer is stopped, its check
+withdrawn, and counted as failed. An answer larger than a megabyte is
+refused. Meanwhile the desk keeps serving the
 certificate it has. It logs one line for each new kind of failure, not for
 each try, and writes it where `hotline status` reads it (see
 [Check on it](#check-on-it)):
@@ -257,29 +272,58 @@ each try, and writes it where `hotline status` reads it (see
 ```
 
 What it keeps is in `letsencrypt/` in the data directory, a folder only the
-desk's user can open (0700): `account.json` (the account's key),
-`certificate.pem` (the chain and its private key together) and, while tries
-are failing, `renewal.json`. Each file is 0600 and written whole, to a
-temporary file renamed into place. Deleting the folder while the desk is
-stopped makes it register a new account and ask for a new certificate when
-it starts.
+desk's user can open (0700, from the moment it is made): `account.json` (the
+account's key and the ACME server it belongs to), `certificate.pem` (the
+chain and its private key together), `served.json` (the certificate the
+running desk serves, for `hotline status`) and, while tries are failing,
+`renewal.json`. Each file is 0600 and written whole, to a temporary file
+renamed into place. The desk reads them only as small regular files of its
+own user that no one else can read: a link, another owner or a looser mode is
+treated as no file. A new certificate replaces `certificate.pem` only once it
+has been checked as the desk would serve it: the key matches, it is valid
+now, it names the public URL's host and nothing else, and the chain reads.
+The same check is made of the kept file at start and whenever it changes,
+and one that fails it is as good as none; the desk serves its own and orders
+again. An account saved for another ACME server is never used. Deleting the
+folder while the desk is stopped makes it register a new account and ask for
+a new certificate when it starts.
+
+The desk runs teammates' shells and tools as its own user, so anything that
+user can read, they can read too: the certificate's private key and the
+account's key included. The folder's 0700 keeps other users of the machine
+out, not the desk's teammates. Give a server that gets its own certificate
+only teammates you would trust with that key: with it one could pose as
+this server to anyone who can be made to reach them instead, or revoke its
+certificate.
 
 Port 443 is below 1024, which an ordinary user may not bind. The installer
 adds `AmbientCapabilities=CAP_NET_BIND_SERVICE` to the unit for such a port,
 and that is the only privilege it grants. An ambient capability passes to
 every program the desk runs, which includes every teammate's shell and tool,
 so the desk clears its ambient set before it starts anything: it keeps
-binding the port itself and its children get no capability. By hand, add the
+binding the port itself and its children get no capability. If the kernel
+refuses to clear it for any reason but having no ambient capabilities at all
+(Linux before 4.3), or the set is not empty afterwards, the desk stops with
+a sentence saying so rather than start. Releases before 0.53.0-beta.8 do not
+clear it, so the installer grants the capability, and `--tls letsencrypt`,
+only from that release on, and `hotline update` refuses to put an older one
+under a unit that has either. By hand, add the
 line under `[Service]` with `sudo systemctl edit --full hotline`. Behind a
 mapping (443 outside, 9443 on the machine) the unit needs no capability.
 
-The installer sets all of this up on a first install whose address is
-public and on port 443, which is the port it suggests. It prints one
-sentence about the subscriber agreement and, at the end, that the one thing
+The installer offers all of this on a first install whose address is
+public and on port 443, which is the port it suggests. At a terminal it asks,
+yes by default, after saying that this accepts the Subscriber Agreement,
+that no email address is given, and that the address will be in public
+certificate logs. Without a terminal, or with `--yes`, only `--letsencrypt`
+turns it on; otherwise it says in one line how to. At the end it says that the one thing
 left is to open TCP port 443 to the internet, in the provider's firewall and
 on this machine, with the command for this machine's firewall when it finds
 ufw, firewalld or Oracle-style iptables rules in use. It changes no firewall
-itself. `--no-letsencrypt` keeps the server's own certificate. When
+itself. `--no-letsencrypt` keeps the server's own certificate, and on a
+re-run turns `--tls letsencrypt` off, even on the same release; a server
+whose certificate comes from certbot keeps it, with a sentence on how to
+remove it. When
 something on the machine already has port 443 it suggests 9443 instead, and
 the certbot route below applies. A re-run never moves an installed server to
 another port or another way of getting its certificate by itself:
@@ -757,7 +801,10 @@ line once the certificate is within 48 hours of its end or past it. That
 line says to rehearse certbot's renewal for a server given `--tls-cert`, and
 for one with `--tls letsencrypt` that the server renews it itself and where
 to look if it has not. Before such a server's first certificate arrives the
-line reads `tls     the server's own, until Let's Encrypt's arrives`. While
+line reads `tls     the server's own, until Let's Encrypt's arrives`. For
+`--tls letsencrypt` the line is the certificate the running desk serves, not
+only what is on disk, and a `!` line says when a file there is not being
+served and why. While
 its tries are failing, a `!` line says what failed, what to check and
 when it tries next:
 
@@ -765,7 +812,9 @@ when it tries next:
   ! Let's Encrypt could not check this server on port 443. Check that TCP port 443 is open to the internet, in your provider's firewall and on this machine. Next try: 2026-12-17 15:04 UTC.
 ```
 
-When the service is down it says so and exits 3.
+When the service is down it says so and exits 3. While the desk is up but
+does not hold its port yet (another program has it, say) it says so and
+exits 4; the installer waits on that before it lets the previous version go.
 
 `hotline wire <command>` sends one wire command (`docs/wire.md`) on the
 desk seat and prints the result. It reads the params as JSON on stdin,
@@ -794,7 +843,10 @@ script-installed binary at `/usr/local/bin/hotline`. It downloads the server
 archive for this architecture, checks its SHA-256 against the release's
 checksums, and swaps the binary with an atomic rename; no unit or room is
 written. A running unit is restarted and checked, and a failed start restores
-the previous binary. Rollback restores the executable, not what a newer
+the previous binary. A release older than 0.53.0-beta.8 is refused, with
+nothing changed, for a unit that grants a port below 1024 or runs
+`--tls letsencrypt` (see
+[A certificate for a public address](#a-certificate-for-a-public-address)). Rollback restores the executable, not what a newer
 release may have changed in the room, so back the room up first
 (`hotline backup`). Without root
 it prints the `sudo` command to run; `--check` never needs root.

@@ -117,15 +117,19 @@ public address iPhone refuses it, so the server needs a certificate iPhone
 trusts. With the public URL on port 443, the server gets one from Let's
 Encrypt itself and renews it, and needs no other open port.
 
-A first install sets this up when the address in `--public-url` is a public
-IP address or a hostname on port 443, without asking. It says once that this
-accepts Let's Encrypt's
-[subscriber agreement](https://letsencrypt.org/repository/); no email address
-is sent. At the end it says the one thing left: open TCP port 443 to the
+A first install offers this when the address in `--public-url` is a public
+IP address or a hostname on port 443. At a terminal it asks, yes by default,
+after saying that this accepts Let's Encrypt's
+[Subscriber Agreement](https://letsencrypt.org/repository/), that no email
+address is given, and that the address will appear in public certificate
+logs anyone can search. Without a terminal, pass `--letsencrypt` to turn it
+on; otherwise the installer says in one line how. At the end it says the one thing left: open TCP port 443 to the
 internet, in your provider's firewall (its security list or group) and on
 the machine. When it finds ufw, firewalld or iptables in use it prints the
 command for the machine; it never changes a firewall itself. Pass
-`--no-letsencrypt` to keep the server's own certificate.
+`--no-letsencrypt` to keep the server's own certificate; on a server already
+installed it turns the certificate the server gets itself off, and leaves a
+certificate from certbot as it is.
 
 The desk starts at once with its own certificate and switches to Let's
 Encrypt's as soon as it arrives, without a restart. Let's Encrypt checks the
@@ -133,8 +137,9 @@ server on port 443 itself, by the TLS connection phones use, so nothing
 listens on port 80. An IP address gets a six-day certificate (160 hours) and
 a hostname an ordinary one. The desk renews either when Let's Encrypt
 suggests, or halfway through. If a try fails it keeps the certificate it
-has, tries again within the hour, and `hotline status` says what failed and
-what to check:
+has, tries again after a wait that grows from five minutes to about an hour
+(longer when Let's Encrypt asks it to wait), and `hotline status` says what
+failed and what to check:
 
 ```text
   ! Let's Encrypt could not check this server on port 443. Check that TCP port 443 is open to the internet, in your provider's firewall and on this machine. Next try: 2026-12-17 15:04 UTC.
@@ -142,7 +147,11 @@ what to check:
 
 The desk binds port 443 as an ordinary user: the installer grants its unit
 that one capability (`CAP_NET_BIND_SERVICE`), and the desk passes it to none
-of the programs it runs. Behind a provider that maps port 443 to another
+of the programs it runs. Only 0.53.0-beta.8 and later do that, so the
+installer and `hotline update` refuse to put an older release on port 443.
+Teammates' tools run as the desk's user all the same, so they can read the
+certificate's private key; give such a server only teammates you would trust
+with it. Behind a provider that maps port 443 to another
 port on the machine, listen on that port and keep port 443 in the public URL.
 
 ### On another port, through certbot

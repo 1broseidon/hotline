@@ -1258,6 +1258,9 @@ async fn answered(
                                 // descriptions off the companion's listing too.
                                 if let Some(fields) = backend.as_object_mut() {
                                     fields.remove("modes");
+                                    // What is installed on the machine is
+                                    // for the owner's setup, not a companion.
+                                    fields.remove("installed");
                                 }
                                 if let Some(reason) = backend.get_mut("unavailable")
                                     && !PLAIN_REASONS.contains(&reason.as_str().unwrap_or_default())

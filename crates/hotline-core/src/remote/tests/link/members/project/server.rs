@@ -593,6 +593,9 @@ async fn a_server_too_old_to_host_is_named_and_sent_nothing_and_an_older_asker_h
  {
     let t = Trial::anywhere_on_server().await;
     let tools = t.begin().await;
+    // Studio is a current server: the words faked below hold only once it
+    // has nothing new to say.
+    t.studio_has_said_all().await;
     // Home hears the server say every word but the new one: a server
     // from before servers hosted work.
     let links = t.home.room.links();

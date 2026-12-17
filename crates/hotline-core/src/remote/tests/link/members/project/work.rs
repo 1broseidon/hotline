@@ -934,6 +934,9 @@ async fn a_desk_from_before_the_word_is_neither_offered_nor_sent_a_command() {
     t.allow(DeskMode::Always);
     let tools = t.begin().await;
     assert!(t.listed(&tools).await);
+    // Studio's next roster would put back the words Home is made to miss
+    // below.
+    t.studio_has_said_all().await;
     let (host, peer) = (id(&t.studio), id(&t.home));
     // Studio hears Home as a desk that never said the word.
     t.studio.room.links().set_roster(

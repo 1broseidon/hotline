@@ -223,25 +223,35 @@ async fn with_whole_machine_off_a_command_runs_in_its_own_folder_in_the_confined
     // The same commands the local loop's own confinement test runs.
     std::os::unix::fs::symlink(&outside, folder.join("escape")).unwrap();
     let leak = outside.with_file_name("leak.txt");
-    for command in [
-        format!("cat {}", outside.display()),
-        "cat escape".to_string(),
-        format!("sh -c 'cat {}'", outside.display()),
-        format!("echo hi > {}", leak.display()),
-        format!(
-            "echo hi > {}",
-            folder.parent().unwrap().join("beside.txt").display()
+    let beside = folder.parent().unwrap().join("beside.txt");
+    // Bubblewrap gives the shell a /tmp of its own, writable scratch (the
+    // local loop's test of synthetic parents keeps out of /tmp for this).
+    // Studio's data folder is under the host's /tmp in a test on Linux, so
+    // the folder beside Bob's is in that scratch there: the write succeeds
+    // and is gone with the command. Anywhere else it is refused. Either
+    // way the host never sees it, as checked below.
+    let beside_in_scratch = cfg!(target_os = "linux") && folder.starts_with("/tmp");
+    for (command, refused) in [
+        (format!("cat {}", outside.display()), true),
+        ("cat escape".to_string(), true),
+        (format!("sh -c 'cat {}'", outside.display()), true),
+        (format!("echo hi > {}", leak.display()), true),
+        (
+            format!("echo hi > {}", beside.display()),
+            !beside_in_scratch,
         ),
     ] {
         let output = tools
             .desk(&shell(command.clone()))
             .await
             .unwrap_or_else(|e| e);
-        assert!(output.contains("[exit status"), "{command}: {output}");
+        if refused {
+            assert!(output.contains("[exit status"), "{command}: {output}");
+        }
         assert!(!output.contains(SECRET), "{command}: {output}");
     }
     assert!(!leak.exists());
-    assert!(!folder.parent().unwrap().join("beside.txt").exists());
+    assert!(!beside.exists());
     assert_eq!(fs::read_to_string(&outside).unwrap(), SECRET);
     t.home.room.cancel("bob").unwrap();
 }

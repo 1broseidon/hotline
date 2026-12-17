@@ -7954,6 +7954,8 @@
 		flex: 1;
 		min-height: 0;
 		display: grid;
+		/* One cell as big as the stage, so a picture's max-height has a height to be 100% of. */
+		grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 		place-items: center;
 		overflow: auto;
 		padding: 0 24px 24px;
@@ -7977,6 +7979,31 @@
 		max-height: none;
 		margin: auto;
 		cursor: zoom-out;
+	}
+	/* A video or a sound a teammate sent as a file (SentMedia.tsx): fitted as
+	 * a picture is, never past its own size, with the engine's controls. */
+	.viewer-video {
+		max-width: 100%;
+		max-height: 100%;
+		border-radius: var(--radius-chip);
+		background: var(--canvas);
+	}
+	/* The engine's own player, alone on the scrim: dark in either theme, as the scrim is. */
+	.viewer-sound {
+		display: block;
+		width: min(28rem, 100%);
+		color-scheme: dark;
+	}
+	/* What the stage says in a file's place: reading it, or why it is not shown. */
+	.viewer-note {
+		max-width: 28rem;
+		padding: 12px 16px;
+		border-radius: var(--radius-card);
+		background: var(--canvas);
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink-2);
+		text-align: center;
 	}
 	.md a {
 		color: var(--accent-ink);

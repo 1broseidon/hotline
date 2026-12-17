@@ -8,6 +8,7 @@ import { ViewerBar } from "../ui/Viewer";
 import { SourceIcon } from "../icons";
 import { parseDelimited } from "../delimited";
 import { count, DocumentTable, MarkdownDocument } from "./Markdown";
+import { mediaOf } from "./SentMedia";
 import { SheetKey } from "./Sheet";
 
 /** The most of a markdown or table file read whole to render it; past it, it reads as text a page at a time. */
@@ -66,18 +67,21 @@ const SOURCE_NAME =
  * for a PDF, a web page, or a Word, Excel or PowerPoint file, which the shell
  * opens only when the name and the contents agree (files.rs); a web page
  * goes to the default browser and is never drawn in the window, since a
- * scripted page in a frame of the window can send data out. Into the viewer
- * for other text;
+ * scripted page in a frame of the window can send data out. Into the
+ * window's media viewer for a picture, a video or a sound (`mediaOf`,
+ * SentMedia.tsx); into the viewer for other text;
  * nowhere for anything else, which is only saved or shown in its folder. A
  * file with no type, from a desk that gave none, goes by its name: a page
- * named `.html` or `.htm` to the browser, anything else into the viewer as
+ * named `.html` or `.htm` to the browser, a picture, video or sound to the
+ * media viewer, anything else into the viewer as
  * text. A source or config file an earlier desk gave a type that is not
  * text opens as text too (`SOURCE_NAME`).
  */
-export function opensIn(file: Pick<Attachment, "name" | "mimeType">): "outside" | "viewer" | null {
+export function opensIn(file: Pick<Attachment, "kind" | "name" | "mimeType">): "outside" | "media" | "viewer" | null {
 	const type = file.mimeType;
-	if (type === undefined) return /\.html?$/i.test(file.name) ? "outside" : "viewer";
+	if (type === undefined) return /\.html?$/i.test(file.name) ? "outside" : mediaOf(file) !== null ? "media" : "viewer";
 	if (type === "application/pdf" || type === "text/html" || OFFICE_TYPES.has(type)) return "outside";
+	if (mediaOf(file) !== null) return "media";
 	return TEXT_TYPE.test(type) || SOURCE_NAME.test(file.name) ? "viewer" : null;
 }
 

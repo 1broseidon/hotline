@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Attachment, FileChunk } from "../generated/contract";
 import { FolderIcon, OpenOutsideIcon, ProgressRing, SaveIcon } from "../icons";
 import { openSentFile } from "../native";
@@ -6,6 +6,7 @@ import { onServer, openSent, type Progress, revealLabel, saveSent, showPath, typ
 import { sizeText } from "../sizes";
 import { Viewer } from "../ui/Viewer";
 import { wire } from "../wire";
+import { bytesOf, MediaPreview, mediaOf } from "./SentMedia";
 import { SentPreview, isMarkdown, opensIn } from "./SentPreview";
 
 /** One file a message carried: the message, its place in it, and the file. */
@@ -19,7 +20,8 @@ export type SentItem = { eventId: string; index: number; file: Attachment };
  *
  * A teammate's file is read over the wire by its message, the way a phone
  * reads it, and nothing opens on its own: a picture opens in the window's own
- * viewer when pressed, text in the window's preview, and a PDF, a web page
+ * viewer when pressed, a picture, video or sound sent as a file in the
+ * window's media viewer (SentMedia.tsx), text in the window's preview, and a PDF, a web page
  * or a Word, Excel or PowerPoint file in its own app outside Hotline (a page
  * in the default browser), which its Open
  * key's arrow says; anything else has no Open (`opensIn`). Any of them can
@@ -47,12 +49,13 @@ export function SentFiles({ personaId, items, mine = false }: { personaId: strin
 /**
  * How a file opens when pressed away from its message (the menu's Files and
  * links), as its message's own key opens it: a picture in the window's
- * viewer (`picture`), text in the window's preview (`viewer`), a PDF or the
+ * viewer (`picture`), a picture, video or sound sent as a file in the
+ * window's media viewer (`media`), text in the window's preview (`viewer`), a PDF or the
  * like in its own app (`outside`), and a file you sent from where it was on
  * this computer (`own`). Null when its message has no Open for it: a file
  * you sent on a desk on another computer, or one no viewer reads.
  */
-export function openWayOf(file: Attachment, mine: boolean): "picture" | "viewer" | "outside" | "own" | null {
+export function openWayOf(file: Attachment, mine: boolean): "picture" | "media" | "viewer" | "outside" | "own" | null {
 	if (file.kind === "image") return "picture";
 	if (mine) return onServer() ? null : "own";
 	return opensIn(file);
@@ -74,10 +77,10 @@ export function SentOpened({ personaId, item, mine, onClose, onRefused }: { pers
 	}, []);
 	const [error, act] = useRefusal();
 	if (way === "picture") return <PictureOpened personaId={personaId} item={item} mine={mine} onClose={onClose} onRefused={onRefused} />;
-	if (way !== "viewer") return null;
+	if (way !== "viewer" && way !== "media") return null;
 	const sent = { personaId, ...item };
 	return (
-		<SentPreview
+		<Previewed
 			sent={sent}
 			actions={
 				<>
@@ -88,6 +91,13 @@ export function SentOpened({ personaId, item, mine, onClose, onRefused }: { pers
 			onClose={onClose}
 		/>
 	);
+}
+
+/** A teammate's file opened in the window: a picture, video or sound in the media viewer, text in the preview. */
+function Previewed({ sent, actions, onClose }: { sent: Sent; actions: ReactNode; onClose(): void }) {
+	const media = mediaOf(sent.file);
+	if (media !== null) return <MediaPreview sent={sent} media={media} actions={actions} onClose={onClose} />;
+	return <SentPreview sent={sent} actions={actions} onClose={onClose} />;
 }
 
 /** A picture opened full size, once the conversation's size of it is read to show first. */
@@ -200,7 +210,7 @@ function FileBlock({ personaId, items, mine }: { personaId: string; items: SentI
 											Open
 										</button>
 									)}
-									{opensIn(item.file) === "viewer" && (
+									{(opensIn(item.file) === "viewer" || opensIn(item.file) === "media") && (
 										<button type="button" className="line-key" onClick={() => setPreviewing(sent(item))}>
 											Open
 										</button>
@@ -213,7 +223,18 @@ function FileBlock({ personaId, items, mine }: { personaId: string; items: SentI
 				</div>
 			))}
 			{error !== null && <p className="sent-error">{error}</p>}
-			{previewing !== null && <SentPreview sent={previewing} actions={<SentKeys sent={previewing} onSave={save} />} onClose={() => setPreviewing(null)} />}
+			{previewing !== null && (
+				<Previewed
+					sent={previewing}
+					actions={
+						<>
+							<SentKeys sent={previewing} onSave={save} />
+							{error !== null && <span className="sent-error">{error}</span>}
+						</>
+					}
+					onClose={() => setPreviewing(null)}
+				/>
+			)}
 		</section>
 	);
 }
@@ -441,12 +462,3 @@ function useSentFile(personaId: string, eventId: string, index: number, edge?: n
 	}, [personaId, eventId, index, edge, ready]);
 	return url;
 }
-
-/** Base64 to bytes by the engine's own decoder where there is one: a loop over a megabyte of characters is its own wait. */
-async function bytesOf(base64: string): Promise<Uint8Array<ArrayBuffer>> {
-	const native = (Uint8Array as unknown as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> }).fromBase64;
-	if (native !== undefined) return native.call(Uint8Array, base64);
-	const response = await fetch(`data:application/octet-stream;base64,${base64}`);
-	return new Uint8Array(await response.arrayBuffer());
-}
-

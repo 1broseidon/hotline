@@ -221,6 +221,21 @@ issued and at each renewal. If it is closed, the installer says so and
 carries on with the server's own certificate. Run it again with
 `--letsencrypt` once the port is open.
 
+A certificate in hand does not prove the port is open: Let's Encrypt can
+issue on a check it made of the same address in the last few hours. So once
+the certificate is in place, new or kept, the installer rehearses a renewal
+with `certbot renew --dry-run --cert-name hotline`. A dry run renews against
+Let's Encrypt's staging server (registering an account there, also with no
+email address), checks port 80 afresh with the same standalone listener and
+profile, and saves nothing: certbot 5.12 skips the deploy hook and leaves
+the live files alone. If the rehearsal fails, the installer says the
+certificate works for now but its renewal would fail, names both places to
+open port 80 (the provider's firewall and this machine's) and, when it finds
+ufw active, firewalld running, or iptables rules that reject what they do
+not allow (as on Oracle Cloud's Ubuntu images, saved with
+`netfilter-persistent`), prints the command for this machine. It changes no
+firewall itself. Run the installer again with `--letsencrypt` to check.
+
 A certificate for an IP address needs certbot 5.3 or later. Let's Encrypt
 gives one only from its `shortlived` profile, valid for 160 hours (about six
 days). A hostname gets an ordinary certificate. Certbot renews either from

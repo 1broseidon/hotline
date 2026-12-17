@@ -212,7 +212,9 @@ impl Remote {
     /// in the core is handed this client: a teammate's tool, a schedule, an
     /// MCP server or an inbound source reaches only `Client::new`, which
     /// holds no member key, so owner traffic to another member starts only
-    /// where a window opened it.
+    /// where a window opened it. A desk the window lists from the member
+    /// list is dialled with [`Client::member_row`] of it, under the member
+    /// key alone.
     pub fn window_client(self: &Arc<Self>) -> Client {
         let (identity, told) = (Arc::downgrade(self), Arc::downgrade(self));
         Client::for_window(

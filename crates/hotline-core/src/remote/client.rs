@@ -84,6 +84,9 @@ pub struct Client {
     /// (`Remote::window_client`): every other client opens a desk under a
     /// pairing or not at all.
     member: Option<(MemberIdentity, ToldRemoved)>,
+    /// Set by [`Self::member_row`]: the desk is opened because it is a
+    /// member of this desk's Space, never under a saved pairing.
+    member_row: bool,
     routes: Option<std::sync::Weak<super::Remote>>,
 }
 impl Default for Client {
@@ -137,6 +140,7 @@ impl Client {
         Self {
             store,
             member: None,
+            member_row: false,
             routes: None,
         }
     }
@@ -152,8 +156,25 @@ impl Client {
         Self {
             store,
             member: Some((member, told_removed)),
+            member_row: false,
             routes: Some(routes),
         }
+    }
+
+    /// This client for a desk the window lists because the Space's member
+    /// list names it, not because this computer paired with it: it opens
+    /// that desk under this desk's member key only. A pairing key saved for
+    /// the same desk (one an unfinished claim left, say) is never used, so
+    /// it can neither block the member's dial nor stand in for it.
+    pub fn member_row(mut self) -> Self {
+        self.member_row = true;
+        self
+    }
+
+    /// Deletes the pairing key this computer keeps for the desk `desk_key`,
+    /// as the window forgets that desk. None saved is not an error.
+    pub fn forget_pairing(&self, desk_key: &str) -> Result<(), String> {
+        self.store.delete(&identity_slot(desk_key)).map_err(storage)
     }
 
     /// The public key this computer's window is paired with the desk
@@ -601,10 +622,15 @@ impl Client {
         payload: &str,
     ) -> Result<Connection, OpenError> {
         let key = decode_key(&desk.desk_key)?;
-        let paired = self
-            .store
-            .get(&identity_slot(&desk.desk_key))
-            .map_err(storage)?;
+        // A member row is opened under the member key only: a saved
+        // pairing key for the same desk is not looked at.
+        let paired = if self.member_row {
+            None
+        } else {
+            self.store
+                .get(&identity_slot(&desk.desk_key))
+                .map_err(storage)?
+        };
         let opened = if let Some(bytes) = paired {
             sealed_as(desk, &read_identity(&bytes, &key)?, path, payload).await
         } else {
@@ -625,7 +651,12 @@ impl Client {
             if let Err(OpenError::Removed(records)) = &opened {
                 told_removed(&desk.desk_key, records.clone());
             }
-            opened
+            // Refused with no removal, a member row's desk may only not
+            // have heard of this desk's admission yet: dialled again.
+            match opened {
+                Err(OpenError::Revoked) if self.member_row => Err(OpenError::NotAdmitted),
+                other => other,
+            }
         };
         // To a window either is the same refusal: this key opens nothing.
         opened.map_err(|error| match error {
@@ -786,6 +817,10 @@ pub(super) enum OpenError {
     NotPermitted,
     /// A desktop's pairing or a desk's link the desk has not confirmed yet.
     Unconfirmed,
+    /// A member desk refused this desk's member key without saying it was
+    /// removed: it may not have heard of the admission yet, so the window
+    /// dials it again, slowly. Only a member row's dial is answered so.
+    NotAdmitted,
 }
 impl From<String> for OpenError {
     fn from(message: String) -> Self {
@@ -808,6 +843,7 @@ impl std::fmt::Display for OpenError {
                 f.write_str("This computer is paired with that server only to use its relay.")
             }
             Self::Unconfirmed => f.write_str(UNCONFIRMED),
+            Self::NotAdmitted => f.write_str(NOT_ADMITTED),
         }
     }
 }
@@ -825,6 +861,9 @@ fn serves(said: &Value) -> Vec<String> {
 
 /// What a computer shows while the desk it claimed waits on the person's yes.
 pub const UNCONFIRMED: &str = "Confirm on the other computer.";
+/// What a window shows while a member desk has not heard this desk joined.
+pub const NOT_ADMITTED: &str =
+    "That desk has not heard this desk joined the Space yet. Trying again.";
 
 /// The checks every claim makes before it is spent: the invitation's
 /// version, time, desk key, address and secret, and the name it is
@@ -1453,6 +1492,8 @@ impl Client {
         // schedule, a few times a second for as long as the desk was gone.
         let mut awaited = false;
         let mut backoff = super::backoff::Backoff::default();
+        // A member desk's refusals in a row, each waited out longer.
+        let mut refusals = super::backoff::Refusals::default();
         loop {
             // Connecting is said for the first dial and after the desk
             // dropped; a desk already unreachable stays so while it is
@@ -1471,6 +1512,10 @@ impl Client {
                 }
                 other => other,
             };
+            let not_admitted = matches!(opened, Err(OpenError::NotAdmitted));
+            if !not_admitted {
+                refusals = super::backoff::Refusals::default();
+            }
             let mut outdated = false;
             if let Ok(mut socket) = opened {
                 let hello = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
@@ -1585,8 +1630,12 @@ impl Client {
             }
             // A desk under the floor is looked at again on the slow schedule
             // only: it is there, and dialling it fast would change nothing.
+            // A member desk that has not heard of this desk's admission is
+            // dialled on its own slower schedule.
             let wait = if outdated {
                 super::backoff::Backoff::outdated()
+            } else if not_admitted {
+                refusals.refused()
             } else {
                 backoff.failed()
             };
@@ -1612,7 +1661,7 @@ impl Client {
                                     hello_frame = Some((id, frame));
                                     awaited = true;
                                 } else {
-                                    let error = if outdated { super::floor::UPDATE_THAT_DESK } else { "The desk is unreachable. Try again when it reconnects." };
+                                    let error = if outdated { super::floor::UPDATE_THAT_DESK } else if not_admitted { NOT_ADMITTED } else { "The desk is unreachable. Try again when it reconnects." };
                                     if incoming.send(json!({"id":id,"ok":false,"error":error}).to_string()).await.is_err() { return; }
                                 }
                             }

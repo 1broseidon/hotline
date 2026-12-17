@@ -9,6 +9,21 @@ use crate::hands::{
 const MARK: &str = "ran.txt";
 const APPEND: &str = "printf x >> ran.txt";
 const SETTING: &str = "desk-work.json";
+// A command runs in `sh` here and in `cmd` on Windows, where `;` separates
+// nothing: `sleep 30; printf late` there is a `sleep` that fails at once, so
+// a command meant to still be running had already ended. `&` runs one after
+// the other in `cmd`, with the `sleep` and `printf` Git for Windows puts on
+// PATH, as APPEND's `printf` already is.
+/// Half a minute's wait, then a mark that must never be made.
+#[cfg(not(windows))]
+const SLOW: &str = "sleep 30; printf late >> ran.txt";
+#[cfg(windows)]
+const SLOW: &str = "sleep 30 & printf late >> ran.txt";
+/// A second's wait, then a mark.
+#[cfg(not(windows))]
+const QUICK: &str = "sleep 1; printf z >> ran.txt";
+#[cfg(windows)]
+const QUICK: &str = "sleep 1 & printf z >> ran.txt";
 
 impl Trial {
     fn run(&self, command: &str) -> Value {
@@ -646,7 +661,7 @@ async fn changing_the_setting_stops_what_was_let_through_but_not_started_and_nev
     t.studio.remote.when_admitted(|| {});
     // Never allow ends a command that is already running, at once.
     t.allow(DeskMode::Always);
-    let slow = spawn(&tools, t.run("sleep 30; printf late >> ran.txt"));
+    let slow = spawn(&tools, t.run(SLOW));
     assert_eq!(t.running().await.action, "shell");
     let before = std::time::Instant::now();
     t.allow(DeskMode::Never);
@@ -657,7 +672,7 @@ async fn changing_the_setting_stops_what_was_let_through_but_not_started_and_nev
     // From Always allow to Ask every time leaves a running command to
     // finish, and the next one asks.
     t.allow(DeskMode::Always);
-    let quick = spawn(&tools, t.run("sleep 1; printf z >> ran.txt"));
+    let quick = spawn(&tools, t.run(QUICK));
     t.running().await;
     t.allow(DeskMode::Ask);
     let next = spawn(&tools, t.run(APPEND));
@@ -776,7 +791,7 @@ async fn removing_the_asking_desk_from_the_space_ends_its_card_and_what_it_runs(
     let t = Trial::new().await;
     let tools = t.begin().await;
     assert!(t.listed(&tools).await);
-    let running = spawn(&tools, t.run("sleep 30; printf late >> ran.txt"));
+    let running = spawn(&tools, t.run(SLOW));
     let card = t.card().await;
     t.answer(&card.id, DeskAnswer::Once).unwrap();
     t.running().await;
@@ -856,23 +871,37 @@ async fn a_command_starts_in_the_home_folder_is_bounded_and_stops_when_the_perso
     let tools = t.begin().await;
     assert!(t.listed(&tools).await);
     let home = dunce::canonicalize(t.project.path()).unwrap();
-    let said = tools.desk(&t.run("pwd")).await.unwrap();
+    // `cmd`'s own `cd` says the folder as Windows spells it; Git's `pwd`
+    // would say `/c/Users/...`.
+    let pwd = if cfg!(windows) { "cd" } else { "pwd" };
+    let said = tools.desk(&t.run(pwd)).await.unwrap();
     assert_eq!(said.trim(), home.to_str().unwrap());
     // Only the end of a long output crosses, inside the same 64 KiB.
-    let output = tools
-        .desk(&t.run("head -c 200000 /dev/zero | tr '\\0' a; printf END"))
-        .await
-        .unwrap();
+    let long = if cfg!(windows) {
+        "head -c 200000 /dev/zero | tr \\0 a & printf END"
+    } else {
+        "head -c 200000 /dev/zero | tr '\\0' a; printf END"
+    };
+    let output = tools.desk(&t.run(long)).await.unwrap();
     assert!(output.len() <= 64 * 1024 && output.ends_with("END"));
     assert!(output.starts_with("[The start of the output was left out.]"));
     // The command is handed a short list of variables, not this
     // process's own: cargo's are not among them.
-    let env = tools
-        .desk(&t.run("printf '%s %s' \"${CARGO_MANIFEST_DIR:-none}\" \"$TERM\""))
-        .await
-        .unwrap();
+    // `cmd` leaves an unset `%NAME%` as it was typed.
+    let (probe, unset) = if cfg!(windows) {
+        (
+            "echo %CARGO_MANIFEST_DIR% %TERM%",
+            "%CARGO_MANIFEST_DIR% dumb",
+        )
+    } else {
+        (
+            "printf '%s %s' \"${CARGO_MANIFEST_DIR:-none}\" \"$TERM\"",
+            "none dumb",
+        )
+    };
+    let env = tools.desk(&t.run(probe)).await.unwrap();
     assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
-    assert_eq!(env, "none dumb");
+    assert_eq!(env.trim_end(), unset);
     // Its own deadline is kept, as the desk's own shell keeps it.
     let mut timed = t.run("sleep 30");
     timed["timeout_seconds"] = json!(1);
@@ -882,7 +911,7 @@ async fn a_command_starts_in_the_home_folder_is_bounded_and_stops_when_the_perso
     let failed = tools.desk(&t.run("exit 3")).await.unwrap();
     assert!(failed.contains("exit status 3"));
     // Stop, on the desk, ends a command that is still running.
-    let slow = spawn(&tools, t.run("sleep 30; printf late >> ran.txt"));
+    let slow = spawn(&tools, t.run(SLOW));
     let running = t.running().await;
     assert_eq!(
         (running.action.as_str(), running.name.as_str()),
@@ -1101,7 +1130,7 @@ async fn roster_loss_ends_a_running_command_without_a_waiting_card() {
         let t = Trial::new().await;
         t.allow(mode);
         let tools = t.begin().await;
-        let slow = spawn(&tools, t.run("sleep 30; printf late >> ran.txt"));
+        let slow = spawn(&tools, t.run(SLOW));
         if mode == DeskMode::Ask {
             t.answer(&t.card().await.id, DeskAnswer::Once).unwrap();
         }

@@ -9,13 +9,16 @@
 # Server options, asked for when they are missing and a terminal is attached:
 #   --track stable|beta          select a server release for this run (default: stable)
 #   --listen IP:PORT             one local address and a fixed port
-#   --public-url https://HOST:PORT  where phones reach the desk
+#   --public-url https://HOST:PORT  where phones and other desks reach the desk
+#                                (a private address is said to work only on this
+#                                network or a VPN, and at a terminal can be changed)
 #   --browser                    a web browser for teammates without a computer:
 #                                WebKitGTK, Xvfb and fonts, about 500 MB (apt only;
 #                                offered on a first install at a terminal)
 #   --letsencrypt, --no-letsencrypt
 #                                a Let's Encrypt certificate for the public address
-#                                phones connect to, IP or hostname, renewed by certbot;
+#                                phones and other desks connect to, IP or hostname,
+#                                renewed by certbot;
 #                                iPhone needs one off the local network (needs port 80;
 #                                offered at a terminal whenever the address is set)
 #   --node, --no-node            Node.js for Claude Code and Codex, from the system's
@@ -406,7 +409,7 @@ desktop_linux() {
 }
 
 # The address this host reaches the internet from: a good first guess for
-# both the listen address and the one phones connect to.
+# both the listen address and the one phones and other desks connect to.
 host_address() {
     ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1
 }
@@ -662,6 +665,69 @@ get_certificate() {
     say "The server now uses a Let's Encrypt certificate for $host, renewed by certbot."
 }
 
+# The host typed in place of a private one, printed when it is a public IP
+# address or hostname the unit can carry: a bare host, or a URL's host.
+typed_host() {
+    typed=$1
+    case "$typed" in *://*) typed=$(url_host "$typed") ;; esac
+    typed=${typed#\[}
+    typed=${typed%\]}
+    case "$typed" in
+        "" | *[!0-9A-Za-z.:-]* | [.-]* | *[.-]) return 1 ;;
+        *:*) case "$typed" in *[!0-9A-Fa-f:]*) return 1 ;; esac ;;
+    esac
+    [ "$(address_kind "$typed")" != private ] || return 1
+    printf '%s\n' "$typed"
+}
+
+# Says so when phones and other desks are to reach the server at a private
+# address, which works only on this network or over a VPN into it, and at a
+# terminal takes a public one in its place, with the same port and path.
+# Only the public URL is looked at: a cloud machine listens on a private
+# address with a public one mapped to it.
+check_public_address() {
+    host=$(url_host "$public_url")
+    case "$host" in 127.* | ::1 | localhost) return 0 ;; esac
+    [ "$(address_kind "$host")" = private ] || return 0
+    say ""
+    say "Phones and other desks will reach this server at $public_url."
+    say "That address only works on this network, or over a VPN into it."
+    say "If that is how you will connect, keep it."
+    if ! has_tty; then
+        say "To connect from anywhere, pass --public-url with a public IP that does not change, or a hostname."
+        return 0
+    fi
+    say ""
+    say "To connect from anywhere, the server needs an address the internet"
+    say "can reach: a public IP that does not change, or a hostname."
+    say ""
+    new_host=
+    for attempt in first second; do
+        ask "Address for phones and other desks" "$host"
+        [ "$answer" != "$host" ] || return 0
+        new_host=$(typed_host "$answer") && break
+        new_host=
+        if [ "$attempt" = first ]; then
+            say "$answer is not a public IP address or hostname; try again, or press Enter to keep $host."
+        else
+            say "$answer is not a public IP address or hostname; keeping $host."
+        fi
+    done
+    [ -n "$new_host" ] || return 0
+    rest=${public_url#*://}
+    authority=${rest%%/*}
+    path=${rest#"$authority"}
+    port=
+    case "$authority" in
+        \[*\]:*) port=":${authority##*:}" ;;
+        \[*) ;;
+        *:*) port=":${authority##*:}" ;;
+    esac
+    case "$new_host" in *:*) new_host="[$new_host]" ;; esac
+    public_url="https://$new_host$port$path"
+    say "Phones and other desks will reach this server at $public_url."
+}
+
 # Whether this run gets a Let's Encrypt certificate, in want_certificate:
 # asked for, or offered at a terminal whenever the address is set, for an
 # address the internet reaches.
@@ -832,11 +898,12 @@ server() {
         if [ -z "$public_url" ]; then
             has_tty || fail "pass --public-url https://HOST:PORT when no terminal is attached"
             port=${listen##*:}
-            ask "Phones connect to" "https://${guess:-${listen%:*}}:$port"
+            ask "Phones and other desks connect to" "https://${guess:-${listen%:*}}:$port"
             public_url=$answer
         fi
+        check_public_address
     fi
-    # Where phones reach the server: as given now, or as the unit says.
+    # Where phones and other desks reach the server: as given now, or as the unit says.
     address_url=$public_url
     [ -n "$address_url" ] || [ -n "$fresh" ] ||
         address_url=$(sed -n 's/^ExecStart=.* --public-url \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
@@ -953,7 +1020,7 @@ server() {
         say "Then choose the relay on the desktop: https://hotline.dev/docs/server/relay/"
         return
     fi
-    say "Open the port for your phones and nothing else. Teammates that run"
+    say "Open the port for your phones and other desks and nothing else. Teammates that run"
     say "through npx need Node on the unit's PATH: sudo systemctl edit hotline."
     say ""
     if [ "$(desk_user)" = hotline ]; then

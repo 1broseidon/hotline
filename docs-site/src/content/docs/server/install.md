@@ -17,7 +17,7 @@ below, and starts the desk. It asks for `sudo` when it needs it, and for the
 [listen address and public URL](#listen-address-and-tls), or takes them as
 `--listen` and `--public-url`. Before it starts the desk it offers two things at a terminal:
 a [Let's Encrypt certificate](#a-certificate-for-a-public-address) when
-phones connect at a public address, and
+phones and other desks connect at a public address, and
 [Node.js](#nodejs-for-claude-code-and-codex) when the desk has none. Once
 the desk is up it shows a pairing QR for
 [Hotline on your iPhone](/docs/phone/); press Ctrl-C to
@@ -262,9 +262,12 @@ hotline serve --store file --listen 192.0.2.10:9443 --public-url https://desk.ex
   port zero and falling back to another address are refused. IPv6 goes in
   brackets: `--listen '[2001:db8::10]:9443'`. If the address isn't up yet at
   boot, the desk waits for it.
-- `--public-url` is where the phone connects: an `https://` address with a
-  DNS name or IP, or a TLS proxy in front of the desk. It goes into the
-  pairing QR. Don't put credentials or a query in it.
+- `--public-url` is where phones and other desks connect: an `https://`
+  address with a DNS name or IP, or a TLS proxy in front of the desk. It goes
+  into the pairing QR. Don't put credentials or a query in it. A private
+  address works only on the server's network or over a VPN into it; the
+  installer says so and, at a terminal, asks for a public IP that does not
+  change or a hostname, with Enter keeping the private one.
 - TLS is self-signed unless you pass `--tls-cert fullchain.pem --tls-key
   key.pem`, which the account the desk runs as must be able to read. `--tls self`
   says the default out loud. Self-signed is fine on a private network; on a
@@ -276,8 +279,8 @@ hotline serve --store file --listen 192.0.2.10:9443 --public-url https://desk.ex
   the disk, and its snapshots and backups. `native` uses the OS credential
   store, which a server usually doesn't have.
 
-Open the port in your firewall for the phones that will connect, and nothing
-else. Only a phone holding a pairing gets past the handshake; to anything
+Open the port in your firewall for the phones and other desks that will
+connect, and nothing else. Only a phone holding a pairing gets past the handshake; to anything
 else the port offers nothing but TLS and a closed door.
 
 ## Check it's running

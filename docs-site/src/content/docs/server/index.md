@@ -29,8 +29,8 @@ the server? [Run a relay](/docs/server/relay/): a Raspberry Pi is enough.
 ## What you need
 
 - A Linux machine, x86_64 or arm64, with systemd.
-- An address your phone can reach: the same network or VPN, or a public
-  address or name.
+- An address your phones and other desks can reach: the same network or
+  VPN, or a public address that does not change, or a hostname.
 - Docker or Podman, only if a teammate will have a computer.
 - WebKitGTK and Xvfb, about 500 MB, only if teammates without a computer
   will browse. The installer adds them [with `--browser`](/docs/server/install/#a-browser-for-teammates).

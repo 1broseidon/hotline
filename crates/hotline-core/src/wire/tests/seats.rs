@@ -42,15 +42,18 @@ async fn a_command_naming_a_teammate_with_no_id_is_answered() {
     let _indexer = crate::store::search::Indexer::open(&log).unwrap();
     let mut socket = desk(port).await;
 
-    for (id, cmd, params) in [
-        (1, "chapter.list", json!({ "personaId": "" })),
-        (2, "peers.list", json!({ "personaId": "" })),
+    // A teammate's chapters and search are refused for one the room does
+    // not keep, an empty id included; the rest answer as they always have.
+    for (id, cmd, params, kept) in [
+        (1, "chapter.list", json!({ "personaId": "" }), false),
+        (2, "peers.list", json!({ "personaId": "" }), true),
         (
             3,
             "search.thread",
             json!({ "personaId": "", "query": "crane" }),
+            false,
         ),
-        (4, "teammate.tools", json!({ "personaId": "" })),
+        (4, "teammate.tools", json!({ "personaId": "" }), true),
     ] {
         ask(
             &mut socket,
@@ -58,7 +61,11 @@ async fn a_command_naming_a_teammate_with_no_id_is_answered() {
         )
         .await;
         let answer = answered(&mut socket, id).await;
-        assert_eq!(answer["ok"], true, "{cmd}: {answer}");
+        if kept {
+            assert_eq!(answer["ok"], true, "{cmd}: {answer}");
+        } else {
+            assert_eq!(answer["error"], "There is no teammate .", "{cmd}: {answer}");
+        }
     }
 
     // The socket is still the one that answered the first of them.

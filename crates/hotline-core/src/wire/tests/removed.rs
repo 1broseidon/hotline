@@ -441,3 +441,107 @@ async fn a_line_and_a_word_queued_behind_a_delete_are_never_sent() {
         }
     }
 }
+
+/// A deleted teammate's words are not read another way either: searching its
+/// conversation, its chapters, its side threads' summaries and what its
+/// threads told it are refused, and a search across everyone leaves its hits
+/// out, as a kept teammate's thread list leaves out a work thread it handed
+/// the deleted one. An archived teammate's are still read, and a kept one's searched.
+#[tokio::test]
+async fn a_deleted_teammates_words_are_not_searched_or_listed() {
+    let log = Log::open(scratch("deleted-listings"));
+    for persona_id in ["ada", "cy", "dee"] {
+        crate::session::tests::enrol(&log, &crate::session::tests::persona(persona_id));
+    }
+    let mut index = crate::store::search::Indexer::open(&log).unwrap();
+    for (persona_id, id) in [("ada", "a1"), ("dee", "d1")] {
+        let said = json!({"kind": "user", "id": id, "ts": 1, "text": "the harbour crane"});
+        log.append(&StreamId::Tape(persona_id.into()), &said)
+            .unwrap();
+        index.index_event(persona_id, &said).unwrap();
+    }
+    // A side thread of Ada's that Dee handed her, listed under Dee too, and
+    // one of Dee's own.
+    let mut handed = link("side", "s-handed", "ada");
+    handed["openerId"] = json!("dee");
+    handed["openerName"] = json!("Dee");
+    handed["state"] = json!("parked");
+    log.append(&StreamId::Side("s-handed".into()), &handed)
+        .unwrap();
+    let mut own = link("side", "s-own", "dee");
+    own["state"] = json!("parked");
+    log.append(&StreamId::Side("s-own".into()), &own).unwrap();
+    let listed = |log: &Log| {
+        let room: Arc<dyn RoomHandle> = Arc::new(Quiet::new());
+        let listed = super::super::threads::list(log, &room, Some("dee"), false).unwrap();
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|thread| thread["thread"]["key"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        listed(&log).contains(&"s-handed".to_string()),
+        "{:?}",
+        listed(&log)
+    );
+    log.append(
+        &StreamId::Room,
+        &json!({"kind": "persona", "id": "ada", "deleted": true}),
+    )
+    .unwrap();
+    archive(&log, "cy");
+    let after = listed(&log);
+    assert!(!after.contains(&"s-handed".to_string()), "{after:?}");
+    assert!(after.contains(&"s-own".to_string()), "{after:?}");
+
+    let room: Arc<dyn RoomHandle> = Arc::new(Quiet::new());
+    let reads = |persona_id: &str, seat: Seat| {
+        let mut reads = vec![
+            json!({"cmd": "side.list", "params": {"personaId": persona_id}}),
+            json!({"cmd": "aside.list", "params": {"personaId": persona_id}}),
+        ];
+        // Search and chapters are the desk's and an owner's, not a phone's.
+        if seat != Seat::Phone {
+            reads.push(json!({"cmd": "search.thread", "params": {"personaId": persona_id, "query": "harbour"}}));
+            reads.push(json!({"cmd": "chapter.list", "params": {"personaId": persona_id}}));
+        }
+        reads
+    };
+    for seat in [Seat::Desk, Seat::Owner, Seat::Phone] {
+        for mut frame in reads("ada", seat) {
+            frame["id"] = json!(1);
+            let refused =
+                remote_control_answer(seat, &room, &log, &Parts::default(), frame.clone()).await;
+            assert_eq!(
+                refused["error"], "There is no teammate ada.",
+                "{seat:?} {frame}: {refused}"
+            );
+        }
+        for persona_id in ["cy", "dee"] {
+            for mut frame in reads(persona_id, seat) {
+                frame["id"] = json!(1);
+                let read =
+                    remote_control_answer(seat, &room, &log, &Parts::default(), frame.clone())
+                        .await;
+                assert_eq!(read["ok"], true, "{seat:?} {frame}: {read}");
+            }
+        }
+        if seat == Seat::Phone {
+            continue;
+        }
+        let frame = json!({"id": 1, "cmd": "search.thread", "params": {"personaId": "dee", "query": "harbour"}});
+        let found = remote_control_answer(seat, &room, &log, &Parts::default(), frame).await;
+        assert_eq!(found["result"]["hits"][0]["eventId"], "d1", "{found}");
+        let frame = json!({"id": 1, "cmd": "search.all", "params": {"query": "harbour"}});
+        let everyone = remote_control_answer(seat, &room, &log, &Parts::default(), frame).await;
+        let hits: Vec<&str> = everyone["result"]["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["personaId"].as_str().unwrap())
+            .collect();
+        assert_eq!(hits, ["dee"], "{seat:?}: {everyone}");
+    }
+}

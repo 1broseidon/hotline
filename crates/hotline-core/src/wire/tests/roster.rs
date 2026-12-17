@@ -889,7 +889,9 @@ async fn room_lag_rebuilds_cached_personas_and_late_hints_cannot_restore_a_delet
 
 #[tokio::test]
 async fn search_failures_are_wire_errors_instead_of_empty_results() {
-    let (root, _log, port) = door("search-unavailable");
+    let (root, log, port) = door("search-unavailable");
+    // A teammate the room keeps, whose conversation would be searched.
+    crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
     let mut socket = desk(port).await;
     for (id, command) in [(1, "search.thread"), (2, "search.all")] {
         ask(

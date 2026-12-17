@@ -294,6 +294,13 @@ pub(super) fn list(
     let mut summaries: Vec<ThreadSummary> = threads
         .iter()
         .filter(|thread| !companion || super::seat::phone_may_read(&thread.id))
+        // A work thread a kept teammate handed to one since deleted is
+        // listed under the kept one too; its title and last words are the
+        // deleted one's, read no more than its lines are.
+        .filter(|thread| {
+            StreamId::of_thread(&thread.id)
+                .is_none_or(|stream| super::subscribe::readable(log, &stream).is_ok())
+        })
         .map(|thread| summarize(log, room, thread, &roster, &events))
         .collect();
     summaries.sort_by_key(|summary| {

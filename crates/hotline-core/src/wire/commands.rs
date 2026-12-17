@@ -820,12 +820,31 @@ pub(crate) async fn run(
             query,
             limit,
         } => {
+            // The index keeps a deleted teammate's lines, as its tape stays
+            // on disk; it is searched while the room keeps the teammate.
+            kept_teammate(log, &persona_id)?;
             let root = log.root().to_path_buf();
             off_the_reactor(move || search::search(&root, &persona_id, &query, limit)).await
         }
         Command::SearchAll { query, limit } => {
             let root = log.root().to_path_buf();
-            off_the_reactor(move || search::search_all(&root, &query, limit)).await
+            let mut found =
+                off_the_reactor(move || search::search_all(&root, &query, limit)).await?;
+            // And across everyone, a hit of a teammate the room no longer
+            // keeps is left out.
+            let kept: std::collections::HashSet<String> = crate::room::roster(log)
+                .into_iter()
+                .chain(crate::room::archived(log))
+                .map(|persona| persona.id)
+                .collect();
+            if let Some(hits) = found.get_mut("hits").and_then(Value::as_array_mut) {
+                hits.retain(|hit| {
+                    hit.get("personaId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| kept.contains(id))
+                });
+            }
+            Ok(found)
         }
         Command::TapePage {
             persona_id,
@@ -908,6 +927,8 @@ pub(crate) async fn run(
             .await
         }
         Command::ChapterList { persona_id } => {
+            // A chapter's title and note say what was said in it.
+            kept_teammate(log, &persona_id)?;
             let log = log.clone();
             off_the_reactor(move || Ok(json!(chapters::list(&log, &persona_id)))).await
         }
@@ -998,7 +1019,11 @@ pub(crate) async fn run(
             .side_continue(&side_id)
             .await
             .map(|summary| json!(summary)),
-        Command::SideList { persona_id } => Ok(json!(room.side_list(&persona_id))),
+        // A side thread's summary carries its title and last words.
+        Command::SideList { persona_id } => {
+            kept_teammate(log, &persona_id)?;
+            Ok(json!(room.side_list(&persona_id)))
+        }
         Command::SideAnswerPermission {
             side_id,
             request_id,
@@ -1050,6 +1075,8 @@ pub(crate) async fn run(
             through,
         } => threads::page(log, &thread, &before, limit, through.as_deref()),
         Command::AsideList { persona_id } => {
+            // What its threads told it, in their words.
+            kept_teammate(log, &persona_id)?;
             let mut asides = crate::store::asides::of(log, &persona_id);
             asides.reverse();
             Ok(json!(asides))

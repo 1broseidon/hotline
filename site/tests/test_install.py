@@ -985,6 +985,14 @@ as_root() {{
         subprocess.run(["sh", str(hook)], check=True, env={**env, "RENEWED_LINEAGE": str(self.root / "elsewhere")})
         self.assertEqual((tls / "fullchain.pem").read_text(), "CERT\n")
 
+    def test_an_up_to_date_server_is_installed_again_for_a_certificate_or_node(self):
+        self.server_install("0.26.0")
+        for args, installs in (("--letsencrypt", True), ("--node", True), ("--no-letsencrypt --no-node", False)):
+            self.log.unlink(missing_ok=True)
+            out = self.run_shell(f"main --server --version 0.26.0 --yes {args}")
+            self.assertEqual(self.actions(), ["INSTALL"] if installs else [], args)
+            self.assertEqual("Already up to date" in out, not installs, args)
+
     def test_addresses_are_sorted_into_what_lets_encrypt_can_reach(self):
         cases = {
             "https://5.6.7.8:9443": "5.6.7.8 ip",

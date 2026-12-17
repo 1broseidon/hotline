@@ -904,13 +904,13 @@ server() {
     else
         say "Next time, update with: sudo hotline update (or sudo hotline update --check)"
     fi
+    if [ -n "$certificate" ]; then
+        say "Keep port 80 open to the internet as well: certbot renews the certificate through it."
+    fi
     if [ -z "$fresh" ]; then
         as_root rm -f "$UNIT.previous"
         say "Hotline $version is running, with the same room and pairings."
         return
-    fi
-    if [ -n "$certificate" ]; then
-        say "Keep port 80 open to the internet as well: certbot renews the certificate through it."
     fi
     if [ -n "$relay" ]; then
         say "Open the port for your desktop and phones and nothing else."
@@ -1028,6 +1028,11 @@ main() {
     # release is installed again, which puts the helper in.
     if [ "$mode" = server ] && [ -n "$browser" ] && [ -z "$relay" ] && [ -z "$force" ] && helper_missing; then
         force=1
+    fi
+    # A certificate and Node.js are set up by the server install, so a server
+    # already on this release is installed again when either is asked for.
+    if [ "$mode" = server ] && [ -z "$force" ]; then
+        case "$letsencrypt$node" in *yes*) force=1 ;; esac
     fi
     if ! confirm_install; then
         # Already on this release: --browser on a server still adds the

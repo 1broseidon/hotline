@@ -663,6 +663,40 @@ test("an offline desk shows only the last choice for this Space, key and admissi
 	await devices.act(async () => devices.root.unmount());
 });
 
+test("a desk removed and admitted again under the same key, in one update while offline, shows the new admission's choice and never the old one's", async () => {
+	const list = dfamMembers();
+	members = list;
+	const keep = (records: string[], mode: string) => {
+		localStorage.setItem(`hotline.deskWork:${JSON.stringify([list.space.id, "beastie", KEYS.beastie, records])}`, mode);
+	};
+	const signatures = list.records.filter((r) => r.subject.key === KEYS.beastie).map((r) => r.sig).sort();
+	keep(signatures, "always");
+	const devices = await desksPage();
+	const work = (panel: HTMLElement) => rowOf(panel, WORK)?.textContent ?? "";
+	expect(work(await devices.unfold("Beastie"))).toContain("Always allow");
+
+	// The next list has it removed and admitted again, the same key, and still offline: one update, the row never unmounted.
+	const admitted = list.records.find((r) => r.type === "desk" && r.subject.key === KEYS.beastie)!;
+	const again = { ...list, records: [...list.records, { ...admitted, type: "remove" as const, sig: "removed" }, { ...admitted, ts: admitted.ts + 60_000, sig: "admitted-again" }] };
+	const { refreshSpaces } = await import("../src/spaces");
+	members = again;
+	await devices.act(async () => refreshSpaces());
+	await devices.settle();
+	const unknown = work(await devices.unfold("Beastie"));
+	expect(unknown).toContain(WORK);
+	expect(unknown).not.toContain("Always allow");
+
+	// What this admission said last, once it has said it, is what is shown.
+	keep(again.records.filter((r) => r.subject.key === KEYS.beastie).map((r) => r.sig).sort(), "never");
+	members = { ...again, records: [...again.records] };
+	await devices.act(async () => devices.root.unmount());
+	const reopened = await desksPage();
+	const shown = work(await reopened.unfold("Beastie"));
+	expect(shown).toContain("Never allow");
+	expect(shown).not.toContain("Always allow");
+	await reopened.act(async () => reopened.root.unmount());
+});
+
 /** Powerhouse open as owner, granting only what `can` lists, its roles answered by `roles`. */
 function powerhouse(can: string[], roles: () => Promise<unknown>) {
 	return (wireFor: typeof import("../src/desks").wireFor) => {

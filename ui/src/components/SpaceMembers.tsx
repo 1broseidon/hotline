@@ -312,7 +312,8 @@ export function SpaceMembers({
 				{has && (
 					<div id={panel} className="set-disclosed" hidden={!open}>
 						{open && roles && <RoleRows said={said} desks={list.desks.map(d => d.deskId)} tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={own} />}
-						{works && <DeskWorkRow deskId={cacheKey} on={openable(desk) ? id : null} name={own} kind={kind} state={desk.state} open={open} onNote={noteOf(cacheKey)} />}
+						{/* Keyed by the admission, not the row's key: a desk removed and admitted again under the same key, in one update, starts from what this admission said, never the last one's. */}
+						{works && <DeskWorkRow key={cacheKey} deskId={cacheKey} on={openable(desk) ? id : null} name={own} kind={kind} state={desk.state} open={open} onNote={noteOf(cacheKey)} />}
 						{open && opens && (
 							<Row kid title={`Open ${name}`} detail={`Switches this window to ${name}.`}>
 								<TextKey label={`Open ${name}`} onClick={() => openOnDesk(id, {})}>Open</TextKey>

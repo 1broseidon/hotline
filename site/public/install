@@ -19,10 +19,13 @@
 #                                a Let's Encrypt certificate for the public address
 #                                phones and other desks connect to, IP or hostname;
 #                                iPhone needs one off the local network. On port 443
-#                                the server gets and renews it itself, and a first
-#                                install on a public address does this unasked; on
+#                                the server gets and renews it itself: a first
+#                                install on a public address asks at a terminal,
+#                                and without one only --letsencrypt turns it on. On
 #                                another port certbot does, through port 80 (offered
-#                                at a terminal whenever the address is set)
+#                                at a terminal whenever the address is set).
+#                                --no-letsencrypt on a re-run turns the server's own
+#                                Let's Encrypt certificate off; certbot's is left
 #   --node, --no-node            Node.js for Claude Code and Codex, from the system's
 #                                packages when they are new enough (offered on a
 #                                first install at a terminal when the desk has none)
@@ -48,6 +51,11 @@ RELEASES=https://github.com/1broseidon/hotline/releases
 UNIT=/etc/systemd/system/hotline.service
 ROOM=/var/lib/hotline/room
 BINARY=/usr/local/bin/hotline
+# The first release that clears CAP_NET_BIND_SERVICE from what it passes to
+# the programs it runs, and that gets its own certificate with --tls
+# letsencrypt. Only it and later are given a port below 1024 or that flag.
+CLEARS_AMBIENT=0.53.0-beta.8
+AMBIENT=AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -153,25 +161,53 @@ only_person() {
     fi
 }
 
-# Edits the unit in place with sed expressions. A suffix joined to -i is the
-# one in-place form GNU and BSD sed both read; the copy it leaves is removed.
-edit_unit() {
-    as_root sed -i.edit "$@" "$UNIT"
-    as_root rm -f "$UNIT.edit"
+# Rewrites the staged unit $1 in place: ExecStart becomes $2 when it is set;
+# the capability line goes after UMask= when $3 is add, goes when it is
+# remove, and stays as it is when it is keep; and with a user in $4, User,
+# Group ($5), HOME ($6) and a PATH from that home are that account's. The
+# values reach awk through its environment, so nothing in them is ever read
+# as part of a program, as it would be in a sed expression.
+write_unit() {
+    EXEC_START=$2 CAPABILITY=$3 UNIT_USER=$4 UNIT_GROUP=$5 UNIT_HOME=$6 LC_ALL=C awk '
+        BEGIN {
+            cap = "AmbientCapabilities=CAP_NET_BIND_SERVICE"
+            exec_start = ENVIRON["EXEC_START"]; how = ENVIRON["CAPABILITY"]
+            user = ENVIRON["UNIT_USER"]; home = ENVIRON["UNIT_HOME"]
+            path = home "/.local/bin:" home "/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"
+        }
+        exec_start != "" && /^# Replace this documentation address/ { next }
+        exec_start != "" && /^ExecStart=/ { print exec_start; next }
+        $0 == cap && (how == "add" || how == "remove") { next }
+        user != "" && /^User=/ { print "User=" user; next }
+        user != "" && /^Group=/ { print "Group=" ENVIRON["UNIT_GROUP"]; next }
+        user != "" && /^Environment=HOME=/ { print "Environment=HOME=" home; next }
+        user != "" && /^Environment=PATH=/ { print "Environment=PATH=" path; next }
+        { print }
+        how == "add" && /^UMask=/ { print cap }
+    ' "$1" >"$1.new"
+    mv -f "$1.new" "$1"
 }
 
-# Points the unit just installed at another account: its user and group, its
-# HOME, and a PATH that starts where that person keeps their CLIs. Anything
-# else the person needs on PATH goes in with: sudo systemctl edit hotline.
+# Whether the staged unit $1 is what was meant: one ExecStart, and it is $2;
+# the capability line there once when $3 is add, and not at all when remove.
+unit_is() {
+    EXEC_START=$2 CAPABILITY=$3 LC_ALL=C awk '
+        /^ExecStart=/ { starts++; if ($0 != ENVIRON["EXEC_START"]) other = 1 }
+        $0 == "AmbientCapabilities=CAP_NET_BIND_SERVICE" { caps++ }
+        END {
+            how = ENVIRON["CAPABILITY"]
+            exit !(starts == 1 && !other && (how != "add" || caps == 1) && (how != "remove" || caps == 0))
+        }' "$1"
+}
+
+# Points the staged unit $4 at another account: its user and group, its HOME,
+# and a PATH that starts where that person keeps their CLIs. Anything else
+# the person needs on PATH goes in with: sudo systemctl edit hotline.
 run_unit_as() {
+    write_unit "$4" "" keep "$1" "$2" "$3"
     unit_path="$3/.local/bin:$3/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"
-    edit_unit \
-        -e "s|^User=.*|User=$1|" \
-        -e "s|^Group=.*|Group=$2|" \
-        -e "s|^Environment=HOME=.*|Environment=HOME=$3|" \
-        -e "s|^Environment=PATH=.*|Environment=PATH=$unit_path|"
     for line in "User=$1" "Group=$2" "Environment=HOME=$3" "Environment=PATH=$unit_path"; do
-        grep -qxF "$line" "$UNIT" || fail "could not set $line in $UNIT"
+        grep -qxF "$line" "$4" || fail "could not set $line in $UNIT"
     done
 }
 
@@ -476,39 +512,202 @@ port_in_use() {
     command -v ss >/dev/null 2>&1 && ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
 }
 
+# Reads addresses strictly, as the desk does, and prints them in one form.
+# KIND is listen (IP:PORT, IPv6 in brackets), url (https://HOST[:PORT][/PATH]),
+# host (a bare host, IPv6 with or without brackets) or kind (what Let's
+# Encrypt can make of a host: ip or name for one the internet reaches, private
+# for one only a local network does, or that is not a host at all). Hosts are
+# lowercased and lose one trailing dot, an IPv4 address written as IPv6
+# (::ffff:a.b.c.d) is that IPv4 address, :443 and a trailing / go, and
+# anything else is refused: no user, query, fragment, space or control
+# character gets through. VALUE comes in through the environment.
+HOSTS='
+function hex(s,   i, n) {
+    n = 0
+    for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
+    return n
+}
+# An IPv4 address with no leading zeros, its numbers in O1 to O4.
+function quad(s,   p) {
+    if (split(s, p, ".") != 4) return 0
+    if (p[1] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || p[2] !~ /^(0|[1-9][0-9]?[0-9]?)$/) return 0
+    if (p[3] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || p[4] !~ /^(0|[1-9][0-9]?[0-9]?)$/) return 0
+    O1 = p[1] + 0; O2 = p[2] + 0; O3 = p[3] + 0; O4 = p[4] + 0
+    return O1 <= 255 && O2 <= 255 && O3 <= 255 && O4 <= 255
+}
+# An IPv6 address, its eight groups in G[1] to G[8], four hex digits each.
+function six(s,   k, head, tail, h, t, nh, nt, a, n, i, words, gap, j, last) {
+    if (s !~ /^[0-9a-f:.]+$/) return 0
+    k = index(s, "::")
+    if (k) {
+        head = substr(s, 1, k - 1); tail = substr(s, k + 2)
+        if (index(tail, "::")) return 0
+    } else {
+        head = s; tail = ""
+    }
+    nh = head == "" ? 0 : split(head, h, ":")
+    nt = tail == "" ? 0 : split(tail, t, ":")
+    n = 0
+    for (i = 1; i <= nh; i++) a[++n] = h[i]
+    for (i = 1; i <= nt; i++) a[++n] = t[i]
+    words = 0
+    for (i = 1; i <= n; i++) {
+        if (i == n && index(a[i], ".")) {
+            if (!quad(a[i])) return 0
+            words += 2
+        } else if (a[i] ~ /^[0-9a-f][0-9a-f]?[0-9a-f]?[0-9a-f]?$/) {
+            words++
+        } else {
+            return 0
+        }
+    }
+    if (k ? words > 7 : words != 8) return 0
+    gap = 8 - words
+    j = 0
+    for (i = 1; i <= n; i++) {
+        if (k && i == nh + 1) while (gap-- > 0) G[++j] = "0000"
+        if (i == n && index(a[i], ".")) {
+            G[++j] = sprintf("%02x%02x", O1, O2); G[++j] = sprintf("%02x%02x", O3, O4)
+        } else {
+            G[++j] = substr("000" a[i], length(a[i]))
+        }
+    }
+    if (k && nt == 0) while (gap-- > 0) G[++j] = "0000"
+    return j == 8
+}
+# The IPv4 address an IPv6 one in G stands for (::ffff:a.b.c.d), or "".
+function mapped() {
+    if (G[1] G[2] G[3] G[4] G[5] != "00000000000000000000" || G[6] != "ffff") return ""
+    O1 = hex(substr(G[7], 1, 2)); O2 = hex(substr(G[7], 3, 2))
+    O3 = hex(substr(G[8], 1, 2)); O4 = hex(substr(G[8], 3, 2))
+    return O1 "." O2 "." O3 "." O4
+}
+# A hostname: labels of letters, digits and inner hyphens, ending in no number.
+function dns(s,   l, n, i) {
+    if (length(s) > 253) return 0
+    n = split(s, l, ".")
+    for (i = 1; i <= n; i++) if (length(l[i]) > 63 || l[i] !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) return 0
+    return l[n] !~ /^[0-9]+$/ && l[n] !~ /^0x[0-9a-f]*$/
+}
+# A host in its one form (IPv6 without brackets), its kind in KIND_OF: v4, v6 or name.
+function host(s, bracketed,   m) {
+    s = tolower(s)
+    if (bracketed || index(s, ":")) {
+        if (!six(s)) return ""
+        m = mapped()
+        if (m != "") { KIND_OF = "v4"; return m }
+        KIND_OF = "v6"
+        return s
+    }
+    if (substr(s, length(s)) == ".") s = substr(s, 1, length(s) - 1)
+    if (s ~ /^[0-9.]+$/) {
+        if (!quad(s)) return ""
+        KIND_OF = "v4"
+        return s
+    }
+    if (!dns(s)) return ""
+    KIND_OF = "name"
+    return s
+}
+function port(s) { return s ~ /^[1-9][0-9]?[0-9]?[0-9]?[0-9]?$/ && s + 0 <= 65535 }
+function private4() {
+    return O1 == 0 || O1 == 10 || O1 == 127 || O1 >= 224 || (O1 == 169 && O2 == 254) ||
+        (O1 == 172 && O2 >= 16 && O2 <= 31) || (O1 == 192 && O2 == 168) || (O1 == 100 && O2 >= 64 && O2 <= 127) ||
+        (O1 == 192 && O2 == 0 && O3 == 2) || (O1 == 198 && O2 == 51 && O3 == 100) || (O1 == 203 && O2 == 0 && O3 == 113)
+}
+function private6(   rest) {
+    rest = G[2] G[3] G[4] G[5] G[6] G[7]
+    return (G[1] rest == "0000000000000000000000000000" && (G[8] == "0000" || G[8] == "0001")) ||
+        G[1] ~ /^(fc|fd|fe[89ab]|ff)/ || (G[1] == "2001" && G[2] == "0db8")
+}
+BEGIN {
+    kind = ENVIRON["KIND"]; v = ENVIRON["VALUE"]
+    if (v == "" || v ~ /[^A-Za-z0-9.:\/\[\]_~-]/) exit 1
+    if (kind == "kind") {
+        b = v ~ /^\[.*\]$/
+        if (b) v = substr(v, 2, length(v) - 2)
+        h = host(v, b)
+        if (h == "") print "private"
+        else if (KIND_OF == "name") {
+            n = split(h, l, ".")
+            print (n < 2 || h ~ /\.(localhost|local|lan|internal|home\.arpa|example|test|invalid)$/) ? "private" : "name"
+        } else if (KIND_OF == "v4") print private4() ? "private" : "ip"
+        else print private6() ? "private" : "ip"
+        exit 0
+    }
+    if (kind == "host") {
+        b = v ~ /^\[.*\]$/
+        if (b) v = substr(v, 2, length(v) - 2)
+        h = host(v, b)
+        if (h == "") exit 1
+        print h
+        exit 0
+    }
+    if (kind == "listen") {
+        if (v ~ /^\[/) {
+            k = index(v, "]")
+            if (!k || substr(v, k + 1, 1) != ":") exit 1
+            h = substr(v, 2, k - 2); p = substr(v, k + 2)
+            if (h ~ /[A-F]/) h = tolower(h)
+            if (!six(h) || mapped() != "" || G[1] G[2] G[3] G[4] G[5] G[6] G[7] G[8] == "00000000000000000000000000000000" || G[1] ~ /^ff/) exit 1
+            h = "[" h "]"
+        } else {
+            if (split(v, part, ":") != 2) exit 1
+            h = part[1]; p = part[2]
+            if (!quad(h) || (O1 == 0 && O2 == 0 && O3 == 0 && O4 == 0) || (O1 >= 224 && O1 <= 239)) exit 1
+        }
+        if (!port(p)) exit 1
+        print h ":" p
+        exit 0
+    }
+    if (kind == "url") {
+        k = index(v, "://")
+        if (!k || tolower(substr(v, 1, k - 1)) != "https") exit 1
+        rest = substr(v, k + 3)
+        k = index(rest, "/")
+        authority = k ? substr(rest, 1, k - 1) : rest
+        path = k ? substr(rest, k) : ""
+        if (authority ~ /^\[/) {
+            k = index(authority, "]")
+            if (!k) exit 1
+            h = host(substr(authority, 2, k - 2), 1)
+            p = substr(authority, k + 1)
+            if (p != "" && p !~ /^:/) exit 1
+            p = substr(p, 2)
+            if (p == "" && substr(authority, k + 1) != "") exit 1
+        } else {
+            n = split(authority, part, ":")
+            if (n > 2) exit 1
+            h = host(part[1], 0); p = part[2]
+            if (n == 2 && p == "") exit 1
+        }
+        if (h == "" || (p != "" && !port(p))) exit 1
+        if (path ~ /[^A-Za-z0-9._~\/-]/) exit 1
+        sub(/\/+$/, "", path)
+        if (KIND_OF == "v6") h = "[" h "]"
+        if (p == "443") p = ""
+        print "https://" h (p == "" ? "" : ":" p) path
+        exit 0
+    }
+    exit 1
+}'
+
+canonical() {
+    # The same refusal as the awk program's, before anything reads the value.
+    case "$2" in
+        "" | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.:/_~[\]-]*) return 1 ;;
+    esac
+    KIND=$1 VALUE=$2 LC_ALL=C awk "$HOSTS"
+}
+
 # What Let's Encrypt can make of a host: ip or name for an address the
 # internet reaches, private for one only a local network reaches (private,
 # loopback, link-local, shared CGNAT and documentation ranges, and names
-# like desk.local), where the server's own certificate is enough.
+# like desk.local), where the server's own certificate is enough. Judged as
+# the desk judges it (remote/letsencrypt.rs), case and a trailing dot aside
+# and an IPv4 address written as IPv6 as that IPv4 address.
 address_kind() {
-    case "$1" in
-        *:*)
-            case "$1" in
-                ::1 | :: | [Ff][CcDd]* | [Ff][Ee][89AaBb]* | 2001:[Dd][Bb]8:*) echo private ;;
-                *) echo ip ;;
-            esac
-            ;;
-        *[!0-9.]*)
-            case "$1" in
-                *.*) ;;
-                *) echo private && return 0 ;;
-            esac
-            case "$1" in
-                *.localhost | *.local | *.lan | *.internal | *.home.arpa | *.example | *.test | *.invalid) echo private ;;
-                *) echo name ;;
-            esac
-            ;;
-        *)
-            printf '%s\n' "$1" | awk -F. '{
-                a = $1 + 0; b = $2 + 0
-                if (NF != 4 || a == 0 || a == 10 || a == 127 || a >= 224 ||
-                    (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
-                    (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127) ||
-                    $0 ~ /^(192\.0\.2|198\.51\.100|203\.0\.113)\./) print "private"
-                else print "ip"
-            }'
-            ;;
-    esac
+    canonical kind "$1" || echo private
 }
 
 # Whether version $1 is $2 or later, comparing up to three numbers.
@@ -516,6 +715,21 @@ at_least() {
     awk -v have="$1" -v want="$2" 'BEGIN {
         split(have, a, /[^0-9]+/); split(want, b, /[^0-9]+/)
         for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit (a[i] + 0 < b[i] + 0)
+    }'
+}
+
+# Whether release $1 is release $2 or later, like check_server_track: the
+# three numbers first, then a beta's number, and a final after all its
+# betas. A version written any other way counts as older.
+release_at_least() {
+    HAVE=$1 WANT=$2 awk 'BEGIN {
+        have = ENVIRON["HAVE"]; want = ENVIRON["WANT"]
+        if (have !~ /^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$/) exit 1
+        split(have, a, /[.-]/); split(want, b, /[.-]/)
+        for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit (a[i] + 0 < b[i] + 0)
+        if (a[4] == "") exit 0
+        if (b[4] == "") exit 1
+        exit (a[5] + 0 < b[5] + 0)
     }'
 }
 
@@ -753,13 +967,13 @@ open_port() {
 # address or hostname the unit can carry: a bare host, or a URL's host.
 typed_host() {
     typed=$1
-    case "$typed" in *://*) typed=$(url_host "$typed") ;; esac
-    typed=${typed#\[}
-    typed=${typed%\]}
     case "$typed" in
-        "" | *[!0-9A-Za-z.:-]* | [.-]* | *[.-]) return 1 ;;
-        *:*) case "$typed" in *[!0-9A-Fa-f:]*) return 1 ;; esac ;;
+        *://*)
+            typed=$(canonical url "$typed") || return 1
+            typed=$(url_host "$typed")
+            ;;
     esac
+    typed=$(canonical host "$typed") || return 1
     [ "$(address_kind "$typed")" != private ] || return 1
     printf '%s\n' "$typed"
 }
@@ -808,7 +1022,7 @@ check_public_address() {
         *:*) port=":${authority##*:}" ;;
     esac
     case "$new_host" in *:*) new_host="[$new_host]" ;; esac
-    public_url="https://$new_host$port$path"
+    public_url=$(canonical url "https://$new_host$port$path") || return 0
     say "Phones and other desks will reach this server at $public_url."
 }
 
@@ -821,6 +1035,7 @@ choose_certificate() {
     want_certificate=
     builtin=
     [ "$letsencrypt" != no ] || return 0
+    [ -n "$address_url" ] || return 0
     cert_host=$(url_host "$address_url")
     cert_kind=$(address_kind "$cert_host")
     if [ "$cert_kind" = private ]; then
@@ -828,15 +1043,33 @@ choose_certificate() {
             say "Let's Encrypt cannot reach $cert_host from the internet, so the server keeps its own certificate, which phones on this network accept."
         return 0
     fi
-    if [ "$(url_port "$address_url")" = 443 ]; then
+    # A release from before CLEARS_AMBIENT cannot get its own; certbot can, below.
+    if [ "$(url_port "$address_url")" = 443 ] && [ -n "$new_enough" ]; then
         # A re-run never changes how an installed server gets its certificate by itself.
         [ -n "$fresh" ] || [ "$letsencrypt" = yes ] || return 0
-        builtin=1
+        # Nobody is asked when nobody is there to answer, so only the flag says yes.
+        if [ -z "$letsencrypt" ] && { [ -n "$yes" ] || ! has_tty; }; then
+            say ""
+            say "The server keeps its own certificate. For a free one from Let's Encrypt, which iPhone needs off this network, run the installer again with --letsencrypt."
+            return 0
+        fi
         say ""
-        say "The server gets its own certificate for $cert_host from Let's Encrypt and renews it"
-        say "itself. That accepts Let's Encrypt's subscriber agreement"
-        say "(https://letsencrypt.org/repository/); no email address is sent. For the server's"
-        say "own certificate instead, run the installer again with --no-letsencrypt."
+        say "The server can get a free certificate for $cert_host from Let's Encrypt and renew"
+        say "it itself. That accepts Let's Encrypt's Subscriber Agreement"
+        say "(https://letsencrypt.org/repository/). No email address is given. The certificate,"
+        say "and so $cert_host, will appear in public certificate logs that anyone can search."
+        if [ -z "$letsencrypt" ]; then
+            ask "Get the certificate from Let's Encrypt? y/n" y
+            case "$answer" in
+                [Yy]*) ;;
+                *)
+                    say "The server keeps its own certificate, which iPhone accepts only on the same network."
+                    return 0
+                    ;;
+            esac
+        fi
+        builtin=1
+        say "For the server's own certificate instead, run the installer again with --no-letsencrypt."
         return 0
     fi
     if [ -z "$letsencrypt" ]; then
@@ -930,10 +1163,48 @@ node_setup() {
     fi
 }
 
+# Whether the desk's own process listens on TCP port $1, as ss sees it as
+# root. Without ss there is nothing to ask, and hotline status has the last word.
+owns_port() {
+    command -v ss >/dev/null 2>&1 || return 0
+    pid=$(as_root systemctl show -p MainPID --value hotline 2>/dev/null) || return 1
+    case "$pid" in "" | 0 | *[!0-9]*) return 1 ;; esac
+    as_root ss -Hltnp "sport = :$1" 2>/dev/null | grep -q "pid=$pid,"
+}
+
+# Whether the desk is up and holds its listener. A release from
+# CLEARS_AMBIENT on fails hotline status until its listener is bound; for an
+# older one, ss is asked too.
+desk_listens() {
+    as_desk /usr/local/bin/hotline status >/dev/null 2>&1 || return 1
+    [ -z "$new_enough" ] || return 0
+    [ -n "$serve_port" ] || return 0
+    owns_port "$serve_port"
+}
+
+# Puts the previous binary, browser helper and unit back together, after a
+# re-run whose desk did not start. Returns 1 when there was none to put back.
+put_back() {
+    [ -n "$rollback" ] || return 1
+    as_root mv -f "$UNIT.previous" "$UNIT"
+    [ -z "$binary_saved" ] || as_root mv -f "$BINARY.previous" "$BINARY"
+    [ -z "$helper_saved" ] || as_root mv -f "$helper.previous" "$helper"
+    as_root systemctl daemon-reload
+    as_root systemctl restart hotline || true
+}
+
 server() {
     [ "$(uname -s)" = Linux ] || fail "the server install is for Linux with systemd; see https://hotline.dev/docs/server/"
     command -v systemctl >/dev/null 2>&1 || fail "the server install needs systemd; see https://hotline.dev/docs/server/install/"
     [ "$(id -u)" -eq 0 ] || need sudo
+    # Every address is read strictly and put in one form before anything
+    # changes, and only that form ever reaches the unit.
+    if [ -n "$listen" ]; then
+        listen=$(canonical listen "$listen") || fail "--listen takes one IP address of this machine and a port, like 203.0.113.5:443 or [2001:db8::5]:443"
+    fi
+    if [ -n "$public_url" ]; then
+        public_url=$(canonical url "$public_url") || fail "--public-url takes https:// and a hostname or IP address, with a port and a path when needed, like https://desk.example.com or https://203.0.113.5:9443"
+    fi
 
     fresh=1
     [ -f "$UNIT" ] && fresh=
@@ -996,27 +1267,141 @@ server() {
             # that public address is only asked next, so 443 is suggested for
             # any address, unless something here has it.
             port=443
-            if port_in_use 443; then
+            if ! command -v ss >/dev/null 2>&1; then
+                say "This machine has no ss to see whether port 443 is free; if another program has it, the desk will not start, and the installer says so."
+            elif port_in_use 443; then
                 port=9443
                 say "Port 443 is in use on this machine, so the server takes 9443."
             fi
             ask "Listen on" "${guess:-127.0.0.1}:$port"
-            listen=$answer
+            listen=$(canonical listen "$answer") || fail "$answer is not an IP address of this machine and a port, like 203.0.113.5:443"
         fi
         if [ -z "$public_url" ]; then
             has_tty || fail "pass --public-url https://HOST:PORT when no terminal is attached"
             port=":${listen##*:}"
             [ "$port" != ":443" ] || port=
-            ask "Phones and other desks connect to" "https://${guess:-${listen%:*}}$port"
-            public_url=$answer
+            host=${guess:-${listen%:*}}
+            ask "Phones and other desks connect to" "https://$host$port"
+            public_url=$(canonical url "$answer") || fail "$answer is not an https:// address with a hostname or IP address, like https://desk.example.com"
         fi
         check_public_address
     fi
     # Where phones and other desks reach the server: as given now, or as the unit says.
     address_url=$public_url
-    [ -n "$address_url" ] || [ -n "$fresh" ] ||
+    if [ -z "$address_url" ] && [ -z "$fresh" ]; then
         address_url=$(sed -n 's/^ExecStart=.* --public-url \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
+        address_url=$(canonical url "$address_url") || address_url=
+    fi
+    new_enough=
+    ! release_at_least "$version" "$CLEARS_AMBIENT" || new_enough=1
     choose_certificate
+
+    # How the installed unit gets its certificate, kept unless this run changes it.
+    tls_flags=
+    if [ -z "$fresh" ]; then
+        tls_flags=$(sed -n -e 's/^ExecStart=.*\( --tls-cert [^ ]* --tls-key [^ ]*\).*/\1/p' \
+            -e 's/^ExecStart=.*\( --tls [a-z]*\).*/\1/p' "$UNIT" | head -n 1)
+    fi
+    unit_tls_flags=$tls_flags
+    if [ "$tls_flags" = " --tls letsencrypt" ]; then
+        if [ "$letsencrypt" = no ]; then
+            tls_flags=
+            say "The server stops getting its own certificate from Let's Encrypt and serves its own again, which iPhone accepts only on the same network."
+        elif [ -n "$public_url" ] && [ "$(url_port "$public_url")" != 443 ]; then
+            # A server that gets its own certificate, moved to another port,
+            # would never be checked there: it falls back to its own.
+            tls_flags=
+            say "Let's Encrypt only checks port 443, so on port $(url_port "$public_url") the server uses its own certificate; run the installer again with --letsencrypt to get one through certbot."
+        elif [ -n "$public_url" ] && [ "$(address_kind "$(url_host "$public_url")")" = private ]; then
+            tls_flags=
+            say "Let's Encrypt cannot reach $(url_host "$public_url") from the internet, so the server uses its own certificate there, which phones on this network accept."
+        fi
+    elif [ -n "$tls_flags" ] && [ "$letsencrypt" = no ]; then
+        say "This server's certificate comes from certbot, and --no-letsencrypt leaves it as it is; to serve the server's own instead, remove --tls-cert and --tls-key with: sudo systemctl edit --full hotline"
+    fi
+    [ -z "$builtin" ] || tls_flags=" --tls letsencrypt"
+
+    # Where the desk will listen, and whether its unit grants it a port
+    # below 1024: as an ambient capability, which a release older than
+    # CLEARS_AMBIENT would pass on to every program teammates run.
+    serve_listen=$listen
+    if [ -z "$serve_listen" ] && [ -z "$fresh" ]; then
+        serve_listen=$(sed -n 's/^ExecStart=.* --listen \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
+    fi
+    serve_port=${serve_listen##*:}
+    case "$serve_port" in "" | *[!0-9]*) serve_port= ;; esac
+    capability=keep
+    if [ -n "$listen" ]; then
+        capability=remove
+        [ "$serve_port" -ge 1024 ] || capability=add
+    fi
+    if [ -z "$new_enough" ]; then
+        [ "$tls_flags" != " --tls letsencrypt" ] ||
+            fail "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline $version cannot do; install $CLEARS_AMBIENT or later, or run again with --no-letsencrypt for the server's own certificate"
+        if [ "$capability" = add ] || { [ "$capability" = keep ] && [ -z "$fresh" ] && grep -qxF "$AMBIENT" "$UNIT"; }; then
+            fail "Hotline $version would pass its permission to use port ${serve_port:-443} on to every program teammates run, so only $CLEARS_AMBIENT or later is given it; install a later version, or listen on a port above 1023 with --listen"
+        fi
+    fi
+
+    unit_file=hotline.service
+    capabilities=
+    if [ -n "$relay" ]; then
+        # Installed under hotline.service all the same, the name pair, status
+        # and update look for.
+        unit_file=hotline-relay.service
+        capabilities="--capabilities relay "
+    fi
+
+    certificate=
+    [ -z "$builtin" ] || certificate=1
+    if [ -n "$want_certificate" ] && get_certificate "$cert_host" "$cert_kind"; then
+        certificate=1
+        tls_flags=" --tls-cert $TLS/fullchain.pem --tls-key $TLS/privkey.pem"
+    fi
+
+    # The unit as it will be, written beside the download and checked before
+    # it replaces the installed one.
+    # A re-run that changes neither the address nor the certificate leaves
+    # the unit as it is.
+    staged=
+    if [ -n "$fresh$listen" ] || [ "$tls_flags" != "$unit_tls_flags" ]; then
+        if [ -n "$listen" ]; then
+            exec_start="ExecStart=/usr/local/bin/hotline serve --store file $capabilities--listen $listen --public-url $public_url$tls_flags"
+        else
+            exec_start=$(grep '^ExecStart=' "$UNIT" | head -n 1 |
+                sed -e 's/ --tls-cert [^ ]* --tls-key [^ ]*//' -e 's/ --tls [a-z]*//')$tls_flags
+        fi
+        mkdir "$work/unit"
+        staged=$work/unit/hotline.service
+        if [ -n "$fresh" ]; then
+            cp "$work/$dir/$unit_file" "$staged"
+        else
+            cp "$UNIT" "$staged"
+        fi
+        [ -z "$run_user" ] || run_unit_as "$run_user" "$run_group" "$run_home" "$staged"
+        write_unit "$staged" "$exec_start" "$capability" "" "" ""
+        unit_is "$staged" "$exec_start" "$capability" ||
+            fail "the new unit did not come out as intended, so nothing was installed; $UNIT is as it was"
+    fi
+
+    # A re-run keeps what it replaces until the new desk listens, so one
+    # that does not start gets its previous binary and unit back together.
+    rollback=
+    binary_saved=
+    helper_saved=
+    helper=${BINARY%/*}/hotline-browser
+    if [ -z "$fresh" ]; then
+        as_root cp "$UNIT" "$UNIT.previous"
+        if [ -f "$BINARY" ]; then
+            as_root cp -p "$BINARY" "$BINARY.previous"
+            binary_saved=1
+        fi
+        if [ -f "$helper" ] && [ -f "$work/$dir/hotline-browser" ]; then
+            as_root cp -p "$helper" "$helper.previous"
+            helper_saved=1
+        fi
+        rollback=1
+    fi
 
     as_root install -m 0755 "$work/$dir/hotline" /usr/local/bin/hotline
     # The desk links libdbus for a keyring a server never opens, a minimal
@@ -1041,62 +1426,17 @@ server() {
         nologin=$(command -v nologin || echo /usr/sbin/nologin)
         as_root useradd --system --create-home --home-dir /var/lib/hotline --shell "$nologin" hotline
     fi
-    unit_file=hotline.service
-    capabilities=
-    if [ -n "$relay" ]; then
-        # Installed under hotline.service all the same, the name pair, status
-        # and update look for.
-        unit_file=hotline-relay.service
-        capabilities="--capabilities relay "
-    fi
-    if [ -n "$fresh" ]; then
-        as_root install -m 0644 "$work/$dir/$unit_file" "$UNIT"
-        if [ -n "$run_user" ]; then
-            run_unit_as "$run_user" "$run_group" "$run_home"
+    if [ -n "$staged" ] && { [ -n "$fresh" ] || ! cmp -s "$staged" "$UNIT"; }; then
+        # systemd's own reading of the unit, where it has one to offer. It
+        # looks for the binary, so it runs once that is in place.
+        if command -v systemd-analyze >/dev/null 2>&1 && ! systemd-analyze verify "$staged" >"$work/verify" 2>&1; then
+            cat "$work/verify" >&2
+            if put_back; then
+                fail "systemd refused the new unit, so the previous version and unit are back; what it said is above"
+            fi
+            fail "systemd refused the new unit, so it was not installed; what it said is above"
         fi
-    fi
-    # The certificate the unit serves with, kept when its ExecStart is written again.
-    tls_flags=
-    if [ -z "$fresh" ]; then
-        tls_flags=$(sed -n -e 's/^ExecStart=.*\( --tls-cert [^ ]* --tls-key [^ ]*\).*/\1/p' \
-            -e 's/^ExecStart=.*\( --tls [a-z]*\).*/\1/p' "$UNIT" | head -n 1)
-    fi
-    # A server that gets its own certificate, moved to another port, would
-    # never be checked there: it falls back to its own.
-    if [ "$tls_flags" = " --tls letsencrypt" ] && [ -n "$public_url" ] && [ "$(url_port "$public_url")" != 443 ]; then
-        tls_flags=
-        say "Let's Encrypt only checks port 443, so on port $(url_port "$public_url") the server uses its own certificate; run the installer again with --letsencrypt to get one through certbot."
-    fi
-    certificate=
-    if [ -n "$want_certificate" ] && get_certificate "$cert_host" "$cert_kind"; then
-        certificate=1
-        tls_flags=" --tls-cert $TLS/fullchain.pem --tls-key $TLS/privkey.pem"
-    fi
-    if [ -n "$builtin" ]; then
-        certificate=1
-        tls_flags=" --tls letsencrypt"
-    fi
-    if [ -z "$fresh" ] && [ -n "$listen$certificate" ]; then
-        as_root cp "$UNIT" "$UNIT.previous"
-    fi
-    if [ -n "$listen" ]; then
-        exec_start="ExecStart=/usr/local/bin/hotline serve --store file $capabilities--listen $listen --public-url $public_url$tls_flags"
-        edit_unit -e '/^# Replace this documentation address/d' \
-            -e "s|^ExecStart=.*|$exec_start|"
-    elif [ -n "$certificate" ]; then
-        edit_unit -e '/^ExecStart=/s/ --tls-cert [^ ]* --tls-key [^ ]*//' \
-            -e '/^ExecStart=/s/ --tls [a-z]*//' \
-            -e "/^ExecStart=/s|\$|$tls_flags|"
-    fi
-    # A port below 1024 is bound with CAP_NET_BIND_SERVICE, given as an
-    # ambient capability because the desk runs as an ordinary user. The desk
-    # clears it from what it passes on, so teammates' tools never hold it.
-    if [ -n "$listen" ]; then
-        edit_unit -e '/^AmbientCapabilities=CAP_NET_BIND_SERVICE$/d'
-        if [ "${listen##*:}" -lt 1024 ]; then
-            edit_unit -e '/^UMask=/a\
-AmbientCapabilities=CAP_NET_BIND_SERVICE'
-        fi
+        as_root install -m 0644 "$staged" "$UNIT"
     fi
     [ -n "$relay" ] || node_setup
     as_root systemctl daemon-reload
@@ -1106,21 +1446,28 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE'
         as_root systemctl restart hotline
     fi
 
+    # Started is not enough: the desk must hold its listener before the
+    # previous version is let go or a port is said to be the one to open.
     tries=0
-    until as_desk /usr/local/bin/hotline status >/dev/null 2>&1; do
+    until desk_listens; do
         tries=$((tries + 1))
         if [ "$tries" -ge 20 ] || ! as_root systemctl is-active --quiet hotline; then
             as_root journalctl -u hotline -n 20 --no-pager >&2 || true
-            if [ -f "$UNIT.previous" ]; then
-                as_root mv "$UNIT.previous" "$UNIT"
-                as_root systemctl daemon-reload
-                as_root systemctl restart hotline || true
-                fail "the desk did not start with those settings, so the previous unit is back; the log is above"
+            if put_back; then
+                fail "the desk did not start listening on $serve_listen with those settings, so the previous version and unit are back; the log is above"
             fi
-            fail "the desk did not start; the log is above, the unit is $UNIT"
+            fail "the desk did not start listening on $serve_listen; the log is above, the unit is $UNIT"
         fi
         sleep 1
     done
+    if [ -n "$rollback" ]; then
+        as_root rm -f "$UNIT.previous"
+        [ -z "$binary_saved" ] || as_root rm -f "$BINARY.previous"
+        [ -z "$helper_saved" ] || as_root rm -f "$helper.previous"
+    fi
+    if [ -z "$new_enough" ] && [ -n "$serve_port" ] && ! command -v ss >/dev/null 2>&1; then
+        say "(This machine has no ss, so the installer could not check that the desk itself holds port $serve_port.)"
+    fi
     say ""
     as_desk /usr/local/bin/hotline status || true
     say ""
@@ -1129,18 +1476,25 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE'
     else
         say "Next time, update with: sudo hotline update (or sudo hotline update --check)"
     fi
-    if [ -n "$builtin" ]; then
+    if [ -n "$builtin" ] && [ "$serve_port" = 443 ]; then
         say ""
         say "The one thing left to do: open TCP port 443 to the internet, in your provider's"
         say "firewall (its security list or group) and on this machine. Let's Encrypt checks"
         say "the server there before it gives a certificate, and again at each renewal:"
         open_port 443
         say "Until then the server uses its own certificate; hotline status says how it is going."
+    elif [ -n "$builtin" ]; then
+        say ""
+        say "The one thing left to do: open TCP port 443 to the internet in your provider's"
+        say "firewall (its security list or group), passed on to port $serve_port here, where the"
+        say "server listens. Let's Encrypt checks the server there before it gives a"
+        say "certificate, and again at each renewal. On this machine, allow port $serve_port:"
+        open_port "$serve_port"
+        say "Until then the server uses its own certificate; hotline status says how it is going."
     elif [ -n "$certificate" ]; then
         say "Keep port 80 open to the internet as well: certbot renews the certificate through it."
     fi
     if [ -z "$fresh" ]; then
-        as_root rm -f "$UNIT.previous"
         say "Hotline $version is running, with the same room and pairings."
         return
     fi
@@ -1265,6 +1619,12 @@ main() {
     # already on this release is installed again when either is asked for.
     if [ "$mode" = server ] && [ -z "$force" ]; then
         case "$letsencrypt$node" in *yes*) force=1 ;; esac
+    fi
+    # --no-letsencrypt on a server that gets its own certificate is a change
+    # to make, so one already on this release is installed again for it.
+    if [ "$mode" = server ] && [ -z "$force" ] && [ "$letsencrypt" = no ] && [ -f "$UNIT" ] &&
+        grep -Eq '^ExecStart=.* --tls letsencrypt( |$)' "$UNIT"; then
+        force=1
     fi
     if ! confirm_install; then
         # Already on this release: --browser on a server still adds the

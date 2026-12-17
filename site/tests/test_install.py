@@ -529,10 +529,7 @@ echo "$run_user"
     def test_the_unit_is_pointed_at_the_users_account_and_nothing_else_moves(self):
         packaged = (INSTALL.parents[2] / "packaging/hotline.service").read_text()
         self.unit.write_text(packaged)
-        self.run_shell(f'''
-as_root() {{ "$@"; }}
-run_unit_as agent staff /home/agent
-''')
+        self.run_shell('run_unit_as agent staff /home/agent "$UNIT"')
         lines = set(self.unit.read_text().splitlines())
         for line in (
             "User=agent",
@@ -549,15 +546,19 @@ run_unit_as agent staff /home/agent
 
     def test_a_unit_that_cannot_be_pointed_at_the_user_is_an_error(self):
         self.unit.write_text("[Service]\nUser=hotline\nEnvironment=HOME=/var/lib/hotline\n")
-        out = self.run_shell('as_root() { "$@"; }; run_unit_as agent agent /home/agent', success=False)
+        out = self.run_shell('run_unit_as agent agent /home/agent "$UNIT"', success=False)
         self.assertIn("could not set Group=agent", out)
 
     PACKAGING = INSTALL.parents[2] / "packaging"
 
+    # The first release the installer gives a port below 1024 or --tls letsencrypt.
+    CLEARS = "0.53.0-beta.8"
+
     def server_run(self, args, sudo_user=None, unit_exists=False, hotline_exists=False, success=True, home=None, alone=False,
-                   installed_unit="hotline.service", before=""):
-        """The real server() over a real archive, with privileged commands logged instead of run."""
-        directory = "hotline-server_0.26.0_linux_x86_64"
+                   installed_unit="hotline.service", before="", version="0.26.0", yes=True):
+        """The real server() over a real archive, with privileged commands logged instead of run.
+        `yes` passes --yes, which with a terminal still asks nothing a person must consent to."""
+        directory = f"hotline-server_{version}_linux_x86_64"
         archive = self.root / (directory + ".tar.gz")
         with tarfile.open(archive, "w:gz") as tar:
             for name, data in (("hotline", b"binary\n"), ("hotline-browser", b"helper\n"),
@@ -590,10 +591,11 @@ as_root() {{
     esac
 }}
 as_desk() {{ return 0; }}
+owns_port() {{ return 0; }}
 desk_user() {{ sed -n 's/^User=//p' "$UNIT"; }}
 {f"SUDO_USER={shlex.quote(sudo_user)}" if sudo_user else "unset SUDO_USER"}
 {before}
-main --server --version 0.26.0 --yes {args}
+main --server --version {version} {"--yes" if yes else ""} {args}
 ''', success=success)
 
     LISTEN = "--listen 192.0.2.10:9443 --public-url https://desk.example:9443"
@@ -1284,10 +1286,11 @@ cat "$work/hotline-certbot.timer" "$work/hotline-certbot.service"
     BUILTIN = "--listen 10.0.0.5:443 --public-url https://5.6.7.8"
     CAPABILITY = "AmbientCapabilities=CAP_NET_BIND_SERVICE"
 
-    def fresh_run(self, guess, answers=(), in_use=False, **kwargs):
-        """A first install at a terminal on a machine whose own address is `guess`: Listen on and
-        Phones and other desks take their suggestion, each Address question the next of `answers`
-        ("" is Enter), every other question no. `in_use` has something listening on 443 already."""
+    def fresh_run(self, guess, answers=(), in_use=False, consent="y", **kwargs):
+        """A first install at a terminal, without --yes, on a machine whose own address is `guess`
+        and on a release that gets its own certificate: Listen on and Phones and other desks take
+        their suggestion, each Address question the next of `answers` ("" is Enter), Let's
+        Encrypt's question `consent`, every other question no. `in_use` has something on 443."""
         self.certbot()
         if in_use:
             self.stub("ss", 'echo "LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*"')
@@ -1303,11 +1306,13 @@ ask() {{
     case "$1" in
         Listen*|Phones*) answer=$2 ;;
         Address*) answer=$(sed -n 1p {q}); sed -i.x 1d {q}; [ -n "$answer" ] || answer=$2 ;;
+        "Get the certificate from Let's Encrypt?"*) answer={consent} ;;
         *) answer=n ;;
     esac
 }}
 '''
-        return self.server_run("", before=before + kwargs.pop("before", ""), **kwargs)
+        kwargs.setdefault("version", self.CLEARS)
+        return self.server_run("", before=before + kwargs.pop("before", ""), yes=False, **kwargs)
 
     def prompts(self):
         return [a for a in self.actions() if a.startswith("PROMPT")]
@@ -1315,25 +1320,63 @@ ask() {{
     def where_prompts(self):
         return [a for a in self.prompts() if a.startswith(("PROMPT Listen", "PROMPT Phones"))]
 
-    def assert_builtin(self, out, listen, url):
+    def consent_prompts(self):
+        return [a for a in self.prompts() if "Encrypt" in a]
+
+    CONSENT = ("The server can get a free certificate for {host} from Let's Encrypt and renew\n"
+               "it itself. That accepts Let's Encrypt's Subscriber Agreement\n"
+               "(https://letsencrypt.org/repository/). No email address is given. The certificate,\n"
+               "and so {host}, will appear in public certificate logs that anyone can search.\n")
+
+    def assert_builtin(self, out, listen, url, host="5.6.7.8"):
         self.assertEqual(self.exec_start(), [
             f"ExecStart=/usr/local/bin/hotline serve --store file --listen {listen} --public-url {url} --tls letsencrypt"])
         self.assertEqual(self.certbot_calls(), [])
         self.assertEqual(self.rehearsals(), [])
         unit = self.unit.read_text().splitlines()
         self.assertEqual(unit[unit.index("UMask=0077") + 1], self.CAPABILITY)
-        for said in ("renews it\nitself", "subscriber agreement", "no email address is sent", "--no-letsencrypt",
-                     "The one thing left to do: open TCP port 443 to the internet"):
+        self.assertIn(self.CONSENT.format(host=host), out)
+        for said in ("--no-letsencrypt", "The one thing left to do: open TCP port 443 to the internet"):
             self.assertIn(said, out)
         self.assertNotIn("port 80", out)
         self.assertNotIn("Open the port for your phones", out)
 
-    def test_a_first_install_suggests_443_and_a_public_address_gets_its_certificate_from_the_server_unasked(self):
+    def assert_own_certificate(self, out):
+        self.assertNotIn("--tls", self.exec_start()[0])
+        self.assertEqual(self.certbot_calls(), [])
+        self.assertNotIn("The one thing left to do", out)
+
+    def test_a_first_install_suggests_443_and_asks_before_a_public_address_gets_its_own_certificate(self):
         out = self.fresh_run("5.6.7.8")
         self.assertEqual(self.where_prompts(), ["PROMPT Listen on [5.6.7.8:443]",
                                               "PROMPT Phones and other desks connect to [https://5.6.7.8]"])
-        self.assertFalse([a for a in self.prompts() if "Encrypt" in a], self.prompts())
+        # Asked once, after it is said what yes means, and yes is the default.
+        self.assertEqual(self.consent_prompts(), ["PROMPT Get the certificate from Let's Encrypt? y/n [y]"])
+        self.assertLess(out.index("public certificate logs"), out.index("The one thing left"))
         self.assert_builtin(out, "5.6.7.8:443", "https://5.6.7.8")
+
+    def test_no_at_the_question_keeps_the_servers_own_certificate(self):
+        out = self.fresh_run("5.6.7.8", consent="n")
+        self.assertEqual(len(self.consent_prompts()), 1)
+        self.assertIn(self.CONSENT.format(host="5.6.7.8"), out)
+        self.assertIn("The server keeps its own certificate, which iPhone accepts only on the same network.", out)
+        self.assert_own_certificate(out)
+        # Port 443 is still the desk's, with the capability this release clears.
+        self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
+
+    def test_an_unattended_first_install_never_accepts_for_anyone_without_the_flag(self):
+        self.certbot()
+        for yes, before in ((True, 'has_tty() { return 0; }; ask() { echo "PROMPT $1" >>"$LOG"; answer=y; }'),
+                            (False, "")):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            out = self.server_run(self.BUILTIN, version=self.CLEARS, yes=yes, before=self.le_before() + before)
+            self.assertEqual(self.consent_prompts(), [], yes)
+            self.assertNotIn("Subscriber Agreement", out)
+            self.assertNotIn("certificate logs", out)
+            self.assertIn("The server keeps its own certificate. For a free one from Let's Encrypt, which iPhone "
+                          "needs off this network, run the installer again with --letsencrypt.\n", out)
+            self.assert_own_certificate(out)
 
     def test_a_cloud_machine_types_its_public_address_for_its_private_one_and_keeps_443(self):
         out = self.fresh_run("10.0.0.250", ["5.6.7.8"])
@@ -1345,12 +1388,12 @@ ask() {{
         self.assertEqual(self.exec_start(), [
             "ExecStart=/usr/local/bin/hotline serve --store file --listen 192.168.1.20:443 --public-url https://192.168.1.20"])
         self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
-        self.assertFalse([a for a in self.prompts() if "Encrypt" in a], self.prompts())
-        self.assertNotIn("subscriber", out)
+        self.assertEqual(self.consent_prompts(), [])
+        self.assertNotIn("Subscriber", out)
         self.assertIn("Open the port for your phones and other desks and nothing else.", out)
 
     def test_443_in_use_is_said_and_9443_suggested_with_certbot_offered_as_before(self):
-        out = self.fresh_run("5.6.7.8", in_use=True)
+        out = self.fresh_run("5.6.7.8", in_use=True, consent="n")
         self.assertIn("Port 443 is in use on this machine, so the server takes 9443.", out)
         self.assertEqual(self.where_prompts(), ["PROMPT Listen on [5.6.7.8:9443]",
                                               "PROMPT Phones and other desks connect to [https://5.6.7.8:9443]"])
@@ -1358,19 +1401,38 @@ ask() {{
         self.assertNotIn("--tls letsencrypt", self.exec_start()[0])
         self.assertNotIn(self.CAPABILITY, self.unit.read_text())
 
-    def test_flags_on_443_choose_the_server_itself_and_no_letsencrypt_keeps_its_own(self):
+    def test_without_ss_443_is_still_suggested_and_said_to_be_unchecked(self):
+        # `command` cannot be stubbed portably, so ss is kept off PATH instead.
         self.certbot()
-        for url in ("https://5.6.7.8", "https://5.6.7.8:443", "https://desk.hotline-test.net/room"):
+        (self.bin / "ss").unlink(missing_ok=True)
+        if shutil.which("ss", path="/usr/bin:/bin"):
+            self.skipTest("this machine has ss in /usr/bin or /bin")
+        self.log.unlink(missing_ok=True)
+        self.unit.unlink(missing_ok=True)
+        queue_before = self.le_before() + '''host_address() { echo 5.6.7.8; }
+has_tty() { return 0; }
+ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 ;; *Encrypt*) answer=y ;; *) answer=n ;; esac; }
+'''
+        out = self.server_run("", before=queue_before, version=self.CLEARS, yes=False)
+        self.assertIn("This machine has no ss to see whether port 443 is free", out)
+        self.assertIn("PROMPT Listen on [5.6.7.8:443]", self.prompts())
+
+    def test_flags_on_443_choose_the_server_itself_only_with_letsencrypt(self):
+        self.certbot()
+        for url, host in (("https://5.6.7.8", "5.6.7.8"), ("https://5.6.7.8:443", "5.6.7.8"),
+                          ("https://desk.hotline-test.net/room", "desk.hotline-test.net")):
             self.log.unlink(missing_ok=True)
             self.unit.unlink(missing_ok=True)
-            out = self.server_run(f"--listen 10.0.0.5:443 --public-url {url}", before=self.le_before())
-            self.assert_builtin(out, "10.0.0.5:443", url)
+            out = self.server_run(f"--listen 10.0.0.5:443 --public-url {url} --letsencrypt", before=self.le_before(),
+                                  version=self.CLEARS)
+            self.assert_builtin(out, "10.0.0.5:443", url.replace(":443", ""), host=host)
+            self.assertEqual(self.consent_prompts(), [])
         self.log.unlink()
         self.unit.unlink()
-        out = self.server_run(f"{self.BUILTIN} --no-letsencrypt", before=self.le_before())
+        out = self.server_run(f"{self.BUILTIN} --no-letsencrypt", before=self.le_before(), version=self.CLEARS)
         self.assertNotIn("--tls", self.exec_start()[0])
         self.assertIn(self.CAPABILITY, self.unit.read_text())
-        self.assertNotIn("subscriber", out)
+        self.assertNotIn("Subscriber", out)
 
     def test_the_one_thing_left_names_this_machines_firewall_command_for_443(self):
         for firewall, hint in (
@@ -1386,34 +1448,305 @@ ask() {{
             self.certbot()
             for name, body in firewall:
                 self.stub(name, body)
-            out = self.server_run(self.BUILTIN, before=self.le_before())
+            out = self.server_run(f"{self.BUILTIN} --letsencrypt", before=self.le_before(), version=self.CLEARS)
             said = out.split("again at each renewal:\n")[1].split("Until then")[0]
             self.assertEqual(said, hint)
 
+    def test_behind_a_mapping_the_firewall_command_names_the_local_port_and_the_provider_443(self):
+        self.certbot()
+        self.stub("ufw", '[ "$1" = status ] && echo "Status: active"')
+        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8 --letsencrypt",
+                              before=self.le_before(), version=self.CLEARS)
+        self.assertTrue(self.exec_start()[0].endswith("--listen 10.0.0.5:9443 --public-url https://5.6.7.8 --tls letsencrypt"))
+        self.assertIn("passed on to port 9443 here", out)
+        said = out.split("On this machine, allow port 9443:\n")[1].split("Until then")[0]
+        self.assertEqual(said, "  sudo ufw allow 9443/tcp\n")
+        self.assertNotIn("allow 443/tcp", out)
+        self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+
     def test_an_installed_server_moves_to_the_server_itself_only_when_asked_and_keeps_it(self):
         self.certbot()
-        self.server_run(f"{self.BUILTIN} --no-letsencrypt", before=self.le_before())
+        self.server_run(f"{self.BUILTIN} --no-letsencrypt", before=self.le_before(), version=self.CLEARS)
         own = self.unit.read_text()
         # A re-run with nothing asked changes nothing.
         self.log.unlink()
-        self.server_run("", hotline_exists=True, before=self.le_before(tty="y"))
+        self.server_run("", hotline_exists=True, before=self.le_before(tty="y"), version=self.CLEARS)
         self.assertEqual(self.unit.read_text(), own)
         self.assertFalse(self.prompts(), self.actions())
         # --letsencrypt on 443 is the server itself, never certbot, and later re-runs keep it.
-        self.server_run("--letsencrypt", hotline_exists=True, before=self.le_before())
+        self.server_run("--letsencrypt", hotline_exists=True, before=self.le_before(), version=self.CLEARS)
         self.assertTrue(self.exec_start()[0].endswith(" --tls letsencrypt"), self.exec_start())
         self.assertEqual(self.certbot_calls(), [])
         served = self.exec_start()
         for args in ("", self.BUILTIN):
-            self.server_run(args, hotline_exists=True, before=self.le_before())
+            self.server_run(args, hotline_exists=True, before=self.le_before(), version=self.CLEARS)
             self.assertEqual(self.exec_start(), served, args)
             self.assertEqual(self.unit.read_text().count(self.CAPABILITY), 1, args)
         # Moved to another port it could never be checked on: its own certificate, and no capability.
         out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", hotline_exists=True,
-                              before=self.le_before())
+                              before=self.le_before(), version=self.CLEARS)
         self.assertIn("Let's Encrypt only checks port 443, so on port 9443 the server uses its own certificate", out)
         self.assertNotIn("--tls", self.exec_start()[0])
         self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+
+    def builtin_installed(self):
+        """A server installed with --tls letsencrypt on 443, by a release that may."""
+        self.certbot()
+        self.server_run(f"{self.BUILTIN} --letsencrypt", before=self.le_before(), version=self.CLEARS)
+        self.assertTrue(self.exec_start()[0].endswith(" --tls letsencrypt"))
+        self.log.unlink()
+
+    def test_no_letsencrypt_on_a_rerun_turns_the_servers_own_lets_encrypt_off(self):
+        self.builtin_installed()
+        out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before(), version=self.CLEARS)
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:443 --public-url https://5.6.7.8"])
+        self.assertIn("The server stops getting its own certificate from Let's Encrypt", out)
+        self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
+        # Later re-runs keep it off.
+        self.server_run("", hotline_exists=True, before=self.le_before(), version=self.CLEARS)
+        self.assertNotIn("--tls", self.exec_start()[0])
+
+    def test_no_letsencrypt_on_an_up_to_date_server_is_not_already_up_to_date(self):
+        self.server_install(self.CLEARS)
+        self.unit.write_text("ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:443 "
+                             "--public-url https://5.6.7.8 --tls letsencrypt\n")
+        out = self.run_shell(f"main --server --version {self.CLEARS} --yes --no-letsencrypt")
+        self.assertEqual(self.actions(), ["INSTALL"])
+        self.assertNotIn("Already up to date", out)
+        # A server without it has nothing to turn off.
+        self.log.unlink()
+        self.unit.write_text("ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 "
+                             "--public-url https://5.6.7.8:9443\n")
+        out = self.run_shell(f"main --server --version {self.CLEARS} --yes --no-letsencrypt")
+        self.assertEqual(self.actions(), [])
+        self.assertIn("Already up to date", out)
+
+    def test_no_letsencrypt_leaves_certbots_certificate_and_says_so(self):
+        self.certbot()
+        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
+        served = self.exec_start()
+        self.log.unlink()
+        out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before())
+        self.assertEqual(self.exec_start(), served)
+        self.assertIn("This server's certificate comes from certbot, and --no-letsencrypt leaves it as it is", out)
+        self.assertEqual(self.certbot_calls(), [])
+
+    def test_a_new_private_address_drops_the_servers_own_lets_encrypt(self):
+        self.builtin_installed()
+        out = self.server_run("--listen 10.0.0.5:443 --public-url https://192.168.1.20", hotline_exists=True,
+                              before=self.le_before(), version=self.CLEARS)
+        self.assertIn("Let's Encrypt cannot reach 192.168.1.20 from the internet, so the server uses its own certificate there", out)
+        self.assertNotIn("--tls", self.exec_start()[0])
+
+    # -- privilege: only a release that clears it gets port 443 -----------------
+
+    def test_a_release_that_cannot_clear_the_capability_never_gets_a_low_port(self):
+        self.certbot()
+        for version in ("0.26.0", "0.53.0-beta.7", "0.52.1"):
+            for args in (self.BUILTIN, f"{self.BUILTIN} --no-letsencrypt", "--listen 10.0.0.5:80 --public-url https://5.6.7.8:80"):
+                self.log.unlink(missing_ok=True)
+                self.unit.unlink(missing_ok=True)
+                out = self.server_run(args, before=self.le_before(), version=version, success=False)
+                self.assertIn(f"Hotline {version} would pass its permission to use port", out)
+                self.assertIn(f"only {self.CLEARS} or later is given it", out)
+                self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
+                self.assertFalse(self.unit.exists())
+        # Above 1023 the old release installs as before, with no capability.
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", before=self.le_before(), version="0.53.0-beta.7")
+        self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+
+    def test_releases_from_the_one_that_clears_it_on_get_the_capability(self):
+        for version in (self.CLEARS, "0.53.0-beta.12", "0.53.0", "0.54.0-beta.1", "1.0.0"):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            self.server_run(f"{self.BUILTIN} --no-letsencrypt", version=version)
+            self.assertEqual(self.unit.read_text().count(self.CAPABILITY), 1, version)
+        out = self.run_shell("for v in 0.53.0-beta.7 0.53.0-beta.8 0.53.0-beta.10 0.53.0 0.52.9 0.53.0-rc.1 0.53.1-beta.1; do "
+                             f"release_at_least $v {self.CLEARS} && echo yes || echo no; done")
+        self.assertEqual(out.split(), ["no", "yes", "yes", "yes", "no", "no", "yes"])
+
+    def test_a_downgrade_over_a_unit_with_the_capability_or_its_own_certificate_is_refused(self):
+        self.builtin_installed()
+        installed = self.unit.read_text()
+        # Its own certificate, which the older release cannot get.
+        out = self.server_run("", hotline_exists=True, before=self.le_before(), version="0.53.0-beta.7", success=False)
+        self.assertIn("which Hotline 0.53.0-beta.7 cannot do", out)
+        self.assertEqual(self.unit.read_text(), installed)
+        self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
+        # Without it, the capability alone refuses the downgrade too.
+        self.log.unlink(missing_ok=True)
+        out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before(), version="0.52.1", success=False)
+        self.assertIn("Hotline 0.52.1 would pass its permission to use port 443", out)
+        self.assertEqual(self.unit.read_text(), installed)
+        self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
+        # Moving off the low port and its certificate is allowed, and drops the capability.
+        self.server_run("--no-letsencrypt --listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", hotline_exists=True,
+                        before=self.le_before(), version="0.52.1")
+        self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+        self.assertNotIn("--tls", self.exec_start()[0])
+
+    def test_an_old_release_on_443_is_offered_certbot_never_its_own_certificate(self):
+        self.certbot()
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8 --letsencrypt", before=self.le_before(),
+                        version="0.53.0-beta.7")
+        self.assertNotIn("--tls letsencrypt", self.exec_start()[0])
+        self.assertEqual(len(self.certbot_calls()), 1)
+
+    # -- the new desk must hold its listener before the old one is let go ------
+
+    def rerun_where_status_says(self, code, version):
+        """A re-run on an installed server whose new desk's hotline status exits `code` every time."""
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", version=version)
+        self.server_install("0.25.0")
+        installed = self.unit.read_text()
+        self.log.unlink()
+        before = f'''as_desk() {{ case "$*" in *" status") return {code} ;; esac; }}
+sleep() {{ :; }}
+'''
+        out = self.server_run(f"--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
+                              before=before, version=version, success=code == 0)
+        return out, installed
+
+    def test_a_desk_that_never_listens_gets_its_previous_binary_and_unit_back_together(self):
+        out, installed = self.rerun_where_status_says(4, self.CLEARS)
+        actions = self.actions()
+        self.assertIn("the desk did not start listening on 10.0.0.5:9444 with those settings, so the previous version and unit are back", out)
+        for path in (self.unit, self.binary):
+            self.assertIn(f"cp{' -p' if path == self.binary else ''} {path} {path}.previous", actions)
+            self.assertIn(f"mv -f {path}.previous {path}", actions)
+        self.assertLess(actions.index(f"cp -p {self.binary} {self.binary}.previous"),
+                        next(i for i, a in enumerate(actions) if a.endswith(" /usr/local/bin/hotline")))
+        self.assertFalse([a for a in actions if a.startswith("rm -f") and ".previous" in a], actions)
+        self.assertNotIn("is running, with the same room", out)
+
+    def test_a_unit_systemd_refuses_is_never_installed_and_a_rerun_is_put_back(self):
+        self.stub("systemd-analyze", f'echo "ANALYZE $*" >>{shlex.quote(str(self.log))}; echo "bad unit" >&2; exit 1')
+        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", success=False)
+        self.assertIn("systemd refused the new unit, so it was not installed", out)
+        self.assertIn("bad unit", out)
+        self.assertFalse(self.unit.exists() and self.unit.read_text(), "no unit is installed")
+        self.assertTrue([a for a in self.actions() if a.startswith("ANALYZE verify ") and a.endswith("/unit/hotline.service")],
+                        self.actions())
+        # A re-run gets its previous binary and unit back.
+        self.stub("systemd-analyze", "exit 0")
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443")
+        installed = self.unit.read_text()
+        self.server_install("0.25.0")
+        self.log.unlink()
+        self.stub("systemd-analyze", "exit 1")
+        out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True, success=False)
+        self.assertIn("systemd refused the new unit, so the previous version and unit are back", out)
+        self.assertIn(f"mv -f {self.unit}.previous {self.unit}", self.actions())
+        self.assertIn(f"mv -f {self.binary}.previous {self.binary}", self.actions())
+        self.assertEqual(self.unit.read_text(), installed)
+
+    def test_a_desk_that_listens_lets_the_previous_version_go(self):
+        out, _ = self.rerun_where_status_says(0, self.CLEARS)
+        actions = self.actions()
+        self.assertIn(f"rm -f {self.unit}.previous", actions)
+        self.assertIn(f"rm -f {self.binary}.previous", actions)
+        self.assertFalse([a for a in actions if a.startswith("mv -f")], actions)
+
+    def test_an_older_desk_is_asked_of_ss_and_one_that_does_not_hold_its_port_is_put_back(self):
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443")
+        self.server_install("0.25.0")
+        self.log.unlink()
+        self.stub("ss", 'echo "LISTEN 0 4096 10.0.0.5:9444 0.0.0.0:* users:((\\"other\\",pid=77,fd=3))"')
+        before = '''sleep() { :; }
+unset -f owns_port
+. "$FUNCTIONS_OWNS_PORT"
+as_root() {
+    case "$1" in
+        systemctl) [ "$2" = show ] && echo 4242 ; echo "$*" >>"$LOG" ;;
+        ss) shift; ss "$@" ;;
+        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
+        *) echo "$*" >>"$LOG" ;;
+    esac
+}
+'''
+        source = INSTALL.read_text()
+        owns = source[source.index("owns_port() {"):source.index("# Whether the desk is up")]
+        (self.root / "owns.sh").write_text(owns)
+        before = before.replace('"$FUNCTIONS_OWNS_PORT"', shlex.quote(str(self.root / "owns.sh")))
+        out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
+                              before=before, success=False)
+        self.assertIn("so the previous version and unit are back", out)
+        # The desk's own pid there is enough.
+        self.server_install("0.25.0")
+        self.log.unlink()
+        self.stub("ss", 'echo "LISTEN 0 4096 10.0.0.5:9444 0.0.0.0:* users:((\\"hotline\\",pid=4242,fd=9))"')
+        self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True, before=before)
+        self.assertIn(f"rm -f {self.unit}.previous", self.actions())
+
+    # -- addresses are read strictly before anything changes --------------------
+
+    def test_listen_and_public_url_are_read_strictly_and_canonically(self):
+        cases = {
+            ("url", "HTTPS://Desk.Example.COM.:443/"): "https://desk.example.com",
+            ("url", "https://[::FFFF:5.6.7.8]:9443/room/"): "https://5.6.7.8:9443/room",
+            ("url", "https://[2606:4700::1111]:443"): "https://[2606:4700::1111]",
+            ("url", "https://5.6.7.8:9443/a/b"): "https://5.6.7.8:9443/a/b",
+            ("listen", "10.0.0.5:443"): "10.0.0.5:443",
+            ("listen", "[2001:DB8::5]:9443"): "[2001:db8::5]:9443",
+            ("host", "[FD00::1]"): "fd00::1",
+        }
+        for (kind, value), canonical in cases.items():
+            self.assertEqual(self.run_shell(f"canonical {kind} {shlex.quote(value)}").strip(), canonical, value)
+        refused = [
+            ("url", "https://desk|x.example"), ("url", "https://desk.example&x"), ("url", "https://desk.example/a\nb"),
+            ("url", "https://desk example"), ("url", "https://desk.example\\x"), ("url", "https://desk.example;id"),
+            ("url", "https://desk.example'x"), ('url', 'https://desk.example"x'), ("url", "https://user@desk.example"),
+            ("url", "https://desk.example/?q=1"), ("url", "https://desk.example\r"), ("url", "http://desk.example"),
+            ("url", "https://" + "a" * 64 + ".example"), ("url", "https://desk.example#top"), ("url", "https://desk.example:"),
+            ("url", "https://desk.example:70000"), ("url", "https://1.2.3"), ("url", "https://desk.123"), ("url", "https://[1::2::3]"),
+            ("url", "https://-desk.example"), ("url", "https://desk.example:443x"), ("url", "https://desk.é.example"),
+            ("listen", "0.0.0.0:443"), ("listen", "[::]:443"), ("listen", "[::ffff:10.0.0.5]:443"), ("listen", "10.0.0.5"),
+            ("listen", "10.0.0.5:0"), ("listen", "010.0.0.5:443"), ("listen", "desk.example:443"), ("listen", "10.0.0.5:443|x"),
+            ("listen", "224.0.0.1:443"), ("listen", "[fe80::1%eth0]:443"), ("listen", "10.0.0.5:443\nExecStartPre=/bin/sh"),
+        ]
+        for kind, value in refused:
+            self.assertEqual(self.run_shell(f"canonical {kind} {shlex.quote(value)} || echo REFUSED").strip(), "REFUSED", value)
+
+    def test_a_malformed_flag_is_refused_before_anything_is_downloaded_or_changed(self):
+        for args in ("--listen '10.0.0.5:443|x' --public-url https://5.6.7.8",
+                     "--listen 10.0.0.5:443 --public-url 'https://5.6.7.8/x&y'",
+                     "--listen 10.0.0.5:443 --public-url \"$(printf 'https://5.6.7.8\\nExecStartPre=/bin/sh')\"",
+                     "--listen 0.0.0.0:443 --public-url https://5.6.7.8",
+                     "--listen 10.0.0.5:443 --public-url https://u@5.6.7.8"):
+            self.log.unlink(missing_ok=True)
+            out = self.server_run(args, success=False, version=self.CLEARS)
+            self.assertRegex(out, "--listen takes one IP address|--public-url takes https://")
+            self.assertNotIn("Downloading", out)
+            self.assertEqual(self.actions(), [])
+            self.assertFalse(self.unit.exists())
+
+    def test_a_malformed_answer_at_a_terminal_is_refused_before_anything_changes(self):
+        for listen, url in (("10.0.0.5:443;reboot", "https://5.6.7.8"), ("10.0.0.5:443", "https://5.6.7.8/|x")):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            before = f'''has_tty() {{ return 0; }}
+ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in Listen*) answer={shlex.quote(listen)} ;; Phones*) answer={shlex.quote(url)} ;; *) answer=n ;; esac; }}
+'''
+            out = self.server_run("", before=before, success=False, version=self.CLEARS)
+            self.assertIn("is not", out)
+            self.assertEqual([a for a in self.actions() if not a.startswith("PROMPT")], [])
+            self.assertFalse(self.unit.exists())
+
+    def test_the_unit_is_canonical_whatever_case_and_dots_were_typed(self):
+        self.server_run("--listen 10.0.0.5:9443 --public-url HTTPS://Desk.Hotline-Test.NET.:9443/Room/")
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 --public-url https://desk.hotline-test.net:9443/Room"])
+
+    def test_hosts_are_judged_as_the_desk_judges_them(self):
+        # As remote/letsencrypt.rs's check_public: case and one trailing dot aside, and an IPv4
+        # address written as IPv6 by its IPv4.
+        cases = {"DESK.LOCAL.": "private", "Desk.Hotline-Test.NET.": "name", "::FFFF:10.0.0.1": "private",
+                 "::ffff:5.6.7.8": "ip", "100.64.0.1": "private", "[FD00::1]": "private", "fc::1": "ip",
+                 "FE80::1": "private", "ff02::1": "private", "2001:DB8::1": "private", "5.6.7.8.": "ip",
+                 "desk": "private", "localhost.": "private", "not a host": "private"}
+        body = "".join(f"address_kind {shlex.quote(h)}\n" for h in cases)
+        self.assertEqual(self.run_shell(body).split(), list(cases.values()))
 
     def test_ports_are_read_from_urls_with_443_when_none_is_named(self):
         out = self.run_shell("for u in https://h https://h/x https://h:9443/x https://[::1] https://[::1]:8443/x; do url_port $u; done")

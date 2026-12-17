@@ -1459,8 +1459,12 @@ async fn a_traced_message_says_where_its_time_went_from_the_gate_to_the_line() {
                 .await
         }
     });
+    // The gate's time is counted from the message reaching the room, so
+    // the 20 ms held below start once it has: the gate held by this test
+    // says nothing about whether the spawned send has even run yet.
     until("the message waits at the gate", || {
-        room.start_gate("trace-ada").try_lock().is_err() && !sending.is_finished()
+        lock(&super::super::send_trace::BEGUN).contains(&"trace-ada message".to_string())
+            && !sending.is_finished()
     })
     .await;
     tokio::time::sleep(Duration::from_millis(20)).await;

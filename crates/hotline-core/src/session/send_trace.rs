@@ -48,6 +48,10 @@ pub(super) static FORCED: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 /// The lines written while [`FORCED`].
 #[cfg(test)]
 pub(super) static WRITTEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Each trace begun while [`FORCED`], as `persona what`: the moment its
+/// steps are counted from, which a test waits for.
+#[cfg(test)]
+pub(super) static BEGUN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Who took a teammate's start gate, and when: the last few, across the room.
 static HOLDERS: Mutex<VecDeque<(String, &'static str, Instant)>> = Mutex::new(VecDeque::new());
@@ -102,6 +106,14 @@ async fn traced<F: Future>(persona_id: &str, what: String, run: F) -> F::Output 
         wall: chrono::Local::now(),
         steps: Vec::new(),
     });
+    #[cfg(test)]
+    {
+        let trace = trace.borrow();
+        BEGUN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(format!("{} {}", trace.persona, trace.what));
+    }
     TRACE
         .scope(trace, async {
             let out = run.await;

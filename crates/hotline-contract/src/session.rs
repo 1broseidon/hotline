@@ -535,6 +535,13 @@ pub struct BackendChoice {
     /// whether it wants a sign-in first is not known yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checking: Option<bool>,
+    /// The agent's own program is on this computer, as opposed to one the
+    /// catalogue would fetch at its first start. True even while something
+    /// else it needs is missing, which `unavailable` says. Absent for one
+    /// that is not installed, and from older desks, which a client reads as
+    /// not saying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<bool>,
     /// The agent's own site, else its repository, for a link beside its
     /// name: an `https` address to a named host, checked by the desk, which
     /// the window opens in the person's browser. Absent when it has none.

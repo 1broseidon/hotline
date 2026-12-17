@@ -299,6 +299,14 @@ signIn?: boolean,
  */
 checking?: boolean, 
 /**
+ * The agent's own program is on this computer, as opposed to one the
+ * catalogue would fetch at its first start. True even while something
+ * else it needs is missing, which `unavailable` says. Absent for one
+ * that is not installed, and from older desks, which a client reads as
+ * not saying.
+ */
+installed?: boolean, 
+/**
  * The agent's own site, else its repository, for a link beside its
  * name: an `https` address to a named host, checked by the desk, which
  * the window opens in the person's browser. Absent when it has none.

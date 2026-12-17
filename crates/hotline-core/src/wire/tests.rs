@@ -1030,6 +1030,7 @@ impl RoomHandle for Quiet {
                 modes: None,
                 sign_in: None,
                 checking: None,
+                installed: None,
                 link: None,
             },
             crate::contract::BackendChoice {
@@ -1041,6 +1042,7 @@ impl RoomHandle for Quiet {
                 modes: None,
                 sign_in: None,
                 checking: None,
+                installed: None,
                 link: None,
             },
             crate::contract::BackendChoice {
@@ -1057,6 +1059,7 @@ impl RoomHandle for Quiet {
                 ]),
                 sign_in: None,
                 checking: None,
+                installed: None,
                 link: None,
             },
         ]

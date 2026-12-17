@@ -22,6 +22,7 @@
 //! `hotline serve` on this machine, whose Door speaks the same wire contract
 //! the bridge will.
 
+use hotline_core::credentials::{NativeStore, SecretStore};
 use hotline_core::desk::Desk;
 use hotline_core::remote::PairingPayload;
 use hotline_core::remote::bridge::Bridge;
@@ -50,6 +51,10 @@ pub(crate) struct Host {
     /// This computer's own desk, for its Space's member list and the key
     /// its window opens a member desk with.
     remote: OnceLock<Arc<hotline_core::remote::Remote>>,
+    /// The member list as `follow_members` last saw it, by its digest.
+    members_seen: Mutex<Option<String>>,
+    /// Where this computer keeps its pairing keys: the OS credential store.
+    store: Arc<dyn SecretStore>,
     relays: Mutex<Vec<PairedRelay>>,
     bridges: Mutex<HashMap<String, Live>>,
     /// Numbers each start of a desk's bridge, so a watcher or a retry left
@@ -74,6 +79,16 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the listed member desks are checked against the member list.
 const MEMBERS_EVERY: Duration = Duration::from_secs(5);
 
+/// Why a remote desk is listed, which decides the key its bridge dials
+/// with: a desk this computer paired with (`desks.json`) under that
+/// pairing's key, as always; a desk listed only because the Space's member
+/// list names it under this desk's member key, and never a pairing key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Paired,
+    Member,
+}
+
 /// How long a bridge that would not start waits before the next try.
 fn retry_after(tries: u32) -> Duration {
     Duration::from_millis((250u64 << tries.min(7)).min(30_000))
@@ -82,6 +97,16 @@ fn retry_after(tries: u32) -> Duration {
 impl Host {
     /// The local desk's endpoint and whatever this computer has paired with.
     pub(crate) fn open(root: &Path, origin: String, token: String) -> Arc<Self> {
+        Self::open_with_store(root, origin, token, Arc::new(NativeStore))
+    }
+
+    /// [`Self::open`], keeping pairing keys in `store`.
+    fn open_with_store(
+        root: &Path,
+        origin: String,
+        token: String,
+        store: Arc<dyn SecretStore>,
+    ) -> Arc<Self> {
         let registry = root.join(REGISTRY);
         let relays: Vec<PairedRelay> = read_list(&root.join(RELAYS));
         let mut paired: Vec<PairedDesk> = read_list(&registry);
@@ -95,6 +120,8 @@ impl Host {
             paired: Mutex::new(paired),
             members: Mutex::new(Vec::new()),
             remote: OnceLock::new(),
+            members_seen: Mutex::new(None),
+            store,
             relays: Mutex::new(relays),
             bridges: Mutex::new(HashMap::new()),
             generations: AtomicU64::new(0),
@@ -124,7 +151,7 @@ impl Host {
     /// connects to it. One that will not start, or not within
     /// `START_TIMEOUT`, is listed as unreachable and keeps being retried.
     pub(crate) async fn start_all(self: &Arc<Self>) {
-        self.start_each(START_TIMEOUT, |desk| self.bridge(desk))
+        self.start_each(START_TIMEOUT, |desk| self.bridge(desk, Row::Paired))
             .await;
         self.follow_members().await;
     }
@@ -135,22 +162,30 @@ impl Host {
         let _ = self.remote.set(remote);
     }
 
-    /// A bridge to `desk` for the window: under this computer's pairing
-    /// with it, or for a member desk it never paired with, this desk's key.
-    async fn bridge(&self, desk: PairedDesk) -> Result<Bridge, String> {
-        match self.remote.get() {
-            Some(remote) => Bridge::with_client(&desk, remote.window_client()).await,
-            None => Bridge::start(&desk).await,
+    /// A bridge to `desk` for the window: a paired desk under this
+    /// computer's pairing with it, and a member desk under this desk's
+    /// member key only, whatever pairing key is saved for it.
+    async fn bridge(&self, desk: PairedDesk, row: Row) -> Result<Bridge, String> {
+        match (self.remote.get(), row) {
+            (Some(remote), Row::Paired) => Bridge::with_client(&desk, remote.window_client()).await,
+            (Some(remote), Row::Member) => {
+                Bridge::with_client(&desk, remote.window_client().member_row()).await
+            }
+            (None, Row::Paired) => Bridge::start(&desk).await,
+            (None, Row::Member) => Err("This desk is not in a Space.".into()),
         }
     }
 
     /// Brings the listed member desks in line with the Space's member list:
     /// a desk that joined gets a bridge, one that left or was removed loses
     /// it, and one this computer is paired with stays the pairing's row.
+    /// When the list changed, a member desk whose bridge gave up as revoked
+    /// gets a new one: what refused this desk may admit it now.
     async fn follow_members(self: &Arc<Self>) {
         let Some(remote) = self.remote.get() else {
             return;
         };
+        let moved = self.list_moved(remote.members_digest());
         self.retire_removed(&remote.removed_member_keys());
         let now: Vec<PairedDesk> = {
             let paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
@@ -201,11 +236,48 @@ impl Host {
             (gone, new)
         };
         for desk in &new {
-            self.start(desk).await;
+            self.start(desk, Row::Member).await;
         }
-        if !gone.is_empty() || !new.is_empty() {
+        let revoked = if moved {
+            self.revoked_members()
+        } else {
+            Vec::new()
+        };
+        for desk in &revoked {
+            self.start(desk, Row::Member).await;
+        }
+        if !gone.is_empty() || !new.is_empty() || !revoked.is_empty() {
             self.emit();
         }
+    }
+
+    /// Whether the member list's digest is not the one seen last time.
+    fn list_moved(&self, digest: Option<String>) -> bool {
+        let mut seen = self
+            .members_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *seen == digest {
+            return false;
+        }
+        *seen = digest;
+        true
+    }
+
+    /// The member desks whose bridge last said revoked.
+    fn revoked_members(&self) -> Vec<PairedDesk> {
+        let bridges = self.lock_bridges();
+        self.members
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|desk| {
+                bridges
+                    .get(&desk.desk_id)
+                    .is_some_and(|live| live.state == State::Revoked)
+            })
+            .cloned()
+            .collect()
     }
 
     /// Forgets this computer's pairing with every desk whose key the Space's
@@ -258,7 +330,7 @@ impl Host {
                 let opened = opened
                     .await
                     .unwrap_or_else(|_| Err("The local desk bridge did not start in time.".into()));
-                self.settle(&desk, opened);
+                self.settle(&desk, Row::Paired, opened);
             }
         });
         futures_util::future::join_all(starts).await;
@@ -273,12 +345,12 @@ impl Host {
     /// will not start, the desk is listed unreachable with the reason, and
     /// a retry keeps trying with backoff until it starts, or until the desk
     /// is paired again or forgotten.
-    async fn start(self: &Arc<Self>, desk: &PairedDesk) {
-        let opened = self.bridge(desk.clone()).await;
-        self.settle(desk, opened);
+    async fn start(self: &Arc<Self>, desk: &PairedDesk, row: Row) {
+        let opened = self.bridge(desk.clone(), row).await;
+        self.settle(desk, row, opened);
     }
 
-    fn settle(self: &Arc<Self>, desk: &PairedDesk, opened: Result<Bridge, String>) {
+    fn settle(self: &Arc<Self>, desk: &PairedDesk, row: Row, opened: Result<Bridge, String>) {
         let generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
         match opened {
             Ok(bridge) => {
@@ -293,7 +365,7 @@ impl Host {
                     generation,
                 };
                 if self.place(desk, live, false) {
-                    self.retry(desk.clone(), generation);
+                    self.retry(desk.clone(), row, generation);
                 }
             }
         }
@@ -423,7 +495,7 @@ impl Host {
         self.save()
     }
 
-    fn retry(self: &Arc<Self>, desk: PairedDesk, generation: u64) {
+    fn retry(self: &Arc<Self>, desk: PairedDesk, row: Row, generation: u64) {
         let host = Arc::downgrade(self);
         tauri::async_runtime::spawn(async move {
             for tries in 0u32.. {
@@ -432,7 +504,7 @@ impl Host {
                 if !host.current(&desk.desk_id, generation) {
                     return;
                 }
-                match host.bridge(desk.clone()).await {
+                match host.bridge(desk.clone(), row).await {
                     Ok(bridge) => {
                         if host.install(&desk, generation, bridge, true) {
                             host.emit();
@@ -561,7 +633,7 @@ impl Host {
                     self.save_relays()?;
                 }
                 // Replaces the old bridge, whose watcher then stands down.
-                self.start(&desk).await;
+                self.start(&desk, Row::Paired).await;
                 self.emit();
                 desk.desk_id
             }
@@ -704,18 +776,40 @@ impl Host {
         }
     }
 
-    /// Stops reaching a desk from this window and forgets it.
+    /// Stops reaching a desk from this window and forgets it, with the
+    /// pairing key this computer kept for it: once forgotten, the desk is
+    /// paired with again only by a new claim. A key a relay of the same
+    /// server still dials with is kept.
     fn forget(&self, desk_id: &str) -> Result<(), String> {
-        {
+        let forgotten: Vec<String> = {
             // Both under one hold, as `place` takes them: a start still
             // finishing finds the desk gone and installs nothing.
             let mut bridges = self.lock_bridges();
             let mut paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
             bridges.remove(desk_id);
+            let forgotten = paired
+                .iter()
+                .filter(|known| known.desk_id == desk_id)
+                .map(|known| known.desk_key.clone())
+                .collect();
             paired.retain(|known| known.desk_id != desk_id);
-        }
+            forgotten
+        };
         self.save()?;
         self.emit();
+        let forgotten: Vec<String> = {
+            let relays = self.relays.lock().unwrap_or_else(PoisonError::into_inner);
+            forgotten
+                .into_iter()
+                .filter(|key| !relays.iter().any(|relay| &relay.desk_key == key))
+                .collect()
+        };
+        let client = Client::new(self.store.clone());
+        for key in &forgotten {
+            if let Err(error) = client.forget_pairing(key) {
+                eprintln!("[desks] {desk_id} is forgotten but its key is still saved: {error}");
+            }
+        }
         Ok(())
     }
 }
@@ -1115,6 +1209,16 @@ pub fn relay_forget(host: tauri::State<'_, Arc<Host>>, desk_id: String) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hotline_core::credentials::MemoryStore;
+
+    /// A list kept beside a store of its own: no test reaches the
+    /// keychain, which `forget` deletes from.
+    fn open(root: &Path) -> Arc<Host> {
+        open_in(root, Arc::new(MemoryStore::default()))
+    }
+    fn open_in(root: &Path, store: Arc<dyn SecretStore>) -> Arc<Host> {
+        Host::open_with_store(root, "http://127.0.0.1:1".into(), "t".into(), store)
+    }
 
     fn desk() -> PairedDesk {
         PairedDesk {
@@ -1134,7 +1238,7 @@ mod tests {
     #[test]
     fn a_desk_under_the_floor_is_listed_as_outdated_and_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let host = open(dir.path());
         host.paired.lock().unwrap().push(desk());
         let behind = Live {
             bridge: None,
@@ -1184,7 +1288,7 @@ mod tests {
     #[test]
     fn a_start_that_finishes_after_the_desk_was_forgotten_installs_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let host = open(dir.path());
         host.paired.lock().unwrap().push(desk());
         host.forget("d1").unwrap();
         assert!(!host.place(&desk(), unreachable_live(1), false));
@@ -1194,7 +1298,7 @@ mod tests {
     #[test]
     fn a_pairing_with_a_desk_the_space_removed_is_retired_and_the_others_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let host = open(dir.path());
         let kept = PairedDesk {
             desk_id: "d2".into(),
             desk_key: "k2".into(),
@@ -1214,10 +1318,113 @@ mod tests {
         );
     }
 
+    /// A store that says which slots were deleted from it.
+    #[derive(Default)]
+    struct Deletes(Mutex<Vec<String>>);
+    impl SecretStore for Deletes {
+        fn get(&self, _: &str) -> std::io::Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> std::io::Result<()> {
+            self.0.lock().unwrap().push(key.into());
+            Ok(())
+        }
+    }
+
+    /// Forgetting a desk deletes the pairing key kept for it, and only that
+    /// one; a key a relay of the same server dials with is kept.
+    #[test]
+    fn forgetting_a_desk_deletes_its_pairing_key_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Deletes::default());
+        let host = open_in(dir.path(), store.clone());
+        let other = PairedDesk {
+            desk_id: "d2".into(),
+            desk_key: "k2".into(),
+            ..desk()
+        };
+        let shared = PairedDesk {
+            desk_id: "d3".into(),
+            desk_key: "k3".into(),
+            ..desk()
+        };
+        host.paired
+            .lock()
+            .unwrap()
+            .extend([desk(), other, shared.clone()]);
+        host.relays.lock().unwrap().push(PairedRelay {
+            desk_id: "r3".into(),
+            name: "Relay".into(),
+            url: shared.url,
+            desk_key: shared.desk_key,
+            public: None,
+        });
+        host.forget("d1").unwrap();
+        let deleted = store.0.lock().unwrap().clone();
+        assert_eq!(deleted.len(), 1);
+        assert!(deleted[0].starts_with("remote-client-"), "{deleted:?}");
+        host.forget("d2").unwrap();
+        let deleted = store.0.lock().unwrap().clone();
+        assert_eq!(deleted.len(), 2);
+        assert_ne!(deleted[0], deleted[1], "each desk's own slot");
+        host.forget("d3").unwrap();
+        assert_eq!(store.0.lock().unwrap().len(), 2, "the relay's key stays");
+        // A desk the Space removed is forgotten the same way.
+        host.paired.lock().unwrap().push(desk());
+        host.retire_removed(&["k".into()]);
+        let deleted = store.0.lock().unwrap().clone();
+        assert_eq!(deleted.len(), 3);
+        assert_eq!(deleted[2], deleted[0]);
+    }
+
+    /// A member desk whose bridge gave up as revoked is started again once
+    /// the member list changes, and only then; a paired desk is not.
+    #[test]
+    fn a_revoked_member_desk_is_restarted_only_when_the_list_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = open(dir.path());
+        let member = PairedDesk {
+            desk_id: "m1".into(),
+            desk_key: "mk".into(),
+            ..desk()
+        };
+        let open = PairedDesk {
+            desk_id: "m2".into(),
+            desk_key: "mk2".into(),
+            ..desk()
+        };
+        host.paired.lock().unwrap().push(desk());
+        host.members
+            .lock()
+            .unwrap()
+            .extend([member.clone(), open.clone()]);
+        let revoked = |generation| Live {
+            state: State::Revoked,
+            ..unreachable_live(generation)
+        };
+        assert!(host.place(&desk(), revoked(1), false));
+        assert!(host.place(&member, revoked(2), false));
+        assert!(host.place(&open, unreachable_live(3), false));
+        let ids: Vec<String> = host
+            .revoked_members()
+            .into_iter()
+            .map(|desk| desk.desk_id)
+            .collect();
+        assert_eq!(ids, ["m1"]);
+        assert!(host.list_moved(Some("a".into())));
+        assert!(!host.list_moved(Some("a".into())));
+        assert!(host.list_moved(Some("b".into())));
+        assert!(host.list_moved(None));
+        assert!(!host.list_moved(None));
+    }
+
     #[test]
     fn a_stale_start_or_retry_never_replaces_a_newer_bridge() {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let host = open(dir.path());
         host.paired.lock().unwrap().push(desk());
         assert!(host.place(&desk(), unreachable_live(5), false));
         // An older start finishing late, and an older generation's retry.
@@ -1233,7 +1440,7 @@ mod tests {
     #[test]
     fn authenticated_relay_discovery_survives_restart_and_ignores_replaced_bridges() {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let host = open(dir.path());
         host.paired.lock().unwrap().push(desk());
         host.lock_bridges().insert(
             "d1".into(),
@@ -1247,7 +1454,7 @@ mod tests {
         host.save().unwrap();
         let relay = Some("https://relay.example/room/relay/d1".into());
         host.learn_relay("d1", "k", 3, relay.clone()).unwrap();
-        let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let reopened = open(dir.path());
         let saved = reopened.paired.lock().unwrap();
         assert_eq!(saved[0].relay, relay);
         assert_eq!(saved[0].url, desk().url);
@@ -1258,19 +1465,19 @@ mod tests {
         host.learn_relay("d1", "another-pin", 3, None).unwrap();
         assert_eq!(host.paired.lock().unwrap()[0].relay, relay);
         host.learn_relay("d1", "k", 3, None).unwrap();
-        let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let reopened = open(dir.path());
         assert!(reopened.paired.lock().unwrap()[0].relay.is_none());
 
         host.forget("d1").unwrap();
         host.learn_relay("d1", "k", 3, relay).unwrap();
-        let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let reopened = open(dir.path());
         assert!(reopened.paired.lock().unwrap().is_empty());
     }
 
     #[test]
     fn a_relay_is_kept_beside_the_desks_and_never_listed_as_one() {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let host = open(dir.path());
         host.paired.lock().unwrap().push(desk());
         host.save().unwrap();
         host.decline_relay("d1").unwrap();
@@ -1293,7 +1500,7 @@ mod tests {
 
         // A move that stopped between its two saves reopens as the relay.
         save_list(&dir.path().join(REGISTRY), &[desk()]).unwrap();
-        let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let reopened = open(dir.path());
         assert!(reopened.paired.lock().unwrap().is_empty());
         assert_eq!(reopened.relays.lock().unwrap().len(), 1);
         reopened.forget_relay("d1").unwrap();
@@ -1305,7 +1512,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_desk_that_hangs_at_launch_does_not_delay_the_others() {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let host = open(dir.path());
         for (id, name) in [("hangs", "Hangs"), ("fails", "Fails"), ("opens", "Opens")] {
             host.paired.lock().unwrap().push(PairedDesk {
                 desk_id: id.into(),

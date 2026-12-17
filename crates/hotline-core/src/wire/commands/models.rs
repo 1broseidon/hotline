@@ -794,6 +794,7 @@ mod welcome_tests {
             modes: None,
             sign_in: None,
             checking: None,
+            installed: None,
             link: None,
         }
     }

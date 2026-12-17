@@ -1230,6 +1230,7 @@ impl RoomHandle for Desk {
                 modes: listing.modes(&backend.id),
                 sign_in: listing.needs_sign_in(&backend.id).then_some(true),
                 checking: listing.first_look_under_way(&backend).then_some(true),
+                installed: backend.installed.then_some(true),
                 id: backend.id,
                 name: backend.name,
                 description: backend.description,
@@ -1257,6 +1258,7 @@ impl RoomHandle for Desk {
             modes: listing.modes(&backend.id),
             sign_in: listing.needs_sign_in(&backend.id).then_some(true),
             checking: listing.first_look_under_way(&backend).then_some(true),
+            installed: backend.installed.then_some(true),
             id: backend.id,
             name: backend.name,
             description: backend.description,
@@ -2466,6 +2468,7 @@ fn hotline_backend_choice() -> BackendChoice {
         modes: None,
         sign_in: None,
         checking: None,
+        installed: None,
         link: None,
     }
 }

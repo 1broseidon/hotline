@@ -152,6 +152,12 @@ pub struct Backend {
     /// missing when it cannot. A missing login is not missing: that shows up
     /// when the session starts, and is not a reason to grey out the row.
     pub unavailable: Option<String>,
+    /// The agent's own program was found on this computer: a native agent's
+    /// command, the person's `agy`, or the CLI an adapter translates for,
+    /// whether or not the adapter's launcher is here too. False for one the
+    /// catalogue would fetch at its first start, which is not installed
+    /// until then.
+    pub installed: bool,
     /// The agent's own site, else its repository: an `https` address only
     /// ([`site_link`]), offered as a link the person can open.
     pub link: Option<String>,
@@ -379,6 +385,7 @@ fn native_backend(native: &Native, machine: &mut Option<Machine>) -> Backend {
             env: Vec::new(),
         }),
         archive: None,
+        installed: found.is_some(),
         unavailable,
         link: site_link(native.link),
     }
@@ -397,6 +404,7 @@ fn agy_backend() -> Option<Backend> {
         }),
         archive: None,
         unavailable: None,
+        installed: true,
         link: site_link(ANTIGRAVITY_LINK),
     })
 }
@@ -432,7 +440,11 @@ fn adapted_backend(
             Start::Fetch(..) => None,
         });
     let launch = published.unwrap_or_else(|| npx(adapted.package, &[]));
-    let unavailable = missing_command_from(
+    let Found {
+        installed,
+        unavailable,
+    } = missing_command_from(
+        adapted.name,
         adapted.client,
         &launch.command,
         &which,
@@ -444,6 +456,7 @@ fn adapted_backend(
         name: adapted.name.to_string(),
         description: adapted.description.to_string(),
         unavailable,
+        installed,
         launch: Some(launch),
         archive: None,
         link: site_link(adapted.link),
@@ -475,6 +488,7 @@ fn catalogue_backend(root: &Path, agent: &Published, machine: &mut Option<Machin
         launch,
         archive,
         unavailable,
+        installed: false,
         link: agent
             .website
             .as_deref()
@@ -1112,7 +1126,7 @@ fn adapter_missing(machine: &Machine, client: &str, launcher: &str) -> Option<St
 }
 
 /// [`adapter_missing`], with where a command is looked for on PATH and in
-/// winget's packages handed in.
+/// winget's packages handed in, for an agent named Claude Code.
 #[cfg(test)]
 fn missing_from(
     machine: &Machine,
@@ -1121,22 +1135,69 @@ fn missing_from(
     on_path: &dyn Fn(&str) -> Option<PathBuf>,
     in_winget: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Option<String> {
-    missing_command_from(client, launcher, on_path, in_winget, &mut |cmd| {
-        machine.missing(cmd)
-    })
+    missing_command_from(
+        "Claude Code",
+        client,
+        launcher,
+        on_path,
+        in_winget,
+        &mut |cmd| machine.missing(cmd),
+    )
+    .unavailable
 }
 
+/// Whether an adapter's agent is installed here, and what keeps it from
+/// starting, if anything does.
+struct Found {
+    installed: bool,
+    unavailable: Option<String>,
+}
+
+/// [`Found`] for the agent `name`, whose own CLI is `client` and whose
+/// adapter `launcher` starts.
+///
+/// A client that is here with no launcher is said as that, naming the
+/// runtime the launcher comes with, unless the desk can say where the
+/// launcher is instead: "Not installed" would send the person to install an
+/// agent they already have, and a phone leaves an agent that is plainly not
+/// installed out of its list.
 fn missing_command_from(
+    name: &str,
     client: &str,
     launcher: &str,
     on_path: &dyn Fn(&str) -> Option<PathBuf>,
     in_winget: &dyn Fn(&str) -> Option<PathBuf>,
     explain: &mut dyn FnMut(&str) -> String,
-) -> Option<String> {
+) -> Found {
     if on_path(client).is_none() && in_winget(client).is_none() {
-        return Some(explain(client));
+        return Found {
+            installed: false,
+            unavailable: Some(explain(client)),
+        };
     }
-    on_path(launcher).is_none().then(|| explain(launcher))
+    let unavailable = on_path(launcher).is_none().then(|| {
+        let said = explain(launcher);
+        match runtime_of(launcher) {
+            Some(runtime) if said == NOT_INSTALLED => format!(
+                "{name} is installed, but it needs {runtime}, which is not on this computer."
+            ),
+            _ => said,
+        }
+    });
+    Found {
+        installed: true,
+        unavailable,
+    }
+}
+
+/// What a person installs to have `launcher`: npx comes with Node.js, uvx
+/// with uv.
+fn runtime_of(launcher: &str) -> Option<&'static str> {
+    match launcher {
+        "npx" => Some("Node.js"),
+        "uvx" => Some("uv"),
+        _ => None,
+    }
 }
 
 fn npx(package: &str, extra: &[String]) -> Launch {
@@ -1360,6 +1421,9 @@ const PER_USER_BINS: &[&str] = &[".local/bin", ".npm-global/bin", ".claude/local
 #[cfg(unix)]
 const SYSTEM_BINS: &[&str] = &["/usr/local/bin", "/usr/bin"];
 
+/// What [`Machine::missing`] says when it can say nothing more.
+const NOT_INSTALLED: &str = "Not installed";
+
 /// A login account on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Account {
@@ -1443,7 +1507,7 @@ impl Machine {
             .collect();
         let own = &self.own_name;
         match owners.as_slice() {
-            [] => "Not installed".to_string(),
+            [] => NOT_INSTALLED.to_string(),
             [only] => format!(
                 "{command} is installed for {only}, but the desk runs as {own}. Run the desk as {only} (see docs/serve.md), or install {command} for {own}."
             ),
@@ -2587,8 +2651,92 @@ mod tests {
         );
         assert_eq!(
             missing_from(&nobody_else, "claude", "npx", &nothing, &in_winget),
-            Some("Not installed".to_string()),
+            Some(
+                "Claude Code is installed, but it needs Node.js, which is not on this computer."
+                    .to_string()
+            ),
             "npx is not looked for in winget's packages"
+        );
+    }
+
+    /// An agent that is here with nothing to start its adapter says so, and
+    /// which runtime to install: "Not installed" sent the person to install
+    /// an agent they had, and a phone leaves a plainly missing agent out.
+    #[test]
+    fn an_installed_agent_without_its_launcher_names_the_runtime_it_needs() {
+        let only_clients = |command: &str| {
+            ["claude", "codex"]
+                .contains(&command)
+                .then(|| PathBuf::from(command))
+        };
+        let nothing = |_: &str| None;
+        let plain = |_: &str| NOT_INSTALLED.to_string();
+        let found = |name: &str, client: &str, launcher: &str| {
+            missing_command_from(
+                name,
+                client,
+                launcher,
+                &only_clients,
+                &nothing,
+                &mut plain.clone(),
+            )
+        };
+        let codex = found("Codex", "codex", "npx");
+        assert!(codex.installed);
+        assert_eq!(
+            codex.unavailable.as_deref(),
+            Some("Codex is installed, but it needs Node.js, which is not on this computer.")
+        );
+        assert_eq!(
+            found("Claude Code", "claude", "uvx").unavailable.as_deref(),
+            Some("Claude Code is installed, but it needs uv, which is not on this computer.")
+        );
+        // A launcher with no runtime to name keeps the plain fact.
+        assert_eq!(
+            found("Claude Code", "claude", "bunx")
+                .unavailable
+                .as_deref(),
+            Some(NOT_INSTALLED)
+        );
+        // The agent itself missing is not installed, whatever else is.
+        let gone = found("Grok Build", "grok", "npx");
+        assert!(!gone.installed);
+        assert_eq!(gone.unavailable.as_deref(), Some(NOT_INSTALLED));
+        // Both here: installed, and nothing keeps it from starting.
+        let everything = |command: &str| Some(PathBuf::from(command));
+        let ready = missing_command_from(
+            "Codex",
+            "codex",
+            "npx",
+            &everything,
+            &nothing,
+            &mut plain.clone(),
+        );
+        assert!(ready.installed);
+        assert_eq!(ready.unavailable, None);
+    }
+
+    /// Where the desk can say more about the launcher (it is off PATH, or
+    /// installed for another account), it says that instead.
+    #[test]
+    fn a_launcher_the_desk_can_place_keeps_its_own_words() {
+        let only_claude = |command: &str| (command == "claude").then(|| PathBuf::from("claude"));
+        let nothing = |_: &str| None;
+        let off_path = |command: &str| {
+            format!("{command} is at /opt/node/bin/{command}, which is not on the desk's PATH.")
+        };
+        let found = missing_command_from(
+            "Claude Code",
+            "claude",
+            "npx",
+            &only_claude,
+            &nothing,
+            &mut |command| off_path(command),
+        );
+        assert!(found.installed);
+        assert_eq!(
+            found.unavailable.as_deref(),
+            Some("npx is at /opt/node/bin/npx, which is not on the desk's PATH.")
         );
     }
 
@@ -2875,6 +3023,9 @@ broken:x:not-a-number:1:::/bin/sh
             let backend = known(&root, "antigravity-acp").unwrap();
             assert_eq!(backend.unavailable, None, "{version}");
             assert_eq!(backend.name, "Google Antigravity", "{version}");
+            // The person's agy is installed; the packaged server is only
+            // fetched at the first start, so it is not, until then.
+            assert_eq!(backend.installed, own, "{version}");
             let started = launch(&root, "antigravity-acp").unwrap();
             if own {
                 assert_eq!(backend.archive, None, "{version}");
@@ -2889,7 +3040,9 @@ broken:x:not-a-number:1:::/bin/sh
 
         // No agy at all: the packaged server.
         agy_for_tests(Vec::new());
-        assert!(known(&root, "antigravity-acp").unwrap().archive.is_some());
+        let fetched = known(&root, "antigravity-acp").unwrap();
+        assert!(fetched.archive.is_some());
+        assert!(!fetched.installed);
         let _ = std::fs::remove_dir_all(root);
     }
 

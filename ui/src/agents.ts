@@ -93,9 +93,16 @@ type RowState =
 
 export type AgentRow = Agent & { state: RowState };
 
-/** The words for a reason an agent cannot start here: the plain fact, or where to look. */
+/**
+ * The words for a reason an agent cannot start here: the plain fact, the
+ * runtime an installed agent still needs (the desk's "… is installed, but it
+ * needs Node.js, which is not on this computer."), or where to look.
+ */
 function missingWords(unavailable: string): string {
-	return /^not installed\.?$/i.test(unavailable.trim()) ? "Not installed" : "Desk can't see it";
+	const reason = unavailable.trim();
+	if (/^not installed\.?$/i.test(reason)) return "Not installed";
+	const runtime = /^.+ is installed, but it needs (.+), which is not on this computer\.?$/.exec(reason)?.[1];
+	return runtime === undefined ? "Desk can't see it" : `Needs ${runtime}`;
 }
 
 /**

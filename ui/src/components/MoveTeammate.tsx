@@ -136,7 +136,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 				|| answer.selection.running.some((j) => !answer.selection?.ids.includes(j.personaId) || j.pausedOnMove || j.dispatching !== undefined || j.endedAt !== undefined)
 				|| answer.from.desk !== source.deskId || answer.to.desk !== dest.deskId || answer.selection.resume !== resume
 				|| JSON.stringify(answer.selection.ids) !== JSON.stringify((JSON.parse(ids) as string[]).sort())) throw new Error("The move changed. Review it again.");
-			const agents = await wireFor(seat(dest)).command("backends.list", {});
+			const agents = await wireFor(windowDeskId(dest) ?? "").command("backends.list", {});
 			if (!current) return;
 			const absent = answer.selection.agents.find((id) => !agents.some((agent) => agent.id === id && !agent.unavailable));
 			if (absent) setMissing(`${visibleWords(absent)} isn’t installed on ${title(list, dest)}. Install it there first.`);

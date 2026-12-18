@@ -6,10 +6,11 @@ import type { Wire } from "./wire";
 const MAX_PEERS = 24;
 const PEER_WAIT_MS = 10_000;
 
-/** The preview and the command share a snapshot. Only this window's authenticated
- * owner connections can contribute an invitation, never a link or a discovery. */
+/** A member bridge can issue an invitation too, but the host can check a
+ * bundled URL only against an explicit pairing. The phone learns the other
+ * desks from the signed list, even when they are offline during the scan. */
 export function phonePlan(space: Space, desks: Desk[], connected: Desk[]) {
-	const others = desks.filter((desk) => desk.kind === "remote" && space.deskIds.includes(desk.id));
+	const others = desks.filter((desk) => desk.kind === "remote" && desk.paired && space.deskIds.includes(desk.id));
 	const peers = others.filter((desk) => connected.includes(desk) && wireFor(desk.id).can("spacePhone")).slice(0, MAX_PEERS);
 	return { id: space.id, peers, skipped: others.filter((desk) => !peers.includes(desk)).map((desk) => desk.name) };
 }

@@ -12,6 +12,14 @@ import { ComputerWord, shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
 import { ConfirmRow, EmptyRow, Footnote, Glyph, MoreKey, Row, TextKey, Value } from "./settings/Rows";
 
+// Match whole, fixed host messages only. A refusal can quote a private invitation URL.
+const SPACE_REFUSALS = [
+	"Check the desks in this Space and start pairing again.",
+	"The Space changed. Start pairing again.",
+	"Too many addresses for one scan.",
+	"Enable remote access first.",
+];
+
 /** A relay device may only stand in on this desk's relay (ADR 0006). */
 const ROLE_LABELS: Record<DeviceRole, string> = { owner: "Owner", companion: "Companion", relay: "Relay only" };
 
@@ -193,9 +201,9 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 			setIssued(next);
 		} catch (error) {
 			void current.cancel();
-			// A host refusal could quote a member URL. Never put it behind Details.
-			if (plan) throw new Error("Check remote access on this computer and try again.");
-			throw error;
+			if (!plan) throw error;
+			const reason = SPACE_REFUSALS.find((text) => error instanceof Error && error.message === text);
+			throw new Error(reason ?? "This computer couldn’t create a Space code. Try again.");
 		} finally {
 			if (mounted.current) setOpening(false);
 		}
@@ -262,10 +270,12 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 										choices={[{ id: "space", name: `Space · ${space.name}` }, { id: "single", name: "This desk only" }]}
 										placeholder="Space" onChange={(id) => linkTo(id === "single")} />
 								</Row>
-								<Footnote>Owner access: {[ComputerWord(), ...(scopePlan?.peers.map((desk) => desk.name) ?? [])].join(", ")}</Footnote>
+								{scopePlan && members
+									? <Footnote>Your phone gets owner access to every desk in {members.space}, including desks added later.</Footnote>
+									: <Footnote>Owner access: {[ComputerWord(), ...(scopePlan?.peers.map((desk) => desk.name) ?? [])].join(", ")}</Footnote>}
 								{!single && <Footnote>{OWNER_NOTICE}</Footnote>}
-								{scopePlan && <Footnote>On reconnect, your phone automatically gets owner access to new desks this computer owns in the Space.</Footnote>}
-								{scopePlan && scopePlan.skipped.length > 0 && <Footnote>Not included yet: {scopePlan.skipped.join(", ")}</Footnote>}
+								{scopePlan && !members && <Footnote>On reconnect, your phone automatically gets owner access to new desks this computer owns in the Space.</Footnote>}
+								{scopePlan && !members && scopePlan.skipped.length > 0 && <Footnote>Not included yet: {scopePlan.skipped.join(", ")}</Footnote>}
 							</>
 						)}
 					</section>

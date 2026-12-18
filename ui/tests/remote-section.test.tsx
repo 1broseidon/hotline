@@ -144,7 +144,7 @@ describe("Link a phone to a Space", () => {
 	const serverCode = { ...sealed("server"), url: "hotline://pair?v=2&server" };
 
 	async function openSpace(peerAnswer: () => unknown = () => serverCode, others: string[] = []) {
-		const peers = ["Powerhouse", ...others].map((id) => ({ ...local, id, name: id, kind: "remote" as const, state: "open" as const }));
+		const peers = ["Powerhouse", ...others].map((id) => ({ ...local, id, name: id, kind: "remote" as const, state: "open" as const, key: `key-${id}`, paired: id !== "Mini" }));
 		replaceDesks([local, ...peers]);
 		setActiveDesk("Powerhouse");
 		const remote: (Call & { desk: string })[] = [];
@@ -202,6 +202,32 @@ describe("Link a phone to a Space", () => {
 		expect(remote.at(-1)).toEqual({ desk: "Powerhouse", cmd: "remote.pairing", params: { id: "server", cancel: true } });
 	});
 
+	test("a Space code includes the paired invitation and leaves a member-only desk to the signed list", async () => {
+		const fallback = respond;
+		respond = (call) => call.cmd === "spaces.members" ? {
+			space, devices: [], log: [], records: [], comms: true,
+			desks: ["Studio", "Powerhouse", "Mini"].map((id) => ({
+				deskId: id, key: `key-${id}`, name: id, self: id === "Studio", kind: "desktop", state: "inSpace",
+			})),
+		} : fallback(call);
+		const remote = await openSpace(undefined, ["Mini"]);
+		const host = respond;
+		respond = (call) => {
+			// The host has a saved owner pin for Powerhouse alone.
+			if (call.cmd === "spaces.pair_phone" && (call.params["members"] as { deskId: string }[]).some((m) => m.deskId !== "Powerhouse"))
+				throw new Error("Check the desks in this Space and start pairing again.");
+			return host(call);
+		};
+		await click("Link a phone");
+		expect(remote.filter((call) => call.cmd === "spaces.pair_phone").map((call) => call.desk)).toEqual(["Powerhouse"]);
+		expect(calls.find((call) => call.cmd === "spaces.pair_phone")?.params).toEqual({
+			id: space.id, deskId: "local", members: [{ deskId: "Powerhouse", url: serverCode.url }],
+		});
+		expect(container.querySelector('[aria-label="Pairing code"] img')?.getAttribute("src")).toContain("root");
+		expect(text()).toContain("every desk in Studio");
+		expect(text()).not.toContain("Not included yet: Mini");
+	});
+
 	test("this desk only issues the usual local QR without asking a member", async () => {
 		const remote = await openSpace();
 		await click("Link a phone");
@@ -225,13 +251,23 @@ describe("Link a phone to a Space", () => {
 
 	test("a host refusal cancels issued members and never echoes their URLs", async () => {
 		const remote = await openSpace();
-		respond = () => { throw new Error(serverCode.url); };
+		respond = () => { throw new Error(`Check the desks in this Space and start pairing again. ${serverCode.url}`); };
 		await click("Link a phone");
 		expect(remote.at(-1)?.params).toEqual({ id: "server", cancel: true });
 		expect(text()).toContain("Couldn't link a phone");
 		await click("Details");
 		expect(text()).not.toContain(serverCode.url);
+		expect(text()).not.toContain("Check remote access");
 		expect(container.querySelector("img")).toBeNull();
+	});
+
+	test("a rejected Space invitation gives the desk guidance", async () => {
+		await openSpace();
+		const reason = "Check the desks in this Space and start pairing again.";
+		respond = () => { throw new Error(reason); };
+		await click("Link a phone");
+		await click("Details");
+		expect(text()).toContain(reason);
 	});
 
 	test("at most 24 peers are previewed and asked for invitations", async () => {

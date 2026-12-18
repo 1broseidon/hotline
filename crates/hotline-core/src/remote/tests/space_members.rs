@@ -293,6 +293,59 @@ async fn a_server_members_key_is_refused_an_owner_seat_and_a_server_opens_no_mem
 }
 
 #[tokio::test]
+async fn a_space_scan_bundles_only_paired_desks_and_reaches_an_unpaired_member_by_the_list() {
+    use crate::contract::SpacePhoneMember;
+
+    let studio = Harness::new().await;
+    let paired = Harness::new().await;
+    let mini = Harness::new().await;
+    let space = founded(&studio);
+    add_owner(&studio, &paired).await;
+    admit(&studio, &paired);
+    admit(&studio, &mini);
+
+    // The member bridge really can issue a URL, but Studio has no pin for it.
+    let (mut socket, hello) = seated(&mini, &private(&studio)).await.unwrap();
+    assert!(can(&hello, "spacePhone"));
+    let reply = ask(
+        &mut socket,
+        1,
+        "spaces.pair_phone",
+        json!({"id":space.id,"deskId":id(&mini),"members":[]}),
+    )
+    .await;
+    assert_eq!(reply["ok"], true);
+    let unpinned = SpacePhoneMember {
+        desk_id: id(&mini),
+        url: reply["result"]["url"].as_str().unwrap().to_owned(),
+    };
+    let pinned = SpacePhoneMember {
+        desk_id: id(&paired),
+        url: paired
+            .remote
+            .space_phone(space.id.clone(), &id(&paired), vec![])
+            .unwrap()
+            .url,
+    };
+    let scan = |members| {
+        studio
+            .remote
+            .space_phone(space.id.clone(), "local", members)
+    };
+    assert_eq!(
+        scan(vec![pinned.clone(), unpinned]).err().as_deref(),
+        Some("Check the desks in this Space and start pairing again.")
+    );
+    let qr = scan(vec![pinned]).unwrap();
+    let (phone, _) = sealed::keypair().unwrap();
+    let answer = sealed_network::claim(&studio, &qr, &phone).await.unwrap();
+    assert_eq!(answer["spacePhone"]["members"][0]["deskId"], id(&paired));
+    hears(&mini, &studio);
+    assert!(mini.remote.devices().is_empty());
+    assert!(mini.socket(&phone).await.is_some());
+}
+
+#[tokio::test]
 async fn a_phone_that_joined_once_opens_a_desk_another_desk_added_later_and_reads_the_list_it_enforces()
  {
     let studio = Harness::new().await;

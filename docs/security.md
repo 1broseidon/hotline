@@ -4080,10 +4080,15 @@ seat reaches it, only the main window's own commands.
   at issue and under the membership lock when granting access. A different
   Space with the same name does not count. The short-lived member URLs
   travel over owner connections and inside the sealed phone reply, not
-  in the QR or the saved grant. The phone checks each peer separately.
+  in the QR or the saved grant. The window requests these URLs only from
+  explicitly paired desks. A member-only connection can issue a URL too,
+  but the host has no saved pairing key to check it against. The phone
+  learns those desks from the signed member list.
 - **Proof:** `wire/tests/kinds.rs` covers seat restrictions and legacy
   owners. `remote/tests/space_phone.rs` covers the sealed exchange, wrong
   keys, reuse and changed membership between issue and claim.
+  `remote/tests/space_members.rs` and `ui/tests/remote-section.test.tsx`
+  cover a scan with both a paired desk and a member-only desk.
 - **Later desks:** only the original Space scan saves a subscription on
   the phone owner grant. `remote/space_sync.rs` derives the key from the
   authenticated grant and checks current membership, the pinned owner

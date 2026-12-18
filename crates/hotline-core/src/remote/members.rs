@@ -267,6 +267,31 @@ impl Remote {
         list::found(&agents.log, &root, &verify)
     }
 
+    /// Ensures a desktop holding a solo Space (no pinned root and no external
+    /// links) signs its root record immediately so no solo Space ever exists
+    /// unrooted. Servers never sign roots.
+    pub fn ensure_solo_root(&self) -> Result<(), String> {
+        if self.served.is_some() {
+            return Ok(());
+        }
+        let Ok(agents) = self.agents() else {
+            return Ok(());
+        };
+        if crate::spaces::unrooted_solo(&agents.log)? {
+            self.found_members()?;
+        }
+        Ok(())
+    }
+
+    /// `spaces.setup` on a live desk: immediately signs the root record for a
+    /// newly created solo Space so no Space ever exists without a root.
+    pub(crate) fn space_setup(&self, name: Option<&str>, ack: Option<&str>) -> Result<Value, String> {
+        let log = &self.agents()?.log;
+        let out = crate::spaces::setup(log, name, ack)?;
+        self.ensure_solo_root()?;
+        Ok(out)
+    }
+
     /// Joins the list of the Space this desk just paired into: `root` as
     /// both ends stated it in that pairing's channel, `records` as the
     /// admitting desk handed them over. The only way this desk becomes a

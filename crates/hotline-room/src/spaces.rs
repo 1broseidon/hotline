@@ -151,6 +151,26 @@ pub fn server_starter(log: &Log) -> bool {
     log.read(&StreamId::Room, unused_server)
 }
 
+/// Whether this desk holds a Space with no pinned root and no external links
+/// (a solo Space whose root should be signed immediately on boot or setup).
+pub fn unrooted_solo(log: &Log) -> Result<bool, String> {
+    let room = events(log)?;
+    let Some(space) = read(&room)? else {
+        return Ok(false);
+    };
+    let pin = format!("{}:{}" , crate::members::ROOT_KIND, space.id);
+    let pinned = room
+        .iter()
+        .any(|e| e["id"] == pin.as_str() && e["kind"] == crate::members::ROOT_KIND && e["deleted"] != true);
+    if pinned {
+        return Ok(false);
+    }
+    let has_links = room
+        .iter()
+        .any(|e| e["kind"] == crate::linked::KIND && e["deleted"] != true);
+    Ok(!has_links)
+}
+
 /// Only a paired desktop can ask an unused server to give up the Space
 /// assigned at first boot. A real link still goes through the sealed
 /// exchange. Never delete records or bypass either desk's ID comparison.
@@ -255,6 +275,7 @@ mod tests {
         assert!(setup(&log, Some(" "), None).is_err());
         let chosen = setup(&log, Some("Team"), None).unwrap();
         assert_eq!(chosen["space"]["name"], "Team");
+        assert!(unrooted_solo(&log).unwrap());
         assert!(setup(&log, Some("Late"), None).is_err());
         leave(&log, chosen["space"]["id"].as_str().unwrap()).unwrap();
         bootstrap(&log, false, true, "Studio").unwrap();

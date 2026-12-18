@@ -266,9 +266,10 @@ pub(crate) async fn run(
             desk_id,
             members,
         } => Ok(json!(remote(parts)?.space_phone(id, &desk_id, members)?)),
-        Command::SpacesSetup { name, ack } => {
-            crate::spaces::setup(log, name.as_deref(), ack.as_deref())
-        }
+        Command::SpacesSetup { name, ack } => match parts.remote.upgrade() {
+            Some(remote) => remote.space_setup(name.as_deref(), ack.as_deref()),
+            None => crate::spaces::setup(log, name.as_deref(), ack.as_deref()),
+        },
         Command::SpacesReleaseStarter { .. } => Err("Use a paired desktop on a new server.".into()),
         Command::SpacesMove { action } => remote(parts)?.move_teammates(action, None).await,
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),

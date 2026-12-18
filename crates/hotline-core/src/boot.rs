@@ -120,6 +120,9 @@ pub async fn boot(
         (None, None) => unreachable!("a desk that is not served always opens its room"),
     }
     .map_err(|error| format!("remote access settings did not open: {error}"))?;
+    remote
+        .ensure_solo_root()
+        .map_err(|error| format!("{UNSETTLED} ({error})"))?;
     remote.restore().await;
 
     let token = token().map_err(|error| format!("no token could be made: {error}"))?;
@@ -345,5 +348,41 @@ mod tests {
         assert_eq!(booted.token.len(), 64);
         assert!(booted.token.bytes().all(|byte| byte.is_ascii_hexdigit()));
         std::net::TcpStream::connect(("127.0.0.1", booted.port)).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn solo_space_mints_its_root_on_setup_and_on_boot() {
+        // Fresh desktop creates a Space via space_setup -> immediately rooted.
+        let dir = tempfile::tempdir().unwrap();
+        let held = RoomLock::take(dir.path()).unwrap();
+        let booted = boot(dir.path(), &held, Backend::File, None).await.unwrap();
+        let log = &booted.desk.as_ref().unwrap().log;
+        assert!(crate::spaces::stored(log).unwrap().is_none());
+        booted.remote.space_setup(Some("Studio"), None).unwrap();
+        let members = crate::members::members(log, &crate::remote::members::verify)
+            .unwrap()
+            .expect("space_setup must immediately pin a root");
+        assert_eq!(members.desks.len(), 1);
+        drop(booted);
+        drop(held);
+
+        // Pre-existing unrooted solo Space -> rooted automatically on boot.
+        let dir2 = tempfile::tempdir().unwrap();
+        let log2 = crate::log::Log::open(dir2.path());
+        crate::spaces::ensure(&log2).unwrap();
+        assert!(
+            crate::members::members(&log2, &crate::remote::members::verify)
+                .unwrap()
+                .is_none()
+        );
+        let held2 = RoomLock::take(dir2.path()).unwrap();
+        let booted2 = boot(dir2.path(), &held2, Backend::File, None).await.unwrap();
+        let members2 = crate::members::members(
+            &booted2.desk.as_ref().unwrap().log,
+            &crate::remote::members::verify,
+        )
+        .unwrap()
+        .expect("boot must mint root for an unrooted solo Space");
+        assert_eq!(members2.desks.len(), 1);
     }
 }

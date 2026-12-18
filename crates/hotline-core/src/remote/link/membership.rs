@@ -80,7 +80,10 @@ enum Role {
 /// Who adds whom, worked out alike on both desks from what each said. Only
 /// a desktop adds a desk: one already in the list, or, where neither desk
 /// has a list, the one that founds it (`lower` settles two desktops).
-fn role(mine: &Standing, theirs: &Standing, lower: bool) -> Role {
+/// A confirmed link whose desks already share an owner pairing in
+/// `desks.json` / desktop owner grants (`auto_promote`) promotes straight
+/// into the signed Space on connect instead of requiring manual conversion.
+fn role(mine: &Standing, theirs: &Standing, lower: bool, auto_promote: bool) -> Role {
     if let (Some(here), Some(there)) = (&mine.root, &theirs.root)
         && here != there
     {
@@ -98,8 +101,9 @@ fn role(mine: &Standing, theirs: &Standing, lower: bool) -> Role {
         (true, true) => Role::Join,
         (false, false) => Role::Neither,
     };
-    // A desk is added only by a link both people just made.
-    if mine.pairing && theirs.pairing {
+    // A desk is added only by a link both people just made, or by an
+    // existing confirmed link backed by an owner pairing (`desks.json`).
+    if (mine.pairing && theirs.pairing) || auto_promote {
         role
     } else {
         Role::Neither
@@ -125,15 +129,17 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
     if ended.is_cancelled() {
         return Err(linked::RELINK.into());
     }
+    let auto_promote = !pairing
+        && (mine.window.is_some() || remote.matches_desktop_grant(key, theirs.window.as_deref()));
     let lower = remote.status_desktop_id().as_str() < desk_id;
-    let root = match role(&mine, &theirs, lower) {
+    let root = match role(&mine, &theirs, lower, auto_promote) {
         // Two roots for one Space id are two Spaces, and are never merged.
         Role::Conflict if pairing => return Err(linked::DIFFERENT_SPACES.into()),
         Role::Conflict => None,
         Role::Neither => mine
             .root
             .filter(|root| mine.member && theirs.member && theirs.root.as_ref() == Some(root)),
-        Role::Admit => remote.admit_over(channel, desk_id, key, space).await?,
+        Role::Admit => remote.admit_over(channel, desk_id, key, space, pairing).await?,
         Role::Join => remote.join_over(channel, key, space).await?,
     };
     // Both are members under one root, however they came to be: the older
@@ -407,6 +413,20 @@ impl Remote {
         })
     }
 
+    /// Whether this desk's saved owner grants already include a desktop/legacy
+    /// owner grant for `window` that is untied or tied to `member_key`.
+    fn matches_desktop_grant(&self, member_key: &str, window: Option<&str>) -> bool {
+        let Some(window) = window else {
+            return false;
+        };
+        lock(&self.state).saved.grants.iter().any(|grant| {
+            grant.device.public_key.as_deref() == Some(window)
+                && grant.device.role == DeviceRole::Owner
+                && grant.device.kind != Some(PairKind::Phone)
+                && grant.member.as_deref().is_none_or(|key| key == member_key)
+        })
+    }
+
     /// Signs the desk of this link in, on its own proof, and hands it the
     /// list. A desk that cannot be added is told so and stays linked as two
     /// desks were before lists: nothing about the link fails.
@@ -416,10 +436,11 @@ impl Remote {
         desk_id: &str,
         key: &str,
         space: &Space,
+        pairing: bool,
     ) -> Result<Option<String>, String> {
         let asked: Join = serde_json::from_value(read(channel, PRELUDE_MAX).await?["join"].clone())
             .map_err(|_| INVALID)?;
-        let (root, records, change) = match self.admit_joiner(asked, desk_id, key, space) {
+        let (root, records, change) = match self.admit_joiner(asked, desk_id, key, space, pairing) {
             Ok(admitted) => admitted,
             Err(error) => {
                 eprintln!("[link] {desk_id} was not added to this Space: {error}");
@@ -454,6 +475,7 @@ impl Remote {
         desk_id: &str,
         key: &str,
         space: &Space,
+        pairing: bool,
     ) -> Result<(String, Vec<SpaceMemberRecord>, Change), String> {
         let Join { mut subject, proof } = asked;
         let me = self.desk_noise_key()?;
@@ -479,6 +501,9 @@ impl Remote {
             .filter(|name| !name.is_empty());
         let before = self.found_members()?;
         before.trusts(&me).ok_or(list::NOT_IN_SPACE)?;
+        if !pairing && before.removed.iter().any(|removed| removed == key) {
+            return Err("That desk was removed from this Space.".into());
+        }
         // Asked again after a channel that died mid-way: the admission it
         // was given then stands, and no second one is signed.
         let admitted = before.trusts(key).is_some_and(|member| {
@@ -1055,26 +1080,38 @@ mod tests {
         let fresh_server = standing(None, false, Server);
         let fresh_desktop = standing(None, false, Desktop);
         let server_in = standing(Some("r"), true, Server);
-        assert_eq!(role(&studio, &fresh_server, false), Role::Admit);
-        assert_eq!(role(&fresh_server, &studio, true), Role::Join);
+        assert_eq!(role(&studio, &fresh_server, false, false), Role::Admit);
+        assert_eq!(role(&fresh_server, &studio, true, false), Role::Join);
         // A server in the list adds nobody, and two servers found nothing.
-        assert_eq!(role(&server_in, &fresh_desktop, true), Role::Neither);
-        assert_eq!(role(&fresh_server, &fresh_server, true), Role::Neither);
+        assert_eq!(role(&server_in, &fresh_desktop, true, false), Role::Neither);
+        assert_eq!(role(&fresh_server, &fresh_server, true, false), Role::Neither);
         // Where neither has a list one desktop founds it, the same one on both.
-        assert_eq!(role(&fresh_desktop, &fresh_desktop, true), Role::Admit);
-        assert_eq!(role(&fresh_desktop, &fresh_desktop, false), Role::Join);
-        assert_eq!(role(&fresh_desktop, &fresh_server, false), Role::Admit);
+        assert_eq!(role(&fresh_desktop, &fresh_desktop, true, false), Role::Admit);
+        assert_eq!(role(&fresh_desktop, &fresh_desktop, false, false), Role::Join);
+        assert_eq!(role(&fresh_desktop, &fresh_server, false, false), Role::Admit);
         // Two members have nobody to add; two roots are two Spaces.
-        assert_eq!(role(&studio, &server_in, true), Role::Neither);
+        assert_eq!(role(&studio, &server_in, true, false), Role::Neither);
         let other = standing(Some("q"), true, Desktop);
-        assert_eq!(role(&studio, &other, true), Role::Conflict);
-        // A link that is bound already on either desk adds nobody.
+        assert_eq!(role(&studio, &other, true, false), Role::Conflict);
+        // A link that is bound already on either desk adds nobody unless backed
+        // by an owner pairing (`auto_promote`).
         let bound = Standing {
             pairing: false,
             ..standing(Some("r"), true, Desktop)
         };
-        assert_eq!(role(&bound, &fresh_server, true), Role::Neither);
-        assert_eq!(role(&fresh_server, &bound, true), Role::Neither);
+        assert_eq!(role(&bound, &fresh_server, true, false), Role::Neither);
+        assert_eq!(role(&fresh_server, &bound, true, false), Role::Neither);
+        assert_eq!(role(&bound, &fresh_server, true, true), Role::Admit);
+        let bound_fresh = Standing {
+            pairing: false,
+            ..standing(None, false, Desktop)
+        };
+        let bound_server = Standing {
+            pairing: false,
+            ..standing(None, false, Server)
+        };
+        assert_eq!(role(&bound_fresh, &bound_server, false, true), Role::Admit);
+        assert_eq!(role(&bound_server, &bound_fresh, true, true), Role::Join);
     }
 
     #[test]

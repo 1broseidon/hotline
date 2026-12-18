@@ -436,6 +436,20 @@ describe("the desk switcher", () => {
 		expect(added).toBe(1);
 	});
 
+	test("a member desk that has not accepted this computer yet says waiting in the menu, not a version", async () => {
+		spyOn(Wire.prototype, "deskVersion").mockImplementation(() => "0.53.0");
+		const WAITING = { ...AWAY, state: "notAdmitted" as const };
+		replaceDesks([LOCAL, SERVER, WAITING, GONE]);
+		await inOneSpace();
+		replaceDesks([LOCAL, SERVER, WAITING, GONE]);
+		setActiveDesk(SERVER.id);
+		await mount();
+		await act(async () => container.querySelector<HTMLButtonElement>(".desk-switch")!.click());
+		const row = items().find((item) => item.querySelector(".menu-item-text")?.textContent === "beastie")!;
+		expect(row.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("notAdmitted");
+		expect(row.querySelector(".menu-shortcut")?.textContent).toBe("waiting");
+	});
+
 	test("it says the same desk on every page, a Mac-scoped one too", async () => {
 		replaceDesks([LOCAL, SERVER]);
 		await inOneSpace();

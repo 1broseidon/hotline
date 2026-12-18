@@ -322,7 +322,7 @@ pub enum Command {
         ack: Option<String>,
     },
     #[serde(rename = "spaces.releaseStarter")]
-    SpacesReleaseStarter { id: String },
+    SpacesReleaseStarter { id: String, key: String },
     /// Name the Space on this desk. Naming a private desk starts a new Space.
     #[serde(rename = "spaces.rename")]
     SpacesRename { name: String },
@@ -420,6 +420,7 @@ pub enum Command {
     /// computer's owner seat there, and this one dials it from then on.
     #[serde(rename = "desks.link")]
     DesksLink {
+        key: String,
         desk_id: String,
         expected: LinkSpaces,
     },
@@ -450,8 +451,10 @@ pub enum Command {
     },
     /// Ends a link on both desks: now here, and on the other desk as soon as
     /// it hears. Messages waiting for it fail with a sentence.
+    /// The key seen when choosing the link is required. The empty string
+    /// explicitly selects a legacy record without a pin, for local removal.
     #[serde(rename = "desks.unlink")]
-    DesksUnlink { desk_id: String },
+    DesksUnlink { key: String, desk_id: String },
     /// Turns this desk's side of "Allow cross-desk communications" with a
     /// linked desk off or on again. Off sends that desk nothing and takes
     /// nothing from it: each item is refused at the door, their cards come
@@ -461,6 +464,7 @@ pub enum Command {
     /// the window that sets both sides itself asks nobody.
     #[serde(rename = "desks.take_messages")]
     DesksTakeMessages {
+        key: String,
         desk_id: String,
         on: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -472,13 +476,21 @@ pub enum Command {
     /// it off and that desk is not asked again for a day. Owner or local
     /// desk seat only.
     #[serde(rename = "desks.answer_comms")]
-    DesksAnswerComms { desk_id: String, allow: bool },
+    DesksAnswerComms {
+        key: String,
+        desk_id: String,
+        allow: bool,
+    },
     /// Names a linked desk here: the rail, the cards and every sentence on
     /// this desk say `name` for it from then on. An empty name gives it back
     /// its own, cut to a short form. Answers the link as `desks.links`
     /// lists it.
     #[serde(rename = "desks.rename")]
-    DesksRename { desk_id: String, name: String },
+    DesksRename {
+        key: String,
+        desk_id: String,
+        name: String,
+    },
     /// Home moves require both a local window and a desktop owner’s
     /// authenticated connection to the destination server.
     #[serde(rename = "spaces.home")]

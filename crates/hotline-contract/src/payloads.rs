@@ -597,6 +597,18 @@ pub struct CommsAnswer {
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskLink {
     pub desk_id: String,
+    /// The other desk's key, the one the link pins: a window joins the link
+    /// to a desk it opens only under this same key, never by id alone.
+    /// Absent on a link that never kept one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    /// This desk's own key, the one the other desk's side of the link pins:
+    /// a window that opens the other desk too reads and sets that side only
+    /// where it names this key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub this_desk_key: Option<String>,
     /// What this desk calls it: the person's name for it, else its own name
     /// cut short.
     pub name: String,

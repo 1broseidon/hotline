@@ -48,7 +48,7 @@ usage:
   hotline devices [--data <dir>]
   hotline revoke <device-id> [--data <dir>]
   hotline links [--data <dir>]
-  hotline unlink <desk-id> [--data <dir>]
+  hotline unlink <desk-id> <key> [--data <dir>]
   hotline space members | leave [--data <dir>]
   hotline space remove <desk-or-phone-id> [--compromised] [--data <dir>]
   hotline wire <command> [--data <dir>] < params.json
@@ -241,7 +241,10 @@ fn main() -> ExitCode {
         "devices" if args.is_empty() => remote::devices(&room()),
         "revoke" if args.len() == 1 => remote::revoke(&room(), &args[0]),
         "links" if args.is_empty() => remote::links(&room()),
-        "unlink" if args.len() == 1 => remote::unlink(&room(), &args[0]),
+        "unlink" if args.len() == 2 && !args[1].is_empty() => {
+            remote::unlink(&room(), &args[0], &args[1])
+        }
+        "unlink" => usage("unlink needs the desk id and key shown by hotline links"),
         "space" => {
             let compromised = take_flag(&mut args, "--compromised");
             match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {

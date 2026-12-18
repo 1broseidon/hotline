@@ -1126,9 +1126,10 @@ async fn answered(
                 (Command::SpacesMove { .. }, None) if seat != Seat::Desk => {
                     Err("Open this desk as an owner.".into())
                 }
-                (Command::SpacesReleaseStarter { id }, Some(phone))
+                (Command::SpacesReleaseStarter { id, key }, Some(phone))
                     if seat == Seat::DesktopOwner
                         && phone.desk_kind() == "server"
+                        && phone.is_desk(key)
                         && !phone.cancel.is_cancelled() =>
                 {
                     crate::spaces::release_starter(log, id).map(|()| Value::Null)
@@ -1463,7 +1464,7 @@ pub(crate) async fn federation(
     desk_id: &str,
     room: &Arc<dyn RoomHandle>,
 ) -> Option<Value> {
-    federation_from(frame, desk_id, room, None, &mut |_, _| {}).await
+    federation_from(frame, desk_id, "a-key", room, None, &mut |_, _| {}).await
 }
 
 /// Where a linked desk says it reaches other members of the Space, by
@@ -1477,6 +1478,7 @@ pub(crate) type MemberReach = std::collections::BTreeMap<String, Vec<String>>;
 pub(crate) async fn federation_from(
     frame: &Value,
     desk_id: &str,
+    peer_key: &str,
     room: &Arc<dyn RoomHandle>,
     project: Option<crate::remote::ProjectChannel>,
     members: &mut (dyn FnMut(Vec<crate::contract::SpaceMemberRecord>, Option<MemberReach>) + Send),
@@ -1527,7 +1529,10 @@ pub(crate) async fn federation_from(
         }
         Command::FederationAskComms {} => room.federation_ask_comms(desk_id),
         Command::FederationDeliver { delivery } => room.federation_deliver(desk_id, delivery).await,
-        Command::FederationUnlink {} => room.unlinked(desk_id).await.map(|()| Value::Null),
+        Command::FederationUnlink {} => room
+            .unlinked_by(desk_id, peer_key)
+            .await
+            .map(|()| Value::Null),
         Command::FederationMcp {
             teammate,
             target,

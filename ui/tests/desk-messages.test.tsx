@@ -21,14 +21,14 @@ beforeEach(async () => {
 	takes = true;
 	restores = [];
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
-	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { state: "open" as const } : {}) });
+	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { key: "g", state: "open" as const } : {}) });
 	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
 	setActiveDesk(LOCAL_DESK);
 	const own = wireFor(LOCAL_DESK);
 	const command = spyOn(own, "command").mockImplementation((async (cmd: string, params: unknown) => {
 		asked.push({ cmd, params });
 		if (cmd === "desks.take_messages") takes = (params as { on: boolean }).on;
-		if (cmd === "desks.links") return [{ deskId: "grizzly", name: "grizzly", dials: true, state: "connected", teammates: [], takesMessages: takes, thisDeskId: "this-desk", asking: false, asked: false, theirSide: "on" }];
+		if (cmd === "desks.links") return [{ deskId: "grizzly", key: "g", name: "grizzly", dials: true, state: "connected", teammates: [], takesMessages: takes, thisDeskId: "this-desk", asking: false, asked: false, theirSide: "on" }];
 		return null;
 	}) as typeof own.command);
 	restores.push(() => command.mockRestore());
@@ -108,7 +108,7 @@ test("an Always held by a teammate on a linked desk names it by its desk, and sa
 
 test("a link this desk does not dial says the other desk is asleep, not that this one is reconnecting", async () => {
 	const { linkWords } = await import("../src/deskLinks");
-	const link = { deskId: "grizzly", name: "grizzly", dials: false, state: "offline", teammates: [], takesMessages: true } as unknown as Parameters<typeof linkWords>[0];
+	const link = { deskId: "grizzly", key: "g", name: "grizzly", dials: false, state: "offline", teammates: [], takesMessages: true } as unknown as Parameters<typeof linkWords>[0];
 	expect(linkWords(link)).toBe("Linked, asleep");
 	expect(linkWords({ ...link, dials: true })).toBe("Linked, reconnecting…");
 	expect(linkWords({ ...link, state: "connected" })).toBe("Teammates linked");

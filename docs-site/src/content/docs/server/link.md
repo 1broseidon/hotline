@@ -83,8 +83,12 @@ On the server:
 
 ```sh
 hotline links
-hotline unlink DESK_ID
+hotline unlink DESK_ID KEY
 ```
+
+Copy the first two columns of the same row from `hotline links`. If the
+key reads `unpinned`, the command removes that old link locally. Remove
+the other end separately.
 
 Or **Unlink…** on the server's row in the desktop's **Settings → Desks**.
 Ending a link ends it on both desks: the other desk's teammates leave the

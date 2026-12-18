@@ -1087,6 +1087,16 @@ impl Room {
         on: bool,
         quiet: bool,
     ) -> Result<(), String> {
+        self.take_messages_pinned(desk_id, None, on, quiet).await
+    }
+
+    pub(crate) async fn take_messages_pinned(
+        &self,
+        desk_id: &str,
+        key: Option<&str>,
+        on: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
         // Nothing to ask of a side that is on. One whose no still stands
         // there (its day) is asked once that day is over (`ask_if_owed`
         // waits); the person's own side turns on all the same.
@@ -1095,7 +1105,7 @@ impl Room {
             let _door = self.linked_door.lock().await;
             linked::confirmed_record(&self.log, desk_id)
                 .ok_or("This desk is not linked with that one.")?;
-            linked::update(&self.log, desk_id, |record| {
+            linked::update_pinned(&self.log, desk_id, key, |record| {
                 let before = record.clone();
                 if on && record.paused {
                     record.asking = !quiet && ask;

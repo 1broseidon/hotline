@@ -238,10 +238,20 @@ impl Remote {
             return Vec::new();
         };
         let me = self.noise_key().unwrap_or_default();
+        // Count this desk too, before excluding ourselves or a member
+        // with no address. A shared id never names a remote window row.
+        let shared = |id: &str| {
+            members
+                .desks
+                .iter()
+                .filter(|desk| desk.subject.id == id)
+                .count()
+                > 1
+        };
         members
             .desks
             .iter()
-            .filter(|desk| desk.subject.key != me)
+            .filter(|desk| desk.subject.key != me && !shared(&desk.subject.id))
             .filter_map(|desk| {
                 let mut reach = self.member_reach(&desk.subject.key).into_iter();
                 let mut relay = None;

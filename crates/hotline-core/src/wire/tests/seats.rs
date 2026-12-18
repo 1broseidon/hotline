@@ -1373,6 +1373,7 @@ async fn space_setup_belongs_to_the_desk_and_only_a_paired_desktop_can_ask_a_ser
         );
         assert_eq!(
             seat.permits(&Command::SpacesReleaseStarter {
+                key: "a-key".into(),
                 id: "starter".into()
             }),
             seat == Seat::DesktopOwner

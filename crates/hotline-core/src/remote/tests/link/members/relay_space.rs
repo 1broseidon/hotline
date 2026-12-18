@@ -138,6 +138,41 @@ async fn signed_choice_reaches_a_sealed_phone_and_desk_then_moves_and_clears() {
 }
 
 #[tokio::test]
+async fn a_relay_choice_reaches_every_member_and_each_registers_under_it_without_a_restart() {
+    let a = desk("ada", "Ada").await;
+    let b = desk("bob", "Bob").await;
+    let hub = server("cleo", "Cleo").await;
+    crate::spaces::ensure(&a.log).unwrap();
+    a.remote.found_members().unwrap();
+    for other in [&b, &hub] {
+        linked_by(&a, other).await;
+    }
+    until("both peers admitted", || {
+        knows_on(&b, &id(&hub), "Cleo") && knows_on(&hub, &id(&b), "Bob")
+    })
+    .await;
+    assert!(standing(&b).is_none());
+    // A choice made on one desk, a higher seq than either other holds, then
+    // turned off there: one deadline from the choice to both following the
+    // clear, with no restart.
+    let first = proposal(&hub);
+    let deadline = Deadline::from_now();
+    select(&a, Some(first.clone())).unwrap();
+    deadline
+        .holds("the hub hosts and b registers at the Relay", || {
+            hub.remote.space_hosting()
+                && standing(&b).is_some_and(|url| url.starts_with(&first.base))
+        })
+        .await;
+    select(&a, None).unwrap();
+    deadline
+        .holds("the clear reaches both", || {
+            standing(&b).is_none() && !hub.remote.space_hosting()
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn host_removal_ends_the_choice_even_after_a_stale_merge() {
     let (studio, hub, b) = studio_and_two_servers().await;
     select(&studio, Some(proposal(&hub))).unwrap();

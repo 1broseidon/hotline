@@ -224,6 +224,66 @@ async fn a_desk_asleep_while_another_joined_learns_of_it_from_one_member_and_lin
     assert_eq!(members_of(&mini), keys(&[&studio, &mini, &beastie]));
 }
 
+/// Well inside the thirty seconds a member channel waits between its own
+/// looks at the list (`LIST_EVERY` rosters, two seconds apart): what a desk
+/// holds this soon after the change was made was pushed to it, not polled.
+const PUSHED_WITHIN: Duration = Duration::from_secs(8);
+
+/// One deadline for a whole test: [`PUSHED_WITHIN`] from the change, taken
+/// just before it is made, and every step after must hold by then.
+#[derive(Clone, Copy)]
+struct Deadline(tokio::time::Instant);
+
+impl Deadline {
+    fn from_now() -> Self {
+        Self(tokio::time::Instant::now() + PUSHED_WITHIN)
+    }
+
+    /// Waits for `holds`, failing once the deadline has passed, and failing
+    /// too when it holds only after the deadline (a slow step before it, or
+    /// the last sleep, ran past it).
+    async fn holds(self, what: &str, mut holds: impl FnMut() -> bool) {
+        while !holds() {
+            assert!(
+                tokio::time::Instant::now() < self.0,
+                "not within {PUSHED_WITHIN:?} of the change: {what}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            tokio::time::Instant::now() <= self.0,
+            "held only after {PUSHED_WITHIN:?} from the change: {what}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_desk_one_member_admits_is_in_every_other_members_list_without_waiting_for_a_look() {
+    let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+    // Each channel between them has sent its list already, so another look
+    // at it is a poll away.
+    let mini = desk("dan", "Dan").await;
+    let key = desk_key(&mini);
+    // From the admission to both servers holding it: one deadline.
+    let deadline = Deadline::from_now();
+    linked_by(&studio, &mini).await;
+    deadline
+        .holds("both servers hold the desk the studio admitted", || {
+            powerhouse.remote.member(&key).is_some() && beastie.remote.member(&key).is_some()
+        })
+        .await;
+    // And each links with it by itself, as the list says.
+    let mini_id = id(&mini);
+    until("the servers link with the new desk", || {
+        knows_on(&powerhouse, &mini_id, "Dan") && knows_on(&beastie, &mini_id, "Dan")
+    })
+    .await;
+    assert_eq!(
+        members_of(&mini),
+        keys(&[&studio, &powerhouse, &beastie, &mini])
+    );
+}
+
 /// A desk that went away and has not come back yet.
 struct Asleep {
     root: tempfile::TempDir,
@@ -780,7 +840,7 @@ async fn a_link_the_person_turned_off_stays_off_through_a_conversion_and_a_later
     .await;
     studio
         .remote
-        .take_messages(&mini_id, false, true)
+        .take_messages(&mini_id, &desk_key(&mini), false, true)
         .await
         .unwrap();
     let off =
@@ -1263,9 +1323,26 @@ async fn a_new_server_switches_only_on_review_then_joins_over_the_owner_link() {
         .unwrap();
     for (number, cmd, params) in [
         (1, "client.hello", json!({"capabilities":["threads2"]})),
-        (2, "spaces.releaseStarter", json!({"id":space.id})),
-        (3, "spaces.releaseStarter", json!({"id":starter.id})),
-        (4, "spaces.releaseStarter", json!({"id":starter.id})),
+        (
+            2,
+            "spaces.releaseStarter",
+            json!({"id":space.id,"key":desk_key(&node)}),
+        ),
+        (
+            5,
+            "spaces.releaseStarter",
+            json!({"id":starter.id,"key":desk_key(&studio)}),
+        ),
+        (
+            3,
+            "spaces.releaseStarter",
+            json!({"id":starter.id,"key":desk_key(&node)}),
+        ),
+        (
+            4,
+            "spaces.releaseStarter",
+            json!({"id":starter.id,"key":desk_key(&node)}),
+        ),
     ] {
         let frame = json!({"id":number, "cmd":cmd, "params":params});
         window.send(Message::text(frame.to_string())).await.unwrap();

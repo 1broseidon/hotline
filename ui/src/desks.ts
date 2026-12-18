@@ -38,6 +38,10 @@ export type Desk = {
 	id: string;
 	name: string;
 	kind: DeskKind;
+	/** The key the shell opens a remote desk under. A Space member is reached through this row only when its own key is this one. */
+	key?: string;
+	/** This row uses an explicit desktop pairing, independent of Space membership. */
+	paired?: boolean;
 	origin: string;
 	token: string;
 	state?: DeskState;
@@ -161,7 +165,7 @@ export function replaceDesks(next: Desk[]) {
 		const now = next.find((desk) => desk.id === id);
 		const before = desks.find((desk) => desk.id === id);
 		const unpaired = (now?.state === "revoked") !== (before?.state === "revoked");
-		if (now === undefined || before === undefined || now.origin !== before.origin || now.token !== before.token || unpaired) {
+		if (now === undefined || before === undefined || now.key !== before.key || now.origin !== before.origin || now.token !== before.token || unpaired) {
 			one.close();
 			wires.delete(id);
 		}

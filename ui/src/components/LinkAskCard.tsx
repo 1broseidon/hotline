@@ -11,7 +11,7 @@ import type { LinkAsk } from "../room";
  */
 export function LinkAskCard({ ask, desk }: { ask: LinkAsk; desk?: string | undefined }) {
 	const { answering, failure, answer } = useAnswer(ask.key, false);
-	const send = (allow: boolean) => answer(() => answerComms(ask.deskId, ask.from, allow));
+	const send = (allow: boolean) => answer(() => answerComms(ask.deskId, ask.from, ask.fromKey, allow, ask.wire));
 	return (
 		<div className="ask-card" data-kind="link-ask">
 			<p className="ask-head">

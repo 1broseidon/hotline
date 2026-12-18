@@ -629,8 +629,10 @@ impl Room {
         // again (`Remote::end_stale_link`), so the desk admitted again never
         // gets a fresh record beside an Always the end did not take away.
         let forgotten = self.forget_linked_grants(desk_id).await;
-        if forgotten.is_ok() && record.is_some() {
-            linked::remove(&self.log, desk_id)?;
+        if forgotten.is_ok()
+            && let Some(old) = &record
+        {
+            linked::remove_still(&self.log, old)?;
         }
         // A teammate's `send` to that desk while this waited for the policy
         // lock still found the record and was kept waiting: with the record

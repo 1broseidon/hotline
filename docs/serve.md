@@ -826,10 +826,14 @@ here, on the recipient's conversation.
 
 ```sh
 hotline links
-hotline unlink DESK_ID
+hotline unlink DESK_ID KEY
 ```
 
-`links` prints each linked desk's id, whether its channel is `connected` or
+Copy the first two columns of the same row from `hotline links`. If the
+key reads `unpinned`, the command removes that old link locally. Remove
+the other end separately.
+
+`links` prints each linked desk's id and key, whether its channel is `connected` or
 `offline`, its name and how many teammates it has. `unlink` ends a link:
 the desktop is told now if its channel is open, or refused at its next dial
 if not, and drops the link too. Ending a link fails the messages waiting on

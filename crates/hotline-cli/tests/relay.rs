@@ -295,7 +295,9 @@ async fn a_relay_only_server_relays_for_a_desktop_that_can_do_nothing_else_there
     assert_eq!(route("/v2/relay").await, 400, "the relay is a route");
     for refused in [
         hotline(&root, &["links"]).output().unwrap(),
-        hotline(&root, &["unlink", "0123"]).output().unwrap(),
+        hotline(&root, &["unlink", "0123", "a-key"])
+            .output()
+            .unwrap(),
         wire(&root, "welcome", "{}"),
     ] {
         assert_eq!(refused.status.code(), Some(1), "{refused:?}");

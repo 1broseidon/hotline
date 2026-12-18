@@ -30,7 +30,7 @@ let asked: string[];
 
 /* Ids of this file's own, so a name another file's links kept for a desk never reads here. */
 const LOCAL = { id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "ws://local", token: "t" };
-const SERVER = { id: "sp-server", name: "s223265.wholesaleinternet.net", kind: "remote" as const, origin: "ws://server", token: "t", state: "open" as const };
+const SERVER = { id: "sp-server", key: "sp-pin", name: "s223265.wholesaleinternet.net", kind: "remote" as const, origin: "ws://server", token: "t", state: "open" as const };
 
 /** What a desk answers, enough for every page to draw its lists. */
 const ANSWERS: Record<string, unknown> = {
@@ -86,7 +86,7 @@ const ANSWERS: Record<string, unknown> = {
 		publicUrl: null,
 	},
 	"remote.relays": [],
-	"desks.links": [{ deskId: "sp-server", name: "s223265", dials: true, state: "connected", teammates: [], takesMessages: true }],
+	"desks.links": [{ deskId: "sp-server", key: "sp-pin", name: "s223265", dials: true, state: "connected", teammates: [], takesMessages: true }],
 	"harness.updates": {
 		checkedAt: 1,
 		harnesses: [
@@ -300,18 +300,35 @@ describe("nothing a person can do is invisible at rest", () => {
 
 describe("glyphs mean one thing each", () => {
 	test("a desk no longer paired is broken, one out of reach waits on you", async () => {
-		const AWAY = { id: "sp-away", name: "beastie.local", kind: "remote" as const, origin: "ws://away", token: "t", state: "unreachable" as const };
+		const AWAY = { id: "sp-away", key: "pin", name: "beastie.local", kind: "remote" as const, origin: "ws://away", token: "t", state: "unreachable" as const };
 		const GONE = { id: "sp-gone", name: "old-box", kind: "remote" as const, origin: "ws://gone", token: "t", state: "revoked" as const };
 		replaceDesks([LOCAL, SERVER, AWAY, GONE]);
 		// Out of reach longer than its redial takes to slow down (calm.ts): it waits on you.
 		const { observe, AWAY_MS } = await import("../src/calm");
-		observe("desk:sp-away", false, Date.now() - AWAY_MS);
+		observe("desk:sp-away:pin", false, Date.now() - AWAY_MS);
 		await draw(<Settings section="desks" />);
 		const glyph = (name: string) =>
 			[...container.querySelectorAll(".set-row")].find((row) => row.querySelector(".set-row-name")?.textContent === name)?.querySelector(".set-glyph")?.getAttribute("data-state");
 		expect(glyph("old-box")).toBe("broken");
 		expect(glyph("beastie.local")).toBe("warn");
 		expect(glyph("This Mac")).toBe("on");
+	});
+
+	test("a member desk that has not accepted this computer yet waits quietly; one that needs pairing again says so", async () => {
+		const WAITING = { id: "sp-wait", key: "pin", name: "mini.local", kind: "remote" as const, origin: "ws://wait", token: "t", state: "notAdmitted" as const };
+		const GONE = { id: "sp-gone", name: "old-box", kind: "remote" as const, origin: "ws://gone", token: "t", state: "revoked" as const };
+		replaceDesks([LOCAL, SERVER, WAITING, GONE]);
+		// However long it has been refused, it is not out of reach: it is asked again until it accepts.
+		const { observe, AWAY_MS } = await import("../src/calm");
+		observe("desk:sp-wait:pin", false, Date.now() - AWAY_MS);
+		await draw(<Settings section="desks" />);
+		const row = (name: string) => [...container.querySelectorAll<HTMLElement>(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === name)!;
+		const glyph = (name: string) => row(name).querySelector(".set-glyph");
+		expect([glyph("mini.local")?.getAttribute("data-state"), glyph("mini.local")?.getAttribute("aria-label")]).toEqual(["off", "Waiting"]);
+		expect(row("mini.local").querySelector(".set-row-detail")?.textContent).toContain("Waiting");
+		expect(row("mini.local").querySelector(".set-row-detail")?.getAttribute("data-tone")).toBeNull();
+		expect([glyph("old-box")?.getAttribute("data-state"), glyph("old-box")?.getAttribute("aria-label")]).toEqual(["broken", "Unpaired"]);
+		expect(row("old-box").getAttribute("title") ?? row("old-box").querySelector("[title]")?.getAttribute("title")).toContain("Needs pairing again");
 	});
 
 	test("an update ready is the accent, never amber", async () => {

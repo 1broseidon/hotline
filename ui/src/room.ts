@@ -47,6 +47,7 @@ type RoomItem = {
 	fromItem?: unknown;
 	/** On a `desk_link`: the linked desk, its own name, the person's name for it, and when its ask came. */
 	deskId?: string;
+	key?: string;
 	name?: string;
 	called?: string;
 	askedAt?: number;
@@ -359,19 +360,19 @@ export function archivedAgo(at: number, now = Date.now()): string {
 }
 
 /** A linked desk's ask to turn a desk's side of "Allow cross-desk communications" on: the desk whose card it is, the asking desk, its name there, and when it asked. */
-export type LinkAsk = { deskId: string; from: string; name: string; ts: number; key: string };
+export type LinkAsk = { deskId: string; fromKey: string; wire?: ReturnType<typeof wireFor>; from: string; name: string; ts: number; key: string };
 
 /** The asks a desk's links hold, oldest first: each is that desk's own card, never a teammate's. */
 export function linkAsksOf(deskId: string, links: ReadonlyMap<string, RoomItem>): LinkAsk[] {
 	const records = [...links.values()].flatMap((link) =>
-		link.deleted || typeof link.deskId !== "string" ? [] : [{ deskId: link.deskId, name: link.name ?? link.deskId, called: link.called, askedAt: link.askedAt }],
+		link.deleted || typeof link.deskId !== "string" ? [] : [{ deskId: link.deskId, key: link.key, name: link.name ?? link.deskId, called: link.called, askedAt: link.askedAt }],
 	);
 	const names = linkNamesFrom(records);
 	const asks: LinkAsk[] = [];
 	for (const link of records) {
-		if (typeof link.askedAt !== "number") continue;
+		if (!link.key || typeof link.askedAt !== "number") continue;
 		const name = names.get(link.deskId) ?? link.name;
-		asks.push({ deskId, from: link.deskId, name, ts: link.askedAt, key: `${deskId}\u0000link-ask:${link.deskId}:${link.askedAt}` });
+		asks.push({ deskId, from: link.deskId, fromKey: link.key, name, ts: link.askedAt, key: `${deskId}\u0000link-ask:${link.deskId}:${link.key}:${link.askedAt}` });
 	}
 	return asks.sort((a, b) => a.ts - b.ts);
 }
@@ -391,10 +392,10 @@ export function useLinkAsks(deskIds: readonly string[]): LinkAsk[] {
 			setAsks(NO_ASKS);
 			return;
 		}
-		const rooms = wanted.split("\n").map((deskId) => ({ deskId, room: roomFor(deskId) }));
+		const rooms = wanted.split("\n").map((deskId) => ({ deskId, wire: wireFor(deskId), room: roomFor(deskId) }));
 		const read = () => {
-			const next = rooms.flatMap(({ deskId, room }) => linkAsksOf(deskId, room.snapshot().links)).sort((a, b) => a.ts - b.ts);
-			setAsks((known) => (known.length === next.length && known.every((one, at) => one.key === next[at]?.key && one.name === next[at]?.name) ? known : next.length === 0 ? NO_ASKS : next));
+			const next = rooms.flatMap(({ deskId, room, wire }) => linkAsksOf(deskId, room.snapshot().links).map((ask) => ({ ...ask, wire }))).sort((a, b) => a.ts - b.ts);
+			setAsks((known) => (known.length === next.length && known.every((one, at) => one.wire === next[at]?.wire && one.key === next[at]?.key && one.name === next[at]?.name) ? known : next.length === 0 ? NO_ASKS : next));
 		};
 		const stops = rooms.map(({ room }) => room.subscribe(read));
 		read();

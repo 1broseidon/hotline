@@ -14,7 +14,7 @@ import { OWNER_NOTICE } from "./WorkConsent";
 import { visibleWords } from "./deskWords";
 
 type Setup = { space: Space | null; upgraded: boolean };
-type Step = "choose" | "start" | "invite" | "waiting" | { deskId: string; id?: string };
+type Step = "choose" | "start" | "invite" | "waiting" | { deskId: string; key?: string; id?: string };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Keep the whole application, including its keyboard shortcuts, behind the
@@ -35,8 +35,9 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 	const peer = typeof step === "object" ? spaces.find((s) => s.deskIds.includes(step.deskId)) : undefined;
 	useEffect(() => {
 		if (typeof step !== "object" || step.id || !peer || peer.ungrouped || peer.unverified) return;
-		setStep({ ...step, id: peer.id });
-	}, [step, peer]);
+		const key = desks.find((d) => d.id === step.deskId)?.key;
+		if (key) setStep({ ...step, id: peer.id, key });
+	}, [step, peer, desks]);
 	const waiting = setup !== "legacy" && setup?.space === null;
 	useEffect(() => {
 		if (!line) return;
@@ -75,13 +76,13 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 
 	if (!line || setup === "legacy" || (setup?.space && !setup.upgraded && membership !== null)) return children;
 	const go = (next: Step) => { setProblem(undefined); setStep(next); };
-	const submit = async (params: { name: string } | { ack: string } | { deskId: string; id: string }) => {
+	const submit = async (params: { name: string } | { ack: string } | { deskId: string; id: string; key: string }) => {
 		setBusy(true);
 		++request.current;
 		setProblem(undefined);
 		try {
 			if ("deskId" in params) {
-				await linkDesk(params.deskId, { local: null, peer: params.id });
+				await linkDesk(params.deskId, params.key, { local: null, peer: params.id });
 				setStep("waiting");
 			} else setSetup(await line.command("spaces.setup", params));
 			refreshSpaces();
@@ -92,7 +93,7 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 		}
 	};
 
-	const ready = peer && !peer.ungrouped && !peer.unverified && typeof step === "object" && step.id === peer.id;
+	const ready = peer && !peer.ungrouped && !peer.unverified && typeof step === "object" && step.id === peer.id && !!step.key && desks.some((d) => d.id === step.deskId && d.key === step.key);
 	const back = <button type="button" disabled={busy} className="set-key" onClick={() => go("choose")}>Back</button>;
 	const content = () => {
 		if (!setup || (setup.space && !setup.upgraded)) return <p className="wz-lead">Checking this desk’s Space…</p>;
@@ -115,7 +116,7 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 			<h1 className="wz-title">{peer && !peer.ungrouped ? <>Join <bdi>{visibleWords(peer.name)}</bdi>?</> : "Checking the other desk’s Space…"}</h1>
 			<p className="wz-lead">This computer joins as a desktop. It gets full access to the other desks, and they to it.</p>
 			<p className="wz-lead">{OWNER_NOTICE}</p>
-			<div className="wz-nav">{back}{ready && <button type="button" className="control wz-cta" disabled={busy} onClick={() => void submit({ deskId: step.deskId, id: peer.id })}>Join Space</button>}</div>
+			<div className="wz-nav">{back}{ready && <button type="button" className="control wz-cta" disabled={busy} onClick={() => void submit({ deskId: step.deskId, key: step.key!, id: peer.id })}>Join Space</button>}</div>
 		</>;
 		if (step === "waiting") return <>
 			<h1 className="wz-title">Waiting for the other desk</h1>

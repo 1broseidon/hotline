@@ -66,7 +66,15 @@ impl Operations {
         peer.cancel = stop.clone();
         let from = desk.to_owned();
         let task = self.tasks.spawn(async move {
-            crate::wire::federation_from(&frame, &from, &room, Some(peer), &mut |_, _| {}).await
+            crate::wire::federation_from(
+                &frame,
+                &from,
+                &peer.key.clone(),
+                &room,
+                Some(peer),
+                &mut |_, _| {},
+            )
+            .await
         });
         self.running.insert(task.id(), (op, stop));
         None

@@ -292,7 +292,7 @@ impl Remote {
         let (desk_id, admission) = (stale.desk_id.clone(), stale.admission.clone());
         tokio::spawn(async move {
             if let Err(error) = room
-                .unlinked_if_still(&desk_id, &key, admission.as_deref())
+                .unlinked_if_still(&desk_id, Some(&key), admission.as_deref())
                 .await
             {
                 eprintln!(
@@ -616,7 +616,7 @@ impl Remote {
             return;
         };
         let on = members.comms;
-        let moved: Vec<String> = linked::records(log)
+        let moved: Vec<_> = linked::records(log)
             .into_iter()
             .filter(|record| record.paused == on)
             .filter(|record| only.is_none_or(|desk_id| record.desk_id == desk_id))
@@ -625,16 +625,16 @@ impl Remote {
                     *key != me && members.desks.iter().any(|desk| desk.subject.key == *key)
                 })
             })
-            .map(|record| record.desk_id)
+            .filter_map(|record| Some((record.desk_id, record.key?)))
             .collect();
         if moved.is_empty() {
             return;
         }
         let room = room.clone();
         tokio::spawn(async move {
-            for desk_id in moved {
+            for (desk_id, key) in moved {
                 // A link not bound yet follows once it is (`space::agree`).
-                let _ = room.take_messages(&desk_id, on, true).await;
+                let _ = room.take_messages(&desk_id, &key, on, true).await;
             }
         });
     }

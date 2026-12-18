@@ -18,7 +18,7 @@ import { ModelWords } from "./Pickers";
 import { seenOn } from "../deskWatch";
 import { useActiveDesk, useDeskFilter } from "../desks";
 import { useSpaceDesks } from "../spaces";
-import { useCalmAll } from "../calm";
+import { deskCalmKey, useCalmAll } from "../calm";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
 import type { ArchivedTeammate } from "../room";
@@ -129,7 +129,7 @@ export function Rail({
 	/* Read calmly (calm.ts): a desk's teammates go grey only once it is away, not a second
 	 * after the window woke. Where the window's own desk stands is said once, on the
 	 * conversation's name pill (owner, 2026-12-08: "only 1 notice not 3"). */
-	const calms = useCalmAll(desks.filter((desk) => desk.kind === "remote").map((desk) => ({ key: `desk:${desk.id}`, up: desk.state === "open" })));
+	const calms = useCalmAll(desks.filter((desk) => desk.kind === "remote").map((desk) => ({ key: deskCalmKey(desk), up: desk.state === "open" })));
 	const { pinned, rest } = teamOrder(shownTeam(desks, here, filter, entries, elsewhere));
 	/* One list of every computer's teammates, as the phone's is (owner, 2026-12-01). A row says its
 	 * computer only when it is not the one on screen: "This computer" on every row said nothing. */
@@ -139,7 +139,7 @@ export function Rail({
 	const offline = (row: TeamRow) => {
 		const desk = deskOf(row);
 		if (desk?.kind !== "remote" || desk.state === undefined || desk.state === "open") return false;
-		return desk.state === "revoked" || desk.state === "outdated" || calms[`desk:${desk.id}`] === "away";
+		return desk.state === "revoked" || desk.state === "outdated" || calms[deskCalmKey(desk)] === "away";
 	};
 	const onDesk = (row: TeamRow) => row.deskId === here;
 	const moveToDesk = (row: TeamRow) => offline(row) || desks.length < 2 ? undefined : () => {

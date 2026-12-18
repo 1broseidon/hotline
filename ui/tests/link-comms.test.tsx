@@ -12,12 +12,13 @@ import { installDom } from "./dom";
 
 const link = (fields: Partial<Record<keyof DeskLink, unknown>> = {}): DeskLink => ({
 	deskId: "grizzly",
+	key: "g",
 	name: "grizzly",
 	dials: true,
 	state: "connected",
 	teammates: [],
 	takesMessages: true,
-	thisDeskId: "this-desk",
+	thisDeskId: "this-desk", thisDeskKey: "l",
 	asking: false,
 	asked: false,
 	theirSide: "on",
@@ -93,7 +94,7 @@ const PHONE_OWNER_SEAT = ["agentSwitch"];
 async function window(here: DeskLink, grizzlySide: boolean, owner: boolean | readonly string[]) {
 	const granted = owner === true ? OWNER_SEAT : owner === false ? [] : owner;
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
-	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { state: "open" as const } : {}) });
+	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { key: "g", state: "open" as const } : {}) });
 	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
 	setActiveDesk(LOCAL_DESK);
 	let mine = here;
@@ -109,7 +110,7 @@ async function window(here: DeskLink, grizzlySide: boolean, owner: boolean | rea
 	const remote = spyOn(server, "command").mockImplementation((async (cmd: string, params: { on?: boolean }) => {
 		asked.push({ desk: "grizzly", cmd, params });
 		if (cmd === "desks.take_messages") theirs = params.on === true;
-		if (cmd === "desks.links") return [link({ deskId: "this-desk", name: "laptop", thisDeskId: "grizzly", takesMessages: theirs })];
+		if (cmd === "desks.links") return [link({ deskId: "this-desk", key: "l", thisDeskKey: "g", name: "laptop", thisDeskId: "grizzly", takesMessages: theirs })];
 		return null;
 	}) as typeof server.command);
 	const can = spyOn(server, "can").mockImplementation((name: string) => granted.includes(name));
@@ -139,8 +140,8 @@ test("as owner of both desks, the one switch is both sides: differing, it says s
 	const sets = asked.filter((one) => one.cmd === "desks.take_messages");
 	// Theirs first, over the owner seat there, then this side; neither asks the other.
 	expect(sets).toEqual([
-		{ desk: "grizzly", cmd: "desks.take_messages", params: { deskId: "this-desk", on: true, quiet: true } },
-		{ desk: "local", cmd: "desks.take_messages", params: { deskId: "grizzly", on: true, quiet: true } },
+		{ desk: "grizzly", cmd: "desks.take_messages", params: { deskId: "this-desk", key: "l", on: true, quiet: true } },
+		{ desk: "local", cmd: "desks.take_messages", params: { deskId: "grizzly", key: "g", on: true, quiet: true } },
 	]);
 	expect(box()?.checked).toBe(true);
 	expect(container.textContent).not.toContain("sets both");
@@ -155,7 +156,7 @@ test("with only a companion's seat on the other desk, the switch is this side, a
 	await act(async () => box()!.click());
 	await settle(act);
 	const sets = asked.filter((one) => one.cmd === "desks.take_messages");
-	expect(sets).toEqual([{ desk: "local", cmd: "desks.take_messages", params: { deskId: "grizzly", on: true } }]);
+	expect(sets).toEqual([{ desk: "local", cmd: "desks.take_messages", params: { deskId: "grizzly", key: "g", on: true } }]);
 	expect(asked.some((one) => one.desk === "grizzly" && one.cmd === "desks.take_messages")).toBe(false);
 	await act(async () => root.unmount());
 });
@@ -181,7 +182,7 @@ test("the other desk's ask shows on its row in amber words, answered there by Al
 	expect(key("Deny")).toBeDefined();
 	await act(async () => key("Deny")!.click());
 	await settle(act);
-	expect(asked.filter((one) => one.cmd === "desks.answer_comms")).toEqual([{ desk: "local", cmd: "desks.answer_comms", params: { deskId: "grizzly", allow: false } }]);
+	expect(asked.filter((one) => one.cmd === "desks.answer_comms")).toEqual([{ desk: "local", cmd: "desks.answer_comms", params: { deskId: "grizzly", key: "g", allow: false } }]);
 	await act(async () => root.unmount());
 });
 
@@ -207,16 +208,17 @@ test("declined, the row says so in the danger tone with the switch off", async (
 test("a linked desk's ask is read from the desk's room as it moves, by the name the desk gives it", async () => {
 	const { linkAsksOf } = await import("../src/room");
 	const room = new Map<string, Record<string, unknown>>([
-		["desk_link:grizzly", { kind: "desk_link", id: "desk_link:grizzly", deskId: "grizzly", name: "grizzly.example.net", askedAt: 20 }],
-		["desk_link:attic", { kind: "desk_link", id: "desk_link:attic", deskId: "attic", name: "attic.local", called: "Attic", askedAt: 10 }],
-		["desk_link:quiet", { kind: "desk_link", id: "desk_link:quiet", deskId: "quiet", name: "quiet" }],
-		["desk_link:gone", { kind: "desk_link", id: "desk_link:gone", deskId: "gone", deleted: true, askedAt: 5 }],
+		["desk_link:grizzly", { kind: "desk_link", id: "desk_link:grizzly", key: "pin-grizzly", deskId: "grizzly", name: "grizzly.example.net", askedAt: 20 }],
+		["desk_link:attic", { kind: "desk_link", id: "desk_link:attic", key: "pin-attic", deskId: "attic", name: "attic.local", called: "Attic", askedAt: 10 }],
+		["desk_link:quiet", { kind: "desk_link", id: "desk_link:quiet", key: "pin-quiet", deskId: "quiet", name: "quiet" }],
+		["desk_link:gone", { kind: "desk_link", id: "desk_link:gone", key: "pin-gone", deskId: "gone", deleted: true, askedAt: 5 }],
 	]);
 	const asks = linkAsksOf("local", room);
 	expect(asks.map((one) => [one.from, one.name, one.ts])).toEqual([
 		["attic", "Attic", 10],
 		["grizzly", "grizzly", 20],
 	]);
+	expect(asks.map((ask) => ask.fromKey)).toEqual(["pin-attic", "pin-grizzly"]);
 	expect(new Set(asks.map((one) => one.key)).size).toBe(2);
 });
 
@@ -240,14 +242,14 @@ test("the card names the asking desk and nothing it wrote, and Allow or Deny ans
 		["Allow", true],
 		["Deny", false],
 	] as const) {
-		const ask = { deskId: LOCAL_DESK, from: "grizzly", name: "grizzly", ts: allow ? 1 : 2, key: `local\u0000link-ask:grizzly:${allow ? 1 : 2}` };
+		const ask = { deskId: LOCAL_DESK, from: "grizzly", fromKey: "g", name: "grizzly", ts: allow ? 1 : 2, key: `local\u0000link-ask:grizzly:${allow ? 1 : 2}` };
 		await act(async () => root.render(<LinkAskCard key={ask.key} ask={ask} />));
 		expect(container.textContent).toContain("grizzly wants cross-desk communications");
 		expect(container.querySelector(".ask-why")?.textContent).toBe("Teammates can message across desks");
 		const button = [...container.querySelectorAll("button")].find((one) => one.textContent === key);
 		await act(async () => button!.click());
 		await settle(act);
-		expect(asked.filter((one) => one.cmd === "desks.answer_comms").at(-1)).toEqual({ desk: "local", cmd: "desks.answer_comms", params: { deskId: "grizzly", allow } });
+		expect(asked.filter((one) => one.cmd === "desks.answer_comms").at(-1)).toEqual({ desk: "local", cmd: "desks.answer_comms", params: { deskId: "grizzly", key: "g", allow } });
 	}
 	await act(async () => root.unmount());
 });
@@ -261,7 +263,7 @@ test("a desk's ask reaches the window by its room's push and goes when it is ans
 	const subscribe = spyOn(Wire.prototype, "subscribe").mockImplementation(((target: unknown, handlers: Handlers) => {
 		if (target === "room") {
 			room = handlers;
-			handlers.snapshot([{ kind: "desk_link", id: "desk_link:grizzly", deskId: "grizzly", name: "grizzly", paused: true, askedAt: 7 }]);
+			handlers.snapshot([{ kind: "desk_link", id: "desk_link:grizzly", key: "pin-grizzly", deskId: "grizzly", name: "grizzly", paused: true, askedAt: 7 }]);
 		} else handlers.snapshot([]);
 		return () => {};
 	}) as unknown as InstanceType<typeof Wire>["subscribe"]);
@@ -284,7 +286,7 @@ test("a desk's ask reaches the window by its room's push and goes when it is ans
 	const root = createRoot(container);
 	await act(async () => root.render(<Probe />));
 	expect(seen).toEqual(["grizzly@7"]);
-	await act(async () => room!.event({ kind: "desk_link", id: "desk_link:grizzly", deskId: "grizzly", name: "grizzly", paused: true, declinedAt: 9 }));
+	await act(async () => room!.event({ kind: "desk_link", id: "desk_link:grizzly", key: "pin-grizzly", deskId: "grizzly", name: "grizzly", paused: true, declinedAt: 9 }));
 	expect(seen).toEqual([]);
 	expect(asked).toEqual([]);
 	await act(async () => root.unmount());
@@ -294,21 +296,23 @@ test("off as owner of both turns this side off first, and the other desk out of 
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
 	replaceDesks([
 		{ id: LOCAL_DESK, name: "This computer", kind: "local", origin: "http://127.0.0.1:1", token: "t" },
-		{ id: "grizzly", name: "grizzly", kind: "remote", origin: "http://127.0.0.1:1", token: "t2", state: "open" },
+		{ id: "grizzly", name: "grizzly", key: "g", kind: "remote", origin: "http://127.0.0.1:1", token: "t2", state: "open" },
 	]);
 	setActiveDesk(LOCAL_DESK);
 	const sent: string[] = [];
 	const own = wireFor(LOCAL_DESK);
 	const local = spyOn(own, "command").mockImplementation((async (cmd: string, params: { on?: boolean }) => {
 		sent.push(`local ${cmd}${cmd === "desks.take_messages" ? ` ${params.on}` : ""}`);
-		return cmd === "desks.links" ? [] : null;
+		return cmd === "desks.links" ? [link()] : null;
 	}) as typeof own.command);
 	const server = wireFor("grizzly");
 	const remote = spyOn(server, "command").mockImplementation((async (cmd: string) => {
 		sent.push(`grizzly ${cmd}`);
+		if (cmd === "desks.links") return [link({ deskId: "this-desk", key: "l", thisDeskId: "grizzly", thisDeskKey: "g" })];
 		throw new Error("The desk disconnected.");
 	}) as typeof server.command);
-	restores.push(() => local.mockRestore(), () => remote.mockRestore());
+	const can = spyOn(server, "can").mockImplementation((name) => name === "deskLinks");
+	restores.push(() => local.mockRestore(), () => remote.mockRestore(), () => can.mockRestore());
 	const { setBothSides } = await import("../src/deskLinks");
 	let thrown = "";
 	try {
@@ -328,11 +332,38 @@ test("off as owner of both turns this side off first, and the other desk out of 
 test("two links sharing a first label are named on the card as on their rows: each by its whole name", async () => {
 	const { linkAsksOf } = await import("../src/room");
 	const room = new Map<string, Record<string, unknown>>([
-		["desk_link:a", { kind: "desk_link", id: "desk_link:a", deskId: "a", name: "hotline.a.example", askedAt: 1 }],
-		["desk_link:b", { kind: "desk_link", id: "desk_link:b", deskId: "b", name: "HOTLINE.b.example", askedAt: 2 }],
-		["desk_link:c", { kind: "desk_link", id: "desk_link:c", deskId: "c", name: "grizzly.example.net", askedAt: 3 }],
-		["desk_link:d", { kind: "desk_link", id: "desk_link:d", deskId: "d", name: "attic.example.net", called: "Grizzly" }],
-		["desk_link:e", { kind: "desk_link", id: "desk_link:e", deskId: "e", name: "10.0.0.12", askedAt: 4 }],
+		["desk_link:a", { kind: "desk_link", id: "desk_link:a", key: "pin-a", deskId: "a", name: "hotline.a.example", askedAt: 1 }],
+		["desk_link:b", { kind: "desk_link", id: "desk_link:b", key: "pin-b", deskId: "b", name: "HOTLINE.b.example", askedAt: 2 }],
+		["desk_link:c", { kind: "desk_link", id: "desk_link:c", key: "pin-c", deskId: "c", name: "grizzly.example.net", askedAt: 3 }],
+		["desk_link:d", { kind: "desk_link", id: "desk_link:d", key: "pin-d", deskId: "d", name: "attic.example.net", called: "Grizzly" }],
+		["desk_link:e", { kind: "desk_link", id: "desk_link:e", key: "pin-e", deskId: "e", name: "10.0.0.12", askedAt: 4 }],
 	]);
 	expect(linkAsksOf("local", room).map((ask) => ask.name)).toEqual(["hotline.a.example", "HOTLINE.b.example", "grizzly.example.net", "10.0.0.12"]);
+});
+
+test("the paired occupant of another link's id gets no reads or changes", async () => {
+	const collision = link({ key: "other", name: "Cabin" });
+	const { root, act } = await window(collision, true, true);
+	const { setBothSides } = await import("../src/deskLinks");
+	await expect(setBothSides(collision, true)).rejects.toThrow();
+	expect(asked.filter((one) => one.desk === "grizzly")).toEqual([]);
+	await act(async () => root.unmount());
+});
+
+test("a reverse link pinning a different local key cannot grant a two-sided switch", async () => {
+	const collision = link({ thisDeskKey: "changed" });
+	const { root, act, container } = await window(collision, true, true);
+	expect(container.querySelector('input[aria-label*="both desks"]')).toBeNull();
+	const { setBothSides } = await import("../src/deskLinks");
+	await expect(setBothSides(collision, true)).rejects.toThrow();
+	expect(asked.filter((one) => one.cmd === "desks.take_messages")).toEqual([]);
+	await act(async () => root.unmount());
+});
+
+test("an older link without a pin keeps its own controls and never reads the paired desk", async () => {
+	const { root, act, container } = await window(link({ key: undefined, name: "Cabin" }), true, true);
+	expect(container.querySelector('button[aria-label="More for Cabin"]') !== null).toBe(true);
+	expect(container.querySelector('button[aria-label="More for grizzly"]') !== null).toBe(true);
+	expect(asked.filter((one) => one.desk === "grizzly")).toEqual([]);
+	await act(async () => root.unmount());
 });

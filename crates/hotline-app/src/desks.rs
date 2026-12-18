@@ -74,6 +74,9 @@ struct Live {
     /// Which row started it: only that row's list may keep, replace or
     /// remove it.
     row: Row,
+    /// The key it dials the desk under: a row is published with this
+    /// bridge's origin and token only while the row's key is this one.
+    key: String,
 }
 
 /// How long launch waits on one desk's bridge before listing it unreachable.
@@ -226,8 +229,13 @@ impl Host {
         let mut bridges = self.lock_bridges();
         let paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
         let mut members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
+        // Ids two listed members share, counted before any is left out
+        // for being this desk's own id or a pairing's.
+        let ids: Vec<String> = listed.iter().map(|desk| desk.desk_id.clone()).collect();
+        let shared = |desk: &PairedDesk| ids.iter().filter(|id| **id == desk.desk_id).count() > 1;
         let now: Vec<PairedDesk> = listed
             .into_iter()
+            .filter(|desk| !shared(desk))
             .filter(|desk| desk.desk_id != LOCAL)
             .filter(|desk| {
                 paired
@@ -235,13 +243,6 @@ impl Host {
                     .all(|known| known.desk_id != desk.desk_id && known.desk_key != desk.desk_key)
             })
             .collect();
-        let shared = |desk: &PairedDesk| {
-            now.iter()
-                .filter(|other| other.desk_id == desk.desk_id)
-                .count()
-                > 1
-        };
-        let now: Vec<PairedDesk> = now.iter().filter(|desk| !shared(desk)).cloned().collect();
         let gone: Vec<String> = members
             .iter()
             .filter(|was| !now.iter().any(|desk| same(desk, was)))
@@ -295,16 +296,16 @@ impl Host {
     /// the window no longer lists or opens it. Pairing with it again is the
     /// person's own step, as adding it back to the Space is.
     fn retire_removed(&self, removed: &[String]) {
-        let retired: Vec<String> = self
+        let retired: Vec<_> = self
             .paired
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|desk| removed.contains(&desk.desk_key))
-            .map(|desk| desk.desk_id.clone())
+            .map(|desk| (desk.desk_id.clone(), desk.desk_key.clone()))
             .collect();
-        for desk_id in retired {
-            if let Err(error) = self.forget(&desk_id) {
+        for (desk_id, key) in retired {
+            if let Err(error) = self.forget(&desk_id, &key) {
                 eprintln!(
                     "[desks] {desk_id} was removed from the Space and is still listed: {error}"
                 );
@@ -389,6 +390,7 @@ impl Host {
                     error: Some(error),
                     generation,
                     row,
+                    key: desk.desk_key.clone(),
                 };
                 if self.place(desk, live, false) {
                     self.retry(desk.clone(), row, generation);
@@ -461,6 +463,7 @@ impl Host {
             error: None,
             generation,
             row,
+            key: desk.desk_key.clone(),
         };
         if !self.place(desk, live, replacing) {
             return false;
@@ -581,13 +584,19 @@ impl Host {
             "token": self.local.1,
         })];
         let bridges = self.lock_bridges();
+        // Each row with the bridge its own list started, under its own key.
+        let of = |desk: &PairedDesk, row: Row| {
+            bridges
+                .get(&desk.desk_id)
+                .filter(|live| live.row == row && live.key == desk.desk_key)
+        };
         for desk in self
             .paired
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
-            desks.push(remote_entry(desk, bridges.get(&desk.desk_id)));
+            desks.push(remote_entry(desk, Row::Paired, of(desk, Row::Paired)));
         }
         for desk in self
             .members
@@ -595,7 +604,7 @@ impl Host {
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
-            desks.push(remote_entry(desk, bridges.get(&desk.desk_id)));
+            desks.push(remote_entry(desk, Row::Member, of(desk, Row::Member)));
         }
         desks.extend(extra(std::env::var("HOTLINE_EXTRA_DESKS").ok().as_deref()));
         Value::Array(desks)
@@ -704,6 +713,14 @@ impl Host {
             if bridges.get(id).is_some_and(|live| live.row == Row::Member) {
                 bridges.remove(id);
             }
+        }
+        // A bridge to this id under another key is to another desk: it goes
+        // now, under the same hold, before the new key is ever listed.
+        if bridges
+            .get(&desk.desk_id)
+            .is_some_and(|live| live.key != desk.desk_key)
+        {
+            bridges.remove(&desk.desk_id);
         }
         Ok(())
     }
@@ -848,12 +865,18 @@ impl Host {
     }
 
     /// Stops reaching a desk from this window and forgets it.
-    fn forget(&self, desk_id: &str) -> Result<(), String> {
+    fn forget(&self, desk_id: &str, key: &str) -> Result<(), String> {
         {
             // Both under one hold, as `place` takes them: a start still
             // finishing finds the desk gone and installs nothing.
             let mut bridges = self.lock_bridges();
             let mut paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
+            if !paired
+                .iter()
+                .any(|desk| desk.desk_id == desk_id && desk.desk_key == key)
+            {
+                return Err("The paired desk changed. Check Devices again.".into());
+            }
             if bridges
                 .get(desk_id)
                 .is_some_and(|live| live.row == Row::Paired)
@@ -871,12 +894,18 @@ impl Host {
 /// A paired desk as the window reads it. Without a bridge it has no
 /// endpoint yet: the window shows it unreachable, with the reason, and
 /// dials nothing until the list names one.
-fn remote_entry(desk: &PairedDesk, live: Option<&Live>) -> Value {
+fn remote_entry(desk: &PairedDesk, row: Row, live: Option<&Live>) -> Value {
+    // A bridge opened under another key reaches another desk: none of it is this row's.
+    let live = live.filter(|live| live.row == row && live.key == desk.desk_key);
     let bridge = live.and_then(|live| live.bridge.as_ref());
     let mut entry = json!({
         "id": desk.desk_id,
         "name": desk.name,
         "kind": "remote",
+        // The key the row opens it under: the window binds a Space member
+        // to this row only when the member's key is the same.
+        "key": desk.desk_key,
+        "paired":row==Row::Paired,
         "origin": bridge.map_or("", |bridge| bridge.origin.as_str()),
         "token": bridge.map_or("", |bridge| bridge.token.as_str()),
         "state": live.map_or(State::Connecting, |live| live.state),
@@ -1233,8 +1262,12 @@ pub fn desk_list(host: tauri::State<'_, Arc<Host>>) -> Value {
 }
 
 #[tauri::command]
-pub async fn desk_forget(host: tauri::State<'_, Arc<Host>>, desk_id: String) -> Result<(), String> {
-    host.forget(&desk_id)
+pub async fn desk_forget(
+    host: tauri::State<'_, Arc<Host>>,
+    desk_id: String,
+    key: String,
+) -> Result<(), String> {
+    host.forget(&desk_id, &key)
 }
 
 /// Keeps a paired desk's server as a relay only: the window offers it when
@@ -1290,6 +1323,7 @@ mod tests {
             error: None,
             generation: 1,
             row: Row::Paired,
+            key: "k".into(),
         };
         assert!(host.place(&desk(), behind, false));
         let listed = host.listed();
@@ -1312,8 +1346,9 @@ mod tests {
             error: Some("The keychain is locked.".into()),
             generation: 3,
             row: Row::Paired,
+            key: "k".into(),
         };
-        let entry = remote_entry(&desk(), Some(&failed));
+        let entry = remote_entry(&desk(), Row::Paired, Some(&failed));
         assert_eq!(entry["id"], "d1");
         assert_eq!(entry["state"], "unreachable");
         assert_eq!(entry["error"], "The keychain is locked.");
@@ -1329,6 +1364,7 @@ mod tests {
             error: Some("down".into()),
             generation,
             row: Row::Paired,
+            key: "k".into(),
         }
     }
 
@@ -1337,7 +1373,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         host.paired.lock().unwrap().push(desk());
-        host.forget("d1").unwrap();
+        host.forget("d1", "k").unwrap();
         assert!(!host.place(&desk(), unreachable_live(1), false));
         assert!(host.lock_bridges().is_empty());
     }
@@ -1410,6 +1446,7 @@ mod tests {
     fn member_live(generation: u64) -> Live {
         Live {
             row: Row::Member,
+            key: "mk".into(),
             ..unreachable_live(generation)
         }
     }
@@ -1435,6 +1472,7 @@ mod tests {
         let started = host.reserve();
         assert!(host.place(&member(), member_live(started), false));
 
+        assert_eq!(host.listed()[1]["paired"], false);
         host.keep_paired(&member()).unwrap();
         assert!(host.members.lock().unwrap().is_empty());
         assert!(
@@ -1451,6 +1489,7 @@ mod tests {
         assert_eq!(bridges["m1"].generation, paired);
         drop(bridges);
         let listed = host.listed();
+        assert_eq!(listed[1]["paired"], true);
         let rows = listed
             .as_array()
             .unwrap()
@@ -1459,7 +1498,7 @@ mod tests {
             .count();
         assert_eq!(rows, 1);
         // Forgotten, it is a member row again on the next poll.
-        host.forget("m1").unwrap();
+        host.forget("m1", "mk").unwrap();
         assert!(!host.lock_bridges().contains_key("m1"));
         let (_, new) = host.reconcile(vec![member()]);
         assert_eq!(new.len(), 1);
@@ -1485,6 +1524,93 @@ mod tests {
         );
         let (gone, new) = host.reconcile(vec![member()]);
         assert!(gone.is_empty() && new.is_empty());
+    }
+
+    /// Two listed members under one id stay ambiguous when a pairing takes
+    /// one of them by its key: the other does not get the id to itself.
+    #[test]
+    fn member_desks_sharing_an_id_are_counted_before_a_pairing_takes_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let paired = PairedDesk {
+            desk_id: "p".into(),
+            desk_key: "pk".into(),
+            ..member()
+        };
+        host.keep_paired(&paired).unwrap();
+        let twin = PairedDesk {
+            desk_key: "pk".into(),
+            ..member()
+        };
+        let (_, new) = host.reconcile(vec![member(), twin]);
+        assert!(new.is_empty());
+        assert!(host.members.lock().unwrap().is_empty());
+    }
+
+    /// Pairing a desk's id again under another key detaches the old key's
+    /// bridge under the same hold: neither before the new key's bridge
+    /// starts, nor after its save fails, is the new key listed with the old
+    /// bridge's origin and token. A bridge left under another key by any
+    /// other path is not published with the row either.
+    #[tokio::test]
+    async fn a_desk_paired_again_under_another_key_is_never_listed_with_the_old_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        host.paired.lock().unwrap().push(desk());
+        let old = Bridge::start(&desk()).await.unwrap();
+        let (origin, token) = (old.origin.clone(), old.token.clone());
+        let live = |bridge| Live {
+            bridge: Some(bridge),
+            state: State::Open,
+            error: None,
+            generation: 1,
+            row: Row::Paired,
+            key: "k".into(),
+        };
+        assert!(host.place(&desk(), live(old), false));
+        let entry = |host: &Host| {
+            host.listed()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == "d1")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(entry(&host)["origin"], origin.as_str());
+        let again = PairedDesk {
+            desk_key: "k2".into(),
+            ..desk()
+        };
+        // Kept, its bridge not started yet.
+        host.keep_paired(&again).unwrap();
+        assert!(host.forget("d1", "k").is_err());
+        let now = entry(&host);
+        assert_eq!(now["key"], "k2");
+        assert_eq!(
+            (now["origin"].as_str(), now["token"].as_str()),
+            (Some(""), Some(""))
+        );
+        assert!(!host.lock_bridges().contains_key("d1"));
+        // Its save fails: the start never comes, and the row still has none of the old bridge.
+        std::fs::create_dir(dir.path().join(REGISTRY)).unwrap();
+        assert!(host.save().is_err());
+        let failed = entry(&host);
+        assert_eq!(failed["key"], "k2");
+        assert_ne!(failed["token"], token.as_str());
+        assert_eq!(failed["origin"], "");
+        // However a bridge under the old key came to be there, the row does not take it.
+        let stray = Bridge::start(&desk()).await.unwrap();
+        host.lock_bridges().insert("d1".into(), live(stray));
+        assert_eq!(entry(&host)["origin"], "");
+        assert_eq!(entry(&host)["token"], "");
+    }
+
+    /// Each remote row names the key it opens its desk under, so the window
+    /// binds a Space member to it by id and key, never by id alone.
+    #[test]
+    fn a_remote_row_names_its_key() {
+        assert_eq!(remote_entry(&member(), Row::Member, None)["key"], "mk");
     }
 
     /// Two member desks under one id are ambiguous: neither is listed or
@@ -1615,7 +1741,10 @@ mod tests {
             state: State::NotAdmitted,
             ..member_live(1)
         };
-        assert_eq!(remote_entry(&member(), Some(&live))["state"], "notAdmitted");
+        assert_eq!(
+            remote_entry(&member(), Row::Member, Some(&live))["state"],
+            "notAdmitted"
+        );
     }
 
     #[test]
@@ -1647,6 +1776,7 @@ mod tests {
                 error: None,
                 generation: 3,
                 row: Row::Paired,
+                key: "k".into(),
             },
         );
         host.save().unwrap();
@@ -1666,7 +1796,7 @@ mod tests {
         let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         assert!(reopened.paired.lock().unwrap()[0].relay.is_none());
 
-        host.forget("d1").unwrap();
+        host.forget("d1", "k").unwrap();
         host.learn_relay("d1", "k", 3, relay).unwrap();
         let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         assert!(reopened.paired.lock().unwrap().is_empty());

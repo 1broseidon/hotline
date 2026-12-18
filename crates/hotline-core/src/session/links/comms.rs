@@ -124,17 +124,30 @@ impl Room {
     /// The person's answer to a linked desk's ask, from its card: Allow
     /// turns this side on, Deny keeps it off and answers that desk's asks
     /// with the no for a day. Only an ask still open is answered.
+    #[cfg(test)]
     pub(crate) async fn answer_comms(&self, desk_id: &str, allow: bool) -> Result<(), String> {
+        self.answer_comms_pinned(desk_id, None, allow).await
+    }
+
+    pub(crate) async fn answer_comms_pinned(
+        &self,
+        desk_id: &str,
+        key: Option<&str>,
+        allow: bool,
+    ) -> Result<(), String> {
         let record = linked::confirmed_record(&self.log, desk_id)
             .ok_or("This desk is not linked with that one.")?;
+        if key.is_some() && record.key.as_deref() != key {
+            return Err(linked::UNLINK_FIRST.into());
+        }
         if record.asked_at.is_none() {
             return Err(format!("{} is not asking now.", record.shown()));
         }
         if allow {
             // The asker's side is on already: nothing to ask back.
-            return self.take_messages(desk_id, true, true).await;
+            return self.take_messages_pinned(desk_id, key, true, true).await;
         }
-        linked::update(&self.log, desk_id, |record| {
+        linked::update_pinned(&self.log, desk_id, key, |record| {
             if record.asked_at.is_none() {
                 return false;
             }

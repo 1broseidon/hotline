@@ -23,6 +23,28 @@ pub(super) struct Linked {
     pub(super) store: Arc<MemoryStore>,
 }
 
+// Tests that choose a link and act on it in one step.
+impl Remote {
+    async fn link(
+        self: &Arc<Self>,
+        id: &str,
+        expected: crate::contract::LinkSpaces,
+    ) -> Result<crate::linked::DeskLink, String> {
+        let key = crate::remote::relay::paired(&self.root)
+            .into_iter()
+            .find(|d| d.desk_id == id)
+            .map(|d| d.desk_key)
+            .unwrap_or_default();
+        self.link_confirmed(id, &key, expected).await
+    }
+    async fn unlink(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let key = crate::linked::record(&self.agents()?.log, id)
+            .and_then(|r| r.key)
+            .unwrap_or_default();
+        self.unlink_confirmed(id, &key).await
+    }
+}
+
 fn expected(local: &Linked, peer: &Linked) -> crate::contract::LinkSpaces {
     crate::contract::LinkSpaces {
         local: crate::spaces::current(&local.log).map(|space| space.id),
@@ -313,6 +335,15 @@ async fn a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_wa
         )
     );
     assert!(!trusted.dials);
+    // Each side's listing names the key its link pins and this desk's own:
+    // the laptop's pins the key its window opens Grizzly under, and what
+    // Grizzly's pins is the key the laptop says is its own.
+    let here = laptop.remote.desk_links().unwrap().remove(0);
+    let there = grizzly.remote.desk_links().unwrap().remove(0);
+    assert_eq!(here.key.as_deref(), Some(paired(&laptop).desk_key.as_str()));
+    assert_eq!(there.key, here.this_desk_key);
+    assert_eq!(here.key, there.this_desk_key);
+    assert!(here.key.is_some() && there.key.is_some());
     until("each desk sees the other's teammate", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })
@@ -406,7 +437,7 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
 
     grizzly
         .remote
-        .take_messages(&laptop_id, false, false)
+        .take_messages(&laptop_id, &desk_key(&laptop), false, false)
         .await
         .unwrap();
     until("the laptop heard grizzly is off", || {
@@ -423,7 +454,7 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
     .await;
     laptop
         .remote
-        .take_messages(&grizzly_id, false, false)
+        .take_messages(&grizzly_id, &desk_key(&grizzly), false, false)
         .await
         .unwrap();
     until("grizzly heard the laptop is off", || {
@@ -434,7 +465,7 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
     // is taken and the card goes up on grizzly.
     laptop
         .remote
-        .take_messages(&grizzly_id, true, false)
+        .take_messages(&grizzly_id, &desk_key(&grizzly), true, false)
         .await
         .unwrap();
     until("grizzly's card is up", || {
@@ -447,7 +478,11 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
         theirs(&laptop, &grizzly_id) == Some(LinkSide::Asked)
     })
     .await;
-    grizzly.remote.answer_comms(&laptop_id, true).await.unwrap();
+    grizzly
+        .remote
+        .answer_comms(&laptop_id, &desk_key(&laptop), true)
+        .await
+        .unwrap();
     until("both sides on, teammates back", || {
         theirs(&laptop, &grizzly_id) == Some(LinkSide::On) && knows(&laptop, "Lou")
     })
@@ -1917,6 +1952,9 @@ async fn a_maker_from_before_spaces_must_relink_even_with_a_paired_key() {
     );
     assert!(crate::spaces::current(&laptop.log).is_none());
     laptop.remote.unlink(&grizzly_id).await.unwrap();
+    // Neither side may infer a legacy peer from a current pairing.
+    assert!(crate::linked::record(&grizzly.log, &laptop_id).is_some());
+    grizzly.remote.unlink(&laptop_id).await.unwrap();
     assert!(crate::linked::record(&grizzly.log, &laptop_id).is_none());
     laptop
         .remote
@@ -1976,4 +2014,113 @@ async fn a_refused_dial_back_forgets_the_addresses_and_keeps_the_link() {
         crate::linked::record(&grizzly.log, &laptop_id).unwrap().key,
         Some(desk_key(&laptop))
     );
+}
+
+#[tokio::test]
+async fn a_pairing_under_another_key_cannot_claim_a_confirmed_link() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let id = grizzly.remote.status_desktop_id();
+    let link = laptop
+        .remote
+        .link(&id, expected(&laptop, &grizzly))
+        .await
+        .unwrap();
+    let mut replacement = paired(&laptop);
+    assert_eq!(link.key.as_ref(), Some(&replacement.desk_key));
+    replacement.desk_key = laptop.remote.noise_key().unwrap();
+    fs::write(
+        laptop.root.path().join("desks.json"),
+        serde_json::to_vec(&[replacement]).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        laptop
+            .remote
+            .link(&id, expected(&laptop, &grizzly))
+            .await
+            .is_err()
+    );
+    assert_eq!(laptop.remote.desk_links().unwrap()[0].key, link.key);
+}
+
+async fn owner_write(window: &Linked, cmd: &str, params: Value) -> Value {
+    let mut owner = client::Client::new(window.store.clone())
+        .open(&paired(window), None)
+        .await
+        .unwrap();
+    let ask = json!({"id": 71, "cmd":cmd, "params":params});
+    owner.send(Message::text(ask.to_string())).await.unwrap();
+    while let Some(Ok(Message::Text(text))) = owner.next().await {
+        let frame: Value = serde_json::from_str(&text).unwrap();
+        if frame["id"] == 71 {
+            return frame;
+        }
+    }
+    panic!("no answer for {cmd}");
+}
+
+#[tokio::test]
+async fn stale_desk_writes_cannot_follow_a_reused_id() {
+    let window = desk("window", "Window").await;
+    let laptop = desk("clementine", "Clementine").await;
+    let other = desk("lou", "Lou").await;
+    connect(&window, &laptop).await;
+    let id = other.remote.status_desktop_id();
+    let shown = desk_key(&window);
+    let spaces = expected(&laptop, &other);
+    // The shell has saved another key for the id before the command arrives.
+    connect(&laptop, &other).await;
+    let answer = owner_write(
+        &window,
+        "desks.link",
+        json!({"deskId":id,"key":shown,"expected":spaces}),
+    )
+    .await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(crate::linked::records(&other.log), []);
+    assert_eq!(crate::linked::records(&laptop.log), []);
+    let mut record = link_record(&id, false, Some(desk_key(&other)), None);
+    record.space = Some(crate::linked::SpaceBinding::Bound {
+        id: crate::spaces::ensure(&laptop.log).unwrap().id,
+        key: desk_key(&other),
+    });
+    record.asked_at = Some(1);
+    record.paused = true;
+    crate::linked::save(&laptop.log, &record).unwrap();
+    for (cmd, mut params) in [
+        ("desks.rename", json!({"name":"stale"})),
+        ("desks.take_messages", json!({"on":true})),
+        ("desks.answer_comms", json!({"allow":true})),
+        ("desks.answer_comms", json!({"allow":false})),
+        ("desks.unlink", json!({})),
+    ] {
+        params["deskId"] = json!(id);
+        params["key"] = json!(shown);
+        let answer = owner_write(&window, cmd, params).await;
+        assert_eq!(answer["ok"], false, "{cmd} {answer}");
+        assert_eq!(
+            crate::linked::record(&laptop.log, &id),
+            Some(record.clone())
+        );
+    }
+}
+
+#[tokio::test]
+async fn local_only_unlink_cannot_borrow_a_same_id_pairing() {
+    let laptop = desk("clementine", "Clementine").await;
+    let other = desk("lou", "Lou").await;
+    connect(&laptop, &other).await;
+    let id = other.remote.status_desktop_id();
+    let local = laptop.remote.status_desktop_id();
+    crate::linked::save(&laptop.log, &link_record(&id, true, None, None)).unwrap();
+    crate::linked::save(
+        &other.log,
+        &link_record(&local, false, Some(desk_key(&laptop)), None),
+    )
+    .unwrap();
+    laptop.remote.unlink(&id).await.unwrap();
+    assert!(crate::linked::record(&laptop.log, &id).is_none());
+    assert!(crate::linked::record(&other.log, &local).is_some());
 }

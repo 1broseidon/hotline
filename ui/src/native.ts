@@ -506,8 +506,8 @@ export async function pairDeskOverSsh(target: string, expectedDeskId?: string): 
 }
 
 /** Unpairs a remote desk from this window: it forgets the keys and the desk leaves the list. */
-export async function forgetDesk(deskId: string): Promise<void> {
-	await invoke("desk_forget", { deskId });
+export async function forgetDesk(deskId: string, key: string): Promise<void> {
+	await invoke("desk_forget", { deskId, key });
 }
 
 /**

@@ -130,6 +130,7 @@ fn desk_only() -> Vec<Command> {
             code: None,
         },
         Command::DesksLink {
+            key: "a-key".into(),
             expected: LinkSpaces {
                 local: None,
                 peer: None,
@@ -150,18 +151,22 @@ fn desk_only() -> Vec<Command> {
             generation: Some(53),
         },
         Command::DesksUnlink {
+            key: "a-key".into(),
             desk_id: "grizzly".into(),
         },
         Command::DesksTakeMessages {
+            key: "a-key".into(),
             desk_id: "grizzly".into(),
             on: true,
             quiet: false,
         },
         Command::DesksAnswerComms {
+            key: "a-key".into(),
             desk_id: "grizzly".into(),
             allow: true,
         },
         Command::DesksRename {
+            key: "a-key".into(),
             desk_id: "grizzly".into(),
             name: "Powerhouse".into(),
         },
@@ -196,6 +201,7 @@ fn owner_phone_is_refused_every_desk_only_command() {
         assert!(!phone.permits(&command), "{command:?}");
     }
     let link = Command::DesksLink {
+        key: "a-key".into(),
         expected: LinkSpaces {
             local: None,
             peer: None,

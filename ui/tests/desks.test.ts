@@ -47,3 +47,11 @@ describe("switching to a desk that was just paired", () => {
 		expect(activeDeskId()).toBe(other.id);
 	});
 });
+
+test("a new key under the same id never inherits a cached wire", async () => {
+	const { wireFor } = await import("../src/desks");
+	replaceDesks([local, { ...server, key: "A" }]);
+	const old = wireFor(server.id);
+	replaceDesks([local, { ...server, key: "B" }]);
+	expect(wireFor(server.id) === old).toBe(false);
+});

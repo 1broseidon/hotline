@@ -365,6 +365,20 @@ pub(crate) fn records_held() -> std::sync::MutexGuard<'static, ()> {
     RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A slow owner handshake must never overwrite a link accepted meanwhile.
+pub fn insert(log: &Log, new: &Record) -> Result<(), String> {
+    let _held = records_held();
+    if let Some(old) = record(log, &new.desk_id) {
+        if old.key != new.key {
+            return Err(UNLINK_FIRST.into());
+        }
+        if old.dials {
+            return Ok(());
+        }
+    }
+    append(log, new)
+}
+
 pub fn save(log: &Log, record: &Record) -> Result<(), String> {
     let _held = records_held();
     append(log, record)
@@ -377,8 +391,24 @@ pub fn update(
     desk_id: &str,
     change: impl FnOnce(&mut Record) -> bool,
 ) -> Result<(), String> {
+    update_pinned(log, desk_id, None, change)
+}
+
+/// Compare the displayed key and write the new state under the same lock.
+/// Internal maintenance without a displayed selection may omit the guard.
+pub fn update_pinned(
+    log: &Log,
+    desk_id: &str,
+    key: Option<&str>,
+    change: impl FnOnce(&mut Record) -> bool,
+) -> Result<(), String> {
     let _held = records_held();
     let mut record = record(log, desk_id).ok_or("This desk is not linked with that one.")?;
+    if let Some(key) = key
+        && (key.is_empty() || record.key.as_deref() != Some(key))
+    {
+        return Err(UNLINK_FIRST.into());
+    }
     if change(&mut record) {
         append(log, &record)?;
     }
@@ -402,6 +432,15 @@ fn append(log: &Log, record: &Record) -> Result<(), String> {
 /// desk's own name (`this_desk`), whatever its case, so no two desks read
 /// as one; and when it has " on " in it, which "Name on Desk" splits at.
 pub fn rename(log: &Log, desk_id: &str, name: &str, this_desk: &str) -> Result<(), String> {
+    rename_pinned(log, desk_id, None, name, this_desk)
+}
+pub fn rename_pinned(
+    log: &Log,
+    desk_id: &str,
+    key: Option<&str>,
+    name: &str,
+    this_desk: &str,
+) -> Result<(), String> {
     let called = plain(name, CALLED_MOST + 1);
     if called.chars().count() > CALLED_MOST {
         return Err(format!(
@@ -430,7 +469,7 @@ pub fn rename(log: &Log, desk_id: &str, name: &str, this_desk: &str) -> Result<(
         }
     }
     let called = (!called.is_empty()).then_some(called);
-    update(log, desk_id, |record| {
+    update_pinned(log, desk_id, key, |record| {
         if record.called == called {
             return false;
         }
@@ -442,6 +481,22 @@ pub fn rename(log: &Log, desk_id: &str, name: &str, this_desk: &str) -> Result<(
 /// The link's end on this desk, as a room event: the record is gone.
 pub fn remove(log: &Log, desk_id: &str) -> Result<(), String> {
     let _held = records_held();
+    remove_held(log, desk_id)
+}
+
+/// Retiring grants can yield. Never tombstone a replacement in its place.
+pub fn remove_still(log: &Log, old: &Record) -> Result<(), String> {
+    let _held = records_held();
+    let Some(current) = record(log, &old.desk_id) else {
+        return Ok(());
+    };
+    if current.key != old.key || current.admission != old.admission {
+        return Err(UNLINK_FIRST.into());
+    }
+    remove_held(log, &old.desk_id)
+}
+
+fn remove_held(log: &Log, desk_id: &str) -> Result<(), String> {
     log.append(
         &StreamId::Room,
         &json!({
@@ -724,6 +779,7 @@ impl Budget {
 }
 
 struct Live {
+    key: Option<String>,
     generation: u64,
     calls: mpsc::Sender<Call>,
     /// Whether this desk dialled it.
@@ -740,6 +796,7 @@ struct Live {
 
 /// A channel between two linked desks, as it opens on one of them.
 pub struct Opening {
+    pub key: Option<String>,
     /// This desk dialled it.
     pub ours: bool,
     /// It is the one the pair keeps when both desks dialled at once: the one
@@ -756,6 +813,7 @@ impl Opening {
     /// desk when `ours`, under `stop`.
     pub fn new(here: &str, there: &str, ours: bool, stop: CancellationToken) -> Self {
         Self {
+            key: None,
             ours,
             first: ours == (here < there),
             stop,
@@ -813,6 +871,7 @@ impl Links {
             let mut peers = self.peers();
             let peer = peers.entry(desk_id.to_string()).or_default();
             peer.live = Some(Live {
+                key: None,
                 generation,
                 calls,
                 ours: false,
@@ -866,6 +925,7 @@ impl Links {
         }
         let generation = next_generation();
         peer.live = Some(Live {
+            key: opening.key,
             generation,
             calls,
             ours: opening.ours,
@@ -1276,10 +1336,21 @@ impl Links {
         cmd: &'static str,
         params: Value,
     ) -> Result<Value, CallError> {
+        self.call_pinned(desk_id, None, cmd, params).await
+    }
+
+    pub async fn call_pinned(
+        &self,
+        desk_id: &str,
+        key: Option<&str>,
+        cmd: &'static str,
+        params: Value,
+    ) -> Result<Value, CallError> {
         let calls = self
             .peers()
             .get(desk_id)
             .and_then(|peer| peer.live.as_ref())
+            .filter(|live| key.is_none_or(|k| live.key.as_deref() == Some(k)))
             .map(|live| live.calls.clone())
             .ok_or(CallError::Offline)?;
         let (answer, answered) = oneshot::channel();

@@ -230,6 +230,7 @@ function deskAside(desk: Desk, version: string | undefined): string | undefined 
 	const state = deskState(desk);
 	if (state === "unreachable") return "can't reach";
 	if (state === "connecting") return "connecting";
+	if (state === "notAdmitted") return "waiting";
 	if (state === "revoked") return "revoked";
 	if (state === "outdated") return "needs update";
 	return version;

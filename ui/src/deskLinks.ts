@@ -12,6 +12,14 @@ import { allDesks, LOCAL_DESK, wireFor } from "./desks";
  * seconds while anything is showing it, and not at all otherwise.
  */
 
+/** A legacy link without a pin belongs on its own row. */
+export function matchesLink(link: DeskLink, id: string, key: string | undefined) {
+	return !!key && link.deskId === id && link.key === key;
+}
+
+const identity = (id: string, key: string) => JSON.stringify([id, key]);
+const sideId = (link: DeskLink) => JSON.stringify([link.deskId, link.key, link.thisDeskId, link.thisDeskKey]);
+
 let links: DeskLink[] = [];
 const listeners = new Set<() => void>();
 /** Who hears only the links' names, and never makes anything ask (`useLinkNames`). */
@@ -33,7 +41,7 @@ function keptNames(): Readonly<Record<string, string>> {
 
 /** The names the links just said, kept, and told to whoever shows them. */
 function keepNames(next: DeskLink[]) {
-	const said = Object.fromEntries(next.map((link) => [link.deskId, link.name]));
+	const said = Object.fromEntries(next.flatMap((link) => link.key ? [[identity(link.deskId, link.key), link.name]] : []));
 	if (JSON.stringify(said) === JSON.stringify(keptNames())) return;
 	names = said;
 	try {
@@ -70,9 +78,12 @@ async function readDeskLinks(): Promise<void> {
 		return;
 	}
 	try {
-		publish(await wire.command("desks.links", {}));
+		const next = await wire.command("desks.links", {});
+		if (wire !== local()) return;
+		publish(next);
 	} catch {
-		// Reconnecting, or a core from before links: nothing new to say.
+		// Reconnecting, or a core from before links: no current pins to query.
+		return;
 	}
 	if (sideListeners.size > 0) await readOtherSides();
 }
@@ -80,7 +91,7 @@ async function readDeskLinks(): Promise<void> {
 /*
  * The other side of each link to a desk this window also holds an owner seat
  * on (a server paired as owner, "Connected, as owner"): that desk's own
- * switch for this computer's desk, as that desk says it, by its desk id.
+ * switch for this computer's desk, as that desk says it, under both pins.
  * Asked for only while Settings › Devices shows the links.
  */
 let sides: Readonly<Record<string, boolean>> = {};
@@ -90,43 +101,55 @@ const sideListeners = new Set<() => void>();
  * Whether this window may set a linked desk's side itself: it holds a seat there, open now, that
  * keeps the link commands. A seat paired before 0.53 keeps them; a phone's never had them.
  */
-function ownsDesk(deskId: string): boolean {
-	return allDesks().some((desk) => desk.id === deskId && desk.kind === "remote" && desk.state === "open") && wireFor(deskId).can(DESK_LINKS);
+function owner(link: DeskLink) {
+	if (!link.thisDeskKey || !allDesks().some((desk) => desk.kind === "remote" && desk.state === "open" && matchesLink(link, desk.id, desk.key))) return;
+	const wire = wireFor(link.deskId);
+	return wire.can(DESK_LINKS) ? wire : undefined;
+}
+
+async function otherSide(link: DeskLink) {
+	const wire = owner(link);
+	if (!wire) return;
+	const theirs = await wire.command("desks.links", {});
+	const row = theirs.find((one) => matchesLink(one, link.thisDeskId, link.thisDeskKey)
+		&& one.thisDeskId === link.deskId && one.thisDeskKey === link.key);
+	return row && wire === owner(link) ? { wire, row } : undefined;
 }
 
 /** What a seat's hello says when it keeps the link commands (`wire/seat.rs`, `Seat::capabilities`). */
 const DESK_LINKS = "deskLinks";
 
+let reading = 0;
 async function readOtherSides(): Promise<void> {
+	const request = ++reading;
 	const next: Record<string, boolean> = {};
 	for (const link of links) {
-		if (!ownsDesk(link.deskId)) continue;
 		try {
-			const theirs = await wireFor(link.deskId).command("desks.links", {});
-			const row = theirs.find((one) => one.deskId === link.thisDeskId);
-			if (row !== undefined) next[link.deskId] = row.takesMessages;
+			const other = await otherSide(link);
+			if (other) next[sideId(link)] = other.row.takesMessages;
 		} catch {
 			// Out of reach this moment: the row says only this side.
 		}
 	}
-	if (JSON.stringify(next) === JSON.stringify(sides)) return;
+	if (request !== reading || JSON.stringify(next) === JSON.stringify(sides)) return;
 	sides = next;
 	for (const listener of sideListeners) listener();
 }
 
 /**
  * Each owned linked desk's own side of its link with this computer's desk,
- * by desk id: present only where this window can set both sides.
+ * by both pins: present only where this window can set both sides.
  */
-export function useOwnedSides(): Readonly<Record<string, boolean>> {
-	return useSyncExternalStore(
+export function useOwnedSides() {
+	const snapshot = useSyncExternalStore(
 		(listener) => {
 			sideListeners.add(listener);
-			void readOtherSides();
+			// The link subscription refreshes both sides from a fresh local list.
 			return () => sideListeners.delete(listener);
 		},
 		() => sides,
 	);
+	return (link: DeskLink) => owner(link) ? snapshot[sideId(link)] : undefined;
 }
 
 function subscribe(listener: () => void) {
@@ -155,11 +178,16 @@ export function useDeskLinks(watching = true): DeskLink[] {
 	return useSyncExternalStore(watching ? subscribe : unwatched, () => links);
 }
 
+function requiredKey(key: string | undefined): string {
+	if (!key) throw new Error("The desk changed. Check Devices again.");
+	return key;
+}
+
 /** Links this computer's desk with a desk this window is connected to. */
-export async function linkDesk(deskId: string, expected: LinkSpaces): Promise<void> {
+export async function linkDesk(deskId: string, key: string | undefined, expected: LinkSpaces): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can link it with another.");
-	await wire.command("desks.link", { deskId, expected });
+	await wire.command("desks.link", { deskId, key: requiredKey(key), expected });
 	await readDeskLinks();
 }
 
@@ -177,10 +205,10 @@ export async function linkDeskWith(link: string): Promise<LinkInvited> {
 }
 
 /** Ends a link, here and on the other desk. */
-export async function unlinkDesk(deskId: string): Promise<void> {
+export async function unlinkDesk(deskId: string, key: string | undefined): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can end its links.");
-	await wire.command("desks.unlink", { deskId });
+	await wire.command("desks.unlink", { deskId, key: key ?? "" });
 	await readDeskLinks();
 }
 
@@ -190,10 +218,10 @@ export async function unlinkDesk(deskId: string): Promise<void> {
  * held; on again, it applies, and the desk asks the other to turn its side
  * on too.
  */
-export async function takeMessages(deskId: string, on: boolean): Promise<void> {
+export async function takeMessages(deskId: string, key: string | undefined, on: boolean): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
-	await wire.command("desks.take_messages", { deskId, on });
+	await wire.command("desks.take_messages", { deskId, key: requiredKey(key), on });
 	await readDeskLinks();
 }
 
@@ -206,13 +234,27 @@ export async function takeMessages(deskId: string, on: boolean): Promise<void> {
 export async function setBothSides(link: DeskLink, on: boolean): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
-	const here = () => wire.command("desks.take_messages", { deskId: link.deskId, on, quiet: true });
-	const there = () => wireFor(link.deskId).command("desks.take_messages", { deskId: link.thisDeskId, on, quiet: true });
+	const checkLocal = async () => {
+		const current = await wire.command("desks.links", {});
+		if (wire !== local() || !link.key || !link.thisDeskKey || !current.some((row) => sideId(row) === sideId(link))) {
+			throw new Error("The link changed. Check Devices again.");
+		}
+	};
+	const here = async () => {
+		await checkLocal();
+		return wire.command("desks.take_messages", { deskId: link.deskId, key: requiredKey(link.key), on, quiet: true });
+	};
+	const there = async () => {
+		const other = await otherSide(link);
+		if (!other || other.wire !== owner(link)) throw new Error("The link changed. Check Devices again.");
+		return other.wire.command("desks.take_messages", { deskId: link.thisDeskId, key: requiredKey(link.thisDeskKey), on, quiet: true });
+	};
 	// Off holds on this side alone, so it goes first: the other desk out of reach must never leave this
 	// side on. On is safe the other way, as this side stays off until the other is on. A failure of the
 	// second is told, and the first stands; the row then says which side is still on.
 	try {
 		if (on) {
+			await checkLocal();
 			await there();
 			await here();
 		} else {
@@ -221,13 +263,14 @@ export async function setBothSides(link: DeskLink, on: boolean): Promise<void> {
 		}
 	} finally {
 		await readDeskLinks();
-		await readOtherSides();
 	}
 }
 
 /** The person's answer to a linked desk's ask, on the desk whose card it is: Allow turns its side on. */
-export async function answerComms(onDesk: string, deskId: string, allow: boolean): Promise<void> {
-	await wireFor(onDesk).command("desks.answer_comms", { deskId, allow });
+export async function answerComms(onDesk: string, deskId: string, key: string | undefined, allow: boolean, seen?: ReturnType<typeof wireFor>): Promise<void> {
+	const wire = wireFor(onDesk);
+	if (seen && seen !== wire) throw new Error("The desk changed. Check Devices again.");
+	await wire.command("desks.answer_comms", { deskId, key: requiredKey(key), allow });
 	if (onDesk === LOCAL_DESK) await readDeskLinks();
 }
 
@@ -283,15 +326,15 @@ export function linkComms(link: DeskLink, theirs: boolean | undefined, here: str
  * Names a linked desk here, as the rail, the cards and every sentence on
  * this desk say it; an empty name gives it back its own.
  */
-export async function renameDesk(deskId: string, name: string): Promise<void> {
+export async function renameDesk(deskId: string, key: string | undefined, name: string): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
-	await wire.command("desks.rename", { deskId, name });
+	await wire.command("desks.rename", { deskId, key: requiredKey(key), name });
 	await readDeskLinks();
 }
 
 /**
- * Each linked desk's name as this computer's desk shows it, by desk id, as
+ * Each linked desk's name as this computer's desk shows it, by id and key, as
  * last said: the person's name for it, else its own cut short. Reading
  * these asks the desk nothing; whoever shows the links refreshes them.
  */
@@ -346,9 +389,9 @@ export function linkNamesFrom(records: readonly { deskId: string; name: string; 
  * this computer's desk calls a linked one (`names`, from `useLinkNames`),
  * else its own name cut short.
  */
-export function deskTagName(desk: { id: string; name: string } | undefined, names: Readonly<Record<string, string>>): string {
+export function deskTagName(desk: { id: string; name: string; key?: string } | undefined, names: Readonly<Record<string, string>>): string {
 	if (desk === undefined) return "";
-	return names[desk.id] ?? shortDeskName(desk.name);
+	return (desk.key ? names[identity(desk.id, desk.key)] : undefined) ?? shortDeskName(desk.name);
 }
 
 /**

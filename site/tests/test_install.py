@@ -54,9 +54,10 @@ class InstallerTests(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
 
-    def server_install(self, version="0.25.0", supports_version=True):
+    def server_install(self, version="0.25.0", supports_version=True, mark=False):
         self.unit.touch()
-        self.binary.write_text("#!/bin/sh\n" + (f"echo 'hotline {version}'\n" if supports_version else "exit 2\n"))
+        self.binary.write_text("#!/bin/sh\n" + (f"echo 'hotline {version}'\n" if supports_version else "exit 2\n")
+                               + ("# hotline/clears-ambient-capabilities/1\n" if mark else ""))
         self.binary.chmod(0o755)
 
     # systemd's loaded settings for the unit, as systemctl show answers them:
@@ -1805,15 +1806,18 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
 
     # -- the new desk must hold its listener before the old one is let go ------
 
-    def rerun_where_status_says(self, code, version):
+    # Once a restore has begun (a previous file is moved back), the previous desk listens.
+    RESTORED = 'grep -q "^mv -f" "$LOG"'
+
+    def rerun_where_status_says(self, code, version, before=""):
         """A re-run on an installed server whose new desk's hotline status exits `code` every time."""
         self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", version=version)
         self.server_install("0.25.0")
         installed = self.unit.read_text()
         self.log.unlink()
-        before = f'''as_desk() {{ case "$*" in *" status") return {code} ;; esac; }}
+        before = f'''as_desk() {{ case "$*" in *" status") ! {self.RESTORED} || return 0; return {code} ;; esac; }}
 sleep() {{ :; }}
-'''
+''' + before
         out = self.server_run(f"--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
                               before=before, version=version, success=code == 0)
         return out, installed
@@ -1858,11 +1862,115 @@ sleep() {{ :; }}
         self.assertIn(f"rm -f {self.binary}.previous", actions)
         self.assertFalse([a for a in actions if a.startswith("mv -f")], actions)
 
+    def failing(self, command, always=False):
+        """server_run's as_root, but `command` (a case pattern) fails: until a restore has
+        begun, or every time when `always`."""
+        fails = "return 1" if always else f"{self.RESTORED} || return 1"
+        return f'''as_root() {{
+    case "$1" in
+        sed) "$@" ;;
+        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
+        *) echo "$*" >>"$LOG" ;;
+    esac
+    case "$*" in {command}) {fails} ;; esac
+}}
+'''
+
+    def rerun_failing(self, command, always=False, before="", previous_mark=False):
+        """A re-run from a desk on 9443 to 9444 in which `command` fails; its output and actions."""
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", version=self.CLEARS)
+        self.server_install("0.25.0", mark=previous_mark)
+        self.log.unlink()
+        out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
+                              before="sleep() { :; }\n" + self.failing(command, always) + before,
+                              version=self.CLEARS, success=False)
+        return out, self.actions()
+
+    def assert_put_back(self, out, actions):
+        """The previous unit back and read by systemd before the previous binary, then a restart; no backup let go."""
+        self.assertIn("the install stopped before the new desk was listening, so the previous version and unit are back; "
+                      "what went wrong is above", out)
+        unit = actions.index(f"mv -f {self.unit}.previous {self.unit}")
+        reload = actions.index("systemctl daemon-reload", unit)
+        binary = actions.index(f"mv -f {self.binary}.previous {self.binary}")
+        self.assertLess(reload, binary)
+        self.assertLess(binary, actions.index("systemctl restart hotline", binary))
+        self.assertFalse([a for a in actions if a.startswith("rm -f") and ".previous" in a], actions)
+        self.assertNotIn("is running, with the same room", out)
+        self.assertNotIn("could NOT", out)
+
+    def test_a_restart_that_fails_at_once_puts_the_previous_version_back(self):
+        self.assert_put_back(*self.rerun_failing('"systemctl restart hotline"'))
+
+    def test_a_daemon_reload_that_fails_puts_the_previous_version_back(self):
+        self.assert_put_back(*self.rerun_failing('"systemctl daemon-reload"'))
+
+    def test_a_package_that_does_not_install_puts_the_previous_version_back(self):
+        self.stub("dpkg", "exit 1")
+        out, actions = self.rerun_failing('*"apt-get install -y --no-install-recommends libdbus-1-3"')
+        self.assert_put_back(out, actions)
+        # Before the unit was ever touched: the new binary was the first change.
+        self.assertTrue([a for a in actions if a.endswith(" /usr/local/bin/hotline")], actions)
+
+    def test_an_interrupted_install_puts_the_previous_version_back(self):
+        # A TERM once the new binary and unit are in, before systemd has read the unit.
+        out, actions = self.rerun_failing("never", before='node_setup() { grep -q "^mv -f" "$LOG" || kill -TERM $$; }\n')
+        self.assert_put_back(out, actions)
+        self.assertLess(next(i for i, a in enumerate(actions) if a.endswith(" /usr/local/bin/hotline")),
+                        actions.index(f"mv -f {self.unit}.previous {self.unit}"))
+
+    def test_a_restore_whose_restart_fails_says_it_is_not_restored_and_fails(self):
+        out, actions = self.rerun_failing('"systemctl restart hotline"', always=True)
+        self.assertIn("the install stopped before the new desk was listening, and the previous version could NOT be "
+                      "fully restored: the previous binary and unit are back, but the desk did not start again. "
+                      "To finish putting it back, run: sudo systemctl restart hotline", out)
+        self.assertNotIn("so the previous version and unit are back", out)
+
+    def test_a_restore_systemd_cannot_read_never_puts_the_older_binary_under_the_new_unit(self):
+        out, actions = self.rerun_failing('"systemctl daemon-reload"', always=True)
+        self.assertIn("could NOT be fully restored: the previous unit is back in", out)
+        self.assertIn(f"To finish putting it back, run: sudo systemctl daemon-reload && sudo mv -f {self.binary}.previous "
+                      f"{self.binary}", out)
+        self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
+        self.assertNotIn("so the previous version and unit are back", out)
+
+    def test_an_older_binary_is_never_put_back_where_systemd_grants_it_a_low_port(self):
+        out, actions = self.rerun_failing('"systemctl restart hotline"', before="SYSTEMD_AMBIENT=cap_net_bind_service\n")
+        self.assertIn("could NOT be fully restored: the previous unit is back, but the previous binary would pass its "
+                      "permission to use a port below 1024 on to every program teammates run, and systemd gives it that "
+                      "permission (systemd has AmbientCapabilities=cap_net_bind_service loaded)", out)
+        self.assertIn("Take that permission out of the unit first", out)
+        self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
+        # A previous binary with the mark goes back all the same.
+        self.unit.unlink()
+        out, actions = self.rerun_failing('"systemctl restart hotline"', before="SYSTEMD_AMBIENT=cap_net_bind_service\n",
+                                          previous_mark=True)
+        self.assert_put_back(out, actions)
+
+    def test_a_status_that_fails_keeps_the_backups_even_when_ss_says_the_port_is_held(self):
+        # owns_port says yes, but a release with the mark is judged by hotline status alone.
+        out, _ = self.rerun_where_status_says(1, self.CLEARS)
+        actions = self.actions()
+        self.assertIn("the desk did not start listening on 10.0.0.5:9444 with those settings, so the previous version and unit are back", out)
+        self.assertFalse([a for a in actions if a.startswith("rm -f") and ".previous" in a], actions)
+        self.assertIn(f"mv -f {self.binary}.previous {self.binary}", actions)
+        # And a restored desk whose status fails too is said not to be back.
+        self.log.unlink()
+        self.server_install("0.25.0")
+        before = '''as_desk() { case "$*" in *" status") return 1 ;; esac; }
+sleep() { :; }
+'''
+        out = self.server_run("--listen 10.0.0.5:9445 --public-url https://5.6.7.8:9445", hotline_exists=True,
+                              before=before, version=self.CLEARS, success=False)
+        self.assertIn("could NOT be fully restored: the previous binary and unit are back, but the desk did not start "
+                      "listening again", out)
+
     def test_an_older_desk_is_asked_of_ss_and_one_that_does_not_hold_its_port_is_put_back(self):
         self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443")
         self.server_install("0.25.0")
         self.log.unlink()
-        self.stub("ss", 'echo "LISTEN 0 4096 10.0.0.5:9444 0.0.0.0:* users:((\\"other\\",pid=77,fd=3))"')
+        # Another program has 9444; the previous desk, once back, has its own port.
+        self.stub("ss", f'grep -q "^mv -f" {shlex.quote(str(self.log))} && echo "pid=4242," || echo "LISTEN 0 4096 10.0.0.5:9444 0.0.0.0:* users:((\\"other\\",pid=77,fd=3))"')
         before = '''sleep() { :; }
 unset -f owns_port
 . "$FUNCTIONS_OWNS_PORT"

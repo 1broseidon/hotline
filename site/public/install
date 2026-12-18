@@ -1258,25 +1258,102 @@ owns_port() {
     as_root ss -Hltnp "sport = :$1" 2>/dev/null | grep -q "pid=$pid,"
 }
 
-# Whether the desk is up and holds its listener. A release with the mark
-# fails hotline status until its listener is bound; for an older one, ss is
-# asked too.
+# Whether the desk is up and holds its listener. $1 is set for a binary
+# with the mark, whose hotline status fails unless the desk says it holds a
+# listener; for an older one, whose status is no proof, ss is asked too
+# whether the desk's own process has port $2.
 desk_listens() {
     as_desk /usr/local/bin/hotline status >/dev/null 2>&1 || return 1
-    [ -z "$new_enough" ] || return 0
-    [ -n "$serve_port" ] || return 0
-    owns_port "$serve_port"
+    [ -z "$1" ] || return 0
+    [ -n "$2" ] || return 0
+    owns_port "$2"
 }
 
-# Puts the previous binary, browser helper and unit back together, after a
-# re-run whose desk did not start. Returns 1 when there was none to put back.
+# Waits up to 20 seconds for the desk to listen, as desk_listens $1 $2 judges
+# it. Returns 1 when it never does, or as soon as systemd says it stopped.
+wait_listening() {
+    tries=0
+    until desk_listens "$1" "$2"; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 20 ] || ! as_root systemctl is-active --quiet hotline; then
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+# Ends a restore by put_back that fell short: what went wrong first
+# ($cause), the state things are in ($1), and what to run to finish it, after
+# $2 when something must be done before that.
+not_restored() {
+    todo=
+    [ -n "$unit_back" ] || todo="$todo && sudo mv -f $UNIT.previous $UNIT"
+    [ -n "$reloaded" ] || todo="$todo && sudo systemctl daemon-reload"
+    [ -n "$binary_back" ] || [ -z "$binary_saved" ] || todo="$todo && sudo mv -f $BINARY.previous $BINARY"
+    [ -n "$helper_back" ] || [ -z "$helper_saved" ] || todo="$todo && sudo mv -f $helper.previous $helper"
+    todo="$todo && sudo systemctl restart hotline"
+    fail "$cause, and the previous version could NOT be fully restored: $1. ${2:+$2; then }To finish putting it back, run: ${todo# && }, then check it with: sudo journalctl -u hotline -n 20"
+}
+
+# After $1 went wrong on a re-run, puts the previous binary, browser helper
+# and unit back together, and ends the install saying so and where to look
+# ($2). The unit goes back, and systemd reads it, before the binary does, so
+# an older binary never runs under the new unit's grant; and an older binary
+# goes back only where nothing gives it a port below 1024. Every step is
+# checked, down to the restored desk holding its listener, and a restore
+# that falls short says so and what to run. Returns only on a first
+# install, with nothing to put back.
 put_back() {
-    [ -n "$rollback" ] || return 1
-    as_root mv -f "$UNIT.previous" "$UNIT"
-    [ -z "$binary_saved" ] || as_root mv -f "$BINARY.previous" "$BINARY"
-    [ -z "$helper_saved" ] || as_root mv -f "$helper.previous" "$helper"
-    as_root systemctl daemon-reload
-    as_root systemctl restart hotline || true
+    [ -n "$rollback" ] || return 0
+    rollback=
+    armed=
+    # Nothing interrupts the restore itself.
+    trap '' INT HUP TERM
+    cause=$1
+    unit_back=
+    reloaded=
+    binary_back=
+    helper_back=
+    as_root mv -f "$UNIT.previous" "$UNIT" ||
+        not_restored "$UNIT is still the new unit, and $BINARY is still Hotline $version"
+    unit_back=1
+    as_root systemctl daemon-reload ||
+        not_restored "the previous unit is back in $UNIT but systemd has not read it, so $BINARY is still Hotline $version"
+    reloaded=1
+    if [ -n "$binary_saved" ]; then
+        if [ -z "$previous_marked" ] && grant=$(ambient_grant); then
+            not_restored "the previous unit is back, but the previous binary would pass its permission to use a port below 1024 on to every program teammates run, and systemd gives it that permission ($grant), so $BINARY is still Hotline $version and the desk was not restarted" \
+                "Take that permission out of the unit first, with: sudo systemctl edit --full hotline"
+        fi
+        as_root mv -f "$BINARY.previous" "$BINARY" ||
+            not_restored "the previous unit is back, but $BINARY is still Hotline $version"
+        binary_back=1
+    fi
+    if [ -n "$helper_saved" ]; then
+        as_root mv -f "$helper.previous" "$helper" ||
+            not_restored "the previous binary and unit are back, but $helper is still the new one"
+        helper_back=1
+    fi
+    as_root systemctl restart hotline ||
+        not_restored "the previous binary and unit are back, but the desk did not start again"
+    if ! wait_listening "$previous_marked" "$previous_port"; then
+        as_root journalctl -u hotline -n 20 --no-pager >&2 || true
+        not_restored "the previous binary and unit are back, but the desk did not start listening again; its log is above"
+    fi
+    fail "$cause, so the previous version and unit are back; $2"
+}
+
+# How every run ends. From a re-run's first change until its new desk
+# listens, armed is set, and any way out in between, a command that failed,
+# a refusal or an interruption, puts the previous version back first.
+leave() {
+    status=$?
+    trap - EXIT
+    rm -rf "$work"
+    if [ -n "${armed:-}" ] && [ "$status" -ne 0 ]; then
+        put_back "the install stopped before the new desk was listening" "what went wrong is above"
+    fi
+    exit "$status"
 }
 
 server() {
@@ -1521,6 +1598,18 @@ server() {
             helper_saved=1
         fi
         rollback=1
+        # How to tell that the previous desk is back, should it come to that.
+        previous_marked=
+        ! grep -qaF "$MARK" "$BINARY" 2>/dev/null || previous_marked=1
+        previous_port=$(unit_flag --listen)
+        previous_port=${previous_port##*:}
+        case "$previous_port" in "" | *[!0-9]*) previous_port= ;; esac
+        # From the first change until the new desk listens, any way out puts
+        # the previous version back (leave), an interruption included.
+        armed=1
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
     fi
 
     as_root install -m 0755 "$work/$dir/hotline" /usr/local/bin/hotline
@@ -1542,9 +1631,7 @@ server() {
         # looks for the binary, so it runs once that is in place.
         if command -v systemd-analyze >/dev/null 2>&1 && ! systemd-analyze verify "$staged" >"$work/verify" 2>&1; then
             cat "$work/verify" >&2
-            if put_back; then
-                fail "systemd refused the new unit, so the previous version and unit are back; what it said is above"
-            fi
+            put_back "systemd refused the new unit" "what it said is above"
             fail "systemd refused the new unit, so it was not installed; what it said is above"
         fi
         as_root install -m 0644 "$staged" "$UNIT"
@@ -1559,18 +1646,13 @@ server() {
 
     # Started is not enough: the desk must hold its listener before the
     # previous version is let go or a port is said to be the one to open.
-    tries=0
-    until desk_listens; do
-        tries=$((tries + 1))
-        if [ "$tries" -ge 20 ] || ! as_root systemctl is-active --quiet hotline; then
-            as_root journalctl -u hotline -n 20 --no-pager >&2 || true
-            if put_back; then
-                fail "the desk did not start listening on $serve_listen with those settings, so the previous version and unit are back; the log is above"
-            fi
-            fail "the desk did not start listening on $serve_listen; the log is above, the unit is $UNIT"
-        fi
-        sleep 1
-    done
+    if ! wait_listening "$new_enough" "$serve_port"; then
+        as_root journalctl -u hotline -n 20 --no-pager >&2 || true
+        put_back "the desk did not start listening on $serve_listen with those settings" "the log is above"
+        fail "the desk did not start listening on $serve_listen; the log is above, the unit is $UNIT"
+    fi
+    armed=
+    trap - HUP INT TERM
     if [ -n "$rollback" ]; then
         as_root rm -f "$UNIT.previous"
         [ -z "$binary_saved" ] || as_root rm -f "$BINARY.previous"
@@ -1714,7 +1796,8 @@ main() {
     need curl
     need tar
     work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT
+    armed=
+    trap leave EXIT
     [ -n "$version" ] || version=$(latest_version)
     [ -n "$version" ] || fail "could not find the latest ${track:-stable} release"
     case "$version" in *[!0-9a-zA-Z.-]*) fail "invalid version" ;; esac

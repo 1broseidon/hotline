@@ -78,7 +78,52 @@ as_root() {
 # (User=agent, to reach a signed-in CLI), and then only that user can read the room.
 # Whether the installed unit serves only a relay. agents,relay is a full server.
 unit_is_relay() {
-    grep -Eq '^ExecStart=.* --capabilities relay( |$)' "$UNIT"
+    grep -Eq '^ExecStart=.* --capabilities[ =]relay( |$)' "$UNIT"
+}
+
+# The installed unit's ExecStart, one word to a line, with each --flag=value
+# written as --flag and value: the desk reads either form, so the installer
+# reads both alike.
+exec_words() {
+    sed -n 's/^ExecStart=//p' "$UNIT" | head -n 1 | LC_ALL=C awk '{
+        for (i = 1; i <= NF; i++) {
+            k = index($i, "=")
+            if ($i ~ /^--[a-z-]+=/) { print substr($i, 1, k - 1); print substr($i, k + 1) } else print $i
+        }
+    }'
+}
+
+# The value the installed unit's ExecStart gives flag $1, like --listen.
+unit_flag() {
+    exec_words | FLAG=$1 awk 'take { print; exit } $0 == ENVIRON["FLAG"] { take = 1 }'
+}
+
+# How the installed unit gets its certificate, in the one form the
+# installer writes: " --tls MODE", " --tls-cert PATH --tls-key PATH", or
+# nothing for the server's own.
+unit_tls() {
+    mode=$(unit_flag --tls)
+    if [ -n "$mode" ]; then
+        printf ' --tls %s\n' "$mode"
+        return 0
+    fi
+    cert=$(unit_flag --tls-cert)
+    key=$(unit_flag --tls-key)
+    [ -z "$cert" ] || [ -z "$key" ] || printf ' --tls-cert %s --tls-key %s\n' "$cert" "$key"
+}
+
+# The installed unit's ExecStart line without its certificate flags, in
+# either form, for this run's to go on the end.
+exec_without_tls() {
+    grep '^ExecStart=' "$UNIT" | head -n 1 | LC_ALL=C awk '{
+        line = ""
+        for (i = 1; i <= NF; i++) {
+            if ($i == "--tls" || $i == "--tls-cert" || $i == "--tls-key") { i++; continue }
+            if ($i ~ /^--tls(-cert|-key)?=/) continue
+            line = line (line == "" ? "" : " ") $i
+        }
+        print line
+    }'
 }
 
 desk_user() {
@@ -1277,7 +1322,7 @@ server() {
     # Where phones and other desks reach the server: as given now, or as the unit says.
     address_url=$public_url
     if [ -z "$address_url" ] && [ -z "$fresh" ]; then
-        address_url=$(sed -n 's/^ExecStart=.* --public-url \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
+        address_url=$(unit_flag --public-url)
         address_url=$(canonical url "$address_url") || address_url=
     fi
     choose_certificate
@@ -1285,8 +1330,7 @@ server() {
     # How the installed unit gets its certificate, kept unless this run changes it.
     tls_flags=
     if [ -z "$fresh" ]; then
-        tls_flags=$(sed -n -e 's/^ExecStart=.*\( --tls-cert [^ ]* --tls-key [^ ]*\).*/\1/p' \
-            -e 's/^ExecStart=.*\( --tls [a-z]*\).*/\1/p' "$UNIT" | head -n 1)
+        tls_flags=$(unit_tls)
     fi
     unit_tls_flags=$tls_flags
     if [ "$tls_flags" = " --tls letsencrypt" ]; then
@@ -1312,7 +1356,7 @@ server() {
     # mark would pass on to every program teammates run.
     serve_listen=$listen
     if [ -z "$serve_listen" ] && [ -z "$fresh" ]; then
-        serve_listen=$(sed -n 's/^ExecStart=.* --listen \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
+        serve_listen=$(unit_flag --listen)
     fi
     serve_port=${serve_listen##*:}
     case "$serve_port" in "" | *[!0-9]*) serve_port= ;; esac
@@ -1354,8 +1398,7 @@ server() {
         if [ -n "$listen" ]; then
             exec_start="ExecStart=/usr/local/bin/hotline serve --store file $capabilities--listen $listen --public-url $public_url$tls_flags"
         else
-            exec_start=$(grep '^ExecStart=' "$UNIT" | head -n 1 |
-                sed -e 's/ --tls-cert [^ ]* --tls-key [^ ]*//' -e 's/ --tls [a-z]*//')$tls_flags
+            exec_start=$(exec_without_tls)$tls_flags
         fi
         mkdir "$work/unit"
         staged=$work/unit/hotline.service
@@ -1609,7 +1652,7 @@ main() {
     # --no-letsencrypt on a server that gets its own certificate is a change
     # to make, so one already on this release is installed again for it.
     if [ "$mode" = server ] && [ -z "$force" ] && [ "$letsencrypt" = no ] && [ -f "$UNIT" ] &&
-        grep -Eq '^ExecStart=.* --tls letsencrypt( |$)' "$UNIT"; then
+        grep -Eq '^ExecStart=.* --tls[ =]letsencrypt( |$)' "$UNIT"; then
         force=1
     fi
     if ! confirm_install; then

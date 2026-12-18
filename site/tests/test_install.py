@@ -1545,6 +1545,41 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertIn("This server's certificate comes from certbot, and --no-letsencrypt leaves it as it is", out)
         self.assertEqual(self.certbot_calls(), [])
 
+    def test_a_unit_written_with_equals_signs_is_read_as_the_desk_reads_it(self):
+        # --no-letsencrypt really turns --tls=letsencrypt off, and an up-to-date
+        # server is installed again for it.
+        self.builtin_installed()
+        self.unit.write_text(self.unit.read_text().replace(" --tls letsencrypt", " --tls=letsencrypt"))
+        out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before(), version=self.CLEARS)
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:443 --public-url https://5.6.7.8"])
+        self.assertIn("The server stops getting its own certificate from Let's Encrypt", out)
+        self.server_install(self.CLEARS)
+        self.unit.write_text("ExecStart=/usr/local/bin/hotline serve --store file --listen=10.0.0.5:443 "
+                             "--public-url=https://5.6.7.8 --tls=letsencrypt\n")
+        self.log.unlink(missing_ok=True)
+        out = self.run_shell(f"main --server --version {self.CLEARS} --yes --no-letsencrypt")
+        self.assertEqual(self.actions(), ["INSTALL"])
+        # certbot's --tls-cert=PATH --tls-key=PATH is kept once, in the form the installer writes,
+        # and --no-letsencrypt says it leaves it.
+        self.certbot()
+        tls = self.root / "tls"
+        self.unit.write_text((self.PACKAGING / "hotline.service").read_text().replace(
+            "--listen 192.0.2.10:9443 --public-url https://desk.example:9443",
+            f"--listen=10.0.0.5:9443 --tls-key={tls}/privkey.pem --public-url=https://5.6.7.8:9443 --tls-cert={tls}/fullchain.pem"))
+        self.log.unlink(missing_ok=True)
+        out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before())
+        self.assertIn("This server's certificate comes from certbot, and --no-letsencrypt leaves it as it is", out)
+        self.log.unlink(missing_ok=True)
+        self.server_run("--listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443", hotline_exists=True, before=self.le_before())
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443"
+            + self.TLS_FLAGS.format(tls=tls)])
+        # A relay written --capabilities=relay stays a relay.
+        self.unit.write_text("ExecStart=/usr/local/bin/hotline serve --store file --capabilities=relay --listen 10.0.0.5:9443\n")
+        out = self.server_run("", hotline_exists=True, success=False)
+        self.assertIn("this server runs only a relay", out)
+
     def test_a_new_private_address_drops_the_servers_own_lets_encrypt(self):
         self.builtin_installed()
         out = self.server_run("--listen 10.0.0.5:443 --public-url https://192.168.1.20", hotline_exists=True,

@@ -202,8 +202,10 @@ use; it never changes the firewall itself.
 Certbot renews from a timer that runs twice a day, about three days before
 a six-day certificate ends, and a hook copies it to `/var/lib/hotline/tls`.
 From 0.53.0-beta.7 the desk serves the new certificate to its next
-connection without a restart; an older one serves it from its next start,
-since the hook restarts nothing. The hook asks systemd at each renewal which
+connection without a restart, and the hook restarts nothing, so certbot is
+only for 0.53.0-beta.7 and later: the installer refuses, before changing
+anything, to set it up for an older release or to move a server certbot
+serves to one. The hook asks systemd at each renewal which
 user runs the desk and copies to that user alone, or copies nothing and says
 so when systemd cannot say for sure. `hotline status` says when it expires. Running the installer again keeps a
 certificate that is not due. The steps by hand, and how to undo them, are in

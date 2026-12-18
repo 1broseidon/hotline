@@ -184,9 +184,11 @@ brackets (`--listen '[2001:db8::10]:9443'`). For a supplied certificate use
 desk looks at the two files' modified time and size at each new connection
 and serves a changed pair from then on, so from 0.53.0-beta.7 a renewed
 certificate needs no restart. Connections already open keep the old one. An
-older server reads its certificate only when it starts, so it serves a
-renewed one from its next start; the installer's hook restarts nothing and
-says so in the journal. A replacement that
+older server reads its certificate only when it starts, so the installer
+gives certbot's certificate only to 0.53.0-beta.7 or later: it refuses,
+before changing anything, `--letsencrypt` on another port for an older
+release, or moving a server certbot serves to one, and its hook restarts
+nothing. A replacement that
 cannot be read, whose key does not match, or that is not valid yet or any
 more is refused: the desk keeps the certificate it has and logs one line,
 `[remote] still serving the previous certificate, because …`.
@@ -437,8 +439,8 @@ for name in privkey fullchain; do
     install -o "$owner" -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
     mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
 done
-# A server before 0.53.0-beta.7 reads its certificate only at start:
-# restart it yourself when it suits you.
+# It starts nothing: a server before 0.53.0-beta.7 reads its certificate
+# only at start, so this is for 0.53.0-beta.7 and later.
 HOOK
 sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/hotline
 sudo certbot certonly --standalone --non-interactive --agree-tos \

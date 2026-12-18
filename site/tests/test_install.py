@@ -602,8 +602,9 @@ echo "$run_user"
         return (*map(int, numbers.split(".")), int(beta) if beta else float("inf")) >= (0, 53, 0, 8)
 
     def server_run(self, args, sudo_user=None, unit_exists=False, hotline_exists=False, success=True, home=None, alone=False,
-                   installed_unit="hotline.service", before="", version="0.26.0", yes=True, mark=None):
-        """The real server() over a real archive, with privileged commands logged instead of run.
+                   installed_unit="hotline.service", before="", version="0.53.0-beta.7", yes=True, mark=None):
+        """The real server() over a real archive, with privileged commands logged instead of run. Its
+        release by default has no mark but serves a renewed certificate without a restart.
         `yes` passes --yes, which with a terminal still asks nothing a person must consent to.
         The archive's binary carries the mark when `mark` says so, else when `version` is CLEARS or later."""
         if mark is None:
@@ -828,7 +829,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
     def test_an_up_to_date_server_gets_the_browser_on_a_rerun_with_browser_without_force(self):
         # The harness already puts uname and apt-get on PATH; a `command`
         # stub that calls `builtin` is bash-only and fails under dash.
-        before = 'installed_version() { installed=1; current=0.26.0; }; helper_missing() { return 1; }'
+        before = 'installed_version() { installed=1; current=0.53.0-beta.7; }; helper_missing() { return 1; }'
         out = self.server_run("--browser", unit_exists=True, hotline_exists=True, before=before)
         actions = self.actions()
         self.assertIn(self.BROWSER, actions)
@@ -837,7 +838,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.assertFalse([a for a in actions if "/usr/local/bin/hotline " in a + " "], actions)
 
     def test_an_up_to_date_server_under_a_grant_gets_the_browser_but_its_older_desk_is_never_restarted(self):
-        before = ('installed_version() { installed=1; current=0.26.0; }; helper_missing() { return 1; }\n'
+        before = ('installed_version() { installed=1; current=0.53.0-beta.7; }; helper_missing() { return 1; }\n'
                   'SYSTEMD_AMBIENT=cap_net_bind_service\n')
         out = self.server_run("--browser", unit_exists=True, hotline_exists=True, before=before, success=False)
         self.assertIn(self.BROWSER, self.actions())
@@ -847,7 +848,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
 
     def test_an_up_to_date_server_missing_the_helper_is_reinstalled_with_browser(self):
         # Updated by an older `hotline update`, which replaced only `hotline`.
-        before = 'installed_version() { installed=1; current=0.26.0; }; helper_missing() { return 0; }'
+        before = 'installed_version() { installed=1; current=0.53.0-beta.7; }; helper_missing() { return 0; }'
         out = self.server_run("--browser", unit_exists=True, hotline_exists=True, before=before)
         actions = self.actions()
         self.assertNotIn("Already up to date", out)
@@ -855,7 +856,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.assertIn(self.BROWSER, actions)
 
     def test_an_up_to_date_server_without_browser_stays_as_it_is(self):
-        before = 'installed_version() { installed=1; current=0.26.0; }'
+        before = 'installed_version() { installed=1; current=0.53.0-beta.7; }'
         out = self.server_run("", unit_exists=True, hotline_exists=True, before=before)
         self.assertIn("Already up to date", out)
         self.assertEqual(self.actions(), [])
@@ -949,10 +950,10 @@ as_root() {{
         actions = self.actions()
         hook = str(self.root / "letsencrypt/renewal-hooks/deploy/hotline")
         self.assertTrue(any(a.endswith(f"hotline-hook {hook}") for a in actions), actions)
-        self.assertIn(f"env HOTLINE_INSTALLING=1 RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}", actions)
+        self.assertIn(f"env RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}", actions)
         self.assertIn("systemctl enable --now snap.certbot.renew.timer", actions)
         # The certificate is in place before the desk first starts.
-        self.assertLess(actions.index(f"env HOTLINE_INSTALLING=1 RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}"),
+        self.assertLess(actions.index(f"env RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}"),
                         next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
         for said in ("installs certbot", "subscriber", "no\nemail address", "port 80", "six-day",
                      "Keep port 80 open"):
@@ -1260,38 +1261,51 @@ as_root() {{
             self.assertEqual(self.actions(), ["INSTALL"] if installs else [], args)
             self.assertEqual("Already up to date" in out, not installs, args)
 
-    def test_the_hook_starts_nothing_and_tells_the_journal_of_a_desk_that_reads_its_certificate_only_at_start(self):
+    def test_the_hook_asks_systemd_who_runs_the_desk_and_starts_nothing(self):
         self.certbot()
         self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        said = self.root / "version"
-        desk = self.root / "desk-binary"
-        desk.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && cat {shlex.quote(str(said))}\n")
-        desk.chmod(0o755)
-        line = "reads its certificate only when it starts, so it serves the renewed one from its next start"
+        hook = (self.root / "hook").read_text()
+        self.assertNotIn("--version", hook)
+        self.assertNotIn("HOTLINE_INSTALLING", INSTALL.read_text())
+        ran = self.run_hook(f"User={self.ME}\nNeedDaemonReload=no")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stderr, "")
+        # systemd is only ever asked who runs the desk; nothing is started.
+        self.assertEqual(self.calls.read_text(), "show -p User,NeedDaemonReload hotline\n")
 
-        def renew(version, binary=desk, **env):
-            said.write_text(version)
-            self.unit.write_text(f"ExecStart={binary} serve --store file\n")
-            ran = self.run_hook(f"User={self.ME}\nNeedDaemonReload=no", **env)
-            self.assertEqual(ran.returncode, 0, ran.stderr)
-            # systemd is only ever asked who runs the desk; nothing is started.
-            self.assertEqual(self.calls.read_text(), "show -p User,NeedDaemonReload hotline\n")
-            return line in ran.stderr, ran.stderr
-
-        for version, old in (("hotline 0.53.0-beta.6", True), ("hotline 0.53.0-beta.7", False),
-                             ("hotline 0.53.0-beta.12", False), ("hotline 0.53.0", False),
-                             ("hotline 0.53.0-beta.1", True), ("hotline 0.10.2", True), ("hotline 0.100.0", False),
-                             ("hotline 0.53.1", False), ("hotline 0.54.0-beta.1", False),
-                             ("hotline 1.0.0", False), ("hotline 0.52.4", True),
-                             ("hotline 0.9.99", True), ("garbage", True), ("hotline 0.53.0-rc.1", True), ("", True)):
-            self.assertEqual(renew(version)[0], old, version)
-        # A desk binary that is not there is said too, the safe side, in one line.
-        told, stderr = renew("hotline 0.53.0", binary=self.root / "missing")
-        self.assertTrue(told)
-        self.assertEqual(len(stderr.strip().splitlines()), 1, stderr)
-        # The installer starts the desk itself just after its own run.
-        self.assertFalse(renew("hotline 0.53.0-beta.6", HOTLINE_INSTALLING="1")[0])
-        self.assertNotIn("restart", INSTALL.read_text()[INSTALL.read_text().index("hook_text() {"):INSTALL.read_text().index("\nHOOK\n")])
+    def test_certbot_is_only_for_a_release_that_reads_a_renewed_certificate_itself(self):
+        # A desk before 0.53.0-beta.7 reads its certificate only at start, and the hook starts nothing.
+        refused = ("a certificate from Let's Encrypt through certbot needs Hotline 0.53.0-beta.7 or later, which serves a "
+                   "renewed certificate without a restart, and {version} is not, so nothing was changed")
+        self.certbot()
+        for version in ("0.53.0-beta.6", "0.52.1", "0.26.0"):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            self.binary.unlink(missing_ok=True)
+            out = self.server_run(f"{self.PUBLIC} --letsencrypt", version=version, before=self.le_before(), success=False)
+            self.assertIn(refused.format(version=version), out)
+            self.assertEqual(self.actions(), [])
+            self.assertFalse(self.unit.exists())
+        # A server certbot serves is not moved to such a release, however the run is asked.
+        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
+        installed = self.unit.read_text()
+        self.assertIn("--tls-cert", installed)
+        for args in ("", "--letsencrypt", "--no-letsencrypt", "--listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443"):
+            self.log.unlink(missing_ok=True)
+            out = self.server_run(args, hotline_exists=True, version="0.52.1", before=self.le_before(), success=False)
+            self.assertIn(refused.format(version="0.52.1"), out)
+            self.assert_refused_unchanged(out, installed)
+        # Without certbot such a release installs as before, and from 0.53.0-beta.7 certbot is offered.
+        self.unit.unlink()
+        self.binary.unlink()
+        self.log.unlink(missing_ok=True)
+        self.server_run(self.PUBLIC, version="0.52.1", before=self.le_before())
+        self.assertNotIn("--tls", self.exec_start()[0])
+        for version in ("0.53.0-beta.7", "0.53.0-beta.12", "0.53.0", "0.54.0-beta.1", "1.0.0"):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink()
+            self.server_run(f"{self.PUBLIC} --letsencrypt", version=version, before=self.le_before())
+            self.assertEqual(len(self.certbot_calls()), 1, version)
 
     OLD_HOOK = '#!/bin/sh\ninstall -o "someone-else" -m 0600 "$RENEWED_LINEAGE/privkey.pem" /tmp/key\n'
 

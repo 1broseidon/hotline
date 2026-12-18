@@ -894,13 +894,13 @@ find_certbot() {
 # The deploy hook certbot runs after it gets or renews the hotline
 # certificate: it asks systemd each time who runs the desk and copies it to
 # them alone, renamed into place, or where systemd cannot say for sure
-# copies nothing and fails. It starts nothing.
+# copies nothing and fails. It starts nothing: certbot is only for a desk
+# that serves a renewed certificate without a restart (certbot_release).
 hook_text() {
     cat <<HOOK
 #!/bin/sh
-# Written by the Hotline installer (https://hotline.dev/docs/server/install/).
-# After certbot gets or renews the $CERT_NAME certificate, this copies it to
-# $TLS for the user systemd runs the desk as, asked each time, and starts nothing.
+# Written by the Hotline installer (https://hotline.dev/docs/server/install/): copies a
+# new $CERT_NAME certificate to $TLS for the user systemd runs the desk as, and starts nothing.
 set -eu
 [ "\${RENEWED_LINEAGE:-}" = "$LETSENCRYPT/live/$CERT_NAME" ] || exit 0
 said=\$(systemctl show -p User,NeedDaemonReload hotline 2>/dev/null) || said=
@@ -914,19 +914,20 @@ for name in privkey fullchain; do
     install -o "\$owner" -m 0600 "\$RENEWED_LINEAGE/\$name.pem" "$TLS/.\$name.pem.new"
     mv -f "$TLS/.\$name.pem.new" "$TLS/\$name.pem"
 done
-[ -z "\${HOTLINE_INSTALLING:-}" ] || exit 0
-
-# A desk before 0.53.0-beta.7, or of a version it cannot read, reads its
-# certificate only at start. Asked as its user, so root runs nothing of theirs.
-binary=\$(sed -n 's|^ExecStart=\\([^ ]*\\).*|\\1|p' "$UNIT" | head -n 1)
-version=\$(runuser -u "\$owner" -- "\${binary:-$BINARY}" --version 2>/dev/null |
-    sed -n 's/^[Hh]otline \\([0-9][0-9.]*\\(-beta\\.[0-9]*\\)\\{0,1\\}\\)\$/\\1/p' | head -n 1) || version=
-case "\$version" in
-    0.53.0-beta.[0-6]) ;;
-    0.53.* | 0.5[4-9].* | 0.[6-9][0-9].* | 0.[1-9][0-9][0-9]*.* | [1-9]*) exit 0 ;;
-esac
-echo "hotline: the desk (\${version:-version unknown}) reads its certificate only when it starts, so it serves the renewed one from its next start" >&2
 HOOK
+}
+
+# Whether certbot gets ($want_certificate) or renews ($tls_flags) the unit's certificate.
+uses_certbot() {
+    [ -n "$want_certificate" ] || [ "$tls_flags" = " --tls-cert $TLS/fullchain.pem --tls-key $TLS/privkey.pem" ]
+}
+
+# Stops the run before any change where certbot is to serve Hotline $version
+# and it is not 0.53.0-beta.7 or later, which reads a renewed certificate itself.
+certbot_release() {
+    ! uses_certbot || printf '%s\n' "$version" | awk -F '[.-]' '{ have = sprintf("%06d%06d%06d", $1, $2, $3)
+        exit have != "000000000053000000" ? have < "000000000053000000" : !(NF == 3 || (NF == 5 && $4 == "beta" && $5 >= 7)) }' ||
+        fail "a certificate from Let's Encrypt through certbot needs Hotline 0.53.0-beta.7 or later, which serves a renewed certificate without a restart, and $version is not, so nothing was changed"
 }
 
 # Every server run puts that hook in place where certbot gets or renews the
@@ -935,7 +936,7 @@ HOOK
 deploy_hook() {
     hook=$LETSENCRYPT/renewal-hooks/deploy/hotline
     failed=
-    if [ -n "$want_certificate" ] || [ "$tls_flags" = " --tls-cert $TLS/fullchain.pem --tls-key $TLS/privkey.pem" ]; then
+    if uses_certbot; then
         { hook_text >"$work/hotline-hook" && as_root install -d -m 0755 "${hook%/*}" &&
             as_root install -m 0755 "$work/hotline-hook" "$hook"; } && return 0
         failed=1
@@ -1023,7 +1024,7 @@ get_certificate() {
     fi
     # --keep-until-expiring: a re-run keeps a certificate that is not due,
     # rather than spending Let's Encrypt's limits on a new one.
-    if ! as_root env HOTLINE_INSTALLING=1 "$certbot" certonly --standalone --non-interactive --agree-tos \
+    if ! as_root "$certbot" certonly --standalone --non-interactive --agree-tos \
         --register-unsafely-without-email --keep-until-expiring --cert-name "$CERT_NAME" "$@"; then
         say ""
         say "Let's Encrypt could not give $host a certificate; most often port 80 is closed. Open TCP port 80 to the internet, in your provider's firewall and on this machine, then run the installer again with --letsencrypt."
@@ -1032,7 +1033,7 @@ get_certificate() {
     fi
     # The hook runs by itself after a new certificate, but not when a re-run
     # keeps the one there, so it is run here too.
-    as_root env HOTLINE_INSTALLING=1 RENEWED_LINEAGE="$LETSENCRYPT/live/$CERT_NAME" "$LETSENCRYPT/renewal-hooks/deploy/hotline" || {
+    as_root env RENEWED_LINEAGE="$LETSENCRYPT/live/$CERT_NAME" "$LETSENCRYPT/renewal-hooks/deploy/hotline" || {
         say "The certificate could not be copied to $TLS; the server keeps its own certificate."
         return 1
     }
@@ -1547,6 +1548,7 @@ server() {
         say "This server's certificate comes from certbot, and --no-letsencrypt leaves it as it is; to serve the server's own instead, remove --tls-cert and --tls-key with: sudo systemctl edit --full hotline"
     fi
     [ -z "$builtin" ] || tls_flags=" --tls letsencrypt"
+    certbot_release
 
     # Where the desk will listen, and whether its unit grants it a port
     # below 1024: as an ambient capability, which a release without the
@@ -1591,17 +1593,13 @@ server() {
         as_root useradd --system --create-home --home-dir /var/lib/hotline --shell "$nologin" hotline
     fi
 
-    certificate=
-    [ -z "$builtin" ] || certificate=1
+    certificate=$builtin
     stage_unit
 
     # A re-run keeps what it replaces until the new desk listens, so one
     # that does not start gets its previous binary and unit back together.
-    binary_new=
-    helper_saved=
-    helper_added=
+    binary_new='' helper_saved='' helper_added='' held=''
     helper=${BINARY%/*}/hotline-browser
-    held=
     if [ -z "$fresh" ]; then
         as_root cp "$UNIT" "$UNIT.previous"
         as_root cp -p "$BINARY" "$BINARY.previous"
@@ -1840,6 +1838,7 @@ main() {
             desk=$unit_user
             want_certificate=
             tls_flags=$(unit_tls)
+            certbot_release
             deploy_hook
             browser_packages
             if command -v apt-get >/dev/null 2>&1; then

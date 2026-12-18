@@ -1556,3 +1556,23 @@ async fn members_sharing_an_id_are_neither_opened_when_only_one_can_be_reached()
             .any(|desk| desk.desk_id == id(&mini))
     );
 }
+
+#[tokio::test]
+async fn a_reachable_member_sharing_this_desks_id_has_no_window_row() {
+    let studio = Harness::new().await;
+    let mini = Harness::new().await;
+    let space = founded(&studio);
+    let mut subject = mini.remote.member_subject().unwrap();
+    subject.id = id(&studio);
+    studio.remote.admit_member(subject).unwrap();
+    link(&studio, &mini, &space, true);
+    let mut record = linked::records(&studio.desk.log).remove(0);
+    record.endpoints = Some(crate::contract::LinkReach {
+        url: Some(mini.endpoint()),
+        public: None,
+        relay: None,
+    });
+    linked::save(&studio.desk.log, &record).unwrap();
+    assert_eq!(studio.remote.member_reach(&key(&mini)), [mini.endpoint()]);
+    assert!(studio.remote.member_desks().is_empty());
+}

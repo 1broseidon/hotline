@@ -596,14 +596,23 @@ async fn closing_a_turn_or_reconnecting_drops_the_open_question() {
     let generation = links.live_generation(&peer).unwrap();
     links.reopen(&peer);
     assert!(read.await.unwrap().is_err());
-    until("next authenticated channel", || {
+    // Each end takes the other's hello on the new channel by itself, in
+    // either order: Home asks only once it has Studio's too, or its read is
+    // refused there, before it is sent, and no card comes.
+    let studio = id(&t.studio);
+    let home = t.home.room.links();
+    until("next authenticated channel at both ends", || {
         links
             .live_generation(&peer)
             .is_some_and(|g| g != generation)
             && links.takes(&peer, linked::DESK_MCP) == Some(true)
-            && knows_on(&t.home, &id(&t.studio), "Ada")
+            && home.live_generation(&studio).is_some()
+            && home.takes(&studio, linked::DESK_MCP) == Some(true)
+            && home.takes(&studio, linked::DESK_WORK) == Some(true)
+            && knows_on(&t.home, &studio, "Ada")
     })
     .await;
+    assert!(t.listed(&tools).await);
     assert!(t.answer(&old, DeskAnswer::Once).is_err());
     let next = run();
     let waiting = t.waiting().await;

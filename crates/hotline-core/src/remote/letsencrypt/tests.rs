@@ -1175,7 +1175,9 @@ async fn what_lets_encrypt_sends_is_kept_only_once_it_can_be_served() {
                     160,
                 );
                 let mut chain = ca.certify(key, &[HOST], hour_ago(), 160);
-                while chain.len() <= 1 << 16 {
+                // Counted as the desk keeps it, one line feed a line: rcgen ends
+                // its lines with CRLF on Windows, which the desk does not keep.
+                while chain.replace("\r\n", "\n").len() <= 1 << 16 {
                     chain.push_str(&filler);
                 }
                 assert!(chain.len() < ANSWER_LIMIT);

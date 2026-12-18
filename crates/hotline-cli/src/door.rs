@@ -232,13 +232,13 @@ pub fn status(room: &Room) -> ExitCode {
     if !door.capabilities.is_empty() && !door.capabilities.iter().any(|name| name == "agents") {
         return relay_status(&door);
     }
-    // A server that cannot have its port yet (another program holds it) is
-    // up but unreachable: said, and exit 4, so the installer waits for it
-    // and never calls it done.
-    if let Ok(remote) =
-        runtime().and_then(|runtime| runtime.block_on(ask(&door, "remote.status", json!({}))))
-        && let Some(waiting) = not_listening(&remote)
-    {
+    // A server is ready only once it says it holds its listener. One that
+    // cannot have its port yet (another program holds it), or that does not
+    // say, is up but not known to be reachable: said, and exit 4, so the
+    // installer waits for it and never calls it done on welcome alone.
+    if let Some(waiting) = not_listening_after(
+        runtime().and_then(|runtime| runtime.block_on(ask(&door, "remote.status", json!({})))),
+    ) {
         println!("{waiting}");
         return ExitCode::from(NOT_LISTENING);
     }
@@ -309,6 +309,17 @@ fn relay_status(door: &DoorFile) -> ExitCode {
 /// `hotline status`'s exit while the server runs but does not hold its
 /// listener yet.
 const NOT_LISTENING: u8 = 4;
+
+/// The line for a served desk not known to hold its listener, from the
+/// answer to `remote.status`: none only when it names an endpoint.
+fn not_listening_after(answer: Result<Value, String>) -> Option<String> {
+    match answer {
+        Ok(status) => not_listening(&status),
+        Err(problem) => Some(format!(
+            "  ! The server did not say whether it listens: {problem}"
+        )),
+    }
+}
 
 /// The line for a served desk that does not hold its listener yet, from
 /// `remote.status`: none once it has an endpoint.
@@ -614,6 +625,19 @@ mod tests {
         assert!(not_listening(&json!({"endpoint": null})).is_some());
         assert_eq!(
             not_listening(&json!({"endpoint": "https://203.0.113.5", "error": null})),
+            None
+        );
+        // No answer is no evidence: a desk whose welcome works but whose
+        // remote.status fails is not called ready.
+        let unsaid = not_listening_after(Err("The desk refused that command.".into())).unwrap();
+        assert!(
+            unsaid.contains("did not say whether it listens"),
+            "{unsaid}"
+        );
+        assert!(not_listening_after(Ok(json!({"devices": []}))).is_some());
+        assert!(not_listening_after(Ok(json!({"endpoint": 443}))).is_some());
+        assert_eq!(
+            not_listening_after(Ok(json!({"endpoint": "https://203.0.113.5"}))),
             None
         );
     }

@@ -124,42 +124,64 @@ fn latest() -> Result<Version> {
     Ok(version)
 }
 
-/// The first release that clears the ambient capability its unit may grant
-/// for a port below 1024, and that gets its own certificate with
-/// `--tls letsencrypt`: the installer's CLEARS_AMBIENT. The release after
-/// 0.53.0-beta.7, the last without either.
+/// Refuses to install a release under a unit it cannot run safely, before
+/// it replaces anything. `clears` is whether the release's binary carries
+/// [`crate::ambient::MARK`], so only a release that keeps an ambient
+/// capability from what it runs is ever put under a unit that grants one
+/// (`ambient`, as systemd has the unit loaded, drop-ins and all), and only
+/// it under one that runs `--tls letsencrypt` (in `exec`, either form),
+/// which an older release does not know. A server moving to an older
+/// release moves to a port above 1023 first, on the release it has.
 #[cfg(any(target_os = "linux", test))]
-const CLEARS_AMBIENT: &str = "0.53.0-beta.8";
-
-/// Refuses to install `target` under a unit it cannot run safely: one that
-/// grants CAP_NET_BIND_SERVICE as an ambient capability, which an older
-/// release would pass to every program teammates run, or one that runs
-/// `--tls letsencrypt`, which an older release does not know.
-#[cfg(any(target_os = "linux", test))]
-fn unit_allows(target: &Version, ambient: &str, exec: &str) -> Result<()> {
-    let first = Version::parse(CLEARS_AMBIENT).expect("CLEARS_AMBIENT is a version");
-    if target.cmp_precedence(&first).is_ge() {
+fn unit_allows(target: &Version, clears: bool, ambient: &str, exec: &str) -> Result<()> {
+    if clears {
         return Ok(());
     }
-    if ambient
-        .split_whitespace()
-        .any(|capability| capability.eq_ignore_ascii_case("cap_net_bind_service"))
-    {
+    if !ambient.trim().is_empty() {
         return Err(format!(
-            "this server's unit lets it use a port below 1024, and Hotline {target} would pass that permission on to every program teammates run; only {CLEARS_AMBIENT} and later keep it to themselves. Nothing changed. Stay on this version, or move the server to a port above 1023 first (sudo systemctl edit --full hotline)"
+            "this server's unit gives it {} as an ambient capability, and Hotline {target} would pass that on to every program teammates run; only a release that keeps it to itself may run under such a unit. Nothing changed. Stay on this version, or first move the server to a port above 1023 on this one (run the installer again with --listen IP:9443), then install {target}",
+            ambient.trim()
         ));
     }
-    if exec
-        .split_whitespace()
-        .collect::<Vec<_>>()
+    let words: Vec<&str> = exec.split_whitespace().collect();
+    if words
         .windows(2)
         .any(|pair| pair == ["--tls", "letsencrypt"])
+        || words.contains(&"--tls=letsencrypt")
     {
         return Err(format!(
-            "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline {target} cannot do; only {CLEARS_AMBIENT} and later can. Nothing changed"
+            "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline {target} cannot do. Nothing changed"
         ));
     }
     Ok(())
+}
+
+/// Whether the binary at `path` carries [`crate::ambient::MARK`], read in
+/// pieces that overlap by the mark's length so it is found across their
+/// edges.
+#[cfg(any(target_os = "linux", test))]
+fn carries_mark(path: &std::path::Path) -> Result<bool> {
+    use std::io::Read;
+    let mark = crate::ambient::MARK.as_bytes();
+    let unread = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut file = std::fs::File::open(path).map_err(unread)?;
+    let mut buffer = vec![0u8; 1 << 16];
+    let mut kept = 0;
+    loop {
+        let count = file.read(&mut buffer[kept..]).map_err(unread)?;
+        if count == 0 {
+            return Ok(false);
+        }
+        let filled = kept + count;
+        if buffer[..filled]
+            .windows(mark.len())
+            .any(|window| window == mark)
+        {
+            return Ok(true);
+        }
+        kept = (mark.len() - 1).min(filled);
+        buffer.copy_within(filled - kept..filled, 0);
+    }
 }
 
 fn should_update(current: &Version, target: &Version, explicit: bool) -> bool {
@@ -373,8 +395,6 @@ mod linux {
         if !should_update(&current, &target, options.version.is_some()) {
             return Ok(());
         }
-        // Before anything is downloaded or replaced.
-        unit_allows(&target, &before.ambient, &before.exec)?;
         let arch = match std::env::consts::ARCH {
             "x86_64" => "x86_64",
             "aarch64" => "aarch64",
@@ -396,6 +416,14 @@ mod linux {
         verify_checksum(&archive, &sums, &asset)?;
         let staged = work.path().join("hotline.new");
         extract_binary(&archive, &format!("{stem}/hotline"), &staged)?;
+        // What the release can do is read from its binary, before anything
+        // is replaced.
+        unit_allows(
+            &target,
+            carries_mark(&staged)?,
+            &before.ambient,
+            &before.exec,
+        )?;
         // The browser helper beside the binary goes first, so the desk that
         // restarts finds a helper of its own version. A release from before
         // there was one has none, and an installed one stays, unused.
@@ -1136,31 +1164,68 @@ mod tests {
     fn an_older_release_is_never_put_under_a_unit_it_cannot_run_safely() {
         let low_port = "cap_net_bind_service";
         let own = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:443 --public-url https://203.0.113.5 --tls letsencrypt";
+        let own_joined = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 --tls=letsencrypt --public-url https://203.0.113.5";
         let plain = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 --public-url https://203.0.113.5:9443";
         let old = Version::new(0, 52, 1);
-        let refused = unit_allows(&old, low_port, plain).unwrap_err();
+        let refused = unit_allows(&old, false, low_port, plain).unwrap_err();
         assert!(refused.contains("every program teammates run"), "{refused}");
-        assert!(refused.contains("0.53.0-beta.8"), "{refused}");
-        let refused = unit_allows(&old, "", own).unwrap_err();
-        assert!(refused.contains("--tls letsencrypt"), "{refused}");
-        assert!(
-            unit_allows(
-                &parse_version("0.53.0-beta.7").unwrap(),
-                "CAP_NET_BIND_SERVICE",
-                plain
-            )
-            .is_err()
-        );
+        assert!(refused.contains("Nothing changed"), "{refused}");
+        // Any ambient grant, however the unit or a drop-in wrote it: systemd's
+        // loaded set is what a release would run with.
+        for granted in [
+            "CAP_NET_BIND_SERVICE",
+            "cap_net_raw cap_net_bind_service",
+            "cap_chown",
+        ] {
+            assert!(
+                unit_allows(&old, false, granted, plain).is_err(),
+                "{granted}"
+            );
+        }
+        for exec in [own, own_joined] {
+            let refused = unit_allows(&old, false, "", exec).unwrap_err();
+            assert!(refused.contains("--tls letsencrypt"), "{refused}");
+        }
         // An older release under a unit that needs neither is as before.
-        assert_eq!(unit_allows(&old, "", plain), Ok(()));
-        // The release that clears it, and every later one, may have both.
+        assert_eq!(unit_allows(&old, false, "", plain), Ok(()));
+        // A release whose binary carries the mark may have both, whatever its number.
         for target in ["0.53.0-beta.8", "0.53.0", "0.54.1"] {
             assert_eq!(
-                unit_allows(&parse_version(target).unwrap(), low_port, own),
+                unit_allows(&parse_version(target).unwrap(), true, low_port, own),
                 Ok(()),
                 "{target}"
             );
         }
+    }
+
+    #[test]
+    fn a_release_is_judged_by_the_mark_in_its_own_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = crate::ambient::MARK.as_bytes();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        // Across the edge of a piece read, and at the very end.
+        let mut across = vec![0x7f; (1 << 16) - 10];
+        across.extend_from_slice(mark);
+        across.extend(vec![0; 100_000]);
+        assert!(carries_mark(&write("across", &across)).unwrap());
+        let mut last = vec![1; 3 << 16];
+        last.extend_from_slice(mark);
+        assert!(carries_mark(&write("last", &last)).unwrap());
+        // An older binary has none, nor one with only part of it.
+        let mut part = vec![2; 200_000];
+        part.extend_from_slice(&mark[..mark.len() - 1]);
+        assert!(!carries_mark(&write("part", &part)).unwrap());
+        assert!(!carries_mark(&write("empty", b"")).unwrap());
+        // This file's MARK is the installer's, byte for byte.
+        let installer = include_str!("../../../site/public/install");
+        assert!(
+            installer.contains(crate::ambient::MARK),
+            "site/public/install looks for another mark"
+        );
     }
 
     #[test]

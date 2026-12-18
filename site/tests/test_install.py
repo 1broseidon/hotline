@@ -188,7 +188,7 @@ main --version 0.26.0 --force --yes
     # The package managers the installer looks for; a test machine has only
     # the ones it stubs, whatever the host runs on (Ubuntu CI has apt-get in
     # /usr/bin, a Mac none).
-    MANAGERS = ("apt-get", "apt", "apt-cache", "dpkg", "dnf", "yum", "zypper", "rpm", "snap", "certbot")
+    MANAGERS = ("apt-get", "apt", "apt-cache", "dpkg", "dnf", "yum", "zypper", "rpm", "snap")
 
     def system_without_managers(self):
         """The host's /usr/bin and /bin, linked into one folder, without any package manager."""
@@ -865,7 +865,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         for answer, installs in (("N", False), ("y", True)):
             self.log.unlink(missing_ok=True)
             self.unit.unlink(missing_ok=True)
-            self.server_run(self.LISTEN, before=f'has_tty() {{ return 0; }}; ask() {{ echo "PROMPT $1" >>"$LOG"; answer={answer}; }}')
+            self.server_run(self.LISTEN, before=f'has_tty() {{ return 0; }}; ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in Choose*) answer=$2 ;; *) answer={answer} ;; esac; }}')
             actions = self.actions()
             self.assertTrue(any(a.startswith("PROMPT Give teammates without a computer a web browser?") for a in actions), actions)
             self.assertEqual(self.BROWSER in actions, installs, actions)
@@ -875,7 +875,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.assertFalse([a for a in self.actions() if a.startswith("PROMPT")], self.actions())
 
     def test_a_first_install_at_a_terminal_says_what_scans_the_qr_and_how_to_leave_before_it_waits(self):
-        out = self.server_run(self.LISTEN, sudo_user="agent", before='has_tty() { return 0; }; ask() { answer=n; }; as_desk() { case "$*" in *" pair") return 1 ;; esac; }')
+        out = self.server_run(self.LISTEN, sudo_user="agent", before='has_tty() { return 0; }; ask() { case "$1" in Choose*) answer=$2 ;; *) answer=n ;; esac; }; as_desk() { case "$*" in *" pair") return 1 ;; esac; }')
         said = [out.index(line) for line in ("Next, connect a model", "https://testflight.apple.com/join/", "Press Ctrl-C to pair later with: hotline pair\n", "Pair later with: hotline pair\n")]
         self.assertEqual(said, sorted(said), out)
 
@@ -884,80 +884,41 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.assertIn("leave out --browser", out)
         self.assertEqual(self.actions(), [])
 
-    # -- a Let's Encrypt certificate for a public address ----------------------
+    # -- one certificate route: the server's own, on port 443 ------------------
 
     PUBLIC = "--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443"
     TLS_FLAGS = " --tls-cert {tls}/fullchain.pem --tls-key {tls}/privkey.pem"
+    REFUSED = "which phones outside this network will refuse"
 
-    def certbot(self, exit_code=0, ip_capable=True, renew_exit=0):
-        """A certbot on PATH that records what it is asked and answers --help as 5.12 or 2.9 would."""
-        flags = "--ip-address --required-profile" if ip_capable else "--domains"
-        self.stub("certbot", f'''case "$1" in
-    --help) echo "{flags}" ;;
-    renew) echo "CERTBOT $*" >>{shlex.quote(str(self.log))}; exit {renew_exit} ;;
-    *) echo "CERTBOT $*" >>{shlex.quote(str(self.log))}; exit {exit_code} ;;
-esac''')
-        # No firewall here unless a test says so.
+    def certbot(self):
+        """A certbot on PATH that records anything it is asked, which must be nothing, and no firewall in use."""
+        self.stub("certbot", f'echo "CERTBOT $*" >>{shlex.quote(str(self.log))}')
         for tool in ("ufw", "firewall-cmd", "iptables", "netfilter-persistent"):
             (self.bin / tool).unlink(missing_ok=True)
 
     def le_before(self, tty=None):
-        """Certbot's folders in the scratch root, the snap's timer present, and the hook kept to read."""
-        q = shlex.quote
-        before = f'''LETSENCRYPT={q(str(self.root / "letsencrypt"))}
-TLS={q(str(self.root / "tls"))}
-systemctl() {{ case "$1" in show) systemd_show "$@" ;; *) [ "$1" = cat ] && [ "$2" = snap.certbot.renew.timer ] ;; esac; }}
-as_root() {{
+        """as_root that runs this machine's firewall tools, which only report, and logs everything else."""
+        before = f'''as_root() {{
     case "$1" in
         sed) "$@" ;;
         {self.SHOW}
         install) case "$*" in
             *" $UNIT") cp "$4" "$UNIT" ;;
             *" $BINARY") echo "$*" >>"$LOG"; cp "$4" "$BINARY" ;;
-            *hotline-hook*) echo "$*" >>"$LOG"; cp "$4" {q(str(self.root / "hook"))}; mkdir -p "${{5%/*}}"; cp "$4" "$5" ;;
             *) echo "$*" >>"$LOG" ;;
             esac ;;
-        env) case "$*" in *"/certbot "*) "$@" ;; *) echo "$*" >>"$LOG" ;; esac ;;
-        */certbot | ufw | firewall-cmd | iptables) "$@" ;;
+        ufw | firewall-cmd | iptables) "$@" ;;
         *) echo "$*" >>"$LOG" ;;
     esac
 }}
 '''
         if tty is not None:
-            before += f'has_tty() {{ return 0; }}; ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in *Encrypt*) answer={tty} ;; *) answer=n ;; esac; }}\n'
+            before += f'has_tty() {{ return 0; }}; ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in Choose*) answer=$2 ;; *Encrypt*) answer={tty} ;; *) answer=n ;; esac; }}\n'
         return before
 
     def certbot_calls(self):
-        """What certbot was asked for a certificate; rehearsals() has the renewals it tried."""
-        return [a for a in self.actions() if a.startswith("CERTBOT certonly")]
-
-    def rehearsals(self):
-        return [a for a in self.actions() if a.startswith("CERTBOT renew")]
-
-    REHEARSAL = "CERTBOT renew --dry-run --quiet --cert-name hotline"
-
-    def test_a_public_ip_gets_a_six_day_certificate_without_an_email_and_the_unit_serves_it(self):
-        self.certbot()
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        self.assertEqual(self.certbot_calls(), [
-            "CERTBOT certonly --standalone --non-interactive --agree-tos --register-unsafely-without-email "
-            "--keep-until-expiring --cert-name hotline --ip-address 5.6.7.8 --required-profile shortlived"])
-        self.assertNotIn("--email", out + "\n".join(self.actions()))
-        tls = self.root / "tls"
-        self.assertEqual(self.exec_start(), [
-            "ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 "
-            "--public-url https://5.6.7.8:9443" + self.TLS_FLAGS.format(tls=tls)])
-        actions = self.actions()
-        hook = str(self.root / "letsencrypt/renewal-hooks/deploy/hotline")
-        self.assertTrue(any(a.endswith(f"hotline-hook {hook}") for a in actions), actions)
-        self.assertIn(f"env RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}", actions)
-        self.assertIn("systemctl enable --now snap.certbot.renew.timer", actions)
-        # The certificate is in place before the desk first starts.
-        self.assertLess(actions.index(f"env RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}"),
-                        next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
-        for said in ("installs certbot", "subscriber", "no\nemail address", "port 80", "six-day",
-                     "Keep port 80 open"):
-            self.assertIn(said, out)
+        """Anything certbot was asked, or done to its files; the installer never does either."""
+        return [a for a in self.actions() if a.startswith("CERTBOT") or "certbot" in a or "renewal-hooks" in a]
 
     ORACLE_INPUT = """-P INPUT ACCEPT
 -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
@@ -968,290 +929,57 @@ as_root() {{
 -A INPUT -j REJECT --reject-with icmp-host-prohibited
 """
 
-    def test_a_renewal_is_rehearsed_once_the_certificate_is_in_place(self):
+    def test_the_installer_never_runs_certbot_nor_touches_a_hook(self):
+        source = INSTALL.read_text()
+        for word in ("certbot", "renewal-hooks", "/etc/letsencrypt", "RENEWED_LINEAGE"):
+            self.assertNotIn(word, source.lower() if word == "certbot" else source)
         self.certbot()
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        actions = self.actions()
-        self.assertEqual(self.rehearsals(), [self.REHEARSAL])
-        hook = next(i for i, a in enumerate(actions) if "RENEWED_LINEAGE" in a)
-        self.assertLess(hook, actions.index(self.REHEARSAL))
-        self.assertLess(actions.index(self.REHEARSAL), next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
-        self.assertIn("The server now uses a Let's Encrypt certificate for 5.6.7.8, renewed by certbot.", out)
-        self.assertNotIn("renewing it would fail", out)
-
-    def rehearsal_fails(self, firewall=()):
-        """An install whose certificate came but whose rehearsed renewal did not, with `firewall` stubs on PATH."""
-        self.certbot(renew_exit=1)
-        for name, body in firewall:
-            self.stub(name, body)
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        self.assertIn("The server now uses a Let's Encrypt certificate for 5.6.7.8, and it works for six days,\n"
-                      "but renewing it would fail: Let's Encrypt could not check 5.6.7.8 over port 80,\n"
-                      "most likely because the port is closed. Open TCP port 80 to the internet in your\n"
-                      "provider's firewall (its security list or group), and on this machine:\n", out)
-        self.assertIn("Then run the installer again with --letsencrypt to check.", out)
-        self.assertNotIn("renewed by certbot.", out)
-        # The certificate works today, so the desk serves it and the install goes on.
-        self.assertIn("--tls-cert", self.exec_start()[0])
-        self.assertTrue(any("systemctl restart hotline" in a for a in self.actions()))
-        return out.split("and on this machine:\n")[1].split("Then run the installer")[0]
-
-    def test_a_failed_rehearsal_names_ufw_when_it_is_active(self):
-        hint = self.rehearsal_fails([("ufw", '[ "$1" = status ] && echo "Status: active"'),
-                                     ("iptables", f"printf %s {shlex.quote(self.ORACLE_INPUT)}")])
-        self.assertEqual(hint, "  sudo ufw allow 80/tcp\n")
-
-    def test_a_failed_rehearsal_names_firewalld_when_it_is_running(self):
-        hint = self.rehearsal_fails([("ufw", 'echo "Status: inactive"'), ("firewall-cmd", "echo running")])
-        self.assertEqual(hint, "  sudo firewall-cmd --permanent --add-port=80/tcp && sudo firewall-cmd --reload\n")
-
-    def test_a_failed_rehearsal_on_oracles_iptables_names_the_rule_before_its_reject_and_saves_it(self):
-        hint = self.rehearsal_fails([("iptables", f"printf %s {shlex.quote(self.ORACLE_INPUT)}"),
-                                     ("netfilter-persistent", "exit 0")])
-        self.assertEqual(hint, "  sudo iptables -I INPUT 6 -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT"
-                               " && sudo netfilter-persistent save\n")
-
-    def test_a_failed_rehearsal_with_iptables_dropping_by_policy_appends_and_says_to_keep_it(self):
-        hint = self.rehearsal_fails([("iptables", "printf '%s\\n' '-P INPUT DROP' '-A INPUT -i lo -j ACCEPT'")])
-        self.assertEqual(hint, "  sudo iptables -A INPUT -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT\n"
-                               "  (and add it to the rules this machine loads at boot)\n")
-
-    def test_a_failed_rehearsal_without_a_firewall_in_use_says_so(self):
-        for firewall in ((), [("ufw", 'echo "Status: inactive"'), ("firewall-cmd", "echo not running; exit 252"),
-                              ("iptables", "printf '%s\\n' '-P INPUT ACCEPT' '-A INPUT -i lo -j ACCEPT'")]):
-            self.log.unlink(missing_ok=True)
-            self.unit.unlink(missing_ok=True)
-            hint = self.rehearsal_fails(firewall)
-            self.assertEqual(hint, "  (no firewall found in use here; if this machine has one, allow TCP port 80)\n")
-
-    def test_a_public_hostname_gets_an_ordinary_certificate(self):
-        self.certbot(ip_capable=False)
-        self.server_run("--listen 10.0.0.5:9443 --public-url https://desk.hotline-test.net:9443 --letsencrypt",
-                        before=self.le_before())
-        self.assertEqual(self.certbot_calls(), [
-            "CERTBOT certonly --standalone --non-interactive --agree-tos --register-unsafely-without-email "
-            "--keep-until-expiring --cert-name hotline -d desk.hotline-test.net"])
-        self.assertIn("--tls-cert", self.exec_start()[0])
-
-    def test_a_terminal_is_asked_once_and_no_means_the_servers_own_certificate(self):
-        self.certbot()
-        out = self.server_run(self.PUBLIC, before=self.le_before(tty="n"))
-        prompts = [a for a in self.actions() if a.startswith("PROMPT Get a free Let's Encrypt")]
-        self.assertEqual(prompts, ["PROMPT Get a free Let's Encrypt certificate for 5.6.7.8? "
-                                   "iPhone needs one to reach a server on a public address. y/n"])
-        self.assertEqual(self.certbot_calls(), [])
+        # A public address on another port, with --letsencrypt: the server's own certificate, said once.
+        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before(), version=self.CLEARS)
+        self.assertIn("Let's Encrypt checks only port 443, so on port 9443 the server keeps its own certificate, "
+                      f"{self.REFUSED}.", out)
         self.assertNotIn("--tls", self.exec_start()[0])
-        self.assertNotIn("Keep port 80 open", out)
-        self.log.unlink()
+        self.assertNotIn("port 80", out)
+        self.assertEqual(self.certbot_calls(), [])
+        # A private one, with --letsencrypt: Let's Encrypt could never reach it.
         self.unit.unlink()
-        self.server_run(self.PUBLIC, before=self.le_before(tty="y"))
-        self.assertEqual(len(self.certbot_calls()), 1)
-        self.assertIn("--tls-cert", self.exec_start()[0])
-
-    def test_a_private_address_is_never_asked_about_and_the_flag_says_why_not(self):
-        self.certbot()
-        for url in ("https://192.168.1.20:9443", "https://100.101.102.103:9443", "https://desk.local:9443",
-                    "https://[fd00::5]:9443", "https://127.0.0.1:9443"):
-            self.log.unlink(missing_ok=True)
-            self.unit.unlink(missing_ok=True)
-            self.server_run(f"--listen 10.0.0.5:9443 --public-url {url}", before=self.le_before(tty="y"))
-            self.assertFalse([a for a in self.actions() if "Encrypt" in a], self.actions())
-            self.assertEqual(self.certbot_calls(), [])
-        self.unit.unlink()
-        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://192.168.1.20:9443 --letsencrypt",
-                              before=self.le_before())
-        self.assertIn("Let's Encrypt cannot reach 192.168.1.20", out)
+        self.binary.unlink()
+        self.log.unlink()
+        out = self.server_run("--listen 10.0.0.250:9443 --public-url https://10.0.0.250:9443 --letsencrypt",
+                              before=self.le_before(), version=self.CLEARS)
+        self.assertIn("Let's Encrypt cannot reach 10.0.0.250 from the internet, so the server keeps its own certificate, "
+                      "which phones on this network accept.", out)
+        self.assertNotIn("--tls", self.exec_start()[0])
         self.assertEqual(self.certbot_calls(), [])
 
-    def test_a_refused_certificate_says_to_open_port_80_and_the_install_carries_on(self):
-        self.certbot(exit_code=1)
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        self.assertIn("most often port 80 is closed. Open TCP port 80 to the internet", out)
-        self.assertIn("run the installer again with --letsencrypt", out)
-        self.assertNotIn("--tls", self.exec_start()[0])
-        actions = self.actions()
-        self.assertTrue(any("systemctl restart hotline" in a for a in actions), actions)
-        self.assertFalse([a for a in actions if "RENEWED_LINEAGE" in a], actions)
-        self.assertNotIn("Keep port 80 open", out)
+    def files_installed(self, tls):
+        """A server whose unit serves certificate files of its own (an earlier installer's certbot, or by hand)."""
+        self.server_install("0.53.0-beta.6")
+        self.unit.write_text((self.PACKAGING / "hotline.service").read_text().replace(
+            "--listen 192.0.2.10:9443 --public-url https://desk.example:9443",
+            f"--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443 --tls-cert {tls}/fullchain.pem --tls-key {tls}/privkey.pem"))
+        return self.unit.read_text()
 
-    def test_an_old_certbot_is_named_and_never_asked_for_an_ip_certificate(self):
-        self.certbot(ip_capable=False)
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        self.assertIn("cannot get a certificate for an IP address (that needs certbot 5.3 or later)", out)
-        self.assertEqual(self.certbot_calls(), [])
-        self.assertNotIn("--tls", self.exec_start()[0])
-
-    def test_a_rerun_keeps_the_certificate_and_never_adds_it_twice(self):
+    def test_certificate_files_a_unit_names_are_left_as_they_are_and_are_the_persons_to_renew(self):
         self.certbot()
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        served = self.exec_start()
-        installed = self.unit.read_text()
-        for args in ("", "--no-letsencrypt", "--letsencrypt", "--letsencrypt " + self.PUBLIC):
-            self.log.unlink(missing_ok=True)
-            self.unit.write_text(installed)
-            self.server_run(args, unit_exists=False, hotline_exists=True, before=self.le_before(tty="y"))
-            self.assertEqual(self.exec_start(), served, args)
-            self.assertEqual(self.exec_start()[0].count("--tls-cert"), 1)
-            self.assertFalse([a for a in self.actions() if a.startswith("PROMPT")], args)
-            calls = self.certbot_calls()
-            if "--letsencrypt" in args.split():
-                # certbot itself keeps a certificate that is not due (--keep-until-expiring),
-                # and a kept certificate's renewal is rehearsed all the same.
-                self.assertEqual(len(calls), 1, args)
-                self.assertIn("--keep-until-expiring", calls[0])
-                self.assertEqual(self.rehearsals(), [self.REHEARSAL], args)
-            else:
-                self.assertEqual(calls, [], args)
-        # A new address for the server keeps the certificate flags too.
-        self.unit.write_text(installed)
-        self.log.unlink()
-        self.server_run("--listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443", hotline_exists=True,
-                        before=self.le_before())
-        self.assertTrue(self.exec_start()[0].endswith(self.TLS_FLAGS.format(tls=self.root / "tls")))
-
-    ME = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
-
-    def lineage(self):
-        """certbot's folder for the hotline certificate, with one in it."""
-        lineage = self.root / "letsencrypt/live/hotline"
-        lineage.mkdir(parents=True, exist_ok=True)
-        (lineage / "fullchain.pem").write_text("CERT\n")
-        (lineage / "privkey.pem").write_text("KEY\n")
-        return lineage
-
-    def run_hook(self, said, lineage=None, install=None, **env):
-        """Runs the deploy hook the installer wrote, as certbot would, where systemctl show answers
-        `said` (None: it fails), runuser runs what it is given, and `install` (a shell body) stands
-        in for install(1) when given. Returns the run, with every systemctl call in self.calls."""
-        hookbin = self.root / "hookbin"
-        hookbin.mkdir(exist_ok=True)
-        self.calls = self.root / "systemctl-calls"
-        self.calls.unlink(missing_ok=True)
-        answer = "exit 1" if said is None else f"printf '%s\\n' {shlex.quote(said)}"
-        tools = {"systemctl": f'echo "$*" >>{shlex.quote(str(self.calls))}; [ "$1" = show ] || exit 0; {answer}',
-                 "runuser": 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"'}
-        if install:
-            tools["install"] = install
-        for name, body in tools.items():
-            (hookbin / name).write_text(f"#!/bin/sh\n{body}\n")
-            (hookbin / name).chmod(0o755)
-        if not install:
-            (hookbin / "install").unlink(missing_ok=True)
-        return subprocess.run(["sh", str(self.root / "hook")], capture_output=True, text=True,
-                              env={**os.environ, "PATH": f"{hookbin}:/usr/bin:/bin",
-                                   "RENEWED_LINEAGE": str(lineage or self.lineage()), **env})
-
-    def test_the_deploy_hook_hands_a_renewal_to_the_desk_whole_and_private(self):
-        self.certbot()
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        ran = self.run_hook(f"User={self.ME}\nNeedDaemonReload=no")
-        self.assertEqual(ran.returncode, 0, ran.stderr)
-        tls = self.root / "tls"
-        self.assertEqual((tls / "fullchain.pem").read_text(), "CERT\n")
-        self.assertEqual((tls / "privkey.pem").read_text(), "KEY\n")
-        self.assertEqual(tls.stat().st_mode & 0o777, 0o700)
-        for name in ("fullchain.pem", "privkey.pem"):
-            self.assertEqual((tls / name).stat().st_mode & 0o777, 0o600)
-        self.assertEqual(sorted(p.name for p in tls.iterdir()), ["fullchain.pem", "privkey.pem"])
-        # Another certificate's renewal is none of its business.
-        (self.root / "letsencrypt/live/hotline/fullchain.pem").write_text("OTHER\n")
-        self.run_hook(f"User={self.ME}\nNeedDaemonReload=no", lineage=self.root / "elsewhere")
-        self.assertEqual((tls / "fullchain.pem").read_text(), "CERT\n")
-
-    def owner_run(self, args, hotline_exists=False, before=""):
-        """A first certbot install; the hook as written, and where in the actions each step came."""
-        self.certbot()
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt {args}", hotline_exists=hotline_exists,
-                              before=self.le_before() + before)
-        actions = self.actions()
-        certonly = next(i for i, a in enumerate(actions) if a.startswith("CERTBOT certonly"))
-        hook = next(i for i, a in enumerate(actions) if "hotline-hook" in a)
-        return out, (self.root / "hook").read_text(), actions, min(certonly, hook)
-
-    def test_certbots_key_goes_to_the_login_user_chosen_made_ready_before_certbot_runs(self):
-        out, hook, actions, first = self.owner_run("--user agent")
-        self.assertLess(actions.index(f"install -d -o agent -g agentgroup -m 0700 {self.room}"), first)
-        # The unit is in place and read by systemd before certbot runs, and the hook names nobody.
-        self.assertLess(actions.index("systemctl daemon-reload"), first)
-        self.assertNotIn('"agent"', hook)
-        self.assertNotIn('"hotline"', hook)
-        self.assertFalse([a for a in actions if a.startswith("useradd")], actions)
-        # The key is read as that user before the unit is given it.
-        tls = self.root / "tls"
-        check = actions.index(f"runuser -u agent -- test -r {tls}/privkey.pem")
-        self.assertLess(next(i for i, a in enumerate(actions) if "RENEWED_LINEAGE" in a), check)
-        self.assertIn("--tls-cert", self.exec_start()[0])
-        self.assertIn("User=agent", self.unit.read_text().splitlines())
-
-    def test_certbots_key_goes_to_a_hotline_account_made_first_on_a_clean_host(self):
-        out, hook, actions, first = self.owner_run("--user hotline")
-        self.assertLess(next(i for i, a in enumerate(actions) if a.startswith("useradd --system")), first)
-        self.assertIn(f"runuser -u hotline -- test -r {self.root}/tls/privkey.pem", actions)
-        self.assertIn("--tls-cert", self.exec_start()[0])
-
-    def test_a_hotline_user_already_here_never_gets_the_key_of_a_desk_run_as_someone_else(self):
-        out, hook, actions, first = self.owner_run("--user agent", hotline_exists=True)
-        self.assertIn(f"runuser -u agent -- test -r {self.root}/tls/privkey.pem", actions)
-        self.assertFalse([a for a in actions if a.startswith("useradd") or "-u hotline" in a], actions)
-
-    def test_a_key_the_desks_user_cannot_read_leaves_the_server_its_own_certificate(self):
-        before = self.le_before().replace('        */certbot | ufw', '        runuser) echo "$*" >>"$LOG"; return 1 ;;\n        */certbot | ufw')
-        self.certbot()
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt --user agent", before=before)
-        self.assertIn(f"The certificate was copied to {self.root}/tls, but agent cannot read its key there, "
-                      "so the server keeps its own certificate.", out)
-        self.assertNotIn("--tls", self.exec_start()[0])
-        # A user whose name the hook cannot carry plainly gets no certbot at all.
-        self.unit.unlink()
-        self.log.unlink()
-        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + "pick_user() { run_user=Agent.Smith; }")
-        self.assertIn("Agent.Smith is not a plain user name", out)
-        self.assertEqual(self.certbot_calls(), [])
-        self.assertNotIn("--tls", self.exec_start()[0])
-
-    def certbot_rerun(self, before, success=True):
-        """A re-run asking for certbot's certificate on a server installed on 9443; its output."""
-        self.certbot()
-        self.server_run(self.PUBLIC, version=self.CLEARS, before=self.le_before())
-        self.installed = self.unit.read_text()
-        self.log.unlink()
-        return self.server_run("--letsencrypt", hotline_exists=True, version=self.CLEARS, before=self.le_before() + before,
-                               success=success)
-
-    def test_a_rerun_gives_certbots_key_to_the_user_systemd_runs_the_desk_as_and_no_other(self):
-        # systemd's User, from a drop-in say, never the unit file's or a guessed hotline.
-        self.certbot_rerun("SYSTEMD_USER=agent\n")
-        self.assertIn(f"runuser -u agent -- test -r {self.root}/tls/privkey.pem", self.actions())
-        self.assertFalse([a for a in self.actions() if "-u hotline" in a], self.actions())
-        self.assertEqual(len(self.certbot_calls()), 1)
-        # A User change waiting for daemon-reload, or no User at all.
-        for before, reason in (("SYSTEMD_RELOAD=yes\nSYSTEMD_USER=agent\n", "systemd has not read the unit again since it changed"),
-                               ("SYSTEMD_USER=\n", "systemd runs the desk as root")):
-            self.unit.unlink()
-            (self.root / "hook").unlink(missing_ok=True)
-            out = self.certbot_rerun(before, success=False)
-            self.assertIn(f"systemd cannot run the hotline unit as it is ({reason}), so nothing was changed", out)
-            self.assertNotIn("is running", out)
-            self.assertEqual(self.actions(), [])
-            self.assertFalse((self.root / "hook").exists())
-            self.assertEqual(self.unit.read_text(), self.installed)
-
-    def test_a_hook_that_cannot_be_put_in_place_leaves_no_old_one_and_certbot_is_never_run(self):
+        installed = self.files_installed("/etc/hotline/tls")
         hook = self.root / "letsencrypt/renewal-hooks/deploy/hotline"
-        for failing in ("*hotline-hook*", "*renewal-hooks/deploy"):
-            hook.parent.mkdir(parents=True, exist_ok=True)
-            hook.write_text("#!/bin/sh\ninstall -o \"someone-else\" -m 0600 \"$RENEWED_LINEAGE/privkey.pem\" /tmp/key\n")
+        hook.parent.mkdir(parents=True)
+        hook.write_text("#!/bin/sh\n")
+        for args in ("", "--no-letsencrypt", "--node"):
             self.log.unlink(missing_ok=True)
-            self.unit.unlink(missing_ok=True)
-            self.certbot()
-            before = self.le_before().replace("        install) case \"$*\" in\n",
-                                              f"        install) case \"$*\" in\n            {failing}) return 1 ;;\n")
-            before = before.replace("        sed) \"$@\" ;;\n", "        sed) \"$@\" ;;\n        rm) \"$@\" ;;\n")
-            out = self.server_run(f"{self.PUBLIC} --letsencrypt --user agent", before=before, success=False)
-            self.assertIn("certbot's deploy hook could not be put in place, so certbot was not run and no hotline hook is left", out)
-            self.assertEqual(self.certbot_calls(), [])
-            self.assertFalse(hook.exists(), failing)
-            self.assertFalse(self.unit.exists())
+            out = self.server_run(args, hotline_exists=True, before=self.le_before())
+            self.assertEqual(self.unit.read_text(), installed, args)
+            self.assertEqual(out.count("The certificate files this server's unit names (--tls-cert and --tls-key) are yours "
+                                       "to renew; see https://hotline.dev/docs/server/install/#a-certificate-of-your-own\n"), 1, args)
+            self.assertEqual(self.certbot_calls(), [], args)
+            self.assertEqual(hook.read_text(), "#!/bin/sh\n")
+            self.assertIn("systemctl restart hotline", self.actions())
+        # A new address keeps them, once, in the form the installer writes.
+        self.server_run("--listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443", hotline_exists=True, before=self.le_before())
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443"
+            + self.TLS_FLAGS.format(tls="/etc/hotline/tls")])
 
     def test_an_up_to_date_server_is_installed_again_for_a_certificate_or_node(self):
         self.server_install("0.26.0")
@@ -1260,107 +988,6 @@ as_root() {{
             out = self.run_shell(f"main --server --version 0.26.0 --yes {args}")
             self.assertEqual(self.actions(), ["INSTALL"] if installs else [], args)
             self.assertEqual("Already up to date" in out, not installs, args)
-
-    def test_the_hook_asks_systemd_who_runs_the_desk_and_starts_nothing(self):
-        self.certbot()
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        hook = (self.root / "hook").read_text()
-        self.assertNotIn("--version", hook)
-        self.assertNotIn("HOTLINE_INSTALLING", INSTALL.read_text())
-        ran = self.run_hook(f"User={self.ME}\nNeedDaemonReload=no")
-        self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual(ran.stderr, "")
-        # systemd is only ever asked who runs the desk; nothing is started.
-        self.assertEqual(self.calls.read_text(), "show -p User,NeedDaemonReload hotline\n")
-
-    def test_certbot_is_only_for_a_release_that_reads_a_renewed_certificate_itself(self):
-        # A desk before 0.53.0-beta.7 reads its certificate only at start, and the hook starts nothing.
-        refused = ("a certificate from Let's Encrypt through certbot needs Hotline 0.53.0-beta.7 or later, which serves a "
-                   "renewed certificate without a restart, and {version} is not, so nothing was changed")
-        self.certbot()
-        for version in ("0.53.0-beta.6", "0.52.1", "0.26.0"):
-            self.log.unlink(missing_ok=True)
-            self.unit.unlink(missing_ok=True)
-            self.binary.unlink(missing_ok=True)
-            out = self.server_run(f"{self.PUBLIC} --letsencrypt", version=version, before=self.le_before(), success=False)
-            self.assertIn(refused.format(version=version), out)
-            self.assertEqual(self.actions(), [])
-            self.assertFalse(self.unit.exists())
-        # A server certbot serves is not moved to such a release, however the run is asked.
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        installed = self.unit.read_text()
-        self.assertIn("--tls-cert", installed)
-        for args in ("", "--letsencrypt", "--no-letsencrypt", "--listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443"):
-            self.log.unlink(missing_ok=True)
-            out = self.server_run(args, hotline_exists=True, version="0.52.1", before=self.le_before(), success=False)
-            self.assertIn(refused.format(version="0.52.1"), out)
-            self.assert_refused_unchanged(out, installed)
-        # Without certbot such a release installs as before, and from 0.53.0-beta.7 certbot is offered.
-        self.unit.unlink()
-        self.binary.unlink()
-        self.log.unlink(missing_ok=True)
-        self.server_run(self.PUBLIC, version="0.52.1", before=self.le_before())
-        self.assertNotIn("--tls", self.exec_start()[0])
-        for version in ("0.53.0-beta.7", "0.53.0-beta.12", "0.53.0", "0.54.0-beta.1", "1.0.0"):
-            self.log.unlink(missing_ok=True)
-            self.unit.unlink()
-            self.server_run(f"{self.PUBLIC} --letsencrypt", version=version, before=self.le_before())
-            self.assertEqual(len(self.certbot_calls()), 1, version)
-
-    OLD_HOOK = '#!/bin/sh\ninstall -o "someone-else" -m 0600 "$RENEWED_LINEAGE/privkey.pem" /tmp/key\n'
-
-    def test_a_rerun_puts_the_current_hook_in_place_of_one_for_another_user_and_it_copies_to_the_user_systemd_names(self):
-        self.certbot()
-        self.server_run(self.PUBLIC + " --letsencrypt", version=self.CLEARS, before=self.le_before())
-        hook = self.root / "letsencrypt/renewal-hooks/deploy/hotline"
-        current = hook.read_text()
-        # A hook an older installer wrote for the user the desk ran as then; the desk now runs as agent.
-        hook.write_text(self.OLD_HOOK)
-        self.log.unlink()
-        self.server_run("", hotline_exists=True, version=self.CLEARS, before=self.le_before() + "SYSTEMD_USER=agent\n")
-        self.assertEqual(self.certbot_calls(), [])
-        self.assertEqual(hook.read_text(), current)
-        # At each renewal the hook asks systemd, and copies to that user alone.
-        copies = self.root / "copies"
-        install = (f'echo "$*" >>{shlex.quote(str(copies))}\n'
-                   'while [ "${1#-}" != "$1" ]; do case "$1" in -d) dir=1; shift ;; *) shift 2 ;; esac; done\n'
-                   'if [ -n "${dir:-}" ]; then mkdir -p "$1"; else cp "$1" "$2"; fi')
-        ran = self.run_hook("User=agent\nNeedDaemonReload=no", install=install)
-        self.assertEqual(ran.returncode, 0, ran.stderr)
-        owners = re.findall(r"-o (\S+)", copies.read_text())
-        self.assertEqual(owners, ["agent"] * 3)
-        self.assertEqual((self.root / "tls/privkey.pem").read_text(), "KEY\n")
-        # Where systemd cannot say for sure, it copies nothing, keeps what is there, fails and says so once.
-        (self.root / "tls/privkey.pem").write_text("OLD KEY\n")
-        for said in ("User=agent\nNeedDaemonReload=yes", "User=\nNeedDaemonReload=no", "NeedDaemonReload=no",
-                     "User=agent", "User=Agent.Smith\nNeedDaemonReload=no", None):
-            copies.unlink(missing_ok=True)
-            ran = self.run_hook(said, install=install)
-            self.assertNotEqual(ran.returncode, 0, said)
-            self.assertFalse(copies.exists(), said)
-            self.assertEqual((self.root / "tls/privkey.pem").read_text(), "OLD KEY\n")
-            self.assertEqual(len(ran.stderr.strip().splitlines()), 1, ran.stderr)
-            self.assertIn("so the renewed certificate was not copied", ran.stderr)
-        # Once the unit no longer serves certbot's certificate, a re-run takes the hook out.
-        self.log.unlink()
-        self.unit.write_text(self.unit.read_text().replace(self.TLS_FLAGS.format(tls=self.root / "tls"), ""))
-        self.server_run("", hotline_exists=True, version=self.CLEARS, before=self.le_before() + "SYSTEMD_USER=agent\n")
-        self.assertFalse(hook.exists())
-
-    def test_a_certbot_setup_that_stops_early_leaves_no_hook_from_before(self):
-        hook = self.root / "letsencrypt/renewal-hooks/deploy/hotline"
-        for before in ("pick_user() { run_user=Agent.Smith; }\n", "rm -f \"$BIN/certbot\"\n"):
-            self.log.unlink(missing_ok=True)
-            self.unit.unlink(missing_ok=True)
-            self.certbot()
-            if "certbot" in before:
-                (self.bin / "certbot").unlink()
-            hook.parent.mkdir(parents=True, exist_ok=True)
-            hook.write_text(self.OLD_HOOK)
-            out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + before.replace("rm -f \"$BIN/certbot\"", ":"))
-            self.assertEqual(self.certbot_calls(), [], out)
-            self.assertFalse(hook.exists(), before)
-            self.assertNotIn("--tls", self.exec_start()[0])
 
     def test_addresses_are_sorted_into_what_lets_encrypt_can_reach(self):
         cases = {
@@ -1383,70 +1010,30 @@ as_root() {{
         body = "".join(f'h=$(url_host {shlex.quote(url)}); echo "$h $(address_kind "$h")"\n' for url in cases)
         self.assertEqual(self.run_shell(body).splitlines(), list(cases.values()))
 
-    def find_certbot(self, kind, candidate, managers=("apt-get",), snap=False):
-        """The real find_certbot on a machine with no certbot, with what its packages would offer."""
-        for manager in self.MANAGERS:
-            (self.bin / manager).unlink(missing_ok=True)
-        for manager in managers:
-            self.stub(manager, "exit 0")
-        self.stub("apt-cache", f'echo "  Installed: (none)"; echo "  Candidate: {candidate}"')
-        if snap:
-            self.stub("snap", "exit 0")
-        return self.run_shell(f'''
-as_root() {{ echo "$*" >>"$LOG"; }}
-find_certbot {kind} && echo "FOUND $certbot" || echo NONE
-''', path=f"{self.bin}:{self.system_without_managers()}")
-
-    def test_certbot_comes_from_snap_else_a_package_new_enough_for_the_address(self):
-        # A name, since this test's snap puts no certbot in /snap/bin for --help to answer.
-        out = self.find_certbot("name", "2.9.0-1", snap=True)
-        self.assertIn("FOUND /snap/bin/certbot", out)
-        self.assertEqual(self.actions(), ["snap install --classic certbot"])
-        self.log.unlink()
-        out = self.find_certbot("ip", "2.9.0-1")
-        self.assertIn("certbot package is 2.9.0, and a certificate for an IP address needs 5.3 or later", out)
-        self.assertIn("NONE", out)
-        self.assertEqual(self.actions(), ["apt-get update -q"])
-        self.log.unlink()
-        self.find_certbot("name", "2.9.0-1")
-        self.assertIn("env DEBIAN_FRONTEND=noninteractive apt-get install -y certbot", self.actions())
-        self.log.unlink()
-        self.find_certbot("ip", "1:5.12.0-1")
-        self.assertIn("env DEBIAN_FRONTEND=noninteractive apt-get install -y certbot", self.actions())
-
-    def test_without_a_packaged_or_snap_timer_one_renews_twice_a_day(self):
-        out = self.run_shell(f'''
-systemctl() {{ [ "$1" = cat ] && [ "$2" = certbot-renew.timer ]; }}
-as_root() {{ echo "$*" >>"$LOG"; }}
-renewal_timer
-systemctl() {{ return 1; }}
-work={shlex.quote(str(self.root))}
-certbot=/usr/bin/certbot
-renewal_timer
-cat "$work/hotline-certbot.timer" "$work/hotline-certbot.service"
-''')
-        actions = self.actions()
-        self.assertEqual(actions[0], "systemctl enable --now certbot-renew.timer")
-        self.assertIn("systemctl enable --now hotline-certbot.timer", actions)
-        self.assertIn("OnCalendar=*-*-* 00,12:00:00", out)
-        self.assertIn("ExecStart=/usr/bin/certbot -q renew", out)
-
-    # -- a private address for phones and other desks ---------------------------
+    # -- how phones and other desks reach the server: one question -------------
 
     PRIVATE = "--listen 10.0.0.250:9443 --public-url https://10.0.0.250:9443"
     WARNING = ("Phones and other desks will reach this server at https://10.0.0.250:9443.\n"
                "That address only works on this network, or over a VPN into it.\n"
                "If that is how you will connect, keep it.\n")
+    QUESTION = ("How will phones and other desks reach this server?\n"
+                "  1. Directly, at a public IP or hostname\n"
+                "  2. Through a tunnel or reverse proxy\n"
+                "  3. Only on this network or over a VPN\n")
+    TUNNEL = ("Point the tunnel or proxy at https://127.0.0.1:9443: it must connect over HTTPS and\n"
+              "accept the server's own certificate. No port needs opening.\n")
 
-    def address_run(self, args, answers=(), tty=True, **kwargs):
-        """server() where each address question gets the next of `answers` ("" is Enter) and every other question no."""
+    def address_run(self, args, answers=(), tty=True, choose="", **kwargs):
+        """server() where the question how phones reach the server gets `choose` ("" is Enter), each
+        address question the next of `answers` ("" is Enter), and every other question no."""
         queue = self.root / "answers"
         queue.write_text("".join(f"{a}\n" for a in answers))
         q = shlex.quote(str(queue))
         before = f'''ask() {{
     echo "PROMPT $1 [$2]" >>"$LOG"
     case "$1" in
-        Address*) answer=$(sed -n 1p {q}); sed -i.x 1d {q}; [ -n "$answer" ] || answer=$2 ;;
+        Choose*) answer={shlex.quote(choose) if choose else '$2'} ;;
+        Address*|Public*) answer=$(sed -n 1p {q}); sed -i.x 1d {q}; [ -n "$answer" ] || answer=$2 ;;
         *) answer=n ;;
     esac
 }}
@@ -1456,27 +1043,36 @@ cat "$work/hotline-certbot.timer" "$work/hotline-certbot.service"
         return self.server_run(args, before=before, **kwargs)
 
     def address_prompts(self):
-        return [a for a in self.actions() if a.startswith("PROMPT Address")]
+        return [a for a in self.actions() if a.startswith(("PROMPT Address", "PROMPT Public"))]
+
+    def choose_prompts(self):
+        return [a for a in self.actions() if a.startswith("PROMPT Choose")]
 
     def public_url(self):
         return self.exec_start()[0].split("--public-url ")[1].split(" ")[0]
 
-    def test_a_private_address_is_explained_and_enter_keeps_it(self):
-        out = self.address_run(self.PRIVATE, [""])
-        self.assertIn(self.WARNING + "\nTo connect from anywhere, the server needs an address the internet\n"
-                      "can reach: a public IP that does not change, or a hostname.\n", out)
-        self.assertEqual(self.address_prompts(), ["PROMPT Address for phones and other desks [10.0.0.250]"])
+    def test_a_private_address_is_explained_and_the_one_question_suggests_this_network(self):
+        out = self.address_run(self.PRIVATE)
+        self.assertIn(self.WARNING + "\n" + self.QUESTION, out)
+        self.assertEqual(self.choose_prompts(), ["PROMPT Choose 1, 2 or 3 [3]"])
+        self.assertEqual(self.address_prompts(), [])
         self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
+        self.assertNotIn("--tls", self.exec_start()[0])
         self.assertFalse([a for a in self.actions() if "Encrypt" in a], self.actions())
+        self.assertIn("Open the port for your phones and other desks and nothing else.", out)
 
-    def test_a_public_ip_typed_for_a_private_one_keeps_the_port_and_is_offered_a_certificate(self):
-        self.address_run(self.PRIVATE, ["5.6.7.8"])
+    def test_directly_at_a_public_ip_typed_for_a_private_one_keeps_the_port(self):
+        out = self.address_run(self.PRIVATE, ["5.6.7.8"], choose="1")
+        self.assertIn(self.QUESTION, out)
+        self.assertIn("To connect from anywhere, the server needs an address the internet\n"
+                      "can reach: a public IP that does not change, or a hostname.\n", out)
         self.assertEqual(self.public_url(), "https://5.6.7.8:9443")
         self.assertIn("--listen 10.0.0.250:9443 ", self.exec_start()[0])
         prompts = [a for a in self.actions() if a.startswith("PROMPT")]
-        address = prompts.index("PROMPT Address for phones and other desks [10.0.0.250]")
-        certificate = next(i for i, a in enumerate(prompts) if a.startswith("PROMPT Get a free Let's Encrypt certificate for 5.6.7.8?"))
-        self.assertLess(address, certificate)
+        self.assertLess(prompts.index("PROMPT Choose 1, 2 or 3 [3]"),
+                        prompts.index("PROMPT Address for phones and other desks [10.0.0.250]"))
+        # Let's Encrypt checks only 443, so on 9443 the server keeps its own, and says so in one sentence.
+        self.assertIn(f"Let's Encrypt checks only port 443, so on port 9443 the server keeps its own certificate, {self.REFUSED}.", out)
 
     def test_a_hostname_or_ipv6_address_takes_the_private_ones_place_with_its_path(self):
         for typed, url in (("desk.hotline-test.net", "https://desk.hotline-test.net:9443/room"),
@@ -1484,55 +1080,130 @@ cat "$work/hotline-certbot.timer" "$work/hotline-certbot.service"
                            ("2606:4700::1111", "https://[2606:4700::1111]:9443/room")):
             self.log.unlink(missing_ok=True)
             self.unit.unlink(missing_ok=True)
-            self.address_run("--listen 10.0.0.250:9443 --public-url https://10.0.0.250:9443/room", [typed])
+            self.address_run("--listen 10.0.0.250:9443 --public-url https://10.0.0.250:9443/room", [typed], choose="1")
             self.assertEqual(self.public_url(), url, typed)
 
     def test_something_that_is_not_a_public_address_is_asked_for_once_more_then_the_private_one_is_kept(self):
-        out = self.address_run(self.PRIVATE, ["not a host!", "192.168.1.9"])
+        out = self.address_run(self.PRIVATE, ["not a host!", "192.168.1.9"], choose="1")
         self.assertEqual(len(self.address_prompts()), 2)
         self.assertIn("not a host! is not a public IP address or hostname; try again, or press Enter to keep 10.0.0.250.", out)
         self.assertIn("192.168.1.9 is not a public IP address or hostname; keeping 10.0.0.250.", out)
         self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
         self.log.unlink()
         self.unit.unlink()
-        self.address_run(self.PRIVATE, ["desk|x", "5.6.7.8"])
+        self.address_run(self.PRIVATE, ["desk|x", "5.6.7.8"], choose="1")
         self.assertEqual(self.public_url(), "https://5.6.7.8:9443")
+
+    def test_an_answer_that_is_not_1_2_or_3_is_asked_once_more_then_refused_before_any_change(self):
+        out = self.address_run(self.PRIVATE, choose="y", success=False)
+        self.assertEqual(self.choose_prompts(), ["PROMPT Choose 1, 2 or 3 [3]"] * 2)
+        self.assertIn("y is not 1, 2 or 3; try again, or press Enter for 3.", out)
+        self.assertIn("y is not 1, 2 or 3, so nothing was changed", out)
+        self.assertEqual([a for a in self.actions() if not a.startswith("PROMPT")], [])
+        self.assertFalse(self.unit.exists())
 
     def test_without_a_terminal_a_private_address_is_explained_and_left_as_it_is(self):
         out = self.address_run(self.PRIVATE, tty=False)
         self.assertIn(self.WARNING + "To connect from anywhere, pass --public-url with a public IP that does not change, or a hostname.\n", out)
+        self.assertNotIn("How will phones", out)
         self.assertEqual(self.address_prompts(), [])
         self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
 
-    def test_a_public_address_is_never_questioned_even_when_the_server_listens_on_a_private_one(self):
+    def test_a_public_address_is_never_warned_about_and_the_question_suggests_directly(self):
         for url in ("https://5.6.7.8:9443", "https://desk.hotline-test.net:9443"):
             self.log.unlink(missing_ok=True)
             self.unit.unlink(missing_ok=True)
             out = self.address_run(f"--listen 10.0.0.5:9443 --public-url {url}", ["9.9.9.9"])
+            self.assertEqual(self.choose_prompts(), ["PROMPT Choose 1, 2 or 3 [1]"])
             self.assertEqual(self.address_prompts(), [])
             self.assertNotIn("only works on this network", out)
             self.assertEqual(self.public_url(), url)
 
-    def test_loopback_and_a_rerun_that_sets_no_address_are_not_questioned(self):
+    def test_loopback_is_not_warned_about_and_a_rerun_is_never_asked(self):
         out = self.address_run("--listen 127.0.0.1:9443 --public-url https://127.0.0.1:9443", ["5.6.7.8"])
         self.assertEqual(self.address_prompts(), [])
+        self.assertEqual(self.choose_prompts(), ["PROMPT Choose 1, 2 or 3 [3]"])
         self.assertNotIn("only works on this network", out)
         self.unit.write_text(self.unit.read_text().replace("127.0.0.1", "10.0.0.250"))
+        for args in ("", "--listen 10.0.0.250:9444 --public-url https://10.0.0.250:9444"):
+            self.log.unlink()
+            out = self.address_run(args, ["5.6.7.8"], choose="2", hotline_exists=True)
+            self.assertEqual(self.address_prompts(), [], args)
+            self.assertEqual(self.choose_prompts(), [], args)
+            self.assertNotIn("--tls", self.exec_start()[0])
+        self.assertEqual(self.public_url(), "https://10.0.0.250:9444")
+        self.assertIn("only works on this network", out)
+
+    def test_through_a_tunnel_or_proxy_the_desk_listens_on_loopback_with_its_own_certificate(self):
+        out = self.fresh_run("5.6.7.8", ["https://desk.hotline-test.net"], choose="2")
+        self.assertEqual(self.prompts(), [
+            "PROMPT Give teammates without a computer a web browser? It installs WebKitGTK and Xvfb, about 500 MB. y/n [n]",
+            "PROMPT Phones and other desks connect to [https://5.6.7.8]",
+            "PROMPT Choose 1, 2 or 3 [1]",
+            "PROMPT Public address the tunnel or proxy serves [https://5.6.7.8]",
+            "PROMPT Listen on [127.0.0.1:9443]",
+            "PROMPT Install Node.js now? y/n [y]"])
+        self.assertIn("\nThe tunnel or proxy reaches the server on this machine, at 127.0.0.1, which nothing\n"
+                      "else can; for one on another machine, give this machine's own address.\n", out)
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 127.0.0.1:9443 --public-url https://desk.hotline-test.net --tls self"])
+        self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+        self.assertIn("\n" + self.TUNNEL, out)
+        for unsaid in ("Subscriber", "The one thing left", "Open the port", "port 80"):
+            self.assertNotIn(unsaid, out)
+        # A re-run keeps it, asking nothing.
         self.log.unlink()
-        out = self.address_run("", ["5.6.7.8"], hotline_exists=True)
-        self.assertEqual(self.address_prompts(), [])
-        self.assertEqual(self.public_url(), "https://10.0.0.250:9443")
+        served = self.unit.read_text()
+        out = self.server_run("", hotline_exists=True, before=self.le_before(tty="y"), version=self.CLEARS)
+        self.assertEqual(self.unit.read_text(), served)
+        self.assertEqual(self.prompts(), [])
+
+    def test_reach_flags_say_how_without_a_terminal_and_only_on_a_first_install(self):
+        out = self.server_run("--reach proxy --listen 127.0.0.1:9443 --public-url https://desk.hotline-test.net",
+                              version=self.CLEARS)
+        self.assertEqual(self.exec_start(), [
+            "ExecStart=/usr/local/bin/hotline serve --store file --listen 127.0.0.1:9443 --public-url https://desk.hotline-test.net --tls self"])
+        self.assertIn(self.TUNNEL, out)
+        # --reach private takes a public address as it is, and says nothing of certificates.
+        self.unit.unlink()
+        self.binary.unlink()
+        out = self.server_run(f"--reach private {self.BUILTIN}", version=self.CLEARS)
+        self.assertNotIn("--tls", self.exec_start()[0])
+        self.assertNotIn("Let's Encrypt", out)
+        self.assertNotIn("only works on this network", out)
+        self.assertIn("Open the port for your phones and other desks and nothing else.", out)
+        # --reach direct at a terminal is not asked again.
+        self.unit.unlink()
+        self.binary.unlink()
+        self.log.unlink()
+        self.address_run(f"--reach direct {self.PRIVATE}", choose="3", version=self.CLEARS)
+        self.assertEqual(self.choose_prompts(), [])
+        # Refused before any change: a bad value, --letsencrypt with another way, and a re-run.
+        for args, said in (("--reach vpn", "--reach needs direct, proxy or private"),
+                           (f"--reach proxy --letsencrypt {self.BUILTIN}",
+                            "--letsencrypt is for a server phones and other desks reach directly, not with --reach proxy"),
+                           (f"--reach private --letsencrypt {self.BUILTIN}", "not with --reach private")):
+            self.log.unlink(missing_ok=True)
+            out = self.server_run(args, hotline_exists=True, success=False, version=self.CLEARS)
+            self.assertIn(said, out)
+            self.assertEqual(self.actions(), [], args)
+        installed = self.unit.read_text()
+        out = self.server_run("--reach proxy", hotline_exists=True, success=False, version=self.CLEARS)
+        self.assertIn("--reach is for a first install", out)
+        self.assertEqual(self.unit.read_text(), installed)
+        self.assertFalse([a for a in self.actions() if "restart" in a], self.actions())
 
     # -- Let's Encrypt from the server itself, on port 443 ----------------------
 
     BUILTIN = "--listen 10.0.0.5:443 --public-url https://5.6.7.8"
     CAPABILITY = "AmbientCapabilities=CAP_NET_BIND_SERVICE"
 
-    def fresh_run(self, guess, answers=(), in_use=False, consent="y", **kwargs):
+    def fresh_run(self, guess, answers=(), in_use=False, consent="y", choose="", **kwargs):
         """A first install at a terminal, without --yes, on a machine whose own address is `guess`
         and on a release that gets its own certificate: Listen on and Phones and other desks take
-        their suggestion, each Address question the next of `answers` ("" is Enter), Let's
-        Encrypt's question `consent`, every other question no. `in_use` has something on 443."""
+        their suggestion, how they reach it `choose` ("" is Enter), each Address or tunnel question
+        the next of `answers` ("" is Enter), Let's Encrypt's question `consent`, every other
+        question no. `in_use` has something on 443."""
         self.certbot()
         if in_use:
             self.stub("ss", 'echo "LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*"')
@@ -1547,7 +1218,8 @@ ask() {{
     echo "PROMPT $1 [$2]" >>"$LOG"
     case "$1" in
         Listen*|Phones*) answer=$2 ;;
-        Address*) answer=$(sed -n 1p {q}); sed -i.x 1d {q}; [ -n "$answer" ] || answer=$2 ;;
+        Choose*) answer={shlex.quote(choose) if choose else '$2'} ;;
+        Address*|Public*) answer=$(sed -n 1p {q}); sed -i.x 1d {q}; [ -n "$answer" ] || answer=$2 ;;
         "Get the certificate from Let's Encrypt?"*) answer={consent} ;;
         *) answer=n ;;
     esac
@@ -1574,7 +1246,6 @@ ask() {{
         self.assertEqual(self.exec_start(), [
             f"ExecStart=/usr/local/bin/hotline serve --store file --listen {listen} --public-url {url} --tls letsencrypt"])
         self.assertEqual(self.certbot_calls(), [])
-        self.assertEqual(self.rehearsals(), [])
         unit = self.unit.read_text().splitlines()
         self.assertEqual(unit[unit.index("UMask=0077") + 1], self.CAPABILITY)
         self.assertIn(self.CONSENT.format(host=host), out)
@@ -1590,8 +1261,9 @@ ask() {{
 
     def test_a_first_install_suggests_443_and_asks_before_a_public_address_gets_its_own_certificate(self):
         out = self.fresh_run("5.6.7.8")
-        self.assertEqual(self.where_prompts(), ["PROMPT Listen on [5.6.7.8:443]",
-                                              "PROMPT Phones and other desks connect to [https://5.6.7.8]"])
+        self.assertEqual(self.where_prompts(), ["PROMPT Phones and other desks connect to [https://5.6.7.8]",
+                                              "PROMPT Listen on [5.6.7.8:443]"])
+        self.assertIn("PROMPT Choose 1, 2 or 3 [1]", self.prompts())
         # Asked once, after it is said what yes means, and yes is the default.
         self.assertEqual(self.consent_prompts(), ["PROMPT Get the certificate from Let's Encrypt? y/n [y]"])
         self.assertLess(out.index("public certificate logs"), out.index("The one thing left"))
@@ -1601,14 +1273,14 @@ ask() {{
         out = self.fresh_run("5.6.7.8", consent="n")
         self.assertEqual(len(self.consent_prompts()), 1)
         self.assertIn(self.CONSENT.format(host="5.6.7.8"), out)
-        self.assertIn("The server keeps its own certificate, which iPhone accepts only on the same network.", out)
+        self.assertIn(f"The server keeps its own certificate, {self.REFUSED}.\n", out)
         self.assert_own_certificate(out)
         # Port 443 is still the desk's, with the capability this release clears.
         self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
 
     def test_an_unattended_first_install_never_accepts_for_anyone_without_the_flag(self):
         self.certbot()
-        for yes, before in ((True, 'has_tty() { return 0; }; ask() { echo "PROMPT $1" >>"$LOG"; answer=y; }'),
+        for yes, before in ((True, 'has_tty() { return 0; }; ask() { echo "PROMPT $1" >>"$LOG"; case "$1" in Choose*) answer=$2 ;; *) answer=y ;; esac; }'),
                             (False, "")):
             self.log.unlink(missing_ok=True)
             self.unit.unlink(missing_ok=True)
@@ -1616,17 +1288,18 @@ ask() {{
             self.assertEqual(self.consent_prompts(), [], yes)
             self.assertNotIn("Subscriber Agreement", out)
             self.assertNotIn("certificate logs", out)
-            self.assertIn("The server keeps its own certificate. For a free one from Let's Encrypt, which iPhone "
-                          "needs off this network, run the installer again with --letsencrypt.\n", out)
+            self.assertIn(f"The server keeps its own certificate, {self.REFUSED}; for one from Let's Encrypt, "
+                          "run the installer again with --letsencrypt.\n", out)
             self.assert_own_certificate(out)
 
     def test_a_cloud_machine_types_its_public_address_for_its_private_one_and_keeps_443(self):
-        out = self.fresh_run("10.0.0.250", ["5.6.7.8"])
+        out = self.fresh_run("10.0.0.250", ["5.6.7.8"], choose="1")
         self.assertEqual(self.address_prompts(), ["PROMPT Address for phones and other desks [10.0.0.250]"])
         self.assert_builtin(out, "10.0.0.250:443", "https://5.6.7.8")
 
     def test_a_home_server_on_443_keeps_its_own_certificate(self):
-        out = self.fresh_run("192.168.1.20", [""])
+        out = self.fresh_run("192.168.1.20")
+        self.assertIn("PROMPT Choose 1, 2 or 3 [3]", self.prompts())
         self.assertEqual(self.exec_start(), [
             "ExecStart=/usr/local/bin/hotline serve --store file --listen 192.168.1.20:443 --public-url https://192.168.1.20"])
         self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
@@ -1634,14 +1307,24 @@ ask() {{
         self.assertNotIn("Subscriber", out)
         self.assertIn("Open the port for your phones and other desks and nothing else.", out)
 
-    def test_443_in_use_is_said_and_9443_suggested_with_certbot_offered_as_before(self):
-        out = self.fresh_run("5.6.7.8", in_use=True, consent="n")
+    def test_443_in_use_is_said_and_9443_suggested_where_the_server_keeps_its_own_certificate(self):
+        out = self.fresh_run("5.6.7.8", in_use=True)
         self.assertIn("Port 443 is in use on this machine, so the server takes 9443.", out)
-        self.assertEqual(self.where_prompts(), ["PROMPT Listen on [5.6.7.8:9443]",
-                                              "PROMPT Phones and other desks connect to [https://5.6.7.8:9443]"])
-        self.assertTrue([a for a in self.prompts() if a.startswith("PROMPT Get a free Let's Encrypt")], self.prompts())
-        self.assertNotIn("--tls letsencrypt", self.exec_start()[0])
+        self.assertEqual(self.where_prompts(), ["PROMPT Phones and other desks connect to [https://5.6.7.8:9443]",
+                                              "PROMPT Listen on [5.6.7.8:9443]"])
+        self.assertEqual(self.consent_prompts(), [])
+        self.assertIn(f"Let's Encrypt checks only port 443, so on port 9443 the server keeps its own certificate, {self.REFUSED}.", out)
+        self.assertNotIn("--tls", self.exec_start()[0])
         self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+        self.assertEqual(self.certbot_calls(), [])
+
+    def test_a_release_not_given_443_is_suggested_9443_so_enter_installs_it(self):
+        out = self.fresh_run("5.6.7.8", version="0.53.0-beta.7")
+        self.assertEqual(self.where_prompts(), ["PROMPT Phones and other desks connect to [https://5.6.7.8:9443]",
+                                              "PROMPT Listen on [5.6.7.8:9443]"])
+        self.assertNotIn("--tls", self.exec_start()[0])
+        self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+        self.assertIn(f"on port 9443 the server keeps its own certificate, {self.REFUSED}.", out)
 
     def test_without_ss_443_is_still_suggested_and_said_to_be_unchecked(self):
         # `command` cannot be stubbed portably, so ss is kept off PATH instead.
@@ -1653,7 +1336,7 @@ ask() {{
         self.unit.unlink(missing_ok=True)
         queue_before = self.le_before() + '''host_address() { echo 5.6.7.8; }
 has_tty() { return 0; }
-ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 ;; *Encrypt*) answer=y ;; *) answer=n ;; esac; }
+ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*|Choose*) answer=$2 ;; *Encrypt*) answer=y ;; *) answer=n ;; esac; }
 '''
         out = self.server_run("", before=queue_before, version=self.CLEARS, yes=False)
         self.assertIn("This machine has no ss to see whether port 443 is free", out)
@@ -1726,10 +1409,11 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         typed.write_text("")
         out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
         self.assertIn(self.CONSENT.format(host="5.6.7.8"), out)
-        self.assertIn("The server keeps its own certificate, which iPhone accepts only on the same network.", out)
+        self.assertIn(f"The server keeps its own certificate, {self.REFUSED}.\n", out)
         self.assert_own_certificate(out)
         self.assertIn("To add it later, install Node.js", out)
-        self.assertIn("Get the certificate from Let's Encrypt? y/n [y]: ", (self.root / "screen").read_text())
+        screen = (self.root / "screen").read_text()
+        self.assertIn("Choose 1, 2 or 3 [1]: Get the certificate from Let's Encrypt? y/n [y]: ", screen)
         # Half an answer that never ended its line is no answer either.
         self.unit.unlink()
         self.binary.unlink()
@@ -1803,16 +1487,6 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertEqual(self.actions(), [])
         self.assertIn("Already up to date", out)
 
-    def test_no_letsencrypt_leaves_certbots_certificate_and_says_so(self):
-        self.certbot()
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
-        served = self.exec_start()
-        self.log.unlink()
-        out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before())
-        self.assertEqual(self.exec_start(), served)
-        self.assertIn("This server's certificate comes from certbot, and --no-letsencrypt leaves it as it is", out)
-        self.assertEqual(self.certbot_calls(), [])
-
     def test_a_unit_written_with_equals_signs_is_read_as_the_desk_reads_it(self):
         # --no-letsencrypt really turns --tls=letsencrypt off, and an up-to-date
         # server is installed again for it.
@@ -1828,16 +1502,15 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.log.unlink(missing_ok=True)
         out = self.run_shell(f"main --server --version {self.CLEARS} --yes --no-letsencrypt")
         self.assertEqual(self.actions(), ["INSTALL"])
-        # certbot's --tls-cert=PATH --tls-key=PATH is kept once, in the form the installer writes,
-        # and --no-letsencrypt says it leaves it.
-        self.certbot()
+        # --tls-cert=PATH --tls-key=PATH is kept once, in the form the installer writes,
+        # and said to be the person's own to renew.
         tls = self.root / "tls"
         self.unit.write_text((self.PACKAGING / "hotline.service").read_text().replace(
             "--listen 192.0.2.10:9443 --public-url https://desk.example:9443",
             f"--listen=10.0.0.5:9443 --tls-key={tls}/privkey.pem --public-url=https://5.6.7.8:9443 --tls-cert={tls}/fullchain.pem"))
         self.log.unlink(missing_ok=True)
         out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before())
-        self.assertIn("This server's certificate comes from certbot, and --no-letsencrypt leaves it as it is", out)
+        self.assertIn("The certificate files this server's unit names (--tls-cert and --tls-key) are yours to renew", out)
         self.log.unlink(missing_ok=True)
         self.server_run("--listen 10.0.0.6:9443 --public-url https://5.6.7.8:9443", hotline_exists=True, before=self.le_before())
         self.assertEqual(self.exec_start(), [
@@ -2012,7 +1685,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
 
     # Once a new unit is in and read, systemd says it grants the port after all: until a restore
     # has begun, or (a grant that stays) from then on too.
-    def test_a_first_install_reads_who_systemd_runs_its_unit_as_before_certbot_or_a_start(self):
+    def test_a_first_install_reads_who_systemd_runs_its_unit_as_before_a_start(self):
         # A User= drop-in with no unit of its own: systemd shows it only once the unit is there.
         self.certbot()
         for version, args in ((self.CLEARS, f"{self.PUBLIC} --letsencrypt --user agent"), ("0.52.1", self.PUBLIC)):
@@ -2027,7 +1700,6 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
             self.assertIn(f"so the unit it put in {self.unit} is taken out again", out)
             actions = self.actions()
             self.assertEqual(self.certbot_calls(), [])
-            self.assertFalse([a for a in actions if "RENEWED_LINEAGE" in a or "runuser" in a or "hotline-hook" in a], actions)
             self.assertNotIn("systemctl restart hotline", actions)
             self.assertEqual(actions[-2:], [f"rm -f {self.unit}", "systemctl daemon-reload"])
             self.assertFalse(self.unit.exists())
@@ -2085,9 +1757,6 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertEqual(len(starts), 1, starts)
         self.assertEqual(starts[0][1], "as_root systemctl restart hotline")
         self.assertTrue(gate < starts[0][0] <= end, starts)
-        # The deploy hook only asks systemd who runs the desk.
-        hook = INSTALL.read_text().split("hook_text() {")[1].split("\nHOOK\n")[0]
-        self.assertEqual(re.findall(r"systemctl [^\n]*", hook), ["systemctl show -p User,NeedDaemonReload hotline 2>/dev/null) || said="])
 
     AFTER_RELOAD = """systemctl() {{
     if [ "$1" = show ] && grep -q "^systemctl daemon-reload" "$LOG" {until}; then
@@ -2142,12 +1811,13 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertFalse([a for a in actions if a.endswith(f" {self.binary}")], actions)
         self.assertIn(f"mv -f {self.unit}.previous {self.unit}", actions)
 
-    def test_an_old_release_on_443_is_offered_certbot_never_its_own_certificate(self):
+    def test_an_old_release_behind_a_mapping_keeps_its_own_certificate_and_says_so(self):
         self.certbot()
-        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8 --letsencrypt", before=self.le_before(),
-                        version="0.53.0-beta.7")
-        self.assertNotIn("--tls letsencrypt", self.exec_start()[0])
-        self.assertEqual(len(self.certbot_calls()), 1)
+        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8 --letsencrypt", before=self.le_before(),
+                              version="0.53.0-beta.7")
+        self.assertIn(f"Hotline 0.53.0-beta.7 cannot get a certificate from Let's Encrypt itself, so the server keeps its own, {self.REFUSED}.", out)
+        self.assertNotIn("--tls", self.exec_start()[0])
+        self.assertEqual(self.certbot_calls(), [])
 
     # -- the new desk must hold its listener before the old one is let go ------
 
@@ -2470,7 +2140,7 @@ as_root() {
             self.log.unlink(missing_ok=True)
             self.unit.unlink(missing_ok=True)
             before = f'''has_tty() {{ return 0; }}
-ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in Listen*) answer={shlex.quote(listen)} ;; Phones*) answer={shlex.quote(url)} ;; *) answer=n ;; esac; }}
+ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in Listen*) answer={shlex.quote(listen)} ;; Phones*) answer={shlex.quote(url)} ;; Choose*) answer=$2 ;; *) answer=n ;; esac; }}
 '''
             out = self.server_run("", before=before, success=False, version=self.CLEARS)
             self.assertIn("is not", out)
@@ -2509,7 +2179,7 @@ ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in Listen*) answer={shlex.quote(li
 package_install() {{ as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" && echo 22 >{shlex.quote(str(state))}; }}
 '''
         if answer is not None:
-            before += f'has_tty() {{ return 0; }}; ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in *Node*) answer={answer} ;; *) answer=n ;; esac; }}\n'
+            before += f'has_tty() {{ return 0; }}; ask() {{ echo "PROMPT $1" >>"$LOG"; case "$1" in *Node*) answer={answer} ;; Choose*) answer=$2 ;; *) answer=n ;; esac; }}\n'
         return self.server_run(args, before=before, success=success, **kwargs)
 
     def node_prompts(self):
@@ -2582,7 +2252,8 @@ package_install() {{ as_root env DEBIAN_FRONTEND=noninteractive apt-get install 
         self.assertIn("--user NAME", self.run_shell("main --help"))
         self.assertIn("--relay", self.run_shell("main --help"))
         self.assertIn("--browser", self.run_shell("main --help"))
-        for args in ("--user agent", "--relay", "--browser", "--letsencrypt", "--node"):
+        self.assertIn("--reach direct|proxy|private", self.run_shell("main --help"))
+        for args in ("--user agent", "--relay", "--browser", "--letsencrypt", "--node", "--reach proxy"):
             out = self.run_shell(f"main {args}", success=False)
             self.assertIn("are for --server", out)
             self.assertEqual(self.actions(), [])

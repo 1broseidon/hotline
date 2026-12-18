@@ -133,6 +133,10 @@ instant-acme = { version = "0.8.6", default-features = false, features = ["aws-l
 # same features, so nothing new is compiled), wrapped so each answer has a
 # deadline and a size limit and a rate limit's Retry-After is kept.
 hyper-rustls = { version = "0.27.7", default-features = false, features = ["aws-lc-rs", "http1", "http2", "native-tokio", "tls12", "rustls-platform-verifier"] }
+# The platform's roots a certificate Let's Encrypt issues must chain to
+# before the desk keeps it, as a phone's would; the same version
+# hyper-rustls already builds.
+rustls-platform-verifier = "0.7.0"
 hyper = { version = "1", features = ["server", "client", "http1"] }
 # The desk shell's key proxy checks an upstream against the web roots built
 # into the binary, never the machine's own store (`keyproxy`).

@@ -255,6 +255,7 @@ fn held(from: SystemTime, hours: u64) -> Held {
         not_before: from,
         not_after: from + Duration::from_hours(hours),
         id: None,
+        received: None,
     }
 }
 
@@ -389,6 +390,12 @@ fn an_unsafe_window_is_set_aside_and_a_certificate_just_issued_is_never_ordered_
     assert_eq!(fresh.due(now, Some(&arrived), Some(open)), now + hours(2));
     let closed = (now + Duration::from_secs(1), now + Duration::from_secs(2));
     assert_eq!(fresh.due(now, Some(&arrived), Some(closed)), now + hours(2));
+    // One dated far back, already past half its life when it arrives, is
+    // kept for `fresh` from when it arrived, not from its notBefore.
+    let mut backdated = held(now - hours(100), 160);
+    backdated.received = Some(now);
+    assert_eq!(fresh.due(now, Some(&backdated), None), now + hours(2));
+    assert_eq!(fresh.due(now, Some(&backdated), Some(open)), now + hours(2));
 }
 
 #[test]
@@ -659,6 +666,8 @@ mod fake {
         pub stall_ari: bool,
         pub stall_challenge: bool,
         pub huge_directory: bool,
+        /// The directory's headers come, and its body never ends.
+        pub endless_directory: bool,
         /// The nth order (from 0), and whether it names what it replaces.
         pub refuse: Refuse,
         pub issue: Issue,
@@ -708,6 +717,7 @@ mod fake {
                 stall_ari: false,
                 stall_challenge: false,
                 huge_directory: false,
+                endless_directory: false,
                 refuse: Box::new(|_, _| None),
                 issue,
                 challenges: Arc::default(),
@@ -756,6 +766,19 @@ mod fake {
                 ("GET", "/dir") => {
                     if self.huge_directory {
                         return reply(200, vec![b' '; ANSWER_LIMIT + 1], &[]);
+                    }
+                    if self.endless_directory {
+                        let endless =
+                            http_body_util::StreamBody::new(futures_util::stream::pending::<
+                                Result<hyper::body::Frame<Bytes>, BoxError>,
+                            >());
+                        return Step::Reply(
+                            http::Response::builder()
+                                .status(200)
+                                .header("Content-Type", "application/json")
+                                .body(endless.boxed_unsync())
+                                .unwrap(),
+                        );
                     }
                     let mut directory = serde_json::json!({
                         "newNonce": format!("{BASE}/nonce"),
@@ -919,7 +942,7 @@ mod fake {
 
     /// A test CA whose certificates carry an authority key identifier, so
     /// they have an ARI id.
-    pub(super) struct Ca(rcgen::Issuer<'static, KeyPair>);
+    pub(super) struct Ca(rcgen::Issuer<'static, KeyPair>, String);
 
     impl Ca {
         pub(super) fn new() -> Self {
@@ -930,7 +953,15 @@ mod fake {
             params
                 .distinguished_name
                 .push(rcgen::DnType::CommonName, "Test CA");
-            Self(rcgen::Issuer::new(params, key))
+            let root = params.self_signed(&key).unwrap().pem();
+            Self(rcgen::Issuer::new(params, key), root)
+        }
+
+        /// This CA's root, which `renewer` then trusts for what it issues.
+        pub(super) fn trusted_by(&self, renewer: &mut Renewer) {
+            let path = renewer.dir.join("issuers.pem");
+            fs::write(&path, &self.1).unwrap();
+            renewer.acme.issuers = Some(path);
         }
 
         /// A certificate for `names` and `key`, valid from `from` for `hours`.
@@ -971,6 +1002,7 @@ mod fake {
             LetsEncrypt {
                 directory: format!("{BASE}/dir"),
                 root: None,
+                issuers: None,
                 fresh: Duration::ZERO,
             },
             &format!("https://{HOST}"),
@@ -992,46 +1024,95 @@ fn hour_ago() -> SystemTime {
 
 /// The desk's good certificate, kept, and what the renewer makes of it.
 fn keep_good(renewer: &mut Renewer, ca: &Ca, from: SystemTime) -> (Vec<u8>, Held) {
+    ca.trusted_by(renewer);
     let good = ca.pair(&[HOST], from, 160);
     atomic_write(&renewer.certificate(), good.as_bytes()).unwrap();
     let held = renewer
         .held(SystemTime::now())
         .expect("the good pair is usable");
     assert!(held.id.is_some());
+    // Received when its file was written, which is held against renewing.
+    assert!(held.received.is_some());
     (good.into_bytes(), held)
 }
 
 #[tokio::test(start_paused = true)]
 async fn what_lets_encrypt_sends_is_kept_only_once_it_can_be_served() {
     type Make = fn(&Ca, &fake::CsrKey) -> String;
-    let cases: [(&str, Make); 5] = [
-        ("another address", |ca, key| {
-            ca.certify(key, &["198.51.100.7"], hour_ago(), 160)
-        }),
-        ("an address beside it", |ca, key| {
-            ca.certify(key, &[HOST, "desk.example.com"], hour_ago(), 160)
-        }),
-        ("another key", |ca, _| {
-            ca.certify(&KeyPair::generate().unwrap(), &[HOST], hour_ago(), 160)
-        }),
-        ("expired", |ca, key| {
-            ca.certify(
-                key,
-                &[HOST],
-                SystemTime::now() - Duration::from_hours(200),
-                160,
-            )
-        }),
-        ("not valid yet", |ca, key| {
-            ca.certify(
-                key,
-                &[HOST],
-                SystemTime::now() + Duration::from_hours(24),
-                160,
-            )
-        }),
+    let cases: [(&str, Make, &str); 8] = [
+        (
+            "another address",
+            |ca, key| ca.certify(key, &["198.51.100.7"], hour_ago(), 160),
+            "is for 198.51.100.7, not",
+        ),
+        (
+            "an address beside it",
+            |ca, key| ca.certify(key, &[HOST, "desk.example.com"], hour_ago(), 160),
+            "desk.example.com",
+        ),
+        (
+            "another key",
+            |ca, _| ca.certify(&KeyPair::generate().unwrap(), &[HOST], hour_ago(), 160),
+            "does not go with its key",
+        ),
+        // A certificate for the host and the key that goes with it, in the
+        // answer itself: never taken in place of the key this desk made.
+        (
+            "its own key beside it",
+            |ca, _| ca.pair(&[HOST], hour_ago(), 160),
+            "beside its certificates",
+        ),
+        (
+            "from a CA nobody trusts",
+            |_, key| Ca::new().certify(key, &[HOST], hour_ago(), 160),
+            "does not lead to a trusted root",
+        ),
+        // Larger than the desk reads back, though well under what one
+        // answer may hold: never written, so never refused on the next read.
+        (
+            "too large to read back",
+            |ca, key| {
+                let filler = ca.certify(
+                    &KeyPair::generate().unwrap(),
+                    &["filler.example"],
+                    hour_ago(),
+                    160,
+                );
+                let mut chain = ca.certify(key, &[HOST], hour_ago(), 160);
+                while chain.len() <= 1 << 16 {
+                    chain.push_str(&filler);
+                }
+                assert!(chain.len() < ANSWER_LIMIT);
+                chain
+            },
+            "more than the 65536 this server reads",
+        ),
+        (
+            "expired",
+            |ca, key| {
+                ca.certify(
+                    key,
+                    &[HOST],
+                    SystemTime::now() - Duration::from_hours(200),
+                    160,
+                )
+            },
+            "expired at",
+        ),
+        (
+            "not valid yet",
+            |ca, key| {
+                ca.certify(
+                    key,
+                    &[HOST],
+                    SystemTime::now() + Duration::from_hours(24),
+                    160,
+                )
+            },
+            "is not valid until",
+        ),
     ];
-    for (case, make) in cases {
+    for (case, make, said) in cases {
         let root = tempfile::tempdir().unwrap();
         let ca = Arc::new(Ca::new());
         let issuing = ca.clone();
@@ -1043,8 +1124,12 @@ async fn what_lets_encrypt_sends_is_kept_only_once_it_can_be_served() {
             failure.what, "Let's Encrypt sent a certificate this server cannot use",
             "{case}: {failure:?}"
         );
+        assert!(failure.detail.contains(said), "{case}: {failure:?}");
+        // The good pair stays, and is what the desk, restarted, still holds.
         assert_eq!(fs::read(renewer.certificate()).unwrap(), good, "{case}");
         assert!(renewer.held(SystemTime::now()).is_some(), "{case}");
+        let mut restarted = fake::renewer(root.path(), &fake);
+        assert!(restarted.held(SystemTime::now()).is_some(), "{case}");
     }
     // What can be served replaces the good one, as a renewal does.
     let root = tempfile::tempdir().unwrap();
@@ -1213,7 +1298,7 @@ async fn a_stalled_try_or_renewal_information_has_a_deadline_and_withdraws_its_c
     // challenge withdrawn with the try.
     let failure = renewer.attempt(&mut None, None).await.unwrap_err();
     assert!(
-        failure.detail.contains("no answer within 60 seconds"),
+        failure.detail.contains("no whole answer within 60 seconds"),
         "{failure:?}"
     );
     assert_eq!(fake.challenges.offered(), 0);
@@ -1240,6 +1325,21 @@ async fn a_stalled_try_or_renewal_information_has_a_deadline_and_withdraws_its_c
     );
     assert_eq!(fake.challenges.offered(), 0);
     assert!(!renewer.certificate().exists());
+
+    // An answer whose headers come but whose body never ends has the same
+    // deadline: the whole answer, not its start.
+    let root = tempfile::tempdir().unwrap();
+    let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+    fake.endless_directory = true;
+    let fake = Arc::new(fake);
+    let renewer = fake::renewer(root.path(), &fake);
+    let started = tokio::time::Instant::now();
+    let failure = renewer.attempt(&mut None, None).await.unwrap_err();
+    assert!(
+        failure.detail.contains("no whole answer within 60 seconds"),
+        "{failure:?}"
+    );
+    assert!(started.elapsed() >= REQUEST_WAIT);
 
     let root = tempfile::tempdir().unwrap();
     let ca = Ca::new();

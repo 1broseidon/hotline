@@ -52,7 +52,7 @@
 use super::{certificate, lock, message};
 use crate::credentials::{atomic_write, private_read};
 use bytes::Bytes;
-use http_body_util::{BodyExt as _, Limited, combinators::UnsyncBoxBody};
+use http_body_util::{BodyExt as _, combinators::UnsyncBoxBody};
 use instant_acme::{
     Account, AccountBuilder, AccountCredentials, AuthorizationStatus, BodyWrapper, BytesResponse,
     CertificateIdentifier, ChallengeType, HttpClient, Identifier, NewAccount, NewOrder, Order,
@@ -73,8 +73,12 @@ use std::{
 };
 use tokio_rustls::rustls::{
     ServerConfig,
+    client::{WebPkiServerVerifier, danger::ServerCertVerifier},
     crypto::CryptoProvider,
-    pki_types::{CertificateDer, Der, PrivatePkcs8KeyDer, pem::PemObject},
+    pki_types::{
+        CertificateDer, Der, PrivatePkcs8KeyDer, ServerName, UnixTime,
+        pem::{self, PemObject, SectionKind},
+    },
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
 };
@@ -134,7 +138,13 @@ const KEPT_SHARE: u32 = 5;
 #[derive(Clone, Debug)]
 pub struct LetsEncrypt {
     pub directory: String,
+    /// The root the ACME server's own HTTPS is checked against: the
+    /// platform's when none.
     pub root: Option<PathBuf>,
+    /// The roots a certificate it issues must chain to, for the public URL's
+    /// host, before it is kept: the platform's when none, as a phone's would
+    /// be. A test names its CA's.
+    pub issuers: Option<PathBuf>,
     /// How long after its notBefore a certificate just issued is kept
     /// before it may be renewed, whatever its renewal information says, so
     /// one that arrives already inside its window never sends the desk
@@ -148,6 +158,7 @@ impl LetsEncrypt {
         Self {
             directory: instant_acme::LetsEncrypt::Production.url().into(),
             root: None,
+            issuers: None,
             fresh: Duration::from_hours(2),
         }
     }
@@ -290,6 +301,14 @@ impl Name {
         match self {
             Self::Ip(ip) => ip.to_string(),
             Self::Dns(name) => name.clone(),
+        }
+    }
+
+    /// The name a client checks the certificate against, as a phone would.
+    fn server_name(&self) -> Result<ServerName<'static>, String> {
+        match self {
+            Self::Ip(ip) => Ok(ServerName::IpAddress((*ip).into())),
+            Self::Dns(name) => ServerName::try_from(name.clone()).map_err(message),
         }
     }
 
@@ -633,6 +652,8 @@ struct Held {
     not_after: SystemTime,
     /// Its ARI id, from its authority key identifier and serial number.
     id: Option<CertificateIdentifier<'static>>,
+    /// When this desk received it: when it wrote the file it keeps it in.
+    received: Option<SystemTime>,
 }
 
 impl Held {
@@ -658,6 +679,7 @@ impl Held {
             not_before: certificate::at(validity.not_before.timestamp()),
             not_after: certificate::at(validity.not_after.timestamp()),
             id,
+            received: None,
         })
     }
 
@@ -734,8 +756,10 @@ impl Schedule {
 
     /// When the next try is due: at once with no certificate in hand, at its
     /// retry time after a failure, else inside ARI's window where it is safe,
-    /// or at half the certificate's life without one; never before the
-    /// certificate has been held [`Self::fresh`].
+    /// or at half the certificate's life without one; never before
+    /// [`Self::fresh`] has passed from the certificate's notBefore or from
+    /// when this desk received it, so one dated back into its window, or
+    /// past half its life, is not ordered again at once.
     fn due(
         &self,
         now: SystemTime,
@@ -763,7 +787,10 @@ impl Schedule {
                 .duration_since(start)
                 .unwrap_or_default()
                 .mul_f64(self.pick);
-        due.max(held.not_before + self.fresh)
+        let held_since = held
+            .received
+            .map_or(held.not_before, |received| received.max(held.not_before));
+        due.max(held_since + self.fresh)
     }
 
     /// A try failed at `now`: when it is tried again, and whether the failure
@@ -869,10 +896,12 @@ fn https(root: Option<&Path>) -> Result<Https, Failure> {
     )
 }
 
-/// The client instant-acme is given: each answer must begin within
-/// [`REQUEST_WAIT`] and hold at most [`ANSWER_LIMIT`] bytes, and a
-/// Retry-After on a rate limit or an unavailable server is kept in `hint`
-/// for the schedule.
+/// The client instant-acme is given: each answer must arrive whole within
+/// [`REQUEST_WAIT`], its body included, and hold at most [`ANSWER_LIMIT`]
+/// bytes; its Retry-After is put in a form no later than [`LONGEST_HINT`]
+/// before instant-acme reads it (instant-acme adds the seconds unchecked);
+/// and a Retry-After on a rate limit or an unavailable server is kept in
+/// `hint` for the schedule.
 struct Bounded {
     transport: Arc<dyn Transport>,
     hint: Arc<Mutex<Option<SystemTime>>>,
@@ -886,39 +915,83 @@ impl HttpClient for Bounded {
         let sent = self.transport.send(request);
         let hint = self.hint.clone();
         Box::pin(async move {
-            let answer = tokio::time::timeout(REQUEST_WAIT, sent)
+            fn late() -> instant_acme::Error {
+                let said: BoxError =
+                    format!("no whole answer within {} seconds", REQUEST_WAIT.as_secs()).into();
+                instant_acme::Error::Other(said)
+            }
+            let deadline = tokio::time::Instant::now() + REQUEST_WAIT;
+            let answer = tokio::time::timeout_at(deadline, sent)
                 .await
-                .map_err(|_| {
-                    instant_acme::Error::Other(
-                        format!("no answer within {} seconds", REQUEST_WAIT.as_secs()).into(),
-                    )
-                })?
+                .map_err(|_| late())?
                 .map_err(instant_acme::Error::Other)?;
-            if matches!(answer.status().as_u16(), 429 | 503)
-                && let Some(at) = retry_after(answer.headers(), SystemTime::now())
+            let (mut parts, body) = answer.into_parts();
+            let now = SystemTime::now();
+            normalise_retry_after(&mut parts.headers, now);
+            if matches!(parts.status.as_u16(), 429 | 503)
+                && let Some(at) = retry_after(&parts.headers, now)
             {
                 *lock(&hint) = Some(at);
             }
-            Ok(BytesResponse::from(
-                answer.map(|body| Limited::new(body, ANSWER_LIMIT)),
-            ))
+            let mut body = body;
+            let mut bytes = Vec::new();
+            let read = async {
+                while let Some(frame) = body.frame().await {
+                    let frame = frame.map_err(|error| error.to_string())?;
+                    if let Ok(data) = frame.into_data() {
+                        if bytes.len() + data.len() > ANSWER_LIMIT {
+                            return Err(format!(
+                                "the answer is over the length limit of {ANSWER_LIMIT} bytes"
+                            ));
+                        }
+                        bytes.extend_from_slice(&data);
+                    }
+                }
+                Ok(())
+            };
+            tokio::time::timeout_at(deadline, read)
+                .await
+                .map_err(|_| late())?
+                .map_err(|said| instant_acme::Error::Other(said.into()))?;
+            Ok(BytesResponse::from(http::Response::from_parts(
+                parts,
+                http_body_util::Full::new(Bytes::from(bytes)),
+            )))
         })
     }
 }
 
-/// A Retry-After header: seconds, or an HTTP date.
+/// A Retry-After header: seconds, or an HTTP date; never later than
+/// [`LONGEST_HINT`] from `now`, however many seconds it says.
 fn retry_after(headers: &http::HeaderMap, now: SystemTime) -> Option<SystemTime> {
     let value = headers
         .get(http::header::RETRY_AFTER)?
         .to_str()
         .ok()?
         .trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(now + Duration::from_secs(seconds));
+    let at = if let Ok(seconds) = value.parse::<u64>() {
+        now.checked_add(Duration::from_secs(seconds.min(LONGEST_HINT.as_secs())))?
+    } else {
+        chrono::DateTime::parse_from_rfc2822(value)
+            .ok()
+            .map(SystemTime::from)?
+    };
+    Some(at.min(now + LONGEST_HINT))
+}
+
+/// Puts a Retry-After in a form whatever reads it next can add to the time
+/// safely: as seconds, at most [`LONGEST_HINT`]'s; one that cannot be read
+/// is removed.
+fn normalise_retry_after(headers: &mut http::HeaderMap, now: SystemTime) {
+    if !headers.contains_key(http::header::RETRY_AFTER) {
+        return;
     }
-    chrono::DateTime::parse_from_rfc2822(value)
-        .ok()
-        .map(SystemTime::from)
+    let seconds =
+        retry_after(headers, now).map(|at| at.duration_since(now).unwrap_or_default().as_secs());
+    headers.remove(http::header::RETRY_AFTER);
+    if let Some(seconds) = seconds {
+        headers.insert(http::header::RETRY_AFTER, http::HeaderValue::from(seconds));
+    }
 }
 
 /// The desk's certificate keeper, run for as long as it serves.
@@ -989,7 +1062,14 @@ impl Renewer {
         match read {
             Ok(pair) => {
                 self.refused = None;
-                Held::parse(pair.end_entity_cert().ok()?)
+                let mut held = Held::parse(pair.end_entity_cert().ok()?)?;
+                // The file is written only when a certificate arrives; a
+                // time after now is a clock that moved, and is not used.
+                held.received = fs::symlink_metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .filter(|written| *written <= now);
+                Some(held)
             }
             Err(why) => {
                 if path.exists() && self.refused.as_ref() != Some(&why) {
@@ -1327,34 +1407,116 @@ impl Renewer {
         let chain = order.poll_certificate(&waiting).await?;
         // Checked whole, in the bytes that are then written, before they
         // replace the certificate being served.
-        let pair = format!("{}\n{key}", chain.trim_end());
-        let served = certificate::usable(
-            pair.as_bytes(),
-            &self.provider,
-            SystemTime::now(),
-            &self.name,
-        )
-        .map_err(|why| {
-            Failure::new(
-                "Let's Encrypt sent a certificate this server cannot use",
-                CHECK_LOG,
-                format!("the certificate it sent {why}"),
-            )
-        })?;
+        let (pem, leaf) = self
+            .issued(&chain, &key, SystemTime::now())
+            .map_err(|why| {
+                Failure::new(
+                    "Let's Encrypt sent a certificate this server cannot use",
+                    CHECK_LOG,
+                    format!("the certificate it sent {why}"),
+                )
+            })?;
+        atomic_write(&self.certificate(), &pem).map_err(kept("certificate"))?;
+        Ok(leaf.not_after)
+    }
+
+    /// What this desk keeps from an issued `chain` and the `key` it made
+    /// for the order: only the chain's certificates, then that key, as one
+    /// PEM no larger than the desk ever reads back ([`certificate::PEM_LIMIT`]),
+    /// once the key goes with the first certificate, it is valid `now`, it
+    /// names the public URL's host and nothing else, and the chain leads to
+    /// a trusted root for that host. Anything else in the answer, a key
+    /// above all, is refused rather than kept.
+    fn issued(&self, chain: &str, key: &str, now: SystemTime) -> Result<(Vec<u8>, Held), String> {
+        let mut certificates = Vec::new();
+        let mut rest = chain.as_bytes();
+        loop {
+            match pem::from_buf(&mut rest) {
+                Ok(Some((SectionKind::Certificate, der))) => {
+                    certificates.push(CertificateDer::from(der));
+                }
+                Ok(Some((kind, _))) => {
+                    return Err(format!("came with a {kind:?} beside its certificates"));
+                }
+                Ok(None) => break,
+                Err(error) => return Err(format!("is not PEM: {error:?}")),
+            }
+        }
+        if certificates.is_empty() {
+            return Err("has no certificate in it".into());
+        }
+        let key = PrivatePkcs8KeyDer::from_pem_slice(key.as_bytes())
+            .map_err(|error| format!("could not be put with this server's own key: {error:?}"))?;
+        let mut kept = String::new();
+        for certificate in &certificates {
+            pem_block(&mut kept, "CERTIFICATE", certificate);
+        }
+        pem_block(&mut kept, "PRIVATE KEY", key.secret_pkcs8_der());
+        if kept.len() as u64 > certificate::PEM_LIMIT {
+            return Err(format!(
+                "is {} bytes with its key, more than the {} this server reads",
+                kept.len(),
+                certificate::PEM_LIMIT
+            ));
+        }
+        let served = certificate::usable(kept.as_bytes(), &self.provider, now, &self.name)?;
+        self.trusted(&served, now)?;
         let leaf = served
             .end_entity_cert()
             .ok()
             .and_then(|leaf| Held::parse(leaf))
-            .ok_or_else(|| {
-                Failure::new(
-                    "Let's Encrypt sent a certificate that could not be read",
-                    CHECK_LOG,
-                    "the chain has no certificate this server can parse",
-                )
-            })?;
-        atomic_write(&self.certificate(), pair.as_bytes()).map_err(kept("certificate"))?;
-        Ok(leaf.not_after)
+            .ok_or("has no certificate this server can parse")?;
+        Ok((kept.into_bytes(), leaf))
     }
+
+    /// Whether `pair`'s chain leads to a trusted root for the public URL's
+    /// host at `now`: the platform's roots, as a phone's, or a test's own.
+    fn trusted(&self, pair: &CertifiedKey, now: SystemTime) -> Result<(), String> {
+        let verifier: Arc<dyn ServerCertVerifier> = match &self.acme.issuers {
+            Some(path) => {
+                let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+                for root in CertificateDer::pem_file_iter(path).map_err(message)? {
+                    roots.add(root.map_err(message)?).map_err(message)?;
+                }
+                WebPkiServerVerifier::builder_with_provider(Arc::new(roots), self.provider.clone())
+                    .build()
+                    .map_err(message)?
+            }
+            None => Arc::new(
+                rustls_platform_verifier::Verifier::new(self.provider.clone()).map_err(message)?,
+            ),
+        };
+        let (leaf, intermediates) = pair.cert.split_first().ok_or("has no certificate in it")?;
+        let since = now.duration_since(std::time::UNIX_EPOCH).map_err(message)?;
+        verifier
+            .verify_server_cert(
+                leaf,
+                intermediates,
+                &self.name.server_name()?,
+                &[],
+                UnixTime::since_unix_epoch(since),
+            )
+            .map(|_| ())
+            .map_err(|error| {
+                format!(
+                    "does not lead to a trusted root for {}: {}",
+                    self.name.text(),
+                    message(error)
+                )
+            })
+    }
+}
+
+/// Appends `der` to `pem` as one block labelled `label`, in lines of 64.
+fn pem_block(pem: &mut String, label: &str, der: &[u8]) {
+    use base64::Engine as _;
+    let text = base64::engine::general_purpose::STANDARD.encode(der);
+    let _ = writeln!(pem, "-----BEGIN {label}-----");
+    for line in text.as_bytes().chunks(64) {
+        pem.push_str(std::str::from_utf8(line).unwrap_or_default());
+        pem.push('\n');
+    }
+    let _ = writeln!(pem, "-----END {label}-----");
 }
 
 /// What the failed challenge says, from the order's authorizations read again.

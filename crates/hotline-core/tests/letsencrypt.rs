@@ -136,6 +136,19 @@ async fn a_served_desk_gets_its_own_certificate_for_its_address_over_tls_alpn() 
     }
     assert!(answered, "Pebble never answered at {directory}");
 
+    // The root Pebble issues under, which the desk must find its chain
+    // leads to before it keeps it, as it would the platform's roots.
+    let issuing = http
+        .get(format!("https://{management}/roots/0"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let issuers = config.path().join("issuers.pem");
+    std::fs::write(&issuers, &issuing).unwrap();
+
     let root = tempfile::tempdir().unwrap();
     let remote = Remote::open_served_on(
         listener,
@@ -150,6 +163,7 @@ async fn a_served_desk_gets_its_own_certificate_for_its_address_over_tls_alpn() 
             letsencrypt: Some(LetsEncrypt {
                 directory,
                 root: Some(minica),
+                issuers: Some(issuers),
                 // Pebble's renewal information below calls the certificate
                 // due at once; Let's Encrypt's two hours would hold the test
                 // that long. That hold has its own unit test.
@@ -165,14 +179,6 @@ async fn a_served_desk_gets_its_own_certificate_for_its_address_over_tls_alpn() 
 
     // The chain the desk now serves to a new connection verifies against
     // Pebble's root for the address, as a phone's would against Let's Encrypt's.
-    let issuing = http
-        .get(format!("https://{management}/roots/0"))
-        .send()
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(CertificateDer::from_pem_slice(issuing.as_bytes()).unwrap())

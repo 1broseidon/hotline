@@ -196,8 +196,11 @@ impl Host {
     /// Takes the member list's desks as the member rows, under the bridge
     /// lock and both lists together, as `place` and a claim take them: a
     /// desk this computer is paired with stays the pairing's row, and only a
-    /// member row's bridge is removed with it. Answers the ids of the rows
-    /// that went and the desks whose rows are new or changed.
+    /// member row's bridge is removed with it. A desk id is a label its
+    /// signer chose, and the bridges, the list and a command all go by id:
+    /// member desks that share one are left out, neither listed nor
+    /// started, until one is left with it. Answers the ids of the rows that
+    /// went and the desks whose rows are new or changed.
     fn reconcile(&self, listed: Vec<PairedDesk>) -> (Vec<String>, Vec<PairedDesk>) {
         let same = |a: &PairedDesk, b: &PairedDesk| {
             (
@@ -227,6 +230,13 @@ impl Host {
                     .all(|known| known.desk_id != desk.desk_id && known.desk_key != desk.desk_key)
             })
             .collect();
+        let shared = |desk: &PairedDesk| {
+            now.iter()
+                .filter(|other| other.desk_id == desk.desk_id)
+                .count()
+                > 1
+        };
+        let now: Vec<PairedDesk> = now.iter().filter(|desk| !shared(desk)).cloned().collect();
         let gone: Vec<String> = members
             .iter()
             .filter(|was| !now.iter().any(|desk| same(desk, was)))
@@ -1463,6 +1473,66 @@ mod tests {
         );
         let (gone, new) = host.reconcile(vec![member()]);
         assert!(gone.is_empty() && new.is_empty());
+    }
+
+    /// Two member desks under one id are ambiguous: neither is listed or
+    /// started, the bridge of the one that had the id goes, and the one
+    /// left alone with it comes back. A paired desk keeps its id regardless.
+    #[test]
+    fn member_desks_sharing_an_id_get_no_endpoint_until_one_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let other = PairedDesk {
+            desk_key: "mk2".into(),
+            name: "Other".into(),
+            url: "https://other.example:9443".into(),
+            ..member()
+        };
+        let rows = |host: &Host| {
+            host.listed()
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|entry| entry["id"] == "m1")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let (_, new) = host.reconcile(vec![member()]);
+        assert_eq!(new.len(), 1);
+        assert!(host.place(&member(), member_live(host.reserve()), false));
+
+        let (gone, new) = host.reconcile(vec![member(), other.clone()]);
+        assert_eq!(gone, ["m1"]);
+        assert!(new.is_empty(), "neither is started");
+        assert!(!host.lock_bridges().contains_key("m1"));
+        assert!(
+            rows(&host)
+                .iter()
+                .all(|row| row["origin"] == "" && row["token"] == "" && row["state"] != "open"),
+            "{:?}",
+            rows(&host)
+        );
+        for desk in [member(), other.clone()] {
+            assert!(!host.place(&desk, member_live(host.reserve()), false));
+        }
+
+        let (_, new) = host.reconcile(vec![other.clone()]);
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].desk_key, "mk2");
+        assert!(host.place(&other, member_live(host.reserve()), false));
+        assert_eq!(rows(&host).len(), 1);
+
+        // A paired desk under that id is the id's row, whatever members share it.
+        let paired = PairedDesk {
+            desk_key: "pk".into(),
+            ..member()
+        };
+        host.keep_paired(&paired);
+        assert!(host.place(&paired, unreachable_live(host.reserve()), false));
+        host.reconcile(vec![member(), other]);
+        assert!(host.members.lock().unwrap().is_empty());
+        assert_eq!(host.lock_bridges()["m1"].row, Row::Paired);
+        assert_eq!(rows(&host).len(), 1);
     }
 
     /// A member start that began before the desk was paired and finishes

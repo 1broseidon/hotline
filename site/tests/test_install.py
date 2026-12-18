@@ -45,6 +45,7 @@ class InstallerTests(unittest.TestCase):
         source = source.replace("__HOME_APPS__", "$HOME/Applications")
         source = source.replace("/usr/libexec/PlistBuddy", str(self.bin / "PlistBuddy"))
         source = source.replace("/proc/", str(self.root / "proc") + "/")
+        source = source.replace("/run/systemd/system/", str(self.root / "run") + "/")
         self.source = self.root / "functions.sh"
         self.source.write_text(source)
 
@@ -57,6 +58,20 @@ class InstallerTests(unittest.TestCase):
         self.unit.touch()
         self.binary.write_text("#!/bin/sh\n" + (f"echo 'hotline {version}'\n" if supports_version else "exit 2\n"))
         self.binary.chmod(0o755)
+
+    # systemd's loaded settings for the unit, as systemctl show answers them:
+    # no ambient capability, nothing waiting for daemon-reload and no drop-in
+    # unless a test sets SYSTEMD_AMBIENT, SYSTEMD_RELOAD or SYSTEMD_DROPINS.
+    SYSTEMD = """systemd_show() {
+    case "$*" in
+        "show -p AmbientCapabilities --value hotline") printf '%s\\n' "${SYSTEMD_AMBIENT-}" ;;
+        "show -p NeedDaemonReload --value hotline") echo "${SYSTEMD_RELOAD:-no}" ;;
+        "show -p DropInPaths --value hotline") printf '%s\\n' "${SYSTEMD_DROPINS-}" ;;
+        *) command systemctl "$@" ;;
+    esac
+}
+systemctl() { systemd_show "$@"; }
+"""
 
     def run_shell(self, body, success=True, path=None):
         q = shlex.quote
@@ -356,6 +371,7 @@ as_root() {{
     printf '%s\\n' "$*" >>"$LOG"
 }}
 as_desk() {{ return 0; }}
+{self.SYSTEMD}
 main --server --version 0.26.0 --yes
 '''
         out = self.run_shell(body)
@@ -606,6 +622,7 @@ as_root() {{
 as_desk() {{ return 0; }}
 owns_port() {{ return 0; }}
 desk_user() {{ sed -n 's/^User=//p' "$UNIT"; }}
+{self.SYSTEMD}
 {f"SUDO_USER={shlex.quote(sudo_user)}" if sudo_user else "unset SUDO_USER"}
 {before}
 main --server --version {version} {"--yes" if yes else ""} {args}
@@ -853,7 +870,7 @@ esac''')
         q = shlex.quote
         before = f'''LETSENCRYPT={q(str(self.root / "letsencrypt"))}
 TLS={q(str(self.root / "tls"))}
-systemctl() {{ [ "$1" = cat ] && [ "$2" = snap.certbot.renew.timer ]; }}
+systemctl() {{ case "$1" in show) systemd_show "$@" ;; *) [ "$1" = cat ] && [ "$2" = snap.certbot.renew.timer ] ;; esac; }}
 as_root() {{
     case "$1" in
         sed) "$@" ;;
@@ -1625,25 +1642,106 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertFalse(self.unit.exists())
         self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
 
+    def assert_refused_unchanged(self, out, installed):
+        """A refusal before the first change: the unit as it was, nothing installed or restarted."""
+        self.assertEqual(self.unit.read_text(), installed)
+        self.assertEqual(self.actions(), [])
+        self.assertNotIn("is running", out)
+
+    MOVE_FIRST = ("first move the server to a port above 1023 on the release it runs now "
+                  "(run the installer again with --listen IP:9443 and no --version), and only then install {version}")
+
     def test_a_downgrade_over_a_unit_with_the_capability_or_its_own_certificate_is_refused(self):
         self.builtin_installed()
         installed = self.unit.read_text()
-        # Its own certificate, which the older release cannot get.
-        out = self.server_run("", hotline_exists=True, before=self.le_before(), version="0.53.0-beta.7", success=False)
-        self.assertIn("which Hotline 0.53.0-beta.7 cannot do", out)
-        self.assertEqual(self.unit.read_text(), installed)
-        self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
-        # Without it, the capability alone refuses the downgrade too.
-        self.log.unlink(missing_ok=True)
-        out = self.server_run("--no-letsencrypt", hotline_exists=True, before=self.le_before(), version="0.52.1", success=False)
-        self.assertIn("Hotline 0.52.1 would pass its permission to use port 443", out)
-        self.assertEqual(self.unit.read_text(), installed)
-        self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
-        # Moving off the low port and its certificate is allowed, and drops the capability.
-        self.server_run("--no-letsencrypt --listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", hotline_exists=True,
-                        before=self.le_before(), version="0.52.1")
+        # Its own certificate, which the older release cannot get, in either form and
+        # whatever else the run asks for.
+        for unit in (installed, installed.replace(" --tls letsencrypt", " --tls=letsencrypt")):
+            self.unit.write_text(unit)
+            for args in ("", "--no-letsencrypt", "--no-letsencrypt --listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443"):
+                self.log.unlink(missing_ok=True)
+                out = self.server_run(args, hotline_exists=True, before=self.le_before(), version="0.53.0-beta.7", success=False)
+                self.assertIn("which Hotline 0.53.0-beta.7 cannot do; first turn that off on the release it runs now", out)
+                self.assert_refused_unchanged(out, unit)
+        # Without it, a unit on 443 refuses a downgrade, and a downgrade that also
+        # moves to 9443 is two steps, never one.
+        self.unit.write_text(installed.replace(" --tls letsencrypt", ""))
+        installed = self.unit.read_text()
+        for args in ("", "--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443"):
+            self.log.unlink(missing_ok=True)
+            out = self.server_run(args, hotline_exists=True, before=self.le_before(), version="0.52.1", success=False)
+            self.assertIn("Hotline 0.52.1 would pass its permission to use port 443 on to every program teammates run", out)
+            self.assertIn(self.MOVE_FIRST.format(version="0.52.1"), out)
+            self.assert_refused_unchanged(out, installed)
+        # Moved first on the release it runs, the downgrade goes ahead with no capability.
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", hotline_exists=True,
+                        before=self.le_before(), version=self.CLEARS)
         self.assertNotIn(self.CAPABILITY, self.unit.read_text())
-        self.assertNotIn("--tls", self.exec_start()[0])
+        self.log.unlink()
+        self.server_run("", hotline_exists=True, before=self.le_before(), version="0.52.1")
+        self.assertNotIn("AmbientCapabilities", self.unit.read_text())
+        self.assertTrue([a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")], self.actions())
+
+    def high_port_installed(self):
+        """A server on 9443 installed by a release with the mark, its unit with no capability."""
+        self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", version=self.CLEARS)
+        self.assertNotIn("AmbientCapabilities", self.unit.read_text())
+        self.log.unlink()
+        return self.unit.read_text()
+
+    def test_an_old_release_is_refused_while_any_drop_in_grants_the_capability(self):
+        installed = self.high_port_installed()
+        elsewhere = self.root / "elsewhere" / "port.conf"
+        for folder, name, listed in ((self.root / "hotline.service.d", "port.conf", ""),
+                                     (self.root / "run/hotline.service.d", "port.conf", ""),
+                                     (elsewhere.parent, elsewhere.name, str(elsewhere))):
+            folder.mkdir(parents=True, exist_ok=True)
+            dropin = folder / name
+            dropin.write_text("[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n")
+            self.log.unlink(missing_ok=True)
+            out = self.server_run("", hotline_exists=True, version="0.52.1", success=False,
+                                  before=f"SYSTEMD_DROPINS={shlex.quote(listed)}")
+            self.assertIn(f"systemd still gives this server that permission (an AmbientCapabilities line in {dropin})", out)
+            self.assertIn(self.MOVE_FIRST.format(version="0.52.1"), out)
+            self.assert_refused_unchanged(out, installed)
+            dropin.unlink()
+        # A first install sees the drop-in too.
+        (self.root / "hotline.service.d" / "port.conf").write_text("[Service]\nambientcapabilities = CAP_NET_RAW\n")
+        self.unit.unlink()
+        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", version="0.52.1", success=False)
+        self.assertIn("and systemd would give it that permission (an AmbientCapabilities line in", out)
+        self.assertFalse(self.unit.exists())
+        self.assertEqual(self.actions(), [])
+
+    def test_an_old_release_is_refused_for_a_grant_written_another_way_which_a_move_removes(self):
+        installed = self.high_port_installed()
+        odd = installed.replace("UMask=0077\n", "UMask=0077\n  AmbientCapabilities = cap_net_bind_service\n")
+        self.unit.write_text(odd)
+        out = self.server_run("", hotline_exists=True, version="0.52.1", success=False)
+        self.assertIn(f"(an AmbientCapabilities line in {self.unit})", out)
+        self.assert_refused_unchanged(out, odd)
+        # The move on the release it runs takes out every grant in the unit however written.
+        self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True, version=self.CLEARS)
+        self.assertNotIn("ambientcapabilities", self.unit.read_text().lower())
+        # And a move to 443 leaves exactly one, as the installer writes it.
+        self.unit.write_text(odd)
+        self.server_run("--listen 10.0.0.5:443 --public-url https://5.6.7.8 --no-letsencrypt", hotline_exists=True, version=self.CLEARS)
+        self.assertEqual(self.unit.read_text().lower().count("ambientcapabilities"), 1)
+        self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
+
+    def test_an_old_release_is_refused_while_systemd_has_a_grant_loaded_stale_or_cannot_say(self):
+        installed = self.high_port_installed()
+        for before, reason in (("SYSTEMD_AMBIENT=cap_net_bind_service", "systemd has AmbientCapabilities=cap_net_bind_service loaded"),
+                               ("SYSTEMD_RELOAD=yes", "systemd has not read the unit again since it changed"),
+                               ('systemctl() { return 1; }', "systemd could not be asked what it gives the desk")):
+            self.log.unlink(missing_ok=True)
+            out = self.server_run("", hotline_exists=True, version="0.52.1", success=False, before=before)
+            self.assertIn(f"systemd still gives this server that permission ({reason})", out)
+            self.assert_refused_unchanged(out, installed)
+        # With none of them the downgrade goes ahead.
+        self.log.unlink(missing_ok=True)
+        self.server_run("", hotline_exists=True, version="0.52.1")
+        self.assertTrue([a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")], self.actions())
 
     def test_an_old_release_on_443_is_offered_certbot_never_its_own_certificate(self):
         self.certbot()

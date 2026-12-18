@@ -49,6 +49,8 @@
 
 RELEASES=https://github.com/1broseidon/hotline/releases
 UNIT=/etc/systemd/system/hotline.service
+# Drop-ins for the unit live beside it in $UNIT.d, and for this boot only here.
+RUN_DROPINS=/run/systemd/system/hotline.service.d
 ROOM=/var/lib/hotline/room
 BINARY=/usr/local/bin/hotline
 # The bytes a release's hotline binary carries when it clears
@@ -208,8 +210,9 @@ only_person() {
 }
 
 # Rewrites the staged unit $1 in place: ExecStart becomes $2 when it is set;
-# the capability line goes after UMask= when $3 is add, goes when it is
-# remove, and stays as it is when it is keep; and with a user in $4, User,
+# every AmbientCapabilities line, however written, goes when $3 is add or
+# remove, and the capability line goes after UMask= when it is add; keep
+# leaves them as they are; and with a user in $4, User,
 # Group ($5), HOME ($6) and a PATH from that home are that account's. The
 # values reach awk through its environment, so nothing in them is ever read
 # as part of a program, as it would be in a sed expression.
@@ -223,7 +226,7 @@ write_unit() {
         }
         exec_start != "" && /^# Replace this documentation address/ { next }
         exec_start != "" && /^ExecStart=/ { print exec_start; next }
-        $0 == cap && (how == "add" || how == "remove") { next }
+        tolower($0) ~ /^[ \t]*ambientcapabilities[ \t]*=/ && (how == "add" || how == "remove") { next }
         user != "" && /^User=/ { print "User=" user; next }
         user != "" && /^Group=/ { print "Group=" ENVIRON["UNIT_GROUP"]; next }
         user != "" && /^Environment=HOME=/ { print "Environment=HOME=" home; next }
@@ -234,15 +237,57 @@ write_unit() {
     mv -f "$1.new" "$1"
 }
 
+# Why systemd could give the desk an ambient capability, which a release
+# without the mark would pass on to every program teammates run: prints the
+# reason as a phrase and returns 0, or returns 1 when nothing could. An
+# AmbientCapabilities line however written, in the unit or any drop-in, is
+# reason enough, and so is a file that cannot be read. On a re-run systemd's
+# own loaded settings are asked too, and an answer it cannot give, or
+# settings it has not reloaded since the unit changed, count as a grant.
+ambient_grant() {
+    dropins=
+    if [ -z "$fresh" ]; then
+        if ! loaded=$(systemctl show -p AmbientCapabilities --value hotline 2>/dev/null) ||
+            ! stale=$(systemctl show -p NeedDaemonReload --value hotline 2>/dev/null) ||
+            ! dropins=$(systemctl show -p DropInPaths --value hotline 2>/dev/null); then
+            echo "systemd could not be asked what it gives the desk"
+            return 0
+        fi
+        if [ -n "$(printf '%s' "$loaded" | tr -d '[:space:]')" ]; then
+            echo "systemd has AmbientCapabilities=$loaded loaded"
+            return 0
+        fi
+        if [ "$stale" != no ]; then
+            echo "systemd has not read the unit again since it changed"
+            return 0
+        fi
+    fi
+    # shellcheck disable=SC2086 # DropInPaths is a list of paths, one word each
+    for file in "$UNIT" "$UNIT.d"/*.conf "$RUN_DROPINS"/*.conf $dropins; do
+        [ -e "$file" ] || continue
+        found=0
+        grep -Eiq '^[[:space:]]*AmbientCapabilities[[:space:]]*=' "$file" 2>/dev/null || found=$?
+        case "$found" in
+            0) echo "an AmbientCapabilities line in $file" ;;
+            1) continue ;;
+            *) echo "$file could not be read" ;;
+        esac
+        return 0
+    done
+    return 1
+}
+
 # Whether the staged unit $1 is what was meant: one ExecStart, and it is $2;
-# the capability line there once when $3 is add, and not at all when remove.
+# the capability line there once and no other AmbientCapabilities line when
+# $3 is add, and none at all when remove.
 unit_is() {
     EXEC_START=$2 CAPABILITY=$3 LC_ALL=C awk '
         /^ExecStart=/ { starts++; if ($0 != ENVIRON["EXEC_START"]) other = 1 }
+        tolower($0) ~ /^[ \t]*ambientcapabilities[ \t]*=/ { any++ }
         $0 == "AmbientCapabilities=CAP_NET_BIND_SERVICE" { caps++ }
         END {
             how = ENVIRON["CAPABILITY"]
-            exit !(starts == 1 && !other && (how != "add" || caps == 1) && (how != "remove" || caps == 0))
+            exit !(starts == 1 && !other && (how != "add" || (caps == 1 && any == 1)) && (how != "remove" || any == 0))
         }' "$1"
 }
 
@@ -1365,11 +1410,30 @@ server() {
         capability=remove
         [ "$serve_port" -ge 1024 ] || capability=add
     fi
+    # A release without the mark goes in only where nothing gives it such a
+    # port: it would run under the unit systemd has loaded until the restart,
+    # and under a grant from a drop-in after it. A downgrade and a move off a
+    # low port are never one step, so a failure between them cannot leave it
+    # running with the grant, and so a re-run refuses one while the unit or
+    # systemd grants anything, and refuses --tls letsencrypt in either form.
     if [ -z "$new_enough" ]; then
-        [ "$tls_flags" != " --tls letsencrypt" ] ||
-            fail "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline $version cannot do; install a later release, or run again with --no-letsencrypt for the server's own certificate"
-        if [ "$capability" = add ] || { [ "$capability" = keep ] && [ -z "$fresh" ] && grep -qxF "AmbientCapabilities=CAP_NET_BIND_SERVICE" "$UNIT"; }; then
-            fail "Hotline $version would pass its permission to use port ${serve_port:-443} on to every program teammates run, so it is not given that port; install a later release, or listen on a port above 1023 with --listen"
+        [ "$capability" != add ] ||
+            fail "Hotline $version would pass its permission to use port $serve_port on to every program teammates run, so it is not given that port; install a later release, or listen on a port above 1023 with --listen"
+        installed_port=
+        [ -n "$fresh" ] || installed_port=$(unit_flag --listen)
+        installed_port=${installed_port##*:}
+        case "$installed_port" in "" | *[!0-9]*) installed_port= ;; esac
+        first="first move the server to a port above 1023 on the release it runs now (run the installer again with --listen IP:9443 and no --version), and only then install $version"
+        if [ "$unit_tls_flags" = " --tls letsencrypt" ]; then
+            fail "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline $version cannot do; first turn that off on the release it runs now (run the installer again with --no-letsencrypt and no --version, and --listen IP:9443 if it is on a port below 1024), and only then install $version"
+        fi
+        if [ -n "$installed_port" ] && [ "$installed_port" -lt 1024 ]; then
+            fail "Hotline $version would pass its permission to use port $installed_port on to every program teammates run, so it is never put where that port is given; $first"
+        fi
+        if reason=$(ambient_grant); then
+            [ -z "$fresh" ] ||
+                fail "Hotline $version would pass its permission to use a port below 1024 on to every program teammates run, and systemd would give it that permission ($reason); remove that, or install a later release"
+            fail "Hotline $version would pass its permission to use a port below 1024 on to every program teammates run, and systemd still gives this server that permission ($reason); $first, removing any AmbientCapabilities line left in the unit or its drop-ins on the way"
         fi
     fi
 

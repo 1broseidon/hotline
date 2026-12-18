@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use super::DeviceRole;
+use super::{DeviceRole, SpaceRelayOffer};
 
 /// A desk's Space. The display name is not an identity or a grant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -174,6 +174,49 @@ pub struct SpaceMembers {
     pub comms: bool,
 }
 
+/// One active member inside a compact signed `SpaceSnapshot` (format v2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SnapshotMember {
+    pub id: String,
+    /// Its Noise static public key, canonical unpadded base64url.
+    pub key: String,
+    /// Its Ed25519 signing public key, base64url. Desks and servers only;
+    /// absent on phones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    pub kind: SpaceMemberKind,
+    /// Stable admission record id (preserved from v1 compilation).
+    pub admission: String,
+}
+
+/// Compact signed Space state (format v2). Replaces unbounded v1 record logs
+/// for active Space state and Relay edits while v1 `records` stay projected
+/// alongside it for older Beta 5–8 phones during rolling upgrades.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceSnapshot {
+    /// Format version: 2.
+    pub v: u32,
+    pub space: String,
+    pub root: String,
+    pub epoch: u64,
+    pub members: Vec<SnapshotMember>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relay: Option<SpaceRelayOffer>,
+    pub comms: bool,
+    pub signer: String,
+    pub signer_key: String,
+    pub sig: String,
+}
+
 /// What `spaces.members` answers: the summary, and beside it the signed
 /// records it was folded from, so a phone can check them itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -188,6 +231,10 @@ pub struct SpaceMembersAnswer {
     #[serde(flatten)]
     pub members: SpaceMembers,
     pub records: Vec<SpaceMemberRecord>,
+    /// Compact signed SpaceState v2 snapshot, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub snapshot: Option<SpaceSnapshot>,
 }
 
 /// A former member's identity, never an admission or a route.

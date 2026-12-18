@@ -390,3 +390,187 @@ async fn a_desk_admitted_by_a_record_it_took_no_part_in_is_in_no_space() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_past_cap() {
+    use list::{SnapshotError, SnapshotOutcome};
+    let (studio, space) = founded();
+    let mini = desk_of(false);
+    let server = desk_of(true);
+    let outsider = desk_of(false);
+    studio.pair(&space, &mini).unwrap();
+    studio.pair(&space, &server).unwrap();
+    studio.remote.admit_member(phone("phone-1")).unwrap();
+    studio.remote.set_space_comms(false).unwrap();
+    // Drop snapshot if any so we test fresh compilation from v1 records -> epoch 1.
+    let snap_id = format!("{}:{}", list::SNAPSHOT_KIND, space.id);
+    studio
+        .desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "deleted": true, "ts": 0}),
+        )
+        .unwrap();
+    let compiled = studio.remote.ensure_snapshot().unwrap().unwrap();
+    assert_eq!(compiled.v, 2);
+    assert_eq!(compiled.epoch, 1);
+    assert_eq!(compiled.space, space.id);
+    assert!(!compiled.comms);
+    assert_eq!(compiled.members.len(), 4); // studio, mini, server, phone-1
+    // Served answer carries snapshot alongside v1 records compatibility projection.
+    let answer = studio.remote.members_answer().unwrap();
+    assert_eq!(answer.snapshot.as_ref(), Some(&compiled));
+    assert!(!answer.records.is_empty());
+
+    // Mini (active desktop) advances to epoch 2, then stale epoch 1 is rejected.
+    mini.remote.merge_members(studio.records()).unwrap();
+    mini.remote.accept_snapshot(&compiled).unwrap();
+    let mut e2 = compiled.clone();
+    e2.epoch = 2;
+    e2.comms = true;
+    e2.signer = mini.remote.status_desktop_id();
+    let e2 = mini.remote.sign_snapshot(e2).unwrap();
+    assert_eq!(
+        studio.remote.accept_snapshot(&e2).unwrap(),
+        SnapshotOutcome::Updated
+    );
+    assert_eq!(
+        studio.remote.accept_snapshot(&compiled).unwrap_err(),
+        SnapshotError::Stale
+    );
+    // Identical same-epoch snapshot is idempotent.
+    assert_eq!(
+        studio.remote.accept_snapshot(&e2).unwrap(),
+        SnapshotOutcome::Unchanged
+    );
+
+    // Conflicting same-epoch snapshot (different canonical id) fails closed!
+    let mut e2_conflict = compiled.clone();
+    e2_conflict.epoch = 2;
+    e2_conflict.comms = false;
+    e2_conflict.signer = studio.remote.status_desktop_id();
+    e2_conflict
+        .members
+        .retain(|m| m.key != server.key()); // removes server in conflict
+    let e2_conflict = studio.remote.sign_snapshot(e2_conflict).unwrap();
+    assert_eq!(
+        studio.remote.accept_snapshot(&e2_conflict).unwrap_err(),
+        SnapshotError::Conflict
+    );
+    // Current epoch 2 snapshot remained untouched.
+    assert_eq!(studio.remote.current_snapshot().unwrap(), e2);
+
+    // Server cannot sign snapshot changes (only v1 self-leave is allowed).
+    let mut by_server = e2.clone();
+    by_server.epoch = 3;
+    by_server.signer = server.remote.status_desktop_id();
+    let by_server = server.remote.sign_snapshot(by_server).unwrap();
+    assert_eq!(
+        studio.remote.accept_snapshot(&by_server).unwrap_err(),
+        SnapshotError::Unauthorized
+    );
+
+    // Server emits v1 self-leave record, which desktop compiles into epoch 3.
+    let self_leave = server
+        .remote
+        .sign_member(
+            SpaceMemberType::Remove,
+            SpaceMemberSubject {
+                id: server.remote.status_desktop_id(),
+                key: server.key(),
+                sign_key: None,
+                name: None,
+                reach: None,
+                kind: None,
+            },
+            {
+                let mut ext = Map::new();
+                ext.insert("keeps".into(), json!([]));
+                ext
+            },
+        )
+        .unwrap();
+    studio.remote.merge_members(vec![self_leave]).unwrap();
+    let after_leave = studio.remote.current_snapshot().unwrap();
+    assert_eq!(after_leave.epoch, 3);
+    assert!(after_leave.members.iter().all(|m| m.key != server.key()));
+
+    // Removed server key and non-member outsider key cannot sign epoch 4.
+    let mut by_removed = after_leave.clone();
+    by_removed.epoch = 4;
+    by_removed.signer = server.remote.status_desktop_id();
+    let by_removed = server.remote.sign_snapshot(by_removed).unwrap();
+    assert_eq!(
+        studio.remote.accept_snapshot(&by_removed).unwrap_err(),
+        SnapshotError::Unauthorized
+    );
+    let mut by_outsider = after_leave.clone();
+    by_outsider.epoch = 4;
+    by_outsider.signer = outsider.remote.status_desktop_id();
+    let by_outsider = outsider.remote.sign_snapshot(by_outsider).unwrap();
+    assert_eq!(
+        studio.remote.accept_snapshot(&by_outsider).unwrap_err(),
+        SnapshotError::Unauthorized
+    );
+
+    // Relay edits succeed on the snapshot even after v1 `RECORDS_MAX` is reached.
+    // Fill v1 room log with valid comms records up to RECORDS_MAX without O(N^2) list reloads.
+    let mut count = studio.records().len();
+    let root = studio.remote.list().unwrap().root().to_string();
+    let me = studio.remote.member_subject().unwrap();
+    let signer = studio
+        .remote
+        .list()
+        .unwrap()
+        .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
+        .unwrap();
+    let mut events = Vec::with_capacity(list::RECORDS_MAX);
+    while count < list::RECORDS_MAX {
+        let mut ext = Map::new();
+        ext.insert("on".into(), json!(count % 2 == 0));
+        ext.insert("root".into(), root.clone().into());
+        ext.insert("signerAdmission".into(), signer.admission.clone().into());
+        let rec = studio
+            .remote
+            .signed(SpaceMemberRecord {
+                v: 1,
+                space: space.id.clone(),
+                record_type: SpaceMemberType::Setting,
+                subject: SpaceMemberSubject {
+                    id: list::COMMS.into(),
+                    key: String::new(),
+                    sign_key: None,
+                    name: None,
+                    reach: None,
+                    kind: None,
+                },
+                signer: signer.subject.id.clone(),
+                seq: (count + 1) as u64,
+                ts: now(),
+                ext,
+                sig: String::new(),
+            })
+            .unwrap();
+        let id = list::record_id(&rec).unwrap();
+        events.push(
+            json!({"id": format!("{}:{}", list::KIND, id), "kind": list::KIND, "record": rec, "ts": 0}),
+        );
+        count += 1;
+    }
+    for event in &events {
+        studio
+            .desk
+            .log
+            .append(&crate::log::StreamId::Room, event)
+            .unwrap();
+    }
+    let prev_rev = studio.remote.relay_choice().revision;
+    studio.remote.choose_relay(prev_rev.as_deref(), None).unwrap();
+    let after_relay = studio.remote.current_snapshot().unwrap();
+    assert!(after_relay.epoch > after_leave.epoch);
+    assert!(after_relay.relay.is_none());
+    // Comms toggle also succeeds past RECORDS_MAX.
+    studio.remote.set_space_comms(false).unwrap();
+    assert!(!studio.remote.current_snapshot().unwrap().comms);
+}

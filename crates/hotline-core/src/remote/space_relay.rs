@@ -4,7 +4,7 @@
 use super::*;
 use crate::contract::{
     SpaceDeskState, SpaceMemberKind, SpaceMemberSubject, SpaceMemberType, SpaceRelayOffer,
-    SpaceRelayStatus,
+    SpaceRelayStatus, SpaceSnapshot,
 };
 use crate::members::{self as list, Member, Members};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -181,15 +181,52 @@ impl Choice {
     }
 }
 
+/// Reads the active relay choice from the compact `SpaceSnapshot` when
+/// available (falling back to v1 `RELAY` setting records).
+fn choice_with_snapshot(
+    m: &Members,
+    snapshot: Option<&SpaceSnapshot>,
+    loopback: bool,
+) -> Choice {
+    let v1 = choice(m, loopback);
+    let Some(snap) = snapshot.filter(|snap| snap.root == m.root()) else {
+        return v1;
+    };
+    let revision = match (&snap.relay, v1.revision) {
+        (Some(_), _) => list::snapshot_id(snap),
+        (None, Some(_)) => list::snapshot_id(snap),
+        (None, None) if snap.epoch > 1 => list::snapshot_id(snap),
+        (None, None) => None,
+    };
+    let host = snap
+        .relay
+        .clone()
+        .filter(|offer| verified(m, offer, loopback));
+    Choice { revision, host }
+}
+
+fn next_relay_seq(m: &Members, snapshot: Option<&SpaceSnapshot>) -> Option<u64> {
+    let v1_max = m.next_seq(list::RELAY).unwrap_or(1).saturating_sub(1);
+    let snap_max = snapshot
+        .and_then(|snap| snap.relay.as_ref())
+        .map_or(0, |offer| offer.seq);
+    v1_max.max(snap_max).checked_add(1)
+}
+
 impl Remote {
+    pub(super) fn v1_relay_offer(&self, m: &Members) -> Option<SpaceRelayOffer> {
+        choice(m, self.loopback_here()).host
+    }
+
     fn relay_base(&self) -> Option<String> {
         self.public_endpoint()
             .filter(|v| base_ok(v, self.loopback_here()))
     }
 
     pub(super) fn relay_choice(&self) -> Choice {
+        let snapshot = self.current_snapshot();
         self.membership()
-            .map(|(_, m, _)| choice(&m, self.loopback_here()))
+            .map(|(_, m, _)| choice_with_snapshot(&m, snapshot.as_ref(), self.loopback_here()))
             .unwrap_or_default()
     }
 
@@ -200,11 +237,16 @@ impl Remote {
         caller: Option<&Phone>,
     ) -> Result<SpaceRelayOffer, String> {
         let (space, m, key) = self.membership().ok_or(CHANGED)?;
+        let snapshot = self.current_snapshot();
         let me = m.trusts(&key).ok_or(CHANGED)?;
         if self.relay_base().as_deref() != Some(base) {
             return Err(UNAVAILABLE.into());
         }
-        if choice(&m, self.loopback_here()).revision.as_deref() != previous {
+        if choice_with_snapshot(&m, snapshot.as_ref(), self.loopback_here())
+            .revision
+            .as_deref()
+            != previous
+        {
             return Err(CHANGED.into());
         }
         let owner = match caller {
@@ -215,7 +257,7 @@ impl Remote {
         let mut offer = SpaceRelayOffer {
             space: space.id,
             root: m.root().into(),
-            seq: m.next_seq(list::RELAY).ok_or(CHANGED)?,
+            seq: next_relay_seq(&m, snapshot.as_ref()).ok_or(CHANGED)?,
             previous: previous.map(str::to_owned),
             owner,
             desk_id: me.subject.id.clone(),
@@ -238,7 +280,9 @@ impl Remote {
     ) -> Result<(), String> {
         let (space, m, key) = self.membership().ok_or(CHANGED)?;
         let me = m.trusts(&key).ok_or(CHANGED)?;
-        let current = choice(&m, self.loopback_here());
+        let snapshot = self.ensure_snapshot()?;
+        let current = choice_with_snapshot(&m, snapshot.as_ref(), self.loopback_here());
+        let expected_seq = next_relay_seq(&m, snapshot.as_ref());
         if self.served.is_some()
             || me.kind != SpaceMemberKind::Desktop
             || current.revision.as_deref() != previous
@@ -246,46 +290,62 @@ impl Remote {
                 o.space != space.id
                     || o.previous.as_deref() != previous
                     || o.owner != me.admission
-                    || Some(o.seq) != m.next_seq(list::RELAY)
+                    || Some(o.seq) != expected_seq
                     || !verified(&m, o, self.loopback_here())
             })
         {
             return Err(CHANGED.into());
         }
-        let subject = SpaceMemberSubject {
-            id: list::RELAY.into(),
-            key: String::new(),
-            kind: None,
-            sign_key: None,
-            reach: None,
-            name: None,
+        // Snapshot edits never block on v1 `RECORDS_MAX`.
+        let updated_snapshot = if snapshot.is_some() {
+            self.update_snapshot(|snap, _| {
+                snap.relay = route.cloned();
+            })?
+        } else {
+            None
         };
-        let mut ext = serde_json::Map::new();
-        // The member record canonical format forbids JSON null.
-        ext.insert("prior".into(), json!(previous.unwrap_or(m.root())));
-        let mut wire = route.map_or_else(|| json!(false), |offer| json!(offer));
-        if previous.is_none()
-            && let Some(fields) = wire.as_object_mut()
-        {
-            fields.remove("previous");
-        }
-        ext.insert("route".into(), wire);
-        let record = self.sign_member(SpaceMemberType::Setting, subject, ext)?;
-        if Some(record.seq) != m.next_seq(list::RELAY)
-            || record.ext.get("signerAdmission") != Some(&json!(me.admission))
-        {
-            return Err(CHANGED.into());
-        }
-        // Once the list has stored this record the choice is made: a later
-        // choice another member signed meanwhile is that member's to report,
-        // and saying CHANGED here would ask the person to sign again.
-        let (_, change) = self.apply(record).map_err(|error| {
-            if error == list::FULL {
-                NO_ROOM.to_string()
-            } else {
-                error
+        let v1_prior = choice(&m, self.loopback_here()).revision;
+        let v1_matches = v1_prior.as_deref() == previous && expected_seq == m.next_seq(list::RELAY);
+        let mut change = crate::members::Change {
+            stored: updated_snapshot.is_some(),
+            ..Default::default()
+        };
+        if v1_matches {
+            let subject = SpaceMemberSubject {
+                id: list::RELAY.into(),
+                key: String::new(),
+                kind: None,
+                sign_key: None,
+                reach: None,
+                name: None,
+            };
+            let mut ext = serde_json::Map::new();
+            // The member record canonical format forbids JSON null.
+            ext.insert("prior".into(), json!(previous.unwrap_or(m.root())));
+            let mut wire = route.map_or_else(|| json!(false), |offer| json!(offer));
+            if previous.is_none()
+                && let Some(fields) = wire.as_object_mut()
+            {
+                fields.remove("previous");
             }
-        })?;
+            ext.insert("route".into(), wire);
+            let record = self.sign_member(SpaceMemberType::Setting, subject, ext)?;
+            if Some(record.seq) == m.next_seq(list::RELAY)
+                && record.ext.get("signerAdmission") == Some(&json!(me.admission))
+            {
+                match self.apply(record) {
+                    Ok((_, v1_change)) => change = v1_change,
+                    Err(error) if error == list::FULL && updated_snapshot.is_some() => {}
+                    Err(error) => {
+                        return Err(if error == list::FULL {
+                            NO_ROOM.to_string()
+                        } else {
+                            error
+                        });
+                    }
+                }
+            }
+        }
         self.members_changed(&change);
         Ok(())
     }
@@ -365,7 +425,7 @@ impl Remote {
         if root != Some(m.root()) || !m.desks.iter().any(|d| d.subject.key == peer) {
             return None;
         }
-        let selected = choice(&m, self.loopback_here());
+        let selected = self.relay_choice();
         let previous = selected.host?.previous?;
         if Some(previous.as_str()) != prior {
             return None;
@@ -424,7 +484,7 @@ impl Remote {
 
     pub(super) fn registrar(self: &Arc<Self>, name: &str, public: &[u8]) -> Option<Phone> {
         let (_, m, me) = self.membership()?;
-        let c = choice(&m, self.loopback_here());
+        let c = self.relay_choice();
         let host = c.host.as_ref()?;
         if host.key != me || self.relay_base().as_ref() != Some(&host.base) {
             return None;
@@ -452,7 +512,7 @@ impl Remote {
     /// Even a clear is authoritative. Never fall through to a cached URL.
     pub(super) fn member_route(&self, key: &str) -> Option<Option<String>> {
         let (_, m, _) = self.membership()?;
-        let selected = choice(&m, self.loopback_here());
+        let selected = self.relay_choice();
         selected.revision.as_ref()?;
         let member = m.desks.iter().find(|d| d.subject.key == key)?;
         Some(
@@ -528,14 +588,11 @@ impl Remote {
         {
             return None;
         }
-        let policy = choice(&members, self.loopback_here());
-        let seq = members
-            .records()
-            .iter()
-            .filter(|r| r.record_type == SpaceMemberType::Setting && r.subject.id == list::RELAY)
-            .map(|r| r.seq)
-            .max()
-            .unwrap_or(0);
+        let snapshot = self.current_snapshot();
+        let policy = choice_with_snapshot(&members, snapshot.as_ref(), self.loopback_here());
+        let seq = next_relay_seq(&members, snapshot.as_ref())
+            .unwrap_or(1)
+            .saturating_sub(1);
         Some(serde_json::json!({
             "root":members.root(),
             "revision":policy.revision.as_deref().unwrap_or_else(||members.root()),

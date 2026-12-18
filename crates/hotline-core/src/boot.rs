@@ -123,6 +123,9 @@ pub async fn boot(
     remote
         .ensure_solo_root()
         .map_err(|error| format!("{UNSETTLED} ({error})"))?;
+    remote
+        .ensure_snapshot()
+        .map_err(|error| format!("{UNSETTLED} ({error})"))?;
     remote.restore().await;
 
     let token = token().map_err(|error| format!("no token could be made: {error}"))?;

@@ -9,8 +9,8 @@
 
 use super::{Remote, desktop_name, lock, message, now};
 use crate::contract::{
-    SpaceDesk, SpaceDeskState, SpaceDevice, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject,
-    SpaceMemberType, SpaceMembers, SpaceMembersAnswer,
+    SnapshotMember, SpaceDesk, SpaceDeskState, SpaceDevice, SpaceMemberKind, SpaceMemberRecord,
+    SpaceMemberSubject, SpaceMemberType, SpaceMembers, SpaceMembersAnswer, SpaceSnapshot,
 };
 use crate::members::{self as list, Change, Member, Members, NOT_IN_SPACE};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -308,7 +308,17 @@ impl Remote {
     /// Adds records to the list: this desk's own, or another member's from
     /// a channel whose peer `member` named.
     pub fn merge_members(&self, incoming: Vec<SpaceMemberRecord>) -> Result<Change, String> {
-        list::merge(&self.agents()?.log, &self.member_key()?, incoming, &verify)
+        let change = list::merge(&self.agents()?.log, &self.member_key()?, incoming, &verify)?;
+        if !change.removed_self
+            && self.current_snapshot().is_some()
+            && (!change.desks.is_empty()
+                || !change.devices.is_empty()
+                || !change.removed.is_empty()
+                || change.settings)
+        {
+            let _ = self.sync_snapshot_from_members(change.settings);
+        }
+        Ok(change)
     }
 
     /// Stores a record this desk just signed, or says why its list did not
@@ -337,7 +347,9 @@ impl Remote {
         } else {
             SpaceMemberType::Desk
         };
-        self.apply(self.sign_member(record_type, subject, Map::new())?)
+        let out = self.apply(self.sign_member(record_type, subject, Map::new())?)?;
+        let _ = self.sync_snapshot_from_members(false);
+        Ok(out)
     }
 
     fn keeps(&self, key: &str, compromised: bool) -> Result<Vec<String>, String> {
@@ -375,10 +387,16 @@ impl Remote {
         };
         let mut ext = Map::new();
         ext.insert("keeps".into(), json!(self.keeps(key, compromised)?));
-        self.apply(self.sign_member(SpaceMemberType::Remove, subject, ext)?)
+        let out = self.apply(self.sign_member(SpaceMemberType::Remove, subject, ext)?)?;
+        if !out.1.removed_self {
+            let _ = self.sync_snapshot_from_members(false);
+        }
+        Ok(out)
     }
 
     /// Says whether the Space's desks' teammates may reach each other.
+    /// Updates the signed `SpaceSnapshot` without blocking on v1 `RECORDS_MAX`,
+    /// and best-effort appends the legacy v1 setting record for older phones.
     pub fn set_space_comms(&self, on: bool) -> Result<(SpaceMemberRecord, Change), String> {
         let subject = SpaceMemberSubject {
             id: list::COMMS.into(),
@@ -390,7 +408,20 @@ impl Remote {
         };
         let mut ext = Map::new();
         ext.insert("on".into(), on.into());
-        self.apply(self.sign_member(SpaceMemberType::Setting, subject, ext)?)
+        let record = self.sign_member(SpaceMemberType::Setting, subject, ext)?;
+        let _ = self.update_snapshot(|snap, _| snap.comms = on);
+        match self.apply(record.clone()) {
+            Ok(out) => Ok(out),
+            Err(error) if error == list::FULL => Ok((
+                record,
+                Change {
+                    settings: true,
+                    stored: true,
+                    ..Change::default()
+                },
+            )),
+            Err(error) => Err(error),
+        }
     }
 
     /// The member of this desk's Space holding this Noise key, and its
@@ -408,6 +439,144 @@ impl Remote {
     /// What two desks compare to learn whether either has records to send.
     pub fn members_digest(&self) -> Option<String> {
         list::digest(&self.agents().ok()?.log)
+    }
+
+    /// Signs a `SpaceSnapshot` (v2) with this desktop's Ed25519 key.
+    pub(super) fn sign_snapshot(
+        &self,
+        mut snapshot: SpaceSnapshot,
+    ) -> Result<SpaceSnapshot, String> {
+        self.keep_desk_id()?;
+        let key = self.signing_key()?;
+        snapshot.v = list::SNAPSHOT_VERSION;
+        snapshot.members.sort_by(|a, b| a.key.cmp(&b.key));
+        snapshot.signer_key = URL_SAFE_NO_PAD.encode(key.public_key());
+        snapshot.sig.clear();
+        // Write canonical bytes with a dummy-length sig stripped by snapshot_signed_bytes.
+        let bytes =
+            list::snapshot_signed_bytes(&snapshot).ok_or("This snapshot cannot be signed.")?;
+        snapshot.sig = URL_SAFE_NO_PAD.encode(key.sign(&bytes));
+        Ok(snapshot)
+    }
+
+    /// Reads and verifies this Space's current `SpaceSnapshot` (v2), if stored.
+    pub fn current_snapshot(&self) -> Option<SpaceSnapshot> {
+        let log = &self.agents().ok()?.log;
+        list::load_snapshot(log, &verify).ok().flatten()
+    }
+
+    /// Compiles existing v1 `space_member` records into `SpaceSnapshot { epoch: 1 }`
+    /// once on startup (or first snapshot use) for an active desktop member.
+    pub fn ensure_snapshot(&self) -> Result<Option<SpaceSnapshot>, String> {
+        if self.served.is_some() {
+            return Ok(None);
+        }
+        let Ok(agents) = self.agents() else {
+            return Ok(None);
+        };
+        if let Some(existing) = list::load_snapshot(&agents.log, &verify)? {
+            return Ok(Some(existing));
+        }
+        let Some(space) = crate::spaces::stored(&agents.log)? else {
+            return Ok(None);
+        };
+        let Some(members) = list::members(&agents.log, &verify)? else {
+            return Ok(None);
+        };
+        let me = self.member_subject()?;
+        let Some(signer) = members
+            .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
+            .filter(|m| m.kind == SpaceMemberKind::Desktop && members.trusts(&m.subject.key).is_some())
+        else {
+            return Ok(None);
+        };
+        let relay = self.v1_relay_offer(&members);
+        let snapshot = self.sign_snapshot(list::compile_snapshot(&space.id, &members, relay, &signer))?;
+        list::store_snapshot(&agents.log, &snapshot, &verify)?;
+        Ok(Some(snapshot))
+    }
+
+    /// Signs and stores a strictly newer `SpaceSnapshot` (`epoch + 1`) edited
+    /// from the current snapshot (compiling `epoch: 1` first if none exists).
+    pub(super) fn update_snapshot(
+        &self,
+        edit: impl FnOnce(&mut SpaceSnapshot, &Members),
+    ) -> Result<Option<SpaceSnapshot>, String> {
+        let Some(mut snapshot) = self.ensure_snapshot()? else {
+            return Ok(None);
+        };
+        let agents = self.agents()?;
+        let members = self.list()?;
+        let me = self.member_subject()?;
+        let Some(signer) = members
+            .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
+            .filter(|m| m.kind == SpaceMemberKind::Desktop && members.trusts(&m.subject.key).is_some())
+        else {
+            return Ok(None);
+        };
+        edit(&mut snapshot, &members);
+        snapshot.epoch = snapshot
+            .epoch
+            .checked_add(1)
+            .ok_or("Space snapshot epoch overflowed.")?;
+        snapshot.signer = signer.subject.id;
+        let signed = self.sign_snapshot(snapshot)?;
+        list::store_snapshot(&agents.log, &signed, &verify)?;
+        Ok(Some(signed))
+    }
+
+    /// Re-syncs the stored snapshot's active member list and `comms` flag from
+    /// evaluated v1 records (preserving a valid relay offer whose host and
+    /// owner remain active). Bumps `epoch` only when state actually changed.
+    pub(super) fn sync_snapshot_from_members(
+        &self,
+        comms_changed: bool,
+    ) -> Result<Option<SpaceSnapshot>, String> {
+        let Some(current) = self.ensure_snapshot()? else {
+            return Ok(None);
+        };
+        let members = self.list()?;
+        let rows: Vec<SnapshotMember> = list::snapshot_members(&members);
+        let comms = if comms_changed {
+            members.comms
+        } else {
+            current.comms
+        };
+        let relay = current.relay.clone().filter(|offer| {
+            members.root() == offer.root
+                && members.desks.iter().any(|d| {
+                    d.subject.key == offer.key
+                        && d.subject.id == offer.desk_id
+                        && d.admission == offer.admission
+                })
+                && members
+                    .desks
+                    .iter()
+                    .any(|d| d.admission == offer.owner && d.kind == SpaceMemberKind::Desktop)
+        });
+        if current.members == rows && current.comms == comms && current.relay == relay {
+            return Ok(Some(current));
+        }
+        self.update_snapshot(|snap, _| {
+            snap.members = rows;
+            snap.comms = comms;
+            snap.relay = relay;
+        })
+    }
+
+    /// Stores a signed snapshot from another desktop (enforcing immutable root,
+    /// strict epoch monotonicity, active desktop signer, and fail-closed
+    /// conflict rejection).
+    #[cfg(test)]
+    pub(super) fn accept_snapshot(
+        &self,
+        candidate: &SpaceSnapshot,
+    ) -> Result<list::SnapshotOutcome, list::SnapshotError> {
+        let log = &self
+            .agents()
+            .map_err(list::SnapshotError::Storage)?
+            .log;
+        list::store_snapshot(log, candidate, &verify)
     }
 
     /// `spaces.members`: the list as a window or a phone reads it, with the
@@ -470,6 +639,8 @@ impl Remote {
                 kind: device.kind,
             })
             .collect();
+        let snapshot = self.current_snapshot();
+        let comms = snapshot.as_ref().map_or(members.comms, |snap| snap.comms);
         Some(SpaceMembersAnswer {
             retired: None,
             members: SpaceMembers {
@@ -477,9 +648,10 @@ impl Remote {
                 desks,
                 devices,
                 log: members.log(),
-                comms: members.comms,
+                comms,
             },
             records: members.records(),
+            snapshot,
         })
     }
 }

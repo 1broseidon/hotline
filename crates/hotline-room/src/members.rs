@@ -40,6 +40,13 @@
 //! null, and a record that does not read back from its own canonical bytes
 //! unchanged is not a record.
 
+mod snapshot;
+pub use snapshot::{
+    SNAPSHOT_BYTES_MAX, SNAPSHOT_KIND, SNAPSHOT_VERSION, SnapshotError, SnapshotOutcome,
+    compile_snapshot, load_snapshot, snapshot_id, snapshot_members, snapshot_shaped,
+    snapshot_signed_bytes, store_snapshot, verify_snapshot,
+};
+
 use crate::{linked::plain, spaces};
 use hotline_contract::{
     SpaceLogEntry, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject, SpaceMemberType,
@@ -1139,6 +1146,9 @@ pub(crate) fn forget(log: &Log, events: &[Value], space: &str) -> Result<(), Str
         .any(|event| event["id"] == pin.as_str() && event["deleted"] != true);
     if pinned && desks.len() <= 1 {
         dropped.push(json!({"id": pin, "kind": ROOT_KIND, "deleted": true, "ts": now()}));
+    }
+    if let Some(snapshot) = snapshot::delete_event(events, space) {
+        dropped.push(snapshot);
     }
     for event in &dropped {
         log.append(&StreamId::Room, event)

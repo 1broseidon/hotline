@@ -66,12 +66,20 @@ the installer. Each says so and stops before changing anything.
 
 Before it changes anything, the installer asks systemd, as root, how it runs
 the `hotline` unit, and stops with a sentence on what to do when systemd
-cannot say, has a change waiting for `systemctl daemon-reload`, or (on a first
-install) already has a hotline unit or drop-in from elsewhere. A re-run keeps
-the previous version and its unit until the new desk holds its port. If any
-step fails, or the run is stopped, it puts both back and checks that the
-previous desk listens again; if it cannot, it says plainly that the server is
-not restored and what state it is in. This is the installer's; `hotline
+cannot say, has a change waiting for `systemctl daemon-reload` (on any
+re-run), or (on a first install) already has a hotline unit or drop-in from
+elsewhere. A re-run also stops when there is no `/usr/local/bin/hotline` to
+put back. Certbot runs only once the new unit is in place and systemd, having
+read it, runs the desk as the user the run means; a first install that finds
+otherwise takes its unit out again, or says it could not. The desk is started
+in one place only: systemd reads the unit again just before, and nothing
+starts unless systemd says how it runs it, runs it as that user, and gives a
+release without the mark no capability, no `--tls letsencrypt` and a port of
+1024 or above. A re-run keeps the previous version and its unit until the new
+desk holds its port. If any step fails, or the run is stopped, it puts both
+back, starts the previous desk the same way and checks that it listens again;
+if it cannot, it says plainly that the server is not restored and what state
+it is in, and never says to start a previous release without the mark. This is the installer's; `hotline
 update` replaces only the binary and checks the desk restarts.
 
 ## A browser for teammates
@@ -194,8 +202,10 @@ use; it never changes the firewall itself.
 Certbot renews from a timer that runs twice a day, about three days before
 a six-day certificate ends, and a hook copies it to `/var/lib/hotline/tls`.
 From 0.53.0-beta.7 the desk serves the new certificate to its next
-connection without a restart; the hook restarts an older one, and
-`hotline status` says when it expires. Running the installer again keeps a
+connection without a restart; an older one serves it from its next start,
+since the hook restarts nothing. The hook asks systemd at each renewal which
+user runs the desk and copies to that user alone, or copies nothing and says
+so when systemd cannot say for sure. `hotline status` says when it expires. Running the installer again keeps a
 certificate that is not due. The steps by hand, and how to undo them, are in
 [docs/serve.md](https://github.com/1broseidon/hotline/blob/main/docs/serve.md#through-certbot-on-another-port).
 

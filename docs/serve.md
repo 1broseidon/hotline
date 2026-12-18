@@ -184,8 +184,9 @@ brackets (`--listen '[2001:db8::10]:9443'`). For a supplied certificate use
 desk looks at the two files' modified time and size at each new connection
 and serves a changed pair from then on, so from 0.53.0-beta.7 a renewed
 certificate needs no restart. Connections already open keep the old one. An
-older server reads its certificate only when it starts, and the installer's
-hook restarts it after each renewal. A replacement that
+older server reads its certificate only when it starts, so it serves a
+renewed one from its next start; the installer's hook restarts nothing and
+says so in the journal. A replacement that
 cannot be read, whose key does not match, or that is not valid yet or any
 more is refused: the desk keeps the certificate it has and logs one line,
 `[remote] still serving the previous certificate, because …`.
@@ -334,7 +335,14 @@ port of 1024 or above, with no daemon-reload pending; what systemd cannot
 say counts as no. The installer also wants `ss` there to see the desk's own
 process hold its port before it lets the previous version go, and puts such
 a release's binary in place only after the new unit is loaded and checked
-again. To go back to such a release, first move the server to a port above
+again. The installer starts or restarts the desk in one place only, a
+`--browser` run and every restore included: just before, it has systemd read
+the unit again, needs all of `LoadState`, `FragmentPath`, `DropInPaths`,
+`AmbientCapabilities`, `ExecStart`, `User` and `NeedDaemonReload=no` from
+`systemctl show`, needs the unit loaded and run as the user the run meant,
+and judges the binary at `ExecStart` by the mark it carries then; where any
+of that fails it starts nothing and says why in a sentence. A restore never
+says to start or put back a previous release without the mark. To go back to such a release, first move the server to a port above
 1023 on the release it has, then install the older one. By hand, add the
 line under `[Service]` with `sudo systemctl edit --full hotline`. Behind a
 mapping (443 outside, 9443 on the machine) the unit needs no capability.
@@ -429,8 +437,8 @@ for name in privkey fullchain; do
     install -o "$owner" -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
     mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
 done
-# A server before 0.53.0-beta.7 reads its certificate only at start.
-# systemctl try-restart hotline
+# A server before 0.53.0-beta.7 reads its certificate only at start:
+# restart it yourself when it suits you.
 HOOK
 sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/hotline
 sudo certbot certonly --standalone --non-interactive --agree-tos \
@@ -446,14 +454,24 @@ The flags are `--tls-cert /var/lib/hotline/tls/fullchain.pem --tls-key
 /var/lib/hotline/tls/privkey.pem`. The hook is run by hand once because
 certbot runs it after a new certificate but not when it keeps one. The desk
 reads copies, not `/etc/letsencrypt/live`, because that folder is root's
-alone. On a first install the installer makes the desk's account before
-certbot runs; on a re-run it takes the user only from the `User` systemd runs
-the desk as, and stops before changing anything when systemd names none or
-has a change to it waiting for a daemon-reload. It writes that user's name
-into the hook; if the hook cannot be put in place it removes any hook there
-before and stops before certbot runs. It serves the certificate only once
-that user can read the key (`runuser -u USER -- test -r
-/var/lib/hotline/tls/privkey.pem`).
+alone. The installer runs certbot only once the unit is in place and
+systemd, having read it again, runs the desk as the user the run means: on a
+first install the account it chose, so a `User=` drop-in systemd shows only
+once the unit exists stops it there and the unit is taken out again; on a
+re-run the `User` systemd runs the desk as, and a re-run stops before
+changing anything when systemd names none or has a change waiting for a
+daemon-reload, with or without a certificate. Its hook names no user: at each
+run it asks `systemctl show -p User,NeedDaemonReload hotline` and copies to
+that user alone, and where it cannot read them or a reload is pending it
+copies nothing, keeps the files there, writes one line and fails. It starts
+nothing. Every server run of the installer puts the current hook in place
+where certbot gets or renews the unit's certificate and removes it
+elsewhere, so a hook from before, written for another user, does not stay; a
+hook that cannot be put in place or taken out stops the install before
+certbot runs. It serves the certificate only once that user can read the key
+(`runuser -u USER -- test -r /var/lib/hotline/tls/privkey.pem`). A run that
+finds the server already up to date changes nothing, the hook included; run
+it with `--force` to refresh the hook.
 
 To undo it, take the two flags out of the unit and restart, then delete the
 certificate, the hook and, if the installer wrote it, the timer:

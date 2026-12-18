@@ -138,6 +138,77 @@ async fn signed_choice_reaches_a_sealed_phone_and_desk_then_moves_and_clears() {
 }
 
 #[tokio::test]
+async fn classic_relay_visitor_still_connects_after_a_space_relay_is_chosen() {
+    let a = desk("ada", "Ada").await;
+    let b = desk("bob", "Bob").await;
+    let (_classic_root, classic_hub, _) = super::super::super::relay::served().await;
+    let space_hub = server("dan", "Dan").await;
+    crate::spaces::ensure(&a.log).unwrap();
+    a.remote.found_members().unwrap();
+    for other in [&b, &space_hub] {
+        linked_by(&a, other).await;
+    }
+    until("all peers admitted", || knows_on(&b, &id(&space_hub), "Dan")).await;
+
+    // Configure classic `/relay/<deskId>` on `b` through `classic_hub`.
+    let invite = classic_hub.pairing_v2(DeviceRole::Owner).unwrap();
+    let paired = client::Client::new(b.store.clone())
+        .pair(&invite.payload, "Bob")
+        .await
+        .unwrap();
+    fs::write(
+        b.root.path().join("desks.json"),
+        serde_json::to_vec(&vec![paired.clone()]).unwrap(),
+    )
+    .unwrap();
+    b.remote.relay_through(Some(paired.desk_id.clone())).unwrap();
+    until("classic relay ready", || standing(&b).is_some()).await;
+    let classic_url = standing(&b).unwrap();
+    assert!(classic_url.contains(&format!("/relay/{}", id(&b))));
+
+    // Cut over to a Space Relay hosted on a different server (`space_hub`).
+    let offer = proposal(&space_hub);
+    select(&a, Some(offer.clone())).unwrap();
+    until("space relay ready", || {
+        standing(&b).is_some_and(|url| url.starts_with(&offer.base))
+    })
+    .await;
+
+    // `saved.relay` is retained and classic `/relay/<deskId>` keeps accepting visitors.
+    assert_eq!(
+        lock(&b.remote.state).saved.relay.as_deref(),
+        Some(paired.desk_id.as_str())
+    );
+    let via_classic = client::PairedDesk {
+        desk_id: id(&b),
+        name: "Bob".into(),
+        url: classic_url.clone(),
+        desk_key: desk_key(&b),
+        public: None,
+        relay: None,
+        relay_declined: false,
+    };
+    let window = a.remote.window_client().member_row();
+    let active = window.open(&via_classic, None).await.unwrap();
+    drop(active);
+
+    // Space Relay also works concurrently.
+    let via_space = client::PairedDesk {
+        url: standing(&b).unwrap(),
+        ..via_classic.clone()
+    };
+    drop(window.open(&via_space, None).await.unwrap());
+
+    // Disabling Remote shuts down both registrations cleanly.
+    b.remote.configure(false, "all").await.unwrap();
+    until("classic registration closed", || {
+        !classic_hub.relay.confirmed(&id(&b))
+    })
+    .await;
+    assert!(lock(&b.remote.state).relay.classic_cancel.is_none());
+}
+
+#[tokio::test]
 async fn a_relay_choice_reaches_every_member_and_each_registers_under_it_without_a_restart() {
     let a = desk("ada", "Ada").await;
     let b = desk("bob", "Bob").await;

@@ -912,6 +912,7 @@ impl Remote {
     /// is paired with that desk at); its public address and relay are made
     /// to be reached from anywhere.
     pub(super) fn link_reach(&self, near: Option<&str>) -> LinkReach {
+        self.refresh_endpoints();
         let s = lock(&self.state);
         if s.endpoints.is_empty() {
             return LinkReach::default();

@@ -877,6 +877,18 @@ impl Remote {
             None => network::addresses(),
         }
     }
+    /// Refreshes advertised listener endpoints when live interface addresses
+    /// change (e.g. Wi-Fi or DHCP), keeping the configured port and bind mode.
+    pub(super) fn refresh_endpoints(&self) {
+        if self.served.is_some() || self.bound.is_some() {
+            return;
+        }
+        let live = network::addresses();
+        let mut s = lock(&self.state);
+        if let Some(next) = refreshed_endpoints(&s.endpoints, &s.saved.host, s.saved.port, &live) {
+            s.endpoints = next;
+        }
+    }
     /// The room behind the wire, or why there is none.
     fn agents(&self) -> Result<&Agents, String> {
         self.agents.as_ref().ok_or_else(|| RELAY_ONLY.to_string())
@@ -941,6 +953,7 @@ impl Remote {
         lock(&self.state).saved.desktop_id.clone()
     }
     pub fn status(&self) -> RemoteStatus {
+        self.refresh_endpoints();
         let s = lock(&self.state);
         RemoteStatus {
             space_route: s.relay.revision.as_ref().map(|_| s.saved.links_relay_only),
@@ -1266,6 +1279,22 @@ impl Remote {
         }
         Ok(())
     }
+}
+
+pub(super) fn refreshed_endpoints(
+    current: &[String],
+    host: &str,
+    port: u16,
+    live_addresses: &[String],
+) -> Option<Vec<String>> {
+    if current.is_empty() || host != network::ALL || live_addresses.is_empty() {
+        return None;
+    }
+    let next: Vec<String> = live_addresses
+        .iter()
+        .map(|ip| network::endpoint(ip, port))
+        .collect();
+    (next != current).then_some(next)
 }
 
 /// What this desk calls itself to a phone: the machine's name, as the person

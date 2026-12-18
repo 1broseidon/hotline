@@ -397,3 +397,28 @@ async fn a_phone_away_from_home_pairs_through_the_public_address_and_sees_itself
     drop(phone);
     h.remote.configure(false, network::ALL).await.unwrap();
 }
+
+#[test]
+fn refreshed_endpoints_updates_on_lan_ip_change_and_preserves_port_and_bind_mode() {
+    let old = vec!["https://192.168.1.10:8788".to_owned()];
+    // Wi-Fi / DHCP change updates endpoints and preserves the configured port.
+    assert_eq!(
+        refreshed_endpoints(&old, network::ALL, 8788, &["10.0.0.42".into()]),
+        Some(vec!["https://10.0.0.42:8788".to_owned()])
+    );
+    // Unchanged addresses return None.
+    assert_eq!(
+        refreshed_endpoints(&old, network::ALL, 8788, &["192.168.1.10".into()]),
+        None
+    );
+    // Disabled listener, explicit bind address, or transient empty list keep current.
+    assert_eq!(
+        refreshed_endpoints(&[], network::ALL, 8788, &["10.0.0.42".into()]),
+        None
+    );
+    assert_eq!(
+        refreshed_endpoints(&old, "192.168.1.10", 8788, &["10.0.0.42".into()]),
+        None
+    );
+    assert_eq!(refreshed_endpoints(&old, network::ALL, 8788, &[]), None);
+}

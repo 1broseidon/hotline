@@ -670,6 +670,7 @@ impl Remote {
                 let Some(remote) = remote.upgrade() else {
                     return;
                 };
+                remote.refresh_endpoints();
                 remote.sweep_unconfirmed(now());
                 remote.sweep_space_grants();
                 // Retry shutdown after a runtime outage. A stopped handle

@@ -620,6 +620,9 @@ pub(super) struct Standing {
     pub(super) url: Option<String>,
     pub(super) error: Option<String>,
     pub(super) cancel: Option<CancellationToken>,
+    /// Classic `/relay/<deskId>` registration kept running alongside a Space
+    /// Relay when `saved.relay` is configured, so older clients stay reachable.
+    pub(super) classic_cancel: Option<CancellationToken>,
 }
 
 /// The desks this computer has paired with as an owner, as the shell keeps
@@ -740,6 +743,9 @@ impl Remote {
             if let Some(cancel) = s.relay.cancel.take() {
                 cancel.cancel();
             }
+            if let Some(cancel) = s.relay.classic_cancel.take() {
+                cancel.cancel();
+            }
             s.relay = Standing::default();
         }
         s.saved = saved;
@@ -801,14 +807,23 @@ impl Remote {
         let selected = self.relay_choice();
         let space = self.registration(&selected);
         let hosting = self.space_hosting();
-        let (desk, cancel) = {
+        let (primary, classic) = {
             let mut s = lock(&self.state);
             if let Some(drain) = s.relay.drain.take() {
                 drain.cancel.cancel();
             }
+            let mut prev_classic = s.relay.classic_cancel.take();
+            let keep_classic = selected.revision.is_some()
+                && s.saved.relay.is_some()
+                && !s.endpoints.is_empty()
+                && !s.cancel.is_cancelled();
             let mut drain = None;
             if let Some(cancel) = s.relay.cancel.take() {
-                if planned
+                if s.relay.revision.is_none() && keep_classic && !cancel.is_cancelled() {
+                    // Hand the live classic `/relay/<deskId>` task over without
+                    // reconnecting when cutting over to a Space Relay.
+                    prev_classic = Some(cancel);
+                } else if planned
                     && !hosting
                     && !cancel.is_cancelled()
                     && (s.relay.hosting || s.relay.url.is_some())
@@ -845,42 +860,72 @@ impl Remote {
                     cancel.cancel();
                 }
             }
+            if !keep_classic && let Some(cancel) = prev_classic.take() {
+                cancel.cancel();
+            }
             s.relay = Standing {
                 drain,
                 revision: selected.revision.clone(),
                 choice: selected.host.as_ref().map(|o| o.desk_id.clone()),
                 hosting,
+                classic_cancel: prev_classic,
                 ..Standing::default()
             };
-            if selected.revision.is_some() && s.saved.relay.take().is_some() {
-                // Signed clears and host changes never fall back to the
-                // original automatic selection on a later start.
-                if self.save(&s.saved).is_err() {
-                    s.relay.error = Some("Could not save the Relay change.".into());
-                    return;
-                }
-            }
+            // Keep `s.saved.relay` across Space Relay cutover so classic
+            // `/relay/<deskId>` stays registered for older clients.
             if s.endpoints.is_empty() || s.cancel.is_cancelled() {
+                if let Some(cancel) = s.relay.classic_cancel.take() {
+                    cancel.cancel();
+                }
                 return;
             }
-            let cancel = s.cancel.child_token();
-            s.relay.cancel = Some(cancel.clone());
-            let desk = if let Some(reg) = &space {
-                reg.host.clone()
+            // Keep `s.relay.cancel` populated on a hosting server too:
+            // `space_relay::registrar` binds incoming registrations to it.
+            let primary_cancel = s.cancel.child_token();
+            s.relay.cancel = Some(primary_cancel.clone());
+            let primary = if let Some(reg) = &space {
+                Some((reg.host.clone(), primary_cancel, Some(reg.clone())))
             } else if selected.revision.is_some() {
-                return;
+                None
+            } else if let Some(id) = s.saved.relay.clone() {
+                match stand_ins(&self.root).into_iter().find(|d| d.desk_id == id) {
+                    Some(desk) => Some((desk, primary_cancel, None)),
+                    None => {
+                        s.relay.error =
+                            Some("This computer no longer pairs with that desk.".into());
+                        None
+                    }
+                }
             } else {
-                let Some(id) = s.saved.relay.clone() else {
-                    return;
-                };
-                let Some(desk) = stand_ins(&self.root).into_iter().find(|d| d.desk_id == id) else {
-                    s.relay.error = Some("This computer no longer pairs with that desk.".into());
-                    return;
-                };
-                desk
+                None
             };
-            (desk, cancel)
+            let classic = if keep_classic
+                && s.relay.classic_cancel.as_ref().is_none_or(|c| c.is_cancelled())
+                && let Some(id) = s.saved.relay.clone()
+                && let Some(desk) = stand_ins(&self.root).into_iter().find(|d| d.desk_id == id)
+            {
+                let cancel = s.cancel.child_token();
+                s.relay.classic_cancel = Some(cancel.clone());
+                Some((desk, cancel))
+            } else {
+                None
+            };
+            (primary, classic)
         };
+        if let Some((desk, cancel, reg)) = primary {
+            self.spawn_standing(desk, cancel, reg);
+        }
+        if let Some((desk, cancel)) = classic {
+            self.spawn_standing(desk, cancel, None);
+        }
+    }
+
+    fn spawn_standing(
+        self: &Arc<Self>,
+        desk: PairedDesk,
+        cancel: CancellationToken,
+        space: Option<super::space_relay::Registration>,
+    ) {
         let remote = self.clone();
         tokio::spawn(async move {
             let visits = remote.relayed.clone();
@@ -895,7 +940,7 @@ impl Remote {
                 let stood = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return,
-                    stood = remote.stand_once(&desk, &visits, &cancel, &mut ready,space.as_ref()) => stood,
+                    stood = remote.stand_once(&desk, &visits, &cancel, &mut ready, space.as_ref()) => stood,
                 };
                 if let Some(reg) = &space
                     && !remote.current_registration(reg)
@@ -905,7 +950,7 @@ impl Remote {
                 if ready {
                     tries = 0;
                 }
-                remote.stood_down(&cancel, None);
+                remote.stood_down(&cancel, space.is_none(), None);
                 let wait = match stood {
                     // A session that stood in at all starts its backoff over.
                     Ok(()) => Duration::from_millis(500),
@@ -913,6 +958,7 @@ impl Remote {
                         let revoked = matches!(error, OpenError::Revoked);
                         remote.stood_down(
                             &cancel,
+                            space.is_none(),
                             Some(match error {
                                 OpenError::Revoked => {
                                     "That desk no longer accepts this computer. Pair with it again."
@@ -937,9 +983,9 @@ impl Remote {
         });
     }
 
-    fn stood_down(&self, cancel: &CancellationToken, error: Option<String>) {
+    fn stood_down(&self, cancel: &CancellationToken, classic: bool, error: Option<String>) {
         let mut s = lock(&self.state);
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || (classic && s.relay.revision.is_some()) {
             return;
         }
         s.relay.url = None;
@@ -1000,13 +1046,16 @@ impl Remote {
                     {
                         return Ok(());
                     }
-                    if s.relay.drain.as_ref().is_some_and(|d| !d.host)
+                    if space.is_some()
+                        && s.relay.drain.as_ref().is_some_and(|d| !d.host)
                         && let Some(drain) = s.relay.drain.take()
                     {
                         drain.cancel.cancel();
                     }
-                    s.relay.url = Some(url);
-                    s.relay.error = None;
+                    if space.is_some() || s.relay.revision.is_none() {
+                        s.relay.url = Some(url);
+                        s.relay.error = None;
+                    }
                     stood = true;
                     *ready = true;
                 }
@@ -1064,7 +1113,11 @@ impl Remote {
             }
         }
         if space.is_none_or(|reg| self.current_registration(reg)) {
-            self.stood_down(cancel, Some("The relay closed the connection.".into()));
+            self.stood_down(
+                cancel,
+                space.is_none(),
+                Some("The relay closed the connection.".into()),
+            );
         }
         if stood {
             Ok(())

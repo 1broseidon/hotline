@@ -295,7 +295,7 @@ async fn a_wrong_ack_does_not_confirm_a_peer_even_when_its_offer_matched() {
 fn a_link_requires_both_memberships_even_when_ungrouped() {
     let command = |expected: Value| {
         serde_json::from_value::<crate::contract::Command>(json!({
-            "cmd":"desks.link","params":{"deskId":"other", "expected":expected}
+            "cmd":"desks.link","params":{"deskId":"other","key":"a-key", "expected":expected}
         }))
     };
     assert!(command(json!({"local":null,"peer":null})).is_ok());

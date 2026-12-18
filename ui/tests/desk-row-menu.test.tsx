@@ -128,7 +128,7 @@ test("Unlink from a menu opened while connecting still reaches the desk after th
 	await move("unreachable");
 	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Unlink")!.click());
 	await act(async () => new Promise((done) => setTimeout(done, 20)));
-	expect(asked.filter((one) => one.cmd === "desks.unlink")).toEqual([{ cmd: "desks.unlink", params: { deskId: "grizzly" } }]);
+	expect(asked.filter((one) => one.cmd === "desks.unlink")).toEqual([{ cmd: "desks.unlink", params: { deskId: "grizzly", key: "g" } }]);
 	expect(container.textContent).not.toContain("Linked");
 	await act(async () => root.unmount());
 });
@@ -242,7 +242,7 @@ test("Link sends the Space IDs from the question, with null for an ungrouped des
 	await ask();
 	await act(async () => confirm()!.click());
 	expect(asked.filter(({ cmd }) => cmd === "desks.link")).toEqual([
-		{ cmd: "desks.link", params: { deskId: "grizzly", expected: { local: null, peer: peer.id } } },
+		{ cmd: "desks.link", params: { deskId: "grizzly", key: "g", expected: { local: null, peer: peer.id } } },
 	]);
 	await act(async () => root.unmount());
 });

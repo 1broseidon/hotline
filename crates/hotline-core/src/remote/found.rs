@@ -946,11 +946,9 @@ impl Remote {
                 lock(&self.found.taken).remove(desk_id);
                 if taken {
                     // That desk linked: it is told, as an unlink tells it.
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(20),
-                        self.say_goodbye(&record.desk_id),
-                    )
-                    .await;
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(20), self.say_goodbye(&record))
+                            .await;
                 }
                 self.drop_unconfirmed_link(desk_id);
                 Ok(Value::Null)

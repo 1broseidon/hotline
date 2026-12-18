@@ -430,9 +430,15 @@ pub(crate) async fn run(
             Ok(Value::Null)
         }
         Command::DesksLinks {} => Ok(json!(remote(parts)?.desk_links()?)),
-        Command::DesksLink { desk_id, expected } => {
-            Ok(json!(remote(parts)?.link(&desk_id, expected).await?))
-        }
+        Command::DesksLink {
+            key,
+            desk_id,
+            expected,
+        } => Ok(json!(
+            remote(parts)?
+                .link_confirmed(&desk_id, &key, expected)
+                .await?
+        )),
         Command::DesksLinkAccept {
             desk_id,
             name,
@@ -444,20 +450,31 @@ pub(crate) async fn run(
                 .accept_link(&desk_id, &name, &key, generation, expected)
                 .await
         }
-        Command::DesksUnlink { desk_id } => {
-            remote(parts)?.unlink(&desk_id).await?;
+        Command::DesksUnlink { key, desk_id } => {
+            remote(parts)?.unlink_confirmed(&desk_id, &key).await?;
             Ok(Value::Null)
         }
-        Command::DesksTakeMessages { desk_id, on, quiet } => {
-            remote(parts)?.take_messages(&desk_id, on, quiet).await?;
+        Command::DesksTakeMessages {
+            key,
+            desk_id,
+            on,
+            quiet,
+        } => {
+            remote(parts)?
+                .take_messages(&desk_id, &key, on, quiet)
+                .await?;
             Ok(Value::Null)
         }
-        Command::DesksAnswerComms { desk_id, allow } => {
-            remote(parts)?.answer_comms(&desk_id, allow).await?;
+        Command::DesksAnswerComms {
+            key,
+            desk_id,
+            allow,
+        } => {
+            remote(parts)?.answer_comms(&desk_id, &key, allow).await?;
             Ok(Value::Null)
         }
-        Command::DesksRename { desk_id, name } => {
-            Ok(json!(remote(parts)?.rename_link(&desk_id, &name)?))
+        Command::DesksRename { key, desk_id, name } => {
+            Ok(json!(remote(parts)?.rename_link(&desk_id, &key, &name)?))
         }
         Command::FederationRoster { .. }
         | Command::FederationDeliver { .. }

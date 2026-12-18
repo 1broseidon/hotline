@@ -394,7 +394,7 @@ test("a desk outside the list stands under Other desks with the one way in, pair
 	expect(ask.textContent).not.toContain("Link");
 	expect(sent("desks.link")).toEqual([]);
 	await press(button("Add", ask));
-	expect(sent("desks.link")).toEqual([{ deskId: "grizzly", expected: { local: DFAM.id, peer: null } }]);
+	expect(sent("desks.link")).toEqual([{ deskId: "grizzly", key: "b", expected: { local: DFAM.id, peer: null } }]);
 	expect(group("Desks")!.querySelector(".set-foot")?.textContent).toBe("grizzly is now in DFAM. It will connect to the other desks by itself.");
 	await press(container.querySelector('button[aria-label="More for grizzly"]'));
 	expect([...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)).toEqual(["Forget…"]);

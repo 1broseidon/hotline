@@ -829,7 +829,13 @@ async fn relay_only_links_close_a_live_dial_and_stay_closed_without_a_relay_afte
             .unwrap()
             .is_none()
     );
-    assert!(laptop.remote.say_goodbye(&home_id).await.is_err());
+    assert!(
+        laptop
+            .remote
+            .say_goodbye(&record(&laptop, &home).unwrap())
+            .await
+            .is_err()
+    );
     assert!(lock(&laptop.remote.link_dials).is_empty());
     assert!(crate::linked::record(&home.log, &laptop_id).is_some());
     laptop.remote.route_links(None, Some(false)).unwrap();

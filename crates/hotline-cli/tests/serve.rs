@@ -212,7 +212,9 @@ async fn a_relay_only_server_opens_no_room_and_carries_a_desktops_visitors() {
     // The door administers the relay, and refuses what needs a room.
     for refused in [
         hotline(&root, &["links"]).output().unwrap(),
-        hotline(&root, &["unlink", "0123"]).output().unwrap(),
+        hotline(&root, &["unlink", "0123", "a-key"])
+            .output()
+            .unwrap(),
         wire(&root, "welcome", "{}"),
         hotline(&root, &["pair", "--companion"]).output().unwrap(),
     ] {
@@ -338,4 +340,12 @@ async fn serving_in_another_mode_keeps_every_pairing_and_its_role() {
         "{}",
         said(&stopped)
     );
+}
+
+#[test]
+fn unlink_needs_the_key_shown_by_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let answer = hotline(dir.path(), &["unlink", "0123"]).output().unwrap();
+    assert!(!answer.status.success());
+    assert!(said(&answer).contains("desk id and key"), "{answer:?}");
 }

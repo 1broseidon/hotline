@@ -70,8 +70,9 @@ pub fn links(room: &Room) -> ExitCode {
             for link in links {
                 let teammates = link["teammates"].as_array().map_or(0, Vec::len);
                 println!(
-                    "{}  {}  {}  {teammates} teammates",
+                    "{}  {}  {}  {}  {teammates} teammates",
                     field(link, "deskId")?,
+                    link["key"].as_str().unwrap_or("unpinned").escape_default(),
                     field(link, "state")?,
                     field(link, "name")?.escape_default(),
                 );
@@ -81,12 +82,17 @@ pub fn links(room: &Room) -> ExitCode {
     }))
 }
 
-pub fn unlink(room: &Room, id: &str) -> ExitCode {
+pub fn unlink(room: &Room, id: &str, shown: &str) -> ExitCode {
     outcome(door::runtime().and_then(|runtime| {
         runtime.block_on(async {
             let desk = door::running(room)?;
-            door::ask(&desk, "desks.unlink", json!({"deskId":id})).await?;
-            println!("Link ended. The other desk ends it too when it hears.");
+            let key = if shown == "unpinned" { "" } else { shown };
+            door::ask(&desk, "desks.unlink", json!({"deskId":id,"key":key})).await?;
+            if key.is_empty() {
+                println!("Old link removed on this desk only.");
+            } else {
+                println!("Link ended. The other desk ends it too when it hears.");
+            }
             Ok(())
         })
     }))

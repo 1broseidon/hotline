@@ -63,6 +63,12 @@ async fn a_legacy_link_can_unlink_but_cannot_publish_ask_or_deliver() {
     }
     assert_eq!(crate::linked::record(&desk.log, "laptop"), Some(legacy));
     let unlink = json!({"id":2,"cmd":"federation.unlink","params":{}});
+    let stale =
+        crate::wire::federation_from(&unlink, "laptop", "old-peer", &room, None, &mut |_, _| {})
+            .await
+            .unwrap();
+    assert_eq!(stale["ok"], false);
+    assert!(crate::linked::record(&desk.log, "laptop").is_some());
     assert_eq!(
         federation(&unlink, "laptop", &room).await.unwrap()["ok"],
         true
@@ -114,12 +120,12 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
         ("desks.links", json!({})),
         (
             "desks.link",
-            json!({"deskId": "grizzly", "expected": {"local":null,"peer":null}}),
+            json!({"deskId": "grizzly","key":"a-key", "expected": {"local":null,"peer":null}}),
         ),
-        ("desks.unlink", json!({"deskId": "laptop"})),
+        ("desks.unlink", json!({"deskId": "laptop","key":"a-key"})),
         (
             "desks.rename",
-            json!({"deskId": "laptop", "name": "Mallory"}),
+            json!({"deskId": "laptop","key":"a-key", "name": "Mallory"}),
         ),
         (
             "desks.link_accept",
@@ -207,6 +213,7 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
 #[test]
 fn only_the_desk_and_an_owner_may_rename_a_linked_desk() {
     let rename = Command::DesksRename {
+        key: "a-key".into(),
         desk_id: "laptop".into(),
         name: "powerhouse".into(),
     };
@@ -229,11 +236,13 @@ fn only_the_desk_and_an_owner_may_rename_a_linked_desk() {
 async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real_handlers() {
     use crate::credentials::MemoryStore;
     let set = Command::DesksTakeMessages {
+        key: "a-key".into(),
         desk_id: "laptop".into(),
         on: true,
         quiet: true,
     };
     let answer = Command::DesksAnswerComms {
+        key: "a-key".into(),
         desk_id: "laptop".into(),
         allow: true,
     };
@@ -263,11 +272,11 @@ async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real
     for (cmd, params) in [
         (
             "desks.take_messages",
-            json!({"deskId": "laptop", "on": true}),
+            json!({"deskId": "laptop","key":"a-key", "on": true}),
         ),
         (
             "desks.answer_comms",
-            json!({"deskId": "laptop", "allow": true}),
+            json!({"deskId": "laptop","key":"a-key", "allow": true}),
         ),
     ] {
         let frame = json!({"id": 7, "cmd": cmd, "params": params});

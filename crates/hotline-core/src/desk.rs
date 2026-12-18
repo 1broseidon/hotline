@@ -552,26 +552,50 @@ impl RoomHandle for Desk {
         self.room.unlinked(desk_id).await
     }
 
+    async fn unlinked_by(&self, desk_id: &str, key: &str) -> Result<(), String> {
+        if self
+            .room
+            .unlinked_if(desk_id, |old| {
+                old.is_some_and(|r| r.key.as_deref() == Some(key))
+            })
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(crate::linked::UNLINK_FIRST.into())
+        }
+    }
+
     async fn unlinked_if_still(
         &self,
         desk_id: &str,
-        key: &str,
+        key: Option<&str>,
         admission: Option<&str>,
     ) -> Result<bool, String> {
         let still = |record: Option<&crate::linked::Record>| {
             record.is_some_and(|record| {
-                record.key.as_deref() == Some(key) && record.admission.as_deref() == admission
+                record.key.as_deref() == key && record.admission.as_deref() == admission
             })
         };
         self.room.unlinked_if(desk_id, still).await
     }
 
-    async fn take_messages(&self, desk_id: &str, on: bool, quiet: bool) -> Result<(), String> {
-        self.room.take_messages(desk_id, on, quiet).await
+    async fn take_messages(
+        &self,
+        desk_id: &str,
+        key: &str,
+        on: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
+        self.room
+            .take_messages_pinned(desk_id, Some(key), on, quiet)
+            .await
     }
 
-    async fn answer_comms(&self, desk_id: &str, allow: bool) -> Result<(), String> {
-        self.room.answer_comms(desk_id, allow).await
+    async fn answer_comms(&self, desk_id: &str, key: &str, allow: bool) -> Result<(), String> {
+        self.room
+            .answer_comms_pinned(desk_id, Some(key), allow)
+            .await
     }
 
     async fn agent_auth_start(

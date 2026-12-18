@@ -606,7 +606,7 @@ describe("renaming a linked desk in Settings › Desks", () => {
 			});
 			await act(async () => box.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
 			await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-			expect(sent).toContainEqual({ cmd: "desks.rename", params: { deskId: "server", name: "powerhouse" } });
+			expect(sent).toContainEqual({ cmd: "desks.rename", params: { deskId: "server", key: "s", name: "powerhouse" } });
 			expect(titles()).toContain("powerhouse");
 			// Shield 577-3: the desk's own full name is always somewhere to read.
 			const row = [...box.querySelectorAll(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === "powerhouse");

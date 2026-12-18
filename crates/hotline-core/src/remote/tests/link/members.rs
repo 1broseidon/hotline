@@ -839,7 +839,7 @@ async fn a_link_the_person_turned_off_stays_off_through_a_conversion_and_a_later
     .await;
     studio
         .remote
-        .take_messages(&mini_id, false, true)
+        .take_messages(&mini_id, &desk_key(&mini), false, true)
         .await
         .unwrap();
     let off =
@@ -1322,9 +1322,26 @@ async fn a_new_server_switches_only_on_review_then_joins_over_the_owner_link() {
         .unwrap();
     for (number, cmd, params) in [
         (1, "client.hello", json!({"capabilities":["threads2"]})),
-        (2, "spaces.releaseStarter", json!({"id":space.id})),
-        (3, "spaces.releaseStarter", json!({"id":starter.id})),
-        (4, "spaces.releaseStarter", json!({"id":starter.id})),
+        (
+            2,
+            "spaces.releaseStarter",
+            json!({"id":space.id,"key":desk_key(&node)}),
+        ),
+        (
+            5,
+            "spaces.releaseStarter",
+            json!({"id":starter.id,"key":desk_key(&studio)}),
+        ),
+        (
+            3,
+            "spaces.releaseStarter",
+            json!({"id":starter.id,"key":desk_key(&node)}),
+        ),
+        (
+            4,
+            "spaces.releaseStarter",
+            json!({"id":starter.id,"key":desk_key(&node)}),
+        ),
     ] {
         let frame = json!({"id":number, "cmd":cmd, "params":params});
         window.send(Message::text(frame.to_string())).await.unwrap();

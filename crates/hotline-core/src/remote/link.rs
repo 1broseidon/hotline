@@ -177,17 +177,20 @@ impl Remote {
     /// Links this desk with `desk_id`, a desk this computer is paired with as
     /// an owner. The other desk records the link over that owner seat, both
     /// sides keep it as a room event, and this side dials from then on.
-    pub async fn link(
+    pub async fn link_confirmed(
         self: &Arc<Self>,
         desk_id: &str,
+        key: &str,
         expected: LinkSpaces,
     ) -> Result<DeskLink, String> {
-        self.link_out(self.link_paired(desk_id, expected)).await
+        self.link_out(self.link_paired(desk_id, key, expected))
+            .await
     }
 
     async fn link_paired(
         self: &Arc<Self>,
         desk_id: &str,
+        key: &str,
         expected: LinkSpaces,
     ) -> Result<DeskLink, String> {
         let links = self.link_registry()?;
@@ -198,10 +201,8 @@ impl Remote {
                 return Err(reason.into());
             }
             // A pairing under the same id must not inherit this link.
-            if record
-                .key
-                .as_deref()
-                .is_none_or(|key| relay::paired_under_another_key(&self.root, desk_id, key))
+            if record.key.as_deref() != Some(key)
+                || relay::paired_under_another_key(&self.root, desk_id, key)
             {
                 return Err(linked::UNLINK_FIRST.into());
             }
@@ -218,6 +219,19 @@ impl Remote {
             .into_iter()
             .find(|desk| desk.desk_id == desk_id)
             .ok_or("Connect to that desk first, then link with it.")?;
+        let still_paired = || {
+            if !key.is_empty()
+                && desk.desk_key == key
+                && relay::paired(&self.root)
+                    .iter()
+                    .any(|d| d.desk_id == desk_id && d.desk_key == key)
+            {
+                Ok(())
+            } else {
+                Err(linked::UNLINK_FIRST.to_string())
+            }
+        };
+        still_paired()?;
         // One record per key: a desk paired here under a key another link
         // holds is that link's desk.
         if linked::key_elsewhere(log, desk_id, &desk.desk_key) {
@@ -245,6 +259,7 @@ impl Remote {
             }
         }
         space::check_owner(log, &expected)?;
+        still_paired()?;
         let mut params = json!({
             "deskId": me, "name": desktop_name(), "key": URL_SAFE_NO_PAD.encode(public),
             "expected": expected,
@@ -291,7 +306,8 @@ impl Remote {
             }
         }
         space::check_owner(log, &expected)?;
-        linked::save(
+        still_paired()?;
+        linked::insert(
             log,
             &Record {
                 desk_id: desk_id.to_string(),
@@ -328,7 +344,7 @@ impl Remote {
         self.desk_link(desk_id)
     }
 
-    /// The other half of [`Self::link`]: trust `key`, the other desk's own
+    /// The other half of [`Self::link_confirmed`]: trust `key`, the other desk's own
     /// identity, for `/v2/link`. Asked over an owner seat here, so it is the
     /// owner's decision on this desk too.
     ///
@@ -417,15 +433,19 @@ impl Remote {
         // A link accepted again — the other desk ended it while this one
         // could not hear, and linked again — ends the old one first, with
         // everything it held, so the new one starts from nothing.
-        if linked::record(log, desk_id).is_some() {
-            room.unlinked(desk_id).await?;
+        if let Some(old) = linked::record(log, desk_id)
+            && !room
+                .unlinked_if_still(desk_id, old.key.as_deref(), old.admission.as_deref())
+                .await?
+        {
+            return Err(linked::UNLINK_FIRST.into());
         }
         // Nor does anything a frame of an earlier link left behind here.
         if let Ok(links) = self.link_registry() {
             links.forget(desk_id);
         }
         space::check_owner(log, &expected)?;
-        linked::save(
+        linked::insert(
             log,
             &Record {
                 desk_id: desk_id.to_string(),
@@ -591,66 +611,88 @@ impl Remote {
 
     /// Ends a link: the other desk is told when it can be, and this one
     /// ends it now whatever the other says.
-    pub async fn unlink(self: &Arc<Self>, desk_id: &str) -> Result<(), String> {
+    pub async fn unlink_confirmed(
+        self: &Arc<Self>,
+        desk_id: &str,
+        key: &str,
+    ) -> Result<(), String> {
         let links = self.link_registry()?;
         let Agents { log, room, .. } = self.agents()?;
         let record =
             linked::record(log, desk_id).ok_or("This desk is not linked with that one.")?;
-        // A legacy record with no pin has no authenticated destination.
-        if record.key.is_none() {
-            return room.unlinked(desk_id).await;
+        let expected = (!key.is_empty()).then_some(key);
+        if record.key.as_deref() != expected {
+            return Err(linked::UNLINK_FIRST.into());
         }
-        if links.is_open(desk_id) {
+        // No authenticated destination for a legacy record. Discard it here only.
+        if expected.is_some() && links.is_open(desk_id) {
             let _ = tokio::time::timeout(
                 STEP_WITHIN,
-                links.call(desk_id, "federation.unlink", json!({})),
+                links.call_pinned(desk_id, expected, "federation.unlink", json!({})),
             )
             .await;
-        } else if record.dials || self.endpoints_of(&record).is_some() {
+        } else if expected.is_some() && (record.dials || self.endpoints_of(&record).is_some()) {
             // The other desk only hears from this one by being dialed, so
             // one last dial says goodbye. If it is away it will refuse this
             // desk's key when it next answers, and is told then: no, it
             // keeps a link that never dials again, and the person ends it
             // there too.
-            let _ = tokio::time::timeout(STEP_WITHIN * 2, self.say_goodbye(desk_id)).await;
+            let _ = tokio::time::timeout(STEP_WITHIN * 2, self.say_goodbye(&record)).await;
         }
-        room.unlinked(desk_id).await
+        if !room
+            .unlinked_if_still(desk_id, expected, record.admission.as_deref())
+            .await?
+            && linked::record(log, desk_id).is_some()
+        {
+            return Err(linked::UNLINK_FIRST.into());
+        }
+        Ok(())
     }
 
     /// This desk's side of a link's "Allow cross-desk communications"
     /// (`inbox/across.rs`, `session/links/comms.rs`).
     /// A link with a member of this desk's Space is moved by the Space's
     /// own setting too, whenever that changes (`membership.rs`).
-    pub async fn take_messages(&self, desk_id: &str, on: bool, quiet: bool) -> Result<(), String> {
+    pub async fn take_messages(
+        &self,
+        desk_id: &str,
+        key: &str,
+        on: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
         let Agents { room, .. } = self.agents()?;
-        room.take_messages(desk_id, on, quiet).await
+        room.take_messages(desk_id, key, on, quiet).await
     }
 
     /// The person's answer to a linked desk's ask to turn this side on.
-    pub async fn answer_comms(&self, desk_id: &str, allow: bool) -> Result<(), String> {
+    pub async fn answer_comms(&self, desk_id: &str, key: &str, allow: bool) -> Result<(), String> {
         let Agents { room, .. } = self.agents()?;
-        room.answer_comms(desk_id, allow).await
+        room.answer_comms(desk_id, key, allow).await
     }
 
     /// The person's own name for a linked desk here (`linked::rename`).
-    pub fn rename_link(&self, desk_id: &str, name: &str) -> Result<DeskLink, String> {
-        linked::rename(&self.agents()?.log, desk_id, name, &desktop_name())?;
+    pub fn rename_link(&self, desk_id: &str, key: &str, name: &str) -> Result<DeskLink, String> {
+        linked::rename_pinned(
+            &self.agents()?.log,
+            desk_id,
+            Some(key),
+            name,
+            &desktop_name(),
+        )?;
         self.desk_link(desk_id)
     }
 
-    pub(super) async fn say_goodbye(&self, desk_id: &str) -> Result<(), OpenError> {
-        self.link_out(self.goodbye(desk_id)).await
+    pub(super) async fn say_goodbye(&self, record: &Record) -> Result<(), OpenError> {
+        self.link_out(self.goodbye(record)).await
     }
 
-    async fn goodbye(&self, desk_id: &str) -> Result<(), OpenError> {
-        let record = linked::record(&self.agents()?.log, desk_id)
-            .ok_or("This desk is not linked with that one.")?;
+    async fn goodbye(&self, record: &Record) -> Result<(), OpenError> {
         let desk = self
-            .dial_target(&record)
+            .dial_target(record)
             .map_err(OpenError::Unreachable)?
             .ok_or("That desk cannot be dialled from here.")?;
         // Said to a desk under the floor too: ending a link keeps nothing up.
-        let (mut channel, _) = self.open_link(&record, &desk).await?;
+        let (mut channel, _) = self.open_link(record, &desk).await?;
         let goodbye = json!({"id": 1, "cmd": "federation.unlink", "params": {}});
         channel
             .send(Message::text(goodbye.to_string()))
@@ -1054,8 +1096,8 @@ impl Remote {
                         if cancel.is_cancelled() {
                             return Dialled::Stop;
                         }
-                        match room.unlinked(desk_id).await {
-                            Ok(()) => Dialled::Stop,
+                        match room.unlinked_if_still(desk_id, record.key.as_deref(), record.admission.as_deref()).await {
+                            Ok(_) => Dialled::Stop,
                             Err(error) => {
                                 eprintln!("[link] {desk_id} could not be ended here: {error}");
                                 links.closed(
@@ -1437,8 +1479,10 @@ async fn session<S>(
     if route.is_cancelled() {
         return;
     }
-    let opening = linked::Opening::new(&remote.status_desktop_id(), &desk_id, ours, cancel.clone())
-        .under(members_root.clone());
+    let mut opening =
+        linked::Opening::new(&remote.status_desktop_id(), &desk_id, ours, cancel.clone())
+            .under(members_root.clone());
+    opening.key = Some(key.clone());
     // A link ended while this channel was opening is not registered again,
     // nor is one the pair does not keep while another stands.
     let Some(generation) = links.opened_while(&desk_id, &ended, calls, opening) else {
@@ -1592,7 +1636,7 @@ async fn session<S>(
                         } else {
                             let mut list = None;
                             frames.extend(
-                                crate::wire::federation_from(&received, &desk_id, &room, None, &mut |records, reach| {
+                                crate::wire::federation_from(&received, &desk_id, &key, &room, None, &mut |records, reach| {
                                     list = Some((records, reach));
                                 })
                                 .await,

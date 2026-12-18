@@ -23,6 +23,28 @@ pub(super) struct Linked {
     pub(super) store: Arc<MemoryStore>,
 }
 
+// Tests that choose a link and act on it in one step.
+impl Remote {
+    async fn link(
+        self: &Arc<Self>,
+        id: &str,
+        expected: crate::contract::LinkSpaces,
+    ) -> Result<crate::linked::DeskLink, String> {
+        let key = crate::remote::relay::paired(&self.root)
+            .into_iter()
+            .find(|d| d.desk_id == id)
+            .map(|d| d.desk_key)
+            .unwrap_or_default();
+        self.link_confirmed(id, &key, expected).await
+    }
+    async fn unlink(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let key = crate::linked::record(&self.agents()?.log, id)
+            .and_then(|r| r.key)
+            .unwrap_or_default();
+        self.unlink_confirmed(id, &key).await
+    }
+}
+
 fn expected(local: &Linked, peer: &Linked) -> crate::contract::LinkSpaces {
     crate::contract::LinkSpaces {
         local: crate::spaces::current(&local.log).map(|space| space.id),
@@ -415,7 +437,7 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
 
     grizzly
         .remote
-        .take_messages(&laptop_id, false, false)
+        .take_messages(&laptop_id, &desk_key(&laptop), false, false)
         .await
         .unwrap();
     until("the laptop heard grizzly is off", || {
@@ -432,7 +454,7 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
     .await;
     laptop
         .remote
-        .take_messages(&grizzly_id, false, false)
+        .take_messages(&grizzly_id, &desk_key(&grizzly), false, false)
         .await
         .unwrap();
     until("grizzly heard the laptop is off", || {
@@ -443,7 +465,7 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
     // is taken and the card goes up on grizzly.
     laptop
         .remote
-        .take_messages(&grizzly_id, true, false)
+        .take_messages(&grizzly_id, &desk_key(&grizzly), true, false)
         .await
         .unwrap();
     until("grizzly's card is up", || {
@@ -456,7 +478,11 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
         theirs(&laptop, &grizzly_id) == Some(LinkSide::Asked)
     })
     .await;
-    grizzly.remote.answer_comms(&laptop_id, true).await.unwrap();
+    grizzly
+        .remote
+        .answer_comms(&laptop_id, &desk_key(&laptop), true)
+        .await
+        .unwrap();
     until("both sides on, teammates back", || {
         theirs(&laptop, &grizzly_id) == Some(LinkSide::On) && knows(&laptop, "Lou")
     })
@@ -2017,6 +2043,68 @@ async fn a_pairing_under_another_key_cannot_claim_a_confirmed_link() {
             .is_err()
     );
     assert_eq!(laptop.remote.desk_links().unwrap()[0].key, link.key);
+}
+
+async fn owner_write(window: &Linked, cmd: &str, params: Value) -> Value {
+    let mut owner = client::Client::new(window.store.clone())
+        .open(&paired(window), None)
+        .await
+        .unwrap();
+    let ask = json!({"id": 71, "cmd":cmd, "params":params});
+    owner.send(Message::text(ask.to_string())).await.unwrap();
+    while let Some(Ok(Message::Text(text))) = owner.next().await {
+        let frame: Value = serde_json::from_str(&text).unwrap();
+        if frame["id"] == 71 {
+            return frame;
+        }
+    }
+    panic!("no answer for {cmd}");
+}
+
+#[tokio::test]
+async fn stale_desk_writes_cannot_follow_a_reused_id() {
+    let window = desk("window", "Window").await;
+    let laptop = desk("clementine", "Clementine").await;
+    let other = desk("lou", "Lou").await;
+    connect(&window, &laptop).await;
+    let id = other.remote.status_desktop_id();
+    let shown = desk_key(&window);
+    let spaces = expected(&laptop, &other);
+    // The shell has saved another key for the id before the command arrives.
+    connect(&laptop, &other).await;
+    let answer = owner_write(
+        &window,
+        "desks.link",
+        json!({"deskId":id,"key":shown,"expected":spaces}),
+    )
+    .await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(crate::linked::records(&other.log), []);
+    assert_eq!(crate::linked::records(&laptop.log), []);
+    let mut record = link_record(&id, false, Some(desk_key(&other)), None);
+    record.space = Some(crate::linked::SpaceBinding::Bound {
+        id: crate::spaces::ensure(&laptop.log).unwrap().id,
+        key: desk_key(&other),
+    });
+    record.asked_at = Some(1);
+    record.paused = true;
+    crate::linked::save(&laptop.log, &record).unwrap();
+    for (cmd, mut params) in [
+        ("desks.rename", json!({"name":"stale"})),
+        ("desks.take_messages", json!({"on":true})),
+        ("desks.answer_comms", json!({"allow":true})),
+        ("desks.answer_comms", json!({"allow":false})),
+        ("desks.unlink", json!({})),
+    ] {
+        params["deskId"] = json!(id);
+        params["key"] = json!(shown);
+        let answer = owner_write(&window, cmd, params).await;
+        assert_eq!(answer["ok"], false, "{cmd} {answer}");
+        assert_eq!(
+            crate::linked::record(&laptop.log, &id),
+            Some(record.clone())
+        );
+    }
 }
 
 #[tokio::test]

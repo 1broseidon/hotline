@@ -470,6 +470,9 @@ impl Phone {
             "desktop"
         }
     }
+    pub(crate) fn is_desk(&self, key: &str) -> bool {
+        self.remote.noise_key().is_ok_and(|own| own == key)
+    }
     /// What the server runs, for an owner's hello.
     pub(crate) fn serves(&self) -> Vec<&'static str> {
         self.remote.serves()

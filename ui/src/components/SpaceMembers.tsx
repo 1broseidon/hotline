@@ -311,7 +311,7 @@ export function SpaceMembers({
 		if (asking?.key === desk.key && asking.id === desk.deskId) return removal(asking);
 		if (choosing === desk.key) return leaving(desk, name);
 		if (renaming === desk.key && link)
-			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
+			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, desk.key, next))} onCancel={() => setRenaming(null)} />;
 		// Only a desktop's window opens the other members, so only there does its way to one say why it is offline.
 		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(id === null ? undefined : desks.find((one) => one.id === id), !named(desk)) : (STATE[desk.state] ?? STATE.offline);
 		const kind = memberKind(list, desk);

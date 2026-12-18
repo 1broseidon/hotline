@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 
 /// A room that keeps no links answers a linked desk with this.
 const NOT_LINKED: &str = "This desk is not linked with that one.";
-const NO_COOKIES: &str = "Sharing cookies is unavailable on this room.";
+const NO_COOKIES: &str = "Sharing cookies is unavailable on this desk.";
 /// What a room with no desk browser answers anything asked of one.
 const NO_BROWSER: &str = "This desk keeps no browser.";
 
@@ -471,7 +471,7 @@ pub trait RoomHandle: Send + Sync + 'static {
 
     /// The person has seen this teammate's asides.
     fn asides_seen(&self, _persona_id: &str) -> Result<(), String> {
-        Err("Asides are unavailable on this room.".to_string())
+        Err("Asides are unavailable on this desk.".to_string())
     }
 
     /// Marks one open loop archived from the person's UI.
@@ -480,13 +480,13 @@ pub trait RoomHandle: Send + Sync + 'static {
         _persona_id: &str,
         _id: &str,
     ) -> Result<hotline_contract::OpenLoop, String> {
-        Err("Open loops are unavailable on this room.".to_string())
+        Err("Open loops are unavailable on this desk.".to_string())
     }
 
     /// Loops a colleague into a work thread: an item in its inbox, whose
     /// answer is heard in the thread.
     async fn side_loop_in(&self, _side_id: &str, _persona_id: &str) -> Result<(), String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     /// Starts a side thread: a second conversation with this teammate.
@@ -495,7 +495,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _persona_id: &str,
         _text: &str,
     ) -> Result<hotline_contract::SideThreadSummary, String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     /// Says something in a live side thread, in answer to `reply_to` when it
@@ -507,21 +507,21 @@ pub trait RoomHandle: Send + Sync + 'static {
         _reply_to: Option<String>,
         _attachments: Option<Vec<hotline_contract::Attachment>>,
     ) -> Result<(), String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     fn side_cancel(&self, _side_id: &str) -> Result<(), String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     /// Cuts a work thread's turn for the person to say something instead:
     /// the work the turn was doing goes on in the next one.
     fn side_interrupt(&self, _side_id: &str) -> Result<(), String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     fn side_archive(&self, _side_id: &str) -> Result<(), String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     /// Says something in a job's thread: a turn on the job's agent.
@@ -531,18 +531,18 @@ pub trait RoomHandle: Send + Sync + 'static {
         _text: &str,
         _attachments: Option<Vec<hotline_contract::Attachment>>,
     ) -> Result<(), String> {
-        Err("Jobs are unavailable on this room.".to_string())
+        Err("Jobs are unavailable on this desk.".to_string())
     }
 
     /// Stops the turn in flight in a job's thread; the job goes on firing.
     fn job_cancel(&self, _job_id: &str) -> Result<(), String> {
-        Err("Jobs are unavailable on this room.".to_string())
+        Err("Jobs are unavailable on this desk.".to_string())
     }
 
     /// The person's Stop on a subagent's run: it ends cancelled and says so
     /// to its teammate.
     fn run_cancel(&self, _run_id: &str) -> Result<(), String> {
-        Err("Subagents are unavailable on this room.".to_string())
+        Err("Subagents are unavailable on this desk.".to_string())
     }
 
     /// Answers a permission card raised inside a job's thread.
@@ -552,12 +552,12 @@ pub trait RoomHandle: Send + Sync + 'static {
         _request_id: &str,
         _option_id: &str,
     ) -> Result<(), String> {
-        Err("Jobs are unavailable on this room.".to_string())
+        Err("Jobs are unavailable on this desk.".to_string())
     }
 
     /// Lets go of a side thread's agent and keeps the thread open.
     fn side_park(&self, _side_id: &str) -> Result<(), String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     /// Brings a parked or archived side thread back.
@@ -565,7 +565,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         &self,
         _side_id: &str,
     ) -> Result<hotline_contract::SideThreadSummary, String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     fn side_list(&self, _persona_id: &str) -> Vec<hotline_contract::SideThreadSummary> {
@@ -578,7 +578,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _request_id: &str,
         _option_id: &str,
     ) -> Result<(), String> {
-        Err("Side threads are unavailable on this room.".to_string())
+        Err("Side threads are unavailable on this desk.".to_string())
     }
 
     /// Text as an agent writes it, for a tape subscription to forward. Never
@@ -750,7 +750,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _provider_id: &str,
         _model_ids: &[String],
     ) -> Result<Vec<hotline_contract::CatalogModel>, String> {
-        Err("Manual model IDs are unavailable on this room.".into())
+        Err("Manual model IDs are unavailable on this desk.".into())
     }
 
     /// A teammate is gone: its agent, its threads and its jobs' agents are
@@ -936,7 +936,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _persona_id: &str,
         _transfer: hotline_contract::CookieTransfer,
     ) -> Result<Vec<hotline_contract::CookieSite>, String> {
-        Err("Cookie transfer is unavailable on this room.".into())
+        Err("Cookie transfer is unavailable on this desk.".into())
     }
     /// The web search providers that have a key saved. Never a key.
     fn websearch_keyed(&self) -> std::collections::HashSet<hotline_contract::WebSearchProvider> {
@@ -948,7 +948,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _provider: hotline_contract::WebSearchProvider,
         _key: Option<&str>,
     ) -> Result<(), String> {
-        Err("Web search keys are unavailable on this room.".to_string())
+        Err("Web search keys are unavailable on this desk.".to_string())
     }
 
     /// The secrets the operator keeps for teammates: names and when each
@@ -965,7 +965,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _value: &str,
         _used_with: Option<&hotline_contract::UsedWith>,
     ) -> Result<hotline_contract::SharedSecret, String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
     /// Sets or clears a variable's "Used with", and hands every running
     /// computer granted it the new set.
@@ -974,12 +974,12 @@ pub trait RoomHandle: Send + Sync + 'static {
         _name: &str,
         _used_with: Option<&hotline_contract::UsedWith>,
     ) -> Result<hotline_contract::SharedSecret, String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
     /// Takes a secret away, and out of every running computer it was
     /// granted to.
     async fn secrets_delete(&self, _name: &str) -> Result<(), String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
     /// Stores or replaces a login: sites, username, password, and a TOTP
     /// seed when there is one. Answers the record, never a value.
@@ -992,7 +992,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _totp: Option<&str>,
         _use: Option<hotline_contract::SecretUse>,
     ) -> Result<hotline_contract::SharedSecret, String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
     /// Arms a teammate's computer to make one passkey, to be stored under
     /// `name` and ticked for that teammate.
@@ -1000,7 +1000,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         &self,
         _answer: hotline_contract::CredentialAnswer,
     ) -> Result<(), String> {
-        Err("Credential capture is unavailable on this room.".into())
+        Err("Credential capture is unavailable on this desk.".into())
     }
     /// A companion phone's answer to a credential card: as
     /// `secrets_capture_answer`, but it never grants a key the desk already
@@ -1009,14 +1009,14 @@ pub trait RoomHandle: Send + Sync + 'static {
         &self,
         _answer: hotline_contract::CredentialAnswer,
     ) -> Result<(), String> {
-        Err("Credential capture is unavailable on this room.".into())
+        Err("Credential capture is unavailable on this desk.".into())
     }
     async fn secrets_use_set(
         &self,
         _name: &str,
         _use: hotline_contract::SecretUse,
     ) -> Result<hotline_contract::SharedSecret, String> {
-        Err("Stored secrets are unavailable on this room.".into())
+        Err("Stored secrets are unavailable on this desk.".into())
     }
     async fn computer_cookie_offers(&self, _persona: &str) -> Vec<hotline_contract::CookieOffer> {
         Vec::new()
@@ -1044,7 +1044,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _id: &str,
         _answer: hotline_contract::SecretUseAnswer,
     ) -> Result<(), String> {
-        Err("No secret use is waiting on this room.".into())
+        Err("No secret use is waiting on this desk.".into())
     }
     async fn secrets_passkey_register(
         &self,
@@ -1052,7 +1052,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         _persona_id: &str,
         _rp_id: &str,
     ) -> Result<hotline_contract::PasskeyRegistration, String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
     /// Where the making of that passkey stands; the poll that finds it made
     /// stores it and answers `stored`.
@@ -1060,7 +1060,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         &self,
         _persona_id: &str,
     ) -> Result<hotline_contract::PasskeyRegistration, String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
     /// Answers the passkey card on a teammate's tape: approved, the
     /// browser makes it and the room stores it; denied, the arming ends.
@@ -1070,17 +1070,17 @@ pub trait RoomHandle: Send + Sync + 'static {
         _ask_id: &str,
         _approved: bool,
     ) -> Result<hotline_contract::PasskeyRegistration, String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
     /// Ends an arming without a passkey.
     async fn secrets_passkey_cancel(&self, _persona_id: &str) -> Result<(), String> {
-        Err("Stored secrets are unavailable on this room.".to_string())
+        Err("Stored secrets are unavailable on this desk.".to_string())
     }
 
     /// Starts OAuth discovery and a native browser callback for one HTTP MCP
     /// server. The result contains only a login id, URL and status.
     async fn mcp_auth_start(&self, _server_id: &str) -> Result<Value, String> {
-        Err("MCP OAuth sign-in is unavailable on this room.".to_string())
+        Err("MCP OAuth sign-in is unavailable on this desk.".to_string())
     }
 
     /// Delivers an OAuth callback to a pending native login. The callback URL
@@ -1090,12 +1090,12 @@ pub trait RoomHandle: Send + Sync + 'static {
         _login_id: &str,
         _callback_url: &str,
     ) -> Result<Value, String> {
-        Err("MCP OAuth sign-in is unavailable on this room.".to_string())
+        Err("MCP OAuth sign-in is unavailable on this desk.".to_string())
     }
 
     /// Answers a secret-free OAuth status snapshot.
     async fn mcp_auth_status(&self, _server_id: &str) -> Result<Value, String> {
-        Err("MCP OAuth sign-in is unavailable on this room.".to_string())
+        Err("MCP OAuth sign-in is unavailable on this desk.".to_string())
     }
 
     /// Clears protected MCP OAuth registrations and tokens.
@@ -1104,6 +1104,6 @@ pub trait RoomHandle: Send + Sync + 'static {
     }
 
     async fn mcp_auth_sign_out(&self, _server_id: &str) -> Result<(), String> {
-        Err("MCP OAuth sign-out is unavailable on this room.".to_string())
+        Err("MCP OAuth sign-out is unavailable on this desk.".to_string())
     }
 }

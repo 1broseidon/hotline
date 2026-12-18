@@ -247,7 +247,7 @@ impl Room {
         crate::vault::check_secret_name(name).map_err(|error| error.to_string())?;
         crate::vault::check_rp_id(rp_id).map_err(|error| error.to_string())?;
         if self.vault.is_none() {
-            return Err("Stored secrets are unavailable on this room.".to_string());
+            return Err("Stored secrets are unavailable on this desk.".to_string());
         }
         let persona = self.persona(persona_id)?;
         if !persona
@@ -1003,7 +1003,7 @@ impl Room {
         let vault = self
             .vault
             .as_ref()
-            .ok_or("Stored secrets are unavailable on this room.")?;
+            .ok_or("Stored secrets are unavailable on this desk.")?;
         let updates = self.policy_update_lock();
         let held = updates.lock().await;
         // A passkey is kept, and granted, only within the arming's ten

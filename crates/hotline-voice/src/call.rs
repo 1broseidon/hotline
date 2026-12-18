@@ -123,7 +123,7 @@ impl Calls {
                 .iter()
                 .any(|persona| &persona.id == target)
         {
-            return Err("That teammate is no longer in the room.".into());
+            return Err("That teammate is no longer on this desk.".into());
         }
         let existing_thread = thread.is_some();
         let thread = target

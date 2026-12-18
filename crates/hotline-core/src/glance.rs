@@ -1086,7 +1086,7 @@ mod tests {
             "Ran cargo test"
         );
         assert_eq!(
-            one("read .agents/skills/hotline-room/SKILL.md", "read"),
+            one("read .agents/skills/hotline-teammate/SKILL.md", "read"),
             "Read SKILL.md"
         );
         assert_eq!(

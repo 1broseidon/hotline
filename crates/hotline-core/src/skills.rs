@@ -64,8 +64,8 @@ pub fn builtin() -> Vec<Skill> {
 }
 
 const BUILTIN: &[(&str, &str)] = &[(
-    "hotline-room",
-    include_str!("../skills/hotline-room/SKILL.md"),
+    "hotline-teammate",
+    include_str!("../skills/hotline-teammate/SKILL.md"),
 )];
 
 /// Parses one `SKILL.md`, given the name of the directory it sits in, and
@@ -1007,7 +1007,7 @@ mod tests {
     #[test]
     fn every_builtin_is_a_valid_skill() {
         let skills = builtin();
-        assert!(skills.iter().any(|skill| skill.name == "hotline-room"));
+        assert!(skills.iter().any(|skill| skill.name == "hotline-teammate"));
         for skill in &skills {
             assert!(!skill.body.is_empty(), "{} has no body", skill.name);
             assert!(
@@ -1137,8 +1137,8 @@ mod tests {
         assert_eq!(index(&[]), "");
         let lines = index(&builtin_entries());
         assert!(lines.starts_with("You have skills:"));
-        assert!(lines.contains("\n- hotline-room: How to work inside a Hotline room"));
-        assert!(lines.contains("(.agents/skills/hotline-room/SKILL.md)"));
+        assert!(lines.contains("\n- hotline-teammate: How to work as a Hotline teammate"));
+        assert!(lines.contains("(.agents/skills/hotline-teammate/SKILL.md)"));
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1201,13 +1201,18 @@ mod tests {
             names: vec!["cut-release".into(), "broken".into()],
         };
         materialize(&cwd, None, &gateway_only(&gateway), &some).unwrap();
-        assert_eq!(names(&target), ["cut-release", "hotline-room", "mine"]);
+        assert_eq!(names(&target), ["cut-release", "hotline-teammate", "mine"]);
         assert!(target.join("cut-release").join(MANAGED_MARKER).exists());
         assert!(target.join("cut-release/scripts/bump.sh").exists());
-        assert!(target.join("hotline-room").join(MANAGED_MARKER).exists());
+        assert!(
+            target
+                .join("hotline-teammate")
+                .join(MANAGED_MARKER)
+                .exists()
+        );
         assert!(!target.join("mine").join(MANAGED_MARKER).exists());
         assert_eq!(
-            std::fs::read_to_string(target.join("hotline-room").join(FILE)).unwrap(),
+            std::fs::read_to_string(target.join("hotline-teammate").join(FILE)).unwrap(),
             BUILTIN[0].1
         );
 
@@ -1220,31 +1225,72 @@ mod tests {
         materialize(&cwd, None, &gateway_only(&gateway), &all).unwrap();
         assert_eq!(
             names(&target),
-            ["cut-release", "hotline-room", "later", "mine", "other"]
+            ["cut-release", "hotline-teammate", "later", "mine", "other"]
         );
 
         // Revoking leaves the built-ins and the teammate's own, nothing else.
         materialize(&cwd, None, &gateway_only(&gateway), &SkillPolicy::default()).unwrap();
-        assert_eq!(names(&target), ["hotline-room", "mine"]);
+        assert_eq!(names(&target), ["hotline-teammate", "mine"]);
 
         // A skill of the teammate's own shadows a grant, and a built-in, by
         // name: what is on disk is what is listed.
         put(&target, "cut-release", false);
         std::fs::write(
-            target.join("hotline-room").join(FILE),
-            GOOD.replace("cut-release", "hotline-room")
+            target.join("hotline-teammate").join(FILE),
+            GOOD.replace("cut-release", "hotline-teammate")
                 .replace("Cut a desktop release.", "My own room rules."),
         )
         .unwrap();
-        std::fs::remove_file(target.join("hotline-room").join(MANAGED_MARKER)).unwrap();
+        std::fs::remove_file(target.join("hotline-teammate").join(MANAGED_MARKER)).unwrap();
         materialize(&cwd, None, &gateway_only(&gateway), &all).unwrap();
         assert!(!target.join("cut-release").join(MANAGED_MARKER).exists());
         let seen = visible(&cwd, None);
-        let room = seen.iter().find(|one| one.name == "hotline-room").unwrap();
+        let room = seen
+            .iter()
+            .find(|one| one.name == "hotline-teammate")
+            .unwrap();
         assert!(room.description.starts_with("My own room rules."));
-        assert_eq!(room.path, workspace_path("hotline-room"));
+        assert_eq!(room.path, workspace_path("hotline-teammate"));
         assert!(seen.iter().any(|one| one.name == "cut-release"));
-        assert_eq!(seen[0].name, "hotline-room", "built-ins are listed first");
+        assert_eq!(
+            seen[0].name, "hotline-teammate",
+            "built-ins are listed first"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The built-in was named `hotline-room` before a desk joined a Space.
+    /// Hotline's copy under that name is an entry it no longer wants, so the
+    /// next start takes it away; a folder of that name without the marker is
+    /// the teammate's, and stays.
+    #[test]
+    fn hotlines_copy_under_the_built_ins_old_name_goes_and_the_teammates_own_stays() {
+        let root = scratch("renamed");
+        let gateway = root.join("gateway");
+        std::fs::create_dir_all(&gateway).unwrap();
+        let ours = root.join("ours");
+        put(&ours.join(DIRECTORY), "hotline-room", true);
+        let theirs = root.join("theirs");
+        put(&theirs.join(DIRECTORY), "hotline-room", false);
+
+        for cwd in [&ours, &theirs] {
+            materialize(cwd, None, &gateway_only(&gateway), &SkillPolicy::default()).unwrap();
+            assert!(
+                cwd.join(DIRECTORY)
+                    .join("hotline-teammate")
+                    .join(FILE)
+                    .exists()
+            );
+        }
+        assert!(!ours.join(DIRECTORY).join("hotline-room").exists());
+        assert!(
+            theirs
+                .join(DIRECTORY)
+                .join("hotline-room")
+                .join(FILE)
+                .exists()
+        );
 
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1273,7 +1319,7 @@ mod tests {
             offered: Vec::new(),
         };
         materialize(&cwd, None, &none, &all).unwrap();
-        assert_eq!(names(&target), ["hotline-room", "triage"]);
+        assert_eq!(names(&target), ["hotline-teammate", "triage"]);
         let entries = none.entries();
         let listed: Vec<(SkillSource, &str, Option<bool>, bool)> = entries
             .iter()
@@ -1323,7 +1369,10 @@ mod tests {
         // Offered and granted, it is copied from where it is, fresh each
         // start; a name the gateway has is the gateway's.
         materialize(&cwd, None, &offered, &all).unwrap();
-        assert_eq!(names(&target), ["cut-release", "hotline-room", "triage"]);
+        assert_eq!(
+            names(&target),
+            ["cut-release", "hotline-teammate", "triage"]
+        );
         assert!(target.join("cut-release").join(MANAGED_MARKER).exists());
         std::fs::write(
             home.join("cut-release").join(FILE),
@@ -1359,7 +1408,7 @@ mod tests {
             ..offered
         };
         materialize(&cwd, None, &withdrawn, &all).unwrap();
-        assert_eq!(names(&target), ["hotline-room", "triage"]);
+        assert_eq!(names(&target), ["hotline-teammate", "triage"]);
 
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1439,7 +1488,7 @@ mod tests {
         materialize(&cwd, None, &gateway, &policy).unwrap();
         write_computer(&cwd, None, "0.11.0", "abc", "the guide").unwrap();
 
-        for name in ["hotline-room", COMPUTER] {
+        for name in ["hotline-teammate", COMPUTER] {
             let entry = cwd.join(DIRECTORY).join(name);
             relink(&entry.join(FILE), &outside.join("thesis.docx"));
         }
@@ -1447,7 +1496,7 @@ mod tests {
         write_computer(&cwd, None, "0.11.0", "abc", "the guide").unwrap();
         untouched(&outside);
 
-        for name in ["hotline-room", COMPUTER] {
+        for name in ["hotline-teammate", COMPUTER] {
             let entry = cwd.join(DIRECTORY).join(name);
             relink(&entry.join(FILE), &outside.join("planted.txt"));
         }
@@ -1455,7 +1504,7 @@ mod tests {
         write_computer(&cwd, None, "0.11.0", "abc", "the guide").unwrap();
         untouched(&outside);
 
-        let room = cwd.join(DIRECTORY).join("hotline-room");
+        let room = cwd.join(DIRECTORY).join("hotline-teammate");
         assert!(plain_file(&room.join(FILE)));
         assert!(plain_file(&room.join(MANAGED_MARKER)));
         assert_eq!(
@@ -1493,7 +1542,7 @@ mod tests {
         write_computer(&cwd, None, "0.11.0", "abc", "the guide").unwrap();
         put(&target, "stale", true);
 
-        for name in ["hotline-room", COMPUTER, "stale"] {
+        for name in ["hotline-teammate", COMPUTER, "stale"] {
             let entry = target.join(name);
             relink(&entry.join(MANAGED_MARKER), &outside.join("room.jsonl"));
             relink(&entry.join(FILE), &outside.join("thesis.docx"));
@@ -1501,8 +1550,8 @@ mod tests {
         materialize(&cwd, None, &gateway, &policy).unwrap();
         write_computer(&cwd, None, "0.12.0", "def", "another guide").unwrap();
         untouched(&outside);
-        assert_eq!(names(&target), [COMPUTER, "hotline-room", "stale"]);
-        for name in ["hotline-room", COMPUTER, "stale"] {
+        assert_eq!(names(&target), [COMPUTER, "hotline-teammate", "stale"]);
+        for name in ["hotline-teammate", COMPUTER, "stale"] {
             assert!(
                 std::fs::symlink_metadata(target.join(name).join(MANAGED_MARKER))
                     .unwrap()
@@ -1520,7 +1569,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_linked_folder_at_any_level_above_a_skill_is_refused_not_followed() {
-        for level in [".agents", DIRECTORY, ".agents/skills/hotline-room"] {
+        for level in [".agents", DIRECTORY, ".agents/skills/hotline-teammate"] {
             let root = scratch("linked-level");
             let outside = outside(&root);
             let cwd = root.join("ws");
@@ -1661,7 +1710,7 @@ mod tests {
         std::fs::create_dir_all(outside.join("skills/stale")).unwrap();
         std::fs::write(outside.join("skills/stale/keep"), "kept").unwrap();
 
-        let room = target.join("hotline-room");
+        let room = target.join("hotline-teammate");
         let entry = child_dir(&skills, &room).unwrap();
         replace_file(&entry, &room, FILE.as_ref(), |file| {
             io::Write::write_all(file, b"written")
@@ -1670,11 +1719,11 @@ mod tests {
         remove_entry(&skills, &target.join("stale")).unwrap();
 
         assert_eq!(
-            std::fs::read_to_string(cwd.join("moved/skills/hotline-room").join(FILE)).unwrap(),
+            std::fs::read_to_string(cwd.join("moved/skills/hotline-teammate").join(FILE)).unwrap(),
             "written"
         );
-        assert_eq!(names(&cwd.join("moved/skills")), ["hotline-room"]);
-        assert!(!outside.join("skills/hotline-room").exists());
+        assert_eq!(names(&cwd.join("moved/skills")), ["hotline-teammate"]);
+        assert!(!outside.join("skills/hotline-teammate").exists());
         assert_eq!(
             std::fs::read_to_string(outside.join("skills/stale/keep")).unwrap(),
             "kept"
@@ -1741,7 +1790,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside, entry.join("scripts")).unwrap();
         std::os::unix::fs::symlink(outside.join("room.jsonl"), entry.join("notes")).unwrap();
         materialize(&cwd, None, &offering, &SkillPolicy::default()).unwrap();
-        assert_eq!(names(&cwd.join(DIRECTORY)), ["hotline-room"]);
+        assert_eq!(names(&cwd.join(DIRECTORY)), ["hotline-teammate"]);
         untouched(&outside);
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -2027,7 +2027,7 @@ impl Room {
             .find(|persona| persona.id == persona_id)
             .ok_or_else(|| match self.archived_persona(persona_id) {
                 Some(archived) => room::archived_words(&archived.name),
-                None => "There is no such teammate in this room.".to_string(),
+                None => "There is no such teammate on this desk.".to_string(),
             })
     }
 

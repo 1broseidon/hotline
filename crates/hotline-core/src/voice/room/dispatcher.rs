@@ -742,7 +742,7 @@ mod tests {
         let error = ProviderDispatcher::resolve(vault, &desk.log).err().unwrap();
         assert_eq!(
             error,
-            "The room's default provider has no available dispatcher model."
+            "This desk's default provider has no model to answer calls to the desk."
         );
     }
 

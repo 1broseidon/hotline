@@ -456,7 +456,7 @@ impl RoomHandle for Desk {
         let description = room::normalize_setting("images", &settings["images"])
             .and_then(|value| {
                 serde_json::from_value::<ImageSettings>(value)
-                    .map_err(|_| "The room's image settings could not be read.".to_string())
+                    .map_err(|_| "This desk's image settings could not be read.".to_string())
             })
             .and_then(|settings| crate::imagegen::describe(&self.vault, &settings));
         let summary = room::normalize_setting("spending", &settings["spending"])
@@ -1189,7 +1189,7 @@ impl RoomHandle for Desk {
             let persona = room::roster(&self.log)
                 .into_iter()
                 .find(|persona| persona.id == persona_id)
-                .ok_or_else(|| "There is no such teammate in this room.".to_string())?;
+                .ok_or_else(|| "There is no such teammate on this desk.".to_string())?;
             // Read only from the directory the person chose: a workspace
             // that is now a link or another directory lists nothing.
             if crate::session::moved_workspace(&persona, &persona.cwd).is_none() {

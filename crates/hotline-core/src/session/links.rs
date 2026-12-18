@@ -426,7 +426,7 @@ impl Room {
                         archived.name
                     ),
                     None => format!(
-                        "There is no teammate called '{wanted}' in this room. list_teammates says who is here."
+                        "There is no teammate called '{wanted}' on this desk or the other desks of your Space. list_teammates says who is here."
                     ),
                 },
             ),

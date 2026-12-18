@@ -93,7 +93,7 @@ impl Room {
                 .cloned()
                 .unwrap_or_else(|| json!({})),
         )
-        .map_err(|_| "The room's spending settings could not be read.".to_string())?;
+        .map_err(|_| "This desk's spending settings could not be read.".to_string())?;
         spending.validate()?;
         let workspace = Workspace::open_with_capability(
             PathBuf::from(&persona.cwd),
@@ -224,7 +224,7 @@ impl Room {
                     .cloned()
                     .unwrap_or_else(|| json!({})),
             )
-            .map_err(|_| "The room's spending settings could not be read.".to_string())?;
+            .map_err(|_| "This desk's spending settings could not be read.".to_string())?;
             current.validate()?;
             let estimate = generator.estimate_usd(request);
             let ledger = self.spending.clone();
@@ -287,7 +287,7 @@ impl Room {
             "images",
             settings.get("images").unwrap_or(&json!({})),
         )?)
-        .map_err(|_| "The room's image settings could not be read.".to_string())?;
+        .map_err(|_| "This desk's image settings could not be read.".to_string())?;
         self.resolve_images(&images, &accounts_of(persona))
     }
 

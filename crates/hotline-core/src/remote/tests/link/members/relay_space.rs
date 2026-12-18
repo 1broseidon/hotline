@@ -84,7 +84,7 @@ async fn signed_choice_reaches_a_sealed_phone_and_desk_then_moves_and_clears() {
         relay: None,
         relay_declined: false,
     };
-    let window = a.remote.window_client();
+    let window = a.remote.window_client().member_row();
     let before = through(url.clone());
     let mut active = window.open(&before, None).await.unwrap();
     drop(window.open(&through(url.clone()), None).await.unwrap());

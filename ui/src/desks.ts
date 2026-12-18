@@ -29,8 +29,10 @@ type DeskKind = "local" | "remote";
  * How a remote desk's bridge is doing. A local desk is always reachable while the window runs.
  * `outdated`: the desk said it is on 0.52 or older, which this window keeps listed and does not open
  * (task-606, version floor); it opens by itself once that desk is updated.
+ * `notAdmitted`: a member desk of this desk's Space that turned this desk's key away without saying it
+ * was removed; it has not accepted this desk yet, and is dialled again until it does.
  */
-type DeskState = "connecting" | "open" | "unreachable" | "revoked" | "outdated";
+type DeskState = "connecting" | "open" | "unreachable" | "revoked" | "outdated" | "notAdmitted";
 
 export type Desk = {
 	id: string;

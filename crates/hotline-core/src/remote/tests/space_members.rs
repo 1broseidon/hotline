@@ -228,9 +228,9 @@ async fn a_desktop_members_key_opens_a_member_desktop_and_a_member_server_as_a_d
         assert!(!can(&hello, "spacePhoneSync"));
         assert!(can(&hello, "spaceMembers"));
     }
-    // The window's client opens it under the desk's own key; no other
-    // client in the core holds that key, so none of them can.
-    let window = studio.remote.window_client();
+    // The window's client opens it as a member row, under the desk's own
+    // key; no other client in the core holds that key, so none of them can.
+    let window = studio.remote.window_client().member_row();
     for desk in [&mini, &server] {
         assert!(window.open(&at(desk), None).await.is_ok());
         let error = client::Client::new(studio.store.clone())
@@ -245,6 +245,7 @@ async fn a_desktop_members_key_opens_a_member_desktop_and_a_member_server_as_a_d
     assert!(
         mini.remote
             .window_client()
+            .member_row()
             .open(&at(&server), None)
             .await
             .is_ok()
@@ -273,6 +274,7 @@ async fn a_server_members_key_is_refused_an_owner_seat_and_a_server_opens_no_mem
         server
             .remote
             .window_client()
+            .member_row()
             .open(&at(&mini), None)
             .await
             .is_err()
@@ -1319,4 +1321,204 @@ fn a_retired_identity_survives_even_when_its_admission_will_not_fit() {
     assert_eq!(retired.len(), 1);
     assert_eq!(retired[0].key, "key");
     assert_eq!(retired[0].id, "mini");
+}
+
+/// Saves `private` in `home`'s secret store as its window's pairing key with
+/// `desk`, where a claim keeps it before it spends the invitation.
+fn saved_pairing(home: &Harness, desk: &Harness, private: &[u8; 32]) {
+    let pin: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(key(desk))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    home.store
+        .set(
+            &format!("remote-client-{}", hash(&key(desk))),
+            &serde_json::to_vec(&json!({"private": private, "desk": pin})).unwrap(),
+        )
+        .unwrap();
+}
+/// Waits for the session to say `wanted`.
+async fn reaches(session: &mut client::Session, wanted: client::State) {
+    let reached = tokio::time::timeout(ANSWER, session.state.wait_for(|now| *now == wanted))
+        .await
+        .map(|reached| reached.is_ok());
+    let now = *session.state.borrow();
+    assert_eq!(reached, Ok(true), "never {wanted:?}, still {now:?}");
+}
+/// The session gave up for good: its dialer has returned, and nothing will
+/// dial that desk again from it.
+async fn ended(session: &mut client::Session) {
+    let gone = tokio::time::timeout(ANSWER, async {
+        while session.state.changed().await.is_ok() {}
+    })
+    .await;
+    assert!(
+        gone.is_ok(),
+        "still dialling: {:?}",
+        *session.state.borrow()
+    );
+}
+
+/// The real Space's case: studio's window started a pairing claim with the
+/// mini and never finished it, so a pairing key for the mini sits in the
+/// store that the mini holds no grant for. The mini joins the Space; the
+/// window lists it as a member and opens it under the member key all the
+/// same. A paired row is dialled with that saved key as before.
+#[tokio::test]
+async fn a_pairing_key_an_unfinished_claim_left_never_blocks_a_member_desks_window() {
+    let studio = Harness::new().await;
+    let mini = Harness::new().await;
+    founded(&studio);
+    admit(&studio, &mini);
+    hears(&mini, &studio);
+    let (leftover, _) = sealed::keypair().unwrap();
+    saved_pairing(&studio, &mini, &leftover);
+
+    // As a paired row (desks.json), the saved key is what it dials with,
+    // and the mini refuses it, as before.
+    assert!(matches!(
+        studio.remote.window_client().open(&at(&mini), None).await,
+        Err(client::OpenError::Revoked)
+    ));
+    // As a member row, the member key opens it, and the window's session
+    // stands.
+    let member = studio.remote.window_client().member_row();
+    assert!(member.open(&at(&mini), None).await.is_ok());
+    let mut session = member.connect(&at(&mini));
+    reaches(&mut session, client::State::Open).await;
+}
+
+/// The two rows are exclusive the other way too: a paired row with no key
+/// saved for it is unpaired, final, and needs pairing again; it is never
+/// opened under the member key, though that key would open the desk.
+#[tokio::test]
+async fn a_paired_row_with_no_saved_key_is_unpaired_and_never_opened_with_the_member_key() {
+    let studio = Harness::new().await;
+    let mini = Harness::new().await;
+    founded(&studio);
+    admit(&studio, &mini);
+    hears(&mini, &studio);
+    let paired = studio.remote.window_client();
+    assert!(matches!(
+        paired.open(&at(&mini), None).await,
+        Err(client::OpenError::Revoked)
+    ));
+    let mut session = paired.connect(&at(&mini));
+    reaches(&mut session, client::State::Revoked).await;
+    ended(&mut session).await;
+    assert!(mini.remote.devices().is_empty(), "nothing was paired");
+    // The member key would have opened it: only the member row uses it.
+    let (_, hello) = seated(&mini, &private(&studio)).await.unwrap();
+    assert!(can(&hello, "spaceMembers"));
+    assert!(
+        studio
+            .remote
+            .window_client()
+            .member_row()
+            .open(&at(&mini), None)
+            .await
+            .is_ok()
+    );
+}
+
+/// Den joined through studio and dials the mini before the mini has heard
+/// of the admission: refused, it keeps dialling slowly, and opens as soon
+/// as the mini merges the list, with no restart.
+#[tokio::test]
+async fn a_member_dialled_before_it_heard_of_the_admission_opens_once_it_hears() {
+    let studio = Harness::new().await;
+    let mini = Harness::new().await;
+    let den = Harness::new().await;
+    founded(&studio);
+    admit(&studio, &mini);
+    admit(&studio, &den);
+    assert!(den.remote.member(&key(&mini)).is_some());
+    assert!(mini.remote.member(&key(&den)).is_none(), "not heard yet");
+
+    let window = den.remote.window_client().member_row();
+    assert!(matches!(
+        window.open(&at(&mini), None).await,
+        Err(client::OpenError::NotAdmitted)
+    ));
+    let mut session = window.connect(&at(&mini));
+    // Refused, it says so, not that the desk is away, and waits to dial
+    // again; it is not given up on.
+    reaches(&mut session, client::State::NotAdmitted).await;
+    assert_eq!(
+        serde_json::to_value(client::State::NotAdmitted).unwrap(),
+        "notAdmitted"
+    );
+
+    hears(&mini, &studio);
+    assert!(mini.remote.member(&key(&den)).is_some());
+    reaches(&mut session, client::State::Open).await;
+}
+
+/// A member desk that removed this desk says so as it refuses it: final,
+/// never dialled again, and never with the pairing key saved beside it,
+/// even one the desk would still let in.
+#[tokio::test]
+async fn a_member_that_removed_this_desk_stays_refused_and_no_other_key_is_tried() {
+    let studio = Harness::new().await;
+    let mini = Harness::new().await;
+    founded(&studio);
+    admit(&studio, &mini);
+    hears(&studio, &mini);
+    // A pairing key the studio would still open as an owner device.
+    let owner = studio.pair().await;
+    saved_pairing(&mini, &studio, &owner.private);
+    studio
+        .remote
+        .space_remove(&id(&mini), None, false, false)
+        .unwrap();
+
+    let window = mini.remote.window_client().member_row();
+    let mut session = window.connect(&at(&studio));
+    reaches(&mut session, client::State::Revoked).await;
+    ended(&mut session).await;
+    // The mini heard of its removal in the refusal, and left.
+    until("the mini left the Space", || {
+        crate::spaces::current(&mini.desk.log).is_none()
+    })
+    .await;
+    // The saved key was never the way in: the member row does not fall
+    // back to it, though a paired row would open with it.
+    assert!(window.open(&at(&studio), None).await.is_err());
+    assert!(
+        client::Client::new(mini.store.clone())
+            .open(&at(&studio), None)
+            .await
+            .is_ok()
+    );
+}
+
+/// A paired row (desks.json) is dialled with its pairing key whether or not
+/// the desk is also a member: its revocation is final as before, and the
+/// member key is never tried for it. Only a member row uses that key.
+#[tokio::test]
+async fn a_paired_desk_whose_grant_was_revoked_stays_revoked_and_is_not_dialled_as_a_member() {
+    let studio = Harness::new().await;
+    let mini = Harness::new().await;
+    founded(&studio);
+    admit(&studio, &mini);
+    hears(&mini, &studio);
+    add_owner(&studio, &mini).await;
+    let paired = studio.remote.window_client();
+    assert!(paired.open(&at(&mini), None).await.is_ok());
+    mini.remote.revoke(&mini.remote.devices()[0].id).unwrap();
+
+    let mut session = paired.connect(&at(&mini));
+    reaches(&mut session, client::State::Revoked).await;
+    ended(&mut session).await;
+    // The desk is a member all the same, and its member row would open.
+    assert!(
+        studio
+            .remote
+            .window_client()
+            .member_row()
+            .open(&at(&mini), None)
+            .await
+            .is_ok()
+    );
 }

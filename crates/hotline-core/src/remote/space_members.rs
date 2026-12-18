@@ -207,8 +207,9 @@ impl Remote {
     }
 
     /// The client a window's bridge dials with (`hotline-app`'s desks): a
-    /// desk this computer paired with is opened under that pairing, and a
-    /// member desk it never paired with under this desk's own key. Nothing
+    /// desk this computer paired with is opened under that pairing only,
+    /// and with [`Client::member_row`] a member desk it lists from the
+    /// member list under this desk's own key only. Nothing
     /// in the core is handed this client: a teammate's tool, a schedule, an
     /// MCP server or an inbound source reaches only `Client::new`, which
     /// holds no member key, so owner traffic to another member starts only

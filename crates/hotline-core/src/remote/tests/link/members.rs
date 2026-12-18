@@ -238,7 +238,9 @@ impl Deadline {
         Self(tokio::time::Instant::now() + PUSHED_WITHIN)
     }
 
-    /// Waits for `holds`, failing once the deadline has passed.
+    /// Waits for `holds`, failing once the deadline has passed, and failing
+    /// too when it holds only after the deadline (a slow step before it, or
+    /// the last sleep, ran past it).
     async fn holds(self, what: &str, mut holds: impl FnMut() -> bool) {
         while !holds() {
             assert!(
@@ -247,6 +249,10 @@ impl Deadline {
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        assert!(
+            tokio::time::Instant::now() <= self.0,
+            "held only after {PUSHED_WITHIN:?} from the change: {what}"
+        );
     }
 }
 

@@ -51,11 +51,12 @@ RELEASES=https://github.com/1broseidon/hotline/releases
 UNIT=/etc/systemd/system/hotline.service
 ROOM=/var/lib/hotline/room
 BINARY=/usr/local/bin/hotline
-# The first release that clears CAP_NET_BIND_SERVICE from what it passes to
-# the programs it runs, and that gets its own certificate with --tls
-# letsencrypt. Only it and later are given a port below 1024 or that flag.
-CLEARS_AMBIENT=0.53.0-beta.8
-AMBIENT=AmbientCapabilities=CAP_NET_BIND_SERVICE
+# The bytes a release's hotline binary carries when it clears
+# CAP_NET_BIND_SERVICE from what it passes to the programs it runs and gets
+# its own certificate with --tls letsencrypt. Only such a release is given a
+# port below 1024 or that flag. The file is searched, never run, so a /tmp
+# mounted noexec makes no difference.
+MARK=hotline/clears-ambient-capabilities/1
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -718,21 +719,6 @@ at_least() {
     }'
 }
 
-# Whether release $1 is release $2 or later, like check_server_track: the
-# three numbers first, then a beta's number, and a final after all its
-# betas. A version written any other way counts as older.
-release_at_least() {
-    HAVE=$1 WANT=$2 awk 'BEGIN {
-        have = ENVIRON["HAVE"]; want = ENVIRON["WANT"]
-        if (have !~ /^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$/) exit 1
-        split(have, a, /[.-]/); split(want, b, /[.-]/)
-        for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit (a[i] + 0 < b[i] + 0)
-        if (a[4] == "") exit 0
-        if (b[4] == "") exit 1
-        exit (a[5] + 0 < b[5] + 0)
-    }'
-}
-
 # The version the system's package manager would install for package $1,
 # without the packaging's epoch and revision: 22.22.1, not 22.22.1+dfsg-1.
 package_version() {
@@ -1043,7 +1029,7 @@ choose_certificate() {
             say "Let's Encrypt cannot reach $cert_host from the internet, so the server keeps its own certificate, which phones on this network accept."
         return 0
     fi
-    # A release from before CLEARS_AMBIENT cannot get its own; certbot can, below.
+    # A release without the mark cannot get its own; certbot can, below.
     if [ "$(url_port "$address_url")" = 443 ] && [ -n "$new_enough" ]; then
         # A re-run never changes how an installed server gets its certificate by itself.
         [ -n "$fresh" ] || [ "$letsencrypt" = yes ] || return 0
@@ -1172,9 +1158,9 @@ owns_port() {
     as_root ss -Hltnp "sport = :$1" 2>/dev/null | grep -q "pid=$pid,"
 }
 
-# Whether the desk is up and holds its listener. A release from
-# CLEARS_AMBIENT on fails hotline status until its listener is bound; for an
-# older one, ss is asked too.
+# Whether the desk is up and holds its listener. A release with the mark
+# fails hotline status until its listener is bound; for an older one, ss is
+# asked too.
 desk_listens() {
     as_desk /usr/local/bin/hotline status >/dev/null 2>&1 || return 1
     [ -z "$new_enough" ] || return 0
@@ -1256,6 +1242,8 @@ server() {
     dir="hotline-server_${version}_linux_${machine}"
     asset "$dir.tar.gz"
     tar -xzf "$work/$dir.tar.gz" -C "$work"
+    new_enough=
+    ! grep -qaF "$MARK" "$work/$dir/hotline" || new_enough=1
 
     if [ -n "$fresh" ] || [ -n "$listen$public_url" ]; then
         guess=$(host_address)
@@ -1292,8 +1280,6 @@ server() {
         address_url=$(sed -n 's/^ExecStart=.* --public-url \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
         address_url=$(canonical url "$address_url") || address_url=
     fi
-    new_enough=
-    ! release_at_least "$version" "$CLEARS_AMBIENT" || new_enough=1
     choose_certificate
 
     # How the installed unit gets its certificate, kept unless this run changes it.
@@ -1322,8 +1308,8 @@ server() {
     [ -z "$builtin" ] || tls_flags=" --tls letsencrypt"
 
     # Where the desk will listen, and whether its unit grants it a port
-    # below 1024: as an ambient capability, which a release older than
-    # CLEARS_AMBIENT would pass on to every program teammates run.
+    # below 1024: as an ambient capability, which a release without the
+    # mark would pass on to every program teammates run.
     serve_listen=$listen
     if [ -z "$serve_listen" ] && [ -z "$fresh" ]; then
         serve_listen=$(sed -n 's/^ExecStart=.* --listen \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
@@ -1337,9 +1323,9 @@ server() {
     fi
     if [ -z "$new_enough" ]; then
         [ "$tls_flags" != " --tls letsencrypt" ] ||
-            fail "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline $version cannot do; install $CLEARS_AMBIENT or later, or run again with --no-letsencrypt for the server's own certificate"
-        if [ "$capability" = add ] || { [ "$capability" = keep ] && [ -z "$fresh" ] && grep -qxF "$AMBIENT" "$UNIT"; }; then
-            fail "Hotline $version would pass its permission to use port ${serve_port:-443} on to every program teammates run, so only $CLEARS_AMBIENT or later is given it; install a later version, or listen on a port above 1023 with --listen"
+            fail "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline $version cannot do; install a later release, or run again with --no-letsencrypt for the server's own certificate"
+        if [ "$capability" = add ] || { [ "$capability" = keep ] && [ -z "$fresh" ] && grep -qxF "AmbientCapabilities=CAP_NET_BIND_SERVICE" "$UNIT"; }; then
+            fail "Hotline $version would pass its permission to use port ${serve_port:-443} on to every program teammates run, so it is not given that port; install a later release, or listen on a port above 1023 with --listen"
         fi
     fi
 

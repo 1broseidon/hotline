@@ -551,17 +551,30 @@ echo "$run_user"
 
     PACKAGING = INSTALL.parents[2] / "packaging"
 
-    # The first release the installer gives a port below 1024 or --tls letsencrypt.
+    # The first release here whose binary carries the mark, and the mark itself
+    # (crates/hotline-cli/src/ambient.rs). Only such a release is given a port
+    # below 1024 or --tls letsencrypt.
     CLEARS = "0.53.0-beta.8"
+    MARK = b"hotline/clears-ambient-capabilities/1"
+
+    @staticmethod
+    def carries_mark(version):
+        """Whether the fake binary of `version` carries the mark: CLEARS and later."""
+        numbers, _, beta = version.partition("-beta.")
+        return (*map(int, numbers.split(".")), int(beta) if beta else float("inf")) >= (0, 53, 0, 8)
 
     def server_run(self, args, sudo_user=None, unit_exists=False, hotline_exists=False, success=True, home=None, alone=False,
-                   installed_unit="hotline.service", before="", version="0.26.0", yes=True):
+                   installed_unit="hotline.service", before="", version="0.26.0", yes=True, mark=None):
         """The real server() over a real archive, with privileged commands logged instead of run.
-        `yes` passes --yes, which with a terminal still asks nothing a person must consent to."""
+        `yes` passes --yes, which with a terminal still asks nothing a person must consent to.
+        The archive's binary carries the mark when `mark` says so, else when `version` is CLEARS or later."""
+        if mark is None:
+            mark = self.carries_mark(version)
+        binary = b"\x7fELF binary\n" + (b"\0" + self.MARK + b"\0" if mark else b"") + b"\n"
         directory = f"hotline-server_{version}_linux_x86_64"
         archive = self.root / (directory + ".tar.gz")
         with tarfile.open(archive, "w:gz") as tar:
-            for name, data in (("hotline", b"binary\n"), ("hotline-browser", b"helper\n"),
+            for name, data in (("hotline", binary), ("hotline-browser", b"helper\n"),
                                ("hotline.service", (self.PACKAGING / "hotline.service").read_bytes()),
                                ("hotline-relay.service", (self.PACKAGING / "hotline-relay.service").read_bytes())):
                 entry = tarfile.TarInfo(f"{directory}/{name}")
@@ -1549,7 +1562,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
                 self.unit.unlink(missing_ok=True)
                 out = self.server_run(args, before=self.le_before(), version=version, success=False)
                 self.assertIn(f"Hotline {version} would pass its permission to use port", out)
-                self.assertIn(f"only {self.CLEARS} or later is given it", out)
+                self.assertIn("so it is not given that port", out)
                 self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
                 self.assertFalse(self.unit.exists())
         # Above 1023 the old release installs as before, with no capability.
@@ -1562,9 +1575,20 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
             self.unit.unlink(missing_ok=True)
             self.server_run(f"{self.BUILTIN} --no-letsencrypt", version=version)
             self.assertEqual(self.unit.read_text().count(self.CAPABILITY), 1, version)
-        out = self.run_shell("for v in 0.53.0-beta.7 0.53.0-beta.8 0.53.0-beta.10 0.53.0 0.52.9 0.53.0-rc.1 0.53.1-beta.1; do "
-                             f"release_at_least $v {self.CLEARS} && echo yes || echo no; done")
-        self.assertEqual(out.split(), ["no", "yes", "yes", "yes", "no", "no", "yes"])
+
+    def test_a_release_is_judged_by_the_mark_in_its_binary_never_by_its_number(self):
+        # The installer looks for the very bytes the binary carries.
+        self.assertIn(self.MARK.decode(), INSTALL.read_text())
+        # A binary with the mark gets port 443 whatever its number says, and one
+        # without it never does, however new its number.
+        self.server_run(f"{self.BUILTIN} --no-letsencrypt", version="0.26.0", mark=True)
+        self.assertEqual(self.unit.read_text().count(self.CAPABILITY), 1)
+        self.unit.unlink()
+        self.log.unlink()
+        out = self.server_run(f"{self.BUILTIN} --no-letsencrypt", version="1.0.0", mark=False, success=False)
+        self.assertIn("Hotline 1.0.0 would pass its permission to use port 443", out)
+        self.assertFalse(self.unit.exists())
+        self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
 
     def test_a_downgrade_over_a_unit_with_the_capability_or_its_own_certificate_is_refused(self):
         self.builtin_installed()

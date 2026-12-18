@@ -339,10 +339,6 @@ fn an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask() {
         serde_json::from_value(serde_json::to_value(Command::FederationUnlink {}).unwrap())
             .unwrap();
     assert!(matches!(goodbye, desk_0502::Command::Unlink {}));
-    let ask = serde_json::to_value(Command::FederationAskComms {}).unwrap();
-    assert_eq!(ask, json!({"cmd": "federation.ask_comms", "params": {}}));
-    let error = serde_json::from_value::<desk_0502::Command>(ask).unwrap_err();
-    assert!(error.to_string().contains("unknown variant"), "{error}");
 
     let theirs: Command = serde_json::from_value(
         json!({"cmd": "federation.roster", "params": {"teammates": [], "features": ["asides"]}}),

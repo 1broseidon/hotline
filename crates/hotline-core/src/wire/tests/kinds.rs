@@ -154,17 +154,6 @@ fn desk_only() -> Vec<Command> {
             key: "a-key".into(),
             desk_id: "grizzly".into(),
         },
-        Command::DesksTakeMessages {
-            key: "a-key".into(),
-            desk_id: "grizzly".into(),
-            on: true,
-            quiet: false,
-        },
-        Command::DesksAnswerComms {
-            key: "a-key".into(),
-            desk_id: "grizzly".into(),
-            allow: true,
-        },
         Command::DesksRename {
             key: "a-key".into(),
             desk_id: "grizzly".into(),
@@ -229,7 +218,6 @@ fn owner_in_052(command: &Command) -> bool {
         Command::FederationRoster { .. }
             | Command::FederationDeliver { .. }
             | Command::FederationUnlink {}
-            | Command::FederationAskComms {}
             | Command::BackupCreate { .. }
             | Command::BackupInspect { .. }
             | Command::BackupStatus {}

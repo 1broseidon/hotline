@@ -117,10 +117,6 @@ pub trait RoomHandle: Send + Sync + 'static {
     ) -> Result<(), String> {
         Ok(())
     }
-    /// A linked desk asks for this side of its link's switch to be turned on.
-    fn federation_ask_comms(&self, _desk_id: &str) -> Result<Value, String> {
-        Err(NOT_LINKED.into())
-    }
     /// A linked desk sent a message for one of this desk's teammates, or the
     /// answer to one of theirs.
     async fn federation_deliver(
@@ -160,20 +156,6 @@ pub trait RoomHandle: Send + Sync + 'static {
         _key: Option<&str>,
         _admission: Option<&str>,
     ) -> Result<bool, String> {
-        Err(NOT_LINKED.into())
-    }
-    /// This desk's side of a link's "Allow cross-desk communications".
-    async fn take_messages(
-        &self,
-        _desk_id: &str,
-        _key: &str,
-        _on: bool,
-        _quiet: bool,
-    ) -> Result<(), String> {
-        Err(NOT_LINKED.into())
-    }
-    /// The person's answer to a linked desk's ask to turn this side on.
-    async fn answer_comms(&self, _desk_id: &str, _key: &str, _allow: bool) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }
 

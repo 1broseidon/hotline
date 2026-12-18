@@ -607,8 +607,6 @@ pub(super) fn desk_only(command: &Command) -> bool {
             | Command::DesksLinkWith { .. }
             | Command::DesksLinkAccept { .. }
             | Command::DesksUnlink { .. }
-            | Command::DesksTakeMessages { .. }
-            | Command::DesksAnswerComms { .. }
             | Command::DesksRename { .. }
     ) || answers_desk_only_card(command)
 }
@@ -692,7 +690,6 @@ fn federation_command(command: &Command) -> bool {
         Command::FederationRoster { .. }
             | Command::FederationDeliver { .. }
             | Command::FederationUnlink {}
-            | Command::FederationAskComms {}
             | Command::FederationMcp { .. }
             | Command::FederationMembers { .. }
     )

@@ -819,49 +819,51 @@ async fn an_older_pairing_between_two_desks_a_third_converted_ends_with_the_remo
     assert!(matches!(refused, Err(client::OpenError::Removed(_))));
 }
 
-/// Security review of the diff, I1: a link the person turned off stays off
-/// through a conversion and while another desk is added; only the link a
-/// pairing just bound takes the Space's setting.
+/// Q1: Space-wide `comms` governs every member link together; adding a new
+/// desk while `comms` is off keeps Space `comms` off instead of turning it on.
 #[tokio::test]
-async fn a_link_the_person_turned_off_stays_off_through_a_conversion_and_a_later_pairing() {
+async fn space_comms_off_stays_off_when_another_desk_joins() {
     let studio = desk("ada", "Ada").await;
     let mini = desk("bob", "Bob").await;
     crate::spaces::rename(&studio.log, "DFAM").unwrap();
-    linked_as_beta3(&studio, &mini).await;
+    studio.remote.found_members().unwrap();
+    studio.remote.space_set_comms(false).unwrap();
+    linked_by(&studio, &mini).await;
     let mini_id = id(&mini);
-    until("the beta.3 link is up", || {
-        knows_on(&studio, &mini_id, "Bob")
-    })
-    .await;
-    studio
-        .remote
-        .take_messages(&mini_id, &desk_key(&mini), false, true)
-        .await
-        .unwrap();
-    let off =
-        |desk: &Linked, other: &str| linked::record(&desk.log, other).is_some_and(|r| r.paused);
-    assert!(off(&studio, &mini_id));
-
-    confirm_conversion(&studio.remote).await.unwrap();
     until("the mini is a member", || {
         members_of(&mini) == keys(&[&studio, &mini])
     })
     .await;
-    assert!(off(&studio, &mini_id), "the conversion turned it on");
-
+    assert!(
+        !studio.room.space_comms_on(),
+        "adding a desk turned Space comms on"
+    );
+    until("the mini adopts Space comms off", || {
+        !mini.room.space_comms_on()
+    })
+    .await;
+    assert_eq!(
+        studio.room.links().theirs(&mini_id),
+        Some(LinkSide::Off)
+    );
     let beastie = server("cleo", "Cleo").await;
     linked_by(&studio, &beastie).await;
     let beastie_id = id(&beastie);
     until("studio added the server", || {
-        knows_on(&studio, &beastie_id, "Cleo") && knows_on(&mini, &beastie_id, "Cleo")
+        members_of(&beastie) == keys(&[&studio, &mini, &beastie])
     })
     .await;
-    assert!(off(&studio, &mini_id), "adding a desk turned it on");
-    assert!(!off(&studio, &beastie_id));
-    // The Space's own switch still moves every member link.
-    studio.remote.space_set_comms(false).unwrap();
-    until("the Space's switch turned the new link off", || {
-        off(&studio, &beastie_id)
+    assert!(
+        !studio.room.space_comms_on(),
+        "adding a server turned Space comms on"
+    );
+    until("the server adopts Space comms off", || {
+        !beastie.room.space_comms_on() && studio.room.links().theirs(&beastie_id) == Some(LinkSide::Off)
+    })
+    .await;
+    studio.remote.space_set_comms(true).unwrap();
+    until("turning Space comms back on restores rosters", || {
+        knows_on(&studio, &mini_id, "Bob") && knows_on(&studio, &beastie_id, "Cleo")
     })
     .await;
 }

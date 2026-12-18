@@ -341,14 +341,44 @@ impl Room {
     /// ([`crate::session::consent::asks_the_person`]), only the person's
     /// Always in force where `target` stands now lets it through unasked,
     /// a question and work alike.
+    /// Whether `desk_id` belongs to the same Space as this desk (confirmed
+    /// link bound to the current Space and listed in active `members.desks`).
+    pub(in crate::session) fn in_same_space(&self, desk_id: &str) -> bool {
+        let Some(record) = crate::linked::confirmed_record(&self.log, desk_id) else {
+            return false;
+        };
+        let Some(space) = crate::spaces::current(&self.log) else {
+            return false;
+        };
+        if !record.confirmed_in(Some(&space)) {
+            return false;
+        }
+        let Some(key) = record.key.as_deref() else {
+            return false;
+        };
+        let verify = &crate::remote::members::verify;
+        if let Ok(Some(snap)) = crate::members::load_snapshot(&self.log, verify) {
+            return snap.members.iter().any(|member| member.key == key);
+        }
+        crate::members::members(&self.log, verify)
+            .ok()
+            .flatten()
+            .is_some_and(|members| members.desks.iter().any(|desk| desk.subject.key == key))
+    }
+
     pub(in crate::session) fn collaboration_granted(
         &self,
         caller: &Persona,
         target: &Persona,
     ) -> bool {
-        // Whatever a teammate may do on its own desk, it gains nothing by
-        // crossing a link: one on a linked desk is always asked about.
-        if caller.node.is_none() && !crate::session::consent::asks_the_person(caller, target) {
+        // Same-Space cross-desk pairs use the same escalation check as local
+        // teammates (`asks_the_person`). External non-Space links still require
+        // a first-contact card.
+        let same_space = caller
+            .node
+            .as_deref()
+            .is_none_or(|desk_id| self.in_same_space(desk_id));
+        if same_space && !crate::session::consent::asks_the_person(caller, target) {
             return true;
         }
         crate::session::consent::in_force(

@@ -124,6 +124,9 @@ pub async fn boot(
         .ensure_solo_root()
         .map_err(|error| format!("{UNSETTLED} ({error})"))?;
     remote
+        .migrate_legacy_comms()
+        .map_err(|error| format!("{UNSETTLED} ({error})"))?;
+    remote
         .ensure_snapshot()
         .map_err(|error| format!("{UNSETTLED} ({error})"))?;
     remote.restore().await;

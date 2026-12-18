@@ -283,6 +283,29 @@ impl Remote {
         Ok(())
     }
 
+    /// Migration (Q1): if an upgrading desk has no `SpaceSnapshot` yet and
+    /// every confirmed Space member link previously had `paused: true`, keep
+    /// Space-wide `comms = false`.
+    pub fn migrate_legacy_comms(&self) -> Result<(), String> {
+        if self.served.is_some() {
+            return Ok(());
+        }
+        let Ok(agents) = self.agents() else {
+            return Ok(());
+        };
+        if list::load_snapshot(&agents.log, &verify)?.is_some() {
+            return Ok(());
+        }
+        let events = agents
+            .log
+            .try_load_strict(&crate::log::StreamId::Room)
+            .map_err(message)?;
+        if crate::linked::legacy_all_paused(&events) == Some(true) {
+            let _ = self.set_space_comms(false);
+        }
+        Ok(())
+    }
+
     /// `spaces.setup` on a live desk: immediately signs the root record for a
     /// newly created solo Space so no Space ever exists without a root.
     pub(crate) fn space_setup(&self, name: Option<&str>, ack: Option<&str>) -> Result<Value, String> {

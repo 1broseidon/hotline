@@ -526,10 +526,6 @@ impl RoomHandle for Desk {
         self.room.federation_reach(desk_id, reach)
     }
 
-    fn federation_ask_comms(&self, desk_id: &str) -> Result<serde_json::Value, String> {
-        self.room.federation_ask_comms(desk_id)
-    }
-
     async fn federation_deliver(
         &self,
         desk_id: &str,
@@ -578,24 +574,6 @@ impl RoomHandle for Desk {
             })
         };
         self.room.unlinked_if(desk_id, still).await
-    }
-
-    async fn take_messages(
-        &self,
-        desk_id: &str,
-        key: &str,
-        on: bool,
-        quiet: bool,
-    ) -> Result<(), String> {
-        self.room
-            .take_messages_pinned(desk_id, Some(key), on, quiet)
-            .await
-    }
-
-    async fn answer_comms(&self, desk_id: &str, key: &str, allow: bool) -> Result<(), String> {
-        self.room
-            .answer_comms_pinned(desk_id, Some(key), allow)
-            .await
     }
 
     async fn agent_auth_start(

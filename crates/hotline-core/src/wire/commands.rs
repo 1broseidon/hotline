@@ -403,32 +403,12 @@ pub(crate) async fn run(
             remote(parts)?.unlink_confirmed(&desk_id, &key).await?;
             Ok(Value::Null)
         }
-        Command::DesksTakeMessages {
-            key,
-            desk_id,
-            on,
-            quiet,
-        } => {
-            remote(parts)?
-                .take_messages(&desk_id, &key, on, quiet)
-                .await?;
-            Ok(Value::Null)
-        }
-        Command::DesksAnswerComms {
-            key,
-            desk_id,
-            allow,
-        } => {
-            remote(parts)?.answer_comms(&desk_id, &key, allow).await?;
-            Ok(Value::Null)
-        }
         Command::DesksRename { key, desk_id, name } => {
             Ok(json!(remote(parts)?.rename_link(&desk_id, &key, &name)?))
         }
         Command::FederationRoster { .. }
         | Command::FederationDeliver { .. }
         | Command::FederationUnlink {}
-        | Command::FederationAskComms {}
         | Command::FederationMcp { .. }
         | Command::FederationMembers { .. } => Err("Only a linked desk sends that.".into()),
         // All authentication traffic needs socket ownership checked by the wire.

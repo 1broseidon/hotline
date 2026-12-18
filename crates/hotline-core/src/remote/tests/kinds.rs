@@ -228,14 +228,14 @@ async fn grant_from_before_kinds_keeps_what_it_had_and_gets_nothing_new() {
         linked["error"], "Connect to that desk first, then link with it.",
         "{linked}"
     );
-    // So is a link's switch.
+    // So is a link's rename.
     send(
         &mut socket,
-        json!({"id": 2, "cmd": "desks.take_messages", "params": {"deskId": "grizzly","key":"a-key", "on": true}}),
+        json!({"id": 2, "cmd": "desks.rename", "params": {"deskId": "grizzly","key":"a-key", "name": "Grizzly"}}),
     )
     .await;
-    let switched = read(&mut socket).await;
-    assert_ne!(switched["error"], "Desk only, or pair again.", "{switched}");
+    let renamed = read(&mut socket).await;
+    assert_ne!(renamed["error"], "Desk only, or pair again.", "{renamed}");
     // A desktop invitation is new in 0.53, and is refused in a few words.
     send(
         &mut socket,
@@ -346,8 +346,8 @@ async fn an_owner_phone_cannot_mint_a_grant_wider_than_its_own() {
         ),
         (
             2,
-            "desks.take_messages",
-            json!({"deskId": "grizzly","key":"a-key", "on": true}),
+            "desks.rename",
+            json!({"deskId": "grizzly","key":"a-key", "name": "Grizzly"}),
         ),
         (
             3,

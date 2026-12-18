@@ -564,7 +564,7 @@ impl Remote {
     /// the Space under the key its admission names, taking messages as the
     /// Space says. Neither desk made it, so each dials the other where it
     /// is known to be. Answers whether one was made now.
-    fn link_member(&self, member: &Member, space: &Space, comms: bool) -> Result<bool, String> {
+    fn link_member(&self, member: &Member, space: &Space) -> Result<bool, String> {
         let log = &self.agents()?.log;
         let links = self.link_registry()?;
         let (id, key) = (&member.subject.id, &member.subject.key);
@@ -606,18 +606,13 @@ impl Remote {
                     .hint(id)
                     .and_then(|hint| client::dial_back_at(hint, id, self.loopback_here())),
                 teammates: Vec::new(),
-                paused: !comms,
                 called: None,
                 whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
                 space: Some(linked::SpaceBinding::Bound {
                     id: space.id.clone(),
                     key: key.clone(),
                 }),
                 unconfirmed: None,
-                ask_open: false,
                 admission: Some(member.admission.clone()),
                 found: false,
                 found_claim: None,
@@ -626,42 +621,17 @@ impl Remote {
         Ok(true)
     }
 
-    /// Member links take messages as the Space's list says, through the
-    /// same switch a link of its own has, so what is held, fetched and
-    /// shown follows it. Every member link when the Space's setting changes
-    /// (`only` none); the one link a pairing just bound when a desk is
-    /// added (`only` its desk), so a link the person turned off stays off
-    /// while other desks join. Never on a reconnect: the link's own switch
-    /// still moves one link, until the Space's setting moves again. It
-    /// answers no card: a teammate of a member desk still enters with
-    /// nothing granted.
-    pub(super) fn follow_space_comms(self: &Arc<Self>, only: Option<&str>) {
-        let (Some((_, members, me)), Ok(Agents { log, room, .. })) =
-            (self.membership(), self.agents())
-        else {
+    /// Space-wide communications are read directly from Space state (`comms`).
+    /// Propagates side effects (settling cards, stopping fetches, closing
+    /// unsent mail, waking held items, nudging links) after the switch flips.
+    pub(super) fn follow_space_comms(self: &Arc<Self>, _only: Option<&str>) {
+        let Ok(Agents { room, .. }) = self.agents() else {
             return;
         };
-        let on = members.comms;
-        let moved: Vec<_> = linked::records(log)
-            .into_iter()
-            .filter(|record| record.paused == on)
-            .filter(|record| only.is_none_or(|desk_id| record.desk_id == desk_id))
-            .filter(|record| {
-                record.key.as_ref().is_some_and(|key| {
-                    *key != me && members.desks.iter().any(|desk| desk.subject.key == *key)
-                })
-            })
-            .filter_map(|record| Some((record.desk_id, record.key?)))
-            .collect();
-        if moved.is_empty() {
-            return;
-        }
+        let on = room.space_comms_on();
         let room = room.clone();
         tokio::spawn(async move {
-            for (desk_id, key) in moved {
-                // A link not bound yet follows once it is (`space::agree`).
-                let _ = room.take_messages(&desk_id, &key, on, true).await;
-            }
+            room.apply_space_comms(on).await;
         });
     }
 
@@ -777,7 +747,7 @@ impl Remote {
         links: &linked::Links,
     ) {
         let id = &desk.subject.id;
-        match self.link_member(desk, space, members.comms) {
+        match self.link_member(desk, space) {
             Err(error) if error == EARLIER_ADMISSION => {
                 if let Some(stale) = self.agents().ok().and_then(|a| linked::record(&a.log, id)) {
                     self.end_stale_link(&stale);

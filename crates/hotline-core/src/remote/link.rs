@@ -154,14 +154,17 @@ impl Remote {
                     this_desk_id: self.status_desktop_id(),
                     this_desk_key: me.clone(),
                     key: record.key.clone(),
-                    asking: record.asking,
-                    asked: record.asked_at.is_some(),
+                    asking: false,
+                    asked: false,
                     dials: !relay_only && (record.dials || self.endpoints_of(&record).is_some()),
+                    takes_messages: confirmed
+                        && self
+                            .agents()
+                            .is_ok_and(|a| a.room.link_side(&record.desk_id) == Some(crate::contract::LinkSide::On)),
                     desk_id: record.desk_id,
                     state,
                     error,
                     teammates,
-                    takes_messages: confirmed && !record.paused,
                 }
             })
             .collect())
@@ -317,15 +320,10 @@ impl Remote {
                 // every dial to it pins: what that desk dials back with.
                 key: Some(desk.desk_key.clone()),
                 teammates: Vec::new(),
-                paused: false,
                 called: None,
                 whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
                 space: Some(linked::SpaceBinding::Owner(expected)),
                 unconfirmed: None,
-                ask_open: false,
                 admission: None,
                 found: false,
                 found_claim: None,
@@ -454,15 +452,10 @@ impl Remote {
                 dials: false,
                 key: Some(key.to_string()),
                 teammates: Vec::new(),
-                paused: false,
                 called: None,
                 whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
                 space: Some(linked::SpaceBinding::Owner(expected)),
                 unconfirmed: None,
-                ask_open: false,
                 admission: None,
                 found: false,
                 found_claim: None,
@@ -578,15 +571,10 @@ impl Remote {
                         key: Some(payload.desk_key.clone()),
                         endpoints: Some(endpoints),
                         teammates: Vec::new(),
-                        paused: false,
                         called: None,
                         whole: false,
-                        asked_at: None,
-                        declined_at: None,
-                        asking: false,
                         space: Some(binding),
                         unconfirmed: Some(now()),
-                        ask_open: false,
                         admission: None,
                         found: false,
                         found_claim: None,
@@ -650,27 +638,6 @@ impl Remote {
             return Err(linked::UNLINK_FIRST.into());
         }
         Ok(())
-    }
-
-    /// This desk's side of a link's "Allow cross-desk communications"
-    /// (`inbox/across.rs`, `session/links/comms.rs`).
-    /// A link with a member of this desk's Space is moved by the Space's
-    /// own setting too, whenever that changes (`membership.rs`).
-    pub async fn take_messages(
-        &self,
-        desk_id: &str,
-        key: &str,
-        on: bool,
-        quiet: bool,
-    ) -> Result<(), String> {
-        let Agents { room, .. } = self.agents()?;
-        room.take_messages(desk_id, key, on, quiet).await
-    }
-
-    /// The person's answer to a linked desk's ask to turn this side on.
-    pub async fn answer_comms(&self, desk_id: &str, key: &str, allow: bool) -> Result<(), String> {
-        let Agents { room, .. } = self.agents()?;
-        room.answer_comms(desk_id, key, allow).await
     }
 
     /// The person's own name for a linked desk here (`linked::rename`).
@@ -819,17 +786,25 @@ impl Remote {
     /// what the claim was (task-606 review R2). A desk that has said
     /// nowhere, on the desk that did not make the link, is dialled where
     /// another member of the Space said it is ([`Self::hinted`]).
+    /// Confirmed links are bidirectional: consult what the peer said, then
+    /// invitation endpoints if we initiated, then hints from other members.
     fn endpoints_of(&self, record: &Record) -> Option<LinkReach> {
         let said = self
             .link_registry()
             .ok()
             .and_then(|links| links.endpoints(&record.desk_id))
             .unwrap_or_else(|| record.endpoints.clone());
-        if record.dials {
-            return client::invitation_at(said?, &record.desk_id, self.loopback_here());
-        }
-        said.and_then(|said| client::dial_back_at(said, &record.desk_id, self.loopback_here()))
-            .or_else(|| self.hinted(record))
+        let direct = said.and_then(|said| {
+            client::dial_back_at(said.clone(), &record.desk_id, self.loopback_here()).or_else(
+                || {
+                    record
+                        .dials
+                        .then(|| client::invitation_at(said, &record.desk_id, self.loopback_here()))
+                        .flatten()
+                },
+            )
+        });
+        direct.or_else(|| self.hinted(record))
     }
 
     /// Where another member of the Space said the desk of `record` is,
@@ -879,7 +854,6 @@ impl Remote {
         // after an unreachable Automatic route, never after a sealed refusal
         // or when the invitation offered only a relay.
         if matches!(opened, Err(OpenError::Unreachable(_)))
-            && record.dials
             && self
                 .endpoints_of(record)
                 .is_some_and(|reach| reach.url.is_some() || reach.public.is_some())
@@ -891,7 +865,6 @@ impl Remote {
         // Where that desk said it is did not answer: where another member
         // reaches it may.
         if matches!(opened, Err(OpenError::Unreachable(_)))
-            && !record.dials
             && let Some(hinted) = self
                 .hinted(record)
                 .and_then(|hint| Self::target(record, hint))
@@ -1471,12 +1444,14 @@ async fn session<S>(
     // where it is paired with it, or, for a link it made by invitation, the
     // invitation's own address — says which network they share.
     // Two members of one Space each say it: neither made their link.
-    let near = linked::record(log, &desk_id)
-        .filter(|record| record.dials || members_root.is_some())
-        .map(|record| match remote.endpoints_of(&record) {
-            Some(reach) => reach.url,
-            None => remote.pairing_of(&record).map(|desk| desk.url),
-        });
+        // Confirmed links are bidirectional: advertise where we can be reached
+        // whenever the link is confirmed (not only on the initiating side).
+        let near = linked::record(log, &desk_id)
+            .filter(|record| record.unconfirmed.is_none() || record.dials || members_root.is_some())
+            .map(|record| match remote.endpoints_of(&record) {
+                Some(reach) => reach.url,
+                None => remote.pairing_of(&record).map(|desk| desk.url),
+            });
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;
     let mut published: Option<(

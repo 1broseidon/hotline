@@ -253,23 +253,7 @@ impl Room {
         // A side is said only under the word that says this desk reads it.
         let comms = comms.filter(|_| features.iter().any(|said| said == linked::COMMS));
         let opened = self.links.roster(desk_id).is_none();
-        // Its person said no to this desk's open ask, just now: this side
-        // goes back off (`links/comms.rs`, `declined_there`). Only while this
-        // desk's ask is open there (`ask_open`, set when that desk answered
-        // it `asked`), so a desk never asked cannot turn this side off by
-        // what it says, and a no already standing never turns off a side the
-        // person here turned on since. Any other side settles the ask.
-        let said_no = record.ask_open && comms == Some(LinkSide::Declined) && !record.paused;
-        if said_no && let Some(room) = self.this() {
-            let desk_id = desk_id.to_string();
-            tokio::spawn(async move { room.declined_there(&desk_id).await });
-        }
-        if record.ask_open && comms != Some(LinkSide::Asked) {
-            linked::update(&self.log, desk_id, |record| {
-                std::mem::replace(&mut record.ask_open, false)
-            })?;
-        }
-        if record.paused {
+        if !self.space_comms_on() {
             let moved = self.links.set_roster(desk_id, Vec::new(), features, comms);
             self.roster_heard(desk_id, opened || moved, moved);
             return Ok(());
@@ -311,15 +295,12 @@ impl Room {
         // Only what this desk may dial is kept (review R1); `dial_target`
         // holds what was kept to the same before each dial.
         let reach = crate::remote::client::dial_back_at(reach, desk_id, self.links.loopback());
-        if record.dials {
-            return Ok(());
-        }
         // Dialled from now on; written down for the next start as often as
         // the record may be.
         let moved = self.links.set_endpoints(desk_id, reach.clone());
         if record.endpoints != reach && self.links.reach_to_write(desk_id) {
             linked::update(&self.log, desk_id, |record| {
-                if record.dials || record.endpoints == reach {
+                if record.endpoints == reach {
                     return false;
                 }
                 record.endpoints.clone_from(&reach);

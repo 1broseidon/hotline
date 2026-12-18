@@ -146,8 +146,10 @@ pub struct Record {
     pub desk_id: String,
     /// What the other desk calls itself.
     pub name: String,
-    /// Whether this desk made the link. It dials the other desk at the
-    /// address it is paired with it at.
+    /// Whether this desk made the link. Kept for unconfirmed pairing
+    /// disambiguation and dial-back backoff classification; confirmed links
+    /// are bidirectional and legacy JSON logs remain readable.
+    #[serde(default)]
     pub dials: bool,
     /// The other desk's Noise public key: the only key that may open
     /// `/v2/link` here for this link, and the key a dial to that desk pins.
@@ -173,12 +175,6 @@ pub struct Record {
     /// desk is away. Nothing else about them is kept.
     #[serde(default)]
     pub teammates: Vec<Known>,
-    /// The person turned off taking items from the other desk's teammates
-    /// here: each is refused at the door, its cards are down, and what is
-    /// held and every Always stay. Absent, as on a link made before it, it
-    /// takes them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub paused: bool,
     /// What the person named the other desk here (Settings › Desks), as
     /// plain text: every place this desk names it says this instead of
     /// [`Self::shown`]'s short form. Absent until they name it.
@@ -188,26 +184,6 @@ pub struct Record {
     /// another link here goes by too ([`records`] works it out; never kept).
     #[serde(skip)]
     pub whole: bool,
-    /// When the other desk asked for this side to be turned on, while its
-    /// card waits on the person here: one open ask per link, however often
-    /// it asks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asked_at: Option<i64>,
-    /// When the person here last said no to the other desk's ask: it is not
-    /// asked again for [`ASK_AGAIN_AFTER_MS`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub declined_at: Option<i64>,
-    /// The person here turned this side on while the other side was not,
-    /// and this desk's ask for it is still to go: sent once the channel is
-    /// up and that side is neither on nor still on its day after a no.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub asking: bool,
-    /// This desk's ask is open there: the other desk answered it `asked`,
-    /// and its side has said nothing else since. Only while it is does a
-    /// `declined` from that desk turn this side back off, so a desk never
-    /// asked cannot move this side by what it says.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ask_open: bool,
     /// A link made by invitation (0.53) and not yet confirmed: when it was
     /// claimed. On the desk that made the invitation it waits for the
     /// person's yes to the code; on the desk that claimed it, for its first
@@ -236,29 +212,7 @@ pub struct Record {
     pub admission: Option<String>,
 }
 
-/// How long a desk whose person said no to a linked desk's ask answers that
-/// desk's asks with the no, raising no card: a day.
-pub const ASK_AGAIN_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
-
 impl Record {
-    /// This desk's side of the link's switch, as it tells the other desk:
-    /// on, or off with whether an ask from that desk waits here or was
-    /// declined within the day (`now`).
-    pub fn side(&self, now: i64) -> LinkSide {
-        if !self.paused {
-            LinkSide::On
-        } else if self.asked_at.is_some() {
-            LinkSide::Asked
-        } else if self
-            .declined_at
-            .is_some_and(|at| now - at < ASK_AGAIN_AFTER_MS)
-        {
-            LinkSide::Declined
-        } else {
-            LinkSide::Off
-        }
-    }
-
     /// What this desk calls the other one wherever it names it: the
     /// person's name for it, else its own name, a host name cut to its
     /// first label ("s223265" for "s223265.example.net") unless another
@@ -309,6 +263,29 @@ pub struct Known {
 
 fn record_id(desk_id: &str) -> String {
     format!("{KIND}:{desk_id}")
+}
+
+/// Migration helper (Q1): returns `Some(true)` if an upgrading desk has at
+/// least one confirmed Space link and every such link previously had
+/// `paused: true` (keeping Space-wide `comms = false`), `Some(false)` if any
+/// Space link was unpaused, or `None` if there are no Space links.
+pub fn legacy_all_paused(events: &[Value]) -> Option<bool> {
+    let Ok(Some(space)) = crate::spaces::read(events) else {
+        return None;
+    };
+    let links: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["kind"] == KIND && event["deleted"] != true)
+        .filter(|event| {
+            serde_json::from_value::<Record>((*event).clone())
+                .ok()
+                .is_some_and(|record| record.confirmed_in(Some(&space)))
+        })
+        .collect();
+    if links.is_empty() {
+        return None;
+    }
+    Some(links.iter().all(|event| event["paused"] == true))
 }
 
 /// Every desk this one is linked with.
@@ -1468,15 +1445,10 @@ mod tests {
                 dials: true,
                 key: None,
                 teammates: Vec::new(),
-                paused: false,
                 called: None,
                 whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
                 space: None,
                 unconfirmed: None,
-                ask_open: false,
                 admission: None,
                 found: false,
                 found_claim: None,
@@ -1522,15 +1494,10 @@ mod tests {
                 dials: true,
                 key: None,
                 teammates: Vec::new(),
-                paused: false,
                 called: None,
                 whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
                 space: None,
                 unconfirmed: None,
-                ask_open: false,
                 admission: None,
                 found: false,
                 found_claim: None,
@@ -1622,6 +1589,50 @@ mod tests {
         rename(&log, "b", "attic", "Georges-Mac-Studio").unwrap();
     }
 
+    /// Q1: legacy `desk_link` events written before Space-wide `comms` still
+    /// deserialize cleanly (ignoring removed `paused`, `asked_at`, `declined_at`,
+    /// `asking`, `ask_open` fields), and `legacy_all_paused` detects when every
+    /// legacy link was paused.
+    #[test]
+    fn legacy_desk_link_events_deserialize_and_report_all_paused() {
+        let events = vec![
+            json!({
+                "type": "desk_link",
+                "deskId": "alpha",
+                "name": "Alpha",
+                "dials": true,
+                "key": "k1",
+                "paused": true,
+                "askedAt": 123,
+                "declinedAt": 456,
+                "asking": true,
+                "askOpen": true,
+            }),
+            json!({
+                "type": "desk_link",
+                "deskId": "beta",
+                "name": "Beta",
+                "paused": true,
+            }),
+        ];
+        let parsed: Record = serde_json::from_value(events[0].clone()).unwrap();
+        assert_eq!(parsed.desk_id, "alpha");
+        assert!(parsed.dials);
+        assert_eq!(legacy_all_paused(&events), Some(true));
+
+        let mixed = vec![
+            events[0].clone(),
+            json!({
+                "type": "desk_link",
+                "deskId": "beta",
+                "name": "Beta",
+                "paused": false,
+            }),
+        ];
+        assert_eq!(legacy_all_paused(&mixed), Some(false));
+        assert_eq!(legacy_all_paused(&[]), None);
+    }
+
     /// A roster frame reads the record, then writes its names back. The
     /// link ending between the two must not be undone by the write: on the
     /// dialled desk the record is what trusts the other desk's key.
@@ -1637,15 +1648,10 @@ mod tests {
                 dials: false,
                 key: Some("laptops-key".into()),
                 teammates: Vec::new(),
-                paused: false,
                 called: None,
                 whole: false,
-                asked_at: None,
-                declined_at: None,
-                asking: false,
                 space: None,
                 unconfirmed: None,
-                ask_open: false,
                 admission: None,
                 found: false,
                 found_claim: None,

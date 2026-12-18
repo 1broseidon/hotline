@@ -265,16 +265,13 @@ impl Room {
         let Some(record) = linked::confirmed_record(&self.log, desk_id) else {
             return;
         };
-        if record.paused {
+        if !self.space_comms_on() {
             self.close_unsent(&record, Shut::Here);
             return;
         }
         let Some(takes) = self.links.takes(desk_id, linked::INBOX) else {
             return;
         };
-        if !self.ask_if_owed(&record).await {
-            return;
-        }
         if let Some(shut) = self.comms_shut(desk_id) {
             if let Some(record) = linked::confirmed_record(&self.log, desk_id) {
                 self.close_unsent(&record, shut);
@@ -1069,77 +1066,9 @@ impl Room {
     // The person's switch, and the link's end
     // -----------------------------------------------------------------
 
-    /// Turns this desk's side of "Allow cross-desk communications" with
-    /// `desk_id` off or on. Off takes that desk's teammates' cards down;
-    /// what is held stays held, and every Always stays; it stops each fetch
-    /// of an item let in here and lets go of what was fetched; and what this
-    /// desk had not yet delivered there closes. On wakes what is held, so
-    /// its cards are back at once, starts each fetch again, and, unless
-    /// `quiet` or that side is on already, asks that desk to turn its side
-    /// on too (`links/comms.rs`). On also settles an ask from that desk:
-    /// the person said yes by turning it on. An item at the door is settled
-    /// before the switch moves, so none checked before it lands after it;
-    /// the door is held only while the record is written, never while
-    /// anything is fetched or let go of.
-    pub(crate) async fn take_messages(
-        &self,
-        desk_id: &str,
-        on: bool,
-        quiet: bool,
-    ) -> Result<(), String> {
-        self.take_messages_pinned(desk_id, None, on, quiet).await
-    }
-
-    pub(crate) async fn take_messages_pinned(
-        &self,
-        desk_id: &str,
-        key: Option<&str>,
-        on: bool,
-        quiet: bool,
-    ) -> Result<(), String> {
-        // Nothing to ask of a side that is on. One whose no still stands
-        // there (its day) is asked once that day is over (`ask_if_owed`
-        // waits); the person's own side turns on all the same.
-        let ask = self.links.theirs(desk_id) != Some(LinkSide::On);
-        {
-            let _door = self.linked_door.lock().await;
-            linked::confirmed_record(&self.log, desk_id)
-                .ok_or("This desk is not linked with that one.")?;
-            linked::update_pinned(&self.log, desk_id, key, |record| {
-                let before = record.clone();
-                if on && record.paused {
-                    record.asking = !quiet && ask;
-                }
-                if on {
-                    record.asked_at = None;
-                    record.declined_at = None;
-                } else {
-                    record.asking = false;
-                    record.ask_open = false;
-                }
-                record.paused = !on;
-                *record != before
-            })?;
-        }
-        self.links.nudge(desk_id);
-        if on {
-            self.linked_wake.notify_waiters();
-        } else {
-            self.settle_desk_collaboration(desk_id);
-            self.stop_fetches(desk_id);
-            if let Some(record) = linked::confirmed_record(&self.log, desk_id) {
-                self.close_unsent(&record, Shut::Here);
-            }
-        }
-        if let Some(room) = self.this() {
-            room.forward_to(desk_id);
-        }
-        Ok(())
-    }
-
-    /// Whether the person turned off taking items from `desk_id` here.
-    pub(in crate::session) fn paused_link(&self, desk_id: &str) -> bool {
-        linked::confirmed_record(&self.log, desk_id).is_some_and(|record| record.paused)
+    /// Whether cross-desk communications are currently disabled here (Q1: single Space-wide switch).
+    pub(in crate::session) fn paused_link(&self, _desk_id: &str) -> bool {
+        !self.space_comms_on()
     }
 
     /// A teammate here was deleted: every open item linked desks sent it,

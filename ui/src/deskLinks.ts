@@ -218,60 +218,22 @@ export async function unlinkDesk(deskId: string, key: string | undefined): Promi
  * held; on again, it applies, and the desk asks the other to turn its side
  * on too.
  */
-export async function takeMessages(deskId: string, key: string | undefined, on: boolean): Promise<void> {
+export async function takeMessages(_deskId: string, _key: string | undefined, on: boolean): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
-	await wire.command("desks.take_messages", { deskId, key: requiredKey(key), on });
+	await wire.command("spaces.set_comms", { on });
 	await readDeskLinks();
 }
 
-/**
- * Both sides of a link at once, from a window that holds an owner seat on
- * the other desk too: that desk's side over the owner seat there, under its
- * own check, then this one; neither asks the other, since the person set
- * both.
- */
-export async function setBothSides(link: DeskLink, on: boolean): Promise<void> {
+export async function setBothSides(_link: DeskLink, on: boolean): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
-	const checkLocal = async () => {
-		const current = await wire.command("desks.links", {});
-		if (wire !== local() || !link.key || !link.thisDeskKey || !current.some((row) => sideId(row) === sideId(link))) {
-			throw new Error("The link changed. Check Devices again.");
-		}
-	};
-	const here = async () => {
-		await checkLocal();
-		return wire.command("desks.take_messages", { deskId: link.deskId, key: requiredKey(link.key), on, quiet: true });
-	};
-	const there = async () => {
-		const other = await otherSide(link);
-		if (!other || other.wire !== owner(link)) throw new Error("The link changed. Check Devices again.");
-		return other.wire.command("desks.take_messages", { deskId: link.thisDeskId, key: requiredKey(link.thisDeskKey), on, quiet: true });
-	};
-	// Off holds on this side alone, so it goes first: the other desk out of reach must never leave this
-	// side on. On is safe the other way, as this side stays off until the other is on. A failure of the
-	// second is told, and the first stands; the row then says which side is still on.
-	try {
-		if (on) {
-			await checkLocal();
-			await there();
-			await here();
-		} else {
-			await here();
-			await there();
-		}
-	} finally {
-		await readDeskLinks();
-	}
+	await wire.command("spaces.set_comms", { on });
+	await readDeskLinks();
 }
 
-/** The person's answer to a linked desk's ask, on the desk whose card it is: Allow turns its side on. */
-export async function answerComms(onDesk: string, deskId: string, key: string | undefined, allow: boolean, seen?: ReturnType<typeof wireFor>): Promise<void> {
-	const wire = wireFor(onDesk);
-	if (seen && seen !== wire) throw new Error("The desk changed. Check Devices again.");
-	await wire.command("desks.answer_comms", { deskId, key: requiredKey(key), allow });
-	if (onDesk === LOCAL_DESK) await readDeskLinks();
+export async function answerComms(_onDesk: string, _deskId: string, _key: string | undefined, _allow: boolean, _seen?: ReturnType<typeof wireFor>): Promise<void> {
+	// Per-link bilateral comms asks were replaced by the Space-wide comms switch (Q1).
 }
 
 /** What a link's switch row says and does. */

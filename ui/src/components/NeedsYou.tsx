@@ -12,7 +12,6 @@ import type { RosterEntry } from "../wire";
 import { type Ask, AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
 import { type AskFace, TeammateAskCard } from "./transcript/Asks";
 import { InboxRows, type InboxRowsContext } from "./transcript/InboxLines";
-import { LinkAskCard } from "./LinkAskCard";
 import { WorkAskCard } from "./WorkAskCard";
 
 /**
@@ -220,9 +219,7 @@ export function useNeedsYou({
 				<fieldset className="ask-hold" disabled={held} onClickCapture={held ? swallow : undefined}>
 					{shown.kind === "work" ? (
 						<WorkAskCard key={shown.key} ask={shown.ask} desk={targetName(shown.ask.on)} />
-					) : shown.kind === "desk" ? (
-						<LinkAskCard key={shown.key} ask={shown.ask} desk={deskTag(shown.ask.deskId)} />
-					) : shown.kind === "teammate" ? (
+					) : shown.kind === "desk" ? null : shown.kind === "teammate" ? (
 						<TeammateAskCard
 							key={shown.key}
 							deskId={shown.ask.deskId}

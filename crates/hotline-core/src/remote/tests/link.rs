@@ -435,11 +435,13 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
     })
     .await;
 
-    grizzly
-        .remote
-        .take_messages(&laptop_id, &desk_key(&laptop), false, false)
-        .await
-        .unwrap();
+    // Turning off Space-wide comms pauses both desks and clears rosters;
+    // turning it back on restores delivery without bilateral ask cards.
+    grizzly.remote.set_space_comms(false).unwrap();
+    until("grizzly knows comms are off", || {
+        !grizzly.room.space_comms_on()
+    })
+    .await;
     until("the laptop heard grizzly is off", || {
         theirs(&laptop, &grizzly_id) == Some(LinkSide::Off)
     })
@@ -452,43 +454,22 @@ async fn the_switch_crosses_the_real_channel_roster_before_ask() {
             .is_some_and(|roster| roster.is_empty())
     })
     .await;
-    laptop
-        .remote
-        .take_messages(&grizzly_id, &desk_key(&grizzly), false, false)
-        .await
-        .unwrap();
+    laptop.remote.set_space_comms(false).unwrap();
     until("grizzly heard the laptop is off", || {
         theirs(&grizzly, &laptop_id) == Some(LinkSide::Off)
     })
     .await;
-    // On again: the roster saying `on` crosses before the ask, so the ask
-    // is taken and the card goes up on grizzly.
-    laptop
-        .remote
-        .take_messages(&grizzly_id, &desk_key(&grizzly), true, false)
-        .await
-        .unwrap();
-    until("grizzly's card is up", || {
-        crate::linked::record(&grizzly.log, &laptop_id)
-            .is_some_and(|record| record.asked_at.is_some())
-    })
-    .await;
-    assert_eq!(theirs(&grizzly, &laptop_id), Some(LinkSide::On));
-    until("the laptop heard it waits", || {
-        theirs(&laptop, &grizzly_id) == Some(LinkSide::Asked)
-    })
-    .await;
-    grizzly
-        .remote
-        .answer_comms(&laptop_id, &desk_key(&laptop), true)
-        .await
-        .unwrap();
+    laptop.remote.set_space_comms(true).unwrap();
+    grizzly.remote.set_space_comms(true).unwrap();
     until("both sides on, teammates back", || {
         theirs(&laptop, &grizzly_id) == Some(LinkSide::On) && knows(&laptop, "Lou")
     })
     .await;
     let said = sent_across(&laptop.room, "clementine", "Lou", "Back on").await;
-    assert!(said.ends_with("waiting on the person's card"), "{said}");
+    assert!(
+        !said.ends_with("waiting on the person's card"),
+        "same-Space delivery should not demand a first-contact card: {said}"
+    );
 }
 
 /// Files with an item cross the real sealed channel, whose frames are at most
@@ -1167,17 +1148,12 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
             dials: true,
             key: Some(URL_SAFE_NO_PAD.encode(other_public)),
             teammates: Vec::new(),
-            paused: false,
             called: None,
             whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
             space: Some(crate::linked::SpaceBinding::Invited {
                 local: Some(space.id),
             }),
             unconfirmed: None,
-            ask_open: false,
             admission: None,
             found: false,
             found_claim: None,
@@ -1574,15 +1550,10 @@ fn link_record(
         dials,
         key,
         teammates: Vec::new(),
-        paused: false,
         called: None,
         whole: false,
-        asked_at: None,
-        declined_at: None,
-        asking: false,
         space: Some(crate::linked::SpaceBinding::Invited { local: None }),
         unconfirmed: None,
-        ask_open: false,
         admission: None,
         found: false,
         found_claim: None,
@@ -2088,14 +2059,9 @@ async fn stale_desk_writes_cannot_follow_a_reused_id() {
         id: crate::spaces::ensure(&laptop.log).unwrap().id,
         key: desk_key(&other),
     });
-    record.asked_at = Some(1);
-    record.paused = true;
     crate::linked::save(&laptop.log, &record).unwrap();
     for (cmd, mut params) in [
         ("desks.rename", json!({"name":"stale"})),
-        ("desks.take_messages", json!({"on":true})),
-        ("desks.answer_comms", json!({"allow":true})),
-        ("desks.answer_comms", json!({"allow":false})),
         ("desks.unlink", json!({})),
     ] {
         params["deskId"] = json!(id);

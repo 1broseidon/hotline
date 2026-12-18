@@ -125,7 +125,7 @@ async fn turning_messages_off_and_unlinking_wait_for_an_item_at_the_door() {
     let door = grizzly.linked_door.lock().await;
     let switching = {
         let grizzly = grizzly.clone();
-        tokio::spawn(async move { grizzly.take_messages(LAPTOP, false, false).await })
+        tokio::spawn(async move { set_space_comms(&grizzly, false).await })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(
@@ -133,7 +133,7 @@ async fn turning_messages_off_and_unlinking_wait_for_an_item_at_the_door() {
         "the switch waits while an item is at the door"
     );
     drop(door);
-    switching.await.unwrap().unwrap();
+    switching.await.unwrap();
     assert!(grizzly.paused_link(LAPTOP));
 
     let door = grizzly.linked_door.lock().await;
@@ -235,7 +235,7 @@ async fn a_note_the_asking_desk_refused_does_not_stand_for_the_result() {
     grizzly.allow_sender("lou", CLEM_THERE).unwrap();
     let _channel = Channel::open(&laptop, &grizzly);
     let asked = work_is_in(&laptop, &grizzly).await;
-    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    set_space_comms(&laptop, false).await;
     lou_notes(&grizzly, &asked.id).await;
     until("the note was refused", || {
         kept::of(&grizzly.log, CLEM_THERE)
@@ -245,7 +245,7 @@ async fn a_note_the_asking_desk_refused_does_not_stand_for_the_result() {
     .await;
     assert_ne!(sent_there(&laptop)[0].state, InboxState::Closed);
 
-    laptop.take_messages(GRIZZLY, true, false).await.unwrap();
+    set_space_comms(&laptop, true).await;
     lou_takes(&grizzly, &asked.id).await;
     until("the laptop's item is done", || {
         sent_there(&laptop)[0].outcome == Some(InboxOutcome::Done)
@@ -306,7 +306,7 @@ async fn the_persons_stop_there_is_told_as_their_stop_after_a_refused_note() {
     grizzly.allow_sender("lou", CLEM_THERE).unwrap();
     let _channel = Channel::open(&laptop, &grizzly);
     let asked = work_is_in(&laptop, &grizzly).await;
-    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    set_space_comms(&laptop, false).await;
     lou_notes(&grizzly, &asked.id).await;
     until("the note was refused", || {
         kept::of(&grizzly.log, CLEM_THERE)
@@ -314,7 +314,7 @@ async fn the_persons_stop_there_is_told_as_their_stop_after_a_refused_note() {
             .any(|reply| reply.state == InboxState::Closed)
     })
     .await;
-    laptop.take_messages(GRIZZLY, true, false).await.unwrap();
+    set_space_comms(&laptop, true).await;
 
     grizzly.close_item(
         "lou",
@@ -480,14 +480,14 @@ async fn a_held_item_from_a_paused_desk_waits_for_the_switch_not_a_clock() {
         .await
         .unwrap();
     until("its card", || cards(&grizzly, "lou").len() == 1).await;
-    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
+    set_space_comms(&grizzly, false).await;
     until("its card is down", || cards(&grizzly, "lou").is_empty()).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     let before = grizzly.held_tries.load(std::sync::atomic::Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(600)).await;
     let tries = grizzly.held_tries.load(std::sync::atomic::Ordering::SeqCst) - before;
     assert!(tries <= 2, "{tries} tries in 600 ms while messages are off");
-    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
+    set_space_comms(&grizzly, true).await;
     assert!(
         within(Duration::from_millis(500), || cards(&grizzly, "lou").len()
             == 1)

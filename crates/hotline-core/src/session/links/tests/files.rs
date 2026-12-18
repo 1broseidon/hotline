@@ -680,7 +680,7 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     let id = only_item(&grizzly).id;
     assert_eq!(held_under(&grizzly, &id), Some(vec!["0".into()]));
 
-    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
+    set_space_comms(&grizzly, false).await;
     assert_eq!(
         held_under(&grizzly, &id),
         None,
@@ -699,7 +699,7 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     assert_eq!(received(&grizzly, "lou"), []);
 
     gate.add_permits(10);
-    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
+    set_space_comms(&grizzly, true).await;
     until("Lou has it", || !only_item(&grizzly).held).await;
     assert_eq!(fetches.asked()[2].at, 0, "on again, it starts over");
     assert_eq!(
@@ -743,7 +743,7 @@ async fn the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on
     until("the second piece is asked", || fetches.asked().len() == 2).await;
     let id = only_item(&grizzly).id;
 
-    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    set_space_comms(&laptop, false).await;
     until("grizzly heard the laptop is off", || {
         grizzly.links.theirs(LAPTOP) == Some(crate::contract::LinkSide::Off)
     })
@@ -761,7 +761,7 @@ async fn the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on
         "what was fetched is kept"
     );
 
-    laptop.take_messages(GRIZZLY, true, true).await.unwrap();
+    set_space_comms(&laptop, true).await;
     until("Lou has it", || !only_item(&grizzly).held).await;
     assert_eq!(
         fetches.asked()[2].at,
@@ -1216,8 +1216,8 @@ async fn off_and_on_inside_one_piece_starts_the_fetch_over_and_lands_the_item() 
     send_files(&laptop, "Logs", &files).await;
     until("the second piece is asked", || fetches.asked().len() == 2).await;
 
-    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
-    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
+    set_space_comms(&grizzly, false).await;
+    set_space_comms(&grizzly, true).await;
     gate.add_permits(10);
     until("it ends one way or the other", || {
         let item = only_item(&grizzly);
@@ -1521,14 +1521,12 @@ async fn the_door_the_switch_and_the_unlink_never_wait_on_a_fetch_in_flight() {
             .expect("the door is free while a piece is in flight")
             .unwrap();
     assert_eq!(answered["delivery"], "in");
-    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, false, false))
+    tokio::time::timeout(PROMPTLY, set_space_comms(&grizzly, false))
         .await
-        .expect("off waits on no fetch")
-        .unwrap();
-    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, true, false))
+        .expect("off waits on no fetch");
+    tokio::time::timeout(PROMPTLY, set_space_comms(&grizzly, true))
         .await
-        .expect("on waits on no fetch")
-        .unwrap();
+        .expect("on waits on no fetch");
     tokio::time::timeout(PROMPTLY, grizzly.unlinked(LAPTOP))
         .await
         .expect("the unlink waits on no fetch")

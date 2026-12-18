@@ -1454,15 +1454,6 @@ pub(crate) async fn federation_from(
                 })
                 .map(|()| Value::Null)
         }
-        // The ask carries nothing: a frame that says more is not it.
-        Command::FederationAskComms {}
-            if frame
-                .get("params")
-                .is_some_and(|params| params.as_object().is_none_or(|said| !said.is_empty())) =>
-        {
-            Err("An ask for cross-desk communications carries nothing.".to_string())
-        }
-        Command::FederationAskComms {} => room.federation_ask_comms(desk_id),
         Command::FederationDeliver { delivery } => room.federation_deliver(desk_id, delivery).await,
         Command::FederationUnlink {} => room
             .unlinked_by(desk_id, peer_key)

@@ -379,31 +379,6 @@ pub enum Command {
     #[serde(rename = "desks.unlink")]
     DesksUnlink { key: String, desk_id: String },
     /// Turns this desk's side of "Allow cross-desk communications" with a
-    /// linked desk off or on again. Off sends that desk nothing and takes
-    /// nothing from it: each item is refused at the door, their cards come
-    /// down, what is held for them and every Always is kept, and what this
-    /// desk had not yet delivered there closes. On again, they apply, and
-    /// this desk asks the other to turn its side on too, unless `quiet`:
-    /// the window that sets both sides itself asks nobody.
-    #[serde(rename = "desks.take_messages")]
-    DesksTakeMessages {
-        key: String,
-        desk_id: String,
-        on: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        #[ts(as = "Option<bool>", optional)]
-        quiet: bool,
-    },
-    /// The person's answer to a linked desk's ask to turn this side of
-    /// "Allow cross-desk communications" on: Allow turns it on, Deny keeps
-    /// it off and that desk is not asked again for a day. Owner or local
-    /// desk seat only.
-    #[serde(rename = "desks.answer_comms")]
-    DesksAnswerComms {
-        key: String,
-        desk_id: String,
-        allow: bool,
-    },
     /// Names a linked desk here: the rail, the cards and every sentence on
     /// this desk say `name` for it from then on. An empty name gives it back
     /// its own, cut to a short form. Answers the link as `desks.links`
@@ -532,8 +507,6 @@ pub enum Command {
     /// carries nothing: the asker is the desk the channel proved. The one
     /// frame a desk whose side is off still takes (`docs/security.md`,
     /// Allow cross-desk communications). Answered with a `CommsAnswer`.
-    #[serde(rename = "federation.ask_comms")]
-    FederationAskComms {},
     /// Federation: Space member records the sending desk holds, each whole
     /// and signed, for the receiving desk's own list. Sent only between two
     /// members of that list (`features` has `members`). `reach` is where

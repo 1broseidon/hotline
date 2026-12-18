@@ -11,7 +11,132 @@ use crate::log::StreamId;
 use crate::mcp::server::TeammateTools;
 use crate::session::tests::{DeskKeys, Fake, Scripted, enrol, persona, scratch};
 use crate::test_support::until;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use tokio::sync::mpsc;
+
+const TEST_SPACE_ID: &str = "8b9bbde0-d246-40c7-8b68-83ed403a5ed8";
+const TEST_SIGN_SEED: [u8; 32] = [7u8; 32];
+const TEST_SELF_KEY_BYTES: [u8; 32] = [9u8; 32];
+
+fn test_signer() -> (Ed25519KeyPair, String) {
+    let pair = Ed25519KeyPair::from_seed_unchecked(&TEST_SIGN_SEED).unwrap();
+    let sign_key = URL_SAFE_NO_PAD.encode(pair.public_key().as_ref());
+    (pair, sign_key)
+}
+
+fn sign_member_record(
+    record_type: crate::contract::SpaceMemberType,
+    subject: crate::contract::SpaceMemberSubject,
+    mut ext: serde_json::Map<String, Value>,
+    ts: i64,
+) -> crate::contract::SpaceMemberRecord {
+    let (pair, sign_key) = test_signer();
+    ext.insert("signerKey".into(), Value::String(sign_key));
+    let mut record = crate::contract::SpaceMemberRecord {
+        v: 1,
+        space: TEST_SPACE_ID.into(),
+        record_type,
+        subject,
+        signer: "self-desk".into(),
+        seq: 0,
+        ts,
+        ext,
+        sig: String::new(),
+    };
+    let bytes = crate::members::signed_bytes(&record).expect("signed_bytes");
+    record.sig = URL_SAFE_NO_PAD.encode(pair.sign(&bytes).as_ref());
+    record
+}
+
+/// Ensures `room` has a valid Space root (with `"self-desk"` as founder) and
+/// returns `(root_id, self_sign_key, self_noise_key)`.
+fn ensure_test_space_root(room: &Room) -> (String, String, String) {
+    let verify = &crate::remote::members::verify;
+    let (_, sign_key) = test_signer();
+    let self_key = URL_SAFE_NO_PAD.encode(TEST_SELF_KEY_BYTES);
+    if let Ok(Some(members)) = crate::members::members(&room.log, verify) {
+        return (members.root().to_string(), sign_key, self_key);
+    }
+    let root_record = sign_member_record(
+        crate::contract::SpaceMemberType::Desk,
+        crate::contract::SpaceMemberSubject {
+            id: "self-desk".into(),
+            key: self_key.clone(),
+            sign_key: Some(sign_key.clone()),
+            name: Some("Self".into()),
+            reach: None,
+            kind: Some(crate::contract::SpaceMemberKind::Desktop),
+        },
+        serde_json::Map::new(),
+        1_700_000_000_000,
+    );
+    let members = crate::members::found(&room.log, &root_record, verify).unwrap();
+    (members.root().to_string(), sign_key, self_key)
+}
+
+/// Sets Space-wide `comms` via a real signed `SpaceSnapshot` and applies the
+/// switch side effects on `room`.
+async fn set_space_comms(room: &Arc<Room>, on: bool) {
+    let verify = &crate::remote::members::verify;
+    {
+        let _door = room.linked_door.lock().await;
+        let (root, sign_key, _) = ensure_test_space_root(room);
+        let (pair, _) = test_signer();
+        let members = crate::members::members(&room.log, verify).unwrap().unwrap();
+        let current = crate::members::load_snapshot(&room.log, verify).unwrap();
+        let mut snapshot = match current {
+            Some(mut snap) => {
+                snap.epoch += 1;
+                snap.comms = on;
+                snap.signer = "self-desk".into();
+                snap.signer_key = sign_key;
+                snap.sig.clear();
+                snap
+            }
+            None => crate::contract::SpaceSnapshot {
+                v: crate::members::SNAPSHOT_VERSION,
+                space: TEST_SPACE_ID.into(),
+                root,
+                epoch: 1,
+                members: crate::members::snapshot_members(&members),
+                relay: None,
+                comms: on,
+                signer: "self-desk".into(),
+                signer_key: sign_key,
+                sig: String::new(),
+            },
+        };
+        let bytes =
+            crate::members::snapshot_signed_bytes(&snapshot).expect("snapshot_signed_bytes");
+        snapshot.sig = URL_SAFE_NO_PAD.encode(pair.sign(&bytes).as_ref());
+        crate::members::store_snapshot(&room.log, &snapshot, verify).unwrap();
+    }
+    room.apply_space_comms(on).await;
+}
+
+/// Admits `peer_id` (with base64url Noise `peer_key`) into `room`'s Space list
+/// so `in_same_space` returns `true` for that link.
+fn admit_in_space(room: &Room, peer_id: &str, peer_key: &str) {
+    let verify = &crate::remote::members::verify;
+    let (root, _, _) = ensure_test_space_root(room);
+    let mut ext = serde_json::Map::new();
+    ext.insert("root".into(), Value::String(root));
+    let record = sign_member_record(
+        crate::contract::SpaceMemberType::Desk,
+        crate::contract::SpaceMemberSubject {
+            id: peer_id.into(),
+            key: peer_key.into(),
+            sign_key: Some(URL_SAFE_NO_PAD.encode([5u8; 32])),
+            name: Some(peer_id.into()),
+            reach: None,
+            kind: Some(crate::contract::SpaceMemberKind::Desktop),
+        },
+        ext,
+        1_700_000_000_001,
+    );
+    crate::members::merge(&room.log, &[record], verify).unwrap();
+}
 
 const LAPTOP: &str = "laptop-desk";
 const GRIZZLY: &str = "grizzly-desk";
@@ -53,14 +178,9 @@ fn save_link(log: &crate::log::Log, desk_id: &str, name: &str, dials: bool) {
             key: Some(key.clone()),
             space: Some(linked::SpaceBinding::Bound { id: space.id, key }),
             teammates: Vec::new(),
-            paused: false,
             called: None,
             whole: false,
-            asked_at: None,
-            declined_at: None,
-            asking: false,
             unconfirmed: None,
-            ask_open: false,
             admission: None,
             found: false,
             found_claim: None,
@@ -134,7 +254,7 @@ fn pump_saying(
 }
 
 /// What crossed one direction of a channel, frame by frame, as words:
-/// `roster <teammates> <side>`, `deliver <kind>`, `ask_comms`, `unlink`.
+/// `roster <teammates> <side>`, `deliver <kind>`, `unlink`.
 type Crossed = Arc<std::sync::Mutex<Vec<String>>>;
 
 /// [`pump_saying`], each frame `from` sent written down in `crossed`.
@@ -213,7 +333,6 @@ fn pump_recorded(
                     }
                 }
                 "federation.unlink" => to.unlinked(&from_id).await.map(|()| Value::Null),
-                "federation.ask_comms" => to.federation_ask_comms(&from_id),
                 other => panic!("nothing sends {other} here"),
             };
             let _ = call.answer.send(answer.map_err(linked::CallError::Refused));

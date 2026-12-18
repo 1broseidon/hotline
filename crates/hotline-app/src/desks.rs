@@ -596,7 +596,7 @@ impl Host {
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
-            desks.push(remote_entry(desk, of(desk, Row::Paired)));
+            desks.push(remote_entry(desk, Row::Paired, of(desk, Row::Paired)));
         }
         for desk in self
             .members
@@ -604,7 +604,7 @@ impl Host {
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
-            desks.push(remote_entry(desk, of(desk, Row::Member)));
+            desks.push(remote_entry(desk, Row::Member, of(desk, Row::Member)));
         }
         desks.extend(extra(std::env::var("HOTLINE_EXTRA_DESKS").ok().as_deref()));
         Value::Array(desks)
@@ -894,9 +894,9 @@ impl Host {
 /// A paired desk as the window reads it. Without a bridge it has no
 /// endpoint yet: the window shows it unreachable, with the reason, and
 /// dials nothing until the list names one.
-fn remote_entry(desk: &PairedDesk, live: Option<&Live>) -> Value {
+fn remote_entry(desk: &PairedDesk, row: Row, live: Option<&Live>) -> Value {
     // A bridge opened under another key reaches another desk: none of it is this row's.
-    let live = live.filter(|live| live.key == desk.desk_key);
+    let live = live.filter(|live| live.row == row && live.key == desk.desk_key);
     let bridge = live.and_then(|live| live.bridge.as_ref());
     let mut entry = json!({
         "id": desk.desk_id,
@@ -905,6 +905,7 @@ fn remote_entry(desk: &PairedDesk, live: Option<&Live>) -> Value {
         // The key the row opens it under: the window binds a Space member
         // to this row only when the member's key is the same.
         "key": desk.desk_key,
+        "paired":row==Row::Paired,
         "origin": bridge.map_or("", |bridge| bridge.origin.as_str()),
         "token": bridge.map_or("", |bridge| bridge.token.as_str()),
         "state": live.map_or(State::Connecting, |live| live.state),
@@ -1347,7 +1348,7 @@ mod tests {
             row: Row::Paired,
             key: "k".into(),
         };
-        let entry = remote_entry(&desk(), Some(&failed));
+        let entry = remote_entry(&desk(), Row::Paired, Some(&failed));
         assert_eq!(entry["id"], "d1");
         assert_eq!(entry["state"], "unreachable");
         assert_eq!(entry["error"], "The keychain is locked.");
@@ -1471,6 +1472,7 @@ mod tests {
         let started = host.reserve();
         assert!(host.place(&member(), member_live(started), false));
 
+        assert_eq!(host.listed()[1]["paired"], false);
         host.keep_paired(&member()).unwrap();
         assert!(host.members.lock().unwrap().is_empty());
         assert!(
@@ -1487,6 +1489,7 @@ mod tests {
         assert_eq!(bridges["m1"].generation, paired);
         drop(bridges);
         let listed = host.listed();
+        assert_eq!(listed[1]["paired"], true);
         let rows = listed
             .as_array()
             .unwrap()
@@ -1607,7 +1610,7 @@ mod tests {
     /// binds a Space member to it by id and key, never by id alone.
     #[test]
     fn a_remote_row_names_its_key() {
-        assert_eq!(remote_entry(&member(), None)["key"], "mk");
+        assert_eq!(remote_entry(&member(), Row::Member, None)["key"], "mk");
     }
 
     /// Two member desks under one id are ambiguous: neither is listed or
@@ -1738,7 +1741,10 @@ mod tests {
             state: State::NotAdmitted,
             ..member_live(1)
         };
-        assert_eq!(remote_entry(&member(), Some(&live))["state"], "notAdmitted");
+        assert_eq!(
+            remote_entry(&member(), Row::Member, Some(&live))["state"],
+            "notAdmitted"
+        );
     }
 
     #[test]

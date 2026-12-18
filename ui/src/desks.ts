@@ -40,6 +40,8 @@ export type Desk = {
 	kind: DeskKind;
 	/** The key the shell opens a remote desk under. A Space member is reached through this row only when its own key is this one. */
 	key?: string;
+	/** This row uses an explicit desktop pairing, independent of Space membership. */
+	paired?: boolean;
 	origin: string;
 	token: string;
 	state?: DeskState;

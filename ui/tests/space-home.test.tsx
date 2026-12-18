@@ -11,14 +11,14 @@ afterEach(async () => {
 	await teardown();
 });
 
-async function panel(start: HomeStatus["phase"] = "original", foreign = false, mode: "normal" | "collision" | "pending" | "companion" = "normal") {
+async function panel(start: HomeStatus["phase"] = "original", foreign = false, mode: "normal" | "collision" | "pending" | "companion" | "member" = "normal") {
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { wireFor, replaceDesks, setActiveDesk, allDesks, LOCAL_DESK } = await import("../src/desks");
 	const { SpaceHome } = await import("../src/components/SpaceHome");
 	replaceDesks([
 		{ id: LOCAL_DESK, name: "Studio", kind: "local", origin: "ws://localhost:2010", token: "studio" },
-		{ id: "server", name: "Powerhouse", kind: "remote", key: (mode === "collision" || (mode === "pending" && start === "preparing")) ? "different" : "b", origin: "ws://localhost:2011", token: "server", state: "open" },
+		{ id: "server", name: "Powerhouse", kind: "remote", paired: mode !== "member", key: (mode === "collision" || (mode === "pending" && start === "preparing")) ? "different" : "b", origin: "ws://localhost:2011", token: "server", state: "open" },
 		{ id: "other", name: "Work", kind: "remote", origin: "ws://localhost:2012", token: "work", state: "open" },
 	]);
 	setActiveDesk("other");
@@ -138,6 +138,14 @@ test("a denied committed retry never queries a different key under the server id
 
 test("a server without a desktop owner seat receives no approval query", async () => {
 	const { press, log, close } = await panel("ready", false, "companion");
+	await press("Resume background work");
+	await press("Move teammates");
+	expect(log.filter((event) => event.id === "server")).toEqual([]);
+	await close();
+});
+
+test("an unpaired Space member with deskInvitations receives no approval query", async () => {
+	const { press, log, close } = await panel("ready", false, "member");
 	await press("Resume background work");
 	await press("Move teammates");
 	expect(log.filter((event) => event.id === "server")).toEqual([]);

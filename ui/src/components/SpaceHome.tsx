@@ -25,8 +25,8 @@ async function approval(list: SpaceList, plan: HomePlan, current: () => boolean)
 		if (!current() || !member || memberSeat(list.desks, member, desks) !== id
 			|| !desks.some((d) => d.id === id && d.state === "open")) throw new Error(CHANGED);
 		const wire = wireFor(id);
-		// Only a desktop owner has this capability on a remote wire.
-		if (!wire.can("deskInvitations")) throw new Error(DENIED);
+		// A member-only bridge can also invite desks, but cannot approve this move.
+		if (!desks.some((d) => d.id === id && d.key === member.key && d.paired) || !wire.can("deskInvitations")) throw new Error(DENIED);
 		return wire;
 	};
 	const server = seat();

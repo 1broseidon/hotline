@@ -384,7 +384,7 @@ impl Calls {
             .into_iter()
             .find(|persona| persona.id == ask.target)
             .map(|persona| persona.name)
-            .ok_or("the teammate is no longer in the room")?;
+            .ok_or("the teammate is no longer on this desk")?;
         let line = assistant
             .progress(
                 &name,

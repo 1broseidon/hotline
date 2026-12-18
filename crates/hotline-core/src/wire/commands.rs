@@ -1392,7 +1392,7 @@ fn remote(parts: &Parts) -> Result<Arc<crate::remote::Remote>, String> {
     parts
         .remote
         .upgrade()
-        .ok_or_else(|| "Remote access is not available in this room.".into())
+        .ok_or_else(|| "Remote access is not available on this desk.".into())
 }
 
 fn now() -> i64 {

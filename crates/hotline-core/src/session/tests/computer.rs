@@ -1120,7 +1120,7 @@ async fn a_computers_guide_is_the_hotline_computer_skill_of_the_release_it_runs(
     bob.cwd = cwd.to_string_lossy().into_owned();
     let unheard = preamble(&bob, Some(Reach::Workspace), None, &[], false);
     assert!(!unheard.contains("hotline-computer"), "{unheard}");
-    assert!(unheard.contains("\n- hotline-room: "), "{unheard}");
+    assert!(unheard.contains("\n- hotline-teammate: "), "{unheard}");
 
     // The pane sees the release running. A computer made on the very image
     // it would be made on now has nothing to update to, though its guide

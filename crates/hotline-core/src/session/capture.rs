@@ -154,7 +154,7 @@ impl Room {
         let vault = self
             .vault
             .as_ref()
-            .ok_or("Stored secrets are unavailable on this room.")?;
+            .ok_or("Stored secrets are unavailable on this desk.")?;
         let existing = vault
             .shared_secrets()
             .map_err(|_| "The vault could not be listed.")?

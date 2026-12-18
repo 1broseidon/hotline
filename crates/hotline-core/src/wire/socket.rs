@@ -844,7 +844,7 @@ async fn answered(
             let Some(remote) = parts.remote.upgrade() else {
                 return replied(
                     id,
-                    Err("Remote access is not available in this room.".into()),
+                    Err("Remote access is not available on this desk.".into()),
                     false,
                 );
             };
@@ -945,7 +945,7 @@ async fn answered(
                     Some(remote) => remote
                         .discover(id.clone(), *stop, sender.cancel.clone())
                         .map(|look| json!(look)),
-                    None => Err("Remote access is not available in this room.".into()),
+                    None => Err("Remote access is not available on this desk.".into()),
                 },
                 (
                     Command::AgentAuthStart {
@@ -1325,9 +1325,9 @@ pub(super) fn read_command(frame: &Value) -> Result<Command, String> {
             || (frame["cmd"] == "thread.answer"
                 && frame["params"]["answer"]["kind"] == "credential")
         {
-            "This room cannot read that credential answer. Check its fields.".to_string()
+            "This desk cannot read that credential answer. Check its fields.".to_string()
         } else {
-            format!("This room cannot read that command: {error}.")
+            format!("This desk cannot read that command: {error}.")
         }
     })
 }

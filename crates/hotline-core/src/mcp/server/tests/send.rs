@@ -35,7 +35,7 @@ fn list_teammates_says_send_reaches_a_linked_desk() {
         .unwrap();
     let said = list.description.as_deref().unwrap();
     for words in [
-        "Teammates on desks linked with this one are listed too, each with its desk's name in `desk`;",
+        "Teammates on the other desks of your Space, the desks linked with this one, are listed too, each with its desk's name in `desk`;",
         "`send` reaches them as well, files included, and their answers and results come back to your inbox.",
         "An item for a desk that is asleep goes when it wakes, and the person there may be asked once before it is let in.",
     ] {

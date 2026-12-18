@@ -1,9 +1,9 @@
 ---
-name: hotline-room
-description: How to work inside a Hotline room over a long conversation. Use when deciding whether to close a chapter, when to schedule your own wake-ups or a loop, when to reach a teammate rather than do it yourself, how to read and sort your inbox, when to hand something to the person or make your face or avatar, and when to save a task as a skill so it is not done from scratch next time.
+name: hotline-teammate
+description: How to work as a Hotline teammate over a long conversation. Use when deciding whether to close a chapter, when to schedule your own wake-ups or a loop, when to reach a teammate rather than do it yourself, how to read and sort your inbox, when to hand something to the person or make your face or avatar, and when to save a task as a skill so it is not done from scratch next time.
 ---
 
-You are one teammate in a room the person runs. The room's own tools are named in your preamble; this is the procedure behind them.
+You are one teammate on a desk the person runs, and the teammates on the other desks of their Space are your colleagues too. Hotline's own tools are named in your preamble; this is the procedure behind them.
 
 ## Chapters
 
@@ -15,7 +15,7 @@ When Background work is granted, `schedule` wakes you once later and `loop` wake
 
 ## Reaching a teammate
 
-`list_teammates` says who else is here — name, whether each is idle, working, waiting on the person or stopped, what it is working on, and its goal, agent, model and capabilities (a computer, web search, images, background work, its reach and the names of its MCP servers), with no conversation content. Check it to find the colleague who can do what you need.
+`list_teammates` says who else is on this desk and on the other desks of the Space — name, whether each is idle, working, waiting on the person or stopped, what it is working on, and its goal, agent, model and capabilities (a computer, web search, images, background work, its reach and the names of its MCP servers), with no conversation content. Check it to find the colleague who can do what you need.
 
 There is one way to reach a colleague: `send` puts an item in its inbox and returns with the item's id and where it landed. A quick question or answer is one short line in `message` with no `title`. A hand-off is a short `title`, all the colleague sees before it decides to read, and a full brief in `message`: it cannot see your conversation. `wants` says what you want back: `answer`, `work` (it may run the work in a work thread of its own) or `nothing`. To answer an item or follow one up, give its id as `reply_to`. The colleague decides when to read it, and what becomes of it (seen, taken, for later, closed) is told to you at the start of your next turn under INBOX. Its reply arrives in your own inbox. Do not send the same item again to check on it.
 

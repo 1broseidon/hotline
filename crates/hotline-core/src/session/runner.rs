@@ -1180,7 +1180,7 @@ impl Delegate for Subagents {
             let Some(room) = room.upgrade() else {
                 return Finished {
                     state: JobState::Failed,
-                    output: "This room has closed.".to_string(),
+                    output: "This desk has closed.".to_string(),
                 };
             };
             let capability = capability.unwrap_or_else(|| room.capability_lease(&persona_id));

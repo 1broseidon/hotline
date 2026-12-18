@@ -1048,7 +1048,7 @@ jobs without provenance require that grant. `schedule.list` retains the
 operator's room-wide view; the agent tool `list_schedules` can only return
 its own jobs.
 
-A command the room cannot read is `"This room cannot read that command:
+A command the desk cannot read is `"This desk cannot read that command:
 …"`. A seat that may not run one is `"That seat may not run this
 command."`, except a phone's answer to a card only the desk answers (a
 `human_action` with `deskOnly`), which is `"A new outside source is approved

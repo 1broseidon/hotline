@@ -70,7 +70,8 @@ async fn the_skills_catalog_lists_builtins_the_gateway_and_a_teammates_own() {
     assert_eq!(
         summary,
         [
-            ("builtin".to_string(), "hotline-room".to_string(), None),
+            ("builtin".to_string(), "hotline-teammate".to_string(), None),
+            ("builtin".to_string(), "hotline-guide".to_string(), None),
             (
                 "gateway".to_string(),
                 "Broken".to_string(),
@@ -82,8 +83,11 @@ async fn the_skills_catalog_lists_builtins_the_gateway_and_a_teammates_own() {
             ("gateway".to_string(), "cut-release".to_string(), None),
         ]
     );
-    assert_eq!(entries[0]["path"], ".agents/skills/hotline-room/SKILL.md");
-    assert_eq!(entries[2]["description"], "Use when testing cut-release.");
+    assert_eq!(
+        entries[0]["path"],
+        ".agents/skills/hotline-teammate/SKILL.md"
+    );
+    assert_eq!(entries[3]["description"], "Use when testing cut-release.");
 
     let with_own = client
         .call("skills.list", json!({ "personaId": persona_id }))
@@ -130,8 +134,8 @@ async fn the_skills_catalog_lists_builtins_the_gateway_and_a_teammates_own() {
         .call("session.stop", json!({ "personaId": persona_id }))
         .await;
     let folder = workspace.join(".agents/skills");
-    assert!(folder.join("hotline-room/SKILL.md").exists());
-    assert!(folder.join("hotline-room/.managed-by-hotline").exists());
+    assert!(folder.join("hotline-teammate/SKILL.md").exists());
+    assert!(folder.join("hotline-teammate/.managed-by-hotline").exists());
     assert!(folder.join("cut-release/SKILL.md").exists());
     assert!(folder.join("cut-release/.managed-by-hotline").exists());
     assert!(
@@ -165,7 +169,7 @@ async fn the_skills_catalog_lists_builtins_the_gateway_and_a_teammates_own() {
         !folder.join("cut-release").exists(),
         "a revoked grant leaves nothing of Hotline's"
     );
-    assert!(folder.join("hotline-room/SKILL.md").exists());
+    assert!(folder.join("hotline-teammate/SKILL.md").exists());
     assert!(folder.join("mine/SKILL.md").exists());
 
     // The gateway is filled from the window by picking a folder: a skill is

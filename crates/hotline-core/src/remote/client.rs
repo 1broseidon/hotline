@@ -1265,6 +1265,9 @@ pub struct Session {
     pub outgoing: tokio::sync::mpsc::Sender<String>,
     pub incoming: tokio::sync::mpsc::Receiver<String>,
     pub state: tokio::sync::watch::Receiver<State>,
+    /// True when the connected desk reports a generation below the soft floor
+    /// (`M2`): the owner bridge stays open so the user can inspect and update it.
+    pub outdated: tokio::sync::watch::Receiver<bool>,
     /// The desk's latest relay, learned only from a pinned, authenticated hello.
     pub relay: tokio::sync::watch::Receiver<Option<String>>,
     pub(super) discovery: tokio::sync::watch::Receiver<Option<Discovery>>,
@@ -1352,6 +1355,8 @@ impl Client {
         let (send, outgoing) = tokio::sync::mpsc::channel(64);
         let (incoming, receive) = tokio::sync::mpsc::channel(64);
         let (state, watch) = tokio::sync::watch::channel(State::Connecting);
+        let (state, watch) = tokio::sync::watch::channel(State::Connecting);
+        let (outdated_tx, outdated_rx) = tokio::sync::watch::channel(false);
         let (relay, endpoints) = tokio::sync::watch::channel(desk.relay.clone());
         let (discovery, discovered) = tokio::sync::watch::channel(None);
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1361,25 +1366,31 @@ impl Client {
         tokio::spawn(async move {
             tokio::select! {
                 () = stopped.cancelled() => {},
-                () = client.reconnect(desk, outgoing, incoming, state, relay, discovery) => {},
+                () = client.reconnect(desk, outgoing, incoming, state, outdated_tx, relay, discovery) => {},
             }
         });
         Session {
             outgoing: send,
             incoming: receive,
             state: watch,
+            outdated: outdated_rx,
             relay: endpoints,
             discovery: discovered,
             cancel,
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "session channels wired once on connect"
+    )]
     async fn reconnect(
         &self,
         mut desk: PairedDesk,
         mut outgoing: tokio::sync::mpsc::Receiver<String>,
         incoming: tokio::sync::mpsc::Sender<String>,
         state: tokio::sync::watch::Sender<State>,
+        outdated_tx: tokio::sync::watch::Sender<bool>,
         relay: tokio::sync::watch::Sender<Option<String>>,
         discovery: tokio::sync::watch::Sender<Option<Discovery>>,
     ) {
@@ -1422,7 +1433,6 @@ impl Client {
             if !not_admitted {
                 refusals = super::backoff::Refusals::default();
             }
-            let mut outdated = false;
             if let Ok(mut socket) = opened {
                 let hello = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
                 let hello = match hello {
@@ -1431,16 +1441,19 @@ impl Client {
                     }
                     _ => None,
                 };
-                // A desk under the version floor (task-606), as its sealed
-                // hello says: not opened for the window, and kept.
-                if let Some((_, said)) = &hello
-                    && !super::floor::current(said.generation)
-                {
-                    outdated = true;
-                    let _ = socket.close().await;
-                    state.send_replace(State::Outdated);
+                // Soft version floor (M2): keep the baseline owner bridge open
+                // and surface `outdated: true` so the user can inspect and
+                // update an older remote desk. Federation/link commands retain
+                // their strict floor checks.
+                if let Some((_, said)) = &hello {
+                    let below_floor = !super::floor::current(said.generation);
+                    outdated_tx.send_if_modified(|flag| {
+                        let changed = *flag != below_floor;
+                        *flag = below_floor;
+                        changed
+                    });
                 }
-                if !outdated && let Some((text, hello)) = hello {
+                if let Some((text, hello)) = hello {
                     // This frame has passed the pinned Noise handshake and
                     // record authentication. Keep it for this session's next
                     // reconnect as well as for the shell's persistent registry.
@@ -1527,25 +1540,19 @@ impl Client {
                     backoff.closed_after(stood_from.elapsed());
                 }
             }
-            if !outdated {
-                let said = if not_admitted {
-                    State::NotAdmitted
-                } else {
-                    State::Unreachable
-                };
-                state.send_if_modified(|now| {
-                    let moved = *now != said;
-                    *now = said;
-                    moved
-                });
-            }
-            // A desk under the floor is looked at again on the slow schedule
-            // only: it is there, and dialling it fast would change nothing.
+            let said = if not_admitted {
+                State::NotAdmitted
+            } else {
+                State::Unreachable
+            };
+            state.send_if_modified(|now| {
+                let moved = *now != said;
+                *now = said;
+                moved
+            });
             // A member desk that has not heard of this desk's admission is
             // dialled on its own slower schedule.
-            let wait = if outdated {
-                super::backoff::Backoff::outdated()
-            } else if not_admitted {
+            let wait = if not_admitted {
                 refusals.refused()
             } else {
                 backoff.failed()
@@ -1572,7 +1579,7 @@ impl Client {
                                     hello_frame = Some((id, frame));
                                     awaited = true;
                                 } else {
-                                    let error = if outdated { super::floor::UPDATE_THAT_DESK } else if not_admitted { NOT_ADMITTED } else { "The desk is unreachable. Try again when it reconnects." };
+                                    let error = if not_admitted { NOT_ADMITTED } else { "The desk is unreachable. Try again when it reconnects." };
                                     if incoming.send(json!({"id":id,"ok":false,"error":error}).to_string()).await.is_err() { return; }
                                 }
                             }

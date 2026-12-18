@@ -69,6 +69,7 @@ pub(crate) struct Host {
 struct Live {
     bridge: Option<Bridge>,
     state: State,
+    outdated: bool,
     error: Option<String>,
     generation: u64,
     /// Which row started it: only that row's list may keep, replace or
@@ -391,6 +392,7 @@ impl Host {
                 let live = Live {
                     bridge: None,
                     state: State::Unreachable,
+                    outdated: false,
                     error: Some(error),
                     generation,
                     row,
@@ -459,11 +461,14 @@ impl Host {
         replacing: bool,
     ) -> bool {
         let mut watch = bridge.state.clone();
+        let mut outdated_watch = bridge.outdated.clone();
         let mut relay = bridge.relay.clone();
         let state = *watch.borrow();
+        let outdated = *outdated_watch.borrow();
         let live = Live {
             bridge: Some(bridge),
             state,
+            outdated,
             error: None,
             generation,
             row,
@@ -488,6 +493,19 @@ impl Host {
                             // until its sender closes; only this generation's counts.
                             match bridges.get_mut(&id) {
                                 Some(live) if live.generation == generation => live.state = now,
+                                _ => return,
+                            }
+                        }
+                        host.emit();
+                    }
+                    changed = outdated_watch.changed() => {
+                        if changed.is_err() { return; }
+                        let Some(host) = host.upgrade() else { return };
+                        let now = *outdated_watch.borrow_and_update();
+                        {
+                            let mut bridges = host.lock_bridges();
+                            match bridges.get_mut(&id) {
+                                Some(live) if live.generation == generation => live.outdated = now,
                                 _ => return,
                             }
                         }
@@ -901,6 +919,11 @@ fn remote_entry(desk: &PairedDesk, row: Row, live: Option<&Live>) -> Value {
         "state": live.map_or(State::Connecting, |live| live.state),
         "relayDeclined": desk.relay_declined,
     });
+    let outdated = live.is_some_and(|live| live.outdated || live.state == State::Outdated);
+    if outdated {
+        entry["outdated"] = json!(true);
+        entry["needsUpdate"] = json!(true);
+    }
     if let Some(error) = live.and_then(|live| live.error.as_deref()) {
         entry["error"] = json!(error);
     }
@@ -1291,7 +1314,8 @@ mod tests {
         host.paired.lock().unwrap().push(desk());
         let behind = Live {
             bridge: None,
-            state: State::Outdated,
+            state: State::Open,
+            outdated: true,
             error: None,
             generation: 1,
             row: Row::Paired,
@@ -1305,7 +1329,9 @@ mod tests {
             .iter()
             .find(|entry| entry["id"] == "d1")
             .unwrap();
-        assert_eq!(entry["state"], "outdated");
+        assert_eq!(entry["state"], "open");
+        assert_eq!(entry["outdated"], true);
+        assert_eq!(entry["needsUpdate"], true);
         assert!(host.pairs_with("d1"));
         assert_eq!(update_first("ops@grizzly"), "Update ops@grizzly first.");
     }
@@ -1315,6 +1341,7 @@ mod tests {
         let failed = Live {
             bridge: None,
             state: State::Unreachable,
+            outdated: false,
             error: Some("The keychain is locked.".into()),
             generation: 3,
             row: Row::Paired,
@@ -1333,6 +1360,7 @@ mod tests {
         Live {
             bridge: None,
             state: State::Unreachable,
+            outdated: false,
             error: Some("down".into()),
             generation,
             row: Row::Paired,
@@ -1546,6 +1574,7 @@ mod tests {
         let live = |bridge| Live {
             bridge: Some(bridge),
             state: State::Open,
+            outdated: false,
             error: None,
             generation: 1,
             row: Row::Paired,
@@ -1751,6 +1780,7 @@ mod tests {
             Live {
                 bridge: None,
                 state: State::Open,
+                outdated: false,
                 error: None,
                 generation: 3,
                 row: Row::Paired,

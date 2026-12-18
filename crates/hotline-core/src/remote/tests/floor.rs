@@ -36,10 +36,9 @@ async fn a_053_window_does_not_pair_with_an_older_desk() {
     assert!(client::refuse_under_floor(&relay).is_ok());
 }
 
-/// A desk this window paired with before it went back to 0.52 (or before
-/// this window was updated) is kept: its session says it needs an update,
-/// passes the window nothing of it, and answers what the window asks with
-/// the same words. It is never taken for a revoked one.
+/// Soft version floor (M2): a desk reporting a generation below the floor
+/// stays open over the baseline owner bridge and surfaces `outdated: true` so
+/// the person can inspect and update it. It is never taken for a revoked one.
 #[tokio::test]
 async fn a_053_window_does_not_open_an_older_desk_and_keeps_it() {
     let h = Harness::new().await;
@@ -50,33 +49,22 @@ async fn a_053_window_does_not_open_an_older_desk_and_keeps_it() {
     let mut session = client.connect(&desk);
     tokio::time::timeout(
         ANSWER,
-        session
-            .state
-            .wait_for(|state| *state == client::State::Outdated),
+        session.state.wait_for(|state| *state == client::State::Open),
     )
     .await
     .unwrap()
     .unwrap();
-    session
-        .outgoing
-        .send(json!({"id": 1, "cmd": "backends.list"}).to_string())
-        .await
-        .unwrap();
-    let answer: Value = serde_json::from_str(
+    assert!(*session.outdated.borrow());
+    let hello: Value = serde_json::from_str(
         &tokio::time::timeout(ANSWER, session.incoming.recv())
             .await
             .unwrap()
             .unwrap(),
     )
     .unwrap();
-    // The first thing the window hears is that, not the older desk's hello.
-    assert_eq!(answer["id"], 1, "{answer}");
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["error"], "Update that desk first.", "{answer}");
-    assert_eq!(*session.state.borrow(), client::State::Outdated);
+    assert_eq!(hello["type"], "hello");
     // Still paired there: the desk was not told to forget this computer.
     assert_eq!(h.remote.devices().len(), 1);
-    // Listed by the shell as `outdated`.
     assert_eq!(
         serde_json::to_value(client::State::Outdated).unwrap(),
         "outdated"

@@ -113,6 +113,8 @@ pub struct Bridge {
     pub origin: String,
     pub token: String,
     pub state: tokio::sync::watch::Receiver<State>,
+    /// True when the connected desk is below the soft version floor (M2).
+    pub outdated: tokio::sync::watch::Receiver<bool>,
     /// The latest relay learned through an authenticated remote session.
     pub relay: tokio::sync::watch::Receiver<Option<String>>,
     cancel: CancellationToken,
@@ -177,6 +179,7 @@ impl Bridge {
         let cancel = CancellationToken::new();
         let stopped = cancel.clone();
         let (state, receive) = tokio::sync::watch::channel(State::Connecting);
+        let (outdated_tx, outdated_rx) = tokio::sync::watch::channel(false);
         let (relay, endpoints) = tokio::sync::watch::channel(desk.relay.clone());
         let discoveries = Arc::new(Discoveries {
             relay,
@@ -196,11 +199,11 @@ impl Bridge {
                     accepted = listener.accept() => {
                         let Ok((socket, peer)) = accepted else { break; };
                         if !peer.ip().is_loopback() || tasks.len() >= 32 { continue; }
-                        let client = client.clone(); let mut desk = desk.clone(); let key = key.clone(); let state = state.clone(); let viewers = viewers.clone(); let discoveries = discoveries.clone();
+                        let client = client.clone(); let mut desk = desk.clone(); let key = key.clone(); let state = state.clone(); let outdated_tx = outdated_tx.clone(); let viewers = viewers.clone(); let discoveries = discoveries.clone();
                         // New command and viewer sessions use what an earlier
                         // authenticated hello taught this bridge.
                         desk.relay.clone_from(&discoveries.relay.borrow());
-                        tasks.spawn(async move { serve(socket, client, desk, key, viewers, state, discoveries).await; });
+                        tasks.spawn(async move { serve(socket, client, desk, key, viewers, state, outdated_tx, discoveries).await; });
                     }
                 }
             }
@@ -211,6 +214,7 @@ impl Bridge {
             origin,
             token,
             state: receive,
+            outdated: outdated_rx,
             relay: endpoints,
             cancel,
             viewer_tokens,
@@ -301,6 +305,7 @@ fn authorize(
 }
 
 #[expect(clippy::result_large_err, reason = "tungstenite fixes this error type")]
+#[expect(clippy::too_many_arguments, reason = "bridge session channels")]
 async fn serve(
     stream: TcpStream,
     client: Client,
@@ -308,6 +313,7 @@ async fn serve(
     token: String,
     viewers: Arc<Mutex<ViewerTokens>>,
     state: tokio::sync::watch::Sender<State>,
+    outdated: tokio::sync::watch::Sender<bool>,
     discoveries: Arc<Discoveries>,
 ) {
     let target = Arc::new(Mutex::new(None));
@@ -355,6 +361,11 @@ async fn serve(
                 // list for the window, and its Desks rows drawn again.
                 let now = *remote.state.borrow_and_update();
                 state.send_if_modified(|shown| std::mem::replace(shown, now) != now);
+            }
+            changed = remote.outdated.changed() => {
+                if changed.is_err() { break; }
+                let now = *remote.outdated.borrow_and_update();
+                outdated.send_if_modified(|shown| std::mem::replace(shown, now) != now);
             }
             changed = remote.discovery.changed() => {
                 if changed.is_err() { break; }

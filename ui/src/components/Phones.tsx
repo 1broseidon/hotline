@@ -1,9 +1,8 @@
 import { OWNER_NOTICE } from "./WorkConsent";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useConnectedRemotes, useDesks } from "../desks";
 import type { DeviceRole, RemoteDevice, SpaceDevice } from "../generated/contract";
 import { writeClipboard } from "../native";
-import { type PhoneCode, phonePlan, startPhone } from "../phonePairing";
+import { type PhoneCode, startPhone } from "../phonePairing";
 import type { Space } from "../spaces";
 import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
@@ -64,10 +63,8 @@ export function phoneRows(devices: readonly RemoteDevice[], inSpace: readonly Sp
  */
 export function Phones({ remote, space, members }: { remote: RemoteAccess; space?: Space | undefined; members?: SpacePhones | undefined }) {
 	const { wire, status, setStatus, busy, run, clock, setClock, revision, pending } = remote;
-	const desks = useDesks();
-	const connected = useConnectedRemotes(desks);
 	const [single, setSingle] = useState(false);
-	const planFor = (one: boolean) => (space && !one ? phonePlan(space, desks, connected) : undefined);
+	const spaceIdFor = (one: boolean) => (space && !one ? space.id : undefined);
 	const phone = useRef<ReturnType<typeof startPhone> | null>(null);
 	const [issued, setIssued] = useState<PhoneCode | null>(null);
 	const pairing = issued?.code ?? null;
@@ -191,8 +188,8 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 	const beginPairing = (one = single) => run("Couldn't link a phone", async () => {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
 		clearPhone();
-		const plan = planFor(one);
-		const current = startPhone(wire, plan);
+		const spaceId = spaceIdFor(one);
+		const current = startPhone(wire, spaceId);
 		phone.current = current;
 		setOpening(true);
 		try {
@@ -201,7 +198,7 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 			setIssued(next);
 		} catch (error) {
 			void current.cancel();
-			if (!plan) throw error;
+			if (!spaceId) throw error;
 			const reason = SPACE_REFUSALS.find((text) => error instanceof Error && error.message === text);
 			throw new Error(reason ?? "This computer couldn’t create a Space code. Try again.");
 		} finally {
@@ -211,7 +208,7 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 		setCopied(false);
 	});
 	const showing = pairing !== null && !expired && !linked;
-	const scopePlan = showing ? issued?.plan : planFor(single);
+	const inSpaceCode = showing ? issued?.spaceId !== undefined : spaceIdFor(single) !== undefined;
 	const on = status?.enabled === true;
 	/** Choosing what the code links to asks for a new code: the one showing was for the other choice. */
 	const linkTo = (one: boolean) => {
@@ -250,7 +247,7 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 										Expires in <span className="set-mono">{Math.max(0, Math.ceil((expiresAt - clock) / 1000))}s</span>
 									</p>
 									<TextKey disabled={busy} onClick={() => void run("Couldn't copy the link", async () => {
-										try { await writeClipboard(issued?.plan ? pairing.url : pairing.link); }
+										try { await writeClipboard(issued?.spaceId ? pairing.url : pairing.link); }
 										catch { throw new Error("Scan the code instead."); }
 										setCopied(true);
 									})}>
@@ -270,17 +267,15 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 										choices={[{ id: "space", name: `Space · ${space.name}` }, { id: "single", name: "This desk only" }]}
 										placeholder="Space" onChange={(id) => linkTo(id === "single")} />
 								</Row>
-								{scopePlan && members
+								{inSpaceCode && members
 									? <Footnote>Your phone gets owner access to every desk in {members.space}, including desks added later.</Footnote>
-									: <Footnote>Owner access: {[ComputerWord(), ...(scopePlan?.peers.map((desk) => desk.name) ?? [])].join(", ")}</Footnote>}
+									: <Footnote>Owner access: {ComputerWord()}</Footnote>}
 								{!single && <Footnote>{OWNER_NOTICE}</Footnote>}
-								{scopePlan && !members && <Footnote>On reconnect, your phone automatically gets owner access to new desks this computer owns in the Space.</Footnote>}
-								{scopePlan && !members && scopePlan.skipped.length > 0 && <Footnote>Not included yet: {scopePlan.skipped.join(", ")}</Footnote>}
 							</>
 						)}
 					</section>
 				)}
-				{linked && <Footnote tone="accent">Phone linked{issued?.plan?.peers.length ? " · Check the other desks on your phone" : ""}</Footnote>}
+				{linked && <Footnote tone="accent">Phone linked</Footnote>}
 				{expired && !linked && <Footnote>Code expired</Footnote>}
 				{on && rows.length === 0 && !pairing && !space && <EmptyRow>No phones yet</EmptyRow>}
 				{rows.map((row) => phoneRow(row))}

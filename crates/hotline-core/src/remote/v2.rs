@@ -150,28 +150,17 @@ pub(super) struct Undo {
     member: Option<String>,
 }
 
-/// Bind each invitation to the owner's saved desk key, not merely a name
-/// or a key supplied by a peer. Reject ambiguous or duplicate query fields.
-pub(super) fn phone_url_matches(url: &str, pin: &str) -> bool {
-    let Some(query) = url.strip_prefix("hotline://pair?") else {
-        return false;
-    };
-    if url.len() > 3072 || url.contains('#') || !url.bytes().all(|b| b.is_ascii_graphic()) {
-        return false;
+const DEVICES_MAX: usize = 16;
+
+impl Saved {
+    /// Inert bearer records stay revocable but do not block sealed pairing.
+    pub(super) fn device_limit_reached(&self) -> bool {
+        self.all_grants()
+            .filter(|grant| grant.device.public_key.is_some())
+            .count()
+            + self.unconfirmed.len()
+            >= DEVICES_MAX
     }
-    let mut fields = std::collections::HashMap::new();
-    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-        if fields.insert(key, value).is_some() {
-            return false;
-        }
-    }
-    let field = |name: &str| fields.get(name).map_or("", AsRef::as_ref);
-    field("v") == "2"
-        && field("r") == "owner"
-        && field("k") == pin
-        && pin.len() == 43
-        && field("s").len() == 43
-        && !field("u").is_empty()
 }
 
 /// Only in memory, and only in the authenticated Noise answer. Invitations
@@ -243,7 +232,7 @@ impl Remote {
             self.found.claim_ended(false, now());
             return;
         }
-        if let Some(window) = s.window_mut(&undo.window) {
+        if let Some(window) = s.sealed_pairing.as_mut().filter(|w| w.id == undo.window) {
             window.result = None;
             window.claim = None;
             window.secret = undo.secret;
@@ -354,54 +343,25 @@ impl Remote {
         self.open_pairing(role, kind, None)
     }
 
-    /// The local owner window collects each member invitation over that
-    /// desk's own authenticated desktop bridge. A desk link is not authority
-    /// to pair a phone. Each issuer checks its own identity and membership.
+    /// Opens a Space phone pairing window on this desk. Member desks are
+    /// reached through the signed member list rather than bundled peer URLs;
+    /// `members` is accepted for wire compatibility with older windows and
+    /// ignored.
     pub(crate) fn space_phone(
         &self,
         id: String,
         desk_id: &str,
-        members: Vec<crate::contract::SpacePhoneMember>,
+        _members: Vec<crate::contract::SpacePhoneMember>,
     ) -> Result<SealedPairing, String> {
         let here = self.status_desktop_id();
-        if desk_id != "local" && (desk_id != here || !members.is_empty()) {
+        if desk_id != "local" && desk_id != here {
             return Err("The desk changed. Start pairing again.".into());
-        }
-        let invalid = "Check the desks in this Space and start pairing again.";
-        if members.len() > 24 {
-            return Err(invalid.into());
-        }
-        let mut ids = std::collections::HashSet::new();
-        let owned = relay::paired(&self.root);
-        // A desk the Space's member list holds removed is in no scan.
-        let removed = self.removed_member_keys();
-        let mut members = members;
-        members.retain(|member| {
-            owned
-                .iter()
-                .all(|desk| desk.desk_id != member.desk_id || !removed.contains(&desk.desk_key))
-        });
-        for member in &members {
-            let Some(pin) = owned.iter().find(|desk| desk.desk_id == member.desk_id) else {
-                return Err(invalid.into());
-            };
-            if member.desk_id == here
-                || !ids.insert(&member.desk_id)
-                || !linked::valid_desk_id(&member.desk_id)
-                || !phone_url_matches(&member.url, &pin.desk_key)
-            {
-                return Err(invalid.into());
-            }
         }
         let scope = SpacePhone {
             id,
-            members,
+            members: Vec::new(),
             root: desk_id == "local",
         };
-        // Leave room in the 64 KiB handshake for the normal reply and tags.
-        if serde_json::to_vec(&scope).map_err(|_| invalid)?.len() > 48 * 1024 {
-            return Err("Too many addresses for one scan.".into());
-        }
         self.open_pairing(
             DeviceRole::Owner,
             Some(PairKind::Phone),
@@ -802,7 +762,6 @@ impl Remote {
     pub fn sweep_unconfirmed(&self, now: i64) {
         let (lapsed, current) = {
             let mut s = lock(&self.state);
-            s.space_admissions.retain(|a| a.live(now));
             let lapsed = s
                 .sealed_pairing
                 .as_ref()
@@ -895,13 +854,9 @@ impl Remote {
     pub(super) fn pairing_open(&self) -> bool {
         let s = lock(&self.state);
         !s.endpoints.is_empty()
-            && (s
-                .sealed_pairing
+            && s.sealed_pairing
                 .as_ref()
                 .is_some_and(|w| w.expires_at > now() && w.result.is_none() && w.claim.is_none())
-                || s.space_admissions
-                    .iter()
-                    .any(|a| a.live(now()) && a.window.result.is_none()))
     }
 
     /// Whether `public` holds a desktop grant that waits on the person's
@@ -975,17 +930,7 @@ impl Remote {
         let mut s = lock(&self.state);
         Self::throttle(&mut s)?;
         let public_key = URL_SAFE_NO_PAD.encode(public);
-        let admission = claim.secret.as_deref().and_then(|secret| {
-            s.space_admissions
-                .iter()
-                .find(|a| a.live(now()) && crate::wire::same_secret(&a.window.secret, secret))
-        });
-        let window = if let Some(a) = admission {
-            a.check(&s.saved, &public_key)?;
-            &a.window
-        } else {
-            s.sealed_pairing.as_ref().ok_or("Pairing is closed.")?
-        };
+        let window = s.sealed_pairing.as_ref().ok_or("Pairing is closed.")?;
         if s.endpoints.is_empty()
             || (window.kind == Some(PairKind::Desk) && !s.allows_link(visit))
             || window.expires_at <= now()
@@ -1141,7 +1086,9 @@ impl Remote {
         // Persistence and consumption share this lock. A concurrent claimant
         // can never observe a successful grant without a consumed invitation.
         let window = s
-            .window_mut(&window_id)
+            .sealed_pairing
+            .as_mut()
+            .filter(|w| w.id == window_id)
             .expect("the window was checked open above, under this same lock");
         let secret = std::mem::take(&mut window.secret);
         if desktop {

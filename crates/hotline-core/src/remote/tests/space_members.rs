@@ -293,7 +293,7 @@ async fn a_server_members_key_is_refused_an_owner_seat_and_a_server_opens_no_mem
 }
 
 #[tokio::test]
-async fn a_space_scan_bundles_only_paired_desks_and_reaches_an_unpaired_member_by_the_list() {
+async fn a_space_scan_leaves_members_to_the_signed_list_and_reaches_an_unpaired_member() {
     use crate::contract::SpacePhoneMember;
 
     let studio = Harness::new().await;
@@ -304,42 +304,22 @@ async fn a_space_scan_bundles_only_paired_desks_and_reaches_an_unpaired_member_b
     admit(&studio, &paired);
     admit(&studio, &mini);
 
-    // The member bridge really can issue a URL, but Studio has no pin for it.
-    let (mut socket, hello) = seated(&mini, &private(&studio)).await.unwrap();
-    assert!(can(&hello, "spacePhone"));
-    let reply = ask(
-        &mut socket,
-        1,
-        "spaces.pair_phone",
-        json!({"id":space.id,"deskId":id(&mini),"members":[]}),
-    )
-    .await;
-    assert_eq!(reply["ok"], true);
     let unpinned = SpacePhoneMember {
         desk_id: id(&mini),
-        url: reply["result"]["url"].as_str().unwrap().to_owned(),
-    };
-    let pinned = SpacePhoneMember {
-        desk_id: id(&paired),
-        url: paired
+        url: mini
             .remote
-            .space_phone(space.id.clone(), &id(&paired), vec![])
+            .space_phone(space.id.clone(), &id(&mini), vec![])
             .unwrap()
             .url,
     };
-    let scan = |members| {
-        studio
-            .remote
-            .space_phone(space.id.clone(), "local", members)
-    };
-    assert_eq!(
-        scan(vec![pinned.clone(), unpinned]).err().as_deref(),
-        Some("Check the desks in this Space and start pairing again.")
-    );
-    let qr = scan(vec![pinned]).unwrap();
+    // Member-only desks do not reject a scan, and no peer URL is bundled.
+    let qr = studio
+        .remote
+        .space_phone(space.id, "local", vec![unpinned])
+        .unwrap();
     let (phone, _) = sealed::keypair().unwrap();
     let answer = sealed_network::claim(&studio, &qr, &phone).await.unwrap();
-    assert_eq!(answer["spacePhone"]["members"][0]["deskId"], id(&paired));
+    assert_eq!(answer["spacePhone"]["members"], json!([]));
     hears(&mini, &studio);
     assert!(mini.remote.devices().is_empty());
     assert!(mini.socket(&phone).await.is_some());
@@ -768,13 +748,6 @@ async fn a_removed_phones_key_is_refused_on_every_desk_and_its_own_grant_goes_wi
             .saved
             .space_phone_revoked
             .contains(&phone_key)
-    );
-    // No older admission pairs it back by itself.
-    assert!(
-        studio
-            .remote
-            .space_admission(&space.id, &id(&studio), &phone_key)
-            .is_err()
     );
 
     assert_eq!(

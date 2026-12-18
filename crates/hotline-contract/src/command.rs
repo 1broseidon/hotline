@@ -338,17 +338,8 @@ pub enum Command {
     SpacesPairPhone {
         id: String,
         desk_id: String,
+        #[serde(default)]
         members: Vec<SpacePhoneMember>,
-    },
-    /// Only a phone paired to this Space. Identity comes from the socket.
-    #[serde(rename = "spaces.sync_phone")]
-    SpacesSyncPhone {},
-    /// A desktop owner requests one key-bound admission, never a delegation.
-    #[serde(rename = "spaces.admit_phone")]
-    SpacesAdmitPhone {
-        id: String,
-        desk_id: String,
-        public_key: String,
     },
     /// The Space's member list, as a `SpaceMembersAnswer`: the desks and
     /// devices in it, its history, and the signed records behind them; null

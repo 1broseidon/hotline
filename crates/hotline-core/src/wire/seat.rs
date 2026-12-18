@@ -99,9 +99,7 @@ impl Seat {
             }
             Command::SpacesSetup { .. } => return self == Seat::Desk,
             Command::SpacesReleaseStarter { .. } => return self == Seat::DesktopOwner,
-            Command::SpacesSyncPhone {} => return self == Seat::PhoneOwner,
-            Command::SpacesAdmitPhone { .. }
-            | Command::SpacesAllowHome { .. }
+            Command::SpacesAllowHome { .. }
             | Command::SpacesConvertProof { .. }
             | Command::SpacesTie { .. } => return self == Seat::DesktopOwner,
             // The list is read by the desk, a member's desktop and the
@@ -388,13 +386,8 @@ impl Seat {
             capabilities.push(DESK_INVITATIONS);
             capabilities.push("spacePhone");
         }
-        match self {
-            Seat::PhoneOwner => capabilities.push("spacePhoneSync"),
-            Seat::DesktopOwner => {
-                capabilities.push("spacePhoneAdmission");
-                capabilities.push(crate::remote::SPACE_CONVERT);
-            }
-            _ => {}
+        if self == Seat::DesktopOwner {
+            capabilities.push(crate::remote::SPACE_CONVERT);
         }
         if self.is_owner() {
             capabilities.push("personaAccess");

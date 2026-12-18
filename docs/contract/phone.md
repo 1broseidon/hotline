@@ -112,8 +112,8 @@ the Space, including a desk added later, with no pairing on that desk.
   the Noise key the list gives for it.
 - A key is canonical base64url, 43 characters. A desk refuses any other
   spelling of a key in a record.
-- A desk leaves out of `spaces.sync_phone` and of a Space code any desk its
-  list holds removed.
+- A desk never bundles peer URLs in a Space code; any legacy `members`
+  sent by older windows are ignored.
 - A notification about the Space (a member joined or was removed) carries
   no `personaId`. The phone opens no conversation for it.
 
@@ -122,7 +122,7 @@ the Space, including a desk added later, with no pairing on that desk.
 | The phone's seat reads the list and changes nothing | `crates/hotline-core/src/remote/tests/space_members.rs` `a_phone_that_joined_once_opens_a_desk_another_desk_added_later_and_reads_the_list_it_enforces` |
 | A desk with no list says no `spaceMembers` and answers `null` | `crates/hotline-core/src/remote/tests/space_members.rs` `a_desk_with_no_member_list_says_no_space_members_and_answers_null` |
 | A served list is within the phone's limits, removals first | `crates/hotline-core/src/remote/tests/space_members.rs` `a_served_list_is_never_more_than_a_phone_takes_and_keeps_removals_then_members` |
-| A removed desk is in no sync and no Space code | `crates/hotline-core/src/remote/tests/space_phone.rs` `a_desk_removed_from_the_space_is_left_out_of_a_phones_sync_and_of_a_scan` |
+| A removed desk is in no Space code | `crates/hotline-core/src/remote/tests/space_phone.rs` `a_desk_removed_from_the_space_is_left_out_of_a_scan` |
 | A notice about the desk names no teammate | `crates/hotline-core/src/push.rs` `a_notice_about_the_desk_names_no_teammate_and_follows_the_same_quiet_rule` |
 
 ### Following a conversation to another desk

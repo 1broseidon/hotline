@@ -515,13 +515,7 @@ fn space_phone_only_the_local_window_can_supply_a_registry() {
 }
 
 #[test]
-fn space_sync_and_admission_require_opposite_authenticated_seats() {
-    let sync = Command::SpacesSyncPhone {};
-    let admit = Command::SpacesAdmitPhone {
-        id: "space".into(),
-        desk_id: "desk".into(),
-        public_key: "key".into(),
-    };
+fn legacy_space_sync_and_admission_capabilities_are_not_advertised() {
     for seat in [
         Seat::Desk,
         Seat::Link,
@@ -530,16 +524,8 @@ fn space_sync_and_admission_require_opposite_authenticated_seats() {
         Seat::PhoneOwner,
         Seat::DesktopOwner,
     ] {
-        assert_eq!(seat.permits(&sync), seat == Seat::PhoneOwner);
-        assert_eq!(seat.permits(&admit), seat == Seat::DesktopOwner);
-        assert_eq!(
-            seat.capabilities().contains(&"spacePhoneSync"),
-            seat == Seat::PhoneOwner
-        );
-        assert_eq!(
-            seat.capabilities().contains(&"spacePhoneAdmission"),
-            seat == Seat::DesktopOwner
-        );
+        assert!(!seat.capabilities().contains(&"spacePhoneSync"));
+        assert!(!seat.capabilities().contains(&"spacePhoneAdmission"));
     }
 }
 

@@ -10,7 +10,6 @@
 //! runs once, at a desktop's own seat.
 use super::client::{Client, Connection, PairedDesk};
 use super::members::{JoinProof, verify, verify_join_proof};
-use super::space_sync::{ask, receive};
 use super::*;
 use crate::contract::{
     SpaceConversion, SpaceConvertible, SpaceJoinOffer, SpaceMemberKind, SpaceMemberNamed,
@@ -19,7 +18,12 @@ use crate::contract::{
 use crate::linked;
 use crate::members::{self as list, Change, Member, Members, NOT_IN_SPACE};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
 use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
+
+const DENIED: &str = "This phone is not linked to this Space.";
 
 const AT_A_DESKTOP: &str = "A server cannot do this. Use a desktop of this Space.";
 const NOT_A_MEMBER: &str = "That is not a member of this Space.";
@@ -574,7 +578,6 @@ impl Remote {
             saved.member_push.remove(key);
             // No older admission may pair it again by itself.
             saved.space_phone_revoked.insert(key.to_owned());
-            s.space_admissions.clear();
             let result = self.save(&saved);
             s.saved = saved;
             if let Err(error) = result {
@@ -644,7 +647,6 @@ impl Remote {
             grant.space_phone_root = None;
         }
         saved.member_push.clear();
-        s.space_admissions.clear();
         if s.sealed_pairing
             .as_ref()
             .is_some_and(|window| window.space_phone.is_some())
@@ -1094,5 +1096,130 @@ impl Phone {
         remote.save(&saved)?;
         s.saved = saved;
         Ok(json!(SpaceTie { window_key }))
+    }
+
+    /// An owner pairing alone is not a Space admission. Recheck on each
+    /// dispatch and snapshot, including after reconnects or a change of root.
+    pub(crate) fn owns_work(&self) -> bool {
+        let Some(proof) = &self.work_owner else {
+            return false;
+        };
+        self.role == DeviceRole::Owner
+            && !self.cancel.is_cancelled()
+            && self.remote.work_binding(&proof.key).as_ref() == Some(proof)
+            && self.remote.member(&proof.key).is_some_and(|m| {
+                m.admission == proof.admission
+                    && matches!(
+                        (self.kind, m.kind),
+                        (Some(PairKind::Phone), SpaceMemberKind::Phone)
+                            | (Some(PairKind::Desktop), SpaceMemberKind::Desktop)
+                    )
+            })
+    }
+
+    fn work_setter(&self) -> Result<String, String> {
+        if !self.owns_work() {
+            return Err(DENIED.into());
+        }
+        let key = &self.work_owner.as_ref().ok_or(DENIED)?.key;
+        Ok(work_device(&self.shown_name(), key))
+    }
+
+    /// `desks.answer` from this owner's seat, a phone's or a desktop's,
+    /// said to be its answer by the name this desk knows it by.
+    pub(crate) fn answer_work(
+        &self,
+        ask: &str,
+        answer: crate::contract::DeskAnswer,
+    ) -> Result<(), String> {
+        self.remote
+            .answer_work_as(ask, answer, &self.work_setter()?, Some(self))
+    }
+
+    /// `desks.work` from this owner's seat: the setting, read or set, the
+    /// change recorded under this seat's name.
+    pub(crate) fn desk_work(
+        &self,
+        mode: Option<crate::contract::DeskMode>,
+    ) -> Result<crate::contract::DeskWork, String> {
+        self.remote
+            .desk_work_as(mode, &self.work_setter()?, Some(self))
+    }
+
+    /// What this desk calls the device behind this seat: a paired one by
+    /// the name it paired under; a member of the Space by the person's
+    /// name for that desk here, else the name its record gave it.
+    pub(crate) fn shown_name(&self) -> String {
+        let Some(key) = &self.member else {
+            return lock(&self.remote.state)
+                .saved
+                .all_grants()
+                .find(|grant| grant.device.id == self.id)
+                .map_or_else(
+                    || "A paired device".to_owned(),
+                    |grant| grant.device.name.clone(),
+                );
+        };
+        let linked = self.remote.agents().ok().and_then(|agents| {
+            crate::linked::records(&agents.log)
+                .into_iter()
+                .find(|record| record.key.as_deref() == Some(key.as_str()))
+                .map(|record| record.shown())
+        });
+        linked
+            .or_else(|| {
+                self.remote
+                    .member(key)
+                    .and_then(|member| member.subject.name)
+            })
+            .unwrap_or_else(|| "A device of the Space".to_owned())
+    }
+}
+
+pub(super) async fn receive(owner: &mut Connection) -> Option<Value> {
+    let Message::Text(text) = owner.next().await?.ok()? else {
+        return None;
+    };
+    serde_json::from_str(&text).ok()
+}
+
+pub(super) async fn ask(
+    owner: &mut Connection,
+    id: u32,
+    cmd: &str,
+    params: Value,
+) -> Option<Value> {
+    let request = json!({"id":id,"cmd":cmd,"params":params});
+    owner.send(Message::text(request.to_string())).await.ok()?;
+    loop {
+        let mut reply = receive(owner).await?;
+        if reply["id"] == id {
+            return (reply["ok"] == true).then(|| reply["result"].take());
+        }
+    }
+}
+
+/// A stable reference distinguishes equally named devices.
+fn work_device(name: &str, key: &str) -> String {
+    let short = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, key.as_bytes())
+        .simple()
+        .to_string();
+    format!("{} ({})", crate::linked::plain(name, 64), &short[..12])
+}
+
+impl Remote {
+    pub(super) fn work_binding(&self, key: &str) -> Option<WorkOwner> {
+        let (_, list, me) = self.membership()?;
+        Some(WorkOwner {
+            key: key.into(),
+            root: list.root().into(),
+            local: list.trusts(&me)?.admission.clone(),
+            target: me,
+            admission: list.trusts(key)?.admission.clone(),
+        })
+    }
+
+    pub(crate) fn local_work_setter(&self) -> String {
+        work_device(&desktop_name(), &self.status_desktop_id())
     }
 }

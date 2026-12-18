@@ -27,10 +27,8 @@ mod relay;
 mod sealed;
 mod served;
 mod server;
-mod space_admission;
 mod space_members;
 mod space_relay;
-mod space_sync;
 pub(crate) mod tags;
 mod v2;
 mod viewer_files;
@@ -244,7 +242,6 @@ struct Live {
     saved: Saved,
     endpoints: Vec<String>,
     sealed_pairing: Option<v2::Window>,
-    space_admissions: Vec<space_admission::Admission>,
     cancel: CancellationToken,
     devices: HashMap<String, CancellationToken>,
     error: Option<String>,
@@ -823,7 +820,6 @@ impl Remote {
                 saved,
                 endpoints: Vec::new(),
                 sealed_pairing: None,
-                space_admissions: Vec::new(),
                 cancel: CancellationToken::new(),
                 devices: HashMap::new(),
                 error: None,
@@ -1224,9 +1220,6 @@ impl Remote {
             s.error = Some(error.clone());
             return Err(error);
         }
-        // The revoked device may have been the desktop that requested an
-        // invitation. Close these too; a remaining owner can request afresh.
-        s.space_admissions.clear();
         s.sealed_pairing = None;
         drop(s);
         Ok(self.status())

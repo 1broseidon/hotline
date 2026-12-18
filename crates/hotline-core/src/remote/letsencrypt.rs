@@ -92,6 +92,9 @@ pub const CERTIFICATE: &str = "certificate.pem";
 /// The last try's failure, while there is one, for `hotline status`, and
 /// when to try again, for the next start.
 const RENEWAL: &str = "renewal.json";
+/// What renewal information last said for the certificate held, and when it
+/// may be asked again: kept across restarts so a Retry-After it gave holds.
+const ARI: &str = "ari.json";
 /// What the running server serves, for `hotline status`.
 pub(super) const SERVED: &str = "served.json";
 /// The ACME account: its URL and its private key.
@@ -613,6 +616,51 @@ pub struct Renewal {
     /// after a restart.
     #[serde(default)]
     pub failures: u32,
+    /// Whether what failed was setting up the account, before any order:
+    /// its retry sets the account up again and orders nothing by itself.
+    #[serde(default)]
+    pub setup: bool,
+}
+
+/// What renewal information last said for one certificate, as kept in
+/// `ari.json`: its window, if it gave one, and when it may be asked again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Asked {
+    /// [`Held::serial`] of the certificate it was asked about.
+    certificate: String,
+    /// The window's start and end, RFC 3339.
+    window: Option<(String, String)>,
+    /// Not asked again before this, RFC 3339.
+    next: String,
+}
+
+impl Asked {
+    fn new(certificate: &str, window: Option<(SystemTime, SystemTime)>, next: SystemTime) -> Self {
+        let text = |at: SystemTime| chrono::DateTime::<chrono::Utc>::from(at).to_rfc3339();
+        Self {
+            certificate: certificate.into(),
+            window: window.map(|(start, end)| (text(start), text(end))),
+            next: text(next),
+        }
+    }
+
+    fn window(&self) -> Option<(SystemTime, SystemTime)> {
+        let (start, end) = self.window.as_ref()?;
+        Some((parse_time(start)?, parse_time(end)?))
+    }
+
+    /// When it may be asked again; at once when that cannot be read, and
+    /// never further off than [`RECHECK`]'s longest, whatever the file says.
+    fn next(&self) -> SystemTime {
+        let now = SystemTime::now();
+        parse_time(&self.next).map_or(now, |next| next.min(now + RECHECK.1.max(LONGEST_HINT)))
+    }
+}
+
+fn parse_time(text: &str) -> Option<SystemTime> {
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(SystemTime::from)
 }
 
 /// The failure the desk running in `root` last had, or none while its
@@ -654,6 +702,9 @@ struct Held {
     id: Option<CertificateIdentifier<'static>>,
     /// When this desk received it: when it wrote the file it keeps it in.
     received: Option<SystemTime>,
+    /// Which certificate it is: its serial number and end, in hex and
+    /// seconds, to keep what renewal information said for it alone.
+    serial: String,
 }
 
 impl Held {
@@ -680,6 +731,11 @@ impl Held {
             not_after: certificate::at(validity.not_after.timestamp()),
             id,
             received: None,
+            serial: format!(
+                "{}/{}",
+                hex::encode(parsed.tbs_certificate.raw_serial()),
+                validity.not_after.timestamp()
+            ),
         })
     }
 
@@ -717,6 +773,9 @@ struct Schedule {
     failures: u32,
     /// When a failed try is made again.
     retry: Option<SystemTime>,
+    /// Whether that try is setting up the account, which orders nothing:
+    /// once it works, the certificate held is scheduled as before.
+    setting_up: bool,
     /// The failure last logged, so the same one is not logged on every try.
     said: Option<Failure>,
     /// Where in ARI's window this certificate is renewed, from 0 to 1: chosen
@@ -731,6 +790,7 @@ impl Schedule {
         Self {
             failures: 0,
             retry: None,
+            setting_up: false,
             said: None,
             pick,
             fresh,
@@ -746,6 +806,7 @@ impl Schedule {
             return schedule;
         };
         schedule.failures = renewal.failures;
+        schedule.setting_up = renewal.setup;
         schedule.retry = chrono::DateTime::parse_from_rfc3339(&renewal.retry)
             .ok()
             .map(SystemTime::from)
@@ -754,24 +815,29 @@ impl Schedule {
         schedule
     }
 
-    /// When the next try is due: at once with no certificate in hand, at its
-    /// retry time after a failure, else inside ARI's window where it is safe,
-    /// or at half the certificate's life without one; never before
-    /// [`Self::fresh`] has passed from the certificate's notBefore or from
-    /// when this desk received it, so one dated back into its window, or
-    /// past half its life, is not ordered again at once.
+    /// When the next order is due: at once with no certificate in hand, at
+    /// its retry time after a failed one, else inside ARI's window where it
+    /// is safe, or at half the certificate's life without one; with a
+    /// certificate in hand, retries included, never before [`Self::fresh`]
+    /// has passed from its notBefore or from when this desk received it, so
+    /// one dated back into its window, or past half its life, is not ordered
+    /// again at once. A retry of setting up the account is not an order, and
+    /// is waited for by the caller.
     fn due(
         &self,
         now: SystemTime,
         held: Option<&Held>,
         window: Option<(SystemTime, SystemTime)>,
     ) -> SystemTime {
-        if let Some(retry) = self.retry {
-            return retry;
-        }
         let Some(held) = held else {
-            return now;
+            return self.retry.unwrap_or(now);
         };
+        let held_since = held
+            .received
+            .map_or(held.not_before, |received| received.max(held.not_before));
+        if let Some(retry) = self.retry.filter(|_| !self.setting_up) {
+            return retry.max(held_since + self.fresh);
+        }
         let (start, end) = window
             .and_then(|window| held.safe_window(window))
             .unwrap_or_else(|| {
@@ -787,9 +853,6 @@ impl Schedule {
                 .duration_since(start)
                 .unwrap_or_default()
                 .mul_f64(self.pick);
-        let held_since = held
-            .received
-            .map_or(held.not_before, |received| received.max(held.not_before));
         due.max(held_since + self.fresh)
     }
 
@@ -822,6 +885,16 @@ impl Schedule {
 
     fn succeeded(&mut self, pick: f64) {
         *self = Self::new(pick, self.fresh);
+    }
+
+    /// Setting up the account worked again: its retry is done, and the
+    /// certificate held is scheduled as before; the failures so far still
+    /// count towards the next wait.
+    fn set_up(&mut self) {
+        if self.setting_up {
+            self.setting_up = false;
+            self.retry = None;
+        }
     }
 }
 
@@ -1103,60 +1176,87 @@ impl Renewer {
         );
         let mut account = None;
         let mut ari_said = false;
-        // The last window ARI gave, and for which certificate (its dates):
-        // kept to when asking again fails, so an early renewal it asked for
-        // is not forgotten.
-        let mut known: Option<((SystemTime, SystemTime), (SystemTime, SystemTime))> = None;
+        // What renewal information last said, for which certificate, and when
+        // it may be asked again: kept to until then, across restarts too, so
+        // its Retry-After holds and an early window it gave is not forgotten.
+        let mut asked = read_kept(&self.dir.join(ARI), KEPT_LIMIT, true)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Asked>(&bytes).ok());
         loop {
             let now = SystemTime::now();
             let held = self.held(now);
+            // A retry of setting up the account is waited for and made
+            // again; it orders nothing by itself.
+            if schedule.setting_up
+                && let Some(retry) = schedule.retry.filter(|retry| *retry > now)
+            {
+                let wait = retry.duration_since(now).unwrap_or_default();
+                tokio::select! {
+                    () = cancel.cancelled() => return,
+                    () = tokio::time::sleep(wait) => continue,
+                }
+            }
+            if held.as_ref().is_some_and(|held| held.id.is_some())
+                && (account.is_none() || schedule.setting_up)
+            {
+                let ready = tokio::select! {
+                    () = cancel.cancelled() => return,
+                    ready = self.set_up(&mut account) => ready,
+                };
+                if let Err(failure) = ready {
+                    self.failed(&mut schedule, failure, true);
+                    continue;
+                }
+                if schedule.setting_up {
+                    schedule.set_up();
+                    self.forget_failure();
+                }
+            }
             let mut recheck = None;
             let window = match (&held, schedule.retry) {
-                (Some(held), None) => {
-                    let dates = (held.not_before, held.not_after);
-                    let remembered = known
-                        .filter(|(for_dates, _)| *for_dates == dates)
-                        .map(|(_, window)| window);
-                    // The account first, if there is none yet: a failure to
-                    // set it up is a failed try, backed off and kept like
-                    // one, never asked again at once by the order after it.
-                    let ready = if account.is_none() && held.id.is_some() {
-                        tokio::select! {
-                            () = cancel.cancelled() => return,
-                            ready = self.set_up(&mut account) => ready,
+                (Some(held), None) if held.id.is_some() => {
+                    let known = asked
+                        .as_ref()
+                        .filter(|asked| asked.certificate == held.serial);
+                    match known.map(|known| (known.next(), known.window())) {
+                        // Not to be asked again yet: what it said last holds.
+                        Some((next, window)) if next > now => {
+                            recheck = Some(next);
+                            window
                         }
-                    } else {
-                        Ok(())
-                    };
-                    if let Err(failure) = ready {
-                        self.failed(&mut schedule, failure);
-                        continue;
-                    }
-                    match tokio::select! {
-                        () = cancel.cancelled() => return,
-                        asked = self.renewal_window(&mut account, held) => asked,
-                    } {
-                        Ok(Some((window, again))) => {
-                            ari_said = false;
-                            known = Some((dates, window));
-                            recheck = Some(now + again.clamp(RECHECK.0, RECHECK.1));
-                            Some(window)
-                        }
-                        Ok(None) => None,
-                        Err(failure) => {
-                            // ARI's own Retry-After, if it gave one, is when
-                            // to ask it again, and is no order's business.
-                            let hint = lock(&self.hint).take();
-                            let why = failure.detail;
-                            if !ari_said {
-                                eprintln!(
-                                    "[remote] Let's Encrypt: its renewal information could not be read ({why}); keeping to the window it gave last, or half the certificate's life, and asking again within the hour"
-                                );
-                                ari_said = true;
-                            }
-                            let again = now + RECHECK.0;
-                            recheck = Some(hint.map_or(again, |hint| hint.max(again)));
-                            remembered
+                        _ => {
+                            let remembered = known.and_then(Asked::window);
+                            let answer = tokio::select! {
+                                () = cancel.cancelled() => return,
+                                answer = self.renewal_window(&mut account, held) => answer,
+                            };
+                            let (window, next) = match answer {
+                                Ok(Some((window, again))) => {
+                                    ari_said = false;
+                                    (Some(window), now + again.clamp(RECHECK.0, RECHECK.1))
+                                }
+                                Ok(None) => (None, now + RECHECK.1),
+                                Err(failure) => {
+                                    // ARI's own Retry-After, if it gave one,
+                                    // is when to ask it again, and is no
+                                    // order's business.
+                                    let hint = lock(&self.hint).take();
+                                    if !ari_said {
+                                        eprintln!(
+                                            "[remote] Let's Encrypt: its renewal information could not be read ({}); keeping to the window it gave last, or half the certificate's life, and asking again within the hour or when it said",
+                                            failure.detail
+                                        );
+                                        ari_said = true;
+                                    }
+                                    let again = now + RECHECK.0;
+                                    (remembered, hint.map_or(again, |hint| hint.max(again)))
+                                }
+                            };
+                            let now_asked = Asked::new(&held.serial, window, next);
+                            self.keep_asked(&now_asked);
+                            asked = Some(now_asked);
+                            recheck = Some(next);
+                            window
                         }
                     }
                 }
@@ -1178,22 +1278,43 @@ impl Renewer {
             match tried {
                 Ok(until) => {
                     schedule.succeeded(random_fraction());
-                    known = None;
-                    match fs::remove_file(self.dir.join(RENEWAL)) {
-                        Err(error) if error.kind() != io::ErrorKind::NotFound => eprintln!(
-                            "[remote] Let's Encrypt: the old failure in {} could not be removed ({error}); hotline status may still show it",
-                            self.dir.join(RENEWAL).display()
-                        ),
-                        _ => {}
-                    }
+                    self.forget_failure();
                     eprintln!(
                         "[remote] Let's Encrypt: new certificate for {}, valid until {}; serving it to new connections",
                         self.name.text(),
                         chrono::DateTime::<chrono::Utc>::from(until).to_rfc3339()
                     );
                 }
-                Err(failure) => self.failed(&mut schedule, failure),
+                Err(failure) => self.failed(&mut schedule, failure, false),
             }
+        }
+    }
+
+    /// Removes the failure kept in renewal.json, once it is over.
+    fn forget_failure(&self) {
+        let path = self.dir.join(RENEWAL);
+        if let Err(error) = fs::remove_file(&path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "[remote] Let's Encrypt: the old failure in {} could not be removed ({error}); hotline status may still show it",
+                path.display()
+            );
+        }
+    }
+
+    /// Keeps what renewal information said in ari.json, saying so in the
+    /// log when it cannot.
+    fn keep_asked(&self, asked: &Asked) {
+        let path = self.dir.join(ARI);
+        let written = serde_json::to_vec(asked)
+            .map_err(io::Error::other)
+            .and_then(|bytes| atomic_write(&path, &bytes));
+        if let Err(error) = written {
+            eprintln!(
+                "[remote] Let's Encrypt: what its renewal information said could not be kept in {} ({error}); a restart may ask it again sooner",
+                path.display()
+            );
         }
     }
 
@@ -1209,10 +1330,11 @@ impl Renewer {
     /// A try, or the account it needs, failed: when to try again, with
     /// Let's Encrypt's Retry-After if it gave one, logged when the failure
     /// is new and kept in renewal.json so a restart waits as long.
-    fn failed(&self, schedule: &mut Schedule, failure: Failure) {
+    fn failed(&self, schedule: &mut Schedule, failure: Failure, setup: bool) {
         let now = SystemTime::now();
         let hint = lock(&self.hint).take();
         let new = schedule.failed(&failure, now, random_fraction(), hint);
+        schedule.setting_up = setup;
         let retry = schedule.retry.unwrap_or(now);
         let retry = chrono::DateTime::<chrono::Utc>::from(retry).to_rfc3339();
         if new {
@@ -1226,6 +1348,7 @@ impl Renewer {
             check: failure.check.into(),
             retry,
             failures: schedule.failures,
+            setup,
         };
         let path = self.dir.join(RENEWAL);
         let written = serde_json::to_vec(&renewal)
@@ -1484,8 +1607,9 @@ impl Renewer {
     /// PEM no larger than the desk ever reads back ([`certificate::PEM_LIMIT`]),
     /// once the key goes with the first certificate, it is valid `now`, it
     /// names the public URL's host and nothing else, and the chain leads to
-    /// a trusted root for that host. Anything else in the answer, a key
-    /// above all, is refused rather than kept.
+    /// a trusted root for that host. Only certificates are kept: an answer
+    /// with a key in it, or another block the PEM reader knows, is refused;
+    /// a block with a label it does not know is skipped, and never kept.
     fn issued(&self, chain: &str, key: &str, now: SystemTime) -> Result<(Vec<u8>, Held), String> {
         let mut certificates = Vec::new();
         let mut rest = chain.as_bytes();

@@ -237,7 +237,13 @@ async fn a_served_desk_gets_its_own_certificate_for_its_address_over_tls_alpn() 
         "{status}: {}",
         set.text().await.unwrap()
     );
+    // The desk keeps to when renewal information said to ask again (an hour
+    // at least), across restarts too; its record goes, as if that hour had
+    // passed, so the restarted desk asks now.
+    let asked = root.path().join("letsencrypt").join("ari.json");
+    until("renewal information asked and kept", || asked.exists()).await;
     remote.configure(false, &listen.to_string()).await.unwrap();
+    std::fs::remove_file(&asked).unwrap();
     remote.configure(true, &listen.to_string()).await.unwrap();
     until(
         "the desk renews inside the window its renewal information gave",

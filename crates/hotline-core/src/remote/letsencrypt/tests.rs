@@ -256,6 +256,7 @@ fn held(from: SystemTime, hours: u64) -> Held {
         not_after: from + Duration::from_hours(hours),
         id: None,
         received: None,
+        serial: String::new(),
     }
 }
 
@@ -396,6 +397,16 @@ fn an_unsafe_window_is_set_aside_and_a_certificate_just_issued_is_never_ordered_
     backdated.received = Some(now);
     assert_eq!(fresh.due(now, Some(&backdated), None), now + hours(2));
     assert_eq!(fresh.due(now, Some(&backdated), Some(open)), now + hours(2));
+    // A retry is held to it too.
+    let mut retrying = Schedule::new(0.5, hours(2));
+    retrying.retry = Some(now + Duration::from_mins(5));
+    assert_eq!(retrying.due(now, Some(&arrived), None), now + hours(2));
+    // A retry of setting up the account is no order: the certificate is
+    // due when it would be without it.
+    retrying.setting_up = true;
+    assert_eq!(retrying.due(now, Some(&arrived), None), now + hours(80));
+    retrying.set_up();
+    assert_eq!(retrying.retry, None);
 }
 
 #[test]
@@ -407,6 +418,7 @@ fn a_retry_time_and_the_failures_before_it_outlast_a_restart() {
         check: BY_ITSELF.into(),
         retry,
         failures,
+        setup: false,
     };
     let later = now + Duration::from_hours(3);
     let restored = Schedule::restore(Some(&renewal(at(later), 4)), now, 0.5, Duration::ZERO);
@@ -613,6 +625,7 @@ fn status_reads_the_last_failure_until_a_renewal_clears_it() {
         check: CHECK_PORT.into(),
         retry: "2026-12-17T15:00:00+00:00".into(),
         failures: 1,
+        setup: false,
     };
     fs::write(
         root.path().join(DIRECTORY).join(RENEWAL),
@@ -672,6 +685,8 @@ mod fake {
         pub account_limited: Option<u64>,
         /// ARI answers this many times, then fails with a server error.
         pub ari_answers: Option<usize>,
+        /// ARI is rate limited, with a Retry-After of six hours.
+        pub ari_limited: bool,
         /// Every answer's Retry-After, whatever it would have been.
         pub retry_after: Option<&'static str>,
         /// The nth order (from 0), and whether it names what it replaces.
@@ -726,6 +741,7 @@ mod fake {
                 endless_directory: false,
                 account_limited: None,
                 ari_answers: None,
+                ari_limited: false,
                 retry_after: None,
                 refuse: Box::new(|_, _| None),
                 issue,
@@ -794,7 +810,7 @@ mod fake {
                         "newAccount": format!("{BASE}/account"),
                         "newOrder": format!("{BASE}/order"),
                     });
-                    if self.ari.is_some() || self.stall_ari {
+                    if self.ari.is_some() || self.stall_ari || self.ari_limited {
                         directory["renewalInfo"] = format!("{BASE}/ari").into();
                     }
                     json(200, &directory, &[])
@@ -920,6 +936,17 @@ mod fake {
                     lock(&self.log).push("ari".into());
                     if self.stall_ari {
                         return Step::Stall;
+                    }
+                    if self.ari_limited {
+                        return json(
+                            429,
+                            &serde_json::json!({
+                                "type": "urn:ietf:params:acme:error:rateLimited",
+                                "detail": "too many renewal information requests",
+                                "status": 429,
+                            }),
+                            &[("Retry-After", "21600".into())],
+                        );
                     }
                     if self.ari_answers.is_some_and(|answers| asked >= answers) {
                         return json(
@@ -1631,14 +1658,38 @@ async fn an_account_that_cannot_be_set_up_is_a_failed_try_and_waits_like_one() {
     assert_eq!(fake.asked("newOrder"), 0, "{:?}", lock(&fake.log));
     let renewal: Renewal = serde_json::from_slice(&fs::read(&renewal_path).unwrap()).unwrap();
     assert_eq!(renewal.failures, 1);
+    assert!(renewal.setup, "{renewal:?}");
     let retry = SystemTime::from(chrono::DateTime::parse_from_rfc3339(&renewal.retry).unwrap());
     assert!(retry >= started + Duration::from_secs(3599), "{renewal:?}");
 }
 
 #[tokio::test]
-async fn an_early_window_is_kept_to_when_asking_again_fails() {
-    // ARI asks for a renewal in a few seconds, long before half the
-    // certificate's life, then fails when asked again at that time.
+async fn when_to_ask_renewal_information_again_holds_across_a_wake_and_a_restart() {
+    // Rate limited with six hours to wait, and the certificate due by half
+    // its life in two seconds: ordered then, without asking again first.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Arc::new(Ca::new());
+    let issuing = ca.clone();
+    let mut fake = Fake::new(Box::new(move |key| {
+        issuing.certify(key, &[HOST], hour_ago(), 160)
+    }));
+    fake.ari_limited = true;
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    keep_good(
+        &mut renewer,
+        &ca,
+        SystemTime::now() - Duration::from_hours(80) + Duration::from_secs(2),
+    );
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("a renewal at half its life", || fake.asked("newOrder") == 1).await;
+    cancel.cancel();
+    running.await.unwrap();
+    assert_eq!(fake.asked("ari"), 1, "{:?}", lock(&fake.log));
+
+    // An early window it gave is kept to across a restart, and it is not
+    // asked again before its Retry-After (six hours) to do so.
     let root = tempfile::tempdir().unwrap();
     let ca = Arc::new(Ca::new());
     let issuing = ca.clone();
@@ -1647,17 +1698,58 @@ async fn an_early_window_is_kept_to_when_asking_again_fails() {
     }));
     let soon = SystemTime::now() + Duration::from_secs(2);
     fake.ari = Some((soon, soon + Duration::from_millis(500)));
-    fake.ari_answers = Some(1);
     let fake = Arc::new(fake);
     let mut renewer = fake::renewer(root.path(), &fake);
     keep_good(&mut renewer, &ca, hour_ago());
     let cancel = CancellationToken::new();
     let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("renewal information asked", || fake.asked("ari") == 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    cancel.cancel();
+    running.await.unwrap();
+    assert_eq!(fake.asked("newOrder"), 0);
+    let mut restarted = fake::renewer(root.path(), &fake);
+    ca.trusted_by(&mut restarted);
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(restarted.run(cancel.clone()));
     until("a renewal in the window ARI gave", || {
         fake.asked("newOrder") == 1
     })
     .await;
     cancel.cancel();
     running.await.unwrap();
-    assert!(fake.asked("ari") >= 2, "{:?}", lock(&fake.log));
+    assert_eq!(fake.asked("ari"), 1, "{:?}", lock(&fake.log));
+}
+
+#[tokio::test]
+async fn an_account_set_up_again_goes_back_to_the_schedule_and_orders_nothing_early() {
+    // A restart after setting up the account failed, its retry a second
+    // away, with a certificate months from due.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Ca::new();
+    let mut fake = Fake::new(Box::new(|_| panic!("nothing is due")));
+    let far = SystemTime::now() + Duration::from_hours(100);
+    fake.ari = Some((far, far + Duration::from_hours(1)));
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    keep_good(&mut renewer, &ca, hour_ago());
+    let renewal_path = renewer.dir.join(RENEWAL);
+    let at = |time: SystemTime| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339();
+    let record = Renewal {
+        problem: "Let's Encrypt's rate limit was reached".into(),
+        check: BY_ITSELF.into(),
+        retry: at(SystemTime::now() + Duration::from_secs(1)),
+        failures: 1,
+        setup: true,
+    };
+    atomic_write(&renewal_path, &serde_json::to_vec(&record).unwrap()).unwrap();
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("the account set up again", || !renewal_path.exists()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    cancel.cancel();
+    running.await.unwrap();
+    assert_eq!(fake.asked("newAccount"), 1, "{:?}", lock(&fake.log));
+    assert_eq!(fake.asked("ari"), 1, "{:?}", lock(&fake.log));
+    assert_eq!(fake.asked("newOrder"), 0, "{:?}", lock(&fake.log));
 }

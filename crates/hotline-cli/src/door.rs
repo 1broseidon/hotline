@@ -541,6 +541,7 @@ mod tests {
             check: "Check that TCP port 443 is open to the internet.".into(),
             retry: "2026-12-17T15:04:05+00:00".into(),
             failures: 2,
+            setup: false,
         };
         fs::write(
             dir.join("renewal.json"),

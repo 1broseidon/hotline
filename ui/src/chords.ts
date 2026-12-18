@@ -24,7 +24,7 @@ function mod(key: string): string {
 }
 
 export const CHORD_GROUPS = [
-	{ id: "room", title: "Room" },
+	{ id: "room", title: "Desk" },
 	{ id: "conversation", title: "Conversation" },
 	{ id: "panes", title: "Panes" },
 	{ id: "anywhere", title: "Anywhere on this computer" },

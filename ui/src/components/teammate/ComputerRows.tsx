@@ -388,7 +388,7 @@ export function ComputerRows({
 							<input
 								id="edit-computer-image"
 								className="field font-mono text-sm"
-								placeholder="Room default"
+								placeholder="Desk default"
 								autoComplete="off"
 								spellCheck={false}
 								disabled={disabled}

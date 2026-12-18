@@ -1143,8 +1143,8 @@ main --server --version {version} {"--yes" if yes else ""} {args}
             "PROMPT Public address the tunnel or proxy serves [https://5.6.7.8]",
             "PROMPT Listen on [127.0.0.1:9443]",
             "PROMPT Install Node.js now? y/n [y]"])
-        self.assertIn("\nThe tunnel or proxy reaches the server on this machine, at 127.0.0.1, which nothing\n"
-                      "else can; for one on another machine, give this machine's own address.\n", out)
+        self.assertIn("\nA tunnel or proxy on this machine reaches the server at 127.0.0.1, which the internet\n"
+                      "cannot; for one on another machine, give this machine's own address instead.\n", out)
         self.assertEqual(self.exec_start(), [
             "ExecStart=/usr/local/bin/hotline serve --store file --listen 127.0.0.1:9443 --public-url https://desk.hotline-test.net --tls self"])
         self.assertNotIn(self.CAPABILITY, self.unit.read_text())
@@ -1179,6 +1179,8 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.address_run(f"--reach direct {self.PRIVATE}", choose="3", version=self.CLEARS)
         self.assertEqual(self.choose_prompts(), [])
         # Refused before any change: a bad value, --letsencrypt with another way, and a re-run.
+        installed = self.unit.read_text()
+        self.unit.unlink()
         for args, said in (("--reach vpn", "--reach needs direct, proxy or private"),
                            (f"--reach proxy --letsencrypt {self.BUILTIN}",
                             "--letsencrypt is for a server phones and other desks reach directly, not with --reach proxy"),
@@ -1187,11 +1189,46 @@ main --server --version {version} {"--yes" if yes else ""} {args}
             out = self.server_run(args, hotline_exists=True, success=False, version=self.CLEARS)
             self.assertIn(said, out)
             self.assertEqual(self.actions(), [], args)
-        installed = self.unit.read_text()
+            self.assertFalse(self.unit.exists(), args)
+        self.unit.write_text(installed)
         out = self.server_run("--reach proxy", hotline_exists=True, success=False, version=self.CLEARS)
         self.assertIn("--reach is for a first install", out)
         self.assertEqual(self.unit.read_text(), installed)
         self.assertFalse([a for a in self.actions() if "restart" in a], self.actions())
+        # Even on a server already up to date, which would otherwise say so and stop.
+        self.server_install(self.CLEARS)
+        self.unit.write_text(installed)
+        out = self.run_shell(f"main --server --version {self.CLEARS} --yes --reach private", success=False)
+        self.assertIn("--reach is for a first install", out)
+        self.assertNotIn("Already up to date", out)
+        self.assertEqual(self.actions(), [])
+
+    def test_letsencrypt_with_an_answer_other_than_directly_is_refused_before_any_change(self):
+        # The flag says yes before the question is answered: answering 2 or 3 takes it back.
+        self.certbot()
+        for choose, reach in (("2", "proxy"), ("3", "private")):
+            self.log.unlink(missing_ok=True)
+            out = self.address_run("--letsencrypt --listen 10.0.0.5:443 --public-url https://5.6.7.8", [""],
+                                   choose=choose, version=self.CLEARS, yes=False, success=False)
+            self.assertIn("PROMPT Choose 1, 2 or 3 [1]", self.actions())
+            self.assertIn("--letsencrypt is for a server phones and other desks reach directly, not with --reach "
+                          f"{reach}, where it keeps its own certificate", out)
+            self.assertFalse(self.unit.exists(), choose)
+            self.assertFalse(self.binary.exists(), choose)
+            self.assertEqual([a for a in self.actions() if not a.startswith("PROMPT")], [], choose)
+            for unsaid in ("Subscriber", "open TCP port 443", "sudo ufw", "No port needs opening"):
+                self.assertNotIn(unsaid, out)
+            self.assertEqual(self.certbot_calls(), [])
+
+    def test_a_proxy_on_another_machine_is_told_to_trust_the_certificate_and_have_the_port_alone(self):
+        out = self.server_run("--reach proxy --listen 10.0.0.5:9443 --public-url https://desk.hotline-test.net",
+                              version=self.CLEARS)
+        self.assertTrue(self.exec_start()[0].endswith(" --tls self"))
+        self.assertIn("\nPoint the proxy at https://10.0.0.5:9443: it must connect over HTTPS and trust\n"
+                      "the server's own certificate alone, not skip the check. Open that port to the\n"
+                      "proxy's machine and nothing else.\n", out)
+        self.assertNotIn("No port needs opening", out)
+        self.assertNotIn("Open the port for your phones", out)
 
     # -- Let's Encrypt from the server itself, on port 443 ----------------------
 

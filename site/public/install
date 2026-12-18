@@ -918,8 +918,10 @@ typed_host() {
 # the public URL suggests, and without one the address decides. Only the
 # public URL is looked at: a cloud machine listens on a private address with
 # a public one mapped to it. A private address is said to work only on this
-# network, on a re-run too, which asks nothing.
+# network, on a re-run too, which asks nothing. $chosen says whether a flag or
+# an answer chose the reach, not the address alone.
 choose_reach() {
+    chosen=$reach
     host=$(url_host "$public_url")
     suggested=direct
     [ "$(address_kind "$host")" != private ] || suggested=private
@@ -953,6 +955,7 @@ choose_reach() {
             2) reach=proxy ;;
             3) reach=private ;;
         esac
+        chosen=$reach
         [ -z "$reach" ] || break
         [ "$attempt" = first ] || fail "$answer is not 1, 2 or 3, so nothing was changed"
         say "$answer is not 1, 2 or 3; try again, or press Enter for $number."
@@ -1255,6 +1258,25 @@ leave() {
     exit "$1"
 }
 
+# What the tunnel or proxy a first install goes through is to do: connect to
+# the desk at $serve_listen over HTTPS. On loopback it accepts the server's
+# own certificate and no port opens; from another machine it trusts that
+# certificate alone rather than skip the check, and only it reaches the port.
+proxy_closing() {
+    say ""
+    case "$serve_listen" in
+        127.* | "[::1]":*)
+            say "Point the tunnel or proxy at https://$serve_listen: it must connect over HTTPS and"
+            say "accept the server's own certificate. No port needs opening."
+            ;;
+        *)
+            say "Point the proxy at https://$serve_listen: it must connect over HTTPS and trust"
+            say "the server's own certificate alone, not skip the check. Open that port to the"
+            say "proxy's machine and nothing else."
+            ;;
+    esac
+}
+
 server() {
     [ "$(uname -s)" = Linux ] || fail "the server install is for Linux with systemd; see https://hotline.dev/docs/server/"
     command -v systemctl >/dev/null 2>&1 || fail "the server install needs systemd; see https://hotline.dev/docs/server/install/"
@@ -1301,8 +1323,6 @@ server() {
     elif [ -z "$fresh" ] && [ -n "$run_as" ]; then
         fail "the desk is already installed and runs as $desk; --user is for a first install (see https://hotline.dev/docs/server/ to move one)"
     fi
-    [ -n "$fresh" ] || [ -z "$reach" ] ||
-        fail "--reach is for a first install; an installed server changes with --listen, --public-url, --letsencrypt and --no-letsencrypt (see https://hotline.dev/docs/server/install/)"
     if [ -n "$run_user" ]; then
         run_home=$(getent passwd "$run_user" | cut -d: -f6)
         run_group=$(id -gn "$run_user")
@@ -1368,13 +1388,19 @@ server() {
             public_url=$(canonical url "$answer") || fail "$answer is not an https:// address with a hostname or IP address, like https://desk.example.com"
         fi
         choose_reach
+        # Once the reach is chosen, by flag or answer, --letsencrypt is only
+        # for a server reached directly; where the address alone decides, a
+        # private one says why it keeps its own (choose_certificate). A re-run
+        # chooses none, and may move to it.
+        [ "$letsencrypt" != yes ] || [ -z "$chosen" ] || [ "$reach" = direct ] ||
+            fail "--letsencrypt is for a server phones and other desks reach directly, not with --reach $reach, where it keeps its own certificate"
         if [ -z "$listen" ]; then
             suggest=${guess:-127.0.0.1}:$listen_port
             if [ "$reach" = proxy ]; then
                 suggest=127.0.0.1:9443
                 say ""
-                say "The tunnel or proxy reaches the server on this machine, at 127.0.0.1, which nothing"
-                say "else can; for one on another machine, give this machine's own address."
+                say "A tunnel or proxy on this machine reaches the server at 127.0.0.1, which the internet"
+                say "cannot; for one on another machine, give this machine's own address instead."
             fi
             ask "Listen on" "$suggest"
             listen=$(canonical listen "$answer") || fail "$answer is not an IP address of this machine and a port, like 203.0.113.5:443"
@@ -1549,9 +1575,7 @@ server() {
     fi
     if [ -n "$relay" ]; then
         if [ "$reach" = proxy ]; then
-            say ""
-            say "Point the tunnel or proxy at https://$serve_listen: it must connect over HTTPS and"
-            say "accept the server's own certificate. No port needs opening."
+            proxy_closing
         elif [ -z "$builtin" ]; then
             say "Open the port for your desktop and phones and nothing else."
         fi
@@ -1566,9 +1590,7 @@ server() {
         return
     fi
     if [ "$reach" = proxy ]; then
-        say ""
-        say "Point the tunnel or proxy at https://$serve_listen: it must connect over HTTPS and"
-        say "accept the server's own certificate. No port needs opening."
+        proxy_closing
     elif [ -z "$builtin" ]; then
         say "Open the port for your phones and other desks and nothing else."
     fi
@@ -1656,8 +1678,9 @@ main() {
     if [ "$mode" = desktop ] && [ -n "$listen$public_url$reach$run_as$relay$browser$letsencrypt$node" ]; then
         fail "--relay, --listen, --public-url, --reach, --user, --browser, --letsencrypt and --node are for --server"
     fi
-    if [ "$letsencrypt" = yes ] && [ -n "$reach" ] && [ "$reach" != direct ]; then
-        fail "--letsencrypt is for a server phones and other desks reach directly, not with --reach $reach, where it keeps its own certificate"
+    # --reach is for a first install, refused before an up-to-date server returns.
+    if [ "$mode" = server ] && [ -n "$reach" ] && [ -f "$UNIT" ]; then
+        fail "--reach is for a first install; an installed server changes with --listen, --public-url, --letsencrypt and --no-letsencrypt (see https://hotline.dev/docs/server/install/)"
     fi
     if [ -n "$relay" ] && [ "$node" = yes ]; then
         fail "a relay runs no agents, so it needs no Node.js; leave out --node"

@@ -124,6 +124,98 @@ fn latest() -> Result<Version> {
     Ok(version)
 }
 
+/// Refuses to install a release under a unit it cannot run safely, before
+/// it replaces anything. `clears` is whether the release's binary carries
+/// [`crate::ambient::MARK`]. A release without it is put only under a unit
+/// that systemd says, as it has it loaded with its drop-ins, grants no
+/// ambient capability (`ambient`; none when systemd did not say, which is
+/// not taken for no grant), listens on no port below 1024 and does not run
+/// `--tls letsencrypt` (in `exec`, either form of each flag): it would pass
+/// such a grant on to every program teammates run, could not bind the port
+/// without one, or does not know the flag. A server moving to such a
+/// release moves to a port above 1023 first, on the release it has.
+#[cfg(any(target_os = "linux", test))]
+fn unit_allows(target: &Version, clears: bool, ambient: Option<&str>, exec: &str) -> Result<()> {
+    if clears {
+        return Ok(());
+    }
+    let first = format!(
+        "Nothing changed. Stay on this version, or first move the server to a port above 1023 on this one (run the installer again with --listen IP:9443), then install {target}"
+    );
+    let Some(ambient) = ambient else {
+        return Err(format!(
+            "systemd did not say whether this server's unit grants it an ambient capability, which Hotline {target} would pass on to every program teammates run. {first}"
+        ));
+    };
+    if !ambient.trim().is_empty() {
+        return Err(format!(
+            "this server's unit gives it {} as an ambient capability, and Hotline {target} would pass that on to every program teammates run; only a release that keeps it to itself may run under such a unit. {first}",
+            ambient.trim()
+        ));
+    }
+    let words: Vec<&str> = exec
+        .split(" ; ")
+        .find_map(|part| part.strip_prefix("argv[]="))
+        .unwrap_or(exec)
+        .split_whitespace()
+        .collect();
+    let value = |flag: &str| {
+        let joined = format!("{flag}=");
+        words.iter().enumerate().find_map(|(at, word)| {
+            if *word == flag {
+                words.get(at + 1).copied()
+            } else {
+                word.strip_prefix(joined.as_str())
+            }
+        })
+    };
+    if value("--tls") == Some("letsencrypt") {
+        return Err(format!(
+            "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline {target} cannot do. Nothing changed"
+        ));
+    }
+    let port = value("--listen")
+        .and_then(|listen| listen.rsplit_once(':'))
+        .map(|(_, port)| port.parse::<u16>());
+    match port {
+        Some(Ok(port)) if port >= 1024 => Ok(()),
+        Some(Ok(port)) => Err(format!(
+            "this server listens on port {port}, below 1024, which Hotline {target} could only bind with a grant it would pass on to every program teammates run. {first}"
+        )),
+        _ => Err(format!(
+            "this server's unit names no --listen port that can be read, so it cannot be told that Hotline {target} would not need a port below 1024. {first}"
+        )),
+    }
+}
+
+/// Whether the binary at `path` carries [`crate::ambient::MARK`], read in
+/// pieces that overlap by the mark's length so it is found across their
+/// edges.
+#[cfg(any(target_os = "linux", test))]
+fn carries_mark(path: &std::path::Path) -> Result<bool> {
+    use std::io::Read;
+    let mark = crate::ambient::MARK.as_bytes();
+    let unread = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut file = std::fs::File::open(path).map_err(unread)?;
+    let mut buffer = vec![0u8; 1 << 16];
+    let mut kept = 0;
+    loop {
+        let count = file.read(&mut buffer[kept..]).map_err(unread)?;
+        if count == 0 {
+            return Ok(false);
+        }
+        let filled = kept + count;
+        if buffer[..filled]
+            .windows(mark.len())
+            .any(|window| window == mark)
+        {
+            return Ok(true);
+        }
+        kept = (mark.len() - 1).min(filled);
+        buffer.copy_within(filled - kept..filled, 0);
+    }
+}
+
 fn should_update(current: &Version, target: &Version, explicit: bool) -> bool {
     // Build metadata does not change precedence. An automatic update can never downgrade.
     let order = target.cmp_precedence(current);
@@ -356,6 +448,14 @@ mod linux {
         verify_checksum(&archive, &sums, &asset)?;
         let staged = work.path().join("hotline.new");
         extract_binary(&archive, &format!("{stem}/hotline"), &staged)?;
+        // What the release can do is read from its binary, before anything
+        // is replaced.
+        unit_allows(
+            &target,
+            carries_mark(&staged)?,
+            before.ambient.as_deref(),
+            &before.exec,
+        )?;
         // The browser helper beside the binary goes first, so the desk that
         // restarts finds a helper of its own version. A release from before
         // there was one has none, and an installed one stays, unused.
@@ -484,6 +584,9 @@ mod linux {
         active: bool,
         pid: u32,
         exec: String,
+        /// The unit's AmbientCapabilities, as systemctl names them; none when
+        /// systemctl did not give the property at all.
+        ambient: Option<String>,
     }
 
     trait Service {
@@ -544,14 +647,22 @@ mod linux {
             .next()
             .unwrap_or(exec)
             .to_owned();
-        Ok(Snapshot { active, pid, exec })
+        let ambient = properties
+            .get("AmbientCapabilities")
+            .map(|value| (*value).to_owned());
+        Ok(Snapshot {
+            active,
+            pid,
+            exec,
+            ambient,
+        })
     }
 
     impl Service for SystemService {
         fn snapshot(&mut self) -> Result<Snapshot> {
             parse_snapshot(&systemctl(&[
                 "show",
-                "--property=LoadState,FragmentPath,NeedDaemonReload,ExecStart,ActiveState,SubState,MainPID",
+                "--property=LoadState,FragmentPath,NeedDaemonReload,ExecStart,ActiveState,SubState,MainPID,AmbientCapabilities",
             ])?)
         }
 
@@ -821,6 +932,7 @@ mod linux {
                     active,
                     pid: if active { 123 } else { 0 },
                     exec: BINARY.into(),
+                    ambient: Some(String::new()),
                 },
                 restarts: vec![],
                 results: VecDeque::new(),
@@ -998,6 +1110,19 @@ mod linux {
                 )
                 .is_err()
             );
+            // An ambient set systemd did not give is unknown, not empty.
+            let running = properties("active", "running", 123);
+            assert_eq!(parse_snapshot(&running).unwrap().ambient, None);
+            let said = |set: &str| {
+                parse_snapshot(&format!("{running}AmbientCapabilities={set}\n"))
+                    .unwrap()
+                    .ambient
+            };
+            assert_eq!(said(""), Some(String::new()));
+            assert_eq!(
+                said("cap_net_bind_service"),
+                Some("cap_net_bind_service".into())
+            );
         }
         #[test]
         fn room_discovery_respects_data_override() {
@@ -1083,6 +1208,104 @@ mod tests {
             assert!(options(&args).is_err(), "{args:?}");
         }
     }
+    #[test]
+    fn an_older_release_is_never_put_under_a_unit_it_cannot_run_safely() {
+        let low_port = Some("cap_net_bind_service");
+        let none = Some("");
+        let argv = |flags: &str| {
+            format!(
+                "{{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file {flags} ; ignore_errors=no"
+            )
+        };
+        let own = argv("--listen 10.0.0.5:443 --public-url https://203.0.113.5 --tls letsencrypt");
+        let own_high =
+            argv("--listen 10.0.0.5:9443 --tls=letsencrypt --public-url https://203.0.113.5");
+        let plain = argv("--listen 10.0.0.5:9443 --public-url https://203.0.113.5:9443");
+        let old = Version::new(0, 52, 1);
+        let refused = unit_allows(&old, false, low_port, &plain).unwrap_err();
+        assert!(refused.contains("every program teammates run"), "{refused}");
+        assert!(refused.contains("Nothing changed"), "{refused}");
+        // Any ambient grant, however the unit or a drop-in wrote it: systemd's
+        // loaded set is what a release would run with.
+        for granted in [
+            "CAP_NET_BIND_SERVICE",
+            "cap_net_raw cap_net_bind_service",
+            "cap_chown",
+        ] {
+            assert!(
+                unit_allows(&old, false, Some(granted), &plain).is_err(),
+                "{granted}"
+            );
+        }
+        // systemd not saying is not systemd saying there is none.
+        let refused = unit_allows(&old, false, None, &plain).unwrap_err();
+        assert!(refused.contains("did not say"), "{refused}");
+        for exec in [&own, &own_high] {
+            let refused = unit_allows(&old, false, none, exec).unwrap_err();
+            assert!(refused.contains("--tls letsencrypt"), "{refused}");
+        }
+        // A port below 1024 with no grant (in either form), or none to read.
+        for flags in [
+            "--listen 10.0.0.5:443",
+            "--listen=[2001:db8::5]:80",
+            "--public-url https://203.0.113.5",
+        ] {
+            assert!(
+                unit_allows(&old, false, none, &argv(flags)).is_err(),
+                "{flags}"
+            );
+        }
+        // An older release under a unit that needs none of it is as before.
+        assert_eq!(unit_allows(&old, false, none, &plain), Ok(()));
+        assert_eq!(
+            unit_allows(&old, false, none, &argv("--listen=[2001:db8::5]:9443")),
+            Ok(())
+        );
+        // A release whose binary carries the mark may have all of it, whatever its number.
+        for target in ["0.53.0-beta.8", "0.53.0", "0.54.1"] {
+            assert_eq!(
+                unit_allows(&parse_version(target).unwrap(), true, low_port, &own),
+                Ok(()),
+                "{target}"
+            );
+            assert_eq!(
+                unit_allows(&parse_version(target).unwrap(), true, None, &own),
+                Ok(()),
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_release_is_judged_by_the_mark_in_its_own_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = crate::ambient::MARK.as_bytes();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        // Across the edge of a piece read, and at the very end.
+        let mut across = vec![0x7f; (1 << 16) - 10];
+        across.extend_from_slice(mark);
+        across.extend(vec![0; 100_000]);
+        assert!(carries_mark(&write("across", &across)).unwrap());
+        let mut last = vec![1; 3 << 16];
+        last.extend_from_slice(mark);
+        assert!(carries_mark(&write("last", &last)).unwrap());
+        // An older binary has none, nor one with only part of it.
+        let mut part = vec![2; 200_000];
+        part.extend_from_slice(&mark[..mark.len() - 1]);
+        assert!(!carries_mark(&write("part", &part)).unwrap());
+        assert!(!carries_mark(&write("empty", b"")).unwrap());
+        // This file's MARK is the installer's, byte for byte.
+        let installer = include_str!("../../../site/public/install");
+        assert!(
+            installer.contains(crate::ambient::MARK),
+            "site/public/install looks for another mark"
+        );
+    }
+
     #[test]
     fn semantic_versions_never_accidentally_downgrade() {
         let current = Version::new(1, 9, 0);

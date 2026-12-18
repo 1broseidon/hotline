@@ -10,6 +10,7 @@
 
 use crate::room::Room;
 use futures_util::{SinkExt, StreamExt};
+use hotline_core::remote::letsencrypt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
@@ -36,10 +37,15 @@ pub struct DoorFile {
     /// there was a choice, which ran both.
     #[serde(default)]
     pub capabilities: Vec<String>,
-    /// The PEM certificate `serve` was given with --tls-cert, so `status`
-    /// can say when it runs out. Absent for the server's own certificate.
+    /// The PEM certificate `serve` was given with --tls-cert, or the one it
+    /// gets itself with --tls letsencrypt, so `status` can say when it runs
+    /// out. Absent for the server's own certificate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_cert: Option<String>,
+    /// Whether the server gets and renews its certificate itself
+    /// (--tls letsencrypt), so `status` reads how renewing goes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub letsencrypt: bool,
 }
 
 pub fn path(root: &Path) -> PathBuf {
@@ -216,10 +222,25 @@ pub fn status(room: &Room) -> ExitCode {
         println!("  runs    {}", door.capabilities.join(", "));
     }
     if let Some(path) = &door.tls_cert {
-        certificate_status(Path::new(path), std::time::SystemTime::now());
+        let renewing = door
+            .letsencrypt
+            .then(|| (Path::new(&door.data_dir), door.pid));
+        for line in certificate_lines(Path::new(path), renewing, std::time::SystemTime::now()) {
+            println!("{line}");
+        }
     }
     if !door.capabilities.is_empty() && !door.capabilities.iter().any(|name| name == "agents") {
         return relay_status(&door);
+    }
+    // A server is ready only once it says it holds its listener. One that
+    // cannot have its port yet (another program holds it), or that does not
+    // say, is up but not known to be reachable: said, and exit 4, so the
+    // installer waits for it and never calls it done on welcome alone.
+    if let Some(waiting) = not_listening_after(
+        runtime().and_then(|runtime| runtime.block_on(ask(&door, "remote.status", json!({})))),
+    ) {
+        println!("{waiting}");
+        return ExitCode::from(NOT_LISTENING);
     }
     match runtime().and_then(|runtime| runtime.block_on(ask(&door, "welcome", json!({})))) {
         Ok(welcome) => {
@@ -269,6 +290,10 @@ fn relay_status(door: &DoorFile) -> ExitCode {
                 "  devices {}",
                 status["devices"].as_array().map_or(0, Vec::len)
             );
+            if let Some(waiting) = not_listening(&status) {
+                println!("{waiting}");
+                return ExitCode::from(NOT_LISTENING);
+            }
             if let Some(error) = status["error"].as_str() {
                 println!("  ! {error}");
             }
@@ -281,32 +306,120 @@ fn relay_status(door: &DoorFile) -> ExitCode {
     }
 }
 
+/// `hotline status`'s exit while the server runs but does not hold its
+/// listener yet.
+const NOT_LISTENING: u8 = 4;
+
+/// The line for a served desk not known to hold its listener, from the
+/// answer to `remote.status`: none only when it names an endpoint.
+fn not_listening_after(answer: Result<Value, String>) -> Option<String> {
+    match answer {
+        Ok(status) => not_listening(&status),
+        Err(problem) => Some(format!(
+            "  ! The server did not say whether it listens: {problem}"
+        )),
+    }
+}
+
+/// The line for a served desk that does not hold its listener yet, from
+/// `remote.status`: none once it has an endpoint.
+fn not_listening(status: &Value) -> Option<String> {
+    if status["endpoint"].is_string() {
+        return None;
+    }
+    Some(format!(
+        "  ! Not listening yet: {}",
+        status["error"]
+            .as_str()
+            .unwrap_or("the server has not started its listener")
+    ))
+}
+
 /// Within this much of its end a certificate is a warning: Let's Encrypt's
 /// six-day certificates are renewed with about three days left, so a
 /// certificate this close has missed at least one renewal.
 const CERTIFICATE_WARNING: Duration = Duration::from_hours(48);
 
-fn certificate_status(path: &Path, now: std::time::SystemTime) {
-    for line in certificate_lines(path, now) {
-        println!("{line}");
-    }
-}
-
-fn certificate_lines(path: &Path, now: std::time::SystemTime) -> Vec<String> {
-    let summary = match hotline_core::remote::certificate::describe(path) {
-        Ok(summary) => summary,
-        Err(why) => {
-            return vec![format!(
+/// The certificate's lines in `hotline status`. `renewing` is the data
+/// directory and process of a server that gets its own certificate from
+/// Let's Encrypt: what that process says it serves (its own one included)
+/// is reported, not only what is on disk, and its renewer says there when a
+/// try failed and what to check.
+fn certificate_lines(
+    path: &Path,
+    renewing: Option<(&Path, u32)>,
+    now: std::time::SystemTime,
+) -> Vec<String> {
+    let served = renewing
+        .and_then(|(root, _)| letsencrypt::served(root))
+        .filter(|served| renewing.is_some_and(|(_, pid)| served.pid == pid));
+    let mut lines = match &served {
+        Some(served) => {
+            let mut lines = if served.own {
+                vec![OWN.to_string()]
+            } else {
+                let expires = chrono::DateTime::parse_from_rfc3339(&served.expires)
+                    .map_or(std::time::UNIX_EPOCH, std::time::SystemTime::from);
+                certificate_dates(
+                    path,
+                    hotline_core::remote::certificate::CertificateSummary {
+                        issuer: served.issuer.clone(),
+                        expires,
+                    },
+                    true,
+                    now,
+                )
+            };
+            if let Some(why) = &served.refused {
+                lines.push(format!(
+                    "  ! The certificate in {} is not the one served, because it {why}.",
+                    path.display()
+                ));
+            }
+            lines
+        }
+        None => match hotline_core::remote::certificate::describe(path) {
+            Ok(summary) => certificate_dates(path, summary, renewing.is_some(), now),
+            Err(_) if renewing.is_some() && !path.exists() => vec![OWN.into()],
+            Err(why) => vec![format!(
                 "  ! The certificate in {} could not be read: {why}",
                 path.display()
-            )];
-        }
+            )],
+        },
+    };
+    if let Some(renewal) = renewing.and_then(|(root, _)| letsencrypt::renewal(root)) {
+        let retry =
+            chrono::DateTime::parse_from_rfc3339(&renewal.retry).map_or(renewal.retry, |at| {
+                at.with_timezone(&chrono::Utc)
+                    .format("%Y-%m-%d %H:%M UTC")
+                    .to_string()
+            });
+        lines.push(format!(
+            "  ! {}. {} Next try: {retry}.",
+            renewal.problem, renewal.check
+        ));
+    }
+    lines
+}
+
+const OWN: &str = "  tls     the server's own, until Let's Encrypt's arrives";
+
+fn certificate_dates(
+    path: &Path,
+    summary: hotline_core::remote::certificate::CertificateSummary,
+    renews_itself: bool,
+    now: std::time::SystemTime,
+) -> Vec<String> {
+    let check = if renews_itself {
+        "The server renews it itself; the line below or its log (journalctl -u hotline) says why it has not"
+    } else {
+        "Check its renewal: sudo certbot renew --dry-run"
     };
     let Ok(left) = summary.expires.duration_since(now) else {
         return vec![
             format!("  tls     {} · expired", summary.issuer),
             format!(
-                "  ! The certificate in {} has expired, so phones refuse this server.",
+                "  ! The certificate in {} has expired, so phones refuse this server. {check}.",
                 path.display()
             ),
         ];
@@ -323,7 +436,7 @@ fn certificate_lines(path: &Path, now: std::time::SystemTime) -> Vec<String> {
     )];
     if left < CERTIFICATE_WARNING {
         lines.push(format!(
-            "  ! The certificate in {} expires in {within}. Check its renewal: sudo certbot renew --dry-run",
+            "  ! The certificate in {} expires in {within}. {check}.",
             path.display()
         ));
     }
@@ -394,16 +507,141 @@ mod tests {
         params.not_after = expires.into();
         fs::write(&path, params.self_signed(&key).unwrap().pem()).unwrap();
         let before = |hours: u64| expires - Duration::from_hours(hours);
-        let lines = certificate_lines(&path, before(5 * 24 + 3));
+        let lines = certificate_lines(&path, None, before(5 * 24 + 3));
         assert_eq!(lines, ["  tls     self-signed · expires in 5 days"]);
-        let lines = certificate_lines(&path, before(47));
+        let lines = certificate_lines(&path, None, before(47));
         assert_eq!(lines[0], "  tls     self-signed · expires in 47 hours");
         assert!(lines[1].starts_with("  ! The certificate in "), "{lines:?}");
         assert!(lines[1].contains("expires in 47 hours"), "{lines:?}");
-        let lines = certificate_lines(&path, expires + Duration::from_secs(1));
+        let lines = certificate_lines(&path, None, expires + Duration::from_secs(1));
         assert_eq!(lines[0], "  tls     self-signed · expired");
         assert!(lines[1].contains("has expired"), "{lines:?}");
-        let lines = certificate_lines(&dir.path().join("missing.pem"), SystemTime::now());
+        let lines = certificate_lines(&dir.path().join("missing.pem"), None, SystemTime::now());
         assert!(lines[0].contains("could not be read"), "{lines:?}");
+        assert!(
+            certificate_lines(&path, None, before(47))[1].contains("sudo certbot renew --dry-run")
+        );
+    }
+
+    #[test]
+    fn status_says_how_a_server_that_renews_its_own_certificate_is_doing() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(letsencrypt::DIRECTORY);
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(letsencrypt::CERTIFICATE);
+        // Before the first certificate arrives the server serves its own.
+        let lines = certificate_lines(&path, Some((root.path(), 1)), SystemTime::now());
+        assert_eq!(
+            lines,
+            ["  tls     the server's own, until Let's Encrypt's arrives"]
+        );
+        // A try that failed is said with what to check, until one succeeds.
+        let failing = letsencrypt::Renewal {
+            problem: "Let's Encrypt could not check this server on port 443".into(),
+            check: "Check that TCP port 443 is open to the internet.".into(),
+            retry: "2026-12-17T15:04:05+00:00".into(),
+            failures: 2,
+            setup: false,
+            order_retry: None,
+            setup_retry: None,
+        };
+        fs::write(
+            dir.join("renewal.json"),
+            serde_json::to_vec(&failing).unwrap(),
+        )
+        .unwrap();
+        let lines = certificate_lines(&path, Some((root.path(), 1)), SystemTime::now());
+        assert_eq!(
+            lines[1],
+            "  ! Let's Encrypt could not check this server on port 443. Check that TCP port 443 is open to the internet. Next try: 2026-12-17 15:04 UTC."
+        );
+        // Two days from its end, it points at the server and its log, not certbot.
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["203.0.113.5".into()]).unwrap();
+        let expires = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+        params.not_after = expires.into();
+        fs::write(&path, params.self_signed(&key).unwrap().pem()).unwrap();
+        let lines = certificate_lines(
+            &path,
+            Some((root.path(), 1)),
+            expires - Duration::from_hours(30),
+        );
+        assert_eq!(lines[0], "  tls     self-signed · expires in 30 hours");
+        assert!(lines[1].contains("renews it itself"), "{lines:?}");
+        assert!(!lines[1].contains("certbot"), "{lines:?}");
+        assert!(lines[2].contains("Next try"), "{lines:?}");
+        fs::remove_file(dir.join("renewal.json")).unwrap();
+        assert_eq!(
+            certificate_lines(
+                &path,
+                Some((root.path(), 1)),
+                expires - Duration::from_hours(30)
+            )
+            .len(),
+            2
+        );
+
+        // What the running server says it serves wins over the file: its own
+        // certificate, because the one on disk was refused, is said as such.
+        let served = |pid: u32, own: bool, refused: Option<&str>| {
+            let served = letsencrypt::Served {
+                pid,
+                own,
+                issuer: "Let's Encrypt".into(),
+                expires: "2033-05-18T03:33:20+00:00".into(),
+                refused: refused.map(str::to_owned),
+            };
+            fs::write(
+                dir.join("served.json"),
+                serde_json::to_vec(&served).unwrap(),
+            )
+            .unwrap();
+        };
+        let at = expires - Duration::from_hours(30);
+        served(1, true, Some("is for 198.51.100.7, not 203.0.113.5 alone"));
+        let lines = certificate_lines(&path, Some((root.path(), 1)), at);
+        assert_eq!(lines[0], OWN);
+        assert!(
+            lines[1].contains("is not the one served, because it is for 198.51.100.7"),
+            "{lines:?}"
+        );
+        // Let's Encrypt's, as served, with its own dates.
+        served(1, false, None);
+        let lines = certificate_lines(&path, Some((root.path(), 1)), at);
+        assert!(
+            lines[0].starts_with("  tls     Let's Encrypt · expires in"),
+            "{lines:?}"
+        );
+        // Another process's word is stale: the file on disk is read instead.
+        served(7, true, None);
+        let lines = certificate_lines(&path, Some((root.path(), 1)), at);
+        assert_eq!(lines[0], "  tls     self-signed · expires in 30 hours");
+    }
+
+    #[test]
+    fn a_server_without_its_listener_yet_is_said_to_be_not_listening() {
+        let waiting = json!({"endpoint": null, "error": "Waiting for 10.0.0.5:443: Address already in use (os error 98)"});
+        assert_eq!(
+            not_listening(&waiting).unwrap(),
+            "  ! Not listening yet: Waiting for 10.0.0.5:443: Address already in use (os error 98)"
+        );
+        assert!(not_listening(&json!({"endpoint": null})).is_some());
+        assert_eq!(
+            not_listening(&json!({"endpoint": "https://203.0.113.5", "error": null})),
+            None
+        );
+        // No answer is no evidence: a desk whose welcome works but whose
+        // remote.status fails is not called ready.
+        let unsaid = not_listening_after(Err("The desk refused that command.".into())).unwrap();
+        assert!(
+            unsaid.contains("did not say whether it listens"),
+            "{unsaid}"
+        );
+        assert!(not_listening_after(Ok(json!({"devices": []}))).is_some());
+        assert!(not_listening_after(Ok(json!({"endpoint": 443}))).is_some());
+        assert_eq!(
+            not_listening_after(Ok(json!({"endpoint": "https://203.0.113.5"}))),
+            None
+        );
     }
 }

@@ -169,12 +169,9 @@ hotline serve --store file --listen 192.0.2.10:9443 \
   --public-url https://desk.example:9443 --tls self
 ```
 
-Replace the example address with this host's actual address. When the
-host in `--public-url` is a private address, the installer says that phones
-and other desks will reach the server only on this network or over a VPN
-into it, and at a terminal offers to put a public IP address or hostname in
-its place, keeping the port. It never looks at `--listen` for this: a cloud
-machine listens on a private address with a public one mapped to it. Wildcards,
+Replace the example address with this host's actual address. The installer
+asks [how phones and other desks reach the server](#how-phones-and-other-desks-reach-it)
+once it has the public URL. Wildcards,
 port zero and fallback to a different address are refused. If the address
 is late at boot, Remote waits for it without widening; the local Door stays
 available for status. `--listen` and `--public-url` are required. IPv6 uses
@@ -184,8 +181,8 @@ brackets (`--listen '[2001:db8::10]:9443'`). For a supplied certificate use
 desk looks at the two files' modified time and size at each new connection
 and serves a changed pair from then on, so from 0.53.0-beta.7 a renewed
 certificate needs no restart. Connections already open keep the old one. An
-older server reads its certificate only when it starts, and the installer's
-hook restarts it after each renewal. A replacement that
+older server reads its certificate only when it starts, so there a renewal
+needs a restart. A replacement that
 cannot be read, whose key does not match, or that is not valid yet or any
 more is refused: the desk keeps the certificate it has and logs one line,
 `[remote] still serving the previous certificate, because …`.
@@ -202,101 +199,285 @@ The certificate still decides whether iPhone connects at all. On a home or
 private network the server's own certificate (`--tls self`) is fine. On a
 public address iPhone refuses a self-signed certificate, so a server there
 needs a publicly trusted one: from Let's Encrypt, for an IP address or a
-hostname, or from a proxy in front of it. The other way is to open no port
+hostname, which the server gets itself on port 443 (below) or you get
+[by hand](#a-certificate-by-hand-on-another-port) where 443 cannot be used,
+or from a tunnel or proxy in front of it. The other way is to open no port
 and reach the desk [through a relay](#relay). A relay on a public address
 needs a trusted certificate of its own.
 
+### How phones and other desks reach it
+
+A first install asks one question once it has the public URL, with the
+answer that URL suggests, so Enter is right in the common case: 1 for a
+public IP address or hostname, 3 for a private, loopback, link-local or
+CGNAT address or a name under `.local`, `.lan` and the like. It never looks
+at `--listen` for this: a cloud machine listens on a private address with a
+public one mapped to it.
+
+```text
+How will phones and other desks reach this server?
+  1. Directly, at a public IP or hostname
+  2. Through a tunnel or reverse proxy
+  3. Only on this network or over a VPN
+Choose 1, 2 or 3 [1]:
+```
+
+An answer that is not 1, 2 or 3 is asked once more and then stops the
+install before anything changes. Without a terminal the address decides, or
+`--reach direct`, `--reach proxy` or `--reach private` says. `--letsencrypt`
+with a tunnel or proxy, or this network only, chosen by flag or answer, stops
+the install before anything changes.
+
+- **Directly.** The desk listens on port 443 (9443 when something on the
+  machine has 443, or for a release without the mark below), and on 443 the
+  installer offers the [certificate the server gets itself](#a-certificate-for-a-public-address).
+  A cloud machine whose own address is private is asked here for its public
+  IP that does not change or its hostname, keeping the port and path, with
+  Enter keeping the private one.
+- **Through a tunnel or reverse proxy.** The installer asks for the public
+  `https://` address the tunnel or proxy serves, read as strictly as
+  `--public-url`, and that goes into the unit and the pairing QR. The desk
+  listens on `127.0.0.1:9443` with its own certificate (`--tls self`):
+  loopback, which the internet cannot reach, though other programs on the
+  machine can. No certificate is requested and no port needs opening. It
+  ends by saying to point the tunnel or proxy at `https://127.0.0.1:9443`:
+  it must connect over HTTPS, since the desk listens only with TLS, and on
+  that loopback origin accept the server's own certificate. For a proxy on
+  another machine, give this machine's own address: then only the proxy's
+  machine should reach that port, and the proxy should trust the server's
+  own certificate rather than skip the check, which is what the installer
+  says at the end. Either way the proxy cannot read or impersonate the
+  desk, since the phone checks the desk's own key, but it sees who connects
+  and when, and can cut the connection (see
+  [Public Cloudflare tunnels](#public-cloudflare-tunnels)).
+- **Only on this network or over a VPN.** The installer says that phones and
+  other desks will reach the server at that address only on this network or
+  over a VPN into it, and the server keeps its own certificate, which phones
+  there accept. `--reach private` chooses only the certificate and those
+  words: it binds and firewalls nothing, and a public URL served with the
+  server's own certificate is still refused by an iPhone.
+
+A re-run never asks, and keeps how the server is reached; `--reach` is for a
+first install only. An installed server changes with `--listen`,
+`--public-url`, `--letsencrypt` and `--no-letsencrypt`.
+
 ### A certificate for a public address
 
-The installer offers a Let's Encrypt certificate at a terminal whenever it
-sets the address phones and other desks connect to, if the host in `--public-url` is a
-public IP address or a hostname. It never asks about a private, loopback,
-link-local or CGNAT address. `--letsencrypt` asks for one without a
-terminal, and `--no-letsencrypt` declines. Saying yes installs certbot (the
-snap where snapd is, else the system's package), accepts Let's Encrypt's
-[subscriber agreement](https://letsencrypt.org/repository/) and registers an
-account with no email address. Let's Encrypt checks the address over port
-80, so TCP port 80 must be open to the internet when the certificate is
-issued and at each renewal. If it is closed, the installer says so and
-carries on with the server's own certificate. Run it again with
-`--letsencrypt` once the port is open.
+A server on a public IP address or a hostname gets its own certificate from
+Let's Encrypt with `--tls letsencrypt`, and needs one open port, TCP 443:
 
-A certificate in hand does not prove the port is open: Let's Encrypt can
-issue on a check it made of the same address in the last few hours. So once
-the certificate is in place, new or kept, the installer rehearses a renewal
-with `certbot renew --dry-run --cert-name hotline`. A dry run renews against
-Let's Encrypt's staging server (registering an account there, also with no
-email address), checks port 80 afresh with the same standalone listener and
-profile, and saves nothing: certbot 5.12 skips the deploy hook and leaves
-the live files alone. If the rehearsal fails, the installer says the
-certificate works for now but its renewal would fail, names both places to
-open port 80 (the provider's firewall and this machine's) and, when it finds
-ufw active, firewalld running, or iptables rules that reject what they do
-not allow (as on Oracle Cloud's Ubuntu images, saved with
-`netfilter-persistent`), prints the command for this machine. It changes no
-firewall itself. Run the installer again with `--letsencrypt` to check.
+```sh
+hotline serve --store file --listen 10.0.0.5:443 \
+  --public-url https://203.0.113.7 --tls letsencrypt
+```
 
-A certificate for an IP address needs certbot 5.3 or later. Let's Encrypt
-gives one only from its `shortlived` profile, valid for 160 hours (about six
-days). A hostname gets an ordinary certificate. Certbot renews either from
-a timer that runs twice a day: the snap's `snap.certbot.renew.timer`, a
-package's `certbot.timer` or `certbot-renew.timer` (the installer turns it
-on, since Fedora ships it off), or, with none of those, a
-`hotline-certbot.timer` the installer writes. Certbot renews when Let's
-Encrypt's renewal information (ARI) says to, or else halfway through a
-certificate that lasts under ten days: about three days before a six-day
-certificate ends. Renewals that ARI asks for are exempt from Let's Encrypt's
-rate limits. Running the installer again keeps a certificate that is not due
-(`--keep-until-expiring`), reuses the account and writes the same hook.
+Let's Encrypt checks the address with tls-alpn-01
+([RFC 8737](https://www.rfc-editor.org/rfc/rfc8737)): its validator opens a
+TLS connection to port 443 of the public URL's host and offers only the
+protocol `acme-tls/1`. The desk answers that one connection on the port it
+already serves, with a certificate made for the check that names the address
+and nothing else, and closes it. Every other connection gets the desk's own
+certificate as before, so nothing listens on port 80 and nothing changes on
+the wire. Since the check comes to port 443 and no other, the desk refuses to
+start unless `--public-url` has no port (or `:443`). `--listen` may use
+another port when the provider maps 443 to it. A private, loopback,
+link-local, CGNAT or documentation address, or a name under `.local`, `.lan`,
+`.internal`, `.home.arpa` and the like, is refused as well, since Let's
+Encrypt could never reach it: use `--tls self` there.
 
-The same by hand, for an IP address. For a hostname, use
-`-d desk.example.com` in place of the last two certbot flags.
+Choosing `--tls letsencrypt` accepts Let's Encrypt's
+[subscriber agreement](https://letsencrypt.org/repository/), and the desk
+says so in its log when it starts. It registers an account with no email
+address; Let's Encrypt learns the address being certified and nothing about
+you. Every certificate Let's Encrypt issues goes into public Certificate
+Transparency logs, so the address or hostname in it can be found by anyone
+who searches them.
+
+The desk never waits for Let's Encrypt. It starts at once with its own
+certificate and serves Let's Encrypt's to new connections from the moment it
+arrives, without a restart. An IP address gets a certificate from the
+`shortlived` profile, valid for 160 hours (about six days); a hostname gets
+an ordinary one. The desk renews when Let's Encrypt's renewal information
+(ARI) says to, at a random point in the window it gives, or else halfway
+through the certificate's life, and names the certificate it replaces, so a
+renewal that ARI asked for is exempt from Let's Encrypt's rate limits. A
+window that ends before the certificate began, or opens in the last fifth of
+its life, is set aside for the halfway point; a window is cut short so the
+last fifth stays for retries; and a certificate is never ordered again within
+two hours of its start or of when it arrived, whatever the window or a retry
+says. What renewal information said last for the certificate held, and when
+it may be asked again (its Retry-After, kept to between an hour and a day as
+RFC 9773 suggests, so a Retry-After of two days is asked again after one), is
+kept in
+`ari.json`, across restarts too: the desk orders from that window, or half
+the certificate's life, when it is due, without asking again early, and when
+asking again fails it keeps to the window it had. Only Let's Encrypt refusing
+the replacement itself makes the desk order again without naming the old
+certificate; a rate limit, an error or an answer that never came counts as a
+failed try. A try that fails is
+tried again after five minutes, then after twice as long each time up to an
+hour, each wait lengthened by a random part of up to half so that many
+servers do not retry together. A `Retry-After` from Let's Encrypt (up to a
+week) is waited out when it is later than that, and the time and the count
+of failures are kept in `renewal.json`, so a restart does not try sooner
+(if that file cannot be written, the log says so); until that time nothing at
+all is asked of Let's Encrypt, not even its directory. An account that cannot
+be set up is tried again on the same waits, its time kept in `renewal.json`
+apart from an order's, which it never moves or clears; once it is set up again
+the certificate is scheduled as before, and nothing is ordered just because
+the account came back. Setting up the account or
+asking for renewal information may take 30 seconds, each answer a minute to
+arrive whole, and a whole try ten minutes; a try that takes longer is
+stopped, its check withdrawn, and counted as failed. An answer larger than a
+megabyte is refused. Meanwhile the desk keeps serving the
+certificate it has. It logs one line for each new kind of failure, not for
+each try, and writes it where `hotline status` reads it (see
+[Check on it](#check-on-it)):
+
+```text
+[remote] Let's Encrypt: Let's Encrypt could not check this server on port 443 (…). Check that TCP port 443 is open to the internet, in your provider's firewall and on this machine. Trying again at 2026-12-17T15:04:05+00:00; the server keeps the certificate it has.
+```
+
+What it keeps is in `letsencrypt/` in the data directory, a folder only the
+desk's user can open (0700, from the moment it is made): `account.json` (the
+account's key and the ACME server it belongs to), `certificate.pem` (the
+chain and its private key together), `served.json` (the certificate the
+running desk serves, for `hotline status`), `ari.json` (what renewal
+information last said, and when to ask it again) and, while tries are
+failing, `renewal.json`. Each file is 0600 and written whole, to a temporary file
+renamed into place. The desk reads them only as small regular files of its
+own user that no one else can read: a link, another owner or a looser mode is
+treated as no file. A new certificate replaces `certificate.pem` only once it
+has been checked as the desk would serve it. Only the certificates in Let's
+Encrypt's answer are kept: an answer with a key in it, or another block the
+PEM reader knows, is refused, and a block with a label it does not know is
+skipped. They are kept with the key this desk made for the order, no other. The key must go with the first certificate, which must be
+valid now and name the public URL's host and nothing else; the chain must
+lead to a root this machine trusts for that host, as a phone's would; and
+the whole file must be no larger than the 64 KiB the desk reads back.
+The same checks, but for the root, are made of the kept file at start and whenever it changes,
+and one that fails it is as good as none; the desk serves its own and orders
+again. An account saved for another ACME server is never used. Deleting the
+folder while the desk is stopped makes it register a new account and ask for
+a new certificate when it starts.
+
+The desk runs teammates' shells and tools as its own user, so anything that
+user can read, they can read too: the certificate's private key and the
+account's key included. The folder's 0700 keeps other users of the machine
+out, not the desk's teammates. Give a server that gets its own certificate
+only teammates you would trust with that key: with it one could pose as
+this server to anyone who can be made to reach them instead, or revoke its
+certificate.
+
+Port 443 is below 1024, which an ordinary user may not bind. The installer
+adds `AmbientCapabilities=CAP_NET_BIND_SERVICE` to the unit for such a port,
+and that is the only privilege it grants. An ambient capability passes to
+every program the desk runs, which includes every teammate's shell and tool,
+so the desk clears its ambient set before it starts anything: it keeps
+binding the port itself and its children get no capability. It then reads
+its ambient set back from `/proc/self/status`: unless that set reads as
+empty (or, on Linux before 4.3, which has none, is not there at all), the
+desk stops with a sentence saying so rather than start. Older releases do not
+clear it. A release that does carries the mark
+`hotline/clears-ambient-capabilities/1` in its binary, and the installer and
+`hotline update` each look for it in the release they are about to install.
+A release without it is refused, before anything changes, unless systemd,
+asked as root about the unit as it has it loaded, drop-ins and all, says it
+grants no ambient capability, runs no `--tls letsencrypt` and listens on a
+port of 1024 or above, with no daemon-reload pending; what systemd cannot
+say counts as no. The installer also wants `ss` there to see the desk's own
+process hold its port before it lets the previous version go, and puts such
+a release's binary in place only after the new unit is loaded and checked
+again. The installer starts or restarts the desk in one place only, a
+`--browser` run and every restore included: just before, it has systemd read
+the unit again, needs all of `LoadState`, `FragmentPath`, `DropInPaths`,
+`AmbientCapabilities`, `ExecStart`, `User` and `NeedDaemonReload=no` from
+`systemctl show`, needs the unit loaded and run as the user the run meant,
+and judges the binary at `ExecStart` by the mark it carries then; where any
+of that fails it starts nothing and says why in a sentence. A restore never
+says to start or put back a previous release without the mark. To go back to such a release, first move the server to a port above
+1023 on the release it has, then install the older one. By hand, add the
+line under `[Service]` with `sudo systemctl edit --full hotline`. Behind a
+mapping (443 outside, 9443 on the machine) the unit needs no capability.
+
+The installer offers all of this on a first install reached directly whose
+address is public and on port 443, which is the port it suggests. At a terminal it asks,
+yes by default, after saying that this accepts the Subscriber Agreement,
+that no email address is given, and that the address will be in public
+certificate logs. A no keeps the server's own certificate, and the installer
+says in one sentence that phones outside this network will refuse it.
+Without a terminal, or with `--yes`, only `--letsencrypt` turns it on;
+otherwise it says the same in one line, with how to. At the end it says that the one thing
+left is to open TCP port 443 to the internet, in the provider's firewall and
+on this machine, with the command for this machine's firewall when it finds
+ufw, firewalld or Oracle-style iptables rules in use. It changes no firewall
+itself. `--no-letsencrypt` keeps the server's own certificate, and on a
+re-run turns `--tls letsencrypt` off, even on the same release. When
+something on the machine already has port 443 it suggests 9443 instead,
+where the server keeps its own certificate and says so in one sentence. A re-run never moves an installed server to
+another port or another way of getting its certificate by itself:
+`--letsencrypt` on a server whose public URL is on port 443 moves it to this
+one, and moving a server that has it off port 443 drops it, with a sentence
+saying so.
+
+To go back to the server's own certificate, take `--tls letsencrypt` out of
+the unit's `ExecStart` (or put `--tls self` in its place), restart, and
+delete `/var/lib/hotline/room/letsencrypt`.
+
+### A certificate by hand, on another port
+
+The installer never runs certbot and never writes, reads or removes a
+certbot hook. A public server that cannot use port 443 can still serve a
+Let's Encrypt certificate you get and renew yourself, through certbot, which
+Let's Encrypt checks over port 80 instead. TCP port 80 must then be open to
+the internet, in the provider's firewall and on the machine, when the
+certificate is issued and at each renewal. A certificate for an IP address
+needs certbot 5.3 or later and Let's Encrypt's `shortlived` profile, valid
+for about six days; for a hostname, use `-d desk.example.com` in place of the
+last two certbot flags.
 
 ```sh
 sudo snap install --classic certbot
-sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
-sudo tee /etc/letsencrypt/renewal-hooks/deploy/hotline >/dev/null <<'HOOK'
-#!/bin/sh
-# Copies a new or renewed certificate to where the desk reads it.
-set -eu
-[ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/hotline ] || exit 0
-owner=$(systemctl show -p User --value hotline)
-install -d -o "$owner" -m 0700 /var/lib/hotline/tls
-for name in privkey fullchain; do
-    install -o "$owner" -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
-    mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
-done
-# A server before 0.53.0-beta.7 reads its certificate only at start.
-# systemctl try-restart hotline
-HOOK
-sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/hotline
 sudo certbot certonly --standalone --non-interactive --agree-tos \
-  --register-unsafely-without-email --keep-until-expiring --cert-name hotline \
+  --register-unsafely-without-email --cert-name hotline \
   --ip-address 203.0.113.7 --required-profile shortlived
-sudo RENEWED_LINEAGE=/etc/letsencrypt/live/hotline /etc/letsencrypt/renewal-hooks/deploy/hotline
+sudo install -d -o hotline -m 0700 /var/lib/hotline/tls   # the user the desk runs as
+sudo install -o hotline -m 0600 /etc/letsencrypt/live/hotline/fullchain.pem /var/lib/hotline/tls/
+sudo install -o hotline -m 0600 /etc/letsencrypt/live/hotline/privkey.pem /var/lib/hotline/tls/
 sudo systemctl edit --full hotline   # add the two flags below to ExecStart
 sudo systemctl restart hotline
-sudo certbot renew --dry-run         # tries a renewal against Let's Encrypt's staging server
 ```
 
 The flags are `--tls-cert /var/lib/hotline/tls/fullchain.pem --tls-key
-/var/lib/hotline/tls/privkey.pem`. The hook is run by hand once because
-certbot runs it after a new certificate but not when it keeps one. The desk
-reads copies, not `/etc/letsencrypt/live`, because that folder is root's
-alone.
-
-To undo it, take the two flags out of the unit and restart, then delete the
-certificate, the hook and, if the installer wrote it, the timer:
+/var/lib/hotline/tls/privkey.pem`. The desk reads copies, because
+`/etc/letsencrypt/live` is root's alone. Certbot renews from its own timer;
+to copy each renewal for the desk, give certbot a deploy hook of your own,
+for example `/etc/letsencrypt/renewal-hooks/deploy/hotline`:
 
 ```sh
-sudo systemctl edit --full hotline   # remove --tls-cert … --tls-key …
-sudo systemctl restart hotline
-sudo certbot delete --cert-name hotline
-sudo rm -f /etc/letsencrypt/renewal-hooks/deploy/hotline
-sudo rm -rf /var/lib/hotline/tls
-sudo systemctl disable --now hotline-certbot.timer
-sudo rm -f /etc/systemd/system/hotline-certbot.service /etc/systemd/system/hotline-certbot.timer
+#!/bin/sh
+# Copies a renewed certificate to where the desk reads it.
+set -eu
+[ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/hotline ] || exit 0
+for name in privkey fullchain; do
+    install -o hotline -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
+    mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
+done
 ```
+
+From 0.53.0-beta.7 the desk serves the renewed files to its next connection
+without a restart; an older release reads them only when it starts, so a
+server on one, installed so or moved there with `hotline update --version`,
+needs the hook to run `systemctl restart hotline` too. `sudo certbot renew --dry-run`
+tries a renewal against Let's Encrypt's staging server. The hook is yours:
+if the desk moves to another user, change it.
+
+The installer leaves certificate files a unit names as they are on every
+re-run, whoever set them up (an earlier installer's certbot route
+included), and says in one line that they are yours to renew. To go back to
+the server's own certificate, take the two flags out of the unit and
+restart; `sudo certbot delete --cert-name hotline` and removing the hook and
+`/var/lib/hotline/tls` tidy up the rest.
 
 Paired phones keep their pairing either way, since they trust the desk's
 key and not its certificate. An iPhone away from the server's network
@@ -468,6 +649,11 @@ is an alternative when every hostname in the zone should redirect.
 
 The match excludes HTTPS, so secure WebSocket upgrades are not redirected.
 Keep the tunnel's origin connection pointed at the desk's **HTTPS** listener.
+The installer's tunnel answer sets the desk up for this: on `127.0.0.1:9443`
+with its own certificate, which cloudflared on the same machine must accept
+(`noTLSVerify: true` in its `originRequest`, for that loopback origin only).
+A cloudflared on another machine should verify the desk's certificate
+instead, and be the only machine that reaches its port.
 Do not add an origin redirect based on client-supplied forwarding headers.
 
 After deployment, check both the root and a path with a query:
@@ -660,10 +846,27 @@ journalctl -u hotline
 `hotline status` asks the running desk, through its loopback Door, for its
 version, uptime, store, what it runs, teammates and connected models (a
 relay-only server has no teammates or models, and reports its address and
-paired devices instead). A server given `--tls-cert` adds a line such as
-`tls     Let's Encrypt · expires in 5 days`, and a `!` line once the
-certificate is within 48 hours of its end or past it. When the service is
-down it says so and exits 3.
+paired devices instead). A server given `--tls-cert` or `--tls letsencrypt`
+adds a line such as `tls     Let's Encrypt · expires in 5 days`, and a `!`
+line once the certificate is within 48 hours of its end or past it. That
+line says to rehearse certbot's renewal for a server given `--tls-cert`, and
+for one with `--tls letsencrypt` that the server renews it itself and where
+to look if it has not. Before such a server's first certificate arrives the
+line reads `tls     the server's own, until Let's Encrypt's arrives`. For
+`--tls letsencrypt` the line is the certificate the running desk serves, not
+only what is on disk, and a `!` line says when a file there is not being
+served and why. While
+its tries are failing, a `!` line says what failed, what to check and
+when it tries next:
+
+```text
+  ! Let's Encrypt could not check this server on port 443. Check that TCP port 443 is open to the internet, in your provider's firewall and on this machine. Next try: 2026-12-17 15:04 UTC.
+```
+
+When the service is down it says so and exits 3. While the desk is up but
+does not hold its port yet (another program has it, say), or does not say
+whether it does, it says so and exits 4; the installer waits on that before
+it lets the previous version go.
 
 `hotline wire <command>` sends one wire command (`docs/wire.md`) on the
 desk seat and prints the result. It reads the params as JSON on stdin,
@@ -687,12 +890,18 @@ sudo hotline update                      # the latest server release
 sudo hotline update --version X.Y.Z      # a chosen one, a downgrade included
 ```
 
+A server with certificate files of its own (`--tls-cert`) moved below
+0.53.0-beta.7 needs a restart after each renewal.
+
 `hotline update` (`crates/hotline-cli/src/update.rs`) is only for the
 script-installed binary at `/usr/local/bin/hotline`. It downloads the server
 archive for this architecture, checks its SHA-256 against the release's
 checksums, and swaps the binary with an atomic rename; no unit or room is
 written. A running unit is restarted and checked, and a failed start restores
-the previous binary. Rollback restores the executable, not what a newer
+the previous binary. A release whose binary lacks the mark of one that
+clears its ambient capabilities is refused, with nothing changed, for a unit
+that grants any ambient capability or runs `--tls letsencrypt` (see
+[A certificate for a public address](#a-certificate-for-a-public-address)). Rollback restores the executable, not what a newer
 release may have changed in the room, so back the room up first
 (`hotline backup`). Without root
 it prints the `sudo` command to run; `--check` never needs root.
@@ -779,6 +988,7 @@ is dropped. None of this is exactly-once. A desk killed outright
 | `door.json` | The Door's loopback port and this process's token, 0600, removed on a clean stop. |
 | `store.json` | Which secret store the room uses. |
 | `serve.json` | What the server runs, `{"capabilities":[…]}`; absent means both. |
+| `letsencrypt/` | With `--tls letsencrypt`, 0700: `account.json`, the Let's Encrypt account's key; `certificate.pem`, the certificate's chain and private key; `renewal.json`, the last failed try, while tries fail. Each 0600. |
 | `secrets/` | The file store, 0700, one 0600 file per record. |
 | `pending.json` | Lines kept by the last stop for the next start; absent otherwise. |
 | `desk-browser/` | Each teammate's browser storage (cookies, sign-ins, cache), a folder each; a deleted teammate's goes with it. |

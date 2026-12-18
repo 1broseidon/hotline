@@ -25,7 +25,7 @@
 use crate::door;
 use hotline_core::boot::{Served, boot};
 use hotline_core::credentials::{Backend, atomic_write};
-use hotline_core::remote::ServeOptions;
+use hotline_core::remote::{ServeOptions, letsencrypt};
 use hotline_core::room_lock::RoomLock;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -159,6 +159,9 @@ fn serve(
     flag: Option<Capabilities>,
     mut options: ServeOptions,
 ) -> Result<(), String> {
+    // Before anything else, so no thread or program starts with them.
+    #[cfg(target_os = "linux")]
+    crate::ambient::clear()?;
     let root = std::path::absolute(&root).map_err(|error| error.to_string())?;
     let room = RoomLock::take(&root).map_err(|error| error.to_string())?;
     let capabilities = capabilities(&root, flag)?;
@@ -175,11 +178,19 @@ fn serve(
             .map_err(|error| format!("SIGTERM could not be watched: {error}"))?;
         let mut interrupt = signal(SignalKind::interrupt())
             .map_err(|error| format!("SIGINT could not be watched: {error}"))?;
-        let tls_cert = options
-            .tls_cert
-            .as_ref()
-            .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()))
-            .map(|path| path.display().to_string());
+        let letsencrypt = options.letsencrypt.is_some();
+        let tls_cert = if letsencrypt {
+            Some(
+                root.join(letsencrypt::DIRECTORY)
+                    .join(letsencrypt::CERTIFICATE),
+            )
+        } else {
+            options
+                .tls_cert
+                .as_ref()
+                .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()))
+        }
+        .map(|path| path.display().to_string());
         let served = Served {
             agents: capabilities.agents,
             options,
@@ -209,6 +220,7 @@ fn serve(
                     .map(str::to_owned)
                     .collect(),
                 tls_cert,
+                letsencrypt,
             },
         )
         .map_err(|error| format!("door.json could not be written: {error}"))?;

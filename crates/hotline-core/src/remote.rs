@@ -20,6 +20,7 @@ pub(crate) use link::{
     ComputeRoute, ConsentWindow, ProjectChannel, ScreenFrame, Wanted, guard_home_restore,
     load_home_fence,
 };
+pub mod letsencrypt;
 pub mod members;
 mod network;
 mod relay;
@@ -1182,7 +1183,7 @@ impl Remote {
         let held = crate::listening::hold(port);
         *self.server.lock().await = Some(tokio::spawn(async move {
             let _held = held;
-            server::run(this, listener, tls, cancel).await;
+            server::run(this, listener, tls, None, cancel).await;
         }));
         self.stand();
         Ok(self.status())

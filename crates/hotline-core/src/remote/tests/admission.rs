@@ -141,6 +141,7 @@ async fn relay_server() -> (tempfile::TempDir, Arc<Remote>, String) {
             public_url: public_url.clone(),
             tls_cert: None,
             tls_key: None,
+            letsencrypt: None,
             relay: true,
         },
     )

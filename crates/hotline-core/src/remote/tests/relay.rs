@@ -25,6 +25,7 @@ pub(super) async fn served_running(
         public_url: format!("https://{listen}/room"),
         tls_cert: None,
         tls_key: None,
+        letsencrypt: None,
         relay,
     };
     let remote =

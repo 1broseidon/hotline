@@ -13,12 +13,15 @@ curl -fsSL https://hotline.dev/install | sh -s -- --server
 
 It downloads the server build for your architecture, checks it against the
 release's checksums, installs `hotline` to `/usr/local/bin`, writes the unit
-below, and starts the desk. It asks for `sudo` when it needs it, and for the
-[listen address and public URL](#listen-address-and-tls), or takes them as
-`--listen` and `--public-url`. Before it starts the desk it offers two things at a terminal:
-a [Let's Encrypt certificate](#a-certificate-for-a-public-address) when
-phones and other desks connect at a public address, and
-[Node.js](#nodejs-for-claude-code-and-codex) when the desk has none. Once
+below, and starts the desk. It asks for `sudo` when it needs it, for the
+[public URL and listen address](#listen-address-and-tls), or takes them as
+`--public-url` and `--listen`, and once
+[how phones and other desks reach the server](#how-phones-and-other-desks-reach-it).
+It suggests port 443. On a public address there the server gets its own
+[Let's Encrypt certificate](#a-certificate-for-a-public-address), and the one
+thing left for you is to open TCP port 443. Before it starts the desk it
+offers [Node.js](#nodejs-for-claude-code-and-codex) at a terminal when the
+desk has none. Once
 the desk is up it shows a pairing QR for
 [Hotline on your iPhone](/docs/phone/); press Ctrl-C to
 [pair later](/docs/server/pair/).
@@ -61,6 +64,23 @@ curl -fsSL https://hotline.dev/install | sh -s -- --server --relay
 A re-run keeps what the server is: one installed with `--relay` is updated
 only with `--relay`, and one installed without it is never made a relay by
 the installer. Each says so and stops before changing anything.
+
+Before it changes anything, the installer asks systemd, as root, how it runs
+the `hotline` unit, and stops with a sentence on what to do when systemd
+cannot say, has a change waiting for `systemctl daemon-reload` (on any
+re-run), or (on a first install) already has a hotline unit or drop-in from
+elsewhere. A re-run also stops when there is no `/usr/local/bin/hotline` to
+put back. A first install whose new unit systemd, having read it, runs as
+another user takes the unit out again, or says it could not. The desk is started
+in one place only: systemd reads the unit again just before, and nothing
+starts unless systemd says how it runs it, runs it as that user, and gives a
+release without the mark no capability, no `--tls letsencrypt` and a port of
+1024 or above. A re-run keeps the previous version and its unit until the new
+desk holds its port. If any step fails, or the run is stopped, it puts both
+back, starts the previous desk the same way and checks that it listens again;
+if it cannot, it says plainly that the server is not restored and what state
+it is in, and never says to start a previous release without the mark. This is the installer's; `hotline
+update` replaces only the binary and checks the desk restarts.
 
 ## A browser for teammates
 
@@ -108,43 +128,126 @@ stops, the desk starts it again at the next page; one that keeps stopping
 waits first, from a second doubling up to a minute, and the teammate is told
 how long.
 
+## How phones and other desks reach it
+
+A first install asks one question once it has the public URL:
+
+```text
+How will phones and other desks reach this server?
+  1. Directly, at a public IP or hostname
+  2. Through a tunnel or reverse proxy
+  3. Only on this network or over a VPN
+Choose 1, 2 or 3 [1]:
+```
+
+Enter takes the answer the address suggests: 1 for a public IP address or
+hostname, 3 for a private one. Without a terminal the address decides, or
+pass `--reach direct`, `--reach proxy` or `--reach private`. `--letsencrypt`
+is only for the first; with either other answer the installer stops before
+changing anything.
+
+- **Directly**: the server listens on port 443 and offers to get its own
+  [certificate from Let's Encrypt](#a-certificate-for-a-public-address). A
+  cloud machine whose own address is private is asked here for its public IP
+  or hostname.
+- **Through a tunnel or reverse proxy**: the installer asks for the public
+  `https://` address the tunnel or proxy serves, which goes into the pairing
+  QR. The desk listens on `127.0.0.1:9443` with its own certificate:
+  loopback, which the internet cannot reach, though other programs on the
+  machine can. No certificate is requested and no port needs opening. Point
+  the tunnel or proxy at `https://127.0.0.1:9443`: it must connect over HTTPS
+  and accept the server's own certificate (for Cloudflare Tunnel,
+  `noTLSVerify: true`, for that loopback origin only). For a proxy on another
+  machine, give this machine's own address, let only the proxy's machine
+  reach that port, and have the proxy trust the server's own certificate
+  rather than skip the check. The proxy cannot read or impersonate the desk,
+  since the phone checks the desk's own key, but it sees who connects and
+  when, and can cut the connection.
+- **Only on this network or over a VPN**: the installer says the address
+  works only there, and the server keeps its own certificate, which phones
+  there accept. `--reach private` chooses only the certificate and those
+  words: it binds and firewalls nothing, and an iPhone still refuses a
+  public URL served with the server's own certificate.
+
+A re-run never asks, and keeps how the server is reached. `--reach` is for a
+first install; an installed server changes with `--listen`, `--public-url`,
+`--letsencrypt` and `--no-letsencrypt`.
+
 ## A certificate for a public address
 
 On a home or private network the server's own certificate is fine. On a
 public address iPhone refuses it, so the server needs a certificate iPhone
-trusts. The installer can get one from Let's Encrypt for the address in
-`--public-url`, an IP address or a hostname. At a terminal it asks whenever
-it sets that address; it never asks about a private address. Without a
-terminal, pass `--letsencrypt`, or `--no-letsencrypt` to decline:
+trusts. With the public URL on port 443, the server gets one from Let's
+Encrypt itself and renews it, and needs no other open port.
 
-```sh
-curl -fsSL https://hotline.dev/install | sh -s -- --server --letsencrypt
+A first install reached directly offers this when the address in
+`--public-url` is a public IP address or a hostname on port 443. At a
+terminal it asks, yes by default,
+after saying that this accepts Let's Encrypt's
+[Subscriber Agreement](https://letsencrypt.org/repository/), that no email
+address is given, and that the address will appear in public certificate
+logs anyone can search. A no keeps the server's own certificate, which
+phones outside the network refuse, and the installer says so. Without a
+terminal, pass `--letsencrypt` to turn it on; otherwise the installer says
+the same in one line, with how. At the end it says the one thing left: open TCP port 443 to the
+internet, in your provider's firewall (its security list or group) and on
+the machine. When it finds ufw, firewalld or iptables in use it prints the
+command for the machine; it never changes a firewall itself. Pass
+`--no-letsencrypt` to keep the server's own certificate; on a server already
+installed it turns the certificate the server gets itself off.
+
+The desk starts at once with its own certificate and switches to Let's
+Encrypt's as soon as it arrives, without a restart. Let's Encrypt checks the
+server on port 443 itself, by the TLS connection phones use, so nothing
+listens on port 80. An IP address gets a six-day certificate (160 hours) and
+a hostname an ordinary one. The desk renews either when Let's Encrypt
+suggests, or halfway through. If a try fails it keeps the certificate it
+has, tries again after a wait that grows from five minutes to about an hour
+(longer when Let's Encrypt asks it to wait), and `hotline status` says what
+failed and what to check:
+
+```text
+  ! Let's Encrypt could not check this server on port 443. Check that TCP port 443 is open to the internet, in your provider's firewall and on this machine. Next try: 2026-12-17 15:04 UTC.
 ```
 
-It installs certbot, accepts Let's Encrypt's
-[subscriber agreement](https://letsencrypt.org/repository/) and registers an
-account with no email address. Let's Encrypt checks the address over port
-80, so TCP port 80 must be open to the internet now and at each renewal, in
-your provider's firewall and on the machine. If it is closed, the installer
-says so and carries on with the server's own certificate; run it again with
-`--letsencrypt` once the port is open. Let's Encrypt can issue on a check it
-made of the same address a few hours earlier, so once the certificate is in
-place the installer also rehearses a renewal (`certbot renew --dry-run`,
-against Let's Encrypt's staging server, which changes nothing). If that
-fails, it says the renewal would fail and prints the command that opens port
-80 in this machine's firewall when it finds ufw, firewalld or iptables in
-use; it never changes the firewall itself.
+The desk binds port 443 as an ordinary user: the installer grants its unit
+that one capability (`CAP_NET_BIND_SERVICE`), and the desk passes it to none
+of the programs it runs. Older releases do not, so the installer and
+`hotline update` refuse to put one on port 443; to go back to one, first move
+the server to a port above 1023.
+Teammates' tools run as the desk's user all the same, so they can read the
+certificate's private key; give such a server only teammates you would trust
+with it. Behind a provider that maps port 443 to another
+port on the machine, listen on that port and keep port 443 in the public URL.
 
-An IP address gets a six-day certificate (160 hours) and a hostname an
-ordinary one. Certbot renews it from a timer that runs twice a day, about
-three days before a six-day certificate ends, and a hook copies it to
-`/var/lib/hotline/tls`. From 0.53.0-beta.7 the desk serves the new
-certificate to its next connection without a restart; the hook restarts an
-older one, and `hotline status` says when it expires.
-Running the installer again keeps a certificate that is not due. The steps
-by hand, and how to undo them, are in
-[docs/serve.md](https://github.com/1broseidon/hotline/blob/main/docs/serve.md#a-certificate-for-a-public-address).
-To avoid opening ports at all, reach the desk [through a relay](/docs/server/relay/).
+### A certificate of your own
+
+When something on the machine already has port 443, the installer suggests
+9443 instead, and there the server keeps its own certificate. The installer
+never runs certbot. A public server that cannot use 443 can still serve a
+Let's Encrypt certificate you get yourself with certbot, which Let's Encrypt
+checks over port 80, so TCP port 80 must be open when it is issued and at
+each renewal:
+
+```sh
+sudo certbot certonly --standalone -d desk.example.com
+```
+
+Copy `fullchain.pem` and `privkey.pem` from `/etc/letsencrypt/live/` to
+where the user the desk runs as can read them, add `--tls-cert` and
+`--tls-key` with their paths to the unit's `ExecStart`
+(`sudo systemctl edit --full hotline`), and restart. To copy each renewal,
+give certbot a deploy hook of your own. From 0.53.0-beta.7 the desk serves
+the renewed files without a restart; an older release reads them only when
+it starts. The commands, with a hook to start from, are in
+[docs/serve.md](https://github.com/1broseidon/hotline/blob/main/docs/serve.md#a-certificate-by-hand-on-another-port).
+
+The installer leaves certificate files a unit names as they are on every
+re-run, whoever set them up, and says in one line that they are yours to
+renew. It never changes a server's port or how it gets its certificate by
+itself. To move a server whose public URL is on port 443 to the certificate
+it gets itself, run the installer again with `--letsencrypt`. To avoid
+opening ports at all, reach the desk [through a relay](/docs/server/relay/).
 
 ## Node.js for Claude Code and Codex
 
@@ -190,6 +293,9 @@ To choose a particular release, including an intentional downgrade:
 ```sh
 sudo /usr/local/bin/hotline update --version X.Y.Z
 ```
+
+A server with certificate files of its own (`--tls-cert`) moved below
+0.53.0-beta.7 needs a restart after each renewal.
 
 The updater downloads the server archive for your architecture, verifies its
 SHA-256 checksum, and replaces only the binaries, `hotline` and the browser's
@@ -262,6 +368,7 @@ need: a Node install for harnesses run through `npx`, for example.
 
 ```sh
 hotline serve --store file --listen 192.0.2.10:9443 --public-url https://desk.example:9443
+hotline serve --store file --listen 10.0.0.5:443 --public-url https://203.0.113.7 --tls letsencrypt
 ```
 
 - `--listen` is exactly one local IP and a fixed port. Wildcards (`0.0.0.0`),
@@ -272,10 +379,14 @@ hotline serve --store file --listen 192.0.2.10:9443 --public-url https://desk.ex
   address with a DNS name or IP, or a TLS proxy in front of the desk. It goes
   into the pairing QR. Don't put credentials or a query in it. A private
   address works only on the server's network or over a VPN into it; the
-  installer says so and, at a terminal, asks for a public IP that does not
-  change or a hostname, with Enter keeping the private one.
+  installer says so, and its [one question](#how-phones-and-other-desks-reach-it)
+  then suggests that answer.
 - TLS is self-signed unless you pass `--tls-cert fullchain.pem --tls-key
-  key.pem`, which the account the desk runs as must be able to read. `--tls self`
+  key.pem`, which the account the desk runs as must be able to read, or
+  `--tls letsencrypt`, with which the desk gets and renews its own
+  certificate. That needs a public address and a public URL on port 443,
+  and the desk refuses to start without them. On port 443 the unit needs
+  `AmbientCapabilities=CAP_NET_BIND_SERVICE` under `[Service]`. `--tls self`
   says the default out loud. Self-signed is fine on a private network; on a
   public address iPhone needs a [trusted certificate](#a-certificate-for-a-public-address).
   From 0.53.0-beta.7 the desk picks up a renewed certificate file without a restart. The phone

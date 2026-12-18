@@ -17,6 +17,8 @@
 
 mod update;
 
+#[cfg(any(target_os = "linux", test))]
+mod ambient;
 #[cfg(unix)]
 mod backup;
 #[cfg(unix)]
@@ -36,7 +38,7 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 usage:
   hotline serve --store file|native --listen <IP:port> --public-url <https://host:port>
-      [--tls self | --tls-cert <PEM> --tls-key <PEM>]
+      [--tls self | --tls letsencrypt | --tls-cert <PEM> --tls-key <PEM>]
       [--capabilities agents,relay | agents | relay] [--data <dir>]
   hotline --version
   hotline update [--check] [--version X.Y.Z]
@@ -61,6 +63,10 @@ links, unlink, space and wire use the room of the hotline service on this machin
 `--compromised` also removes every desk and phone that one added.
 `wire` reads the command's params as JSON on stdin, never from arguments,
 so a secret in them does not reach shell history or the process list.
+`--tls letsencrypt` gets and renews the server's own certificate from Let's
+Encrypt, which checks the public URL's host on port 443 (and accepts Let's
+Encrypt's subscriber agreement, https://letsencrypt.org/repository/). The
+host appears in public certificate logs.
 `--capabilities` is remembered in serve.json in the data directory; without it,
 a server runs what it ran last, and agents,relay the first time.
 `backup` writes one .hotlinebackup file of the desk's teammates, conversations
@@ -321,17 +327,27 @@ fn serve_options(args: &mut Vec<String>) -> Result<hotline_core::remote::ServeOp
     let tls = take_value(args, "--tls")?;
     let tls_cert = take_value(args, "--tls-cert")?.map(PathBuf::from);
     let tls_key = take_value(args, "--tls-key")?.map(PathBuf::from);
-    if tls.as_deref().is_some_and(|value| value != "self") {
-        return Err("--tls only accepts self; use --tls-cert and --tls-key for PEM files".into());
+    if tls
+        .as_deref()
+        .is_some_and(|value| value != "self" && value != "letsencrypt")
+    {
+        return Err(
+            "--tls is self or letsencrypt; use --tls-cert and --tls-key for PEM files".into(),
+        );
     }
     if tls_cert.is_some() != tls_key.is_some() || (tls.is_some() && tls_cert.is_some()) {
-        return Err("supply both --tls-cert and --tls-key, or --tls self, not both".into());
+        return Err("supply both --tls-cert and --tls-key, or --tls, not both".into());
+    }
+    let letsencrypt = tls.as_deref() == Some("letsencrypt");
+    if letsencrypt {
+        hotline_core::remote::letsencrypt::check_public(&public_url)?;
     }
     let options = hotline_core::remote::ServeOptions {
         listen,
         public_url,
         tls_cert,
         tls_key,
+        letsencrypt: letsencrypt.then(hotline_core::remote::letsencrypt::LetsEncrypt::production),
         // Settled by `serve` once it has read serve.json.
         relay: true,
     };
@@ -391,6 +407,52 @@ mod tests {
             flags.extend(extra);
             assert!(options(&flags).is_err());
         }
+    }
+    #[test]
+    fn lets_encrypt_is_chosen_with_tls_and_only_for_an_address_it_can_reach() {
+        let with = |listen: &str, url: &str, extra: &[&str]| {
+            let mut flags = vec![
+                "--listen",
+                listen,
+                "--public-url",
+                url,
+                "--tls",
+                "letsencrypt",
+            ];
+            flags.extend(extra);
+            options(&flags)
+        };
+        let chosen = with("10.0.0.5:443", "https://203.0.114.5", &[]).unwrap();
+        assert!(chosen.letsencrypt.is_some());
+        assert!(chosen.tls_cert.is_none());
+        // Behind a mapping the desk may listen on another port; the public URL may not.
+        assert!(with("10.0.0.5:9443", "https://desk.example.com", &[]).is_ok());
+        let refused = with("10.0.0.5:443", "https://203.0.114.5:9443", &[])
+            .err()
+            .unwrap();
+        assert!(refused.contains("only checks port 443"), "{refused}");
+        let refused = with("192.168.1.10:443", "https://192.168.1.10", &[])
+            .err()
+            .unwrap();
+        assert!(refused.contains("--tls self"), "{refused}");
+        assert!(
+            with(
+                "10.0.0.5:443",
+                "https://203.0.114.5",
+                &["--tls-cert", "c", "--tls-key", "k"]
+            )
+            .is_err()
+        );
+        let self_signed = options(&[
+            "--listen",
+            "127.0.0.1:9443",
+            "--public-url",
+            "https://desk.example",
+            "--tls",
+            "self",
+        ])
+        .unwrap();
+        assert!(self_signed.letsencrypt.is_none());
     }
 }
 

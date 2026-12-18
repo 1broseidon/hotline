@@ -78,7 +78,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 		if (confirming?.action !== "review") return;
 		const { deskId } = confirming;
 		const desk = desks.find((one) => one.id === deskId);
-		if (links.some((link) => matchesLink(link, deskId, desk?.key)) || list?.desks.some((desk) => desk.deskId === deskId)) {
+		if (links.some((link) => matchesLink(link, deskId, desk?.key)) || list?.desks.some((member) => memberSeat(list.desks, member, desks) === deskId)) {
 			setConfirming(null);
 			return;
 		}

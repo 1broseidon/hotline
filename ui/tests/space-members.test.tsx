@@ -1139,3 +1139,13 @@ test("a confirmed link and a different pairing sharing its id have separate name
 	expect(other.textContent).not.toContain("Forget Cabin?");
 	await page.act(async () => page.root.unmount());
 });
+
+test("a member with another key cannot suppress review of a newly paired desk", async () => {
+	const list = dfamMembers();
+	list.desks.push({ deskId: "grizzly", name: "Cabin", key: "a", state: "offline", self: false, kind: "server" });
+	members = list;
+	const page = await desksPage(() => {}, "grizzly");
+	expect(page.group("Add grizzly to DFAM")?.textContent).toContain("as a server?");
+	expect(page.sent("desks.link")).toEqual([]);
+	await page.act(async () => page.root.unmount());
+});

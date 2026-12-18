@@ -1926,6 +1926,9 @@ async fn a_maker_from_before_spaces_must_relink_even_with_a_paired_key() {
     );
     assert!(crate::spaces::current(&laptop.log).is_none());
     laptop.remote.unlink(&grizzly_id).await.unwrap();
+    // Neither side may infer a legacy peer from a current pairing.
+    assert!(crate::linked::record(&grizzly.log, &laptop_id).is_some());
+    grizzly.remote.unlink(&laptop_id).await.unwrap();
     assert!(crate::linked::record(&grizzly.log, &laptop_id).is_none());
     laptop
         .remote
@@ -2014,4 +2017,22 @@ async fn a_pairing_under_another_key_cannot_claim_a_confirmed_link() {
             .is_err()
     );
     assert_eq!(laptop.remote.desk_links().unwrap()[0].key, link.key);
+}
+
+#[tokio::test]
+async fn local_only_unlink_cannot_borrow_a_same_id_pairing() {
+    let laptop = desk("clementine", "Clementine").await;
+    let other = desk("lou", "Lou").await;
+    connect(&laptop, &other).await;
+    let id = other.remote.status_desktop_id();
+    let local = laptop.remote.status_desktop_id();
+    crate::linked::save(&laptop.log, &link_record(&id, true, None, None)).unwrap();
+    crate::linked::save(
+        &other.log,
+        &link_record(&local, false, Some(desk_key(&laptop)), None),
+    )
+    .unwrap();
+    laptop.remote.unlink(&id).await.unwrap();
+    assert!(crate::linked::record(&laptop.log, &id).is_none());
+    assert!(crate::linked::record(&other.log, &local).is_some());
 }

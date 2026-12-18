@@ -596,6 +596,10 @@ impl Remote {
         let Agents { log, room, .. } = self.agents()?;
         let record =
             linked::record(log, desk_id).ok_or("This desk is not linked with that one.")?;
+        // A legacy record with no pin has no authenticated destination.
+        if record.key.is_none() {
+            return room.unlinked(desk_id).await;
+        }
         if links.is_open(desk_id) {
             let _ = tokio::time::timeout(
                 STEP_WITHIN,
@@ -757,8 +761,7 @@ impl Remote {
             return None;
         }
         relay::paired(&self.root).into_iter().find(|desk| {
-            desk.desk_id == record.desk_id
-                && record.key.as_ref().is_none_or(|key| *key == desk.desk_key)
+            desk.desk_id == record.desk_id && record.key.as_ref() == Some(&desk.desk_key)
         })
     }
 

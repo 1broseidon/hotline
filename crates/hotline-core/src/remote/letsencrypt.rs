@@ -969,7 +969,10 @@ fn retry_after(headers: &http::HeaderMap, now: SystemTime) -> Option<SystemTime>
         .to_str()
         .ok()?
         .trim();
-    let at = if let Ok(seconds) = value.parse::<u64>() {
+    // delay-seconds is any run of digits, so one too long for a number is
+    // a very long time, not none.
+    let at = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        let seconds = value.parse::<u64>().unwrap_or(u64::MAX);
         now.checked_add(Duration::from_secs(seconds.min(LONGEST_HINT.as_secs())))?
     } else {
         chrono::DateTime::parse_from_rfc2822(value)
@@ -1100,32 +1103,60 @@ impl Renewer {
         );
         let mut account = None;
         let mut ari_said = false;
+        // The last window ARI gave, and for which certificate (its dates):
+        // kept to when asking again fails, so an early renewal it asked for
+        // is not forgotten.
+        let mut known: Option<((SystemTime, SystemTime), (SystemTime, SystemTime))> = None;
         loop {
             let now = SystemTime::now();
             let held = self.held(now);
             let mut recheck = None;
             let window = match (&held, schedule.retry) {
                 (Some(held), None) => {
+                    let dates = (held.not_before, held.not_after);
+                    let remembered = known
+                        .filter(|(for_dates, _)| *for_dates == dates)
+                        .map(|(_, window)| window);
+                    // The account first, if there is none yet: a failure to
+                    // set it up is a failed try, backed off and kept like
+                    // one, never asked again at once by the order after it.
+                    let ready = if account.is_none() && held.id.is_some() {
+                        tokio::select! {
+                            () = cancel.cancelled() => return,
+                            ready = self.set_up(&mut account) => ready,
+                        }
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(failure) = ready {
+                        self.failed(&mut schedule, failure);
+                        continue;
+                    }
                     match tokio::select! {
                         () = cancel.cancelled() => return,
                         asked = self.renewal_window(&mut account, held) => asked,
                     } {
                         Ok(Some((window, again))) => {
                             ari_said = false;
+                            known = Some((dates, window));
                             recheck = Some(now + again.clamp(RECHECK.0, RECHECK.1));
                             Some(window)
                         }
                         Ok(None) => None,
                         Err(failure) => {
+                            // ARI's own Retry-After, if it gave one, is when
+                            // to ask it again, and is no order's business.
+                            let hint = lock(&self.hint).take();
                             let why = failure.detail;
                             if !ari_said {
                                 eprintln!(
-                                    "[remote] Let's Encrypt: its renewal information could not be read ({why}); renewing at half the certificate's life meanwhile and asking again within the hour"
+                                    "[remote] Let's Encrypt: its renewal information could not be read ({why}); keeping to the window it gave last, or half the certificate's life, and asking again within the hour"
                                 );
                                 ari_said = true;
                             }
-                            recheck = Some(now + RECHECK.0);
-                            None
+                            let again = now + RECHECK.0;
+                            recheck = Some(hint.map_or(again, |hint| hint.max(again)));
+                            remembered
                         }
                     }
                 }
@@ -1147,36 +1178,64 @@ impl Renewer {
             match tried {
                 Ok(until) => {
                     schedule.succeeded(random_fraction());
-                    let _ = fs::remove_file(self.dir.join(RENEWAL));
+                    known = None;
+                    match fs::remove_file(self.dir.join(RENEWAL)) {
+                        Err(error) if error.kind() != io::ErrorKind::NotFound => eprintln!(
+                            "[remote] Let's Encrypt: the old failure in {} could not be removed ({error}); hotline status may still show it",
+                            self.dir.join(RENEWAL).display()
+                        ),
+                        _ => {}
+                    }
                     eprintln!(
                         "[remote] Let's Encrypt: new certificate for {}, valid until {}; serving it to new connections",
                         self.name.text(),
                         chrono::DateTime::<chrono::Utc>::from(until).to_rfc3339()
                     );
                 }
-                Err(failure) => {
-                    let now = SystemTime::now();
-                    let hint = lock(&self.hint).take();
-                    let new = schedule.failed(&failure, now, random_fraction(), hint);
-                    let retry = schedule.retry.unwrap_or(now);
-                    let retry = chrono::DateTime::<chrono::Utc>::from(retry).to_rfc3339();
-                    if new {
-                        eprintln!(
-                            "[remote] Let's Encrypt: {} ({}). {} Trying again at {retry}; the server keeps the certificate it has.",
-                            failure.what, failure.detail, failure.check
-                        );
-                    }
-                    let renewal = Renewal {
-                        problem: failure.what,
-                        check: failure.check.into(),
-                        retry,
-                        failures: schedule.failures,
-                    };
-                    if let Ok(bytes) = serde_json::to_vec(&renewal) {
-                        let _ = atomic_write(&self.dir.join(RENEWAL), &bytes);
-                    }
-                }
+                Err(failure) => self.failed(&mut schedule, failure),
             }
+        }
+    }
+
+    /// The account set up for renewal information, given [`ARI_WAIT`].
+    async fn set_up(&self, account: &mut Option<Account>) -> Result<(), Failure> {
+        *lock(&self.hint) = None;
+        tokio::time::timeout(ARI_WAIT, self.account(account))
+            .await
+            .unwrap_or_else(|_| Err(Failure::timed_out("setting up the account", ARI_WAIT)))
+            .map(|_| ())
+    }
+
+    /// A try, or the account it needs, failed: when to try again, with
+    /// Let's Encrypt's Retry-After if it gave one, logged when the failure
+    /// is new and kept in renewal.json so a restart waits as long.
+    fn failed(&self, schedule: &mut Schedule, failure: Failure) {
+        let now = SystemTime::now();
+        let hint = lock(&self.hint).take();
+        let new = schedule.failed(&failure, now, random_fraction(), hint);
+        let retry = schedule.retry.unwrap_or(now);
+        let retry = chrono::DateTime::<chrono::Utc>::from(retry).to_rfc3339();
+        if new {
+            eprintln!(
+                "[remote] Let's Encrypt: {} ({}). {} Trying again at {retry}; the server keeps the certificate it has.",
+                failure.what, failure.detail, failure.check
+            );
+        }
+        let renewal = Renewal {
+            problem: failure.what,
+            check: failure.check.into(),
+            retry,
+            failures: schedule.failures,
+        };
+        let path = self.dir.join(RENEWAL);
+        let written = serde_json::to_vec(&renewal)
+            .map_err(io::Error::other)
+            .and_then(|bytes| atomic_write(&path, &bytes));
+        if let Err(error) = written {
+            eprintln!(
+                "[remote] Let's Encrypt: when to try again could not be kept in {} ({error}); a restart may try sooner, and hotline status will not show this failure",
+                path.display()
+            );
         }
     }
 

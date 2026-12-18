@@ -668,6 +668,12 @@ mod fake {
         pub huge_directory: bool,
         /// The directory's headers come, and its body never ends.
         pub endless_directory: bool,
+        /// Registering an account is rate limited, with this Retry-After.
+        pub account_limited: Option<u64>,
+        /// ARI answers this many times, then fails with a server error.
+        pub ari_answers: Option<usize>,
+        /// Every answer's Retry-After, whatever it would have been.
+        pub retry_after: Option<&'static str>,
         /// The nth order (from 0), and whether it names what it replaces.
         pub refuse: Refuse,
         pub issue: Issue,
@@ -718,6 +724,9 @@ mod fake {
                 stall_challenge: false,
                 huge_directory: false,
                 endless_directory: false,
+                account_limited: None,
+                ari_answers: None,
+                retry_after: None,
                 refuse: Box::new(|_, _| None),
                 issue,
                 challenges: Arc::default(),
@@ -793,6 +802,17 @@ mod fake {
                 ("HEAD", "/nonce") => reply(200, Bytes::new(), &[]),
                 ("POST", "/account") => {
                     lock(&self.log).push("newAccount".into());
+                    if let Some(after) = self.account_limited {
+                        return json(
+                            429,
+                            &serde_json::json!({
+                                "type": "urn:ietf:params:acme:error:rateLimited",
+                                "detail": "too many new accounts",
+                                "status": 429,
+                            }),
+                            &[("Retry-After", after.to_string())],
+                        );
+                    }
                     json(
                         201,
                         &serde_json::json!({"status": "valid"}),
@@ -896,9 +916,21 @@ mod fake {
                     reply(200, (self.issue)(&key), &[])
                 }
                 ("GET", ari) if ari.starts_with("/ari/") => {
+                    let asked = self.asked("ari");
                     lock(&self.log).push("ari".into());
                     if self.stall_ari {
                         return Step::Stall;
+                    }
+                    if self.ari_answers.is_some_and(|answers| asked >= answers) {
+                        return json(
+                            500,
+                            &serde_json::json!({
+                                "type": "urn:ietf:params:acme:error:serverInternal",
+                                "detail": "renewal information is unavailable",
+                                "status": 500,
+                            }),
+                            &[],
+                        );
                     }
                     let (start, end) = self.ari.unwrap();
                     json(
@@ -932,7 +964,15 @@ mod fake {
                     .map(http_body_util::Collected::to_bytes)
                     .unwrap_or_default();
                 match fake.answer(&parts.method, parts.uri.path(), &body) {
-                    Step::Reply(answer) => Ok(answer),
+                    Step::Reply(mut answer) => {
+                        if let Some(after) = fake.retry_after {
+                            answer.headers_mut().insert(
+                                http::header::RETRY_AFTER,
+                                http::HeaderValue::from_static(after),
+                            );
+                        }
+                        Ok(answer)
+                    }
                     Step::Stall => std::future::pending().await,
                     Step::Lost => Err("connection reset by peer".into()),
                 }
@@ -1493,4 +1533,131 @@ async fn a_rate_limited_renewal_waits_its_retry_after_across_a_restart() {
     until("a new order", || fake.asked("newOrder") == 1).await;
     cancel.cancel();
     running.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_after_longer_than_time_can_hold_is_kept_to_a_week() {
+    // On a rate limit: kept as the retry hint, a week at most.
+    let root = tempfile::tempdir().unwrap();
+    let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+    fake.retry_after = Some("18446744073709551615");
+    fake.refuse = Box::new(|_, _| {
+        Some(Refusal::Problem(
+            429,
+            "rateLimited",
+            "too many new orders",
+            None,
+        ))
+    });
+    let fake = Arc::new(fake);
+    let renewer = fake::renewer(root.path(), &fake);
+    let failure = renewer.attempt(&mut None, None).await.unwrap_err();
+    assert_eq!(failure.what, "Let's Encrypt's rate limit was reached");
+    let hint = lock(&renewer.hint).unwrap();
+    let week = SystemTime::now() + LONGEST_HINT;
+    assert!(
+        hint <= week && hint + Duration::from_secs(60) >= week,
+        "{hint:?}"
+    );
+
+    // On renewal information and every answer of a try that succeeds:
+    // instant-acme reads them too, and is never handed one to overflow on.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Arc::new(Ca::new());
+    let issuing = ca.clone();
+    let mut fake = Fake::new(Box::new(move |key| {
+        issuing.certify(key, &[HOST], hour_ago(), 160)
+    }));
+    fake.ari = Some((hour_ago(), SystemTime::now()));
+    fake.retry_after = Some("99999999999999999999");
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    let (_, held) = keep_good(&mut renewer, &ca, hour_ago());
+    let (_, again) = renewer
+        .renewal_window(&mut None, &held)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(again <= LONGEST_HINT, "{again:?}");
+    renewer.attempt(&mut None, Some(&held)).await.unwrap();
+
+    let mut headers = http::HeaderMap::new();
+    let now = SystemTime::now();
+    for (said, kept) in [
+        ("18446744073709551615", Some(LONGEST_HINT.as_secs())),
+        ("99999999999999999999", Some(LONGEST_HINT.as_secs())),
+        ("120", Some(120)),
+        (
+            "Fri, 31 Dec 9999 23:59:59 GMT",
+            Some(LONGEST_HINT.as_secs()),
+        ),
+        ("soon", None),
+    ] {
+        headers.insert(http::header::RETRY_AFTER, said.parse().unwrap());
+        normalise_retry_after(&mut headers, now);
+        let left = headers
+            .get(http::header::RETRY_AFTER)
+            .map(|value| value.to_str().unwrap().parse::<u64>().unwrap());
+        assert_eq!(left, kept, "{said}");
+    }
+}
+
+#[tokio::test]
+async fn an_account_that_cannot_be_set_up_is_a_failed_try_and_waits_like_one() {
+    // A certificate past half its life, so due at once, and an account that
+    // is rate limited while renewal information is asked for.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Ca::new();
+    let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+    fake.ari = Some((hour_ago(), SystemTime::now()));
+    fake.account_limited = Some(3600);
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    keep_good(
+        &mut renewer,
+        &ca,
+        SystemTime::now() - Duration::from_hours(100),
+    );
+    let renewal_path = renewer.dir.join(RENEWAL);
+    let started = SystemTime::now();
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("the failure is recorded", || renewal_path.exists()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    cancel.cancel();
+    running.await.unwrap();
+    // Asked once, and not again by the order that would have followed.
+    assert_eq!(fake.asked("newAccount"), 1, "{:?}", lock(&fake.log));
+    assert_eq!(fake.asked("newOrder"), 0, "{:?}", lock(&fake.log));
+    let renewal: Renewal = serde_json::from_slice(&fs::read(&renewal_path).unwrap()).unwrap();
+    assert_eq!(renewal.failures, 1);
+    let retry = SystemTime::from(chrono::DateTime::parse_from_rfc3339(&renewal.retry).unwrap());
+    assert!(retry >= started + Duration::from_secs(3599), "{renewal:?}");
+}
+
+#[tokio::test]
+async fn an_early_window_is_kept_to_when_asking_again_fails() {
+    // ARI asks for a renewal in a few seconds, long before half the
+    // certificate's life, then fails when asked again at that time.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Arc::new(Ca::new());
+    let issuing = ca.clone();
+    let mut fake = Fake::new(Box::new(move |key| {
+        issuing.certify(key, &[HOST], hour_ago(), 160)
+    }));
+    let soon = SystemTime::now() + Duration::from_secs(2);
+    fake.ari = Some((soon, soon + Duration::from_millis(500)));
+    fake.ari_answers = Some(1);
+    let fake = Arc::new(fake);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    keep_good(&mut renewer, &ca, hour_ago());
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("a renewal in the window ARI gave", || {
+        fake.asked("newOrder") == 1
+    })
+    .await;
+    cancel.cancel();
+    running.await.unwrap();
+    assert!(fake.asked("ari") >= 2, "{:?}", lock(&fake.log));
 }

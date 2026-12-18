@@ -966,7 +966,7 @@ as_root() {{
 
     def test_a_failed_rehearsal_names_firewalld_when_it_is_running(self):
         hint = self.rehearsal_fails([("ufw", 'echo "Status: inactive"'), ("firewall-cmd", "echo running")])
-        self.assertEqual(hint, "  sudo firewall-cmd --permanent --add-service=http && sudo firewall-cmd --reload\n")
+        self.assertEqual(hint, "  sudo firewall-cmd --permanent --add-port=80/tcp && sudo firewall-cmd --reload\n")
 
     def test_a_failed_rehearsal_on_oracles_iptables_names_the_rule_before_its_reject_and_saves_it(self):
         hint = self.rehearsal_fails([("iptables", f"printf %s {shlex.quote(self.ORACLE_INPUT)}"),
@@ -1522,7 +1522,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         for firewall, hint in (
                 ([("ufw", '[ "$1" = status ] && echo "Status: active"')], "  sudo ufw allow 443/tcp\n"),
                 ([("firewall-cmd", "echo running")],
-                 "  sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload\n"),
+                 "  sudo firewall-cmd --permanent --add-port=443/tcp && sudo firewall-cmd --reload\n"),
                 ([("iptables", f"printf %s {shlex.quote(self.ORACLE_INPUT)}"), ("netfilter-persistent", "exit 0")],
                  "  sudo iptables -I INPUT 6 -p tcp --dport 443 -m conntrack --ctstate NEW -j ACCEPT"
                  " && sudo netfilter-persistent save\n"),
@@ -1547,6 +1547,43 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertEqual(said, "  sudo ufw allow 9443/tcp\n")
         self.assertNotIn("allow 443/tcp", out)
         self.assertNotIn(self.CAPABILITY, self.unit.read_text())
+
+    def test_behind_a_mapping_firewalld_is_told_the_local_port_never_a_service_for_another(self):
+        self.certbot()
+        self.stub("firewall-cmd", "echo running")
+        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8 --letsencrypt",
+                              before=self.le_before(), version=self.CLEARS)
+        said = out.split("On this machine, allow port 9443:\n")[1].split("Until then")[0]
+        self.assertEqual(said, "  sudo firewall-cmd --permanent --add-port=9443/tcp && sudo firewall-cmd --reload\n")
+        self.assertNotIn("--add-service", out)
+
+    def test_a_consent_nobody_could_answer_is_declined_and_only_enter_takes_its_default(self):
+        source = INSTALL.read_text()
+        ask = source[source.index("ask() {"):source.index("has_tty() {")]
+        typed = self.root / "typed"
+        ask = ask.replace(">/dev/tty", f">>{shlex.quote(str(self.root / 'screen'))}").replace("</dev/tty", f"<{shlex.quote(str(typed))}")
+        self.assertEqual(ask.count(str(typed)), 1)
+        before = self.le_before() + "has_tty() { return 0; }\n" + ask
+        # The input ends before an answer: no to Let's Encrypt, and no to Node.js.
+        typed.write_text("")
+        out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
+        self.assertIn(self.CONSENT.format(host="5.6.7.8"), out)
+        self.assertIn("The server keeps its own certificate, which iPhone accepts only on the same network.", out)
+        self.assert_own_certificate(out)
+        self.assertIn("To add it later, install Node.js", out)
+        self.assertIn("Get the certificate from Let's Encrypt? y/n [y]: ", (self.root / "screen").read_text())
+        # Half an answer that never ended its line is no answer either.
+        self.unit.unlink()
+        self.log.unlink()
+        typed.write_text("y")
+        out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
+        self.assert_own_certificate(out)
+        # Enter on purpose takes the default, yes.
+        self.unit.unlink()
+        self.log.unlink()
+        typed.write_text("\n")
+        out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
+        self.assert_builtin(out, "10.0.0.5:443", "https://5.6.7.8")
 
     def test_an_installed_server_moves_to_the_server_itself_only_when_asked_and_keeps_it(self):
         self.certbot()

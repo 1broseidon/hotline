@@ -303,9 +303,16 @@ run_unit_as() {
 }
 
 # Reads an answer from the terminal even though the script is on stdin.
+# Only an empty line, Enter pressed on purpose, takes the default, $2. When
+# nothing can be read (the input ended or failed) the answer is $3, or $2
+# without one: a question whose default is yes passes n there, so nobody
+# who never answered is taken to agree.
 ask() {
     printf '%s [%s]: ' "$1" "$2" >/dev/tty
-    read -r answer </dev/tty || answer=
+    if ! read -r answer </dev/tty; then
+        answer=${3-$2}
+        return 0
+    fi
     [ -n "$answer" ] || answer=$2
 }
 
@@ -942,9 +949,10 @@ renewal_timer() {
     as_root systemctl enable --now hotline-certbot.timer
 }
 
-# The command that opens TCP port $1 (80 or 443) in this machine's own
-# firewall, printed only for one found in use: ufw when it is active,
-# firewalld when it is running, or iptables rules that refuse what they do
+# The command that opens TCP port $1 (80, 443 or the port the server
+# listens on) in this machine's own firewall, printed only for one found in
+# use: ufw when it is active, firewalld when it is running (by port, since
+# its named services stand for 80 and 443 alone), or iptables rules that refuse what they do
 # not allow, saved with netfilter-persistent as on Oracle Cloud's Ubuntu
 # images. Nothing is changed here; the person runs it.
 firewall_hint() {
@@ -953,9 +961,7 @@ firewall_hint() {
         return 0
     fi
     if command -v firewall-cmd >/dev/null 2>&1 && [ "$(as_root firewall-cmd --state 2>/dev/null)" = running ]; then
-        service=http
-        [ "$1" != 443 ] || service=https
-        say "  sudo firewall-cmd --permanent --add-service=$service && sudo firewall-cmd --reload"
+        say "  sudo firewall-cmd --permanent --add-port=$1/tcp && sudo firewall-cmd --reload"
         return 0
     fi
     command -v iptables >/dev/null 2>&1 || return 0
@@ -1145,7 +1151,7 @@ choose_certificate() {
         say "(https://letsencrypt.org/repository/). No email address is given. The certificate,"
         say "and so $cert_host, will appear in public certificate logs that anyone can search."
         if [ -z "$letsencrypt" ]; then
-            ask "Get the certificate from Let's Encrypt? y/n" y
+            ask "Get the certificate from Let's Encrypt? y/n" y n
             case "$answer" in
                 [Yy]*) ;;
                 *)
@@ -1214,7 +1220,7 @@ node_setup() {
     fi
     say "Hotline Agent, and agents with a program of their own such as Antigravity, run without it."
     if [ -z "$node" ] && [ -n "$fresh" ] && has_tty; then
-        ask "Install Node.js now? y/n" y
+        ask "Install Node.js now? y/n" y n
         case "$answer" in [Yy]*) node=yes ;; esac
     fi
     if [ "$node" != yes ]; then

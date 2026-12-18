@@ -1802,6 +1802,10 @@ async fn why_invalid(order: &mut Order) -> Failure {
 /// and when it is already there, a directory of this user's, not a link,
 /// closed to anyone else through a handle that does not follow links.
 fn private_directory(dir: &Path) -> io::Result<()> {
+    #[cfg_attr(
+        not(unix),
+        expect(unused_mut, reason = "only Unix sets a mode on the builder")
+    )]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {

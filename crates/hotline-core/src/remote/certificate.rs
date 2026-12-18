@@ -547,6 +547,7 @@ mod tests {
     }
 
     /// A pair in one PEM, as a desk's own renewer keeps it, for `names`.
+    #[cfg(unix)]
     fn kept_pair(names: &[&str], from: SystemTime) -> String {
         let key = KeyPair::generate().unwrap();
         let mut params =
@@ -561,6 +562,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     fn own() -> CertifiedKey {
         let own = rcgen::generate_simple_self_signed(vec!["203.0.113.5".into()]).unwrap();
         CertifiedKey::from_der(

@@ -140,14 +140,20 @@ pub(super) async fn keep_dialing<F>(
 /// The first wait after a member desk refused this desk's member key with
 /// no removal (`OpenError::NotAdmitted`).
 pub(super) const REFUSED_FIRST: Duration = Duration::from_secs(2);
-/// The longest wait between two dials of such a desk.
+/// The longest wait between two dials of such a desk at first.
 pub(super) const REFUSED_MOST: Duration = Duration::from_mins(1);
+/// How many refusals in a row, about twelve minutes of them, before the
+/// desk is taken to refuse for a while and dialled slowly.
+pub(super) const REFUSED_SETTLE_AFTER: u32 = 16;
+/// The wait once it has settled.
+pub(super) const REFUSED_SLOW: Duration = Duration::from_mins(5);
 
 /// A member desk's refusals of this desk's member key in a row: it may not
 /// have heard of the admission yet, which reaches it when a desk that has
 /// syncs with it. It is dialled again two seconds on, then twice as long
-/// each time, up to a minute, jittered a fifth either way, and never given
-/// up on; a dial that is not refused starts the count over.
+/// each time, up to a minute; after [`REFUSED_SETTLE_AFTER`] refusals every
+/// five minutes, never given up on. Each wait is jittered a fifth either
+/// way, and a dial that is not refused starts the count over.
 #[derive(Debug, Default)]
 pub(super) struct Refusals {
     tries: u32,
@@ -162,9 +168,13 @@ impl Refusals {
 
     /// [`Self::refused`], `roll` (0 to 1) placing it in the jitter.
     pub(super) fn refused_at(&mut self, roll: f64) -> Duration {
-        let planned = REFUSED_FIRST
-            .saturating_mul(1u32 << self.tries.min(10))
-            .min(REFUSED_MOST);
+        let planned = if self.tries >= REFUSED_SETTLE_AFTER {
+            REFUSED_SLOW
+        } else {
+            REFUSED_FIRST
+                .saturating_mul(1u32 << self.tries.min(10))
+                .min(REFUSED_MOST)
+        };
         self.tries = self.tries.saturating_add(1);
         planned.mul_f64(0.8 + 0.4 * roll.clamp(0.0, 1.0))
     }
@@ -236,19 +246,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_member_desk_that_refused_is_dialled_from_two_seconds_doubling_to_a_minute() {
+    fn a_member_desk_that_refused_is_dialled_from_two_seconds_to_a_minute_then_every_five() {
         let mut refusals = Refusals::default();
-        let secs: Vec<f64> = (0..9)
+        let secs: Vec<f64> = (0..REFUSED_SETTLE_AFTER)
             .map(|_| refusals.refused_at(0.5).as_secs_f64())
             .collect();
-        assert_eq!(secs, [2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0, 60.0, 60.0]);
+        assert_eq!(&secs[..7], &[2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]);
+        assert!(secs[5..].iter().all(|wait| *wait == 60.0));
+        // About twelve minutes of refusals, then every five minutes.
+        let refusing: f64 = secs.iter().sum();
+        assert!((600.0..900.0).contains(&refusing), "{refusing}");
         for _ in 0..100 {
-            assert_eq!(refusals.refused_at(0.5), REFUSED_MOST);
+            assert_eq!(refusals.refused_at(0.5), REFUSED_SLOW);
         }
         // A fifth either way, never outside it.
         let mut fresh = Refusals::default();
         assert_eq!(fresh.refused_at(0.0), Duration::from_millis(1600));
-        assert_eq!(refusals.refused_at(7.0), Duration::from_secs(72));
+        assert_eq!(refusals.refused_at(7.0), Duration::from_secs(360));
+        assert_eq!(refusals.refused_at(0.0), Duration::from_secs(240));
     }
 
     /// Walks the schedule on a paused clock, failing at once each time:

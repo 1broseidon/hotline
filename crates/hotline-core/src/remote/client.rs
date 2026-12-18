@@ -145,8 +145,8 @@ impl Client {
         }
     }
 
-    /// The client of a window's bridge, which also opens a member desk of
-    /// this computer's desk's Space that it never paired with.
+    /// The client of a window's bridge: a paired desk's, or with
+    /// [`Self::member_row`] a member desk's of this computer's desk's Space.
     pub(super) fn for_window(
         store: Arc<dyn SecretStore>,
         member: MemberIdentity,
@@ -165,16 +165,12 @@ impl Client {
     /// list names it, not because this computer paired with it: it opens
     /// that desk under this desk's member key only. A pairing key saved for
     /// the same desk (one an unfinished claim left, say) is never used, so
-    /// it can neither block the member's dial nor stand in for it.
+    /// it can neither block the member's dial nor stand in for it. Without
+    /// it, the client opens a desk under its pairing key only, and a window
+    /// whose key for it is missing takes the desk as unpaired.
     pub fn member_row(mut self) -> Self {
         self.member_row = true;
         self
-    }
-
-    /// Deletes the pairing key this computer keeps for the desk `desk_key`,
-    /// as the window forgets that desk. None saved is not an error.
-    pub fn forget_pairing(&self, desk_key: &str) -> Result<(), String> {
-        self.store.delete(&identity_slot(desk_key)).map_err(storage)
     }
 
     /// The public key this computer's window is paired with the desk
@@ -622,27 +618,16 @@ impl Client {
         payload: &str,
     ) -> Result<Connection, OpenError> {
         let key = decode_key(&desk.desk_key)?;
-        // A member row is opened under the member key only: a saved
-        // pairing key for the same desk is not looked at.
-        let paired = if self.member_row {
-            None
-        } else {
-            self.store
-                .get(&identity_slot(&desk.desk_key))
-                .map_err(storage)?
-        };
-        let opened = if let Some(bytes) = paired {
-            sealed_as(desk, &read_identity(&bytes, &key)?, path, payload).await
-        } else {
-            // No pairing with that desk: a window opens a desk of its own
-            // desk's Space under that desk's key, asked for at each dial.
-            let (member, told_removed) = self
-                .member
-                .as_ref()
-                .ok_or("This desk's device key is missing. Pair this device again.")?;
+        const MISSING: &str = "This desk's device key is missing. Pair this device again.";
+        // The two rows are exclusive. A paired row is opened under its
+        // pairing key alone, and a member row under this desk's member key
+        // alone: neither ever stands in for the other.
+        let opened = if self.member_row {
+            // A desk of this desk's Space, under this desk's key, asked
+            // for at each dial. A saved pairing key is not looked at.
+            let (member, told_removed) = self.member.as_ref().ok_or(MISSING)?;
             let identity = Identity {
-                private: member(&desk.desk_key)
-                    .ok_or("This desk's device key is missing. Pair this device again.")?,
+                private: member(&desk.desk_key).ok_or(MISSING)?,
                 desk: key,
             };
             let opened = sealed_as(desk, &identity, path, payload).await;
@@ -651,11 +636,24 @@ impl Client {
             if let Err(OpenError::Removed(records)) = &opened {
                 told_removed(&desk.desk_key, records.clone());
             }
-            // Refused with no removal, a member row's desk may only not
-            // have heard of this desk's admission yet: dialled again.
+            // Refused with no removal, the desk may only not have heard of
+            // this desk's admission yet: dialled again.
             match opened {
-                Err(OpenError::Revoked) if self.member_row => Err(OpenError::NotAdmitted),
+                Err(OpenError::Revoked) => Err(OpenError::NotAdmitted),
                 other => other,
+            }
+        } else {
+            match self
+                .store
+                .get(&identity_slot(&desk.desk_key))
+                .map_err(storage)?
+            {
+                Some(bytes) => sealed_as(desk, &read_identity(&bytes, &key)?, path, payload).await,
+                // A window's paired row with no key saved for it is
+                // unpaired, as a revoked one is: paired again, never
+                // opened under the member key.
+                None if self.member.is_some() => Err(OpenError::Revoked),
+                None => Err(MISSING.into()),
             }
         };
         // To a window either is the same refusal: this key opens nothing.
@@ -1346,6 +1344,12 @@ pub enum State {
     /// floor (task-606): it is kept, opened for nothing, and looked at
     /// again every few minutes, so it opens once it is updated.
     Outdated,
+    /// A member desk refused this desk's member key without saying it was
+    /// removed: it has not admitted this desk, or not heard that it was,
+    /// yet. Not final: it is dialled again on a slow schedule, and opens
+    /// once it has heard (`OpenError::NotAdmitted`).
+    #[serde(rename = "notAdmitted")]
+    NotAdmitted,
 }
 
 /// A stamp is assigned when the pinned hello is authenticated, before any
@@ -1496,10 +1500,14 @@ impl Client {
         let mut refusals = super::backoff::Refusals::default();
         loop {
             // Connecting is said for the first dial and after the desk
-            // dropped; a desk already unreachable stays so while it is
-            // dialled again, rather than flickering with every try.
+            // dropped; a desk already unreachable, or refusing this one for
+            // now, stays so while it is dialled again, rather than
+            // flickering with every try.
             state.send_if_modified(|now| {
-                let moved = *now != State::Unreachable && *now != State::Connecting;
+                let moved = !matches!(
+                    *now,
+                    State::Unreachable | State::Connecting | State::NotAdmitted
+                );
                 if moved {
                     *now = State::Connecting;
                 }
@@ -1622,9 +1630,14 @@ impl Client {
                 }
             }
             if !outdated {
+                let said = if not_admitted {
+                    State::NotAdmitted
+                } else {
+                    State::Unreachable
+                };
                 state.send_if_modified(|now| {
-                    let moved = *now != State::Unreachable;
-                    *now = State::Unreachable;
+                    let moved = *now != said;
+                    *now = said;
                     moved
                 });
             }

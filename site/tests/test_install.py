@@ -2089,26 +2089,90 @@ sleep() {{ :; }}
                       "To finish putting it back, run: sudo systemctl restart hotline", out)
         self.assertNotIn("so the previous version and unit are back", out)
 
+    @staticmethod
+    def said(out):
+        """The installer's last word, the line its failure ends on."""
+        return [line for line in out.splitlines() if line.startswith("hotline: ")][-1]
+
+    HELD = ("The previous release, kept at {binary}.previous, passes any permission to use a port below 1024 on to "
+            "every program teammates run, so it must not run here until the unit and every drop-in (systemctl cat "
+            "hotline shows them) give it no AmbientCapabilities, no --tls letsencrypt and no port below 1024")
+
     def test_a_restore_systemd_cannot_read_never_puts_the_older_binary_under_the_new_unit(self):
         out, actions = self.rerun_failing('"systemctl daemon-reload"', always=True)
-        self.assertIn("could NOT be fully restored: the previous unit is back in", out)
-        self.assertIn(f"To finish putting it back, run: sudo systemctl daemon-reload && sudo mv -f {self.binary}.previous "
-                      f"{self.binary}", out)
+        said = self.said(out)
+        self.assertIn(f"could NOT be restored: the previous unit is back in {self.unit}, but systemd has not read it, "
+                      f"and {self.binary} is still Hotline {self.CLEARS}. First run: sudo systemctl daemon-reload. "
+                      + self.HELD.format(binary=self.binary), said)
+        # Nothing says to put the older binary back or start the desk before systemd is seen to be safe.
+        self.assertNotIn("restart", said)
+        self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", said)
         self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
         self.assertNotIn("so the previous version and unit are back", out)
+        # A previous binary with the mark is said to go back, and the desk to restart.
+        self.unit.unlink()
+        out, actions = self.rerun_failing('"systemctl daemon-reload"', always=True, previous_mark=True)
+        self.assertIn(f"To finish putting it back, run: sudo systemctl daemon-reload && sudo mv -f {self.binary}.previous "
+                      f"{self.binary} && sudo rm -f {self.root}/hotline-browser && sudo systemctl restart hotline", out)
 
     def test_an_older_binary_is_never_put_back_where_systemd_grants_it_a_low_port(self):
-        out, actions = self.rerun_failing('"systemctl restart hotline"', before="SYSTEMD_AMBIENT=cap_net_bind_service\n")
-        self.assertIn(f"could NOT be fully restored: the previous unit is back, but it is no place for the previous binary "
-                      f"({self.GRANT})", out)
-
-        self.assertIn("Take that permission out of the unit first", out)
+        # A drop-in only systemd can read grants the port.
+        grant = "SYSTEMD_DROPINS=/root/private/hotline.service.d/port.conf SYSTEMD_AMBIENT=cap_net_bind_service\n"
+        out, actions = self.rerun_failing('"systemctl restart hotline"', before=grant)
+        said = self.said(out)
+        self.assertIn("could NOT be restored: the previous unit is back, but systemd gives the desk what the previous "
+                      f"release must not have ({self.GRANT}), so the desk was not restarted, and {self.binary} is still "
+                      f"Hotline {self.CLEARS}. " + self.HELD.format(binary=self.binary), said)
+        self.assertNotIn("restart hotline", said)
+        self.assertNotIn("To finish putting it back", said)
         self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
         # A previous binary with the mark goes back all the same.
         self.unit.unlink()
-        out, actions = self.rerun_failing('"systemctl restart hotline"', before="SYSTEMD_AMBIENT=cap_net_bind_service\n",
-                                          previous_mark=True)
+        out, actions = self.rerun_failing('"systemctl restart hotline"', before=grant, previous_mark=True)
         self.assert_put_back(out, actions)
+
+    def test_a_signal_or_failed_tidy_up_while_ending_still_puts_the_previous_version_back(self):
+        # The work folder cannot be removed, and a TERM comes as it is tried.
+        before = 'rm() { case "$1 $2" in "-rf $work") kill -TERM $$; return 1 ;; esac; command rm "$@"; }\n'
+        self.assert_put_back(*self.rerun_failing('"systemctl restart hotline"', before=before))
+
+    def test_a_browser_helper_a_failed_run_brought_goes_and_one_there_before_comes_back(self):
+        helper = self.root / "hotline-browser"
+        out, actions = self.rerun_failing('"systemctl restart hotline"')
+        self.assert_put_back(out, actions)
+        self.assertIn(f"rm -f {helper}", actions)
+        self.assertLess(actions.index(f"mv -f {self.binary}.previous {self.binary}"), actions.index(f"rm -f {helper}"))
+        self.unit.unlink()
+        helper.write_text("the helper before\n")
+        out, actions = self.rerun_failing('"systemctl restart hotline"')
+        self.assertIn(f"mv -f {helper}.previous {helper}", actions)
+        self.assertNotIn(f"rm -f {helper}", actions)
+
+    def test_a_release_without_the_mark_is_refused_before_any_change_where_ss_cannot_show_it_listening(self):
+        refused = ("the installer can tell a desk of Hotline 0.52.1 is up only by ss seeing it hold its port, and here "
+                   "there is no ss or no port to look at; install ss (iproute2), or a later release")
+        installed = self.high_port_installed()
+        # No port in the unit systemd has loaded.
+        out = self.server_run("", hotline_exists=True, version="0.52.1", success=False,
+                              before="SYSTEMD_EXEC='/usr/local/bin/hotline serve --store file'")
+        self.assertIn(refused, out)
+        self.assert_refused_unchanged(out, installed)
+        # No ss, on a re-run or a first install.
+        (self.bin / "ss").unlink()
+        if shutil.which("ss", path="/usr/bin:/bin"):
+            self.skipTest("this machine has ss in /usr/bin or /bin")
+        out = self.server_run("", hotline_exists=True, version="0.52.1", success=False)
+        self.assertIn(refused, out)
+        self.assert_refused_unchanged(out, installed)
+        self.unit.unlink()
+        out = self.server_run(self.LISTEN, version="0.52.1", success=False)
+        self.assertIn(refused, out)
+        self.assertEqual(self.actions(), [])
+        self.assertFalse(self.unit.exists())
+        # And nothing without ss, or without a port, counts as the desk holding it.
+        self.run_shell("as_root() { echo 4242; }; ! owns_port 9443")
+        self.stub("ss", 'echo "LISTEN 0 4096 10.0.0.5:9443 0.0.0.0:* users:((\\"hotline\\",pid=4242,fd=9))"')
+        self.run_shell("as_root() { case $1 in ss) shift; ss \"$@\" ;; *) echo 4242 ;; esac; }; owns_port 9443 && ! owns_port ''")
 
     def test_a_status_that_fails_keeps_the_backups_even_when_ss_says_the_port_is_held(self):
         # owns_port says yes, but a release with the mark is judged by hotline status alone.

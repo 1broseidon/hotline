@@ -602,7 +602,6 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::SpacesStatus {}
                 | Command::SpacesMembers {}
                 | Command::SpacesChatMove { .. }
-                | Command::SpacesConvertProof { .. }
                 | Command::DesksLinks { .. }
                 | Command::FilesBrowse { .. }
                 | Command::FilesDownload { .. }
@@ -1104,21 +1103,6 @@ async fn answered(
                 {
                     crate::spaces::release_starter(log, id).map(|()| Value::Null)
                 }
-                (Command::SpacesConvertProof { desk_id }, Some(phone))
-                    if seat == Seat::DesktopOwner =>
-                {
-                    phone.convert_proof(desk_id)
-                }
-                (
-                    Command::SpacesTie {
-                        desk_id,
-                        root,
-                        records,
-                    },
-                    Some(phone),
-                ) if seat == Seat::DesktopOwner => {
-                    phone.tie(desk_id, root.as_deref(), records.clone())
-                }
                 // An owner's answer and setting are recorded under the
                 // device its seat proved, a phone's or a desktop's.
                 (Command::DesksAnswer { ask, answer }, Some(phone)) if seat.is_owner() => {
@@ -1144,8 +1128,6 @@ async fn answered(
                     None,
                 ) if seat.is_owner() => Err(super::seat::ANSWER_AS_OWNER.to_string()),
                 (Command::RemoteDevices {}, Some(phone)) => Ok(json!(phone.devices())),
-                // Seat::Phone does not permit it, so this is an owner's.
-                (Command::RemoteBecomeRelay {}, Some(phone)) => phone.become_relay(),
                 (Command::MobilePushRegister { token, platform }, Some(phone)) => {
                     phone.register_push(token.clone(), platform.clone())
                 }

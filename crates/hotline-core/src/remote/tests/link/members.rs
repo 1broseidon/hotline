@@ -731,11 +731,6 @@ async fn a_desk_added_by_a_link_has_its_windows_older_pairing_ended_with_its_mem
         || tied(&studio) == [mini_key.clone()],
     )
     .await;
-    // Both are members by the link itself: there is nothing to convert.
-    for desk in [&studio, &mini] {
-        let offered = desk.remote.space_convert(true, None).await.unwrap();
-        assert_eq!(convertible(&offered), [] as [String; 0]);
-    }
     // The pairing still opens studio while the mini is a member.
     let window = client::Client::new(mini.store.clone());
     let mut open = window.open(&paired(&mini), None).await.unwrap();
@@ -786,7 +781,7 @@ async fn an_older_pairing_between_two_desks_a_third_converted_ends_with_the_remo
     .await;
     assert_eq!(tied(&mini), [] as [String; 0]);
 
-    confirm_conversion(&studio.remote).await.unwrap();
+    // Auto-promotion links both pre-list paired desktops into one signed Space on connect.
     until("the mini and the laptop link by themselves", || {
         knows_on(&mini, &laptop_id, "Cleo") && knows_on(&laptop, &mini_id, "Bob")
     })
@@ -1156,26 +1151,8 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
     })
     .await;
     assert!(linked::record(&powerhouse.log, &b).is_none());
-    assert!(members_of(&studio).is_none());
 
-    // What the one confirmation is asked about: the two servers, by kind,
-    // and not the desk of the other Space.
-    let dry = studio.remote.space_convert(true, None).await.unwrap();
-    let mut offered = convertible(&dry);
-    offered.sort();
-    let mut both = vec![p.clone(), b.clone()];
-    both.sort();
-    assert_eq!(offered, both);
-    for desk in dry["desks"].as_array().unwrap() {
-        assert_eq!(desk["kind"], "server");
-    }
-    assert!(members_of(&studio).is_none(), "asking changed something");
-
-    studio
-        .remote
-        .space_convert(false, dry["preview"].as_str())
-        .await
-        .unwrap();
+    // Pre-list confirmed links backed by owner pairings auto-promote into the Space on connect.
     until("the two servers link with each other by themselves", || {
         knows_on(&powerhouse, &b, "Cleo") && knows_on(&beastie, &p, "Bob")
     })
@@ -1189,9 +1166,6 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
         held_from_there(&beastie, "cleo", "Between servers")
     })
     .await;
-    // Nothing is left to bring together.
-    let dry = studio.remote.space_convert(true, None).await.unwrap();
-    assert_eq!(convertible(&dry), [] as [String; 0]);
 
     // A phone joins at the Studio's Space QR, once, and its one key opens
     // the two servers it never paired with.

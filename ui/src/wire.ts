@@ -34,11 +34,8 @@ import type {
 	HomePlan,
 	DeskLink,
 	Space,
-	SpaceConversion,
-	SpaceJoinOffer,
 	SpaceMembersAnswer,
 	SpaceRemoval,
-	SpaceTie,
 	EffortChoices,
 	FileChunk,
 	GlobalSearchHit,
@@ -160,8 +157,6 @@ type Results = {
     "remote.relay": RemoteStatus;
 	/** The servers this computer is paired with only as a relay, chosen with `remote.relay`. */
 	"remote.relays": PairedRelay[];
-	/** A paired device's own command to a server; the window never sends it, the shell's `desk_move_to_relay` does. */
-	"remote.become_relay": { role: "relay"; deskName: string; deskId: string; serves: string[] };
     "remote.public_url": RemoteStatus;
     "remote.pairing": SealedPairing | RemoteDevice | PairingClaim | null;
 	/** The person's answer to who claimed a desktop or desk invitation. */
@@ -179,11 +174,6 @@ type Results = {
 	/** With `dryRun`, who would leave with the member and who it added would stay. */
 	"spaces.remove": SpaceRemoval | null;
 	"spaces.set_comms": null;
-	/** With `dryRun`, the linked, owner-paired desks it would make members. */
-	"spaces.convert": SpaceConversion | null;
-	/** A converting desktop's own commands to a desk it is paired with; the window never sends them. */
-	"spaces.convert_proof": SpaceJoinOffer;
-	"spaces.tie": SpaceTie;
 	"spaces.chatMove": HomeChat | null;
 	"spaces.computers": SpaceComputers;
 	"spaces.placement": ComputerPlace;

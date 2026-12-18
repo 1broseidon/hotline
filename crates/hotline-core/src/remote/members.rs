@@ -493,6 +493,7 @@ impl Remote {
         let relay = self.v1_relay_offer(&members);
         let snapshot = self.sign_snapshot(list::compile_snapshot(&space.id, &members, relay, &signer))?;
         list::store_snapshot(&agents.log, &snapshot, &verify)?;
+        self.bump_members_watch();
         Ok(Some(snapshot))
     }
 
@@ -522,6 +523,7 @@ impl Remote {
         snapshot.signer = signer.subject.id;
         let signed = self.sign_snapshot(snapshot)?;
         list::store_snapshot(&agents.log, &signed, &verify)?;
+        self.bump_members_watch();
         Ok(Some(signed))
     }
 

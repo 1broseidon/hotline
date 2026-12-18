@@ -697,34 +697,6 @@ fn a_space_member_record_reads_back_as_it_was_signed_and_its_commands_round_trip
             json!({"cmd": "spaces.remove", "params": {"id": "desk-b", "key": "key-b", "compromised": true, "dryRun": true}}),
         ),
         (
-            Command::SpacesConvert {
-                dry_run: false,
-                expected: Some("reviewed".into()),
-            },
-            json!({"cmd": "spaces.convert", "params": {"expected":"reviewed"}}),
-        ),
-        (
-            Command::SpacesConvert {
-                dry_run: true,
-                expected: None,
-            },
-            json!({"cmd": "spaces.convert", "params": {"dryRun": true}}),
-        ),
-        (
-            Command::SpacesConvertProof {
-                desk_id: "desk-a".into(),
-            },
-            json!({"cmd": "spaces.convert_proof", "params": {"deskId": "desk-a"}}),
-        ),
-        (
-            Command::SpacesTie {
-                desk_id: "desk-a".into(),
-                root: None,
-                records: None,
-            },
-            json!({"cmd": "spaces.tie", "params": {"deskId": "desk-a"}}),
-        ),
-        (
             Command::SpacesSetComms { on: false },
             json!({"cmd": "spaces.set_comms", "params": {"on": false}}),
         ),

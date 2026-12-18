@@ -297,15 +297,6 @@ pub(crate) async fn run(
             remote(parts)?.space_set_comms(on)?;
             Ok(Value::Null)
         }
-        Command::SpacesConvert { dry_run, expected } => {
-            remote(parts)?
-                .space_convert(dry_run, expected.as_deref())
-                .await
-        }
-        // Each speaks for the pairing it came in on (`wire/socket.rs`).
-        Command::SpacesConvertProof { .. } | Command::SpacesTie { .. } => {
-            Err("This command requires a paired desktop.".into())
-        }
         Command::SpacesChatMove { persona_id } => {
             Ok(json!(remote(parts)?.chat_move(&persona_id).await))
         }

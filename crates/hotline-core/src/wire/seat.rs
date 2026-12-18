@@ -98,9 +98,7 @@ impl Seat {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
             Command::SpacesSetup { .. } => return self == Seat::Desk,
-            Command::SpacesReleaseStarter { .. }
-            | Command::SpacesConvertProof { .. }
-            | Command::SpacesTie { .. } => return self == Seat::DesktopOwner,
+            Command::SpacesReleaseStarter { .. } => return self == Seat::DesktopOwner,
             // The list is read by the desk, a member's desktop and the
             // person's phone: never a companion, nor a grant from before
             // kinds.
@@ -387,9 +385,6 @@ impl Seat {
             capabilities.push(DESK_INVITATIONS);
             capabilities.push("spacePhone");
         }
-        if self == Seat::DesktopOwner {
-            capabilities.push(crate::remote::SPACE_CONVERT);
-        }
         if self.is_owner() {
             capabilities.push("personaAccess");
             capabilities.push("personaComputer");
@@ -531,14 +526,8 @@ pub(super) const DESK_TAGS: &str = "deskTags";
 pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";
 
 /// Discovery's commands (task-606): the local desk's own seat alone.
-pub(super) fn local_desk_only(command: &Command) -> bool {
-    matches!(
-        command,
-        // Making members of the desks an older pairing reaches widens
-        // what each may do on the others: the person says so once, at
-        // the desktop it starts from.
-        Command::SpacesConvert { .. }
-    )
+pub(super) fn local_desk_only(_command: &Command) -> bool {
+    false
 }
 
 /// An owner's command set, before the desk-only set: the desk's, but for

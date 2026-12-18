@@ -267,63 +267,6 @@ pub struct SpaceRemoval {
     pub keeps: Vec<SpaceMemberNamed>,
 }
 
-/// A linked desk this computer also operates, which `spaces.convert` would
-/// make a member of the Space.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "contract.ts")]
-pub struct SpaceConvertible {
-    pub desk_id: String,
-    pub name: String,
-    pub kind: SpaceMemberKind,
-}
-
-/// What `spaces.convert` with `dryRun` answers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "contract.ts")]
-pub struct SpaceConversion {
-    /// Return this as `expected` to confirm exactly these desks and grants.
-    pub preview: String,
-    pub desks: Vec<SpaceConvertible>,
-    /// A linked desk that is in the Space's member list already, while this
-    /// desk has none: the Space was brought together there, so this desk
-    /// converts nothing and is added from that desk. `desks` is empty then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub add_from: Option<String>,
-}
-
-/// What `spaces.convert_proof` answers: the Space this desk is in, as it
-/// stores it, the root it has pinned for it if any, itself as its admission
-/// must name it, and its signature (`sig`, under `signKey`) over the Space
-/// id, its own Noise key and the Noise key its link with the asking desk
-/// trusts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "contract.ts")]
-pub struct SpaceJoinOffer {
-    pub space: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub root: Option<String>,
-    pub subject: SpaceMemberSubject,
-    pub sign_key: String,
-    pub sig: String,
-}
-
-/// What `spaces.tie` answers: the key this desk's own window operates the
-/// asking desk under, when it is paired with it, so that desk can end that
-/// pairing with this desk's membership.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "contract.ts")]
-pub struct SpaceTie {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub window_key: Option<String>,
-}
-
 /// What an invitation is for, as the person chose when they made it on the
 /// desk: a phone, a desktop that operates the desk, or another desk to link
 /// with (ADR 0003). The desk keeps the kind its own window chose, never one

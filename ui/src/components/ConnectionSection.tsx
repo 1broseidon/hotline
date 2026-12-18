@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PairedRelay, RemoteStatus } from "../generated/contract";
 import { allDesks, LOCAL_DESK, useConnectedRemotes, useDesks, wireFor, type Desk } from "../desks";
-import { declineRelay, forgetRelay, moveDeskToRelay, pairDeskByLink, writeClipboard } from "../native";
+import { forgetRelay, pairDeskByLink, writeClipboard } from "../native";
 import { Picker } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
 import type { RosterEntry } from "../wire";
@@ -232,8 +232,6 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 	const capable = relayDesks(connected);
 	const relayOnly = relays.filter((one) => !desks.some((desk) => desk.id === one.deskId));
 	const relay = status?.relay ?? null;
-	const relayDesk = desks.find((desk) => desk.id === relay?.deskId);
-	const offered = useRelayOffer(relayDesk);
 	const relayThrough = (deskId: string | null) => run("Couldn't change the relay", async () => {
 		setStatus(await wire.command("remote.relay", deskId ? { deskId } : {}));
 	});
@@ -259,10 +257,6 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 		await forgetRelay(deskId);
 		setRelays(await wire.command("remote.relays", {}));
 	}, reread);
-	const moveToRelay = (deskId: string) => run("Couldn't move to relay", async () => {
-		await moveDeskToRelay(deskId);
-		setRelays(await wire.command("remote.relays", {}));
-	}, reread);
 	// The address it was told to listen on is no longer one of this computer's.
 	const hostGone = status?.enabled === true && host !== "all" && !status.addresses.includes(host);
 	// Connection is drawn only for this computer's own desk (a server's says
@@ -281,18 +275,6 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 	return (
 		<SettingsPage title="Connection" meta={meta} scope={where} docs="phone/away/" onBack={onBack}>
 			<Group title="Network">
-				{offered && relayDesk && (
-					<fieldset className="set-callout m-0 min-w-0 border-0" aria-label="Relay only">
-						<Row glyph={<Glyph state="warn" />} title={`Use ${relayDesk.name} as relay?`} detail="Its desk access ends">
-							<TextKey disabled={busy} onClick={() => void run("Couldn't keep as desk", () => declineRelay(relayDesk.id))}>
-								Keep as desk
-							</TextKey>
-							<PrimaryButton disabled={busy} onClick={() => void moveToRelay(relayDesk.id)}>
-								Use as relay
-							</PrimaryButton>
-						</Row>
-					</fieldset>
-				)}
 				<SwitchRow
 					title="Remote access"
 					detail={status?.enabled ? "Off disconnects every phone" : "Phones can't reach this desk"}

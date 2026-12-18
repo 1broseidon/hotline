@@ -510,21 +510,6 @@ export async function forgetDesk(deskId: string, key: string): Promise<void> {
 	await invoke("desk_forget", { deskId, key });
 }
 
-/**
- * Keeps a paired desk's server as a relay only (ADR 0006): its owner grant
- * becomes a relay grant, the desk leaves the list, and the server is listed
- * by `remote.relays`. Offer it only when the desk's hello `serves` a relay and
- * its teammates are not used; nothing widens the grant again.
- */
-export async function moveDeskToRelay(deskId: string): Promise<PairedRelay> {
-	return invoke<PairedRelay>("desk_move_to_relay", { deskId });
-}
-
-/** Remembers that the person keeps this desk as it is; its entry says `relayDeclined`. */
-export async function declineRelay(deskId: string): Promise<void> {
-	await invoke("desk_decline_relay", { deskId });
-}
-
 /** Forgets a server paired as a relay; it leaves `remote.relays`. */
 export async function forgetRelay(deskId: string): Promise<void> {
 	await invoke("relay_forget", { deskId });

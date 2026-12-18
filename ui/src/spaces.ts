@@ -305,7 +305,7 @@ type SpaceMemberNamed = { id: string; name: string; kind?: SpaceMemberKind };
  * generated contract (`spaces.remove`'s `compromised` and `dryRun`, and
  * `spaces.convert`), so every one of them goes through here and nowhere else.
  */
-async function askSpace(cmd: "spaces.remove" | "spaces.set_comms" | "spaces.convert", params: Record<string, unknown>): Promise<unknown> {
+async function askSpace(cmd: "spaces.remove" | "spaces.set_comms", params: Record<string, unknown>): Promise<unknown> {
 	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) throw new Error("Open this computer's desk");
 	const wire = wireFor(LOCAL_DESK);
 	const answer = await (wire.command as (cmd: string, params: unknown) => Promise<unknown>).call(wire, cmd, params);
@@ -342,28 +342,4 @@ export async function removedWith(id: string, key: string, compromised: boolean)
 /** The one switch for messages between the Space's desks. */
 export async function setSpaceComms(on: boolean): Promise<void> {
 	await askSpace("spaces.set_comms", { on });
-}
-
-/**
- * The linked, owner-paired desks of this Space that are not members yet; or,
- * where a linked desk already keeps the Space's list and this desk has none,
- * the name of that desk, which is where this one is added from.
- */
-export type SpaceOffer = { desks: SpaceMemberNamed[]; preview: string; addFrom?: string };
-
-/** What bringing the Space together here would do. Changes nothing; nothing when the desk cannot say. */
-export async function convertible(): Promise<SpaceOffer> {
-	try {
-		const answer = await askSpace("spaces.convert", { dryRun: true });
-		const { addFrom: from, preview } = answer as { addFrom?: unknown; preview?: unknown };
-		if (typeof preview !== "string" || !preview) return { desks: [], preview: "" };
-		return { desks: namedOnes(answer, "desks"), preview, ...(typeof from === "string" && from !== "" ? { addFrom: from } : {}) };
-	} catch {
-		return { desks: [], preview: "" };
-	}
-}
-
-/** Confirm only the identities and permissions shown in the preview. */
-export async function convertSpace(expected: string): Promise<void> {
-	await askSpace("spaces.convert", { expected });
 }

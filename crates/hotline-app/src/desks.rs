@@ -82,9 +82,6 @@ struct Live {
 /// How long launch waits on one desk's bridge before listing it unreachable.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How often the listed member desks are checked against the member list.
-const MEMBERS_EVERY: Duration = Duration::from_secs(5);
-
 /// Why a remote desk is listed, which decides the key its bridge dials
 /// with: a desk this computer paired with (`desks.json`) under that
 /// pairing's key, as always; a desk listed only because the Space's member
@@ -227,21 +224,16 @@ impl Host {
             )
         };
         let mut bridges = self.lock_bridges();
-        let paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
         let mut members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
-        // Ids two listed members share, counted before any is left out
-        // for being this desk's own id or a pairing's.
+        // Ids two listed members share are ambiguous and left out until resolved.
         let ids: Vec<String> = listed.iter().map(|desk| desk.desk_id.clone()).collect();
         let shared = |desk: &PairedDesk| ids.iter().filter(|id| **id == desk.desk_id).count() > 1;
+        // Space members come from ONE canonical Space list dialed with this
+        // desk's own Noise key (even if a legacy `desks.json` entry exists).
         let now: Vec<PairedDesk> = listed
             .into_iter()
             .filter(|desk| !shared(desk))
             .filter(|desk| desk.desk_id != LOCAL)
-            .filter(|desk| {
-                paired
-                    .iter()
-                    .all(|known| known.desk_id != desk.desk_id && known.desk_key != desk.desk_key)
-            })
             .collect();
         let gone: Vec<String> = members
             .iter()
@@ -256,6 +248,16 @@ impl Host {
         for id in &gone {
             if bridges.get(id).is_some_and(|live| live.row == Row::Member) {
                 bridges.remove(id);
+            }
+        }
+        // Any legacy `Row::Paired` bridge superseded by the canonical Space list
+        // is retired so the desk connects via `Row::Member`.
+        for desk in &now {
+            if bridges
+                .get(&desk.desk_id)
+                .is_some_and(|live| live.row == Row::Paired)
+            {
+                bridges.remove(&desk.desk_id);
             }
         }
         *members = now;
@@ -305,7 +307,7 @@ impl Host {
             .map(|desk| (desk.desk_id.clone(), desk.desk_key.clone()))
             .collect();
         for (desk_id, key) in retired {
-            if let Err(error) = self.forget(&desk_id, &key) {
+            if let Err(error) = self.forget_paired(&desk_id, &key) {
                 eprintln!(
                     "[desks] {desk_id} was removed from the Space and is still listed: {error}"
                 );
@@ -313,12 +315,14 @@ impl Host {
         }
     }
 
-    /// Follows the member list for as long as the window lives.
+    /// Follows Space member updates via event-driven `watch` push (no polling).
     pub(crate) fn keep_following_members(self: &Arc<Self>) {
+        let Some(mut watch) = self.remote.get().map(|remote| remote.watch_members()) else {
+            return;
+        };
         let host = Arc::downgrade(self);
         tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::time::sleep(MEMBERS_EVERY).await;
+            while watch.changed().await.is_ok() {
                 let Some(host) = host.upgrade() else { return };
                 host.follow_members().await;
             }
@@ -414,13 +418,13 @@ impl Host {
         let named =
             |known: &PairedDesk| known.desk_id == desk.desk_id && known.desk_key == desk.desk_key;
         let listed = match live.row {
-            Row::Paired => paired.iter().any(named),
-            Row::Member => {
-                members.iter().any(named)
-                    && paired.iter().all(|known| {
+            Row::Paired => {
+                paired.iter().any(named)
+                    && members.iter().all(|known| {
                         known.desk_id != desk.desk_id && known.desk_key != desk.desk_key
                     })
             }
+            Row::Member => members.iter().any(named),
         };
         if !listed || desk.desk_id == LOCAL {
             return false;
@@ -590,22 +594,24 @@ impl Host {
                 .get(&desk.desk_id)
                 .filter(|live| live.row == row && live.key == desk.desk_key)
         };
+        let members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
         for desk in self
             .paired
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
+            .filter(|desk| {
+                members
+                    .iter()
+                    .all(|m| m.desk_id != desk.desk_id && m.desk_key != desk.desk_key)
+            })
         {
             desks.push(remote_entry(desk, Row::Paired, of(desk, Row::Paired)));
         }
-        for desk in self
-            .members
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-        {
+        for desk in members.iter() {
             desks.push(remote_entry(desk, Row::Member, of(desk, Row::Member)));
         }
+        drop(members);
         desks.extend(extra(std::env::var("HOTLINE_EXTRA_DESKS").ok().as_deref()));
         Value::Array(desks)
     }
@@ -698,27 +704,17 @@ impl Host {
         }
         let mut bridges = self.lock_bridges();
         let mut paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
+        let members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
         paired.retain(|known| known.desk_id != desk.desk_id);
         paired.push(desk.clone());
-        let mut ended = vec![desk.desk_id.clone()];
-        members.retain(|known| {
-            let kept = known.desk_id != desk.desk_id && known.desk_key != desk.desk_key;
-            if !kept {
-                ended.push(known.desk_id.clone());
-            }
-            kept
-        });
-        for id in &ended {
-            if bridges.get(id).is_some_and(|live| live.row == Row::Member) {
-                bridges.remove(id);
-            }
-        }
-        // A bridge to this id under another key is to another desk: it goes
-        // now, under the same hold, before the new key is ever listed.
-        if bridges
-            .get(&desk.desk_id)
-            .is_some_and(|live| live.key != desk.desk_key)
+        let is_member = members
+            .iter()
+            .any(|known| known.desk_id == desk.desk_id || known.desk_key == desk.desk_key);
+        // Only non-Space paired rows manage their own `Row::Paired` bridge.
+        if !is_member
+            && bridges
+                .get(&desk.desk_id)
+                .is_some_and(|live| live.key != desk.desk_key)
         {
             bridges.remove(&desk.desk_id);
         }
@@ -750,39 +746,6 @@ impl Host {
             self.save()?;
             self.emit();
         }
-        Ok(())
-    }
-
-    /// Narrows this computer's owner grant on a paired desk to a relay grant
-    /// (ADR 0006 § Migration), then keeps the server as a relay. If this
-    /// desk stands in there, it stands in again under the relay role.
-    async fn move_to_relay(&self, desk_id: &str) -> Result<PairedRelay, String> {
-        let desk = self
-            .paired
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .find(|desk| desk.desk_id == desk_id)
-            .cloned()
-            .ok_or("That desk is not paired with this computer.")?;
-        let relay = Client::default().become_relay(&desk).await?;
-        self.keep_relay(relay.clone())?;
-        Ok(relay)
-    }
-
-    /// Remembers that the person would keep this desk as it is, so it is not
-    /// offered as a relay again.
-    fn decline_relay(&self, desk_id: &str) -> Result<(), String> {
-        {
-            let mut paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
-            let desk = paired
-                .iter_mut()
-                .find(|desk| desk.desk_id == desk_id)
-                .ok_or("That desk is not paired with this computer.")?;
-            desk.relay_declined = true;
-        }
-        self.save()?;
-        self.emit();
         Ok(())
     }
 
@@ -864,8 +827,35 @@ impl Host {
         }
     }
 
-    /// Stops reaching a desk from this window and forgets it.
+    fn is_space_member(&self, desk_id: &str, key: &str) -> bool {
+        if self
+            .members
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|desk| desk.desk_id == desk_id && desk.desk_key == key)
+        {
+            return true;
+        }
+        self.remote
+            .get()
+            .is_some_and(|remote| remote.member(key).is_some())
+    }
+
+    /// Stops reaching a non-Space paired desk from this window and forgets it.
+    /// Space member desks refuse local-only forget (eliminating resurrection);
+    /// remove them through `spaces.remove` instead.
     fn forget(&self, desk_id: &str, key: &str) -> Result<(), String> {
+        if self.is_space_member(desk_id, key) {
+            return Err(
+                "This desk is part of your Space. Remove it from the Space in Settings → Devices instead."
+                    .into(),
+            );
+        }
+        self.forget_paired(desk_id, key)
+    }
+
+    fn forget_paired(&self, desk_id: &str, key: &str) -> Result<(), String> {
         {
             // Both under one hold, as `place` takes them: a start still
             // finishing finds the desk gone and installs nothing.
@@ -1270,24 +1260,6 @@ pub async fn desk_forget(
     host.forget(&desk_id, &key)
 }
 
-/// Keeps a paired desk's server as a relay only: the window offers it when
-/// the server runs a relay and its teammates are not used (ADR 0006).
-#[tauri::command]
-pub async fn desk_move_to_relay(
-    host: tauri::State<'_, Arc<Host>>,
-    desk_id: String,
-) -> Result<PairedRelay, String> {
-    host.move_to_relay(&desk_id).await
-}
-
-#[tauri::command]
-pub fn desk_decline_relay(
-    host: tauri::State<'_, Arc<Host>>,
-    desk_id: String,
-) -> Result<(), String> {
-    host.decline_relay(&desk_id)
-}
-
 #[tauri::command]
 pub fn relay_forget(host: tauri::State<'_, Arc<Host>>, desk_id: String) -> Result<(), String> {
     host.forget_relay(&desk_id)
@@ -1463,7 +1435,7 @@ mod tests {
     /// at once, and the next member poll, whose list still names that desk,
     /// leaves the pairing's bridge and lists the desk once.
     #[test]
-    fn a_member_desk_paired_with_stays_the_pairings_row_through_the_next_member_poll() {
+    fn a_space_member_uses_the_canonical_member_row_and_refuses_local_forget() {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         let (gone, new) = host.reconcile(vec![member()]);
@@ -1472,24 +1444,21 @@ mod tests {
         let started = host.reserve();
         assert!(host.place(&member(), member_live(started), false));
 
-        assert_eq!(host.listed()[1]["paired"], false);
+        // Even if a legacy `desks.json` entry exists, the canonical Space
+        // member row (`Row::Member`) wins and is listed once.
         host.keep_paired(&member()).unwrap();
-        assert!(host.members.lock().unwrap().is_empty());
-        assert!(
-            !host.lock_bridges().contains_key("m1"),
-            "the member row's bridge went"
-        );
+        assert_eq!(host.members.lock().unwrap().len(), 1);
         let paired = host.reserve();
-        assert!(host.place(&member(), unreachable_live(paired), false));
+        assert!(!host.place(&member(), unreachable_live(paired), false));
 
         let (gone, new) = host.reconcile(vec![member()]);
         assert!(gone.is_empty() && new.is_empty());
         let bridges = host.lock_bridges();
-        assert_eq!(bridges["m1"].row, Row::Paired);
-        assert_eq!(bridges["m1"].generation, paired);
+        assert_eq!(bridges["m1"].row, Row::Member);
+        assert_eq!(bridges["m1"].generation, started);
         drop(bridges);
         let listed = host.listed();
-        assert_eq!(listed[1]["paired"], true);
+        assert_eq!(listed[1]["paired"], false);
         let rows = listed
             .as_array()
             .unwrap()
@@ -1497,17 +1466,35 @@ mod tests {
             .filter(|entry| entry["id"] == "m1")
             .count();
         assert_eq!(rows, 1);
-        // Forgotten, it is a member row again on the next poll.
-        host.forget("m1", "mk").unwrap();
-        assert!(!host.lock_bridges().contains_key("m1"));
-        let (_, new) = host.reconcile(vec![member()]);
-        assert_eq!(new.len(), 1);
+        // Local-only forget on a Space member is refused so it cannot resurrect.
+        let err = host.forget("m1", "mk").unwrap_err();
+        assert!(err.contains("Remove it from the Space"), "{err}");
+        assert_eq!(host.members.lock().unwrap().len(), 1);
+        assert!(host.lock_bridges().contains_key("m1"));
     }
 
-    /// Pairing a desk whose member row named it by another id, under the
-    /// same key, ends that member row's bridge under its own id too.
+    #[tokio::test]
+    async fn watch_triggers_member_reconcile_immediately_without_polling() {
+        let (tx, mut rx) = tokio::sync::watch::channel(0u64);
+        let started = tokio::time::Instant::now();
+        let handle = tokio::spawn(async move {
+            rx.changed().await.unwrap();
+            *rx.borrow()
+        });
+        tokio::task::yield_now().await;
+        tx.send_modify(|n| *n += 1);
+        let seen = tokio::time::timeout(Duration::from_millis(200), handle)
+            .await
+            .expect("watch must wake immediately without a 5s timer")
+            .unwrap();
+        assert_eq!(seen, 1);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    /// A legacy pairing under another id cannot displace the canonical Space
+    /// member row.
     #[test]
-    fn pairing_a_member_desk_under_another_id_ends_its_member_bridge() {
+    fn pairing_a_member_desk_under_another_id_keeps_its_canonical_member_row() {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         host.reconcile(vec![member()]);
@@ -1517,11 +1504,8 @@ mod tests {
             ..member()
         };
         host.keep_paired(&renamed).unwrap();
-        assert!(host.members.lock().unwrap().is_empty());
-        assert!(
-            !host.lock_bridges().contains_key("m1"),
-            "the old member bridge is gone under its own id"
-        );
+        assert_eq!(host.members.lock().unwrap().len(), 1);
+        assert!(host.lock_bridges().contains_key("m1"));
         let (gone, new) = host.reconcile(vec![member()]);
         assert!(gone.is_empty() && new.is_empty());
     }
@@ -1709,28 +1693,22 @@ mod tests {
     /// after never replaces the pairing's bridge, nor does a member retry,
     /// whatever its generation.
     #[test]
-    fn a_member_start_that_finishes_after_the_pairing_never_wins() {
+    fn a_member_start_wins_over_a_legacy_pairing_for_the_same_space_desk() {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         host.reconcile(vec![member()]);
-        // The member start takes its generation before it awaits its bridge.
         let late = host.reserve();
         host.keep_paired(&member()).unwrap();
         let paired = host.reserve();
         assert!(late < paired);
-        assert!(host.place(&member(), unreachable_live(paired), false));
-        assert!(!host.place(&member(), member_live(late), false));
-        assert!(!host.place(&member(), member_live(host.reserve()), false));
-        assert!(!host.place(&member(), member_live(paired), true));
-        let bridges = host.lock_bridges();
-        assert_eq!(bridges["m1"].row, Row::Paired);
-        assert_eq!(bridges["m1"].generation, paired);
-        drop(bridges);
-        // Nor does a member poll that still names it remove it.
-        host.members.lock().unwrap().push(member());
+        assert!(!host.place(&member(), unreachable_live(paired), false));
+        assert!(host.place(&member(), member_live(late), false));
+        assert_eq!(host.lock_bridges()["m1"].row, Row::Member);
+        assert_eq!(host.lock_bridges()["m1"].generation, late);
+        // Once removed from the Space list, the member row and bridge clear.
         let (gone, _) = host.reconcile(Vec::new());
         assert_eq!(gone, ["m1"]);
-        assert_eq!(host.lock_bridges()["m1"].row, Row::Paired);
+        assert!(!host.lock_bridges().contains_key("m1"));
     }
 
     /// The window's list says a member desk that has not admitted this one

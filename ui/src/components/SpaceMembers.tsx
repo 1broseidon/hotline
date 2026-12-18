@@ -6,7 +6,7 @@ import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
 import { matchesLink, OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
-import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceOffer, type SpaceRemovalRead, memberId, memberSeat } from "../spaces";
+import { memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceRemovalRead, memberId, memberSeat } from "../spaces";
 import { Refusal } from "../ui/Refusal";
 import { DeskActivityRow, type DeskNote, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
 import { openOnDesk } from "../useNavigation";
@@ -409,7 +409,6 @@ export function SpaceMembers({
 		<>
 			<Group title="Desks" count={list.desks.length}>
 				{lead}
-				<BringTogether space={space} standing={[...list.desks.map((desk) => desk.deskId), "|", ...links.map((link) => link.deskId), "|", ...desks.map((desk) => `${desk.id}:${desk.state ?? ""}`)].join(",")} />
 				{first && (
 					<Row
 						title={sentence(first, true)}
@@ -478,58 +477,9 @@ export function SpaceMembers({
  * what this window can open), since any of those can end the offer or make
  * one.
  */
-export function BringTogether({ space, standing }: { space: string; standing: string }) {
-	const [offered, setOffered] = useState<{ standing: string; offer: SpaceOffer } | null>(null);
-	const [busy, setBusy] = useState(false);
-	const [refusal, setRefusal] = useState<string | null>(null);
-	useEffect(() => {
-		let active = true;
-		void convertible().then((offer) => {
-			if (active) setOffered({ standing, offer });
-		});
-		return () => {
-			active = false;
-		};
-	}, [standing]);
-	// An answer from before the last move offers nothing.
-	const offer = offered?.standing === standing ? offered.offer : null;
-	if (!offer) return null;
-	if (offer.addFrom !== undefined)
-		return <Row glyph={<Glyph state="warn" />} title={`Add this desk from ${shortDeskName(offer.addFrom)}`} detail={`${space} was brought together there`} tone="warn" />;
-	const [only, ...rest] = offer.desks;
-	if (!only) return null;
-	const bring = async () => {
-		setRefusal(null);
-		setBusy(true);
-		try {
-			await convertSpace(offer.preview);
-			setOffered(null);
-		} catch (error) {
-			setRefusal(error instanceof Error ? error.message : String(error));
-			setOffered({ standing, offer: await convertible() });
-		} finally {
-			setBusy(false);
-		}
-	};
-	const grant = (kind: SpaceMemberKind | undefined) => (kind === "desktop" || kind === "server" ? grantWords(kind, space) : undefined);
-	const alone = rest.length === 0 && (only.kind === "desktop" || only.kind === "server");
-	const title = alone ? `Add ${shortDeskName(only.name)} to ${space} as a ${only.kind}?` : `Bring ${space} together`;
-	return (
-		<section className="set-callout" aria-label={alone ? `Add ${shortDeskName(only.name)} to ${space}` : title}>
-			<div className="set-row set-ask">
-				<Glyph state="warn" />
-				<RowText title={title} detail={alone ? grant(only.kind) : `${count(offer.desks.length, "linked desk")} not in ${space} yet`} />
-				<span className="set-end">
-					<PrimaryButton disabled={busy} onClick={() => void bring()}>
-						{alone ? "Add" : "Bring together"}
-					</PrimaryButton>
-				</span>
-			</div>
-			{offer.desks.some((desk) => desk.kind === "desktop") && <Footnote>{OWNER_NOTICE}</Footnote>}
-			{!alone && offer.desks.map((desk) => <Row key={desk.id} title={shortDeskName(desk.name)} tag={desk.kind && KIND[desk.kind]} detail={grant(desk.kind)} />)}
-			{refusal !== null && <Refusal message={refusal} />}
-		</section>
-	);
+/** Kept as a no-op stub until Phase 2B UI consolidation. */
+export function BringTogether(_props: { space: string; standing: string }) {
+	return null;
 }
 
 /**

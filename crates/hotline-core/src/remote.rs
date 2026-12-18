@@ -33,7 +33,6 @@ pub use crate::contract::{
     PairKind, PairingClaim, PairingPayload, RemoteDevice, RemoteStatus, SealedPairing,
 };
 pub use served::ServeOptions;
-pub(crate) use space_members::SPACE_CONVERT;
 
 use crate::contract::{DeviceRole, MobileAttachmentChunk, ThreadId, ThreadKind};
 use crate::credentials::{CredentialFile, CredentialFiles, SecretStore, atomic_write};
@@ -284,6 +283,8 @@ pub struct Remote {
     sending: Mutex<HashMap<String, InFlight>>,
     /// Changes going now for phones, by phone and command digest, so a retry while one goes joins it.
     taken: Mutex<HashMap<String, tokio::sync::watch::Receiver<Option<Answer>>>>,
+    /// Bumped whenever Space membership or its signed snapshot changes.
+    members_tx: tokio::sync::watch::Sender<u64>,
     /// The desk behind this Remote's wire, computer and link: absent on a
     /// server that runs only a relay (ADR 0006), whose room is never opened.
     agents: Option<Agents>,
@@ -473,10 +474,6 @@ impl Phone {
     /// desk under the floor, as from a desk before 0.53.
     pub(crate) fn generation(&self) -> Option<u32> {
         self.remote.floored().then(|| self.remote.generation())
-    }
-    /// Narrows this device's own owner grant to a relay grant.
-    pub(crate) fn become_relay(&self) -> Result<Value, String> {
-        self.remote.become_relay(&self.id)
     }
     /// The paired phones, this one marked.
     pub(crate) fn devices(&self) -> Vec<RemoteDevice> {
@@ -829,6 +826,7 @@ impl Remote {
             access: Mutex::default(),
             shares: link::Shares::default(),
             taken: Mutex::default(),
+            members_tx: tokio::sync::watch::channel(0).0,
             browser_drivers: Mutex::default(),
             agents,
             generation: std::sync::atomic::AtomicU32::new(floor::GENERATION),
@@ -843,6 +841,14 @@ impl Remote {
             session.connect_controller(Arc::downgrade(&remote));
         }
         Ok(remote)
+    }
+    /// Event-driven counter bumped whenever Space membership or its signed
+    /// snapshot changes (replaces polling).
+    pub fn watch_members(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.members_tx.subscribe()
+    }
+    pub(super) fn bump_members_watch(&self) {
+        self.members_tx.send_modify(|n| *n = n.wrapping_add(1));
     }
     /// The generation this desk says it is.
     pub(crate) fn generation(&self) -> u32 {
@@ -1229,43 +1235,6 @@ impl Remote {
         s.sealed_pairing = None;
         drop(s);
         Ok(self.status())
-    }
-    /// `remote.become_relay`: the grant `id` holds moves from `grants` to
-    /// `relayGrants` (ADR 0006 § Migration), keeping its id, key, name and
-    /// pairing time, and its sessions end as a revocation's would. `id` is
-    /// only ever the caller's own, from its handshake. An owner grant alone
-    /// may narrow, and nothing widens one.
-    fn become_relay(&self, id: &str) -> Result<Value, String> {
-        if !self.relays() {
-            return Err("This server does not run a relay.".into());
-        }
-        let mut s = lock(&self.state);
-        let mut saved = s.saved.clone();
-        let at = saved
-            .grants
-            .iter()
-            .position(|g| g.device.id == id && g.device.role == DeviceRole::Owner)
-            .ok_or("Only an owner's pairing can become a relay pairing.")?;
-        let mut grant = saved.grants.remove(at);
-        grant.device.role = DeviceRole::Relay;
-        // A relay is never notified: push targets are a phone's.
-        grant.push = None;
-        grant.space_phone_root = None;
-        saved.relay_grants.push(grant);
-        self.save(&saved)?;
-        s.saved = saved;
-        if let Some(cancel) = s.devices.remove(id) {
-            cancel.cancel();
-        }
-        let fresh = s.cancel.child_token();
-        s.devices.insert(id.to_owned(), fresh);
-        drop(s);
-        Ok(json!({
-            "role": DeviceRole::Relay,
-            "deskName": desktop_name(),
-            "deskId": self.status_desktop_id(),
-            "serves": self.serves(),
-        }))
     }
     /// Every pairing request, on any path, spends from one budget.
     fn throttle(s: &mut Live) -> Result<(), &'static str> {

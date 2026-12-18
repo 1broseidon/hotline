@@ -236,11 +236,6 @@ pub enum Command {
     /// what it last said it runs. They are chosen with `remote.relay`.
     #[serde(rename = "remote.relays")]
     RemoteRelays {},
-    /// Sent by a paired device to a served desk: move the caller's own owner
-    /// grant to a relay grant (ADR 0006 § Migration). It names no device;
-    /// the grant is the one the caller's handshake authenticated.
-    #[serde(rename = "remote.become_relay")]
-    RemoteBecomeRelay {},
     /// Keep the https address a tunnel or proxy gives this desk, for phones
     /// away from home, or clear it with none or a blank one.
     #[serde(rename = "remote.public_url")]
@@ -339,38 +334,6 @@ pub enum Command {
     /// own seat or a desktop owner.
     #[serde(rename = "spaces.set_comms")]
     SpacesSetComms { on: bool },
-    /// Makes members of the desks this desktop is both linked with and
-    /// operates, after the person said so once here. With `dryRun` nothing
-    /// changes and the answer is a `SpaceConversion`. The desk's own seat
-    /// only, on a desktop.
-    #[serde(rename = "spaces.convert")]
-    SpacesConvert {
-        /// The preview the person confirmed, required when applying.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        expected: Option<String>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        #[ts(as = "Option<bool>", optional)]
-        dry_run: bool,
-    },
-    /// The first step of a conversion, sent by the converting desktop over
-    /// its own pairing with this desk: this desk's word, as a
-    /// `SpaceJoinOffer`, that it joins its Space's member list through the
-    /// linked desk `deskId`. Nothing changes. A desktop's pairing only.
-    #[serde(rename = "spaces.convert_proof")]
-    SpacesConvertProof { desk_id: String },
-    /// The second step: with `root` and `records`, this desk joins the list
-    /// its admission is in; then the pairing the command came in on is tied
-    /// to the member desk `deskId`, and ends with its membership. Answers a
-    /// `SpaceTie`. A desktop's pairing only.
-    #[serde(rename = "spaces.tie")]
-    SpacesTie {
-        desk_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        root: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        records: Option<Vec<SpaceMemberRecord>>,
-    },
     /// The desks this one is linked with (ADR 0003): how each link is doing
     /// and that desk's teammates. Owner or local desk only.
     #[serde(rename = "desks.links")]

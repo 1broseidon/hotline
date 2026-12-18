@@ -542,10 +542,6 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
         dry_run: false,
     };
     let comms = Command::SpacesSetComms { on: true };
-    let convert = Command::SpacesConvert {
-        dry_run: false,
-        expected: None,
-    };
     let members = Command::SpacesMembers {};
     let chat = Command::SpacesChatMove {
         persona_id: "ada".into(),
@@ -560,14 +556,6 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
     ] {
         assert_eq!(seat.permits(&members), seat.permits(&chat));
     }
-    let tie = Command::SpacesTie {
-        desk_id: "desk".into(),
-        root: None,
-        records: None,
-    };
-    let proof = Command::SpacesConvertProof {
-        desk_id: "desk".into(),
-    };
     for seat in [Seat::Desk, Seat::DesktopOwner] {
         assert!(seat.permits(&remove) && seat.permits(&comms) && seat.permits(&members));
     }
@@ -575,18 +563,13 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
     // from before kinds and a linked desk's teammates' channel not even that.
     assert!(Seat::PhoneOwner.permits(&members));
     for seat in [Seat::PhoneOwner, Seat::Phone, Seat::Owner, Seat::Link] {
-        for command in [&remove, &comms, &convert, &tie, &proof] {
+        for command in [&remove, &comms] {
             assert!(!seat.permits(command), "{seat:?} {command:?}");
         }
     }
     for seat in [Seat::Phone, Seat::Owner, Seat::Link] {
         assert!(!seat.permits(&members), "{seat:?}");
     }
-    // Converting is the person's word at the desktop it starts from.
-    assert!(Seat::Desk.permits(&convert) && !Seat::DesktopOwner.permits(&convert));
-    // The two steps of a conversion speak for a desktop's pairing alone.
-    assert!(Seat::DesktopOwner.permits(&tie) && Seat::DesktopOwner.permits(&proof));
-    assert!(!Seat::Desk.permits(&tie) && !Seat::Desk.permits(&proof));
 }
 
 #[test]

@@ -288,7 +288,6 @@ async fn a_server_members_key_is_refused_an_owner_seat_and_a_server_opens_no_mem
         .unwrap_err();
     assert!(refused.contains("server"), "{refused}");
     assert!(server.remote.space_set_comms(false).is_err());
-    assert!(server.remote.space_convert(true, None).await.is_err());
     assert!(studio.remote.member(&key(&mini)).is_some());
 }
 
@@ -512,139 +511,22 @@ async fn the_space_comms_switch_is_a_setting_and_answers_no_first_contact_card()
 }
 
 #[tokio::test]
-async fn convert_lists_only_desks_both_linked_and_operated_and_ties_the_older_pairing_to_the_member()
- {
-    let studio = Harness::new().await;
-    let mini = Harness::new().await;
-    let den = Harness::new().await;
-    let attic = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    // The mini: linked and operated. The den: teammates linked, never
-    // operated. The attic: operated, in the Space, never linked.
-    beta3_pair(&studio, &mini, &space).await;
-    crate::spaces::join(&den.desk.log, &space).unwrap();
-    link(&studio, &den, &space, true);
-    link(&den, &studio, &space, false);
-    crate::spaces::join(&attic.desk.log, &space).unwrap();
-    add_owner(&studio, &attic).await;
-
-    // Nothing converted by itself: no list anywhere, and no key seated.
-    assert!(studio.remote.members_answer().is_none());
-    assert!(mini.socket(&private(&studio)).await.is_none());
-    let listed = studio.remote.space_convert(true, None).await.unwrap();
-    assert_eq!(convertible(&listed), [(id(&mini), "desktop".to_string())]);
-    assert!(
-        studio.remote.members_answer().is_none(),
-        "a dry run changes nothing"
-    );
-
-    assert_eq!(
-        confirm_conversion(&studio.remote).await.unwrap(),
-        Value::Null
-    );
-    let both = {
-        let mut keys = vec![key(&studio), key(&mini)];
-        keys.sort();
-        keys
-    };
-    for desk in [&studio, &mini] {
-        let mut keys: Vec<String> = list(desk)
-            .desks
-            .iter()
-            .map(|d| d.subject.key.clone())
-            .collect();
-        keys.sort();
-        assert_eq!(keys, both);
-    }
-    // The member key is the key the link trusted, and each desk now seats
-    // the other's desk key; the den and the attic are in no list.
-    assert!(seated(&mini, &private(&studio)).await.is_some());
-    assert!(seated(&studio, &private(&mini)).await.is_some());
-    for outside in [&den, &attic] {
-        assert!(outside.remote.members_answer().is_none());
-        assert!(studio.remote.member(&key(outside)).is_none());
-        assert!(studio.socket(&private(outside)).await.is_none());
-        assert!(outside.socket(&private(&studio)).await.is_none());
-    }
-    // The older pairing is the member's now, not a door beside it.
-    let tied: Vec<Option<String>> = lock(&mini.remote.state)
-        .saved
-        .grants
-        .iter()
-        .map(|grant| grant.member.clone())
-        .collect();
-    assert_eq!(tied, [Some(key(&studio))]);
-    assert_eq!(
-        convertible(&studio.remote.space_convert(true, None).await.unwrap()),
-        []
-    );
-}
-
-#[tokio::test]
-async fn a_conversion_never_adds_a_desk_that_appeared_after_the_preview() {
-    let studio = Harness::new().await;
-    let mini = Harness::new().await;
-    let later = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    beta3_pair(&studio, &mini, &space).await;
-    let shown = studio.remote.space_convert(true, None).await.unwrap();
-    assert_eq!(convertible(&shown).len(), 1);
-    beta3_pair(&studio, &later, &space).await;
-    for expected in [None, shown["preview"].as_str()] {
-        let refused = studio
-            .remote
-            .space_convert(false, expected)
-            .await
-            .unwrap_err();
-        assert!(refused.contains("Review the list"));
-        for desk in [&studio, &mini, &later] {
-            assert!(desk.remote.members_answer().is_none());
-        }
-    }
-    confirm_conversion(&studio.remote).await.unwrap();
-    assert_eq!(list(&studio).desks.len(), 3);
-}
-
-#[tokio::test]
-async fn a_conversion_refuses_a_desk_that_says_another_space_or_holds_another_root() {
-    let studio = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    // Linked and operated, but the desk itself says a Space of its own.
-    let elsewhere = Harness::new().await;
-    crate::spaces::rename(&elsewhere.desk.log, "DFAM").unwrap();
-    add_owner(&studio, &elsewhere).await;
-    link(&studio, &elsewhere, &space, true);
-    link(&elsewhere, &studio, &space, false);
-    // Linked and operated in this Space, with a root of its own already.
-    let rooted = Harness::new().await;
-    beta3_pair(&studio, &rooted, &space).await;
-    rooted.remote.found_members().unwrap();
-    founded(&studio);
-
-    assert_eq!(
-        convertible(&studio.remote.space_convert(true, None).await.unwrap()),
-        []
-    );
-    assert!(confirm_conversion(&studio.remote).await.is_err());
-    assert_eq!(list(&studio).desks.len(), 1);
-    assert!(studio.remote.member(&key(&rooted)).is_none());
-    assert!(rooted.socket(&private(&studio)).await.is_none());
-}
-
 #[tokio::test]
 async fn a_removed_desks_member_key_and_its_older_window_key_are_refused_and_its_sockets_end() {
     let studio = Harness::new().await;
     let mini = Harness::new().await;
     let den = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    beta3_pair(&studio, &mini, &space).await;
-    confirm_conversion(&studio.remote).await.unwrap();
+    let _space = founded(&studio);
+    admit(&studio, &mini);
+    add_owner(&studio, &mini).await;
+    let window = client::Client::new(studio.store.clone());
+    let window_key = window.window_key(&key(&mini)).unwrap();
+    mini.remote.tie_window(&key(&studio), &window_key).unwrap();
     admit(&studio, &den);
     hears(&mini, &studio);
 
     // Studio is on the mini three ways: its window's 0.53 pairing, its
     // desk key as a member, and the same member key on the den.
-    let window = client::Client::new(studio.store.clone());
     let mut paired = window.open(&at(&mini), None).await.unwrap();
     assert!(paired.next().await.is_some());
     let (mut on_mini, _) = seated(&mini, &private(&studio)).await.unwrap();
@@ -864,9 +746,15 @@ async fn removing_a_compromised_desk_takes_everything_it_added_out_of_the_space_
 async fn leaving_with_links_wipes_what_the_space_gave_and_none_of_it_is_usable_in_the_next_space() {
     let studio = Harness::new().await;
     let mini = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    beta3_pair(&studio, &mini, &space).await;
-    confirm_conversion(&studio.remote).await.unwrap();
+    let space = founded(&studio);
+    admit(&studio, &mini);
+    add_owner(&studio, &mini).await;
+    link(&studio, &mini, &space, true);
+    link(&mini, &studio, &space, false);
+    let window_key = client::Client::new(studio.store.clone())
+        .window_key(&key(&mini))
+        .unwrap();
+    mini.remote.tie_window(&key(&studio), &window_key).unwrap();
     let qr = mini
         .remote
         .pairing_as(DeviceRole::Owner, Some(crate::contract::PairKind::Phone))
@@ -1013,58 +901,6 @@ async fn a_member_phone_revoked_at_a_desk_is_refused_there_until_it_is_added_to_
     }
 }
 
-/// Security review of the diff, B2: a desk whose linked desk has founded
-/// the Space's list founds no second root for the same Space id. It is
-/// told which desk to be added from, and that desk's conversion takes it.
-#[tokio::test]
-async fn a_desk_whose_linked_desk_founded_the_list_founds_no_second_root_and_is_added_from_it() {
-    let studio = Harness::new().await;
-    let mini = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    // Each operates the other, and their teammates are linked.
-    beta3_pair(&studio, &mini, &space).await;
-    add_owner(&mini, &studio).await;
-    // Studio brought the Space together while the mini could not answer.
-    studio.remote.found_members().unwrap();
-
-    let listed = mini.remote.space_convert(true, None).await.unwrap();
-    assert_eq!(convertible(&listed), []);
-    assert_eq!(listed["addFrom"], "Linked");
-    let refused = confirm_conversion(&mini.remote).await.unwrap_err();
-    assert_eq!(refused, "Add this desk from Linked.");
-    assert!(
-        crate::members::members(&mini.desk.log, &crate::remote::members::verify)
-            .unwrap()
-            .is_none(),
-        "the mini pinned no root of its own"
-    );
-
-    // Studio's conversion lists it and takes it into the one list.
-    let listed = studio.remote.space_convert(true, None).await.unwrap();
-    assert_eq!(convertible(&listed), [(id(&mini), "desktop".to_string())]);
-    assert!(listed.get("addFrom").is_none());
-    confirm_conversion(&studio.remote).await.unwrap();
-    assert_eq!(list(&mini).root(), list(&studio).root());
-    assert!(mini.remote.member(&key(&studio)).is_some());
-    // Both are members now: neither desk offers the conversion again.
-    for desk in [&studio, &mini] {
-        let again = desk.remote.space_convert(true, None).await.unwrap();
-        assert_eq!(convertible(&again), []);
-        assert!(again.get("addFrom").is_none());
-        assert_eq!(confirm_conversion(&desk.remote).await.unwrap(), Value::Null);
-    }
-    // Each tied the other's window pairing to the member.
-    for (desk, other) in [(&studio, &mini), (&mini, &studio)] {
-        let tied: Vec<Option<String>> = lock(&desk.remote.state)
-            .saved
-            .grants
-            .iter()
-            .map(|grant| grant.member.clone())
-            .collect();
-        assert_eq!(tied, [Some(key(other))]);
-    }
-}
-
 /// The exit for the race B2 leaves: a desk that did found a second root,
 /// alone, leaves and is then added from the desk that founded the first.
 #[tokio::test]
@@ -1128,15 +964,6 @@ async fn a_desk_id_is_written_down_before_the_desk_signs_a_record_that_names_it(
     let _ = fs::remove_file(alone.root.path().join("remote.json"));
     founded(&alone);
     assert_eq!(saved(&alone).unwrap()["desktopId"], id(&alone));
-
-    let studio = Harness::new().await;
-    let mini = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    beta3_pair(&studio, &mini, &space).await;
-    let _ = fs::remove_file(studio.root.path().join("remote.json"));
-    confirm_conversion(&studio.remote).await.unwrap();
-    assert_eq!(saved(&studio).unwrap()["desktopId"], id(&studio));
-    assert_eq!(list(&mini).records()[0].signer, id(&studio));
 }
 
 #[test]
@@ -1200,10 +1027,12 @@ fn a_served_list_is_never_more_than_a_phone_takes_and_keeps_removals_then_member
 async fn revoking_a_tied_window_closes_both_live_owner_connections() {
     let studio = Harness::new().await;
     let mini = Harness::new().await;
-    let space = crate::spaces::rename(&studio.desk.log, "DFAM").unwrap();
-    beta3_pair(&studio, &mini, &space).await;
-    confirm_conversion(&studio.remote).await.unwrap();
+    let _space = founded(&studio);
+    admit(&studio, &mini);
+    add_owner(&studio, &mini).await;
     let window = client::Client::new(studio.store.clone());
+    let window_key = window.window_key(&key(&mini)).unwrap();
+    mini.remote.tie_window(&key(&studio), &window_key).unwrap();
     let mut paired = window.open(&at(&mini), None).await.unwrap();
     assert!(paired.next().await.is_some());
     let (mut member, _) = seated(&mini, &private(&studio)).await.unwrap();

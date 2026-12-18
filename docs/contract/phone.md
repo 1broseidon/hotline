@@ -96,8 +96,7 @@ the Space, including a desk added later, with no pairing on that desk.
   list. The phone asks `spaces.members {}` after the hello. The answer is
   `null` on a desk with no list.
 - The phone reads; it signs and forwards nothing. `spaces.remove`,
-  `spaces.set_comms`, `spaces.convert`, `spaces.convert_proof`, `spaces.tie`
-  and `spaces.leave` are refused on its seat.
+  `spaces.set_comms` and `spaces.leave` are refused on its seat.
 - The desk serves at most 64 desks and 1,024 records, which are the
   phone's own limits. The desk gives removals of admitted keys and their
   admissions priority over unrelated removals. If either part does not

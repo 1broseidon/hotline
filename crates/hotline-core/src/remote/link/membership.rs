@@ -669,6 +669,7 @@ impl Remote {
     /// to members, link to new desks, drop removed ones, leave if we were
     /// removed.
     pub(crate) fn members_changed(self: &Arc<Self>, change: &Change) {
+        self.bump_members_watch();
         let (Ok(links), Ok(Agents { log, room, .. })) = (self.link_registry(), self.agents())
         else {
             return;

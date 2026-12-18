@@ -40,12 +40,6 @@ struct PhoneSocket {
     socket: Socket,
     state: snow::TransportState,
 }
-async fn confirm_conversion(remote: &Arc<Remote>) -> Result<Value, String> {
-    let listed = remote.space_convert(true, None).await?;
-    remote
-        .space_convert(false, listed["preview"].as_str())
-        .await
-}
 
 struct Harness {
     root: tempfile::TempDir,

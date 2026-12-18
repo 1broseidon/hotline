@@ -6,32 +6,27 @@
 //! and a key that leaves the list loses its sockets, its tokens and every
 //! older grant tied to it in the same step, so a removed desk has no 0.52
 //! key to come back in on. Leaving is this desk's own removal and the same
-//! wipe. Nothing here converts an older pairing by itself: `spaces.convert`
-//! runs once, at a desktop's own seat.
-use super::client::{Client, Connection, PairedDesk};
-use super::members::{JoinProof, verify, verify_join_proof};
+//! wipe. Confirmed links with paired desks auto-promote into the Space on
+//! connect (`link/membership.rs`).
+use super::client::Client;
+use super::members::verify;
 use super::*;
 use crate::contract::{
-    SpaceConversion, SpaceConvertible, SpaceJoinOffer, SpaceMemberKind, SpaceMemberNamed,
-    SpaceMemberRecord, SpaceMemberType, SpaceMembersAnswer, SpaceRemoval, SpaceTie,
+    SpaceMemberKind, SpaceMemberNamed, SpaceMemberRecord, SpaceMemberType, SpaceMembersAnswer,
+    SpaceRemoval,
 };
 use crate::linked;
 use crate::members::{self as list, Change, Member, Members, NOT_IN_SPACE};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio_tungstenite::tungstenite::Message;
 
 const DENIED: &str = "This phone is not linked to this Space.";
 
 const AT_A_DESKTOP: &str = "A server cannot do this. Use a desktop of this Space.";
 const NOT_A_MEMBER: &str = "That is not a member of this Space.";
 const SPACE_CHANGED: &str = "This desk’s Space changed. Check it again.";
-/// The capability of a desktop owner's seat on a desk that takes part in a
-/// conversion (`spaces.convert_proof`, `spaces.tie`).
-pub(crate) const SPACE_CONVERT: &str = "spaceConvert";
-/// How long one step of a conversion or a goodbye may take.
+/// How long one step of a goodbye may take.
 const STEP_WITHIN: Duration = Duration::from_secs(10);
 
 /// The id a member's sessions run under here: it holds no grant, so no
@@ -125,13 +120,6 @@ fn named(member: &Member) -> SpaceMemberNamed {
             .unwrap_or_else(|| member.subject.id.clone()),
         kind: member.kind,
     }
-}
-
-/// A linked desk this computer also operates: the pairing the conversion
-/// goes over, and the key its link trusts, which is the member key.
-struct Pair {
-    desk: PairedDesk,
-    name: String,
 }
 
 impl Remote {
@@ -766,338 +754,9 @@ impl Remote {
             });
         futures_util::future::join_all(sends).await;
     }
-
-    /// The desks a conversion is about: each has a confirmed link in this
-    /// desk's Space and an owner pairing of this computer under the same
-    /// key. A link alone, or a pairing alone, converts to nothing. Which of
-    /// them are members already is each desk's own word ([`Offer`]).
-    fn convertible(&self) -> Result<Vec<Pair>, String> {
-        let log = &self.agents()?.log;
-        let Some(space) = crate::spaces::stored(log)? else {
-            return Ok(Vec::new());
-        };
-        let paired = relay::paired(&self.root);
-        Ok(linked::records(log)
-            .into_iter()
-            .filter(|link| link.confirmed_in(Some(&space)))
-            .filter_map(|link| {
-                let key = link.key.clone()?;
-                let desk = paired
-                    .iter()
-                    .find(|desk| desk.desk_id == link.desk_id && desk.desk_key == key)?;
-                Some(Pair {
-                    desk: desk.clone(),
-                    name: link.shown(),
-                })
-            })
-            .collect())
-    }
-
-    /// Opens the pairing with a convertible desk and takes its offer: its
-    /// own word, inside the channel sealed to the key its link trusts, of
-    /// its Space, its root and itself. None unless all of it but the root
-    /// agrees with what this desk stores; the root says which [`Offer`].
-    async fn convert_offer(&self, pair: &Pair) -> Option<Offer> {
-        let log = &self.agents().ok()?.log;
-        let mut owner = Client::new(self.store.clone())
-            .open(&pair.desk, None)
-            .await
-            .ok()?;
-        let hello = receive(&mut owner).await?;
-        if hello["type"] != "hello"
-            || hello["desktopId"] != pair.desk.desk_id
-            || !floor::current(floor::said(&hello))
-            || !hello["capabilities"]
-                .as_array()?
-                .iter()
-                .any(|c| c == SPACE_CONVERT)
-        {
-            return None;
-        }
-        let me = self.status_desktop_id();
-        let offer = ask(&mut owner, 1, "spaces.convert_proof", json!({"deskId": me})).await?;
-        let offer: SpaceJoinOffer = serde_json::from_value(offer).ok()?;
-        let space = crate::spaces::stored(log).ok()??;
-        let root = list::members(log, &verify)
-            .ok()?
-            .map(|members| members.root().to_string());
-        let proof = JoinProof {
-            sign_key: offer.sign_key.clone(),
-            sig: offer.sig.clone(),
-        };
-        let agrees = offer.space == space.id
-            && offer.subject.id == pair.desk.desk_id
-            && offer.subject.key == pair.desk.desk_key
-            && offer.subject.sign_key.as_ref() == Some(&offer.sign_key)
-            && matches!(
-                offer.subject.kind,
-                Some(SpaceMemberKind::Desktop | SpaceMemberKind::Server)
-            )
-            && verify_join_proof(
-                &proof,
-                &space.id,
-                &pair.desk.desk_key,
-                &self.noise_key().ok()?,
-            );
-        if !agrees {
-            return None;
-        }
-        Some(match (&offer.root, &root) {
-            (None, _) => Offer::Joins(Box::new((owner, offer))),
-            // In this desk's list by its own word and by the list's.
-            (Some(theirs), Some(ours)) if theirs == ours => {
-                if self.member(&pair.desk.desk_key).is_some() {
-                    Offer::Member
-                } else {
-                    Offer::Joins(Box::new((owner, offer)))
-                }
-            }
-            (Some(_), None) => Offer::Rooted,
-            // Two roots for one Space id are two Spaces.
-            (Some(_), Some(_)) => return None,
-        })
-    }
-
-    /// `spaces.convert`: from this desktop's own seat, after the person
-    /// said so once. With `dry_run` it lists the desks it would make
-    /// members and changes nothing. Otherwise this desk founds the list if
-    /// the Space has none, admits each desk under the key its link trusts,
-    /// hands it the list, and each side ties the older pairing to the
-    /// member, so a removal ends that too.
-    ///
-    /// Every offer is taken before anything is founded. A desk that names
-    /// a root while this one has none founded the Space's list already:
-    /// this desk founds no second one (two roots for one Space id never
-    /// merge), changes nothing, and names the desk to be added from.
-    pub(crate) async fn space_convert(
-        self: &Arc<Self>,
-        dry_run: bool,
-        expected: Option<&str>,
-    ) -> Result<Value, String> {
-        if self.served.is_some() {
-            return Err(AT_A_DESKTOP.into());
-        }
-        let mut joins = Vec::new();
-        let mut silent = Vec::new();
-        let mut add_from = None;
-        for pair in self.convertible()? {
-            match tokio::time::timeout(STEP_WITHIN, self.convert_offer(&pair)).await {
-                Ok(Some(Offer::Joins(join))) => joins.push((pair, join.0, join.1)),
-                Ok(Some(Offer::Member)) => {}
-                Ok(Some(Offer::Rooted)) => {
-                    add_from.get_or_insert(pair.name);
-                }
-                // A desk that did not answer and is a member here already
-                // has nothing waiting on it; one that is not could not be
-                // added this time.
-                Ok(None) | Err(_) if self.member(&pair.desk.desk_key).is_none() => {
-                    silent.push(pair.name);
-                }
-                Ok(None) | Err(_) => {}
-            }
-        }
-        // A sleeping desk can answer between the preview and the click.
-        // Bind the question to the Space, the identities and the grants,
-        // independent of offer order, signatures and dialling addresses.
-        let mut reviewed = joins
-            .iter()
-            .map(|(pair, _, offer)| {
-                (
-                    &offer.space,
-                    &pair.desk.desk_id,
-                    &pair.name,
-                    &pair.desk.desk_key,
-                    &offer.sign_key,
-                    &offer.subject.kind,
-                    &offer.root,
-                )
-            })
-            .collect::<Vec<_>>();
-        reviewed.sort_unstable_by_key(|row| row.1);
-        let preview = hash(&serde_json::to_string(&reviewed).map_err(message)?);
-        if dry_run {
-            let desks = if add_from.is_some() {
-                Vec::new()
-            } else {
-                joins
-                    .iter()
-                    .map(|(pair, _, offer)| SpaceConvertible {
-                        desk_id: pair.desk.desk_id.clone(),
-                        name: pair.name.clone(),
-                        kind: offer.subject.kind.unwrap_or(SpaceMemberKind::Server),
-                    })
-                    .collect()
-            };
-            return Ok(json!(SpaceConversion {
-                desks,
-                add_from,
-                preview
-            }));
-        }
-        if let Some(name) = add_from {
-            return Err(format!("Add this desk from {name}."));
-        }
-        if expected != Some(preview.as_str()) {
-            return Err("The desks changed. Review the list again.".into());
-        }
-        let mut failed = silent;
-        if !joins.is_empty() {
-            let root = self.found_members()?.root().to_string();
-            if !self.desktop_member() {
-                return Err(NOT_IN_SPACE.into());
-            }
-            for (pair, owner, offer) in joins {
-                let converted = tokio::time::timeout(
-                    STEP_WITHIN * 2,
-                    self.convert_one(&pair, owner, offer, &root),
-                );
-                if !matches!(converted.await, Ok(Ok(()))) {
-                    failed.push(pair.name);
-                }
-            }
-        }
-        if failed.is_empty() {
-            Ok(Value::Null)
-        } else {
-            Err(format!(
-                "Could not add {} to this Space. Check that it is on and up to date, then try again.",
-                failed.join(", ")
-            ))
-        }
-    }
-
-    async fn convert_one(
-        self: &Arc<Self>,
-        pair: &Pair,
-        mut owner: Connection,
-        offer: SpaceJoinOffer,
-        root: &str,
-    ) -> Result<(), String> {
-        let key = pair.desk.desk_key.clone();
-        if self.member(&key).is_none() {
-            let (_, change) = self.admit_member(offer.subject)?;
-            self.space_changed(&change);
-        }
-        // As they are stored: what the other desk verifies and keeps.
-        let records = self.members_answer().ok_or(NOT_IN_SPACE)?.records;
-        let params = json!({"deskId": self.status_desktop_id(), "root": root, "records": records});
-        let tie = ask(&mut owner, 2, "spaces.tie", params)
-            .await
-            .ok_or("That desk did not answer.")?;
-        let tie: SpaceTie = serde_json::from_value(tie).map_err(message)?;
-        // That desk's own word, in the channel sealed to its member key,
-        // of the key its window operates this desk under.
-        match &tie.window_key {
-            Some(window) => self.tie_window(&key, window),
-            None => Ok(()),
-        }
-    }
-}
-
-/// What a convertible desk's own word makes of it.
-enum Offer {
-    /// Not in this desk's list by its own word: it would be added.
-    Joins(Box<(Connection, SpaceJoinOffer)>),
-    /// In this desk's list already, by its word and the list's.
-    Member,
-    /// It names a root and this desk has none: that desk, or one it is
-    /// linked with, founded the Space's list, and this desk joins that.
-    Rooted,
 }
 
 impl Phone {
-    /// The link this desktop pairing's conversion goes through: the
-    /// pairing is a desktop's own grant here, never a member's seat, and
-    /// the desk it names is linked and confirmed in this desk's Space. The
-    /// key is the link's, never one the command names.
-    fn converting(&self, desk_id: &str) -> Result<String, String> {
-        let refused = "This pairing cannot convert that desk.";
-        let granted = lock(&self.remote.state).saved.grants.iter().any(|grant| {
-            grant.device.id == self.id
-                && grant.device.kind == Some(PairKind::Desktop)
-                && grant.device.role == DeviceRole::Owner
-        });
-        if self.member.is_some() || !granted || self.cancel.is_cancelled() {
-            return Err(refused.into());
-        }
-        linked::confirmed_record(&self.remote.agents()?.log, desk_id)
-            .and_then(|record| record.key)
-            .ok_or_else(|| refused.into())
-    }
-
-    /// `spaces.convert_proof`.
-    pub(crate) fn convert_proof(&self, desk_id: &str) -> Result<Value, String> {
-        let admitter = self.converting(desk_id)?;
-        let log = &self.remote.agents()?.log;
-        let space = crate::spaces::stored(log)?.ok_or(NOT_IN_SPACE)?;
-        let root = list::members(log, &verify)?.map(|members| members.root().to_string());
-        let proof = self.remote.join_proof(&space.id, &admitter)?;
-        Ok(json!(SpaceJoinOffer {
-            space: space.id,
-            root,
-            subject: self.remote.member_subject()?,
-            sign_key: proof.sign_key,
-            sig: proof.sig,
-        }))
-    }
-
-    /// `spaces.tie`.
-    pub(crate) fn tie(
-        &self,
-        desk_id: &str,
-        root: Option<&str>,
-        records: Option<Vec<SpaceMemberRecord>>,
-    ) -> Result<Value, String> {
-        let remote = &self.remote;
-        let key = self.converting(desk_id)?;
-        if let (Some(root), Some(records)) = (root, records)
-            && remote
-                .noise_key()
-                .ok()
-                .and_then(|me| remote.member(&me))
-                .is_none()
-        {
-            let change = remote.join_members(root, records)?;
-            remote.space_changed(&change);
-        }
-        if remote
-            .member(&key)
-            .is_none_or(|member| member.kind != SpaceMemberKind::Desktop)
-        {
-            return Err("That desk is not a desktop of this Space.".into());
-        }
-        // The key this desk's own window operates that desk under, when
-        // this computer is paired with it: that desk ties it the same way.
-        let window_key = relay::paired(&remote.root)
-            .iter()
-            .any(|desk| desk.desk_id == desk_id && desk.desk_key == key)
-            .then(|| Client::new(remote.store.clone()).window_key(&key))
-            .flatten();
-        let mut s = lock(&remote.state);
-        if self.cancel.is_cancelled() {
-            return Err("This pairing has ended.".into());
-        }
-        let mut saved = s.saved.clone();
-        let grant = saved
-            .grants
-            .iter_mut()
-            .find(|grant| grant.device.id == self.id)
-            .ok_or("This pairing has ended.")?;
-        if grant
-            .member
-            .as_ref()
-            .is_some_and(|previous| previous != &key)
-        {
-            return Err("This window belongs to another desktop.".into());
-        }
-        // The pairing itself may only request a revocation tie. Its owner
-        // must separately authenticate the window over the member link.
-        grant.member = Some(key);
-        remote.save(&saved)?;
-        s.saved = saved;
-        Ok(json!(SpaceTie { window_key }))
-    }
-
     /// An owner pairing alone is not a Space admission. Recheck on each
     /// dispatch and snapshot, including after reconnects or a change of root.
     pub(crate) fn owns_work(&self) -> bool {

@@ -126,34 +126,66 @@ fn latest() -> Result<Version> {
 
 /// Refuses to install a release under a unit it cannot run safely, before
 /// it replaces anything. `clears` is whether the release's binary carries
-/// [`crate::ambient::MARK`], so only a release that keeps an ambient
-/// capability from what it runs is ever put under a unit that grants one
-/// (`ambient`, as systemd has the unit loaded, drop-ins and all), and only
-/// it under one that runs `--tls letsencrypt` (in `exec`, either form),
-/// which an older release does not know. A server moving to an older
+/// [`crate::ambient::MARK`]. A release without it is put only under a unit
+/// that systemd says, as it has it loaded with its drop-ins, grants no
+/// ambient capability (`ambient`; none when systemd did not say, which is
+/// not taken for no grant), listens on no port below 1024 and does not run
+/// `--tls letsencrypt` (in `exec`, either form of each flag): it would pass
+/// such a grant on to every program teammates run, could not bind the port
+/// without one, or does not know the flag. A server moving to such a
 /// release moves to a port above 1023 first, on the release it has.
 #[cfg(any(target_os = "linux", test))]
-fn unit_allows(target: &Version, clears: bool, ambient: &str, exec: &str) -> Result<()> {
+fn unit_allows(target: &Version, clears: bool, ambient: Option<&str>, exec: &str) -> Result<()> {
     if clears {
         return Ok(());
     }
+    let first = format!(
+        "Nothing changed. Stay on this version, or first move the server to a port above 1023 on this one (run the installer again with --listen IP:9443), then install {target}"
+    );
+    let Some(ambient) = ambient else {
+        return Err(format!(
+            "systemd did not say whether this server's unit grants it an ambient capability, which Hotline {target} would pass on to every program teammates run. {first}"
+        ));
+    };
     if !ambient.trim().is_empty() {
         return Err(format!(
-            "this server's unit gives it {} as an ambient capability, and Hotline {target} would pass that on to every program teammates run; only a release that keeps it to itself may run under such a unit. Nothing changed. Stay on this version, or first move the server to a port above 1023 on this one (run the installer again with --listen IP:9443), then install {target}",
+            "this server's unit gives it {} as an ambient capability, and Hotline {target} would pass that on to every program teammates run; only a release that keeps it to itself may run under such a unit. {first}",
             ambient.trim()
         ));
     }
-    let words: Vec<&str> = exec.split_whitespace().collect();
-    if words
-        .windows(2)
-        .any(|pair| pair == ["--tls", "letsencrypt"])
-        || words.contains(&"--tls=letsencrypt")
-    {
+    let words: Vec<&str> = exec
+        .split(" ; ")
+        .find_map(|part| part.strip_prefix("argv[]="))
+        .unwrap_or(exec)
+        .split_whitespace()
+        .collect();
+    let value = |flag: &str| {
+        let joined = format!("{flag}=");
+        words.iter().enumerate().find_map(|(at, word)| {
+            if *word == flag {
+                words.get(at + 1).copied()
+            } else {
+                word.strip_prefix(joined.as_str())
+            }
+        })
+    };
+    if value("--tls") == Some("letsencrypt") {
         return Err(format!(
             "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline {target} cannot do. Nothing changed"
         ));
     }
-    Ok(())
+    let port = value("--listen")
+        .and_then(|listen| listen.rsplit_once(':'))
+        .map(|(_, port)| port.parse::<u16>());
+    match port {
+        Some(Ok(port)) if port >= 1024 => Ok(()),
+        Some(Ok(port)) => Err(format!(
+            "this server listens on port {port}, below 1024, which Hotline {target} could only bind with a grant it would pass on to every program teammates run. {first}"
+        )),
+        _ => Err(format!(
+            "this server's unit names no --listen port that can be read, so it cannot be told that Hotline {target} would not need a port below 1024. {first}"
+        )),
+    }
 }
 
 /// Whether the binary at `path` carries [`crate::ambient::MARK`], read in
@@ -421,7 +453,7 @@ mod linux {
         unit_allows(
             &target,
             carries_mark(&staged)?,
-            &before.ambient,
+            before.ambient.as_deref(),
             &before.exec,
         )?;
         // The browser helper beside the binary goes first, so the desk that
@@ -552,8 +584,9 @@ mod linux {
         active: bool,
         pid: u32,
         exec: String,
-        /// The unit's AmbientCapabilities, as systemctl names them.
-        ambient: String,
+        /// The unit's AmbientCapabilities, as systemctl names them; none when
+        /// systemctl did not give the property at all.
+        ambient: Option<String>,
     }
 
     trait Service {
@@ -614,7 +647,9 @@ mod linux {
             .next()
             .unwrap_or(exec)
             .to_owned();
-        let ambient = get("AmbientCapabilities").to_owned();
+        let ambient = properties
+            .get("AmbientCapabilities")
+            .map(|value| (*value).to_owned());
         Ok(Snapshot {
             active,
             pid,
@@ -897,7 +932,7 @@ mod linux {
                     active,
                     pid: if active { 123 } else { 0 },
                     exec: BINARY.into(),
-                    ambient: String::new(),
+                    ambient: Some(String::new()),
                 },
                 restarts: vec![],
                 results: VecDeque::new(),
@@ -1075,6 +1110,19 @@ mod linux {
                 )
                 .is_err()
             );
+            // An ambient set systemd did not give is unknown, not empty.
+            let running = properties("active", "running", 123);
+            assert_eq!(parse_snapshot(&running).unwrap().ambient, None);
+            let said = |set: &str| {
+                parse_snapshot(&format!("{running}AmbientCapabilities={set}\n"))
+                    .unwrap()
+                    .ambient
+            };
+            assert_eq!(said(""), Some(String::new()));
+            assert_eq!(
+                said("cap_net_bind_service"),
+                Some("cap_net_bind_service".into())
+            );
         }
         #[test]
         fn room_discovery_respects_data_override() {
@@ -1162,12 +1210,19 @@ mod tests {
     }
     #[test]
     fn an_older_release_is_never_put_under_a_unit_it_cannot_run_safely() {
-        let low_port = "cap_net_bind_service";
-        let own = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:443 --public-url https://203.0.113.5 --tls letsencrypt";
-        let own_joined = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 --tls=letsencrypt --public-url https://203.0.113.5";
-        let plain = "{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 --public-url https://203.0.113.5:9443";
+        let low_port = Some("cap_net_bind_service");
+        let none = Some("");
+        let argv = |flags: &str| {
+            format!(
+                "{{ path=/usr/local/bin/hotline ; argv[]=/usr/local/bin/hotline serve --store file {flags} ; ignore_errors=no"
+            )
+        };
+        let own = argv("--listen 10.0.0.5:443 --public-url https://203.0.113.5 --tls letsencrypt");
+        let own_high =
+            argv("--listen 10.0.0.5:9443 --tls=letsencrypt --public-url https://203.0.113.5");
+        let plain = argv("--listen 10.0.0.5:9443 --public-url https://203.0.113.5:9443");
         let old = Version::new(0, 52, 1);
-        let refused = unit_allows(&old, false, low_port, plain).unwrap_err();
+        let refused = unit_allows(&old, false, low_port, &plain).unwrap_err();
         assert!(refused.contains("every program teammates run"), "{refused}");
         assert!(refused.contains("Nothing changed"), "{refused}");
         // Any ambient grant, however the unit or a drop-in wrote it: systemd's
@@ -1178,20 +1233,43 @@ mod tests {
             "cap_chown",
         ] {
             assert!(
-                unit_allows(&old, false, granted, plain).is_err(),
+                unit_allows(&old, false, Some(granted), &plain).is_err(),
                 "{granted}"
             );
         }
-        for exec in [own, own_joined] {
-            let refused = unit_allows(&old, false, "", exec).unwrap_err();
+        // systemd not saying is not systemd saying there is none.
+        let refused = unit_allows(&old, false, None, &plain).unwrap_err();
+        assert!(refused.contains("did not say"), "{refused}");
+        for exec in [&own, &own_high] {
+            let refused = unit_allows(&old, false, none, exec).unwrap_err();
             assert!(refused.contains("--tls letsencrypt"), "{refused}");
         }
-        // An older release under a unit that needs neither is as before.
-        assert_eq!(unit_allows(&old, false, "", plain), Ok(()));
-        // A release whose binary carries the mark may have both, whatever its number.
+        // A port below 1024 with no grant (in either form), or none to read.
+        for flags in [
+            "--listen 10.0.0.5:443",
+            "--listen=[2001:db8::5]:80",
+            "--public-url https://203.0.113.5",
+        ] {
+            assert!(
+                unit_allows(&old, false, none, &argv(flags)).is_err(),
+                "{flags}"
+            );
+        }
+        // An older release under a unit that needs none of it is as before.
+        assert_eq!(unit_allows(&old, false, none, &plain), Ok(()));
+        assert_eq!(
+            unit_allows(&old, false, none, &argv("--listen=[2001:db8::5]:9443")),
+            Ok(())
+        );
+        // A release whose binary carries the mark may have all of it, whatever its number.
         for target in ["0.53.0-beta.8", "0.53.0", "0.54.1"] {
             assert_eq!(
-                unit_allows(&parse_version(target).unwrap(), true, low_port, own),
+                unit_allows(&parse_version(target).unwrap(), true, low_port, &own),
+                Ok(()),
+                "{target}"
+            );
+            assert_eq!(
+                unit_allows(&parse_version(target).unwrap(), true, None, &own),
                 Ok(()),
                 "{target}"
             );

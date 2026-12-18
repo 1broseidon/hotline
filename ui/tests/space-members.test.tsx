@@ -198,8 +198,9 @@ test("the Space is drawn from its member list: a row a desk, in one of three sta
 test("a member this window cannot open says one state and one reason, from the window's own way to it", async () => {
 	const { root, act, group, settle } = await desksPage();
 	const { replaceDesks, LOCAL_DESK } = await import("../src/desks");
-	const remote = (id: string, name: string, state: "open" | "revoked" | "unreachable" = "open") => ({ id, name, kind: "remote" as const, origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state });
-	const listed = (beastie: "revoked" | "unreachable" | null) => [
+	type State = NonNullable<import("../src/desks").Desk["state"]>;
+	const remote = (id: string, name: string, state: State = "open") => ({ id, name, kind: "remote" as const, origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state });
+	const listed = (beastie: State | null) => [
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
 		remote("powerhouse", "Powerhouse"),
 		remote("mini", "Mini"),
@@ -210,10 +211,14 @@ test("a member this window cannot open says one state and one reason, from the w
 		const row = rowOf(group("Desks"), "Beastie")!;
 		return [row.querySelector(".set-glyph")?.getAttribute("aria-label"), row.querySelector(".set-row-detail")?.textContent ?? ""];
 	};
-	// It turned this desk's key away: refused, which a later change to the list may answer.
+	// The shell's notAdmitted: it turned this desk's key away for now, not having heard this desk joined.
+	await act(async () => replaceDesks(listed("notAdmitted")));
+	await settle();
+	expect(said()).toEqual(["Waiting", "It hasn’t heard this desk joined yet"]);
+	// The shell's revoked: it turned this desk away for good. Only this says Refused.
 	await act(async () => replaceDesks(listed("revoked")));
 	await settle();
-	expect(said()).toEqual(["Refused", "It hasn’t accepted this desk"]);
+	expect(said()).toEqual(["Refused", "It turned this desk away"]);
 	// None of the addresses this window knows for it answers.
 	await act(async () => replaceDesks(listed("unreachable")));
 	await settle();
@@ -222,6 +227,29 @@ test("a member this window cannot open says one state and one reason, from the w
 	await act(async () => replaceDesks(listed(null)));
 	await settle();
 	expect(said()).toEqual(["Offline", "No address for it yet"]);
+	await act(async () => root.unmount());
+});
+
+test("a member whose id another member shares is not told apart by the window's desk of that id", async () => {
+	const list = dfamMembers();
+	const other = "Be4st1eR7tY2uI9oP3aS6dF8gH1jK4lZ7xC0vB5nM2r";
+	members = { ...list, desks: [...list.desks, { deskId: "beastie", name: "Beastie", key: other, state: "offline", self: false }] };
+	const { root, act, group, settle } = await desksPage();
+	const { replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	await act(async () =>
+		replaceDesks([
+			{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
+			{ id: "beastie", name: "Beastie", kind: "remote" as const, origin: "http://127.0.0.1/beastie", token: "t-beastie", state: "notAdmitted" as const },
+		]),
+	);
+	await settle();
+	const rows = [...(group("Desks")?.querySelectorAll<HTMLElement>(".set-row") ?? [])].filter((row) => row.querySelector(".set-row-name")?.textContent === "Beastie");
+	expect(rows.length).toBe(2);
+	for (const row of rows) {
+		expect(row.querySelector(".set-glyph")?.getAttribute("aria-label")).toBe("Offline");
+		expect(row.textContent).not.toContain("hasn’t heard");
+		expect(row.textContent).not.toContain("Refused");
+	}
 	await act(async () => root.unmount());
 });
 

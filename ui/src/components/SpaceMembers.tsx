@@ -41,16 +41,23 @@ const STATE: Record<ListedDesk["state"], RowState> = {
 	needsUpdate: { glyph: "warn", label: "Needs update", detail: "Needs update", tone: "warn" },
 };
 
-/** An offline member that turned this desk's key away: a later change to the list may answer it by itself. */
-const REFUSED: RowState = { glyph: "off", label: "Refused", detail: "It hasn’t accepted this desk" };
+/** An offline member that refused this desk's key for good: it was removed, or the key is not this desk's. */
+const REFUSED: RowState = { glyph: "off", label: "Refused", detail: "It turned this desk away" };
+/** An offline member that refused this desk's key for now: it has not heard this desk is in the Space, and is asked again until it has. */
+const WAITING: RowState = { glyph: "off", label: "Waiting", detail: "It hasn’t heard this desk joined yet" };
 
 /**
  * An offline member of the Space, as this desktop's window's own way to it
  * says why: one state word and one reason. The window has no address for it,
- * none of the addresses it has answers, or the desk refused this desk's key.
+ * none of the addresses it has answers, it has not heard this desk joined
+ * (the shell's `notAdmitted`), or it refused this desk for good (`revoked`).
+ * The window knows its desks by id alone, so a member whose id another
+ * member shares is not told apart here and says only Offline.
  */
-function offlineAs(window: Desk | undefined): RowState {
+function offlineAs(window: Desk | undefined, shared: boolean): RowState {
+	if (shared) return STATE.offline;
 	if (!window) return { glyph: "off", label: "Offline", detail: "No address for it yet" };
+	if (window.state === "notAdmitted") return WAITING;
 	if (window.state === "revoked") return REFUSED;
 	if (window.state === "unreachable") return { glyph: "off", label: "Offline", detail: "Can’t reach it from here" };
 	return STATE.offline;
@@ -293,7 +300,7 @@ export function SpaceMembers({
 		if (renaming === desk.deskId && link)
 			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
 		// Only a desktop's window opens the other members, so only there does its way to one say why it is offline.
-		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(desks.find((one) => one.id === id)) : (STATE[desk.state] ?? STATE.offline);
+		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(desks.find((one) => one.id === id), sharedId(desk)) : (STATE[desk.state] ?? STATE.offline);
 		const kind = memberKind(list, desk);
 		const settings = tags.values[id];
 		const cacheKey = identityOf(desk);
@@ -309,7 +316,7 @@ export function SpaceMembers({
 		// One signal a line: a state that already needs the person keeps its own words.
 		const note = state.tone ? undefined : (failed ?? notes[cacheKey] ?? undefined);
 		const panel = `desk-${desk.key.slice(0, 12).replace(/[^A-Za-z0-9_-]/g, "")}-${list.desks.indexOf(desk)}`;
-		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && state !== REFUSED && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
+		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && state !== REFUSED && state !== WAITING && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
 		const labels = settings && !note ? [settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean) : [];
 		return (
 			<Fragment key={desk.key}>

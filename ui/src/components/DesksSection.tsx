@@ -408,11 +408,13 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 }
 
 /** Where a desk stands as the row shows it: its raw state read calmly (calm.ts). */
-type Shown = "local" | "connected" | "connecting" | "reconnecting" | "away" | "revoked" | "outdated";
+type Shown = "local" | "connected" | "connecting" | "reconnecting" | "away" | "waiting" | "revoked" | "outdated";
 
 function shownState(desk: Desk, calm: Calm): Shown {
 	if (desk.kind === "local") return "local";
 	if (desk.state === "revoked") return "revoked";
+	// A member desk of this Space that has not accepted this computer yet: it is asked again until it has.
+	if (desk.state === "notAdmitted") return "waiting";
 	// On 0.52 or older: kept, and not opened (task-606, version floor).
 	if (desk.state === "outdated") return "outdated";
 	if (desk.state === "open" || desk.state === undefined) return "connected";
@@ -433,6 +435,7 @@ function glyphOf(shown: Shown): GlyphState {
 		case "outdated":
 			return "warn";
 		case "connecting":
+		case "waiting":
 			return "off";
 		case "revoked":
 			return "broken";
@@ -452,6 +455,8 @@ function stateWords(shown: Shown): string {
 			return "Reconnecting";
 		case "away":
 			return "Can't reach";
+		case "waiting":
+			return "Waiting";
 		case "revoked":
 			return "Unpaired";
 		case "outdated":
@@ -491,8 +496,11 @@ function detail(desk: Desk, shown: Shown): string {
 			return "Reconnecting";
 		case "away":
 			return desk.error ? `Can't reach it: ${desk.error}` : "Can't reach it right now";
+		case "waiting":
+			return "It hasn't accepted this computer yet. Hotline keeps trying";
 		case "revoked":
-			return "No longer recognises this computer";
+			// Either it turned this computer away, or this computer lost its pairing with it.
+			return "Needs pairing again";
 		case "outdated":
 			return OUTDATED;
 	}

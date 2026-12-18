@@ -152,23 +152,24 @@ async fn a_relay_choice_reaches_every_member_and_each_registers_under_it_without
     })
     .await;
     assert!(standing(&b).is_none());
-    // A choice made on one desk, a higher seq than either other holds.
+    // A choice made on one desk, a higher seq than either other holds, then
+    // turned off there: one deadline from the choice to both following the
+    // clear, with no restart.
     let first = proposal(&hub);
+    let deadline = Deadline::from_now();
     select(&a, Some(first.clone())).unwrap();
-    pushed("the hub takes the choice and hosts", || {
-        hub.remote.space_hosting()
-    })
-    .await;
-    pushed("b takes the choice and registers at the Relay", || {
-        standing(&b).is_some_and(|url| url.starts_with(&first.base))
-    })
-    .await;
-    // Turned off on the same desk: each follows again, with no restart.
+    deadline
+        .holds("the hub hosts and b registers at the Relay", || {
+            hub.remote.space_hosting()
+                && standing(&b).is_some_and(|url| url.starts_with(&first.base))
+        })
+        .await;
     select(&a, None).unwrap();
-    pushed("the clear reaches both", || {
-        standing(&b).is_none() && !hub.remote.space_hosting()
-    })
-    .await;
+    deadline
+        .holds("the clear reaches both", || {
+            standing(&b).is_none() && !hub.remote.space_hosting()
+        })
+        .await;
 }
 
 #[tokio::test]

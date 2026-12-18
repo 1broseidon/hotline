@@ -314,6 +314,23 @@ describe("glyphs mean one thing each", () => {
 		expect(glyph("This Mac")).toBe("on");
 	});
 
+	test("a member desk that has not accepted this computer yet waits quietly; one that needs pairing again says so", async () => {
+		const WAITING = { id: "sp-wait", name: "mini.local", kind: "remote" as const, origin: "ws://wait", token: "t", state: "notAdmitted" as const };
+		const GONE = { id: "sp-gone", name: "old-box", kind: "remote" as const, origin: "ws://gone", token: "t", state: "revoked" as const };
+		replaceDesks([LOCAL, SERVER, WAITING, GONE]);
+		// However long it has been refused, it is not out of reach: it is asked again until it accepts.
+		const { observe, AWAY_MS } = await import("../src/calm");
+		observe("desk:sp-wait", false, Date.now() - AWAY_MS);
+		await draw(<Settings section="desks" />);
+		const row = (name: string) => [...container.querySelectorAll<HTMLElement>(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === name)!;
+		const glyph = (name: string) => row(name).querySelector(".set-glyph");
+		expect([glyph("mini.local")?.getAttribute("data-state"), glyph("mini.local")?.getAttribute("aria-label")]).toEqual(["off", "Waiting"]);
+		expect(row("mini.local").querySelector(".set-row-detail")?.textContent).toContain("Waiting");
+		expect(row("mini.local").querySelector(".set-row-detail")?.getAttribute("data-tone")).toBeNull();
+		expect([glyph("old-box")?.getAttribute("data-state"), glyph("old-box")?.getAttribute("aria-label")]).toEqual(["broken", "Unpaired"]);
+		expect(row("old-box").getAttribute("title") ?? row("old-box").querySelector("[title]")?.getAttribute("title")).toContain("Needs pairing again");
+	});
+
 	test("an update ready is the accent, never amber", async () => {
 		replaceDesks([LOCAL]);
 		const css = readFileSync(new URL("../src/components/UpdatesSection.tsx", import.meta.url), "utf8");

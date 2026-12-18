@@ -9212,8 +9212,8 @@
 		flex-shrink: 0;
 		color: var(--ink-3);
 	}
-	/* A desk's state: the accent open, amber connecting or out of reach, red
-	 * when it no longer recognises this computer. */
+	/* A desk's state: the accent open, amber connecting, out of reach or not
+	 * accepting this computer yet, red when it needs pairing again. */
 	.desk-dot {
 		width: 7px;
 		height: 7px;
@@ -9221,7 +9221,7 @@
 		border-radius: 50%;
 		background: var(--accent);
 	}
-	.desk-dot:is([data-state="connecting"], [data-state="unreachable"]) {
+	.desk-dot:is([data-state="connecting"], [data-state="unreachable"], [data-state="notAdmitted"]) {
 		background: var(--warn);
 	}
 	.desk-dot[data-state="revoked"] {

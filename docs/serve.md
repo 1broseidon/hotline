@@ -322,12 +322,16 @@ empty (or, on Linux before 4.3, which has none, is not there at all), the
 desk stops with a sentence saying so rather than start. Older releases do not
 clear it. A release that does carries the mark
 `hotline/clears-ambient-capabilities/1` in its binary, and the installer and
-`hotline update` look for it in the release they are about to install:
-without it the release is not given the capability or `--tls letsencrypt`,
-and is refused while systemd's loaded unit, the unit file or any drop-in
-grants an ambient capability or runs `--tls letsencrypt`. To go back to such
-a release, first move the server to a port above 1023 on the release it has,
-then install the older one. By hand, add the
+`hotline update` each look for it in the release they are about to install.
+A release without it is refused, before anything changes, unless systemd,
+asked as root about the unit as it has it loaded, drop-ins and all, says it
+grants no ambient capability, runs no `--tls letsencrypt` and listens on a
+port of 1024 or above, with no daemon-reload pending; what systemd cannot
+say counts as no. The installer also wants `ss` there to see the desk's own
+process hold its port before it lets the previous version go, and puts such
+a release's binary in place only after the new unit is loaded and checked
+again. To go back to such a release, first move the server to a port above
+1023 on the release it has, then install the older one. By hand, add the
 line under `[Service]` with `sudo systemctl edit --full hotline`. Behind a
 mapping (443 outside, 9443 on the machine) the unit needs no capability.
 
@@ -438,9 +442,13 @@ The flags are `--tls-cert /var/lib/hotline/tls/fullchain.pem --tls-key
 /var/lib/hotline/tls/privkey.pem`. The hook is run by hand once because
 certbot runs it after a new certificate but not when it keeps one. The desk
 reads copies, not `/etc/letsencrypt/live`, because that folder is root's
-alone. The installer makes the desk's account before certbot runs, writes
-that user's name into the hook, and serves the certificate only once that
-user can read the key (`runuser -u USER -- test -r
+alone. On a first install the installer makes the desk's account before
+certbot runs; on a re-run it takes the user only from the `User` systemd runs
+the desk as, and stops before changing anything when systemd names none or
+has a change to it waiting for a daemon-reload. It writes that user's name
+into the hook; if the hook cannot be put in place it removes any hook there
+before and stops before certbot runs. It serves the certificate only once
+that user can read the key (`runuser -u USER -- test -r
 /var/lib/hotline/tls/privkey.pem`).
 
 To undo it, take the two flags out of the unit and restart, then delete the

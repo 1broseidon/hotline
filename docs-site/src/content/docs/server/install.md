@@ -64,10 +64,15 @@ A re-run keeps what the server is: one installed with `--relay` is updated
 only with `--relay`, and one installed without it is never made a relay by
 the installer. Each says so and stops before changing anything.
 
-A re-run keeps the previous version and its unit until the new desk holds its
-port. If any step fails, or the run is stopped, it puts both back and checks
-that the previous desk listens again; if it cannot, it says plainly that the
-server is not restored and what to run.
+Before it changes anything, the installer asks systemd, as root, how it runs
+the `hotline` unit, and stops with a sentence on what to do when systemd
+cannot say, has a change waiting for `systemctl daemon-reload`, or (on a first
+install) already has a hotline unit or drop-in from elsewhere. A re-run keeps
+the previous version and its unit until the new desk holds its port. If any
+step fails, or the run is stopped, it puts both back and checks that the
+previous desk listens again; if it cannot, it says plainly that the server is
+not restored and what state it is in. This is the installer's; `hotline
+update` replaces only the binary and checks the desk restarts.
 
 ## A browser for teammates
 

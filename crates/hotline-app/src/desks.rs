@@ -662,20 +662,27 @@ impl Host {
 
     /// Keeps `desk` as a paired row, under the bridge lock and both lists
     /// together: a member row for the same desk, by id or key, and its
-    /// bridge go at once, so neither the next member poll nor a member
-    /// start still under way can take the desk back from the pairing.
+    /// bridge under the id that row had go at once, so neither the next
+    /// member poll nor a member start still under way can take the desk
+    /// back from the pairing, nor its old bridge stay reachable by id.
     fn keep_paired(&self, desk: &PairedDesk) {
         let mut bridges = self.lock_bridges();
         let mut paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
         let mut members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
         paired.retain(|known| known.desk_id != desk.desk_id);
         paired.push(desk.clone());
-        members.retain(|known| known.desk_id != desk.desk_id && known.desk_key != desk.desk_key);
-        if bridges
-            .get(&desk.desk_id)
-            .is_some_and(|live| live.row == Row::Member)
-        {
-            bridges.remove(&desk.desk_id);
+        let mut ended = vec![desk.desk_id.clone()];
+        members.retain(|known| {
+            let kept = known.desk_id != desk.desk_id && known.desk_key != desk.desk_key;
+            if !kept {
+                ended.push(known.desk_id.clone());
+            }
+            kept
+        });
+        for id in &ended {
+            if bridges.get(id).is_some_and(|live| live.row == Row::Member) {
+                bridges.remove(id);
+            }
         }
     }
 
@@ -1434,6 +1441,28 @@ mod tests {
         assert!(!host.lock_bridges().contains_key("m1"));
         let (_, new) = host.reconcile(vec![member()]);
         assert_eq!(new.len(), 1);
+    }
+
+    /// Pairing a desk whose member row named it by another id, under the
+    /// same key, ends that member row's bridge under its own id too.
+    #[test]
+    fn pairing_a_member_desk_under_another_id_ends_its_member_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        host.reconcile(vec![member()]);
+        assert!(host.place(&member(), member_live(host.reserve()), false));
+        let renamed = PairedDesk {
+            desk_id: "m1-paired".into(),
+            ..member()
+        };
+        host.keep_paired(&renamed);
+        assert!(host.members.lock().unwrap().is_empty());
+        assert!(
+            !host.lock_bridges().contains_key("m1"),
+            "the old member bridge is gone under its own id"
+        );
+        let (gone, new) = host.reconcile(vec![member()]);
+        assert!(gone.is_empty() && new.is_empty());
     }
 
     /// A member start that began before the desk was paired and finishes

@@ -18,7 +18,7 @@ async function panel(start: HomeStatus["phase"] = "original", foreign = false) {
 	const { SpaceHome } = await import("../src/components/SpaceHome");
 	replaceDesks([
 		{ id: LOCAL_DESK, name: "Studio", kind: "local", origin: "ws://localhost:2010", token: "studio" },
-		{ id: "server", name: "Powerhouse", kind: "remote", origin: "ws://localhost:2011", token: "server", state: "open" },
+		{ id: "server", name: "Powerhouse", kind: "remote", key: "b", origin: "ws://localhost:2011", token: "server", state: "open" },
 		{ id: "other", name: "Work", kind: "remote", origin: "ws://localhost:2012", token: "work", state: "open" },
 	]);
 	setActiveDesk("other");

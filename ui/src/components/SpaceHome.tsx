@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, type Desk, wireFor } from "../desks";
-import { memberKind, type SpaceList } from "../spaces";
+import { memberKind, memberSeat, type SpaceList } from "../spaces";
 import type { HomePlan, HomeStatus } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 import { count } from "./settings/format";
@@ -38,9 +38,9 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 	const [error, setError] = useState("");
 	const operation = useRef(0);
 	const here = list.desks.find((d) => d.self)?.deskId;
+	// A server with a seat here, bound by its id and key (memberSeat), open now.
 	const servers = list.desks.filter((d) => !d.self && memberKind(list, d) === "server"
-		&& list.desks.filter((peer) => peer.deskId === d.deskId).length === 1
-		&& desks.some((row) => row.id === d.deskId && row.kind === "remote" && row.state === "open"));
+		&& desks.some((row) => row.id === memberSeat(list.desks, d, desks) && row.state === "open"));
 	const standing = JSON.stringify([here, list.space.id, list.comms, servers.map((s) => [s.deskId, s.key]), list.desks.map((d) => d.key)]);
 	useEffect(() => {
 		const n = ++operation.current;

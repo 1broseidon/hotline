@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type Desk, wireFor } from "../desks";
-import { memberKind, type SpaceList, useSpaceDesks, useSpaceMembers, windowDeskId } from "../spaces";
+import { memberKind, memberSeat, type SpaceList, useSpaceDesks, useSpaceMembers } from "../spaces";
 import type { HomePlan, HomeStatus, MoveAction, ScheduledJob } from "../generated/contract";
 import { calendarWords } from "../jobRuns";
 import { durationText } from "../room";
@@ -50,6 +50,7 @@ export function PendingMove({ source, list }: { source: string; list: SpaceList 
 	const [status, setStatus] = useState<HomeStatus>();
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
+	const desks = useSpaceDesks();
 	useEffect(() => {
 		let current = true;
 		const wire = wireFor(source);
@@ -71,7 +72,7 @@ export function PendingMove({ source, list }: { source: string; list: SpaceList 
 		setBusy(true);
 		setError("");
 		try {
-			const at = dest ? windowDeskId(dest) : null;
+			const at = dest ? memberSeat(list.desks, dest, desks) : null;
 			if (committed && at) {
 				const target = await request(at, { step: "status" });
 				// An earlier receipt may already be archived behind another move.
@@ -92,7 +93,7 @@ export function PendingMove({ source, list }: { source: string; list: SpaceList 
 export function MoveTeammate({ picked, close }: { picked: Picked; close(): void }) {
 	const list = useSpaceMembers();
 	const desks = useSpaceDesks();
-	const source = list?.desks.find((d) => windowDeskId(d) === picked.source);
+	const source = list?.desks.find((d) => memberSeat(list.desks, d, desks) === picked.source);
 	if (!list || !source) return <Unavailable close={close} />;
 	const identity = JSON.stringify([list.space.id, list.comms, list.records.map((r) => r.sig).sort(), desks.map((d) => [d.id, d.state, d.origin])]);
 	return <Review key={identity} list={list} source={source} desks={desks} picked={picked} close={close} />;
@@ -116,9 +117,10 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 	const [missing, setMissing] = useState("");
 	const live = useRef(true);
 	useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-	// Only a member with a seat in this window: one that names itself "local" has none.
-	const seat = (d: SpaceList["desks"][number]) => windowDeskId(d) ?? "";
-	const candidates = list.desks.filter((d) => d !== source && d.state === "inSpace" && windowDeskId(d) !== null && desks.some((row) => row.id === windowDeskId(d) && (row.kind === "local" || row.state === "open")));
+	// Only a member with a seat in this window, bound by its id and key (memberSeat): one that names itself
+	// "local", one whose id another member shares, or one whose id a desk under another key holds here has none.
+	const seat = (d: SpaceList["desks"][number]) => memberSeat(list.desks, d, desks) ?? "";
+	const candidates = list.desks.filter((d) => d !== source && d.state === "inSpace" && seat(d) !== "" && desks.some((row) => row.id === seat(d) && (row.kind === "local" || row.state === "open")));
 	const tags = useDeskTags(candidates.map((d) => [seat(d), d.key]));
 	const targets = candidates.filter((d) => tags.values[seat(d)]?.teammates);
 	const dest = targets.find((d) => d.key === destination);
@@ -136,7 +138,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 				|| answer.selection.running.some((j) => !answer.selection?.ids.includes(j.personaId) || j.pausedOnMove || j.dispatching !== undefined || j.endedAt !== undefined)
 				|| answer.from.desk !== source.deskId || answer.to.desk !== dest.deskId || answer.selection.resume !== resume
 				|| JSON.stringify(answer.selection.ids) !== JSON.stringify((JSON.parse(ids) as string[]).sort())) throw new Error("The move changed. Review it again.");
-			const agents = await wireFor(windowDeskId(dest) ?? "").command("backends.list", {});
+			const agents = await wireFor(memberSeat(list.desks, dest, desks) ?? "").command("backends.list", {});
 			if (!current) return;
 			const absent = answer.selection.agents.find((id) => !agents.some((agent) => agent.id === id && !agent.unavailable));
 			if (absent) setMissing(`${visibleWords(absent)} isn’t installed on ${title(list, dest)}. Install it there first.`);
@@ -144,7 +146,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 		};
 		void read().catch((e) => { if (current) setError(errorWords(e)); });
 		return () => { current = false; };
-	}, [picked.source, dest, source.deskId, ids, resume, list]);
+	}, [picked.source, dest, source.deskId, ids, resume, list, desks]);
 	const from = title(list, source);
 	const to = dest ? title(list, dest) : "";
 	const who = plan ? plan.teammates.map(visibleWords).join(", ") : visibleWords(picked.name);

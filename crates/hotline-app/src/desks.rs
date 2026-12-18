@@ -875,6 +875,9 @@ fn remote_entry(desk: &PairedDesk, live: Option<&Live>) -> Value {
         "id": desk.desk_id,
         "name": desk.name,
         "kind": "remote",
+        // The key the row opens it under: the window binds a Space member
+        // to this row only when the member's key is the same.
+        "key": desk.desk_key,
         "origin": bridge.map_or("", |bridge| bridge.origin.as_str()),
         "token": bridge.map_or("", |bridge| bridge.token.as_str()),
         "state": live.map_or(State::Connecting, |live| live.state),
@@ -1504,6 +1507,13 @@ mod tests {
         let (_, new) = host.reconcile(vec![member(), twin]);
         assert!(new.is_empty());
         assert!(host.members.lock().unwrap().is_empty());
+    }
+
+    /// Each remote row names the key it opens its desk under, so the window
+    /// binds a Space member to it by id and key, never by id alone.
+    #[test]
+    fn a_remote_row_names_its_key() {
+        assert_eq!(remote_entry(&member(), None)["key"], "mk");
     }
 
     /// Two member desks under one id are ambiguous: neither is listed or

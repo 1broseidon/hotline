@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, type Desk, wireFor } from "../desks";
-import { memberKind, type SpaceList } from "../spaces";
+import { memberKind, memberSeat, type SpaceList } from "../spaces";
 import type { HostState, SpaceComputers } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 import { Group } from "./settings/Group";
@@ -58,8 +58,9 @@ export function useSpaceComputers(list: SpaceList | null, desks: readonly Desk[]
 	const [problem, setProblem] = useState("");
 	const ticket = useRef(0);
 	const here = list?.desks.find((d) => d.self)?.deskId ?? "";
-	const servers = list === null ? [] : list.desks.filter((d) => !d.self && memberKind(list, d) === "server"
-		&& desks.some((row) => row.kind === "remote" && row.state === "open" && row.id === d.deskId)).map((d) => d.deskId);
+	// A server is read through its own seat, bound by its id and key (memberSeat), never a desk that only shares its id.
+	const servers = list === null ? [] : list.desks.filter((d) => !d.self && memberKind(list, d) === "server")
+		.flatMap((d) => desks.filter((row) => row.state === "open" && row.id === memberSeat(list.desks, d, desks)).map((row) => row.id));
 	const standing = list === null ? "" : JSON.stringify([here, servers, list.space.id, list.comms, ...list.desks.map((d) => [d.key, d.state])]);
 	const refresh = useCallback(async (save?: () => Promise<unknown>) => {
 		if (standing === "") return;

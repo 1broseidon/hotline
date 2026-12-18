@@ -7,7 +7,7 @@ import { forgetDesk } from "../native";
 import { LOCAL_DESK, useDesks, wireFor, type Desk } from "../desks";
 import { type Calm, useCalmAll } from "../calm";
 import { answerComms, linkComms, linkDesk, linkWords, OUTDATED, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
-import { refreshSpaces, useSpaceMembers, useSpaces, windowDeskId, type Space } from "../spaces";
+import { memberId, memberSeat, refreshSpaces, useSpaceMembers, useSpaces, type Space } from "../spaces";
 import { BringTogether, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
 import { PairedDesktops, phoneRows, Phones, type SpacePhones } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
@@ -64,7 +64,10 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const spaceOf = (id: string) => spaces.find((space) => space.deskIds.includes(id));
 	const home = spaceOf(LOCAL_DESK);
 	const list = useSpaceMembers();
-	const isMember = (id: string) => list?.desks.some((desk) => windowDeskId(desk) === id) ?? false;
+	/* A desk of this window is a member's when it is that member's seat, bound by id and key (memberSeat); a link,
+	 * which names no key, when its id is a member's own here (memberId). A desk under another key stays on its own row. */
+	const isMember = (id: string) => list?.desks.some((desk) => memberSeat(list.desks, desk, desks) === id) ?? false;
+	const isMemberLink = (id: string) => list?.desks.some((desk) => memberId(list.desks, desk, desks) === id) ?? false;
 	const links = useDeskLinks();
 	const owned = useOwnedSides();
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -137,7 +140,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const unpaired = counted.filter((desk) => desk.kind === "remote" && desk.state === "revoked").length;
 	const outdated = list?.desks.filter((desk) => desk.state === "needsUpdate").length ?? 0;
 	const problems = [outdated > 0 ? `${outdated} ${outdated === 1 ? "needs" : "need"} update` : "", away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
-	const total = list ? list.desks.length + counted.length + elsewhere.filter((link) => !isMember(link.deskId)).length : desks.length + elsewhere.length;
+	const total = list ? list.desks.length + counted.length + elsewhere.filter((link) => !isMemberLink(link.deskId)).length : desks.length + elsewhere.length;
 	// The page's phones are the ones its list draws: paired here or in the Space, each once.
 	const phoneTotal = phoneRows(remote.status?.devices ?? [], list?.devices ?? []).length;
 	const meta = [count(total, "desk"), phoneTotal > 0 ? count(phoneTotal, "phone") : "", ...problems].filter(Boolean).join(" · ");
@@ -320,7 +323,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const here = list ? [] : ordered.filter((desk) => !grouped || home.deskIds.includes(desk.id));
 	const other = ordered.filter((desk) => (list ? !isMember(desk.id) : !here.includes(desk)));
 	const linkedHere = list ? [] : elsewhere.filter((link) => !grouped || (link.state !== "outdated" && !spaceProblem(link)));
-	const remaining = elsewhere.filter((link) => (list ? !isMember(link.deskId) : !linkedHere.includes(link)));
+	const remaining = elsewhere.filter((link) => (list ? !isMemberLink(link.deskId) : !linkedHere.includes(link)));
 	const editSpace = () => { setConfirming(null); setEditingSpace(true); };
 	// A Space with a member list is left by this desk's own signed removal, links and all; one without is left once its links are gone.
 	const leaves = list !== null || !links.length;

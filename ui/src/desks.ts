@@ -38,6 +38,8 @@ export type Desk = {
 	id: string;
 	name: string;
 	kind: DeskKind;
+	/** The key the shell opens a remote desk under. A Space member is reached through this row only when its own key is this one. */
+	key?: string;
 	origin: string;
 	token: string;
 	state?: DeskState;

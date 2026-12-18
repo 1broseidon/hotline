@@ -7,7 +7,7 @@ import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
 import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
-import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceOffer, type SpaceRemovalRead, windowDeskId } from "../spaces";
+import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceOffer, type SpaceRemovalRead, memberId, memberSeat } from "../spaces";
 import { Refusal } from "../ui/Refusal";
 import { DeskActivityRow, type DeskNote, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
 import { openOnDesk } from "../useNavigation";
@@ -51,8 +51,8 @@ const WAITING: RowState = { glyph: "off", label: "Waiting", detail: "It hasn’t
  * says why: one state word and one reason. The window has no address for it,
  * none of the addresses it has answers, it has not accepted this desk yet
  * (the shell's `notAdmitted`), or the way to it has ended (`revoked`).
- * The window knows its desks by id alone, so a member with no seat here
- * (its id shared, or "local") is not told apart and says only Offline.
+ * A member with no seat here (its id shared, "local", or held by a desk of
+ * the window's under another key) is not told apart and says only Offline.
  */
 function offlineAs(window: Desk | undefined, unseated: boolean): RowState {
 	if (unseated) return STATE.offline;
@@ -150,9 +150,11 @@ export function SpaceMembers({
 	/* Teammates on other desks can work on a desk only where there is another desk. */
 	const working = list.desks.length > 1;
 	const sharedId = (desk: ListedDesk) => list.desks.some((other) => other.deskId === desk.deskId && other.key !== desk.key);
-	/* The window seat a member is opened through: none for a member whose id another shares, nor for one that
-	 * names itself "local", which is this computer's own seat (windowDeskId), so nothing of it reaches this desk. */
-	const seatOf = (desk: ListedDesk) => (sharedId(desk) ? null : windowDeskId(desk));
+	/* The window seat a member is opened through, bound by its id and key (memberSeat): none for a member whose id
+	 * another shares, for one that names itself "local", or for one whose id a desk under another key holds here. */
+	const seatOf = (desk: ListedDesk) => memberSeat(list.desks, desk, desks);
+	/* Whether the member's id is its own here (memberId): only then is a link of that id its, or an address still to come its seat. */
+	const named = (desk: ListedDesk) => memberId(list.desks, desk, desks) !== null;
 	const openable = (desk: ListedDesk) => {
 		const seat = seatOf(desk);
 		return seat !== null && desks.some((one) => one.id === seat && one.state !== "revoked" && one.state !== "outdated");
@@ -192,7 +194,7 @@ export function SpaceMembers({
 		}
 	};
 
-	const linkOf = (desk: ListedDesk) => (seatOf(desk) === null ? undefined : links.find((link) => link.deskId === desk.deskId));
+	const linkOf = (desk: ListedDesk) => (named(desk) ? links.find((link) => link.deskId === desk.deskId) : undefined);
 	const nameOf = (desk: ListedDesk) => (desk.self ? undefined : linkOf(desk)?.name) ?? shortDeskName(desk.name);
 	/** A member by the name this desk says, else the name its record gave it, else its key. */
 	const said = (id: string, key?: string): string => {
@@ -311,7 +313,7 @@ export function SpaceMembers({
 		if (renaming === desk.deskId && link)
 			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
 		// Only a desktop's window opens the other members, so only there does its way to one say why it is offline.
-		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(desks.find((one) => one.id === id), id === null) : (STATE[desk.state] ?? STATE.offline);
+		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(id === null ? undefined : desks.find((one) => one.id === id), !named(desk)) : (STATE[desk.state] ?? STATE.offline);
 		const kind = memberKind(list, desk);
 		const settings = id === null ? undefined : tags.values[id];
 		const error = id === null ? undefined : tags.errors[id];

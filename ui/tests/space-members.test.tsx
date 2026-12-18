@@ -73,10 +73,13 @@ afterEach(async () => {
 	await teardown();
 });
 
+/** The key the shell opens a fixture member's row under: its own, as the member list has it; none for a desk in no Space. */
+const keyed = (id: string): { key?: string } => (id in KEYS ? { key: KEYS[id as keyof typeof KEYS] } : {});
+
 /** The Studio's window: its own desk, Powerhouse and Mini opened as owner, and grizzly, paired here and in no Space. */
 async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) => void = () => {}, review?: string, page: "devices" | "computers" | "tools" = "devices", seats?: (wire: typeof import("../src/desks").wireFor) => void) {
 	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
-	const remote = (id: string, name: string) => ({ id, name, kind: "remote" as const, origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state: "open" as const });
+	const remote = (id: string, name: string) => ({ id, name, kind: "remote" as const, ...keyed(id), origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state: "open" as const });
 	replaceDesks([
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
 		remote("powerhouse", "Powerhouse"),
@@ -204,7 +207,7 @@ test("a member this window cannot open says one state and one reason, from the w
 	const { root, act, group, settle } = await desksPage();
 	const { replaceDesks, LOCAL_DESK } = await import("../src/desks");
 	type State = NonNullable<import("../src/desks").Desk["state"]>;
-	const remote = (id: string, name: string, state: State = "open") => ({ id, name, kind: "remote" as const, origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state });
+	const remote = (id: string, name: string, state: State = "open") => ({ id, name, kind: "remote" as const, ...keyed(id), origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state });
 	const listed = (beastie: State | null) => [
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
 		remote("powerhouse", "Powerhouse"),
@@ -244,7 +247,7 @@ test("a member whose id another member shares is not told apart by the window's 
 	await act(async () =>
 		replaceDesks([
 			{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
-			{ id: "beastie", name: "Beastie", kind: "remote" as const, origin: "http://127.0.0.1/beastie", token: "t-beastie", state: "notAdmitted" as const },
+			{ id: "beastie", name: "Beastie", kind: "remote" as const, key: KEYS.beastie, origin: "http://127.0.0.1/beastie", token: "t-beastie", state: "notAdmitted" as const },
 		]),
 	);
 	await settle();
@@ -309,6 +312,61 @@ test("a member that names itself local has no seat here: this computer's own rol
 		expect(page.sent("desks.tags").filter((one) => (one as { change?: unknown }).change)).toEqual([{ change: { tag: "computers", enabled: false } }]);
 		await page.act(async () => page.root.unmount());
 	}
+});
+
+test("a desk paired here under a member's id with another key is another computer: the member gets no seat through it, and the desk keeps its own row", async () => {
+	const PAIRED = "Pa1r3dK3yQ8wE5rT2yU9iO6pA3sD0fG7hJ4kL1zX8cV";
+	localTags = { teammates: true, computers: true, relayId: null, relayCapable: false };
+	asked = [];
+	const through: string[] = [];
+	const page = await desksPage(() => {}, undefined, "devices", (wireFor) => {
+		const wire = wireFor("powerhouse");
+		const can = spyOn(wire, "can").mockImplementation((name) => name === "deskTags" || name === "deskWork");
+		const open = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
+		// Its own answer names no Space, so only the member list could put it in one.
+		const command = spyOn(wire, "command").mockImplementation((async (cmd: string) => {
+			through.push(cmd);
+			if (cmd === "desks.tags") return { teammates: true, computers: true, relayId: null, relayCapable: false };
+			if (cmd === "desks.work") return { mode: "ask" };
+			return null;
+		}) as typeof wire.command);
+		restores.push(() => can.mockRestore(), () => open.mockRestore(), () => command.mockRestore());
+	});
+	const { replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	const { refreshSpaces, spaceDesks } = await import("../src/spaces");
+	const window = (key: string, name: string) => [
+		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
+		{ id: "powerhouse", name, kind: "remote" as const, key, origin: "http://127.0.0.1/powerhouse", token: "t-powerhouse", state: "open" as const },
+		{ id: "mini", name: "Mini", kind: "remote" as const, key: KEYS.mini, origin: "http://127.0.0.1/mini", token: "t-mini", state: "open" as const },
+	];
+	const show = async (key: string, name: string) => {
+		await page.act(async () => replaceDesks(window(key, name)));
+		refreshSpaces();
+		await page.settle();
+		through.length = 0;
+	};
+	await show(PAIRED, "Paired box");
+	const desks = page.group("Desks")!;
+	const labels = (name: string) => [...(rowOf(desks, name)?.querySelectorAll(".desk-tags .set-tag") ?? [])].map((one) => one.textContent);
+	// The member is listed and removable by its key, and nothing of it is read or changed through the paired desk.
+	expect(labels("Powerhouse")).toEqual([]);
+	const member = await page.unfold("Powerhouse");
+	expect(member.textContent).not.toContain("Open");
+	expect(member.querySelector("input[role=switch]:not([disabled])")).toBeNull();
+	expect(member.querySelector('button[aria-label="Remove Powerhouse…"]')).not.toBeNull();
+	expect(through.filter((cmd) => cmd === "desks.tags" || cmd === "desks.work")).toEqual([]);
+	// The paired desk is not drawn into the Space, and stays reachable on its own row.
+	expect(spaceDesks().map((desk) => desk.id)).not.toContain("powerhouse");
+	expect(rowOf(page.group("Other desks"), "Paired box")).toBeDefined();
+	expect(rowOf(desks, "Paired box")).toBeUndefined();
+	// Under the member's own key the same id is its seat again: grouped, opened and its roles read through it.
+	await show(KEYS.powerhouse, "Powerhouse");
+	await page.settle();
+	expect(spaceDesks().map((desk) => desk.id)).toContain("powerhouse");
+	expect(labels("Powerhouse")).toEqual(["Teammates", "Computers"]);
+	expect((await page.inside("Powerhouse"))).toContain("Open Powerhouse");
+	expect(page.group("Other desks")?.textContent ?? "").not.toContain("Powerhouse");
+	await page.act(async () => page.root.unmount());
 });
 
 test("a desk outside the list stands under Other desks with the one way in, paired here or only linked", async () => {
@@ -988,6 +1046,63 @@ test("a move shows the whole schedule as plain text while authorizing it to run"
 		expect(full?.hasAttribute("aria-expanded")).toBe(false);
 		expect(full?.closest("button")).toBeNull();
 		expect(document.querySelector("button.move-prompt")).toBeNull();
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
+test("a move neither starts from nor goes to a desk paired under a member's id with another key, and does under the member's own key", async () => {
+	const PAIRED = "Pa1r3dK3yQ8wE5rT2yU9iO6pA3sD0fG7hJ4kL1zX8cV";
+	const { root, act, press, settle } = await desksPage();
+	const { wireFor, replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	const { refreshSpaces } = await import("../src/spaces");
+	const { MoveTeammate } = await import("../src/components/MoveTeammate");
+	for (const id of [LOCAL_DESK, "powerhouse"]) {
+		const wire = wireFor(id);
+		const can = spyOn(wire, "can").mockImplementation((cap) => cap === "deskTags" || cap === "teammateMove");
+		const on = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
+		const command = spyOn(wire, "command").mockImplementation((async (cmd: string) => {
+			if (cmd === "spaces.members") return members;
+			if (cmd === "spaces.status") return DFAM;
+			if (cmd === "desks.tags") return { teammates: true };
+			return null;
+		}) as typeof wire.command);
+		restores.push(() => can.mockRestore(), () => on.mockRestore(), () => command.mockRestore());
+	}
+	const show = async (key: string, source: string) => {
+		await act(async () => replaceDesks([
+			{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
+			{ id: "powerhouse", name: "Powerhouse", kind: "remote" as const, key, origin: "http://127.0.0.1/powerhouse", token: "t-powerhouse", state: "open" as const },
+		]));
+		refreshSpaces();
+		await act(async () => root.render(<MoveTeammate key={`${key}:${source}`} picked={{ id: "ada", name: "Ada", source, all: ["ada"] }} close={() => {}} />));
+		await settle();
+	};
+	const choices = async () => {
+		const picker = document.querySelector('button[aria-label="Runs on"]');
+		if (!picker) return null;
+		await press(picker);
+		return [...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent);
+	};
+	try {
+		// Another computer under Powerhouse's id: not a place to move to, nor a desk to move from.
+		await show(PAIRED, LOCAL_DESK);
+		expect(await choices()).toEqual([]);
+		await show(PAIRED, "powerhouse");
+		expect(document.body.textContent).toContain("Reconnect both desks in this Space to move a teammate.");
+		// Powerhouse under its own key is both.
+		await show(KEYS.powerhouse, LOCAL_DESK);
+		expect(await choices()).toEqual(["Powerhouse"]);
+		await show(KEYS.powerhouse, "powerhouse");
+		expect(document.body.textContent).not.toContain("Reconnect both desks in this Space to move a teammate.");
+		// A second member under Powerhouse's id: the id is neither's, so neither is a place to move to or from.
+		const list = dfamMembers();
+		members = { ...list, desks: [...list.desks, { deskId: "powerhouse", name: "Powerhouse", key: PAIRED, state: "inSpace", self: false }] };
+		refreshSpaces();
+		await show(KEYS.powerhouse, LOCAL_DESK);
+		expect(await choices()).toEqual([]);
+		await show(KEYS.powerhouse, "powerhouse");
+		expect(document.body.textContent).toContain("Reconnect both desks in this Space to move a teammate.");
 	} finally {
 		await act(async () => root.unmount());
 	}

@@ -25,8 +25,9 @@ function spaces(): Space[] {
 	if (desks === registry) return rows;
 	registry = desks;
 	const byId = new Map<string, Space>();
+	const listed = list?.desks ?? [];
 	for (const desk of desks) {
-		const member = list?.desks.some((one) => windowDeskId(one) === desk.id) ? list.space : undefined;
+		const member = listed.some((one) => memberSeat(listed, one, desks) === desk.id) ? list?.space : undefined;
 		const result = member ?? status.get(desk.id);
 		const known = result === NEEDS_PAIRING ? undefined : result;
 		const id = known?.id ?? `desk:${desk.id}`;
@@ -195,9 +196,40 @@ const LIST_EVERY_MS = 4000;
  * no seat in this window (null), so nothing of it can reach this computer's
  * desk. Its row stays, and it is removed by its key.
  */
-export function windowDeskId(desk: Pick<ListedDesk, "deskId" | "self">): string | null {
+function windowDeskId(desk: Pick<ListedDesk, "deskId" | "self">): string | null {
 	if (desk.self) return LOCAL_DESK;
 	return desk.deskId === LOCAL_DESK ? null : desk.deskId;
+}
+
+type Listed = readonly Pick<ListedDesk, "deskId" | "key">[];
+type Member = Pick<ListedDesk, "deskId" | "key" | "self">;
+type Seats = readonly Pick<Desk, "id" | "kind" | "key">[];
+
+/**
+ * The id a listed member goes by in this window when that id is its own, or
+ * null: its own desk is the local one; another member's id is its own only
+ * while no other member shares it, it is not "local", and no desk of the
+ * window holds it under another key. A link of that id is named by it.
+ */
+export function memberId(listed: Listed, desk: Member, desks: Seats): string | null {
+	const id = windowDeskId(desk);
+	if (id === null || desk.self) return id;
+	if (listed.some((other) => other.deskId === desk.deskId && other.key !== desk.key)) return null;
+	return desks.some((row) => row.id === id && row.kind === "remote" && row.key !== desk.key) ? null : id;
+}
+
+/**
+ * The window desk a listed member is reached through, or null: the one place
+ * every screen asks, for grouping, controls, work, tags and moves. Its own desk
+ * is the local one; another member is reached only through the window desk of
+ * its own id (memberId) opened under its own key. A desk paired here under the
+ * same id with another key is a different computer, open on its own row and
+ * never this member's seat.
+ */
+export function memberSeat(listed: Listed, desk: Member, desks: Seats): string | null {
+	const id = memberId(listed, desk, desks);
+	if (id === null || desk.self) return id;
+	return desks.some((row) => row.id === id && row.kind === "remote" && row.key === desk.key) ? id : null;
 }
 
 /** What kind of computer a member is, as the record that admitted it says. */

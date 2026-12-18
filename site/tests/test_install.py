@@ -35,6 +35,8 @@ class InstallerTests(unittest.TestCase):
         # Fail closed if a test reaches installation or networking by mistake.
         for command in ("sudo", "runuser", "systemctl", "install", "curl", "apt-get", "dnf", "zypper", "useradd"):
             self.stub(command, 'echo "UNEXPECTED command" >&2; exit 99')
+        # A runner with systemd would check the unit against /usr/local/bin/hotline, not the test's binary.
+        self.stub("systemd-analyze", "exit 0")
         self.stub("dpkg-query", "exit 1")
         self.stub("dpkg", 'echo "Status: install ok installed"')
         self.stub("rpm", 'echo "package hotline is not installed"; exit 1')

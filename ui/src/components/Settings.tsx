@@ -191,7 +191,7 @@ export function SettingsRail({
 }
 
 /** How a desk is doing, for its dot: a local desk is reachable while the window runs. */
-function deskState(desk: Desk): "open" | "connecting" | "unreachable" | "revoked" | "outdated" {
+function deskState(desk: Desk): "open" | "connecting" | "unreachable" | "revoked" | "outdated" | "notAdmitted" {
 	return desk.kind === "local" ? "open" : (desk.state ?? "open");
 }
 

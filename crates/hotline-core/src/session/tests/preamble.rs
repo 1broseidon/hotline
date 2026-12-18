@@ -82,6 +82,8 @@ fn the_preamble_says_who_where_how_far_and_when() {
     // file to read, after the tool sentence and before the house style.
     assert!(walled.contains("\n- hotline-teammate: "));
     assert!(walled.contains(".agents/skills/hotline-teammate/SKILL.md"));
+    assert!(walled.contains("\n- hotline-guide: "));
+    assert!(walled.contains(".agents/skills/hotline-guide/SKILL.md"));
     let tools_at = walled.find("`search_thread`").unwrap();
     let skills_at = walled.find("You have skills").unwrap();
     let style_at = walled

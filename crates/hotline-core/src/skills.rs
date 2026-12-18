@@ -63,10 +63,16 @@ pub fn builtin() -> Vec<Skill> {
         .collect()
 }
 
-const BUILTIN: &[(&str, &str)] = &[(
-    "hotline-teammate",
-    include_str!("../skills/hotline-teammate/SKILL.md"),
-)];
+const BUILTIN: &[(&str, &str)] = &[
+    (
+        "hotline-teammate",
+        include_str!("../skills/hotline-teammate/SKILL.md"),
+    ),
+    (
+        "hotline-guide",
+        include_str!("../skills/hotline-guide/SKILL.md"),
+    ),
+];
 
 /// Parses one `SKILL.md`, given the name of the directory it sits in, and
 /// says in one sentence what is wrong with it if anything is.
@@ -1008,8 +1014,15 @@ mod tests {
     fn every_builtin_is_a_valid_skill() {
         let skills = builtin();
         assert!(skills.iter().any(|skill| skill.name == "hotline-teammate"));
+        assert!(skills.iter().any(|skill| skill.name == "hotline-guide"));
         for skill in &skills {
             assert!(!skill.body.is_empty(), "{} has no body", skill.name);
+            // A desk joins a Space; nothing a teammate reads calls it a room.
+            assert!(
+                !skill.description.contains("room") && !skill.body.contains(" room"),
+                "{} says room",
+                skill.name
+            );
             assert!(
                 skill.body.lines().count() < 500,
                 "{} is too long",
@@ -1139,6 +1152,9 @@ mod tests {
         assert!(lines.starts_with("You have skills:"));
         assert!(lines.contains("\n- hotline-teammate: How to work as a Hotline teammate"));
         assert!(lines.contains("(.agents/skills/hotline-teammate/SKILL.md)"));
+        assert!(lines.contains("\n- hotline-guide: What Hotline is and how each part of it works"));
+        assert!(lines.contains("\"teach me about Hotline\""));
+        assert!(lines.contains("(.agents/skills/hotline-guide/SKILL.md)"));
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1201,7 +1217,10 @@ mod tests {
             names: vec!["cut-release".into(), "broken".into()],
         };
         materialize(&cwd, None, &gateway_only(&gateway), &some).unwrap();
-        assert_eq!(names(&target), ["cut-release", "hotline-teammate", "mine"]);
+        assert_eq!(
+            names(&target),
+            ["cut-release", "hotline-guide", "hotline-teammate", "mine"]
+        );
         assert!(target.join("cut-release").join(MANAGED_MARKER).exists());
         assert!(target.join("cut-release/scripts/bump.sh").exists());
         assert!(
@@ -1225,12 +1244,22 @@ mod tests {
         materialize(&cwd, None, &gateway_only(&gateway), &all).unwrap();
         assert_eq!(
             names(&target),
-            ["cut-release", "hotline-teammate", "later", "mine", "other"]
+            [
+                "cut-release",
+                "hotline-guide",
+                "hotline-teammate",
+                "later",
+                "mine",
+                "other"
+            ]
         );
 
         // Revoking leaves the built-ins and the teammate's own, nothing else.
         materialize(&cwd, None, &gateway_only(&gateway), &SkillPolicy::default()).unwrap();
-        assert_eq!(names(&target), ["hotline-teammate", "mine"]);
+        assert_eq!(
+            names(&target),
+            ["hotline-guide", "hotline-teammate", "mine"]
+        );
 
         // A skill of the teammate's own shadows a grant, and a built-in, by
         // name: what is on disk is what is listed.
@@ -1319,7 +1348,10 @@ mod tests {
             offered: Vec::new(),
         };
         materialize(&cwd, None, &none, &all).unwrap();
-        assert_eq!(names(&target), ["hotline-teammate", "triage"]);
+        assert_eq!(
+            names(&target),
+            ["hotline-guide", "hotline-teammate", "triage"]
+        );
         let entries = none.entries();
         let listed: Vec<(SkillSource, &str, Option<bool>, bool)> = entries
             .iter()
@@ -1371,7 +1403,7 @@ mod tests {
         materialize(&cwd, None, &offered, &all).unwrap();
         assert_eq!(
             names(&target),
-            ["cut-release", "hotline-teammate", "triage"]
+            ["cut-release", "hotline-guide", "hotline-teammate", "triage"]
         );
         assert!(target.join("cut-release").join(MANAGED_MARKER).exists());
         std::fs::write(
@@ -1408,7 +1440,10 @@ mod tests {
             ..offered
         };
         materialize(&cwd, None, &withdrawn, &all).unwrap();
-        assert_eq!(names(&target), ["hotline-teammate", "triage"]);
+        assert_eq!(
+            names(&target),
+            ["hotline-guide", "hotline-teammate", "triage"]
+        );
 
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1550,7 +1585,10 @@ mod tests {
         materialize(&cwd, None, &gateway, &policy).unwrap();
         write_computer(&cwd, None, "0.12.0", "def", "another guide").unwrap();
         untouched(&outside);
-        assert_eq!(names(&target), [COMPUTER, "hotline-teammate", "stale"]);
+        assert_eq!(
+            names(&target),
+            [COMPUTER, "hotline-guide", "hotline-teammate", "stale"]
+        );
         for name in ["hotline-teammate", COMPUTER, "stale"] {
             assert!(
                 std::fs::symlink_metadata(target.join(name).join(MANAGED_MARKER))
@@ -1790,7 +1828,10 @@ mod tests {
         std::os::unix::fs::symlink(&outside, entry.join("scripts")).unwrap();
         std::os::unix::fs::symlink(outside.join("room.jsonl"), entry.join("notes")).unwrap();
         materialize(&cwd, None, &offering, &SkillPolicy::default()).unwrap();
-        assert_eq!(names(&cwd.join(DIRECTORY)), ["hotline-teammate"]);
+        assert_eq!(
+            names(&cwd.join(DIRECTORY)),
+            ["hotline-guide", "hotline-teammate"]
+        );
         untouched(&outside);
         std::fs::remove_dir_all(root).unwrap();
     }

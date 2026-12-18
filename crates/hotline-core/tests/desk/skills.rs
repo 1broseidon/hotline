@@ -71,6 +71,7 @@ async fn the_skills_catalog_lists_builtins_the_gateway_and_a_teammates_own() {
         summary,
         [
             ("builtin".to_string(), "hotline-teammate".to_string(), None),
+            ("builtin".to_string(), "hotline-guide".to_string(), None),
             (
                 "gateway".to_string(),
                 "Broken".to_string(),
@@ -86,7 +87,7 @@ async fn the_skills_catalog_lists_builtins_the_gateway_and_a_teammates_own() {
         entries[0]["path"],
         ".agents/skills/hotline-teammate/SKILL.md"
     );
-    assert_eq!(entries[2]["description"], "Use when testing cut-release.");
+    assert_eq!(entries[3]["description"], "Use when testing cut-release.");
 
     let with_own = client
         .call("skills.list", json!({ "personaId": persona_id }))

@@ -38,6 +38,8 @@ class InstallerTests(unittest.TestCase):
         self.stub("dpkg", 'echo "Status: install ok installed"')
         self.stub("rpm", 'echo "package hotline is not installed"; exit 1')
         self.stub("uname", 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac')
+        # ss is there and sees nothing listening unless a test says otherwise.
+        self.stub("ss", "exit 0")
         source = INSTALL.read_text().removesuffix('main "$@"\n')
         self.assertNotIn('\nmain "$@"', source)
         source = source.replace("$HOME/Applications", "__HOME_APPS__")
@@ -60,19 +62,30 @@ class InstallerTests(unittest.TestCase):
                                + ("# hotline/clears-ambient-capabilities/1\n" if mark else ""))
         self.binary.chmod(0o755)
 
-    # systemd's loaded settings for the unit, as systemctl show answers them:
-    # no ambient capability, nothing waiting for daemon-reload and no drop-in
-    # unless a test sets SYSTEMD_AMBIENT, SYSTEMD_RELOAD or SYSTEMD_DROPINS.
+    # The unit as systemd has it loaded, as systemctl show answers as root: the
+    # unit file as it is, with no drop-in and nothing waiting for daemon-reload,
+    # unless a test sets SYSTEMD_FAILS, SYSTEMD_LOAD, SYSTEMD_FRAGMENT, SYSTEMD_DROPINS,
+    # SYSTEMD_AMBIENT, SYSTEMD_EXEC, SYSTEMD_USER or SYSTEMD_RELOAD.
     SYSTEMD = """systemd_show() {
     case "$*" in
-        "show -p AmbientCapabilities --value hotline") printf '%s\\n' "${SYSTEMD_AMBIENT-}" ;;
-        "show -p NeedDaemonReload --value hotline") echo "${SYSTEMD_RELOAD:-no}" ;;
-        "show -p DropInPaths --value hotline") printf '%s\\n' "${SYSTEMD_DROPINS-}" ;;
+        "show -p LoadState,FragmentPath,DropInPaths,AmbientCapabilities,ExecStart,User,NeedDaemonReload hotline")
+            [ -z "${SYSTEMD_FAILS-}" ] || return 1
+            if [ -f "$UNIT" ]; then loaded=loaded; fragment=$UNIT; else loaded=not-found; fragment=; fi
+            echo "LoadState=${SYSTEMD_LOAD-$loaded}"
+            echo "FragmentPath=${SYSTEMD_FRAGMENT-$fragment}"
+            echo "DropInPaths=${SYSTEMD_DROPINS-}"
+            echo "AmbientCapabilities=${SYSTEMD_AMBIENT-$(sed -n 's/^ *AmbientCapabilities *= *//p' "$UNIT" 2>/dev/null)}"
+            echo "ExecStart={ path=/usr/local/bin/hotline ; argv[]=${SYSTEMD_EXEC-$(sed -n 's/^ExecStart=//p' "$UNIT" 2>/dev/null)} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
+            echo "User=${SYSTEMD_USER-$(sed -n 's/^User=//p' "$UNIT" 2>/dev/null)}"
+            echo "NeedDaemonReload=${SYSTEMD_RELOAD:-no}"
+            ;;
         *) command systemctl "$@" ;;
     esac
 }
 systemctl() { systemd_show "$@"; }
 """
+    # How each fake as_root passes systemctl show on to the fake systemd above.
+    SHOW = 'systemctl) [ "$2" != show ] || { "$@"; return; }; echo "$*" >>"$LOG" ;;'
 
     def run_shell(self, body, success=True, path=None):
         q = shlex.quote
@@ -369,11 +382,15 @@ fetch() {{ cp {shlex.quote(str(self.root))}/"${{1##*/}}" "$2"; }}
 id() {{ echo 0; }}
 as_root() {{
     if [ "$1" = install ]; then [ -f "$4" ] || exit 95; fi
+    if [ "$1 $2" = "systemctl show" ]; then "$@"; return; fi
     printf '%s\\n' "$*" >>"$LOG"
 }}
 as_desk() {{ return 0; }}
+owns_port() {{ return 0; }}
 {self.SYSTEMD}
+SYSTEMD_EXEC="/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443"
 main --server --version 0.26.0 --yes
+
 '''
         out = self.run_shell(body)
         self.assertIn(archive.name, out)
@@ -616,6 +633,7 @@ getent() {{ {"" if alone else '[ -n "${2:-}" ] &&'} echo "agent:x:1001:1001:Agen
 as_root() {{
     case "$1" in
         sed) "$@" ;;
+        {self.SHOW}
         install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
         *) echo "$*" >>"$LOG" ;;
     esac
@@ -875,6 +893,7 @@ systemctl() {{ case "$1" in show) systemd_show "$@" ;; *) [ "$1" = cat ] && [ "$
 as_root() {{
     case "$1" in
         sed) "$@" ;;
+        {self.SHOW}
         install) case "$*" in
             *" $UNIT") cp "$4" "$UNIT" ;;
             *hotline-hook*) echo "$*" >>"$LOG"; cp "$4" {q(str(self.root / "hook"))} ;;
@@ -1739,30 +1758,36 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertEqual(self.actions(), [])
         self.assertNotIn("is running", out)
 
-    MOVE_FIRST = ("first move the server to a port above 1023 on the release it runs now "
-                  "(run the installer again with --listen IP:9443 and no --version), and only then install {version}")
+    def refused(self, version, reason):
+        """What a release without the mark is told under a unit systemd has loaded that is no place for it."""
+        return (f"Hotline {version} would pass any permission to use a port below 1024 on to every program teammates "
+                f"run and cannot get its own certificate, so it is not put under this unit as systemd has it ({reason}); "
+                "first, on the release it runs now, run the installer again with --listen IP:9443 --no-letsencrypt "
+                f"and no --version and take any AmbientCapabilities line out of the unit's drop-ins, and only then "
+                f"install {version}")
+
+    GRANT = "systemd gives the desk AmbientCapabilities=cap_net_bind_service"
 
     def test_a_downgrade_over_a_unit_with_the_capability_or_its_own_certificate_is_refused(self):
         self.builtin_installed()
         installed = self.unit.read_text()
         # Its own certificate, which the older release cannot get, in either form and
-        # whatever else the run asks for.
+        # whatever else the run asks for, on 443 and so with the capability.
         for unit in (installed, installed.replace(" --tls letsencrypt", " --tls=letsencrypt")):
             self.unit.write_text(unit)
             for args in ("", "--no-letsencrypt", "--no-letsencrypt --listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443"):
                 self.log.unlink(missing_ok=True)
                 out = self.server_run(args, hotline_exists=True, before=self.le_before(), version="0.53.0-beta.7", success=False)
-                self.assertIn("which Hotline 0.53.0-beta.7 cannot do; first turn that off on the release it runs now", out)
+                self.assertIn(self.refused("0.53.0-beta.7", "systemd gives the desk AmbientCapabilities=CAP_NET_BIND_SERVICE"), out)
                 self.assert_refused_unchanged(out, unit)
-        # Without it, a unit on 443 refuses a downgrade, and a downgrade that also
+        # Without either, a unit on 443 refuses a downgrade, and a downgrade that also
         # moves to 9443 is two steps, never one.
-        self.unit.write_text(installed.replace(" --tls letsencrypt", ""))
+        self.unit.write_text(installed.replace(" --tls letsencrypt", "").replace(self.CAPABILITY + "\n", ""))
         installed = self.unit.read_text()
         for args in ("", "--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443"):
             self.log.unlink(missing_ok=True)
             out = self.server_run(args, hotline_exists=True, before=self.le_before(), version="0.52.1", success=False)
-            self.assertIn("Hotline 0.52.1 would pass its permission to use port 443 on to every program teammates run", out)
-            self.assertIn(self.MOVE_FIRST.format(version="0.52.1"), out)
+            self.assertIn(self.refused("0.52.1", "the desk listens on port 443"), out)
             self.assert_refused_unchanged(out, installed)
         # Moved first on the release it runs, the downgrade goes ahead with no capability.
         self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", hotline_exists=True,
@@ -1780,36 +1805,33 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.log.unlink()
         return self.unit.read_text()
 
-    def test_an_old_release_is_refused_while_any_drop_in_grants_the_capability(self):
+    def test_an_old_release_is_judged_by_the_unit_systemd_has_loaded_however_it_got_there(self):
         installed = self.high_port_installed()
-        elsewhere = self.root / "elsewhere" / "port.conf"
-        for folder, name, listed in ((self.root / "hotline.service.d", "port.conf", ""),
-                                     (self.root / "run/hotline.service.d", "port.conf", ""),
-                                     (elsewhere.parent, elsewhere.name, str(elsewhere))):
-            folder.mkdir(parents=True, exist_ok=True)
-            dropin = folder / name
-            dropin.write_text("[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n")
+        tls = "/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443"
+        for before, reason in (
+                # A drop-in in a folder the person installing cannot read: only systemd knows it.
+                ("SYSTEMD_DROPINS=/root/private/hotline.service.d/port.conf SYSTEMD_AMBIENT=cap_net_bind_service", self.GRANT),
+                ("SYSTEMD_RELOAD=yes", "systemd has not read the unit again since it changed"),
+                # An override of ExecStart on a high port that gets its own certificate.
+                (f"SYSTEMD_DROPINS=/etc/systemd/system/hotline.service.d/tls.conf SYSTEMD_EXEC='{tls} --tls=letsencrypt'",
+                 "the desk gets its own certificate from Let's Encrypt, with --tls letsencrypt"),
+                (f"SYSTEMD_EXEC='{tls.replace(':9443 --public', ':80 --public')}'", "the desk listens on port 80")):
             self.log.unlink(missing_ok=True)
-            out = self.server_run("", hotline_exists=True, version="0.52.1", success=False,
-                                  before=f"SYSTEMD_DROPINS={shlex.quote(listed)}")
-            self.assertIn(f"systemd still gives this server that permission (an AmbientCapabilities line in {dropin})", out)
-            self.assertIn(self.MOVE_FIRST.format(version="0.52.1"), out)
+            out = self.server_run("", hotline_exists=True, version="0.52.1", success=False, before=before)
+            self.assertIn(self.refused("0.52.1", reason), out)
             self.assert_refused_unchanged(out, installed)
-            dropin.unlink()
-        # A first install sees the drop-in too.
-        (self.root / "hotline.service.d" / "port.conf").write_text("[Service]\nambientcapabilities = CAP_NET_RAW\n")
-        self.unit.unlink()
-        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", version="0.52.1", success=False)
-        self.assertIn("and systemd would give it that permission (an AmbientCapabilities line in", out)
-        self.assertFalse(self.unit.exists())
-        self.assertEqual(self.actions(), [])
+            self.assertFalse(list(self.root.glob("**/*.conf")))
+        # With none of them the downgrade goes ahead.
+        self.log.unlink(missing_ok=True)
+        self.server_run("", hotline_exists=True, version="0.52.1")
+        self.assertTrue([a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")], self.actions())
 
     def test_an_old_release_is_refused_for_a_grant_written_another_way_which_a_move_removes(self):
         installed = self.high_port_installed()
         odd = installed.replace("UMask=0077\n", "UMask=0077\n  AmbientCapabilities = cap_net_bind_service\n")
         self.unit.write_text(odd)
         out = self.server_run("", hotline_exists=True, version="0.52.1", success=False)
-        self.assertIn(f"(an AmbientCapabilities line in {self.unit})", out)
+        self.assertIn(self.refused("0.52.1", self.GRANT), out)
         self.assert_refused_unchanged(out, odd)
         # The move on the release it runs takes out every grant in the unit however written.
         self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True, version=self.CLEARS)
@@ -1820,19 +1842,65 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertEqual(self.unit.read_text().lower().count("ambientcapabilities"), 1)
         self.assertIn(self.CAPABILITY, self.unit.read_text().splitlines())
 
-    def test_an_old_release_is_refused_while_systemd_has_a_grant_loaded_stale_or_cannot_say(self):
-        installed = self.high_port_installed()
-        for before, reason in (("SYSTEMD_AMBIENT=cap_net_bind_service", "systemd has AmbientCapabilities=cap_net_bind_service loaded"),
-                               ("SYSTEMD_RELOAD=yes", "systemd has not read the unit again since it changed"),
-                               ('systemctl() { return 1; }', "systemd could not be asked what it gives the desk")):
+    def test_systemd_that_cannot_say_how_it_runs_the_unit_stops_every_install_before_any_change(self):
+        for unit_exists, version in ((False, self.CLEARS), (True, self.CLEARS), (True, "0.52.1")):
             self.log.unlink(missing_ok=True)
-            out = self.server_run("", hotline_exists=True, version="0.52.1", success=False, before=before)
-            self.assertIn(f"systemd still gives this server that permission ({reason})", out)
-            self.assert_refused_unchanged(out, installed)
-        # With none of them the downgrade goes ahead.
-        self.log.unlink(missing_ok=True)
-        self.server_run("", hotline_exists=True, version="0.52.1")
-        self.assertTrue([a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")], self.actions())
+            self.unit.unlink(missing_ok=True)
+            for before in ("SYSTEMD_FAILS=1", "systemctl() { echo LoadState=loaded; }"):
+                out = self.server_run(self.LISTEN, unit_exists=unit_exists, hotline_exists=True, version=version,
+                                      success=False, before=before)
+                self.assertIn("systemd could not say how it runs the hotline unit (sudo systemctl show hotline), "
+                              "so nothing was changed", out)
+                self.assertEqual(self.actions(), [])
+
+    def test_a_first_install_stops_where_systemd_has_a_hotline_unit_from_elsewhere(self):
+        for version in (self.CLEARS, "0.52.1"):
+            for before, said in (
+                    ("SYSTEMD_LOAD=loaded SYSTEMD_FRAGMENT=/usr/lib/systemd/system/hotline.service",
+                     "loaded: /usr/lib/systemd/system/hotline.service"),
+                    ("SYSTEMD_DROPINS=/usr/lib/systemd/system/hotline.service.d/vendor.conf",
+                     "not-found: /usr/lib/systemd/system/hotline.service.d/vendor.conf"),
+                    ("SYSTEMD_DROPINS=/run/systemd/system/hotline.service.d/50-port.conf",
+                     "not-found: /run/systemd/system/hotline.service.d/50-port.conf"),
+                    ("SYSTEMD_LOAD=masked", "masked")):
+                self.log.unlink(missing_ok=True)
+                out = self.server_run(self.LISTEN, version=version, success=False, before=before)
+                self.assertIn(f"systemd already has a hotline unit ({said}) though there is no {self.unit}; "
+                              "remove it, then run the installer again", out)
+                self.assertEqual(self.actions(), [])
+                self.assertFalse(self.unit.exists())
+
+    def test_a_unit_systemd_reads_as_a_grant_never_gets_a_release_without_the_mark(self):
+        # Once the new unit is in and read, systemd says it grants the port after all.
+        after_reload = """systemctl() {
+    if [ "$1" = show ] && grep -q "^systemctl daemon-reload" "$LOG" && ! grep -q "^mv -f" "$LOG"; then
+        SYSTEMD_AMBIENT=cap_net_bind_service systemd_show "$@"
+    else
+        systemd_show "$@"
+    fi
+}
+"""
+        said = (f"once systemd read the unit, it was no place for Hotline 0.52.1 ({self.GRANT}), "
+                "so that release was not installed")
+        self.high_port_installed()
+        self.server_install("0.25.0")
+
+        out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
+                              version="0.52.1", before=after_reload, success=False)
+        self.assertIn(said, out)
+        self.assertIn("so the previous version and unit are back", out)
+        actions = self.actions()
+        self.assertFalse([a for a in actions if a.endswith(" /usr/local/bin/hotline")], actions)
+        self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
+        self.assertLess(actions.index("systemctl daemon-reload"), actions.index(f"mv -f {self.unit}.previous {self.unit}"))
+        # A first install takes its unit out again, and its binary never goes in.
+        self.unit.unlink()
+        self.log.unlink()
+        out = self.server_run(self.LISTEN, version="0.52.1", before=after_reload, success=False)
+        self.assertIn(said, out)
+        actions = self.actions()
+        self.assertEqual(actions[-2:], [f"rm -f {self.unit}", "systemctl daemon-reload"])
+        self.assertFalse([a for a in actions if "/usr/local/bin/hotline" in a], actions)
 
     def test_an_old_release_on_443_is_offered_certbot_never_its_own_certificate(self):
         self.certbot()
@@ -1873,7 +1941,10 @@ sleep() {{ :; }}
 
     def test_a_unit_systemd_refuses_is_never_installed_and_a_rerun_is_put_back(self):
         self.stub("systemd-analyze", f'echo "ANALYZE $*" >>{shlex.quote(str(self.log))}; echo "bad unit" >&2; exit 1')
-        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", success=False)
+        # systemd-analyze looks for the binary the unit names, so it reads the unit once one is there.
+        self.binary.write_text("#!/bin/sh\n")
+        self.binary.chmod(0o755)
+        out = self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", version=self.CLEARS, success=False)
         self.assertIn("systemd refused the new unit, so it was not installed", out)
         self.assertIn("bad unit", out)
         self.assertFalse(self.unit.exists() and self.unit.read_text(), "no unit is installed")
@@ -1881,16 +1952,24 @@ sleep() {{ :; }}
                         self.actions())
         # A re-run gets its previous binary and unit back.
         self.stub("systemd-analyze", "exit 0")
+        self.binary.unlink()
+        self.log.unlink()
         self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443")
         installed = self.unit.read_text()
-        self.server_install("0.25.0")
-        self.log.unlink()
-        self.stub("systemd-analyze", "exit 1")
-        out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True, success=False)
-        self.assertIn("systemd refused the new unit, so the previous version and unit are back", out)
-        self.assertIn(f"mv -f {self.unit}.previous {self.unit}", self.actions())
-        self.assertIn(f"mv -f {self.binary}.previous {self.binary}", self.actions())
-        self.assertEqual(self.unit.read_text(), installed)
+        for version in (self.CLEARS, "0.26.0"):
+            self.server_install("0.25.0")
+            self.log.unlink()
+            self.stub("systemd-analyze", "exit 1")
+            out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
+                                  version=version, success=False)
+            self.assertIn("systemd refused the new unit, so the previous version and unit are back", out)
+            self.assertIn(f"mv -f {self.unit}.previous {self.unit}", self.actions())
+            self.assertEqual(self.unit.read_text(), installed)
+            # A release with the mark went in first and comes out again; one without it, which
+            # goes in only after its unit, never went in.
+            replaced = [a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")]
+            self.assertEqual(bool(replaced), version == self.CLEARS, version)
+            self.assertEqual(f"mv -f {self.binary}.previous {self.binary}" in self.actions(), version == self.CLEARS)
 
     def test_a_desk_that_listens_lets_the_previous_version_go(self):
         out, _ = self.rerun_where_status_says(0, self.CLEARS)
@@ -1906,6 +1985,7 @@ sleep() {{ :; }}
         return f'''as_root() {{
     case "$1" in
         sed) "$@" ;;
+        {self.SHOW}
         install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
         *) echo "$*" >>"$LOG" ;;
     esac
@@ -1973,9 +2053,9 @@ sleep() {{ :; }}
 
     def test_an_older_binary_is_never_put_back_where_systemd_grants_it_a_low_port(self):
         out, actions = self.rerun_failing('"systemctl restart hotline"', before="SYSTEMD_AMBIENT=cap_net_bind_service\n")
-        self.assertIn("could NOT be fully restored: the previous unit is back, but the previous binary would pass its "
-                      "permission to use a port below 1024 on to every program teammates run, and systemd gives it that "
-                      "permission (systemd has AmbientCapabilities=cap_net_bind_service loaded)", out)
+        self.assertIn(f"could NOT be fully restored: the previous unit is back, but it is no place for the previous binary "
+                      f"({self.GRANT})", out)
+
         self.assertIn("Take that permission out of the unit first", out)
         self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
         # A previous binary with the mark goes back all the same.
@@ -2013,7 +2093,8 @@ unset -f owns_port
 . "$FUNCTIONS_OWNS_PORT"
 as_root() {
     case "$1" in
-        systemctl) [ "$2" = show ] && echo 4242 ; echo "$*" >>"$LOG" ;;
+        systemctl) case "$*" in *MainPID*) echo 4242 ;; *" show "*) "$@"; return ;; esac; echo "$*" >>"$LOG" ;;
+
         ss) shift; ss "$@" ;;
         install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
         *) echo "$*" >>"$LOG" ;;

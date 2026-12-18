@@ -49,8 +49,6 @@
 
 RELEASES=https://github.com/1broseidon/hotline/releases
 UNIT=/etc/systemd/system/hotline.service
-# Drop-ins for the unit live beside it in $UNIT.d, and for this boot only here.
-RUN_DROPINS=/run/systemd/system/hotline.service.d
 ROOM=/var/lib/hotline/room
 BINARY=/usr/local/bin/hotline
 # The bytes a release's hotline binary carries when it clears
@@ -81,21 +79,22 @@ unit_is_relay() {
     grep -Eq '^ExecStart=.* --capabilities[ =]relay( |$)' "$UNIT"
 }
 
-# The installed unit's ExecStart, one word to a line, with each --flag=value
-# written as --flag and value: the desk reads either form, so the installer
+# The value the ExecStart on stdin gives flag $1, like --listen, written as
+# --flag value or --flag=value: the desk reads either form, so the installer
 # reads both alike.
-exec_words() {
-    sed -n 's/^ExecStart=//p' "$UNIT" | head -n 1 | LC_ALL=C awk '{
+flag() {
+    FLAG=$1 LC_ALL=C awk '{
         for (i = 1; i <= NF; i++) {
-            k = index($i, "=")
-            if ($i ~ /^--[a-z-]+=/) { print substr($i, 1, k - 1); print substr($i, k + 1) } else print $i
+            if (take) { print $i; exit }
+            if ($i == ENVIRON["FLAG"]) take = 1
+            else if (index($i, ENVIRON["FLAG"] "=") == 1) { print substr($i, length(ENVIRON["FLAG"]) + 2); exit }
         }
     }'
 }
 
-# The value the installed unit's ExecStart gives flag $1, like --listen.
+# The value the installed unit's ExecStart gives flag $1.
 unit_flag() {
-    exec_words | FLAG=$1 awk 'take { print; exit } $0 == ENVIRON["FLAG"] { take = 1 }'
+    sed -n 's/^ExecStart=//p' "$UNIT" | head -n 1 | flag "$1"
 }
 
 # How the installed unit gets its certificate, in the one form the
@@ -237,44 +236,43 @@ write_unit() {
     mv -f "$1.new" "$1"
 }
 
-# Why systemd could give the desk an ambient capability, which a release
-# without the mark would pass on to every program teammates run: prints the
-# reason as a phrase and returns 0, or returns 1 when nothing could. An
-# AmbientCapabilities line however written, in the unit or any drop-in, is
-# reason enough, and so is a file that cannot be read. On a re-run systemd's
-# own loaded settings are asked too, and an answer it cannot give, or
-# settings it has not reloaded since the unit changed, count as a grant.
-ambient_grant() {
-    dropins=
-    if [ -z "$fresh" ]; then
-        if ! loaded=$(systemctl show -p AmbientCapabilities --value hotline 2>/dev/null) ||
-            ! stale=$(systemctl show -p NeedDaemonReload --value hotline 2>/dev/null) ||
-            ! dropins=$(systemctl show -p DropInPaths --value hotline 2>/dev/null); then
-            echo "systemd could not be asked what it gives the desk"
-            return 0
-        fi
-        if [ -n "$(printf '%s' "$loaded" | tr -d '[:space:]')" ]; then
-            echo "systemd has AmbientCapabilities=$loaded loaded"
-            return 0
-        fi
-        if [ "$stale" != no ]; then
-            echo "systemd has not read the unit again since it changed"
-            return 0
-        fi
+# The hotline unit as systemd has it loaded, asked as root: no file the
+# installer could read stands in for that, since a drop-in can sit anywhere
+# systemd looks, even where the person installing cannot read. Sets load
+# (LoadState), known (the unit's file and drop-ins), ambient
+# (AmbientCapabilities), loaded_listen (ExecStart's --listen), argv
+# (ExecStart) and stale (NeedDaemonReload), and returns 1 when systemd
+# cannot say them.
+loaded_unit() {
+    said=$(as_root systemctl show -p LoadState,FragmentPath,DropInPaths,AmbientCapabilities,ExecStart,User,NeedDaemonReload hotline) ||
+        return 1
+    load=$(property LoadState)
+    known=$({ property FragmentPath; property DropInPaths; } | paste -s -d ' ' -)
+    ambient=$(property AmbientCapabilities)
+    argv=$(property ExecStart)
+    loaded_listen=$(printf '%s\n' "$argv" | flag --listen)
+    stale=$(property NeedDaemonReload)
+    [ -n "$load" ] && [ -n "$stale" ] && printf '%s\n' "$said" | grep -q '^AmbientCapabilities='
+}
+property() { printf '%s\n' "$said" | sed -n "s/^$1=\\(..*\\)/\\1/p"; }
+
+# Why the unit as loaded_unit last read it is no place for a release
+# without the mark, which passes a port below 1024 on to every program
+# teammates run and cannot get its own certificate: prints the reason and
+# returns 0, or returns 1 when there is none.
+unsafe() {
+    port=${loaded_listen##*:}
+    if [ "$stale" != no ]; then
+        echo "systemd has not read the unit again since it changed"
+    elif [ -n "$(printf '%s' "$ambient" | tr -d '[:space:]')" ]; then
+        echo "systemd gives the desk AmbientCapabilities=$ambient"
+    elif [ "$(printf '%s\n' "$argv" | flag --tls)" = letsencrypt ]; then
+        echo "the desk gets its own certificate from Let's Encrypt, with --tls letsencrypt"
+    else
+        case "$port" in "" | *[!0-9]*) echo "its ExecStart has no --listen port the installer can read"; return 0 ;; esac
+        [ "$port" -lt 1024 ] || return 1
+        echo "the desk listens on port $port"
     fi
-    # shellcheck disable=SC2086 # DropInPaths is a list of paths, one word each
-    for file in "$UNIT" "$UNIT.d"/*.conf "$RUN_DROPINS"/*.conf $dropins; do
-        [ -e "$file" ] || continue
-        found=0
-        grep -Eiq '^[[:space:]]*AmbientCapabilities[[:space:]]*=' "$file" 2>/dev/null || found=$?
-        case "$found" in
-            0) echo "an AmbientCapabilities line in $file" ;;
-            1) continue ;;
-            *) echo "$file could not be read" ;;
-        esac
-        return 0
-    done
-    return 1
 }
 
 # Whether the staged unit $1 is what was meant: one ExecStart, and it is $2;
@@ -1326,9 +1324,10 @@ put_back() {
     as_root systemctl daemon-reload ||
         not_restored "the previous unit is back in $UNIT but systemd has not read it, so $BINARY is still Hotline $version"
     reloaded=1
-    if [ -n "$binary_saved" ]; then
-        if [ -z "$previous_marked" ] && grant=$(ambient_grant); then
-            not_restored "the previous unit is back, but the previous binary would pass its permission to use a port below 1024 on to every program teammates run, and systemd gives it that permission ($grant), so $BINARY is still Hotline $version and the desk was not restarted" \
+    if [ -n "$binary_new" ] && [ -n "$binary_saved" ]; then
+        reason="systemd could not say how it runs the unit"
+        if [ -z "$previous_marked" ] && { ! loaded_unit || reason=$(unsafe); }; then
+            not_restored "the previous unit is back, but it is no place for the previous binary ($reason), so $BINARY is still Hotline $version and the desk was not restarted" \
                 "Take that permission out of the unit first, with: sudo systemctl edit --full hotline"
         fi
         as_root mv -f "$BINARY.previous" "$BINARY" ||
@@ -1347,6 +1346,33 @@ put_back() {
         not_restored "the previous binary and unit are back, but the desk did not start listening again; its log is above"
     fi
     fail "$cause, so the previous version and unit are back; $2"
+}
+
+# Puts the staged unit in place where it changes anything, once systemd's
+# own reading of it finds nothing wrong where it has one to offer: that looks
+# for the binary the unit names, so it runs only once there is one. For a
+# release without the mark systemd then reads the unit, and that release
+# goes in only where the unit as loaded is no place for a port below 1024;
+# a first install takes the unit out again where it is.
+put_unit() {
+    if [ -n "$staged" ] && { [ -n "$fresh" ] || ! cmp -s "$staged" "$UNIT"; }; then
+        if [ -x "$BINARY" ] && command -v systemd-analyze >/dev/null 2>&1 &&
+            ! systemd-analyze verify "$staged" >"$work/verify" 2>&1; then
+            cat "$work/verify" >&2
+            put_back "systemd refused the new unit" "what it said is above"
+            fail "systemd refused the new unit, so it was not installed; what it said is above"
+        fi
+        as_root install -m 0644 "$staged" "$UNIT"
+    fi
+    [ -z "$new_enough" ] || return 0
+    as_root systemctl daemon-reload
+    reason="systemd could not say how it runs the unit"
+    if ! loaded_unit || reason=$(unsafe); then
+        [ -z "$fresh" ] || { as_root rm -f "$UNIT" && as_root systemctl daemon-reload; } || :
+        fail "once systemd read the unit, it was no place for Hotline $version ($reason), so that release was not installed"
+    fi
+    serve_listen=$loaded_listen
+    serve_port=${loaded_listen##*:}
 }
 
 # How every run ends. From a re-run's first change until its new desk
@@ -1377,6 +1403,12 @@ server() {
 
     fresh=1
     [ -f "$UNIT" ] && fresh=
+    # Only systemd knows the unit it will run, drop-ins and all, so it is
+    # asked first, and a first install stops where it knows one already.
+    loaded_unit || fail "systemd could not say how it runs the hotline unit (sudo systemctl show hotline), so nothing was changed"
+    if [ -n "$fresh" ] && { [ "$load" != not-found ] || [ -n "$known" ]; }; then
+        fail "systemd already has a hotline unit ($load${known:+: $known}) though there is no $UNIT; remove it, then run the installer again"
+    fi
     # Who runs the desk is chosen once, at the first install. Moving an
     # installed desk to another user means moving its room, which is not for
     # an installer to do unasked, and sudo's name is no reason to.
@@ -1492,10 +1524,7 @@ server() {
     # Where the desk will listen, and whether its unit grants it a port
     # below 1024: as an ambient capability, which a release without the
     # mark would pass on to every program teammates run.
-    serve_listen=$listen
-    if [ -z "$serve_listen" ] && [ -z "$fresh" ]; then
-        serve_listen=$(unit_flag --listen)
-    fi
+    serve_listen=${listen:-$loaded_listen}
     serve_port=${serve_listen##*:}
     case "$serve_port" in "" | *[!0-9]*) serve_port= ;; esac
     capability=keep
@@ -1503,30 +1532,18 @@ server() {
         capability=remove
         [ "$serve_port" -ge 1024 ] || capability=add
     fi
-    # A release without the mark goes in only where nothing gives it such a
-    # port: it would run under the unit systemd has loaded until the restart,
-    # and under a grant from a drop-in after it. A downgrade and a move off a
-    # low port are never one step, so a failure between them cannot leave it
-    # running with the grant, and so a re-run refuses one while the unit or
-    # systemd grants anything, and refuses --tls letsencrypt in either form.
+    # A release without the mark goes in only where systemd, as it has the
+    # unit loaded, gives it no such port and no --tls letsencrypt, and
+    # nothing waits for daemon-reload. A downgrade and a move off a low port
+    # are never one step, so a failure between them cannot leave it running
+    # with the grant.
     if [ -z "$new_enough" ]; then
         [ "$capability" != add ] ||
             fail "Hotline $version would pass its permission to use port $serve_port on to every program teammates run, so it is not given that port; install a later release, or listen on a port above 1023 with --listen"
-        installed_port=
-        [ -n "$fresh" ] || installed_port=$(unit_flag --listen)
-        installed_port=${installed_port##*:}
-        case "$installed_port" in "" | *[!0-9]*) installed_port= ;; esac
-        first="first move the server to a port above 1023 on the release it runs now (run the installer again with --listen IP:9443 and no --version), and only then install $version"
-        if [ "$unit_tls_flags" = " --tls letsencrypt" ]; then
-            fail "this server gets its own certificate from Let's Encrypt (--tls letsencrypt), which Hotline $version cannot do; first turn that off on the release it runs now (run the installer again with --no-letsencrypt and no --version, and --listen IP:9443 if it is on a port below 1024), and only then install $version"
-        fi
-        if [ -n "$installed_port" ] && [ "$installed_port" -lt 1024 ]; then
-            fail "Hotline $version would pass its permission to use port $installed_port on to every program teammates run, so it is never put where that port is given; $first"
-        fi
-        if reason=$(ambient_grant); then
-            [ -z "$fresh" ] ||
-                fail "Hotline $version would pass its permission to use a port below 1024 on to every program teammates run, and systemd would give it that permission ($reason); remove that, or install a later release"
-            fail "Hotline $version would pass its permission to use a port below 1024 on to every program teammates run, and systemd still gives this server that permission ($reason); $first, removing any AmbientCapabilities line left in the unit or its drop-ins on the way"
+        command -v ss >/dev/null 2>&1 && [ -n "$serve_port" ] ||
+            fail "the installer can tell a desk of Hotline $version is up only by ss seeing it hold its port, and here there is no ss or no port to look at; install ss (iproute2), or a later release"
+        if [ -z "$fresh" ] && reason=$(unsafe); then
+            fail "Hotline $version would pass any permission to use a port below 1024 on to every program teammates run and cannot get its own certificate, so it is not put under this unit as systemd has it ($reason); first, on the release it runs now, run the installer again with --listen IP:9443 --no-letsencrypt and no --version and take any AmbientCapabilities line out of the unit's drop-ins, and only then install $version"
         fi
     fi
 
@@ -1591,7 +1608,9 @@ server() {
     # that does not start gets its previous binary and unit back together.
     rollback=
     binary_saved=
+    binary_new=
     helper_saved=
+
     helper=${BINARY%/*}/hotline-browser
     if [ -z "$fresh" ]; then
         as_root cp "$UNIT" "$UNIT.previous"
@@ -1607,8 +1626,7 @@ server() {
         # How to tell that the previous desk is back, should it come to that.
         previous_marked=
         ! grep -qaF "$MARK" "$BINARY" 2>/dev/null || previous_marked=1
-        previous_port=$(unit_flag --listen)
-        previous_port=${previous_port##*:}
+        previous_port=${loaded_listen##*:}
         case "$previous_port" in "" | *[!0-9]*) previous_port= ;; esac
         # From the first change until the new desk listens, any way out puts
         # the previous version back (leave), an interruption included.
@@ -1618,6 +1636,10 @@ server() {
         trap 'exit 143' TERM
     fi
 
+    # A release without the mark goes in after its unit, once systemd has
+    # read it; one with the mark before, for systemd-analyze to find.
+    [ -n "$new_enough" ] || put_unit
+    binary_new=1
     as_root install -m 0755 "$work/$dir/hotline" /usr/local/bin/hotline
     # The desk links libdbus for a keyring a server never opens, a minimal
     # Debian has none, and a tarball has no dependency list to bring it.
@@ -1632,16 +1654,7 @@ server() {
         as_root install -m 0755 "$work/$dir/hotline-browser" /usr/local/bin/hotline-browser
     fi
     [ -z "$browser" ] || browser_packages
-    if [ -n "$staged" ] && { [ -n "$fresh" ] || ! cmp -s "$staged" "$UNIT"; }; then
-        # systemd's own reading of the unit, where it has one to offer. It
-        # looks for the binary, so it runs once that is in place.
-        if command -v systemd-analyze >/dev/null 2>&1 && ! systemd-analyze verify "$staged" >"$work/verify" 2>&1; then
-            cat "$work/verify" >&2
-            put_back "systemd refused the new unit" "what it said is above"
-            fail "systemd refused the new unit, so it was not installed; what it said is above"
-        fi
-        as_root install -m 0644 "$staged" "$UNIT"
-    fi
+    [ -z "$new_enough" ] || put_unit
     [ -n "$relay" ] || node_setup
     as_root systemctl daemon-reload
     if [ -n "$fresh" ]; then
@@ -1663,9 +1676,6 @@ server() {
         as_root rm -f "$UNIT.previous"
         [ -z "$binary_saved" ] || as_root rm -f "$BINARY.previous"
         [ -z "$helper_saved" ] || as_root rm -f "$helper.previous"
-    fi
-    if [ -z "$new_enough" ] && [ -n "$serve_port" ] && ! command -v ss >/dev/null 2>&1; then
-        say "(This machine has no ss, so the installer could not check that the desk itself holds port $serve_port.)"
     fi
     say ""
     as_desk /usr/local/bin/hotline status || true

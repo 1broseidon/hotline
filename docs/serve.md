@@ -250,9 +250,12 @@ renewal that ARI asked for is exempt from Let's Encrypt's rate limits. A
 window that ends before the certificate began, or opens in the last fifth of
 its life, is set aside for the halfway point; a window is cut short so the
 last fifth stays for retries; and a certificate is never ordered again within
-two hours of its start or of when it arrived, whatever the window says. When
-asking for renewal information fails, the window it gave last for the same
-certificate is kept to. Only Let's Encrypt refusing
+two hours of its start or of when it arrived, whatever the window or a retry
+says. What renewal information said last for the certificate held, and when
+it may be asked again (its Retry-After, an hour at least), is kept in
+`ari.json`, across restarts too: the desk orders from that window, or half
+the certificate's life, when it is due, without asking again early, and when
+asking again fails it keeps to the window it had. Only Let's Encrypt refusing
 the replacement itself makes the desk order again without naming the old
 certificate; a rate limit, an error or an answer that never came counts as a
 failed try. A try that fails is
@@ -262,7 +265,9 @@ servers do not retry together. A `Retry-After` from Let's Encrypt (up to a
 week) is waited out when it is later than that, and the time and the count
 of failures are kept in `renewal.json`, so a restart does not try sooner
 (if that file cannot be written, the log says so). An account that cannot be
-registered counts as a failed try in the same way. Setting up the account or
+set up is tried again on the same waits, kept in `renewal.json` as such; once
+it is set up again the certificate is scheduled as before, and nothing is
+ordered just because the account came back. Setting up the account or
 asking for renewal information may take 30 seconds, each answer a minute to
 arrive whole, and a whole try ten minutes; a try that takes longer is
 stopped, its check withdrawn, and counted as failed. An answer larger than a
@@ -279,15 +284,16 @@ What it keeps is in `letsencrypt/` in the data directory, a folder only the
 desk's user can open (0700, from the moment it is made): `account.json` (the
 account's key and the ACME server it belongs to), `certificate.pem` (the
 chain and its private key together), `served.json` (the certificate the
-running desk serves, for `hotline status`) and, while tries are failing,
-`renewal.json`. Each file is 0600 and written whole, to a temporary file
+running desk serves, for `hotline status`), `ari.json` (what renewal
+information last said, and when to ask it again) and, while tries are
+failing, `renewal.json`. Each file is 0600 and written whole, to a temporary file
 renamed into place. The desk reads them only as small regular files of its
 own user that no one else can read: a link, another owner or a looser mode is
 treated as no file. A new certificate replaces `certificate.pem` only once it
 has been checked as the desk would serve it. Only the certificates in Let's
-Encrypt's answer are taken (an answer with anything else in it, a key above
-all, is refused), and they are kept with the key this desk made for the
-order, no other. The key must go with the first certificate, which must be
+Encrypt's answer are kept: an answer with a key in it, or another block the
+PEM reader knows, is refused, and a block with a label it does not know is
+skipped. They are kept with the key this desk made for the order, no other. The key must go with the first certificate, which must be
 valid now and name the public URL's host and nothing else; the chain must
 lead to a root this machine trusts for that host, as a phone's would; and
 the whole file must be no larger than the 64 KiB the desk reads back.

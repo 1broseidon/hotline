@@ -3,7 +3,6 @@ use super::*;
 use crate::contract::DeskWorkScope;
 
 #[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Saved {
     pub(super) mode: DeskMode,
     #[serde(default)]
@@ -314,6 +313,27 @@ mod tests {
         assert_eq!(
             Saved::read(tmp.path(), Bound::NoSpace).unwrap().mode,
             DeskMode::Never
+        );
+    }
+
+    #[test]
+    fn unknown_fields_in_desk_work_json_preserve_ask_and_always() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ask = br#"{"mode":"ask","admission":"adm-1","changes":[],"futureField":true}"#;
+        atomic_write(&tmp.path().join(FILE), ask).unwrap();
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Admission("adm-1".into()))
+                .unwrap()
+                .mode,
+            DeskMode::Ask
+        );
+        let always = br#"{"mode":"always","admission":"adm-1","changes":[],"futureField":{"nested":1}}"#;
+        atomic_write(&tmp.path().join(FILE), always).unwrap();
+        assert_eq!(
+            Saved::read(tmp.path(), Bound::Admission("adm-1".into()))
+                .unwrap()
+                .mode,
+            DeskMode::Always
         );
     }
 }

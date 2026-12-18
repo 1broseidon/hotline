@@ -1168,6 +1168,52 @@ as_root() {{
         self.assertEqual(self.certbot_calls(), [])
         self.assertNotIn("--tls", self.exec_start()[0])
 
+    def certbot_rerun(self, before, success=True):
+        """A re-run asking for certbot's certificate on a server installed on 9443; its output."""
+        self.certbot()
+        self.server_run(self.PUBLIC, version=self.CLEARS, before=self.le_before())
+        self.installed = self.unit.read_text()
+        self.log.unlink()
+        return self.server_run("--letsencrypt", hotline_exists=True, version=self.CLEARS, before=self.le_before() + before,
+                               success=success)
+
+    def test_a_rerun_gives_certbots_key_to_the_user_systemd_runs_the_desk_as_and_no_other(self):
+        # systemd's User, from a drop-in say, never the unit file's or a guessed hotline.
+        self.certbot_rerun("SYSTEMD_USER=agent\n")
+        hook = (self.root / "hook").read_text()
+        self.assertIn('install -o "agent" -m 0600', hook)
+        self.assertNotIn('"hotline"', hook)
+        self.assertEqual(len(self.certbot_calls()), 1)
+        # A User change waiting for daemon-reload, no User at all, or none systemd says.
+        for before in ("SYSTEMD_RELOAD=yes\nSYSTEMD_USER=agent\n", "SYSTEMD_USER=\n",
+                       'systemd_show() { echo LoadState=loaded; echo AmbientCapabilities=; echo NeedDaemonReload=no; }\n'):
+            self.unit.unlink()
+            (self.root / "hook").unlink(missing_ok=True)
+            out = self.certbot_rerun(before, success=False)
+            self.assertIn("certbot's key goes to the user systemd runs the desk as, which systemd does not say for sure", out)
+            self.assertIn("so nothing was changed", out)
+            self.assertNotIn("is running", out)
+            self.assertEqual(self.actions(), [])
+            self.assertFalse((self.root / "hook").exists())
+            self.assertEqual(self.unit.read_text(), self.installed)
+
+    def test_a_hook_that_cannot_be_put_in_place_leaves_no_old_one_and_certbot_is_never_run(self):
+        hook = self.root / "letsencrypt/renewal-hooks/deploy/hotline"
+        for failing in ("*hotline-hook*", "*renewal-hooks/deploy"):
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            hook.write_text("#!/bin/sh\ninstall -o \"someone-else\" -m 0600 \"$RENEWED_LINEAGE/privkey.pem\" /tmp/key\n")
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            self.certbot()
+            before = self.le_before().replace("        install) case \"$*\" in\n",
+                                              f"        install) case \"$*\" in\n            {failing}) return 1 ;;\n")
+            before = before.replace("        sed) \"$@\" ;;\n", "        sed) \"$@\" ;;\n        rm) \"$@\" ;;\n")
+            out = self.server_run(f"{self.PUBLIC} --letsencrypt --user agent", before=before, success=False)
+            self.assertIn("certbot's deploy hook could not be put in place, so certbot was not run and no hotline hook is left", out)
+            self.assertEqual(self.certbot_calls(), [])
+            self.assertFalse(hook.exists(), failing)
+            self.assertFalse(self.unit.exists())
+
     def test_an_up_to_date_server_is_installed_again_for_a_certificate_or_node(self):
         self.server_install("0.26.0")
         for args, installs in (("--letsencrypt", True), ("--node", True), ("--no-letsencrypt --no-node", False)):

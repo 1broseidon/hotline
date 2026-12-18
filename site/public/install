@@ -241,8 +241,8 @@ write_unit() {
 # systemd looks, even where the person installing cannot read. Sets load
 # (LoadState), known (the unit's file and drop-ins), ambient
 # (AmbientCapabilities), loaded_listen (ExecStart's --listen), argv
-# (ExecStart) and stale (NeedDaemonReload), and returns 1 when systemd
-# cannot say them.
+# (ExecStart), unit_user (User) and stale (NeedDaemonReload), and returns 1
+# when systemd cannot say them.
 loaded_unit() {
     said=$(as_root systemctl show -p LoadState,FragmentPath,DropInPaths,AmbientCapabilities,ExecStart,User,NeedDaemonReload hotline) ||
         return 1
@@ -251,6 +251,7 @@ loaded_unit() {
     ambient=$(property AmbientCapabilities)
     argv=$(property ExecStart)
     loaded_listen=$(printf '%s\n' "$argv" | flag --listen)
+    unit_user=$(property User)
     stale=$(property NeedDaemonReload)
     [ -n "$load" ] && [ -n "$stale" ] && printf '%s\n' "$said" | grep -q '^AmbientCapabilities='
 }
@@ -880,9 +881,10 @@ find_certbot() {
 # written into the hook by name, never worked out at renewal time. A desk
 # from before 0.53.0-beta.7 reads its certificate only when it starts, so
 # the hook restarts one; the installer's own runs say HOTLINE_INSTALLING=1,
-# since the installer starts or restarts the desk itself just after.
+# since the installer starts or restarts the desk itself just after. Returns
+# 1 when the hook cannot be written or put in place.
 install_hook() {
-    cat >"$work/hotline-hook" <<HOOK
+    cat >"$work/hotline-hook" <<HOOK || return 1
 #!/bin/sh
 # Written by the Hotline installer (https://hotline.dev/docs/server/install/).
 # After certbot gets or renews the $CERT_NAME certificate, this copies it to
@@ -922,8 +924,8 @@ if ! reloads "\$version"; then
         echo "hotline: the desk (\${version:-version unknown}) could not be restarted to serve its renewed certificate; run: systemctl restart hotline" >&2
 fi
 HOOK
-    as_root install -d -m 0755 "$LETSENCRYPT/renewal-hooks/deploy"
-    as_root install -m 0755 "$work/hotline-hook" "$LETSENCRYPT/renewal-hooks/deploy/hotline"
+    as_root install -d -m 0755 "$LETSENCRYPT/renewal-hooks/deploy" &&
+        as_root install -m 0755 "$work/hotline-hook" "$LETSENCRYPT/renewal-hooks/deploy/hotline"
 }
 
 # Certbot renews from a timer: the snap's runs twice a day, and a package's
@@ -1002,7 +1004,13 @@ get_certificate() {
     else
         set -- -d "$host"
     fi
-    install_hook
+    # A hook from before that cannot be replaced would hand the key to
+    # whoever it names, so it goes, and certbot is not run.
+    if ! install_hook; then
+        gone="no hotline hook is left"
+        as_root rm -f "$LETSENCRYPT/renewal-hooks/deploy/hotline" || gone="remove $LETSENCRYPT/renewal-hooks/deploy/hotline before certbot runs again"
+        fail "certbot's deploy hook could not be put in place, so certbot was not run and $gone"
+    fi
     # --keep-until-expiring: a re-run keeps a certificate that is not due,
     # rather than spending Let's Encrypt's limits on a new one.
     if ! as_root env HOTLINE_INSTALLING=1 "$certbot" certonly --standalone --non-interactive --agree-tos \
@@ -1557,11 +1565,14 @@ server() {
     fi
 
     # The account the desk runs as is made before anything is handed to it:
-    # certbot's deploy hook gives the certificate's key to this one by name.
-    if [ -n "$fresh" ]; then
-        owner=${run_user:-hotline}
-    else
-        owner=$(desk_user)
+    # certbot's deploy hook gives the certificate's key to this one by name:
+    # on a re-run the User systemd runs the desk as, with nothing waiting for
+    # daemon-reload.
+    owner=${run_user:-hotline}
+    if [ -z "$fresh" ]; then
+        owner=$unit_user
+        [ -z "$want_certificate" ] || { [ "$stale" = no ] && [ -n "$owner" ]; } ||
+            fail "certbot's key goes to the user systemd runs the desk as, which systemd does not say for sure (User=$owner, NeedDaemonReload=$stale), so nothing was changed; run sudo systemctl daemon-reload and check the unit's User=, then run the installer again"
     fi
     if [ -n "$run_user" ]; then
         # The room stays where `hotline pair` and `status` look for it. Its

@@ -1513,12 +1513,13 @@ async fn a_look_ends_when_its_rows_are_full() {
         .remote
         .discover(None, false, CancellationToken::new())
         .unwrap();
+    // The daemon is dropped first, then the look says it stopped: waited
+    // for together, never one read as the other.
     until("the full look ended", || {
-        air.looks_started() == 1 && air.looks() == 0
+        air.looks_started() == 1 && air.looks() == 0 && !read(&laptop, &look.id).listening
     })
     .await;
     let ended = read(&laptop, &look.id);
-    assert!(!ended.listening);
     assert_eq!(ended.desks.len(), found::ROWS_MAX);
     // One fewer, and it still listens.
     let air = Air::new();
@@ -1560,9 +1561,11 @@ async fn a_look_ends_when_it_has_heard_too_much() {
     assert!(read(&laptop, &look.id).listening, "at the bound it listens");
     assert_eq!(air.looks(), 1);
     air.set_kept(Some(found::KEPT_MAX + 1));
-    until("past it, the look ended", || air.looks() == 0).await;
+    until("past it, the look ended", || {
+        air.looks() == 0 && !read(&laptop, &look.id).listening
+    })
+    .await;
     let ended = read(&laptop, &look.id);
-    assert!(!ended.listening);
     assert_eq!(ended.desks.len(), 1);
     // A library that cannot say ends a look too.
     air.set_kept(None);
@@ -1571,10 +1574,9 @@ async fn a_look_ends_when_it_has_heard_too_much() {
         .discover(None, false, CancellationToken::new())
         .unwrap();
     until("unreadable, the look ended", || {
-        air.looks_started() == 2 && air.looks() == 0
+        air.looks_started() == 2 && air.looks() == 0 && !read(&laptop, &look.id).listening
     })
     .await;
-    assert!(!read(&laptop, &look.id).listening);
 }
 
 #[tokio::test]

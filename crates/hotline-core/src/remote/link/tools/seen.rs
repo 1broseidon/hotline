@@ -212,7 +212,7 @@ impl Remote {
                 let wanted: HashSet<String> = catalog
                     .servers
                     .iter()
-                    .flat_map(|s| s.granted.iter().map(|p| tools_key(&s.id, s.revision, p)))
+                    .map(|s| tools_key(&s.id, s.revision, "space"))
                     .collect();
                 heard.hosts.insert(
                     desk.clone(),
@@ -232,9 +232,8 @@ impl Remote {
             lock(&self.shares.seen.watch)
                 .asked
                 .insert(desk.clone(), (generation, std::time::Instant::now(), true));
-            // Each granted teammate's tools, listed now while the host is
-            // here, so a session that starts while it sleeps has them.
-            let missing: Vec<(String, u64, String)> = {
+            // List each shared server's tools once while the host is online.
+            let missing: Vec<(String, u64)> = {
                 let heard = self.read_heard();
                 heard
                     .hosts
@@ -242,22 +241,24 @@ impl Remote {
                     .map(|h| {
                         h.servers
                             .iter()
-                            .flat_map(|s| {
-                                s.granted
-                                    .iter()
-                                    .map(move |p| (s.id.clone(), s.revision, p.clone()))
-                            })
-                            .filter(|(s, r, p)| !h.tools.contains_key(&tools_key(s, *r, p)))
+                            .filter(|s| !h.tools.contains_key(&tools_key(&s.id, s.revision, "space")))
+                            .map(|s| (s.id.clone(), s.revision))
                             .collect()
                     })
                     .unwrap_or_default()
             };
-            for (server, revision, persona) in missing {
-                if let Ok(tools) = self
-                    .ask_tools(&desk, generation, &persona, &server, revision)
-                    .await
-                {
-                    self.keep_tools(&standing, &desk, &server, revision, &persona, tools);
+            let any_persona = self
+                .agents()
+                .ok()
+                .and_then(|a| crate::room::roster(&a.log).into_iter().next().map(|p| p.id));
+            if let Some(persona) = any_persona {
+                for (server, revision) in missing {
+                    if let Ok(tools) = self
+                        .ask_tools(&desk, generation, &persona, &server, revision)
+                        .await
+                    {
+                        self.keep_tools(&standing, &desk, &server, revision, "space", tools);
+                    }
                 }
             }
         }
@@ -315,36 +316,35 @@ impl Remote {
         desk: &str,
         server: &str,
         revision: u64,
-        persona: &str,
+        _persona: &str,
         tools: Vec<Value>,
     ) {
         self.edit_heard(standing, |heard| {
             if let Some(host) = heard.hosts.get_mut(desk)
-                && host.servers.iter().any(|s| {
-                    s.id == server
-                        && s.revision == revision
-                        && s.granted.iter().any(|p| p == persona)
-                })
+                && host
+                    .servers
+                    .iter()
+                    .any(|s| s.id == server && s.revision == revision)
             {
                 host.tools
-                    .insert(tools_key(server, revision, persona), tools);
+                    .insert(tools_key(server, revision, "space"), tools);
             }
         });
     }
 
-    pub(super) fn kept_tools(&self, entry: &Entry, persona: &str) -> Option<Vec<Value>> {
+    pub(super) fn kept_tools(&self, entry: &Entry, _persona: &str) -> Option<Vec<Value>> {
         self.read_heard()
             .hosts
             .get(&entry.host)
             .filter(|h| h.admission == entry.admission)?
             .tools
-            .get(&tools_key(&entry.id, entry.revision, persona))
+            .get(&tools_key(&entry.id, entry.revision, "space"))
             .cloned()
     }
 
-    /// The shared servers this desk's teammate may use, by the last word
-    /// from each host that is still a member under the same admission.
-    pub(super) fn granted_here(&self, persona: &str) -> Vec<Entry> {
+    /// All servers shared by active Space member desks under their current
+    /// admission. Local `mcpPolicy` decides which teammates may use them.
+    pub(super) fn granted_here(&self, _persona: &str) -> Vec<Entry> {
         let Some(standing) = self.tool_standing() else {
             return Vec::new();
         };
@@ -357,11 +357,7 @@ impl Remote {
             if standing.member(&host.key) != Some((&host.admission, desk)) {
                 continue;
             }
-            for offer in host
-                .servers
-                .iter()
-                .filter(|s| s.granted.iter().any(|p| p == persona))
-            {
+            for offer in &host.servers {
                 entries.push(Entry {
                     host: desk.clone(),
                     key: host.key.clone(),
@@ -448,12 +444,7 @@ impl Remote {
                     host: desk.clone(),
                     host_name: host.name.clone(),
                     state,
-                    teammates: offer
-                        .granted
-                        .iter()
-                        .filter(|p| roster.contains(*p))
-                        .cloned()
-                        .collect(),
+                    teammates: roster.iter().cloned().collect(),
                 });
             }
         }

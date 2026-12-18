@@ -355,13 +355,6 @@ pub(crate) async fn run(
             remote(parts)?.share_tool(&server, shared)?;
             Ok(Value::Null)
         }
-        Command::SpacesGrantTool { tool, teammate } => {
-            Ok(json!(remote(parts)?.grant_tool(&tool, &teammate)?))
-        }
-        Command::SpacesRevokeTool { grant } => {
-            remote(parts)?.revoke_tool(&grant)?;
-            Ok(Value::Null)
-        }
         Command::DesksArchive { .. } => {
             Err("Open the archive from a current owner connection.".into())
         }

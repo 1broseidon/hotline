@@ -22,46 +22,44 @@ fn standing() -> Standing {
     }
 }
 
-fn grant(change: impl FnOnce(&mut Binding)) -> Grant {
-    let mut binding = Binding {
-        space: "dfam".into(),
-        root: "root".into(),
-        local: "beastie-1".into(),
-        admission: "studio-1".into(),
-        key: "studio-key".into(),
-        target: "beastie".into(),
-    };
-    change(&mut binding);
-    Grant {
-        id: "g".into(),
-        tool: "t".into(),
-        binding,
-        desk_id: "studio".into(),
-        persona_id: "ada".into(),
-        name: "Ada".into(),
-        desk_name: "Studio".into(),
-    }
-}
-
 #[test]
-fn a_grant_counts_only_in_its_own_space_under_both_current_admissions() {
-    let now = standing();
-    assert!(now.keeps(&grant(|_| {})));
-    // Another Space, or this Space founded again with a new root.
-    assert!(!now.keeps(&grant(|b| b.space = "other".into())));
-    assert!(!now.keeps(&grant(|b| b.root = "older".into())));
-    // The teammate's desk removed and added again holds a new admission.
-    assert!(!now.keeps(&grant(|b| b.admission = "studio-0".into())));
-    // So does this desk, after it left and came back.
-    assert!(!now.keeps(&grant(|b| b.local = "beastie-0".into())));
-    // A key that is no member, or names another desk.
-    assert!(!now.keeps(&grant(|b| b.key = "stranger".into())));
-    let mut elsewhere = grant(|_| {});
-    elsewhere.desk_id = "powerhouse".into();
-    assert!(!now.keeps(&elsewhere));
-    let mut removed = standing();
-    removed.members.retain(|m| m.id != "studio");
-    assert!(!removed.keeps(&grant(|_| {})));
+fn a_legacy_book_with_grants_loads_cleanly_and_keeps_shared_servers() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Uuid::new_v4().to_string();
+    let legacy = json!({
+        "revision": 3,
+        "shared": [{
+            "id": id,
+            "server": "search",
+            "name": "Search",
+            "revision": 2,
+            "fingerprint": "f",
+            "space": "dfam",
+            "root": "root",
+            "admission": "beastie-1"
+        }],
+        "grants": [{
+            "id": "g",
+            "tool": id,
+            "binding": {
+                "space": "dfam",
+                "root": "root",
+                "local": "beastie-1",
+                "admission": "studio-1",
+                "key": "studio-key",
+                "target": "beastie"
+            },
+            "desk_id": "studio",
+            "persona_id": "ada",
+            "name": "Ada",
+            "desk_name": "Studio"
+        }]
+    });
+    std::fs::write(dir.path().join(BOOK), serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let book = load(dir.path()).unwrap();
+    assert_eq!(book.revision, 3);
+    assert_eq!(book.shared.len(), 1);
+    assert_eq!(book.shared[0].server, "search");
 }
 
 #[test]

@@ -438,19 +438,12 @@ pub enum Command {
     SpacesStopHosted { workload: String },
     #[serde(rename = "spaces.resumeHosted")]
     SpacesResumeHosted { workload: String },
-    /// The desk that runs an MCP server shares it and chooses each teammate
-    /// on another desk; its own window or a paired desktop, never a phone.
+    /// The desk that runs an MCP server shares it with the Space; each
+    /// teammate's local `mcpPolicy` decides access.
     #[serde(rename = "spaces.tools")]
     SpacesTools {},
     #[serde(rename = "spaces.shareTool")]
     SpacesShareTool { server: String, shared: bool },
-    #[serde(rename = "spaces.grantTool")]
-    SpacesGrantTool {
-        tool: String,
-        teammate: DeskTeammate,
-    },
-    #[serde(rename = "spaces.revokeTool")]
-    SpacesRevokeTool { grant: String },
     /// What this computer lets teammates on other desks do, and what they
     /// did. Visible only in the local window.
     #[serde(rename = "desks.access")]

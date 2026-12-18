@@ -1,19 +1,15 @@
 import { Fragment, useState } from "react";
 import { activeDeskId } from "../../desks";
-import type { DeskTeammate, LocalTool, SharedTool, SpaceToolGrant } from "../../generated/contract";
+import type { LocalTool, SharedTool } from "../../generated/contract";
 import type { McpServer } from "../../mcp";
 import { toolStates, useSpaceTools } from "../../spaceTools";
-import { Picker } from "../../ui/Menu";
 import { wire } from "../../wire";
 import { visibleWords } from "../deskWords";
 import { Group } from "./Group";
-import { EmptyRow, Footnote, Glyph, type GlyphState, Row, SwitchRow, TextKey } from "./Rows";
+import { EmptyRow, Footnote, Glyph, type GlyphState, Row, SwitchRow } from "./Rows";
 import type { TeamMember } from "./Tools";
 
 const glyphs: Record<SharedTool["state"], GlyphState> = { ready: "on", offline: "off", signIn: "warn", needsUpdate: "warn" };
-
-const who = (row: SpaceToolGrant | DeskTeammate) => JSON.stringify([row.deskId, row.personaId]);
-const identity = (row: DeskTeammate) => JSON.stringify([who(row), row.stamp]);
 
 function names(list: string[]): string {
 	return list.length <= 2 ? list.join(" and ") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
@@ -52,7 +48,6 @@ export function SpaceToolsGroups({ servers, team }: { servers: McpServer[]; team
 		const signIn = shareId && tool.state !== "ready";
 		const chosen = tool.grants.map((grant) => visibleWords(grant.name));
 		const detail = !shareId ? undefined : signIn ? `${toolStates[tool.state]} on this desk` : chosen.length ? `For ${names(chosen)}` : "Choose teammates";
-		const open = view.choices.filter((choice) => !tool.grants.some((grant) => who(grant) === who(choice)));
 		return (
 			<Fragment key={tool.server}>
 				<SwitchRow
@@ -65,26 +60,6 @@ export function SpaceToolsGroups({ servers, team }: { servers: McpServer[]; team
 					disabled={busy}
 					onChange={(shared) => void change(() => wire.command("spaces.shareTool", { server: tool.server, shared }))}
 				/>
-				{shareId && tool.grants.map((grant) => {
-					const person = visibleWords(grant.name);
-					return (
-						<Row kid key={grant.id} title={person} tag={visibleWords(grant.deskName)} detail={grant.live ? undefined : "Unavailable"} dim={!grant.live}>
-							<TextKey danger label={`Stop sharing ${name} with ${person}`} disabled={busy}
-								onClick={() => void change(() => wire.command("spaces.revokeTool", { grant: grant.id }))}>Remove</TextKey>
-						</Row>
-					);
-				})}
-				{shareId && (
-					<Row kid title="Add teammate">
-						<Picker updown label={`Add a teammate to ${name}`} placeholder={open.length ? "Choose" : "None available"}
-							disabled={busy || !open.length} value=""
-							choices={open.map((choice) => ({ id: identity(choice), name: visibleWords(choice.name), group: visibleWords(choice.deskName) }))}
-							onChange={(id) => {
-								const teammate = open.find((choice) => identity(choice) === id);
-								if (teammate) void change(() => wire.command("spaces.grantTool", { tool: shareId, teammate }));
-							}} />
-					</Row>
-				)}
 			</Fragment>
 		);
 	};
@@ -103,7 +78,7 @@ export function SpaceToolsGroups({ servers, team }: { servers: McpServer[]; team
 			<Group title={`Shared in ${space}`} count={sharedCount || undefined}>
 				{problem && <Footnote tone="danger">{problem}</Footnote>}
 				{view.local.length === 0 ? <EmptyRow>No servers to share</EmptyRow> : view.local.map(local)}
-				<Footnote>Shared servers run on this desk, with its sign-ins. Only teammates you add can use them.</Footnote>
+				<Footnote>Shared servers run on this desk, with its sign-ins. Each teammate’s MCP policy decides access.</Footnote>
 			</Group>
 			{view.shared.length > 0 && (
 				<Group title="From other desks" count={view.shared.length}>

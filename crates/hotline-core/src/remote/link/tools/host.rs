@@ -91,8 +91,8 @@ impl Remote {
 
     pub(super) async fn catalog_for(
         &self,
-        desk: &str,
-        binding: &Binding,
+        _desk: &str,
+        _binding: &Binding,
     ) -> Result<Catalog, String> {
         let standing = self.tool_standing().ok_or(DENIED)?;
         let book = self.settle_tools()?;
@@ -107,12 +107,7 @@ impl Remote {
                 name: share.name.clone(),
                 revision: share.revision,
                 state: self.host_state(server).await,
-                granted: book
-                    .grants
-                    .iter()
-                    .filter(|g| g.tool == share.id && g.desk_id == desk && g.binding == *binding)
-                    .map(|g| g.persona_id.clone())
-                    .collect(),
+                granted: Vec::new(),
             });
         }
         Ok(Catalog {
@@ -121,13 +116,9 @@ impl Remote {
         })
     }
 
-    /// The share and grant that let this teammate use this revision now.
-    fn granted(
-        &self,
-        who: &Teammate,
-        server: &str,
-        revision: u64,
-    ) -> Result<(Shared, Grant), String> {
+    /// Checks that `server` is currently shared with the Space at `revision`.
+    /// Each teammate's own desk enforces its local `mcpPolicy`.
+    fn granted(&self, _who: &Teammate, server: &str, revision: u64) -> Result<Shared, String> {
         let standing = self.tool_standing().ok_or(DENIED)?;
         let book = self.settle_tools()?;
         let share = book
@@ -135,21 +126,10 @@ impl Remote {
             .into_iter()
             .find(|s| s.id == server && standing.holds(s))
             .ok_or(DENIED)?;
-        let grant = book
-            .grants
-            .into_iter()
-            .find(|g| {
-                g.tool == share.id
-                    && g.desk_id == who.desk
-                    && g.persona_id == who.persona
-                    && g.binding == who.binding
-                    && standing.keeps(g)
-            })
-            .ok_or(DENIED)?;
         if share.revision != revision {
             return Err(STALE.into());
         }
-        Ok((share, grant))
+        Ok(share)
     }
 
     /// The live connection for a share, made now if there is none. Its
@@ -204,7 +184,7 @@ impl Remote {
         server: &str,
         revision: u64,
     ) -> Result<Value, String> {
-        let (share, _) = self.granted(who, server, revision)?;
+        let share = self.granted(who, server, revision)?;
         let connections = self.upstream(&share).await?;
         let tools: Vec<Value> = connections
             .tools
@@ -243,7 +223,7 @@ impl Remote {
         arguments: serde_json::Map<String, Value>,
         stop: &CancellationToken,
     ) -> Result<Value, String> {
-        let (share, grant) = self.granted(who, server, revision)?;
+        let share = self.granted(who, server, revision)?;
         if tool.is_empty() || tool.len() > 64 {
             return Err(DENIED.into());
         }
@@ -253,10 +233,7 @@ impl Remote {
             if running.len() >= RUNNING || running.contains_key(call) {
                 return Err(BUSY.into());
             }
-            running.insert(
-                call.to_owned(),
-                (share.id.clone(), grant.id.clone(), stop.clone()),
-            );
+            running.insert(call.to_owned(), (share.id.clone(), stop.clone()));
         }
         let _running = Running {
             remote: self,

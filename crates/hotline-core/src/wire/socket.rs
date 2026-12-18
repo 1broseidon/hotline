@@ -817,7 +817,7 @@ async fn answered(
             )
         }
         // So does sharing a desktop's own servers, which sign in as its person.
-        Ok(Command::SpacesShareTool { shared: true, .. } | Command::SpacesGrantTool { .. })
+        Ok(Command::SpacesShareTool { shared: true, .. })
             if seat != Seat::Desk && phone.is_none_or(|p| p.desk_kind() != "server") =>
         {
             declined(

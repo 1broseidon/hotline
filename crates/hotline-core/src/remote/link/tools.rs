@@ -24,9 +24,7 @@ pub(super) use seen::Seen;
 
 use super::project::Binding;
 use super::*;
-use crate::contract::{
-    DeskTeammate, LocalTool, SpaceMemberKind, SpaceToolGrant, SpaceToolState, SpaceTools,
-};
+use crate::contract::{DeskTeammate, LocalTool, SpaceMemberKind, SpaceToolState, SpaceTools};
 use crate::credentials::private_read;
 use crate::mcp::McpServer;
 
@@ -46,15 +44,12 @@ pub(super) const UNKNOWN: &str = "The shared server stopped before it answered."
 const STORAGE: &str = "Shared server settings could not be read.";
 const NO_SPACE: &str = "Join a Space to share tools.";
 const CHANGED: &str = "That teammate or server changed. Choose again.";
-const FULL: &str = "Remove a teammate before adding another.";
 
-/// The private book of what this desk shares and with whom, outside
-/// backups and the room log.
+/// The private book of what this desk shares, outside backups and the room log.
 const BOOK: &str = "space-tools.json";
 /// Both desks record each call here, apart from project operations.
 pub(super) const JOURNAL: &str = "space-tool-calls.sqlite3";
 const MOST_SHARED: usize = 64;
-const MOST_GRANTS: usize = 256;
 
 /// How often each desk settles its own book and looks for catalogs it has
 /// not heard on the current channel. A change wakes it at once.
@@ -68,9 +63,9 @@ const TICK: Duration = if cfg!(test) {
 pub(in crate::remote) struct Shares {
     file: Mutex<()>,
     upstream: host::Upstreams,
-    /// Calls this desk runs for others now, by call id: the share, the
-    /// grant and what stops it when either is withdrawn.
-    running: Mutex<HashMap<String, (String, String, CancellationToken)>>,
+    /// Calls this desk runs for others now, by call id: the share id and the
+    /// cancellation token that stops it when unshared.
+    running: Mutex<HashMap<String, (String, CancellationToken)>>,
     seen: Seen,
     wake: Arc<tokio::sync::Notify>,
 }
@@ -92,25 +87,14 @@ struct Shared {
     admission: String,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Grant {
-    id: String,
-    tool: String,
-    binding: Binding,
-    desk_id: String,
-    persona_id: String,
-    name: String,
-    desk_name: String,
-}
-
+/// Book of servers this desk shares with the whole Space. Unknown legacy
+/// fields (such as removed per-teammate `grants`) are accepted on load so
+/// previously shared servers stay `shared: true` across upgrades.
 #[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Book {
     /// Advances with every change another desk could see.
     revision: u64,
     shared: Vec<Shared>,
-    grants: Vec<Grant>,
 }
 
 /// What one host says it shares, as the asking desk receives it.
@@ -209,16 +193,6 @@ impl Standing {
     fn holds(&self, share: &Shared) -> bool {
         (&share.space, &share.root, &share.admission) == (&self.space, &self.root, &self.local)
     }
-
-    /// A grant from another Space, an earlier admission of either desk or a
-    /// desk since removed is kept on disk and never counts.
-    fn keeps(&self, grant: &Grant) -> bool {
-        let b = &grant.binding;
-        b.space == self.space
-            && b.root == self.root
-            && b.local == self.local
-            && self.member(&b.key) == Some((b.admission.as_str(), grant.desk_id.as_str()))
-    }
 }
 
 impl Remote {
@@ -291,12 +265,6 @@ impl Remote {
                 moved = true;
             }
         }
-        let shared: Vec<String> = book.shared.iter().map(|s| s.id.clone()).collect();
-        book.grants.retain(|g| {
-            let kept = shared.contains(&g.tool);
-            moved |= !kept;
-            kept
-        });
         if moved {
             book.revision = next;
             self.save_book(&book)?;
@@ -329,14 +297,10 @@ impl Remote {
         Ok(out)
     }
 
-    /// Calls running under a share or grant the book no longer holds stop
-    /// now. Whatever the server already did stands; the caller hears
-    /// Outcome unknown.
+    /// Calls running under a share the book no longer holds stop now.
     fn stop_withdrawn(&self, book: &Book) {
-        for (share, grant, stop) in lock(&self.shares.running).values() {
-            if !book.shared.iter().any(|s| s.id == *share)
-                || !book.grants.iter().any(|g| g.id == *grant)
-            {
+        for (share, stop) in lock(&self.shares.running).values() {
+            if !book.shared.iter().any(|s| s.id == *share) {
                 stop.cancel();
             }
         }
@@ -377,39 +341,18 @@ impl Remote {
         let (space, _, _) = self.membership().ok_or(NO_SPACE)?;
         let book = self.settle_tools()?;
         let choices = self.tool_choices()?;
-        let live = |g: &Grant| {
-            choices
-                .iter()
-                .any(|(c, b)| *b == g.binding && c.persona_id == g.persona_id)
-        };
         let mut local = Vec::new();
         for (server, _) in self.local_servers()? {
             let share = book
                 .shared
                 .iter()
                 .find(|s| s.server == server.id && standing.holds(s));
-            let grants = share
-                .map(|share| {
-                    book.grants
-                        .iter()
-                        .filter(|g| g.tool == share.id && standing.keeps(g))
-                        .map(|g| SpaceToolGrant {
-                            id: g.id.clone(),
-                            desk_id: g.desk_id.clone(),
-                            persona_id: g.persona_id.clone(),
-                            name: g.name.clone(),
-                            desk_name: g.desk_name.clone(),
-                            live: live(g),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
             local.push(LocalTool {
                 state: self.host_state(&server).await,
                 id: share.map(|s| s.id.clone()),
                 server: server.id,
                 name: server.name,
-                grants,
+                grants: Vec::new(),
             });
         }
         Ok(SpaceTools {
@@ -422,7 +365,8 @@ impl Remote {
         })
     }
 
-    /// Sharing names the server to the Space and chooses nobody.
+    /// Sharing exposes the server to every desk in the Space; each teammate's
+    /// local `mcpPolicy` decides whether it can use the server.
     pub(crate) fn share_tool(&self, server: &str, shared: bool) -> Result<(), String> {
         let standing = self.tool_standing().ok_or(NO_SPACE)?;
         let (named, print) = self
@@ -453,8 +397,7 @@ impl Remote {
                     });
                 }
                 (Some(at), false) => {
-                    let gone = book.shared.remove(at);
-                    book.grants.retain(|g| g.tool != gone.id);
+                    book.shared.remove(at);
                 }
                 (None, false) => {}
             }
@@ -464,63 +407,6 @@ impl Remote {
             self.shares.upstream.forget(server);
         }
         Ok(())
-    }
-
-    /// One teammate on another desk, for one shared server. Replacing an
-    /// earlier grant to the same teammate retires its id.
-    pub(crate) fn grant_tool(
-        &self,
-        tool: &str,
-        choice: &DeskTeammate,
-    ) -> Result<SpaceToolGrant, String> {
-        let standing = self.tool_standing().ok_or(NO_SPACE)?;
-        let (_, binding) = self
-            .tool_choices()?
-            .into_iter()
-            .find(|(c, _)| c == choice)
-            .ok_or(CHANGED)?;
-        let grant = Grant {
-            id: Uuid::new_v4().to_string(),
-            tool: tool.to_owned(),
-            binding,
-            desk_id: choice.desk_id.clone(),
-            persona_id: choice.persona_id.clone(),
-            name: linked::plain(&choice.name, 64),
-            desk_name: linked::plain(&choice.desk_name, 64),
-        };
-        let view = SpaceToolGrant {
-            id: grant.id.clone(),
-            desk_id: grant.desk_id.clone(),
-            persona_id: grant.persona_id.clone(),
-            name: grant.name.clone(),
-            desk_name: grant.desk_name.clone(),
-            live: true,
-        };
-        self.edit_tools(|book| {
-            if !book
-                .shared
-                .iter()
-                .any(|s| s.id == tool && standing.holds(s))
-            {
-                return Err(CHANGED.into());
-            }
-            book.grants.retain(|g| {
-                g.tool != tool || g.desk_id != grant.desk_id || g.persona_id != grant.persona_id
-            });
-            if book.grants.len() >= MOST_GRANTS {
-                return Err(FULL.into());
-            }
-            book.grants.push(grant);
-            Ok(())
-        })?;
-        Ok(view)
-    }
-
-    pub(crate) fn revoke_tool(&self, grant: &str) -> Result<(), String> {
-        self.edit_tools(|book| {
-            book.grants.retain(|g| g.id != grant);
-            Ok(())
-        })
     }
 
     /// Starts the loop that keeps this desk's book settled, tells member

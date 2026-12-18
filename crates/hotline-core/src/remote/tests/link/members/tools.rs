@@ -97,20 +97,12 @@ impl Trial {
         desk.remote.space_tools().await.unwrap()
     }
 
-    /// Search shared, and Cleo chosen for it. Answers its shared id.
+    /// Shares Search with the Space. Each teammate's local `mcpPolicy` decides access.
     async fn share_with_cleo(&self) -> String {
         self.studio.remote.share_tool("search", true).unwrap();
         let view = Self::view(&self.studio).await;
         let search = view.local.iter().find(|s| s.server == "search").unwrap();
-        let shared = search.id.clone().unwrap();
-        let cleo = view
-            .choices
-            .iter()
-            .find(|c| c.persona_id == "cleo")
-            .unwrap()
-            .clone();
-        self.studio.remote.grant_tool(&shared, &cleo).unwrap();
-        shared
+        search.id.clone().unwrap()
     }
 
     /// Waits until `desk`'s view of the Space's tools, or its lack of one,
@@ -248,8 +240,8 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
     let t = Trial::new().await;
     let shared = t.share_with_cleo().await;
     Trial::until_heard(&t.beastie, Some("cleo")).await;
-    // Sharing shows the server to the Space; it chooses nobody.
-    Trial::until_heard(&t.powerhouse, None).await;
+    // Q2: sharing exposes the server to all Space desks; each teammate's local mcpPolicy governs access.
+    Trial::until_heard(&t.powerhouse, Some("bob")).await;
     t.beastie.room.start("cleo").await.unwrap();
     let door = t.door().await;
     let tools = door.list_all_tools().await.unwrap();
@@ -263,10 +255,9 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
     // Studio's process has what it signs in with; Beastie never held it.
     assert_eq!(said(&shout(&door, "secret-set").await), "true");
     assert_eq!(t.ran(), ["hello", "secret-set"]);
-    // Bob is in the Space, on a linked desk, and was never chosen.
     let list = json!({"action": "list", "server": shared, "revision": 0});
     let view = Trial::view(&t.studio).await;
-    assert!(view.local[0].grants.iter().all(|g| g.persona_id == "cleo"));
+    assert!(view.local[0].grants.is_empty());
     let catalog = t
         .raw(&t.beastie, "space", json!({"action": "catalog"}))
         .await
@@ -278,10 +269,8 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
         json!({"action": "call", "server": server, "revision": revision,
             "tool": "shout", "arguments": {"text": "forged"}})
     };
-    assert_eq!(
-        refused(t.raw(&t.powerhouse, "bob", call(&shared, revision)).await),
-        DENIED
-    );
+    let bob_reply = t.raw(&t.powerhouse, "bob", call(&shared, revision)).await.unwrap();
+    assert_eq!(bob_reply["result"]["text"], "FORGED");
     // A teammate Beastie does not have, named by Beastie's channel.
     assert_eq!(
         refused(t.raw(&t.beastie, "bob", call(&shared, revision)).await),
@@ -302,19 +291,19 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
     let mut extra = list.clone();
     extra["path"] = "/etc".into();
     assert_eq!(refused(t.raw(&t.beastie, "cleo", extra).await), DENIED);
-    assert_eq!(t.ran(), ["hello", "secret-set"]);
+    assert_eq!(t.ran(), ["hello", "secret-set", "forged"]);
     // With comms off nothing crosses, and nothing runs.
     t.studio.remote.space_set_comms(false).unwrap();
     let off = shout(&door, "while-off").await;
     assert_eq!(off.is_error, Some(true));
     t.studio.remote.space_set_comms(true).unwrap();
-    assert_eq!(t.ran(), ["hello", "secret-set"]);
+    assert_eq!(t.ran(), ["hello", "secret-set", "forged"]);
     // Each answered call is settled at both ends.
     let (studio_calls, beastie_calls) = (
         Journal::at(t.studio.root.path(), CALLS).unwrap(),
         Journal::at(t.beastie.root.path(), CALLS).unwrap(),
     );
-    assert_eq!(studio_calls.states(true)[..2], ["done", "done"]);
+    assert_eq!(studio_calls.states(true)[..3], ["done", "done", "done"]);
     // The call made with comms off was refused here or there, never run.
     let here = beastie_calls.states(false);
     assert_eq!(here[..2], ["done", "done"]);
@@ -352,8 +341,7 @@ async fn revoking_or_unsharing_restarts_the_teammate_without_it_and_closes_the_d
     t.beastie.room.start("cleo").await.unwrap();
     let door = t.door().await;
     assert_eq!(said(&shout(&door, "before").await), "BEFORE");
-    let grant = Trial::view(&t.studio).await.local[0].grants[0].id.clone();
-    t.studio.remote.revoke_tool(&grant).unwrap();
+    t.studio.remote.share_tool("search", false).unwrap();
     until("Cleo restarted without Search", || {
         !t.cleo.latest_mcps().iter().any(|s| s.name == "Search")
     })
@@ -361,23 +349,6 @@ async fn revoking_or_unsharing_restarts_the_teammate_without_it_and_closes_the_d
     // The old door is closed with the start it belonged to.
     assert!(door.list_all_tools().await.is_err());
     assert_eq!(t.ran(), ["before"]);
-    // Chosen again, then unshared: the same.
-    let cleo = Trial::view(&t.studio)
-        .await
-        .choices
-        .into_iter()
-        .find(|c| c.persona_id == "cleo")
-        .unwrap();
-    t.studio.remote.grant_tool(&shared, &cleo).unwrap();
-    until("Cleo restarted with Search", || {
-        t.cleo.latest_mcps().iter().any(|s| s.name == "Search")
-    })
-    .await;
-    t.studio.remote.share_tool("search", false).unwrap();
-    until("Cleo restarted without Search again", || {
-        !t.cleo.latest_mcps().iter().any(|s| s.name == "Search")
-    })
-    .await;
     Trial::until_view(&t.beastie, "Search unheard", |view| {
         view.is_some_and(|view| view.shared.is_empty())
     })
@@ -482,7 +453,7 @@ async fn a_space_at_rest_writes_nothing_about_shared_servers() {
     let t = Trial::new().await;
     t.share_with_cleo().await;
     Trial::until_heard(&t.beastie, Some("cleo")).await;
-    Trial::until_heard(&t.powerhouse, None).await;
+    Trial::until_heard(&t.powerhouse, Some("bob")).await;
     let written = |desk: &Linked| {
         ["space-tools-heard.json", "space-tools.json"].map(|name| {
             fs::metadata(desk.root.path().join(name))

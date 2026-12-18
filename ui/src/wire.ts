@@ -27,7 +27,6 @@ import type {
 	DeskTags,
 	SpaceComputers,
 	ComputerPlace,
-	SpaceToolGrant,
 	SpaceTools,
 	HomeStatus,
 	HomeChat,
@@ -183,8 +182,6 @@ type Results = {
 	/** Settings → Tools → the Space: this desk's servers, whom it shares them with, and other desks' shared with teammates here. */
 	"spaces.tools": SpaceTools;
 	"spaces.shareTool": null;
-	"spaces.grantTool": SpaceToolGrant;
-	"spaces.revokeTool": null;
 	"desks.access": DeskAccess;
 	/** "Teammates on other desks can work here": read, and set when `mode` is given; who last chose it and when, where the desk recorded it. */
 	"desks.work": DeskWork;

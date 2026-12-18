@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { FoundDesk } from "../generated/contract";
+import type { FoundDesk, FoundInvitation } from "../generated/contract";
 import type { Refused } from "../ui/Refusal";
 import type { Wire } from "../wire";
 import { SPACE_JOIN_NOTICE } from "./ConnectionSection";
@@ -105,27 +105,32 @@ export function foundRefusal(name: string, error: unknown): Refused {
  * desk took the code yet (read every second), and the answer. Leaving the
  * page unanswered deletes the link, as Cancel does.
  */
-export function useFoundLink(wire: Wire | null, deskId: string | null): { taken: boolean; settle(yes: boolean): Promise<void> } {
-	const [taken, setTaken] = useState(false);
-	const settled = useRef(false);
+export function useFoundLink(wire: Wire | null, claim: FoundInvitation | null) {
+	const [taken, setTaken] = useState<FoundInvitation | null>(null);
+	const [problem, setProblem] = useState<string | null>(null);
+	const settled = useRef<FoundInvitation | null>(null);
 	useEffect(() => {
-		setTaken(false);
-		settled.current = false;
-		if (!wire || deskId === null) return;
+		setProblem(null);
+		if (!wire || !claim) return;
+		const { deskId, key, claimId } = claim;
 		let active = true;
 		let reading = false;
 		const timer = setInterval(() => {
 			if (reading) return;
 			reading = true;
 			void wire
-				.command("desks.link_settle", { deskId })
+				.command("desks.link_settle", { deskId, key, claimId })
 				.then((said) => {
-					if (active && said?.taken === true) {
-						setTaken(true);
+					if (!active) return;
+					setProblem(null);
+					if (said?.taken === true) {
+						setTaken(claim);
 						clearInterval(timer);
 					}
 				})
-				.catch(() => undefined)
+				.catch((error) => {
+					if (active) setProblem(error instanceof Error ? error.message : String(error));
+				})
 				.finally(() => {
 					reading = false;
 				});
@@ -133,18 +138,20 @@ export function useFoundLink(wire: Wire | null, deskId: string | null): { taken:
 		return () => {
 			active = false;
 			clearInterval(timer);
-			if (!settled.current) void wire.command("desks.link_settle", { deskId, yes: false }).catch(() => undefined);
+			if (settled.current !== claim) void wire.command("desks.link_settle", { deskId, key, claimId, yes: false }).catch(() => undefined);
 		};
-	}, [wire, deskId]);
+	}, [wire, claim]);
 	return {
-		taken,
-		settle: async (yes) => {
-			if (!wire || deskId === null) return;
-			settled.current = true;
+		taken: claim !== null && taken === claim,
+		problem,
+		settle: async (yes: boolean) => {
+			if (!wire || !claim) throw new Error("Choose the nearby desk again.");
+			const { deskId, key, claimId } = claim;
+			settled.current = claim;
 			try {
-				await wire.command("desks.link_settle", { deskId, yes });
+				await wire.command("desks.link_settle", { deskId, key, claimId, yes });
 			} catch (error) {
-				settled.current = false;
+				if (settled.current === claim) settled.current = null;
 				throw error;
 			}
 		},

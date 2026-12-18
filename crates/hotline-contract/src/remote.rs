@@ -476,6 +476,18 @@ pub struct DeskDiscovery {
     pub listening: bool,
 }
 
+/// The code shown by the claiming window and the exact local claim it settles.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct FoundInvitation {
+    pub desk_id: String,
+    pub key: String,
+    pub claim_id: String,
+    pub name: String,
+    pub code: String,
+}
+
 /// A link this desk claimed from a found desk, while it waits on the person
 /// here (`desks.link_settle`): whether that desk took the code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

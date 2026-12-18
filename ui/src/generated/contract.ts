@@ -809,7 +809,7 @@ silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: stri
  * Require teammate links to enter here through that relay. Omitted
  * keeps the current policy (direct first on a new desk).
  */
-linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, key: string, claimId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.sync_phone", "params": Record<symbol, never> } | { "cmd": "spaces.admit_phone", "params": { id: string, deskId: string, publicKey: string, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
 /**
  * Match the selected key as well. An id alone must be unique.
  */
@@ -1627,6 +1627,11 @@ at: Array<string>,
  * The generation it said, at or above the floor.
  */
 generation: number, };
+
+/**
+ * The code shown by the claiming window and the exact local claim it settles.
+ */
+export type FoundInvitation = { deskId: string, key: string, claimId: string, name: string, code: string, };
 
 /**
  * A link this desk claimed from a found desk, while it waits on the person

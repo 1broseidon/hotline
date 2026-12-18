@@ -42,6 +42,7 @@ import type {
 	SpaceTie,
 	EffortChoices,
 	FileChunk,
+	FoundInvitation,
 	FoundLink,
 	GlobalSearchHit,
 	HarnessUpdate,
@@ -224,7 +225,7 @@ type Results = {
 	/** A look for desks on this computer's network: what it heard so far, and whether it still listens. The desk's own window only. */
 	"desks.discover": DeskDiscovery;
 	/** A link claimed from a found desk: the code to type on that desk. */
-	"desks.link_found": LinkInvited;
+	"desks.link_found": FoundInvitation;
 	/** With no `yes`, whether that desk took the code; yes opens the link, no deletes it. */
 	"desks.link_settle": FoundLink | null;
 	"desks.unlink": null;

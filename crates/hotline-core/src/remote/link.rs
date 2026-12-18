@@ -328,6 +328,7 @@ impl Remote {
                 ask_open: false,
                 admission: None,
                 found: false,
+                found_claim: None,
                 endpoints: None,
             },
         )?;
@@ -464,6 +465,7 @@ impl Remote {
                 ask_open: false,
                 admission: None,
                 found: false,
+                found_claim: None,
                 endpoints: None,
             },
         )?;
@@ -587,6 +589,7 @@ impl Remote {
                         ask_open: false,
                         admission: None,
                         found: false,
+                        found_claim: None,
                     },
                 )?;
                 links.forget(&desk_id);
@@ -973,7 +976,7 @@ impl Remote {
                 }
                 // A found link the other desk took waits on the person's
                 // Done here (discovery, D.4): nothing is dialled meanwhile.
-                if Self::found_unsettled(&record) && remote.found_was_taken(desk_id) {
+                if Self::found_unsettled(&record) && record.found_claim.as_deref().is_some_and(|id| remote.found_was_taken(desk_id, id)) {
                     tokio::select! {
                         biased;
                         () = cancel.cancelled() => return Dialled::Stop,
@@ -1051,7 +1054,7 @@ impl Remote {
                     // even a roster; the link opens only on the person's
                     // Done here, never on an accepted dial (D.4).
                     Ok((mut channel, _)) if Self::found_unsettled(&record) => {
-                        remote.found_taken(desk_id);
+                        remote.found_taken(&record);
                         let _ = tokio::time::timeout(STEP_WITHIN, channel.close()).await;
                         Dialled::Waited
                     }
@@ -1177,7 +1180,7 @@ impl Remote {
                 // there (it dials only once confirmed): noted, and told it
                 // waits on this desk (discovery, D.4).
                 if found && ours {
-                    self.found_taken(desk_id);
+                    self.found_taken(&record);
                 }
                 (waiting || found) && ours
             })

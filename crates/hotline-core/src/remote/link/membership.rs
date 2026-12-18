@@ -595,6 +595,7 @@ impl Remote {
                 ask_open: false,
                 admission: Some(member.admission.clone()),
                 found: false,
+                found_claim: None,
             },
         )?;
         Ok(true)

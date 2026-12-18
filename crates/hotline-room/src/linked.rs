@@ -221,6 +221,10 @@ pub struct Record {
     /// they press Done, which clears this and [`Self::unconfirmed`] together.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub found: bool,
+    /// A fresh local id for each nearby claim, even for another try with
+    /// the same key. Older records remain unconfirmed until they expire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_claim: Option<String>,
     /// The admission of the Space's list this link was made under, on a
     /// link this desk made for a member desk the list admitted. It opens,
     /// and is dialled, only while the list holds that desk under this same
@@ -382,6 +386,43 @@ pub fn insert(log: &Log, new: &Record) -> Result<(), String> {
 pub fn save(log: &Log, record: &Record) -> Result<(), String> {
     let _held = records_held();
     append(log, record)
+}
+
+/// Only the nearby claim the window showed can be polled or settled.
+pub fn pending_found(
+    log: &Log,
+    desk_id: &str,
+    key: &str,
+    claim_id: &str,
+) -> Result<Record, String> {
+    let current = record(log, desk_id).ok_or("That link ended.")?;
+    if !current.found
+        || current.unconfirmed.is_none()
+        || current.key.as_deref() != Some(key)
+        || current.found_claim.as_deref() != Some(claim_id)
+    {
+        return Err("That pairing changed. Choose the nearby desk again.".into());
+    }
+    Ok(current)
+}
+
+/// Recheck under the write lock, including after waiting for a goodbye.
+pub fn settle_found(
+    log: &Log,
+    desk_id: &str,
+    key: &str,
+    claim_id: &str,
+    yes: bool,
+) -> Result<(), String> {
+    let _held = records_held();
+    let mut current = pending_found(log, desk_id, key, claim_id)?;
+    if !yes {
+        return remove_held(log, desk_id);
+    }
+    current.found = false;
+    current.found_claim = None;
+    current.unconfirmed = None;
+    append(log, &current)
 }
 
 /// Changes a link's record, written back only if `change` says it changed
@@ -1438,6 +1479,7 @@ mod tests {
                 ask_open: false,
                 admission: None,
                 found: false,
+                found_claim: None,
                 endpoints: None,
             },
         )
@@ -1491,6 +1533,7 @@ mod tests {
                 ask_open: false,
                 admission: None,
                 found: false,
+                found_claim: None,
                 endpoints: None,
             },
         )
@@ -1605,6 +1648,7 @@ mod tests {
                 ask_open: false,
                 admission: None,
                 found: false,
+                found_claim: None,
                 endpoints: None,
             },
         )

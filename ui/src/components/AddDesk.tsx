@@ -2,7 +2,7 @@ import { OWNER_NOTICE } from "./WorkConsent";
 import { useState } from "react";
 import { linkDeskWith } from "../deskLinks";
 import { LOCAL_DESK, useDesks, wireFor } from "../desks";
-import type { FoundDesk } from "../generated/contract";
+import type { FoundDesk, FoundInvitation } from "../generated/contract";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
 import { useSpaceMembers } from "../spaces";
 import { Refusal, type Refused } from "../ui/Refusal";
@@ -17,7 +17,7 @@ import { FormFoot, FormRow, Footnote, PrimaryButton, Row, TextKey } from "./sett
 const METHODS = [{ id: "link", name: "Invitation" }, { id: "ssh", name: "Pair over SSH" }] as const;
 type Method = (typeof METHODS)[number]["id"];
 type Target = { deskId: string; name: string };
-type Confirmation = { code: string; deskId?: string; found?: Target };
+type Confirmation = { code: string; deskId?: string; found?: FoundInvitation };
 
 /**
  * Both kinds of invitation share one field. Read just enough of PairingPayload.link()
@@ -59,7 +59,8 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 	const viaLink = method === "link";
 	const nearby = !finish && viaLink && !code;
 	const discovered = useDiscovered(nearby ? local : null);
-	const foundLink = useFoundLink(local, code?.found?.deskId ?? null);
+	const foundLink = useFoundLink(local, code?.found ?? null);
+	const codeProblem = refusal ?? foundLink.problem;
 	const invitation = link.trim();
 	const linking = viaLink && teammatesOnly(invitation);
 	const ready = viaLink ? invitation.startsWith("hotline://pair") && !(finish && linking) : sshTarget(target.trim());
@@ -78,7 +79,8 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 		try {
 			const invited = await local.command("desks.link_found", { desk });
 			setLink("");
-			setCode({ code: invited.code, found: { deskId: invited.deskId, name: invited.name } });
+			if (!invited.claimId || invited.key !== desk.key) throw new Error("Couldn't verify that desk");
+			setCode({ code: invited.code, found: invited });
 		} catch (error) {
 			setFoundRefused(foundRefusal(desk.name, error));
 		} finally {
@@ -158,7 +160,7 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 							<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
 							<Footnote>For direct access, choose Finish setup in Devices.</Footnote>
 						</>)}
-						{refusal && <Refusal message={refusal} />}
+						{codeProblem && <Refusal message={codeProblem} />}
 					</Group>
 				) : (
 					<Group label="How to connect">

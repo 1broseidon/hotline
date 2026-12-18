@@ -389,18 +389,23 @@ async fn a_found_claim_links_and_both_desks_compute_the_same_code() {
     until("grizzly took the code", || {
         laptop
             .remote
-            .found_was_taken(&grizzly.remote.status_desktop_id())
+            .found_was_taken(&invited.desk_id, &invited.claim_id)
     })
     .await;
     let settled = laptop
         .remote
-        .link_settle(&invited.desk_id, None)
+        .link_settle(&invited.desk_id, &invited.key, &invited.claim_id, None)
         .await
         .unwrap();
     assert_eq!(settled, json!({"taken": true}));
     laptop
         .remote
-        .link_settle(&invited.desk_id, Some(true))
+        .link_settle(
+            &invited.desk_id,
+            &invited.key,
+            &invited.claim_id,
+            Some(true),
+        )
         .await
         .unwrap();
     until("linked both ways", || {
@@ -879,11 +884,18 @@ async fn a_found_link_is_not_confirmed_by_an_accepted_dial_and_says_nothing_unti
     let row = found_by(&laptop).await.remove(0);
     let invited = laptop.remote.link_found(row).await.unwrap();
     assert_eq!(
-        laptop.remote.link_settle(&there, None).await.unwrap(),
+        laptop
+            .remote
+            .link_settle(&there, &invited.key, &invited.claim_id, None)
+            .await
+            .unwrap(),
         json!({"taken": false})
     );
     assert_eq!(
-        laptop.remote.link_settle(&there, Some(true)).await,
+        laptop
+            .remote
+            .link_settle(&there, &invited.key, &invited.claim_id, Some(true))
+            .await,
         Err("That desk hasn't taken the code.".into())
     );
     grizzly
@@ -891,7 +903,7 @@ async fn a_found_link_is_not_confirmed_by_an_accepted_dial_and_says_nothing_unti
         .confirm(&id, true, Some(&invited.code))
         .unwrap();
     until("grizzly took the code", || {
-        laptop.remote.found_was_taken(&there)
+        laptop.remote.found_was_taken(&there, &invited.claim_id)
     })
     .await;
     // Accepted there, and still waiting here: nothing listed, nothing said.
@@ -906,7 +918,11 @@ async fn a_found_link_is_not_confirmed_by_an_accepted_dial_and_says_nothing_unti
     // Done.
     assert!(crate::spaces::current(&laptop.log).is_none());
     assert!(crate::spaces::current(&grizzly.log).is_none());
-    laptop.remote.link_settle(&there, Some(true)).await.unwrap();
+    laptop
+        .remote
+        .link_settle(&there, &invited.key, &invited.claim_id, Some(true))
+        .await
+        .unwrap();
     until("linked both ways", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })
@@ -926,15 +942,18 @@ async fn an_unsettled_found_link_is_deleted() {
     // No, before that desk took the code.
     let (id, _) = invite_here(&grizzly);
     let row = found_by(&laptop).await.remove(0);
-    laptop.remote.link_found(row).await.unwrap();
+    let invited = laptop.remote.link_found(row).await.unwrap();
     laptop
         .remote
-        .link_settle(&there, Some(false))
+        .link_settle(&there, &invited.key, &invited.claim_id, Some(false))
         .await
         .unwrap();
     assert!(record(&laptop, &grizzly).is_none());
     assert_eq!(
-        laptop.remote.link_settle(&there, None).await,
+        laptop
+            .remote
+            .link_settle(&there, &invited.key, &invited.claim_id, None)
+            .await,
         Err("That link ended.".into())
     );
     grizzly.remote.confirm(&id, false, None).unwrap();
@@ -947,12 +966,12 @@ async fn an_unsettled_found_link_is_deleted() {
         .confirm(&id, true, Some(&invited.code))
         .unwrap();
     until("grizzly took the code", || {
-        laptop.remote.found_was_taken(&there)
+        laptop.remote.found_was_taken(&there, &invited.claim_id)
     })
     .await;
     laptop
         .remote
-        .link_settle(&there, Some(false))
+        .link_settle(&there, &invited.key, &invited.claim_id, Some(false))
         .await
         .unwrap();
     assert!(record(&laptop, &grizzly).is_none());
@@ -1556,4 +1575,109 @@ async fn a_look_ends_when_it_has_heard_too_much() {
     })
     .await;
     assert!(!read(&laptop, &look.id).listening);
+}
+
+#[tokio::test]
+async fn stale_nearby_done_or_cancel_cannot_settle_the_next_claim() {
+    let air = Air::new();
+    let (laptop, first) = two(&air).await;
+    let there = first.remote.status_desktop_id();
+    let (id, _) = invite_here(&first);
+    let row = found_by(&laptop).await.remove(0);
+    let old = laptop.remote.link_found(row).await.unwrap();
+    // The page with the first code stays open after the pending link lapses.
+    laptop.remote.sweep_unconfirmed(now() + 6 * 60_000 + 1);
+    first.remote.confirm(&id, false, None).unwrap();
+    let second = desk("sam", "Sam").await;
+    second.remote.use_network(air.network());
+    lock(&second.remote.state)
+        .saved
+        .desktop_id
+        .clone_from(&there);
+    let (id, _) = invite_here(&second);
+    let row = found_by(&laptop).await.remove(0);
+    assert_ne!(old.key, row.key);
+    let new = laptop.remote.link_found(row).await.unwrap();
+    assert_eq!(new.desk_id, there);
+    second.remote.confirm(&id, true, Some(&new.code)).unwrap();
+    until("second desk took its own code", || {
+        laptop.remote.found_was_taken(&there, &new.claim_id)
+    })
+    .await;
+    let agents = laptop.remote.agents().unwrap();
+    let parts = crate::wire::Parts {
+        remote: Arc::downgrade(&laptop.remote),
+        ..agents.parts.clone()
+    };
+    let settle = |key: &str, claim: &str, yes: Option<bool>| {
+        let cmd = serde_json::from_value(json!({"cmd":"desks.link_settle","params":{
+            "deskId":there,"key":key,"claimId":claim,"yes":yes
+        }}))
+        .unwrap();
+        crate::wire::commands::run(cmd, &agents.log, &agents.room, &parts)
+    };
+    let waiting = record(&laptop, &second).unwrap();
+    for (pin, claim) in [
+        (&old.key, &old.claim_id),
+        (&new.key, &old.claim_id),
+        (&old.key, &new.claim_id),
+    ] {
+        for yes in [Some(true), Some(false), None] {
+            assert_eq!(
+                settle(pin, claim, yes).await,
+                Err("That pairing changed. Choose the nearby desk again.".into())
+            );
+            assert_eq!(record(&laptop, &second).as_ref(), Some(&waiting));
+            assert!(!laptop.room.links().is_open(&there));
+            assert!(!knows(&laptop, "Sam"));
+        }
+    }
+    assert_eq!(
+        settle(&new.key, &new.claim_id, None).await.unwrap(),
+        json!({"taken":true})
+    );
+    settle(&new.key, &new.claim_id, Some(true)).await.unwrap();
+    until("only the new claim opened", || {
+        knows(&laptop, "Sam") && knows(&second, "Clementine")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_nearby_cancel_rechecks_the_claim_after_goodbye() {
+    let air = Air::new();
+    let (laptop, grizzly) = two(&air).await;
+    let (id, _) = invite_here(&grizzly);
+    let row = found_by(&laptop).await.remove(0);
+    let shown = laptop.remote.link_found(row).await.unwrap();
+    let there = &shown.desk_id;
+    grizzly
+        .remote
+        .confirm(&id, true, Some(&shown.code))
+        .unwrap();
+    until("grizzly took the code", || {
+        laptop.remote.found_was_taken(there, &shown.claim_id)
+    })
+    .await;
+    let old = record(&laptop, &grizzly).unwrap();
+    let cancel = laptop
+        .remote
+        .link_settle(there, &shown.key, &shown.claim_id, Some(false));
+    tokio::pin!(cancel);
+    assert!(futures_util::poll!(&mut cancel).is_pending());
+
+    // A fresh claim, even under the same key, took its place during goodbye.
+    let mut next = old.clone();
+    next.found_claim = Some("next".into());
+    crate::linked::save(&laptop.log, &next).unwrap();
+    laptop.remote.found_taken(&old);
+    assert!(!laptop.remote.found_was_taken(there, "next"));
+    laptop.remote.found_taken(&next);
+    assert_eq!(
+        cancel.await,
+        Err("That pairing changed. Choose the nearby desk again.".into())
+    );
+    assert_eq!(record(&laptop, &grizzly), Some(next));
+    assert!(laptop.remote.found_was_taken(there, "next"));
+    assert!(!laptop.room.links().is_open(there));
 }

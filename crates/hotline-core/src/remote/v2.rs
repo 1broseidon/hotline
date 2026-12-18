@@ -1248,6 +1248,7 @@ impl Remote {
             ask_open: false,
             admission: None,
             found: false,
+            found_claim: None,
         };
         // The same desk under the same key claiming again: its record is
         // refreshed, never doubled. One already confirmed is changed only on

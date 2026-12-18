@@ -5,7 +5,7 @@ description: What the messages mean, and what to do.
 
 ## "No teammate can run yet: connect a model provider"
 
-`hotline status` says this on a fresh room. [Connect a model](/docs/server/models/),
+`hotline status` says this on a fresh desk. [Connect a model](/docs/server/models/),
 or give your teammates a harness that is already signed in for the account
 the desk runs as.
 
@@ -28,18 +28,19 @@ The phone is running a version from before servers. Update it from TestFlight.
 ## An old QR says the desk needs updating
 
 Pairing through the six-digit code and older QR format ended in 0.33.
-Update the desk, then open **Settings → Remote → Link a phone** or run
+Update the desk, then turn on **Remote access** in **Settings → Connection**
+and press **Link a phone** under **Phones** in **Settings → Devices**, or run
 `hotline pair` to create a new QR. Scan it once with the updated phone.
 
 ## "This phone is no longer paired with the desktop"
 
-The server doesn't know this phone any more: it was revoked, or the room
-was moved to a new store. Run `hotline pair` and scan again.
+The server doesn't know this phone any more: it was revoked, or the desk's
+data folder was moved to a new store. Run `hotline pair` and scan again.
 
 ## "The desk could not prove it is the desk you paired with"
 
 Whatever answered at that address doesn't hold the key from the QR code the
-phone scanned: a different machine, or a room recreated from scratch. If you
+phone scanned: a different machine, or a desk recreated from scratch. If you
 rebuilt the server on purpose, pair again. If you didn't, don't.
 
 ## `hotline` exits at once and says nothing
@@ -82,7 +83,7 @@ stopped starts the count over. The reason is in the log, on lines beginning
 journalctl -u hotline | grep '\[browser\]'
 ```
 
-## Another desk has the room
+## Desk already running
 
 `serve` refuses to start while the desktop app or another `serve` has the
-same room open. Stop the other one. Don't delete `desk.lock` by hand.
+same data folder open. Stop the other one. Don't delete `desk.lock` by hand.

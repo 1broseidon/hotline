@@ -124,8 +124,8 @@ chapter as a divider across the conversation with a title and a time.
 
 A chapter closes in one of three ways:
 
-- **After a quiet stretch.** **Settings → General → Conversations → Start a
-  new chapter after** sets how many quiet hours that takes. The default is
+- **After a quiet stretch.** **Settings → General → Conversations → New
+  chapter after** sets how many quiet hours that takes. The default is
   8. Quiet time counts from the last message, and a turn still running is
   never cut off.
 - **When you ask.** **More → Start a new chapter** closes the current one
@@ -144,7 +144,7 @@ context it had there. You can go back only one step, and only to a chapter
 that ran on the same agent; when you can't, the menu item says why.
 
 A long piece of work stays in one chapter. When a Hotline Agent teammate
-fills its model's context in the middle of a turn, it makes room and
+fills its model's context in the middle of a turn, it frees up context and
 carries on in the same chapter. Claude Code, Codex and the other harnesses
 manage their own context.
 

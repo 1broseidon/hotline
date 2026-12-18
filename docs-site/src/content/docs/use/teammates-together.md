@@ -71,8 +71,9 @@ Collaboration**, each with **Revoke**.
 
 ## Work threads
 
-Press **Open** on a work thread to open it in the
-[Threads pane](/docs/use/side-threads/#the-threads-pane). The items it was
+Press **Open** on a work thread to open it in the conversation's place (or
+find it under [All threads](/docs/use/side-threads/#all-threads) in the
+conversation's menu). The items it was
 opened with show in full, and above the message box a bar says whose they
 are. You can talk to the colleague there as in any work thread: what you say
 waits for the turn in flight, and what it answers you stays in the thread and
@@ -147,7 +148,7 @@ last hour on teammates' messages, without you." It waits in **Needs you** as
 "Huck has worked 20 times this hour without you". **Keep going** lets it
 carry on, counting from zero, and leaves "Kept going"; **Stop** holds it until
 you next write to it, and leaves "Stopped. Write to Huck to start again."
-Change the number in **Settings › General**: "Pause a teammate after [20]
+Change the number in **Settings → General**: "Pause a teammate after [20]
 turns an hour without you".
 
 ## What it costs

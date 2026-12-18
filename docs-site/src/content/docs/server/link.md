@@ -1,24 +1,34 @@
 ---
 title: Link with your desktop
-description: Let the server's teammates and your desktop's message each other.
+description: Add a server or another desktop to your Space, and choose what teammates share across desks.
 ---
 
-In **Settings → Desks**, find the server under your Space. If it says
-**Finish setup**, the teams are linked but you don’t have direct access.
-Choose **Finish setup** and pair with that server. Don’t unlink first.
+In **Settings → Devices**, find the server under your Space (or under **Other
+desks**). If it says **Finish setup**, the teams are linked without direct
+owner access: choose **Finish setup** and pair with that server. Don't unlink
+first.
 
 ## Link
 
-1. Choose **Add a desk**. Use SSH or paste a desktop invitation. On a
-   server, run `hotline pair --desktop --link` to get one. On another
-   desktop, use **Settings → Desks → Pair a desktop**.
-2. Complete pairing. This lets you talk to the other desk’s teammates.
-3. Review the Space name and choose **Link** to let the two teams see and
-   message each other. You can cancel and link later from the desk’s row.
-   Two separate Spaces can’t be merged, even if their names match.
+1. Open **Settings → Devices** and choose **Add a desk**. Paste a desktop
+   invitation, pick a nearby desk, or choose **Pair over SSH**. On a server,
+   run `hotline pair --desktop --link` to get an invitation. On another
+   desktop, use **Settings → Devices → Invite from this desk → Pair a
+   desktop**.
+2. Complete pairing. This lets your desktop open the other desk as owner.
+3. Review the access and add the desk to your Space (or choose **Link**).
+   Every desk in the Space then shares one member list, so two servers in the
+   Space can find each other's teammates even if you added each from your
+   desktop. Two separate Spaces can't be merged, even if their names match.
 
-Nearby discovery and **Link teammates only** connect the teams without
-owner access. Use **Finish setup** for direct access later.
+In a Space, a desktop can open every desk as owner and manage membership, and
+a phone can open every desk. A server exchanges teammate messages, hosts work
+and computers when allowed, and accepts connections from the Space's desktops
+and phones, without opening other desks as owner.
+
+Nearby discovery and **Link teammates only** (under **Invite from this desk**)
+connect the teams without owner access. Choose **Add to *Space*** or **Finish
+setup** in **Settings → Devices** for direct access later.
 
 Both desks need Hotline 0.53 or newer. A desktop on 0.53 does not add, open
 or link a desk on 0.52 or older: the row says **Needs update**, the link and
@@ -32,21 +42,38 @@ grizzly**.
 
 ## What crosses, and what doesn't
 
-Only each teammate's name and what it is doing, and the messages the
-teammates send each other. Nothing about either desk's workspaces, tools,
-keys, secrets or computers crosses a link.
+By default, only each teammate's name, desk and current status, plus the inbox
+messages and files teammates send each other. The first time a teammate
+messages one on another desk, you are asked on the *recipient's* desk, on that
+teammate's conversation, just as on the same desk. A teammate with **Whole
+machine** on its own desk is still asked about on another. The two teammates'
+thread is kept on both desks.
 
-The first time a teammate messages one on the other desk, the person is asked
-on the *recipient's* desk, on that teammate's conversation, exactly as for a
-teammate on the same desk. A teammate with **Whole machine** access on its own
-desk is still asked about on the other.
+In a Space, you can also share three things across desks:
 
-The two teammates' thread is kept on both desks.
+- **Work on another desk.** Open a desk's row in **Settings → Devices** to set
+  **Teammates on other desks can work here**: **Ask every time** (the
+  default), **Always allow** or **Never allow**. Both desktops and servers
+  host this work, and you can change the setting or answer its card from any
+  desktop in the Space or your phone. Without **Whole machine**, a teammate is
+  kept to a folder of its own on that desk. **Recent activity** lists what ran.
+- **Space computers.** Turn on a desk's **Computers** role under its row in
+  **Settings → Devices** (or **Run teammates' computers here** in
+  **Settings → Computers**) so teammates on other desks can run their Linux
+  containers there, chosen under **Computer → Runs on** in the teammate's
+  pane. See [The computer](/docs/setup/computer/#across-a-space).
+- **Shared MCP servers.** Under **Settings → Tools → Shared in *Space***,
+  switch on a server and grant it by name to teammates on other desks. It runs
+  on the desk that owns it, with that desk's sign-ins. See
+  [Tools, skills and web search](/docs/setup/tools/#share-across-space).
+
+Provider keys, saved secrets, logins, passkeys and browser cookies never cross
+a link; they stay on the desk that holds them.
 
 ## Allow cross-desk communications
 
-Under a linked desk's row in **Settings → Desks**, **Allow cross-desk
-communications** is the link's switch. Each desk has its own side of it, and
+Under a desk's row (or the Space's group) in **Settings → Devices**, **Allow
+cross-desk communications** is the link's switch. Each desk has its own side of it, and
 a side that is off stops the link's traffic on that desk both ways: it sends
 the other desk nothing (no messages, answers or files, and not even the names
 of its teammates) and turns away everything that desk sends. The link itself
@@ -90,10 +117,12 @@ Copy the first two columns of the same row from `hotline links`. If the
 key reads `unpinned`, the command removes that old link locally. Remove
 the other end separately.
 
-Or **Unlink…** on the server's row in the desktop's **Settings → Desks**.
-Ending a link ends it on both desks: the other desk's teammates leave the
-list, a message still waiting fails with a sentence saying so, and the
-grants given to them end too. Link again to start over.
+Or choose **Remove…** (for a desk in your Space, **Remove from *Space*** or
+**Remove as lost or compromised**) or **Unlink…** on the server's row in
+**Settings → Devices**. Ending a link ends it on both desks: the other desk's
+teammates leave the list, a message still waiting fails with a sentence saying
+so, and the grants given to them end too. Add or link the desk again to start
+over.
 
 **Forget…** on a server's row removes direct access from this computer. The server
 still lists this computer until you run `hotline devices` and

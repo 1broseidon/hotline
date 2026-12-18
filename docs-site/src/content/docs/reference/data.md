@@ -4,7 +4,7 @@ description: Where Hotline keeps everything, and what leaves your machine.
 ---
 
 Hotline is local-first. There is no Hotline account and no Hotline cloud.
-Your room lives on your desk: this computer, or a server of your own.
+Everything lives on your desk: this computer, or a server of your own.
 
 ## Local and cloud
 
@@ -24,8 +24,9 @@ Local-first is about where Hotline keeps things, not where a model runs.
 
 - What a teammate sends to the AI service it runs on, and what a coding tool
   such as Claude Code sends on its own behalf.
-- Speech and pictures sent to the provider chosen under **Use for** or
-  **Calls**, when it is not a model on this machine.
+- Speech and pictures sent to the provider chosen under
+  **Settings → Providers → Use and spending** or **Settings → Voice**, when it
+  is not a model on this machine.
 - Web search queries, to the search providers switched on under
   **Settings → Tools → Web search**. Only the query is sent.
 - Whatever a teammate's tools, MCP servers and computer reach on the network.
@@ -89,13 +90,13 @@ system's credential store: the macOS Keychain, Windows Credential Manager, or
 the Secret Service on Linux. The data directory holds only references to
 them. ChatGPT and GitHub Copilot sign-ins are kept in owner-only files in the
 data directory. A desk on a server, which has no keychain, keeps its secrets
-in owner-only files under its room.
+in owner-only files in its data folder.
 
 Nothing secret is ever written into a conversation, a teammate's folder, an
 agent's instructions or a log.
 
 Hotline reads your browsers' cookies only from the profiles switched on
-under **Settings → Secrets → Cookie Sources**, and only to share them: to
+under **Settings → Secrets → Cookie sources**, and only to share them: to
 list your sites when you open **Add Cookies** or a teammate asks, and to
 copy a site you shared into that teammate's browser, and nowhere else. See [Sign-ins](/docs/setup/sign-ins/).
 

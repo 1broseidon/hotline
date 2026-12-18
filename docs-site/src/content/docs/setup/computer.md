@@ -20,22 +20,23 @@ One container runtime:
 | Podman | macOS, Linux and Windows |
 | Apple `container` | macOS only |
 
-**Settings → Computer → Teammate computers → Runs on** lists every runtime,
+**Settings → Computers → Runtime** lists every runtime,
 whether it is installed and running, and what to do if it is not. Leave it on
-automatic and Hotline takes the first one that is ready, preferring one that
-runs rootless.
+**Automatic** and Hotline takes the first one that is ready, preferring one
+that runs rootless.
 
 The desktop image is `ghcr.io/1broseidon/hotline-computer`. **Image**, in
 the same place, chooses its release: **Newest** follows each new release of
 the image, or pick one to pin it, or a custom image of your own. **Check now**
 looks for a newer release. A teammate can use a different image, under
-**Desktop** in its pane. The image lives in its own repository,
+**Computer → Size → Image** in its pane. The image lives in its own
+repository,
 [hotline-computer](https://github.com/1broseidon/hotline-computer).
 
 ## Turn it on
 
 In the teammate's pane, under **Computer**, switch on **A computer of its
-own**, or turn on **Computer** under **Abilities** when you add the
+own**, or turn on **Computer** behind **More** when you add the
 teammate.
 
 The first start downloads the image. A ring fills where the computer's
@@ -49,11 +50,23 @@ From then on the container wakes with the teammate and stops with it.
 Stopping keeps the container for the next start; removing it starts over.
 Thirty minutes idle stops it; seven days idle removes it.
 
+## Across a Space
+
+In a Space, a teammate's computer can run on another desk. Give a desk the
+**Computers** role under its row in **Settings → Devices** (or switch on
+**Run teammates' computers here** in **Settings → Computers**). Then, under
+**Computer** in the teammate's pane, **Runs on** chooses **Automatic** (its
+own desk first, then the quickest desk to reach) or a desk by name. Its screen
+and files open from any desk or paired phone in the Space. A computer's files
+stay on the desk where it ran; picking another desk starts a fresh computer
+there after asking.
+
 ## Inside
 
 The teammate's working directory is mounted at `/home/agent/workspace`, and
 its extra [folders](/docs/setup/teammates/#folders) under
-`/home/agent/folders`. Under **Desktop** in the pane:
+`/home/agent/folders`. Under **Computer** in the pane (**Size**, **Mounted
+folders** and **Updates**):
 
 - **Memory** and **CPU** limits, on sliders that stop at what this machine
   has (memory is 4 GB unless you set it; CPU is unlimited unless you set

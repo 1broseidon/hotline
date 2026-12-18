@@ -32,7 +32,7 @@ not finished after ten minutes, Hotline stops waiting and says so. You can
 also install any release by hand from the releases page.
 
 Hotline refuses to install while any teammate is mid-turn, has a message
-queued, or is in the middle of a session start. Once the room is idle it
+queued, or is in the middle of a session start. Once the desk is idle it
 holds new work until the restart completes. Schedules that come due in
 between run after the relaunch.
 

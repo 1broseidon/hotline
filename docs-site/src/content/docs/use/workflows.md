@@ -6,21 +6,20 @@ description: Ways people put a team of agents to work, step by step, with the se
 Each of these is a task you might bring to Hotline, with the settings it
 needs. They are starting points; mix them.
 
-## Put a coding agent you already use in the room
+## Bring a coding agent
 
 You pay for Claude Code or Codex already and want it as a teammate.
 
 1. Make sure its CLI runs in a terminal on this machine (`claude`, `codex`,
-   `grok`, `opencode`, `gemini` or `muse`), signed in.
-2. **New teammate**, then under **Thinks with → Agent** pick it from the
-   agents you already use. A row that cannot start says what is missing.
-   In the welcome, choose **An AI coding tool you already have** under
-   **How they think** instead; the first teammate's form has no **Agent**
-   choice.
-3. Give it the project folder as its working directory.
+   `agy`, `grok`, `muse`, `opencode` or `gemini`), signed in.
+2. **New teammate**, then under **Runs on** pick its mark (or **…** for
+   **Other agents**). An agent that needs a sign-in or setup says so beneath.
+   In first-time setup, pick it under **Your own agents** on step 1 instead.
+3. Open **More** and set **Folder** to the project directory.
 
-It keeps its own login, tools and permission modes. Hotline adds the room:
-the conversation, schedules, its colleagues, a computer, your phone. See
+It keeps its own login, tools and permission modes. Hotline adds the desk and
+your Space: the conversation, schedules, colleagues across your machines, a
+computer, your phone. See
 [Teammates and drivers](/docs/setup/teammates/).
 
 ## Hand over a long job and walk away

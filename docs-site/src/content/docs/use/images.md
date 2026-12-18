@@ -39,7 +39,7 @@ a sketch", or for an edit of a picture you attached. The image is saved in
 the teammate's workspace and posted in the conversation.
 
 Pictures are drawn by the first connected provider that can draw, or the one
-you choose in **Settings → Providers → Use for → Images**:
+you choose in **Settings → Providers → Use and spending → Image model**:
 
 | Provider | Connects with |
 | --- | --- |

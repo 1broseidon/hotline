@@ -7,9 +7,9 @@ description: Add teammates from your phone, and give one a Linux desktop of its 
 
 On the team list, the **+** adds a teammate on the server: a name, an
 optional goal, and a harness, model and effort. It starts with a workspace
-of its own under the room, and nothing else: no computer, no reach outside
-that workspace, no background work. Rename it, change its goal or remove it
-from the phone too.
+of its own in the desk's data folder, and nothing else: no computer, no reach
+outside that workspace, no background work. Rename it, change its goal or
+remove it from the phone too.
 
 ## The browser
 
@@ -44,6 +44,6 @@ conversation's header turns green while the teammate is using its computer.
 Tap it to watch, and take control when you want the keyboard.
 
 :::note
-Finding a teammate by grepping the room log is a stopgap. Setting a
+Finding a teammate by grepping `room.jsonl` is a stopgap. Setting a
 teammate's computer from the phone is planned.
 :::

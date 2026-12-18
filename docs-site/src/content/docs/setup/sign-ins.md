@@ -77,16 +77,16 @@ shared only when you add it or answer a card.
 
 A server shares no cookies: it has no browsers of yours to read. Its
 sign-in card offers **Sign In** and **Open Browser**, never **Use Cookies**,
-and its Settings have no **Cookie Sources**. For a site with no login of its
+and its Settings have no **Cookie sources**. For a site with no login of its
 own, the teammate asks you for a password or a shared secret instead.
 
-## Cookie Sources
+## Cookie sources
 
-**Settings → Secrets → Cookie Sources** lists each browser and profile on
+**Settings → Secrets → Cookie sources** lists each browser and profile on
 this computer, each with a switch. All start on. One switched off is never
 read, for anything, not even its site names. On a Mac, a browser that macOS
 keeps Hotline out of is named there; allow Hotline under
 **Privacy & Security → Full Disk Access**, then reopen Hotline.
 
-**In Use**, below it, lists every teammate holding your cookies, with the
-sites, and opens that teammate's pane.
+**Holding your cookies**, below it, lists every teammate holding your cookies,
+with the sites, and opens that teammate's pane.

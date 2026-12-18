@@ -93,8 +93,8 @@ asking and says so once. If Grok Build is set to approve
 everything in its own settings, the teammate's chat says so once while it
 stays that way.
 
-**Settings → General → New teammates → Thinks with** sets which driver a
-new teammate gets, and **Model** which model, when that is Hotline Agent.
+**Settings → General → New teammates → Agent** sets which agent a
+new teammate starts on, and **Model** which model, when that is Hotline Agent.
 
 ## Switching agents
 
@@ -144,8 +144,10 @@ teammate's name at the head of the conversation. From the top:
 - **Tools**: which MCP servers and skills it gets, and what attached at its
   last start. See [Tools, skills and web search](/docs/setup/tools/).
 - **Schedules**: see [Schedules](/docs/setup/schedules/).
-- **Threads**: its conversations with other teammates.
-- At the foot, **Remove teammate…** and **Pin to top**.
+- **Inbox**: messages and handoffs between this teammate and its colleagues.
+- At the foot, **Pin to top**, **Archive** (which hides the teammate and stops
+  its work while keeping its conversations and files to restore later) and
+  **Remove teammate…**.
 
 Changing anything a teammate's session is built from (its folders, reach,
 tools, background work, goal or driver) restarts the session. The

@@ -8,7 +8,7 @@ The same list is in the app: **Help → Keyboard Shortcuts** on a Mac, and
 **Keyboard shortcuts** in the **More** menu at the foot of the team list on
 Windows and Linux.
 
-## Room
+## Desk
 
 | | |
 | --- | --- |

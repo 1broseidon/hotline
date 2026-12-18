@@ -1,11 +1,11 @@
 ---
 title: Tools, skills and web search
-description: Add MCP servers and skills to the room, grant them to teammates, and set up web search.
+description: Add MCP servers and skills to the desk, share servers across a Space, grant them to teammates, and set up web search.
 ---
 
-A teammate's tools come from four places: the room's own tools, which every
-teammate has; MCP servers and skills you add to the room and grant per
-teammate; web search; and, for a teammate with one, its
+A teammate's tools come from four places: Hotline's own tools, which every
+teammate has; MCP servers and skills you add to the desk (or share across your
+Space) and grant per teammate; web search; and, for a teammate with one, its
 [computer](/docs/setup/computer/).
 
 ## Hotline's own tools
@@ -27,6 +27,7 @@ conversation:
 | `search_thread`, `list_chapters`, `new_chapter`, `resume_chapter` | Searches its own history, including earlier chapters, side threads and calls, and opens or reopens a chapter. |
 | `schedule`, `loop`, `list_schedules`, `cancel_schedule`, `update_schedule` | Wakes itself later, on chosen days or on an interval, with **Background work** on, and makes one of its jobs quiet or not when you ask. See [Schedules](/docs/setup/schedules/). |
 | `computer_status` | Says whether its computer is ready or still downloading. |
+| `desk_list`, `desk_ls`, `desk_read`, `desk_grep`, `desk_glob`, `desk_write`, `desk_edit`, `desk_shell` | In a Space, checks which other desks allow cross-desk work and reads, searches, edits files or runs short commands there under that desk's **Teammates on other desks can work here** setting in **Settings → Devices**. Without **Whole machine**, work is confined to a folder of the teammate's own on that desk. |
 
 In a [side thread](/docs/use/side-threads/), or a work thread a colleague
 handed it, a teammate has the same tools except `new_chapter` and
@@ -42,7 +43,7 @@ Code bring their own.
 
 Tools from elsewhere reach a teammate through the
 [Model Context Protocol](https://modelcontextprotocol.io). Servers are added
-once, to the room, under **Settings → Tools → MCP servers**, and granted per
+once, on the desk, under **Settings → Tools → MCP servers**, and granted per
 teammate. A server **Runs**:
 
 - **As a command**: a program the desk starts and speaks to over stdio.
@@ -72,12 +73,21 @@ In the teammate's pane, under **Tools → MCP servers → Grant**:
 
 - **None**: the default for new teammates.
 - **Selected**: only the servers ticked below.
-- **All**: every server in the room, including ones added later.
+- **All**: every server on this desk, including ones added later.
 
 A grant takes effect on the teammate's next start. Coding tools such as
 Claude Code receive the same grants through Hotline, alongside whatever
 tools the tool configures for itself. Under the grant, the pane lists what
 actually attached at the last start.
+
+### Share across Space
+
+In a Space, **Settings → Tools** also shows **Shared in *Space***. Switch a
+server on to offer it to the Space (sharing starts off and grants access to
+nobody), then use **Add teammate** under it to grant it by name to teammates
+on other desks. Shared servers run on the desk that owns them, with its
+sign-ins. **From other desks** lists servers other desks in the Space share
+with teammates here.
 
 ## Skills
 
@@ -86,12 +96,14 @@ cut a release, how to work a computer, the thing you asked for twice last
 week. It is a folder holding a `SKILL.md`, in the
 Agent Skills format other agents read too.
 
-**Settings → Skills** has three groups:
+**Settings → Skills** has:
 
-- **Your skills**: the skills in `~/.agents/skills`, the folder other agents
-  on this machine read, or a folder you choose with **Change**. Switch each
-  one on to offer it to teammates, or **Make all available**. Edits there reach a
-  teammate at its next start.
+- **Folder**: the **Location** of your skills (`~/.agents/skills` by default,
+  the folder other agents on this machine read), with **Change…** to pick
+  another.
+- **Your skills**: each skill in that folder. Switch one on to offer it to
+  teammates, or choose **Make all available**. Edits there reach a teammate at
+  its next start.
 - **From other folders**: a skill from anywhere else. **Add a skill folder**
   copies it into Hotline's data directory.
 - **Built in**: Hotline's own procedures, which every teammate has.
@@ -111,8 +123,8 @@ Firecrawl) and merges their answers, so one weak provider does not decide
 the result. Only the query is sent.
 
 **Settings → Tools → Web search** lists the providers. Switch one off to
-stop every teammate using it. **Add key** gives a provider your own API key,
-kept in the keychain: a provider with a key counts for more and lifts its
+stop every teammate using it. Open a provider to save your own **API key** in
+the keychain: a provider with a key counts for more and lifts its
 free rate limit.
 
 **SearXNG** is a search engine you run yourself, or one you trust. It is off

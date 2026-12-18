@@ -1,12 +1,16 @@
 ---
-title: How a room works
-description: Teammates, conversations, chapters, threads and what you are asked.
+title: Desks and Spaces
+description: Desks, Spaces, teammates, chapters, threads and what you are asked.
 ---
 
-A **room** is everything one Hotline holds: the teammates, their
-conversations, their schedules and the settings. It lives on one machine,
-the **desk**: the desktop app on your computer, or `hotline serve` on a
-server. A window or a phone is a way in to a desk.
+A **desk** is one machine running Hotline with its teammates, conversations,
+schedules and settings: the desktop app on your computer, or `hotline serve`
+on a Linux server with no window.
+
+A **Space** joins your desks and phones so teammates on every desk can see
+and message each other, and so you can open any desk from the desktop app or
+your phone. A new desk asks whether to **Start a Space** or **Join a Space**;
+add more desks and phones later in **Settings → Devices**.
 
 ## Teammates
 
@@ -24,6 +28,8 @@ doing, and its handset rings when it is waiting on you.
 - Drag the list's edge to resize it. Drag it narrow and it becomes a column
   of faces; <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>B</kbd> hides and shows it.
 
+**Archive**, in the teammate's settings or right-click menu, hides a teammate
+from the list and stops its work while keeping everything to restore later.
 Removing a teammate takes it off the list, and you can no longer open its
 conversation. Its conversation, files and screen captures stay on the desk and
 in its backups: removing is not a secure erase. Hotline asks first.
@@ -40,8 +46,8 @@ handoff note of where things stood. Search
 
 Beside the main conversation, a teammate can have **threads**: side threads
 you start, work handed to it by a colleague, its conversations with other
-teammates, the helpers it runs, and calls. They open in the Threads pane
-on the right. See [Side threads and helpers](/docs/use/side-threads/).
+teammates, the helpers it runs, and calls. They open from the conversation's
+menu. See [Side threads and helpers](/docs/use/side-threads/).
 
 ## Reach
 
@@ -80,6 +86,9 @@ A teammate can ask another a question, or hand it a piece of work. You
 approve each direction the first time it is tried. See
 [Teammates working together](/docs/use/teammates-together/).
 
-Teammates on a server you have [linked](/docs/server/link/) are messaged the
-same way. The window lists every desk's teammates in one list; the desk menu
+Teammates on another desk in your Space, whether another computer or a
+[linked server](/docs/server/link/), are messaged the same way. In
+**Settings → Devices**, each desk also chooses whether teammates on other
+desks can work there, and whether it runs computers or acts as a Relay for
+the Space. The window lists every desk's teammates in one list; the desk menu
 at the top narrows it to one desk.

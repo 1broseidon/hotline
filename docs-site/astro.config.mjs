@@ -9,7 +9,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Hotline',
-			description: 'A local-first room for your team of agents. Open source, self-hosted, on your machine.',
+			description: 'Run a team of AI agents on your own desk, or join your desks and phone in a Space. Open source and self-hosted.',
 			logo: { src: './src/assets/hotline-mark.svg', alt: 'Hotline' },
 			favicon: '/favicon.svg',
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/1Broseidon/hotline' }],
@@ -32,7 +32,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Install', slug: 'get-started/install' },
 						{ label: 'Your first teammate', slug: 'get-started/first-teammate' },
-						{ label: 'How a room works', slug: 'get-started/room' },
+						{ label: 'Desks and Spaces', slug: 'get-started/room' },
 					],
 				},
 				{
@@ -63,7 +63,7 @@ export default defineConfig({
 					label: 'Phone',
 					items: [
 						{ label: 'Hotline on your phone', slug: 'phone' },
-						{ label: 'Link a desk', slug: 'phone/pair' },
+						{ label: 'Link a Space or desk', slug: 'phone/pair' },
 						{ label: 'Use it away from home', slug: 'phone/away' },
 						{ label: 'Talk to your teammates', slug: 'phone/chat' },
 						{ label: 'Notifications', slug: 'phone/notifications' },

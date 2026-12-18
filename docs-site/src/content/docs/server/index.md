@@ -3,10 +3,11 @@ title: Hotline on a server
 description: Run the desk on a Linux machine with no window, and reach it from your phone.
 ---
 
-`hotline serve` runs the desk with no window: the same room, teammates,
+`hotline serve` runs a desk with no window: the same teammates, conversations,
 schedules and computers as the desktop app, on a Linux machine you reach over
-SSH. Your phone is the window. Teammates keep working while nobody is
-connected, and the phone picks up where they are when you open it.
+SSH. Your phone or a desktop in your Space is the window. Teammates keep
+working while nobody is connected, and your phone or desktop picks up where
+they are when you open it.
 
 A server is not self-explanatory the way the desktop app is, so this section
 goes in order:
@@ -15,13 +16,15 @@ goes in order:
    systemd unit that listens on one address.
 2. [Pair your phone](/docs/server/pair/): `hotline pair` prints a QR code and
    your phone scans it.
-3. [Connect a model](/docs/server/models/): a one-time step on the server, so
+3. [Link with your desktop](/docs/server/link/): add the server to your Space
+   in **Settings → Devices**.
+4. [Connect a model](/docs/server/models/): a one-time step on the server, so
    your teammates have something to run on.
-4. [Teammates and computers](/docs/server/computers/): add teammates from
+5. [Teammates and computers](/docs/server/computers/): add teammates from
    the phone, and give one a computer.
-5. [Day to day](/docs/server/operate/): status, logs, restarts, updates, and
+6. [Day to day](/docs/server/operate/): status, logs, restarts, updates, and
    what lives where.
-6. [Troubleshooting](/docs/server/troubleshooting/): what the messages mean.
+7. [Troubleshooting](/docs/server/troubleshooting/): what the messages mean.
 
 Only want your phone to reach your desktop from anywhere, with no agents on
 the server? [Run a relay](/docs/server/relay/): a Raspberry Pi is enough.

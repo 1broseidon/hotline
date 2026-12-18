@@ -27,15 +27,17 @@ the desk's VPN address.
 ## A tunnel
 
 If you already run a tunnel, a reverse proxy or a forwarded port, put its
-`https` address under **Settings → Remote → Public address**. Point the tunnel
-at the address shown there (Hotline's certificate is self-signed). Phones try
-it after the computer's own addresses, so pairing still works on the network
-the phone is on. It needs **Remote access** on.
+`https` address under **Settings → Connection → Public address**. Point the
+tunnel at the address shown there (Hotline's certificate is self-signed).
+Phones try it after the computer's own addresses, so pairing still works on
+the network the phone is on. It needs **Remote access** on.
 
 ## A Hotline server
 
-Pair the desk with a [Hotline server](/docs/server/) and choose it under
-**Settings → Remote → Relay** on the computer. The computer dials out to the
+Add a [Hotline server](/docs/server/) with a public HTTPS address to your
+Space in **Settings → Devices**, open its row and switch on its **Relay** role
+(for a relay-only server, or outside a Space, choose it under
+**Settings → Connection → Relay servers**). The computer dials out to the
 server, so nothing on your home network has to accept connections, and the
 server can't read what passes through it: the phone only trusts the desk's
 key. Phones paired after that get the relay in their QR code; phones paired

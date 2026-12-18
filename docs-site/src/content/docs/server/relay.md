@@ -10,10 +10,10 @@ the phone trusts only the desktop's key, so the relay can't read or change
 anything that crosses it, only drop it.
 
 Any [Hotline server](/docs/server/) relays. If all you want is the relay,
-serve it as one: a relay-only server (`--capabilities relay`) runs no room, no
-teammates, no models and no provider keys, so it fits on a Raspberry Pi,
-and a desktop paired with it may only stand in there. A stolen desktop key
-can't run anything on it, or read anything.
+serve it as one: a relay-only server (`--capabilities relay`) runs no
+teammates, no conversations, no models and no provider keys, so it fits on a
+Raspberry Pi, and a desktop paired with it may only stand in there. A stolen
+desktop key can't run anything on it, or read anything.
 
 ## What you need
 
@@ -36,7 +36,8 @@ checks it against the release's checksums, installs `hotline` to
 `/usr/local/bin`, creates the `hotline` service account, and installs the
 release's `hotline-relay.service` as `hotline.service`, the name
 `hotline pair`, `hotline status` and `hotline update` look for. Nothing for
-agents goes in: no one's home or CLIs on its `PATH`, and no room. It asks
+agents goes in: no one's home or CLIs on its `PATH`, and no teammates or
+conversations. It asks
 for `sudo` when it needs it, and for the listen address and public URL, or
 takes them as `--listen` and `--public-url`:
 
@@ -74,7 +75,7 @@ sudo -u hotline HOTLINE_DATA_DIR=/var/lib/hotline/room hotline status
 
 It says `runs    relay`, the address it answers on and how many devices
 are paired. A relay keeps only its pairings and its keys in its data
-folder; nothing of a room is created there.
+folder; nothing for teammates is created there.
 
 ## Pair your desktop with it
 
@@ -89,12 +90,12 @@ stands in there and nothing else; `--companion` is refused, because a phone
 has nothing to reach on a relay. The command prints the link and waits for
 two minutes. Paste it into the desktop, either place:
 
-- **Settings → Remote → Relay servers**, then **Add a relay**, and **Pair**.
-  The relay is listed there.
-- **Add a server**. The window says **Added *name* as a relay.** and keeps
-  it as a relay, never as a desk. If no relay is chosen yet it chooses this
-  one; if one is, it leaves that choice alone and points you to
-  Settings › Remote › Relay.
+- **Settings → Connection → Relay servers**, then **Pair a relay**, paste the
+  link, and press **Pair**. The relay is listed there.
+- **Settings → Devices → Add a desk**. The window says **Added *name* as a
+  relay.** and keeps it as a relay, never as a desk. If no relay is chosen yet
+  it chooses this one; if one is, it leaves that choice alone and points you
+  to **Settings → Connection**.
 
 The terminal on the relay says **Paired *name* as relay.**
 
@@ -104,8 +105,13 @@ relay, run `hotline pair --relay --link` instead.
 
 ## Choose it
 
-On the desktop, turn on **Remote access** in **Settings → Remote** and choose
-the relay under **Relay** (relays paired only as relays are marked **Relay**). The row then says **Phones also reach this desk through *name*.**
+In a Space, a server added to the Space in **Settings → Devices** can carry
+connections for the whole Space: open its row in **Settings → Devices** and
+switch on **Relay** (the server needs a public HTTPS address).
+
+For a relay-only server, or a desk outside a Space, turn on **Remote access**
+in **Settings → Connection** and choose the relay under **Relay servers →
+Relay through** (relays paired only as relays are marked **Relay only**).
 
 Phones paired after that get the relay in their QR code. Phones paired
 before pick it up the next time they connect to the desktop directly. A
@@ -120,12 +126,13 @@ is made.
 ## A server you already paired as its owner
 
 If your desktop was paired with a server as its owner only to use its relay,
-and you have no teammates there, Settings → Remote offers, once that server
-is chosen under **Relay**: **Use *name* only as your relay?** **Use only as relay** narrows this desktop's own pairing to
-a relay pairing in place: the desktop stands in again straight away, the
-server leaves your list of desks, and from then on this desktop can't run or
-read anything there. **Keep as desk** changes nothing, and the offer does
-not come back. A server you have teammates on is never offered.
+and you have no teammates there, **Settings → Connection** offers, once that
+server is chosen as a relay: **Use *name* as relay?** **Use as relay** narrows
+this desktop's own pairing to a relay pairing in place: the desktop stands in
+again straight away, the server leaves your list of desks, and from then on
+this desktop can't run or read anything there. **Keep as desk** changes
+nothing, and the offer does not come back. A server you have teammates on is
+never offered.
 
 Nothing narrows a pairing but that button, and the relay pairing can't widen
 itself: to make the desktop an owner again, run `hotline pair` on the
@@ -135,7 +142,7 @@ server.
 
 Measured idle with nothing paired, on an Apple M5 Max (aarch64, macOS 27),
 release build: a relay holds **14 MB** of memory and used under 10 ms of
-CPU in a minute. The same binary running agents on an empty room holds
+CPU in a minute. The same binary running agents on an empty desk holds
 25 MB. Those figures are from a Mac; the footprint on a Raspberry Pi has not
 been measured yet.
 
@@ -164,7 +171,7 @@ sudo systemctl restart hotline
 The log says `capabilities: relay → agents,relay`, and `hotline status` says
 `runs    agents, relay`. Every pairing is kept with its role: the desktops
 paired as relays keep standing in, with no pairing again, and still can't
-reach the server's teammates. The room opens for the first time, as a new
+reach the server's teammates. The desk opens for the first time, as a new
 server: no teammates, no models, no provider keys. Set it up as any
 [new server](/docs/server/install/): add to the unit's `PATH` what teammates
 need, [pair your phone](/docs/server/pair/) and
@@ -172,5 +179,5 @@ need, [pair your phone](/docs/server/pair/) and
 teammates runs `hotline pair` there again and is added as an owner, which
 replaces its relay pairing.
 
-Going back to `relay` leaves the room on disk, unopened and unchanged, and
-keeps every pairing; an owner desktop may still stand in on it.
+Going back to `relay` leaves the desk's data on disk, unopened and unchanged,
+and keeps every pairing; an owner desktop may still stand in on it.

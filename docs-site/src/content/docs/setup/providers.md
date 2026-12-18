@@ -125,20 +125,20 @@ Agent teammate starts on. Change any teammate's model, and its reasoning
 effort, from the **Agent** row at the foot of its conversation's menu (the
 key at the top right of the conversation).
 
-## Use for
+## Use and spending
 
-**Use for → Images** picks what draws when a teammate uses
-`generate_image`, starting on **Automatic**. See
+Under **Use and spending**, **Image model** picks what draws when a teammate
+uses `generate_image`, starting on **Automatic** (or **Off**). See
 [Pictures](/docs/use/images/).
 
-**Calls**, below it, picks how calls run, what hears and speaks on them, and
-the model that answers calls to the desk. See
+How calls run, what hears and speaks on them, and the model that answers calls
+to the desk are under **Settings → Voice**. See
 [Calls and dictation](/docs/use/voice/#set-up-calls).
 
 ## Budgets
 
-**Budgets**, under Calls, shows what paid use has cost today and this
-month, as three budgets:
+Below **Image model**, three budgets show what paid use has cost today and
+this month:
 
 | Budget | Counts |
 | --- | --- |

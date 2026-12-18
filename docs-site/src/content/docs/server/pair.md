@@ -9,7 +9,7 @@ On the server:
 hotline pair
 ```
 
-It finds the server's room by itself. If your account can't read that room,
+It finds the desk's data folder by itself. If your account can't read that folder,
 it stops and prints the exact command to run as the service's user, such as
 `sudo -u hotline HOTLINE_DATA_DIR=/var/lib/hotline/room hotline pair`.
 

@@ -10,8 +10,8 @@ There are three ways to use your voice in Hotline:
 - **A call to a teammate** is a spoken conversation with one teammate. It is
   the same conversation as the chat, so the teammate remembers the call and
   everything it does on the call appears in the chat.
-- **A call to the desk** is a spoken conversation with the whole room. An
-  assistant answers and hands work to teammates by name.
+- **A call to the desk** reaches an assistant for the desk that answers and
+  hands work to teammates by name.
 
 Voice needs no key of its own. It uses the providers you have already
 connected, a speech model the desk downloads, or, on a Mac, the Mac's own
@@ -41,7 +41,8 @@ sits under both, see [Call the desk](#call-the-desk).
 - **On this Mac.** Apple's on-device recognition. It is free and private,
   and nothing you say leaves the Mac. The language model downloads once.
 - **On the desk.** Speech models Hotline downloads once and runs itself, on
-  macOS, Windows, Linux or a server, under **Models on the desk → Set up**.
+  macOS, Windows, Linux or a server, under **Settings → Voice → Voice
+  models** (**Download a model**, or **All models**).
   They are free and private, and they cost nothing against a budget.
 
   | Model | Good for | Download |
@@ -135,8 +136,8 @@ pane. Otherwise it speaks in the desk's voice.
 
 ## Call the desk
 
-The phone in the window's title bar (**Talk to the desk**) calls the whole
-room. An assistant answers in a sentence or two, hands work to your teammates
+The phone in the window's title bar (**Talk to the desk**) calls the
+desk. An assistant answers in a sentence or two, hands work to your teammates
 by name, and tells you when it lands. Use it when you want to start several
 things at once without opening each conversation.
 

@@ -30,4 +30,4 @@ What a teammate is allowed to reach stays at the desk: its folders, tools,
 MCP servers and computer. So do providers and keys. The phone can't widen a
 teammate, and neither can anyone holding it.
 
-Start with [Link a desk](/docs/phone/pair/).
+Start with [Link a Space or desk](/docs/phone/pair/).

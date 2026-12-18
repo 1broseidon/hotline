@@ -272,7 +272,7 @@ Add `--relay` for a relay-only server. Beta can point to a final release
 when there is no newer beta. The choice lasts for one run: repeat the
 command for each Beta update. `hotline update` still follows Stable only.
 
-Back up the room and both binaries first. The installer restarts the service
+Back up the desk's data folder and both binaries first. The installer restarts the service
 and doesn't restore the old binaries if startup fails. If Stable is older
 than your installed beta, wait for it to catch up. Neither track will
 replace a known newer version, even with `--force`. To pin a specific release,
@@ -300,14 +300,14 @@ A server with certificate files of its own (`--tls-cert`) moved below
 The updater downloads the server archive for your architecture, verifies its
 SHA-256 checksum, and replaces only the binaries, `hotline` and the browser's
 `hotline-browser`, with an atomic rename. The
-room, pairings and systemd unit stay untouched. If the unit is running, it
+desk's data folder, pairings and systemd unit stay untouched. If the unit is running, it
 restarts and the updater checks that the desk comes back; a failed start
 restores the previous binary and tries to restart it. A stopped unit stays
 stopped. Without root, the command prints the exact `sudo` command to run;
 `--check` never needs root and never changes the install.
 
-Rollback restores the executable, not room-data changes a newer release may
-have made. Keep an encrypted backup of the room, taken with the service stopped,
+Rollback restores the executable, not data changes a newer release may
+have made. Keep an encrypted backup of the desk's data folder, taken with the service stopped,
 before upgrading or downgrading. If recovery also fails, the updater preserves
 the old binary and prints its backup path; inspect `journalctl -u hotline`
 before recovering manually.
@@ -323,7 +323,7 @@ upgrade, rerun the installer once:
 curl -fsSL https://hotline.dev/install | sh -s -- --server
 ```
 
-It keeps the existing room, pairings and unit. Use `hotline update` after that.
+It keeps the desk's data folder, pairings and unit. Use `hotline update` after that.
 An older binary without `--version` may be reported as `unknown` when its
 running desk's version is not readable; the installer still offers the upgrade.
 
@@ -357,7 +357,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now hotline
 ```
 
-The unit runs as the `hotline` account with the room at
+The unit runs as the `hotline` account with the desk's data folder at
 `/var/lib/hotline/room`. It sets `HOME`, `PATH` and `HOTLINE_DATA_DIR`
 itself and reads no login shell, so add to its `PATH` what your teammates
 need: a Node install for harnesses run through `npx`, for example.
@@ -392,7 +392,7 @@ hotline serve --store file --listen 10.0.0.5:443 --public-url https://203.0.113.
   From 0.53.0-beta.7 the desk picks up a renewed certificate file without a restart. The phone
   trusts the server's key, not its certificate, so rotating certificates
   never breaks a pairing.
-- `--store file` keeps secrets as owner-only files under the room. Encrypt
+- `--store file` keeps secrets as owner-only files in the desk's data folder. Encrypt
   the disk, and its snapshots and backups. `native` uses the OS credential
   store, which a server usually doesn't have.
 
@@ -406,6 +406,6 @@ else the port offers nothing but TLS and a closed door.
 sudo -u "$(systemctl show -p User --value hotline)" HOTLINE_DATA_DIR=/var/lib/hotline/room hotline status
 ```
 
-A fresh room says **No teammate can run yet: connect a model provider**.
+A fresh desk says **No teammate can run yet: connect a model provider**.
 That is expected: [pair your phone](/docs/server/pair/), then
 [connect a model](/docs/server/models/).

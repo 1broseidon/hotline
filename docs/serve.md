@@ -250,7 +250,9 @@ renewal that ARI asked for is exempt from Let's Encrypt's rate limits. A
 window that ends before the certificate began, or opens in the last fifth of
 its life, is set aside for the halfway point; a window is cut short so the
 last fifth stays for retries; and a certificate is never ordered again within
-two hours of its start, whatever the window says. Only Let's Encrypt refusing
+two hours of its start or of when it arrived, whatever the window says. When
+asking for renewal information fails, the window it gave last for the same
+certificate is kept to. Only Let's Encrypt refusing
 the replacement itself makes the desk order again without naming the old
 certificate; a rate limit, an error or an answer that never came counts as a
 failed try. A try that fails is
@@ -258,11 +260,13 @@ tried again after five minutes, then after twice as long each time up to an
 hour, each wait lengthened by a random part of up to half so that many
 servers do not retry together. A `Retry-After` from Let's Encrypt (up to a
 week) is waited out when it is later than that, and the time and the count
-of failures are kept in `renewal.json`, so a restart does not try sooner.
-Asking for renewal information may take 30 seconds, each request a minute
-and a whole try ten minutes; a try that takes longer is stopped, its check
-withdrawn, and counted as failed. An answer larger than a megabyte is
-refused. Meanwhile the desk keeps serving the
+of failures are kept in `renewal.json`, so a restart does not try sooner
+(if that file cannot be written, the log says so). An account that cannot be
+registered counts as a failed try in the same way. Setting up the account or
+asking for renewal information may take 30 seconds, each answer a minute to
+arrive whole, and a whole try ten minutes; a try that takes longer is
+stopped, its check withdrawn, and counted as failed. An answer larger than a
+megabyte is refused. Meanwhile the desk keeps serving the
 certificate it has. It logs one line for each new kind of failure, not for
 each try, and writes it where `hotline status` reads it (see
 [Check on it](#check-on-it)):
@@ -280,9 +284,14 @@ running desk serves, for `hotline status`) and, while tries are failing,
 renamed into place. The desk reads them only as small regular files of its
 own user that no one else can read: a link, another owner or a looser mode is
 treated as no file. A new certificate replaces `certificate.pem` only once it
-has been checked as the desk would serve it: the key matches, it is valid
-now, it names the public URL's host and nothing else, and the chain reads.
-The same check is made of the kept file at start and whenever it changes,
+has been checked as the desk would serve it. Only the certificates in Let's
+Encrypt's answer are taken (an answer with anything else in it, a key above
+all, is refused), and they are kept with the key this desk made for the
+order, no other. The key must go with the first certificate, which must be
+valid now and name the public URL's host and nothing else; the chain must
+lead to a root this machine trusts for that host, as a phone's would; and
+the whole file must be no larger than the 64 KiB the desk reads back.
+The same checks, but for the root, are made of the kept file at start and whenever it changes,
 and one that fails it is as good as none; the desk serves its own and orders
 again. An account saved for another ACME server is never used. Deleting the
 folder while the desk is stopped makes it register a new account and ask for
@@ -301,13 +310,18 @@ adds `AmbientCapabilities=CAP_NET_BIND_SERVICE` to the unit for such a port,
 and that is the only privilege it grants. An ambient capability passes to
 every program the desk runs, which includes every teammate's shell and tool,
 so the desk clears its ambient set before it starts anything: it keeps
-binding the port itself and its children get no capability. If the kernel
-refuses to clear it for any reason but having no ambient capabilities at all
-(Linux before 4.3), or the set is not empty afterwards, the desk stops with
-a sentence saying so rather than start. Releases before 0.53.0-beta.8 do not
-clear it, so the installer grants the capability, and `--tls letsencrypt`,
-only from that release on, and `hotline update` refuses to put an older one
-under a unit that has either. By hand, add the
+binding the port itself and its children get no capability. It then reads
+its ambient set back from `/proc/self/status`: unless that set reads as
+empty (or, on Linux before 4.3, which has none, is not there at all), the
+desk stops with a sentence saying so rather than start. Older releases do not
+clear it. A release that does carries the mark
+`hotline/clears-ambient-capabilities/1` in its binary, and the installer and
+`hotline update` look for it in the release they are about to install:
+without it the release is not given the capability or `--tls letsencrypt`,
+and is refused while systemd's loaded unit, the unit file or any drop-in
+grants an ambient capability or runs `--tls letsencrypt`. To go back to such
+a release, first move the server to a port above 1023 on the release it has,
+then install the older one. By hand, add the
 line under `[Service]` with `sudo systemctl edit --full hotline`. Behind a
 mapping (443 outside, 9443 on the machine) the unit needs no capability.
 
@@ -395,7 +409,7 @@ sudo tee /etc/letsencrypt/renewal-hooks/deploy/hotline >/dev/null <<'HOOK'
 # Copies a new or renewed certificate to where the desk reads it.
 set -eu
 [ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/hotline ] || exit 0
-owner=$(systemctl show -p User --value hotline)
+owner=hotline   # the user the desk runs as, named, never guessed at renewal
 install -d -o "$owner" -m 0700 /var/lib/hotline/tls
 for name in privkey fullchain; do
     install -o "$owner" -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
@@ -418,7 +432,10 @@ The flags are `--tls-cert /var/lib/hotline/tls/fullchain.pem --tls-key
 /var/lib/hotline/tls/privkey.pem`. The hook is run by hand once because
 certbot runs it after a new certificate but not when it keeps one. The desk
 reads copies, not `/etc/letsencrypt/live`, because that folder is root's
-alone.
+alone. The installer makes the desk's account before certbot runs, writes
+that user's name into the hook, and serves the certificate only once that
+user can read the key (`runuser -u USER -- test -r
+/var/lib/hotline/tls/privkey.pem`).
 
 To undo it, take the two flags out of the unit and restart, then delete the
 certificate, the hook and, if the installer wrote it, the timer:
@@ -813,8 +830,9 @@ when it tries next:
 ```
 
 When the service is down it says so and exits 3. While the desk is up but
-does not hold its port yet (another program has it, say) it says so and
-exits 4; the installer waits on that before it lets the previous version go.
+does not hold its port yet (another program has it, say), or does not say
+whether it does, it says so and exits 4; the installer waits on that before
+it lets the previous version go.
 
 `hotline wire <command>` sends one wire command (`docs/wire.md`) on the
 desk seat and prints the result. It reads the params as JSON on stdin,
@@ -843,9 +861,9 @@ script-installed binary at `/usr/local/bin/hotline`. It downloads the server
 archive for this architecture, checks its SHA-256 against the release's
 checksums, and swaps the binary with an atomic rename; no unit or room is
 written. A running unit is restarted and checked, and a failed start restores
-the previous binary. A release older than 0.53.0-beta.8 is refused, with
-nothing changed, for a unit that grants a port below 1024 or runs
-`--tls letsencrypt` (see
+the previous binary. A release whose binary lacks the mark of one that
+clears its ambient capabilities is refused, with nothing changed, for a unit
+that grants any ambient capability or runs `--tls letsencrypt` (see
 [A certificate for a public address](#a-certificate-for-a-public-address)). Rollback restores the executable, not what a newer
 release may have changed in the room, so back the room up first
 (`hotline backup`). Without root

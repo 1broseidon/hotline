@@ -64,6 +64,11 @@ A re-run keeps what the server is: one installed with `--relay` is updated
 only with `--relay`, and one installed without it is never made a relay by
 the installer. Each says so and stops before changing anything.
 
+A re-run keeps the previous version and its unit until the new desk holds its
+port. If any step fails, or the run is stopped, it puts both back and checks
+that the previous desk listens again; if it cannot, it says plainly that the
+server is not restored and what to run.
+
 ## A browser for teammates
 
 A teammate without a computer can have a web browser of its own on the
@@ -147,8 +152,9 @@ failed and what to check:
 
 The desk binds port 443 as an ordinary user: the installer grants its unit
 that one capability (`CAP_NET_BIND_SERVICE`), and the desk passes it to none
-of the programs it runs. Only 0.53.0-beta.8 and later do that, so the
-installer and `hotline update` refuse to put an older release on port 443.
+of the programs it runs. Older releases do not, so the installer and
+`hotline update` refuse to put one on port 443; to go back to one, first move
+the server to a port above 1023.
 Teammates' tools run as the desk's user all the same, so they can read the
 certificate's private key; give such a server only teammates you would trust
 with it. Behind a provider that maps port 443 to another

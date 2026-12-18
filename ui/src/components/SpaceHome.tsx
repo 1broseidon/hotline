@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { LOCAL_DESK, type Desk, wireFor } from "../desks";
+import { allDesks, LOCAL_DESK, type Desk, wireFor } from "../desks";
 import { memberKind, memberSeat, type SpaceList } from "../spaces";
 import type { HomePlan, HomeStatus } from "../generated/contract";
 import { visibleWords } from "./deskWords";
@@ -17,16 +17,26 @@ const CHANGED = "A desk changed. Reopen Devices to review the move.";
 
 /** The user opens a particular server in this window. A different Space
  * can be active in chat. Check both admissions before sharing even names. */
-async function approval(plan: HomePlan, current: () => boolean) {
+async function approval(list: SpaceList, plan: HomePlan, current: () => boolean) {
 	const id = plan.to.desk;
-	const server = wireFor(id);
+	const seat = () => {
+		const desks = allDesks();
+		const member = list.desks.find((d) => !d.self && d.deskId === id && memberKind(list, d) === "server");
+		if (!current() || !member || memberSeat(list.desks, member, desks) !== id
+			|| !desks.some((d) => d.id === id && d.state === "open")) throw new Error(CHANGED);
+		const wire = wireFor(id);
+		// Only a desktop owner has this capability on a remote wire.
+		if (!wire.can("deskInvitations")) throw new Error(DENIED);
+		return wire;
+	};
+	const server = seat();
 	const view = await server.command("spaces.computers", {});
-	if (!current() || server !== wireFor(id) || view?.here !== id || view.root !== plan.root || view.home !== plan.from.desk
+	if (server !== seat() || view?.here !== id || view.root !== plan.root || view.home !== plan.from.desk
 		|| ![plan.from, plan.to].every((p) => view.hosts.some((h) => h.id === p.desk && h.admission === p.admission))) {
 		throw new Error(CHANGED);
 	}
 	const token = await server.command("spaces.allowHome", { plan });
-	if (!current() || server !== wireFor(id) || !token) throw new Error(CHANGED);
+	if (server !== seat() || !token) throw new Error(CHANGED);
 	return token;
 }
 
@@ -95,10 +105,10 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 	const cancel = () => {
 		void run("Discarding the copy…", () => local.command("spaces.cancelHome", { transfer: plan.id }));
 	};
+	const needsOwner = status.phase === "ready" || (committed && error === DENIED);
 	const save = () => {
 		void run("Confirming the handoff…", async (current) => {
-			const needsOwner = status.phase === "ready" || (committed && error === DENIED);
-			if (needsOwner && await approval(plan, current) !== "staged") throw new Error(CHANGED);
+			if (needsOwner && await approval(list, plan, current) !== "staged") throw new Error(CHANGED);
 			if (!current()) return;
 			return local.command("spaces.finishHome", { transfer: plan.id, resumeBackground: approved });
 		});
@@ -121,12 +131,12 @@ export function SpaceHome({ list, desks, nameOf }: Props) {
 					<Footnote>Reconnect agents on the server.{plan.schedules > 0 ? " Calendar schedules use the server’s time zone." : ""}</Footnote>
 					{consent && <SwitchRow title="Resume background work" detail={["Required to move", plan.background > 0 && count(plan.background, "teammate"), plan.schedules > 0 && count(plan.schedules, "schedule")].filter(Boolean).join(" · ")} disabled={busy} checked={approved} onChange={setApproved} />}
 				</>}
-			{!owner && !committed && <Footnote>Open the server as an owner in this window.</Footnote>}
+			{!owner && needsOwner && <Footnote>Open the server as an owner in this window.</Footnote>}
 			<div className="set-row set-ask">
 				<RowText title={committed ? "Confirm handoff" : "Copy verified"} />
 				<span className="set-end">
 					{!committed && <button type="button" className="set-key set-key-inline" disabled={busy} onClick={cancel}>Cancel</button>}
-					<PrimaryButton disabled={busy || !list.comms || (!owner && !committed) || (consent && !approved)} onClick={save}>
+					<PrimaryButton disabled={busy || !list.comms || (!owner && needsOwner) || (consent && !approved)} onClick={save}>
 						{committed ? "Resume" : "Move teammates"}
 					</PrimaryButton>
 				</span>

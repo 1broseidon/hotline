@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type Desk, wireFor } from "../desks";
+import { allDesks, type Desk, useDesks, wireFor } from "../desks";
 import { memberKind, memberSeat, type SpaceList, useSpaceDesks, useSpaceMembers } from "../spaces";
 import type { HomePlan, HomeStatus, MoveAction, ScheduledJob } from "../generated/contract";
 import { calendarWords } from "../jobRuns";
@@ -29,10 +29,23 @@ function request(id: string, action: MoveAction) {
 	return line.command("spaces.move", { action });
 }
 
-async function approve(id: string, plan: HomePlan) {
+// Re-resolve after each await. A new pairing can occupy an id before
+// React has had a chance to unmount the old move.
+function openSeat(list: SpaceList, desk: Member) {
+	const desks = allDesks();
+	const id = memberSeat(list.desks, desk, desks);
+	if (!id || !desks.some((row) => row.id === id && (row.kind === "local" || row.state === "open"))) {
+		throw new Error("A desk changed. Review the move again.");
+	}
+	return id;
+}
+
+async function approve(list: SpaceList, desk: Member, plan: HomePlan) {
+	const id = openSeat(list, desk);
 	const wire = wireFor(id);
+	if (!wire.can("teammateMove")) throw new Error("Update both desks before moving a teammate.");
 	const view = await wire.command("spaces.computers", {});
-	if (wireFor(id) !== wire || view.here !== plan.to.desk || view.root !== plan.root
+	if (wireFor(openSeat(list, desk)) !== wire || view.here !== plan.to.desk || view.root !== plan.root
 		|| ![plan.from, plan.to].every((pin) => view.hosts.some((host) => host.id === pin.desk && host.admission === pin.admission))) {
 		throw new Error("A desk changed. Review the move again.");
 	}
@@ -50,9 +63,11 @@ export function PendingMove({ source, list }: { source: string; list: SpaceList 
 	const [status, setStatus] = useState<HomeStatus>();
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const desks = useSpaceDesks();
+	const desks = useDesks();
+	const origin = list.desks.find((d) => memberSeat(list.desks, d, desks) === source);
 	useEffect(() => {
 		let current = true;
+		if (!origin) return;
 		const wire = wireFor(source);
 		const check = () => {
 			if (!wire.can("teammateMove") || busy) return;
@@ -63,28 +78,27 @@ export function PendingMove({ source, list }: { source: string; list: SpaceList 
 		const off = wire.onConnection((state) => { if (state === "open") check(); });
 		const timer = setInterval(check, 4000);
 		return () => { current = false; off(); clearInterval(timer); };
-	}, [source, busy]);
-	if (!status || !pending(status) || !status.plan || status.plan.selection?.space !== list.space.id) return null;
+	}, [source, busy, origin]);
+	if (!origin || !status || !pending(status) || !status.plan || status.plan.selection?.space !== list.space.id) return null;
 	const plan = status.plan;
-	const dest = list.desks.find((d) => d.deskId === plan.to.desk);
+	const dest = list.desks.find((d) => d.deskId === plan.to.desk && memberSeat(list.desks, d, desks) !== null);
 	const committed = status.phase === "committed";
 	const run = async () => {
 		setBusy(true);
 		setError("");
 		try {
-			const at = dest ? memberSeat(list.desks, dest, desks) : null;
-			if (committed && at) {
-				const target = await request(at, { step: "status" });
+			if (committed && dest) {
+				const target = await request(openSeat(list, dest), { step: "status" });
 				// An earlier receipt may already be archived behind another move.
-				if (typeof target !== "string" && "phase" in target && target.plan?.id === plan.id && target.phase === "preparing") await approve(at, plan);
+				if (typeof target !== "string" && "phase" in target && target.plan?.id === plan.id && target.phase === "preparing") await approve(list, dest, plan);
 			}
-			await request(source, { step: committed ? "resume" : "cancel", transfer: plan.id });
+			await request(openSeat(list, origin), { step: committed ? "resume" : "cancel", transfer: plan.id });
 			setStatus(undefined);
 		} catch (e) { setError(errorWords(e)); } finally { setBusy(false); }
 	};
 	return <>
 		<Row whole title={`Move ${plan.teammates.map(visibleWords).join(", ")}`} detail={committed ? "The old copy has stopped. Resume this move on the same two desks." : "Discard this unfinished copy and review the move again."}>
-			<TextKey disabled={busy || !dest} onClick={() => void run()}>{committed ? "Resume" : "Discard"}</TextKey>
+			<TextKey disabled={busy || (committed && !dest)} onClick={() => void run()}>{committed ? "Resume" : "Discard"}</TextKey>
 		</Row>
 		{error && <Refusal message={error} />}
 	</>;
@@ -95,7 +109,7 @@ export function MoveTeammate({ picked, close }: { picked: Picked; close(): void 
 	const desks = useSpaceDesks();
 	const source = list?.desks.find((d) => memberSeat(list.desks, d, desks) === picked.source);
 	if (!list || !source) return <Unavailable close={close} />;
-	const identity = JSON.stringify([list.space.id, list.comms, list.records.map((r) => r.sig).sort(), desks.map((d) => [d.id, d.state, d.origin])]);
+	const identity = JSON.stringify([list.space.id, list.comms, list.records.map((r) => r.sig).sort(), desks.map((d) => [d.id, d.key, d.state, d.origin])]);
 	return <Review key={identity} list={list} source={source} desks={desks} picked={picked} close={close} />;
 }
 
@@ -138,7 +152,8 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 				|| answer.selection.running.some((j) => !answer.selection?.ids.includes(j.personaId) || j.pausedOnMove || j.dispatching !== undefined || j.endedAt !== undefined)
 				|| answer.from.desk !== source.deskId || answer.to.desk !== dest.deskId || answer.selection.resume !== resume
 				|| JSON.stringify(answer.selection.ids) !== JSON.stringify((JSON.parse(ids) as string[]).sort())) throw new Error("The move changed. Review it again.");
-			const agents = await wireFor(memberSeat(list.desks, dest, desks) ?? "").command("backends.list", {});
+			if (!current) return;
+			const agents = await wireFor(openSeat(list, dest)).command("backends.list", {});
 			if (!current) return;
 			const absent = answer.selection.agents.find((id) => !agents.some((agent) => agent.id === id && !agent.unavailable));
 			if (absent) setMissing(`${visibleWords(absent)} isn’t installed on ${title(list, dest)}. Install it there first.`);
@@ -146,7 +161,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 		};
 		void read().catch((e) => { if (current) setError(errorWords(e)); });
 		return () => { current = false; };
-	}, [picked.source, dest, source.deskId, ids, resume, list, desks]);
+	}, [picked.source, dest, source.deskId, ids, resume, list]);
 	const from = title(list, source);
 	const to = dest ? title(list, dest) : "";
 	const who = plan ? plan.teammates.map(visibleWords).join(", ") : visibleWords(picked.name);
@@ -156,9 +171,9 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 		if (!plan || !dest || missing || busy || !plan.selection || JSON.stringify(plan.selection.ids) !== JSON.stringify((JSON.parse(ids) as string[]).sort()) || plan.selection.resume !== resume || plan.to.desk !== dest.deskId) return;
 		setBusy(true);
 		try {
-			const permit = await approve(seat(dest), plan);
+			const permit = await approve(list, dest, plan);
 			if (!live.current || typeof permit !== "string") throw new Error("Review the move again.");
-			await request(picked.source, { step: "start", plan, permit });
+			await request(openSeat(list, source), { step: "start", plan, permit });
 			close();
 		} catch (e) {
 			setPlan(undefined);

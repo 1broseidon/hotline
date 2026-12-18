@@ -93,7 +93,11 @@ list (`docs/wire.md`, The member list). Its one key opens every desk of
 the Space, including a desk added later, with no pairing on that desk.
 
 - A desk says `spaceMembers` in the phone owner's hello when it keeps a
-  list. The phone asks `spaces.members {}` after the hello. The answer is
+  list, and `spaceMembersPush` when it supports live `ViewName::SpaceMembers`
+  subscriptions. The phone asks `spaces.members {}` after the hello (or
+  subscribes to `{"sub":{"view":"spaceMembers"}}`). `SpaceMembersAnswer`
+  carries an optional signed `snapshot` (`SpaceSnapshot` v2) alongside the
+  v1 `records` projection for Beta 5–8 phones. The answer is
   `null` on a desk with no list.
 - The phone reads; it signs and forwards nothing. `spaces.remove`,
   `spaces.set_comms` and `spaces.leave` are refused on its seat.

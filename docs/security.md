@@ -2791,7 +2791,7 @@ it lets a colleague use another's tools.
   the authenticated refusal. Every frame on the channel is answered by
   `wire::federation` under `Seat::Link`, through `Seat::permits`: a ping and
   `federation.roster`, `federation.deliver`, `federation.unlink`,
-  `federation.members`, `federation.mcp` and `federation.ask_comms`
+  `federation.members` and `federation.mcp`
   for the desk the channel proved. Every other command and every subscription is
   `forbidden`, and the desk and owner seats may not send a federation
   command.
@@ -2852,7 +2852,7 @@ it lets a colleague use another's tools.
   its next refusal or dial
   (`an_old_link_whose_always_could_not_be_ended_is_kept_and_its_desk_inherits_nothing`). Every item in flight with that desk closes on this desk: kept
   here waiting for it, held for its cards, unread, later or taken.
-  `desks.take_messages` off is the brake short of unlinking, in both
+  Space-wide `spaces.set_comms false` is the brake short of unlinking, in both
   directions ([Allow cross-desk communications](#allow-cross-desk-communications-051)):
   nothing goes to that desk and everything from it is refused at the door,
   its cards come down and are not raised again, and what is held and every
@@ -2979,7 +2979,17 @@ switch.
   (0.50.x) is now off both ways. `askedAt`, `declinedAt` and `asking` are
   absent on every older record, and an older build reading a newer record
   leaves them out.
-- **Grant source:** `desks.take_messages` and `desks.answer_comms`, from the
+- **Spaces simplification (Q1):** per-link `paused` / `asked_at` /
+  `declined_at`, `desks.take_messages`, `desks.answer_comms`, and
+  `federation.ask_comms` were removed in favor of the single Space-wide
+  `comms` switch (`spaces.set_comms`, stored in `SpaceSnapshot` v2 and
+  projected to v1 for older phones). Legacy `desk_link` events with those
+  fields still deserialize cleanly, and boot migration keeps `comms = false`
+  only if every legacy Space link was paused. Within a Space, cross-desk
+  messages use `asks_the_person` escalation rather than unconditional
+  first-contact cards.
+- **Grant source (historical note, replaced by `spaces.set_comms`):**
+  previously `desks.take_messages` and `desks.answer_comms`, from the
   desk itself or an owner seat (`Seat::permits`); a companion phone and a
   linked desk are refused before anything runs. Each desk's side is set
   only on that desk: a window that sets both sides does so over the owner
@@ -4069,7 +4079,10 @@ one capability with its own authority, enforcement and limits.
 - **Membership needs the joiner's own act.** A desk joins a list only in
   the sealed channel of a link its own person just made, or in the two
   steps of a conversion sent over the owner pairing it already has
-  (`spaces.convert_proof`, then `spaces.tie`), on its own proof: a
+  (`spaces.convert`, `spaces.convert_proof`, and `spaces.tie` were removed in
+  the Spaces simplification; pre-list confirmed links backed by owner grants
+  auto-promote on authenticated connect). Previously a desk joined via the two
+  steps of a conversion sent over its owner pairing, on its own proof: a
   signature by its signing key over the Space's id and both Noise keys. A
   record naming a desk that arrives any other way puts that desk in
   nothing. A conversion takes only a pair that has both a confirmed link
@@ -4097,8 +4110,8 @@ one capability with its own authority, enforcement and limits.
   items, and its push target, at once. A window's older owner pairing is
   tied to the member (`Grant.member`) by both ways of adding a desk, and
   ends with it: the desk that adds another by a link ties it in the link's
-  prelude, a conversion in `spaces.tie`, and two desks a third desk
-  converted tie each other's when their own link opens. The desk that
+  prelude, and two desks a third desk
+  previously converted tie each other's when their own link opens. The desk that
   removes a member also forgets its own window's pairing with it
   (`desks.json`). A desk that sees its own key removed leaves the Space on
   the spot: every grant the Space gave is dropped, the remover's included,
@@ -4360,10 +4373,8 @@ one capability with its own authority, enforcement and limits.
   a relay-only server has no `/v2`, `/v2/computer/…` or `/v2/link` at all,
   and its Remote holds no room (`agents` is `None`), so nothing it answers
   can reach one; its pairing makes relay grants only.
-  `remote.become_relay` is the one way a grant changes role over the wire:
-  its handler (`Remote::become_relay`) takes the device id from the caller's
-  authenticated handshake, never from params, moves only an owner grant to
-  `relayGrants` and cancels the device's token as `revoke` does. A desktop
+  (`remote.become_relay` was removed in the Spaces simplification; relay
+  servers are paired directly as relay grants.) A desktop
   keeps a server paired as a relay in `relays.json`, never `desks.json`, so
   an older window neither lists it as a desk nor dials its `/v2`; a
   `role_not_permitted` answer is `OpenError::NotPermitted`, which never

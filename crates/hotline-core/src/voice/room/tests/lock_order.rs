@@ -2,8 +2,12 @@ use super::*;
 use crate::contract::ThreadId;
 use std::sync::mpsc as std_mpsc;
 
-/// How long the two sides have to finish before the test calls it a hang.
+/// How long the starts may go without one finishing before the test calls
+/// it a hang. Starts that are still finishing are slow, not stuck: a busy
+/// Windows runner takes ten seconds or more for all of them.
 const HANG: Duration = Duration::from_secs(10);
+/// The longest the starts are given in all, however steadily they finish.
+const LONGEST: Duration = Duration::from_mins(2);
 /// How many calls are started, each replacing the one before.
 const STARTS: usize = 300;
 
@@ -72,6 +76,7 @@ fn started_while_the_room_asks(starters: usize, desk_ends_turns: bool) {
             .unwrap();
     }
     let listened = Arc::new(AtomicUsize::new(0));
+    let made = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let asks = Arc::new(AtomicUsize::new(0));
     let (done, finished) = std_mpsc::channel::<(&'static str, usize)>();
@@ -95,12 +100,13 @@ fn started_while_the_room_asks(starters: usize, desk_ends_turns: bool) {
     };
     let starting: Vec<_> = (0..starters)
         .map(|_| {
-            let (calls, desk, persona, done, listened) = (
+            let (calls, desk, persona, done, listened, made) = (
                 calls.clone(),
                 desk.clone(),
                 persona.clone(),
                 done.clone(),
                 listened.clone(),
+                made.clone(),
             );
             let handle = runtime.handle().clone();
             std::thread::spawn(move || {
@@ -125,6 +131,7 @@ fn started_while_the_room_asks(starters: usize, desk_ends_turns: bool) {
                     if started.unwrap().endpoint {
                         listened.fetch_add(1, Ordering::SeqCst);
                     }
+                    made.fetch_add(1, Ordering::SeqCst);
                 }
                 let _ = done.send(("started", STARTS));
             })
@@ -132,10 +139,28 @@ fn started_while_the_room_asks(starters: usize, desk_ends_turns: bool) {
         .collect();
     drop(done);
 
-    let deadline = Instant::now() + HANG;
-    let started: Result<Vec<_>, _> = (0..starters)
-        .map(|_| finished.recv_timeout(deadline.saturating_duration_since(Instant::now())))
-        .collect();
+    // Waited on for as long as starts keep finishing: only [`HANG`] with
+    // none finished, or [`LONGEST`] in all, is a hang.
+    let ceiling = Instant::now() + LONGEST;
+    let mut last = (0, Instant::now());
+    let mut sides = Vec::new();
+    let started: Result<Vec<_>, ()> = loop {
+        if sides.len() == starters {
+            break Ok(sides);
+        }
+        match finished.recv_timeout(Duration::from_millis(250)) {
+            Ok(side) => sides.push(side),
+            Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                let so_far = made.load(Ordering::SeqCst);
+                if so_far != last.0 {
+                    last = (so_far, Instant::now());
+                } else if last.1.elapsed() >= HANG || Instant::now() >= ceiling {
+                    break Err(());
+                }
+            }
+            Err(std_mpsc::RecvTimeoutError::Disconnected) => break Err(()),
+        }
+    };
     // On a hang, whether the room is still asking tells two sides waiting
     // on each other from one side kept out by the other.
     let asking = started.is_err().then(|| {
@@ -151,9 +176,13 @@ fn started_while_the_room_asks(starters: usize, desk_ends_turns: bool) {
         runtime.shutdown_background();
         let (before, more) = asking.unwrap_or_default();
         panic!(
-            "starting calls and asking about them waited on each other for {}s: \
-             the room asked {before} times, and {more} more in the next second",
+            "starting calls and asking about them waited on each other: {} of {} \
+             started, none in the last {}s or past {}s in all; the room asked \
+             {before} times, and {more} more in the next second",
+            made.load(Ordering::SeqCst),
+            STARTS * starters,
             HANG.as_secs(),
+            LONGEST.as_secs(),
         );
     };
     assert!(started.iter().all(|side| *side == ("started", STARTS)));

@@ -29,10 +29,14 @@ async fn restart_as(desk: Linked, linked_with: &[&str], generation: u32) -> Link
         .trim_start_matches("https://")
         .parse()
         .unwrap();
-    remote.configure(false, network::ALL).await.unwrap();
+    // Its links end before its Remote does: a link still open as Remote
+    // turned off would carry the roster that says it can be dialled
+    // nowhere, and the desk that heard it would rightly only wait to be
+    // dialled from then on (as `sleep_and_wake`).
     for other in linked_with {
         room.links().forget(other);
     }
+    remote.configure(false, network::ALL).await.unwrap();
     drop((remote, room));
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_reuseaddr(true).unwrap();

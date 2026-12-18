@@ -74,6 +74,9 @@ struct Live {
     /// Which row started it: only that row's list may keep, replace or
     /// remove it.
     row: Row,
+    /// The key it dials the desk under: a row is published with this
+    /// bridge's origin and token only while the row's key is this one.
+    key: String,
 }
 
 /// How long launch waits on one desk's bridge before listing it unreachable.
@@ -387,6 +390,7 @@ impl Host {
                     error: Some(error),
                     generation,
                     row,
+                    key: desk.desk_key.clone(),
                 };
                 if self.place(desk, live, false) {
                     self.retry(desk.clone(), row, generation);
@@ -459,6 +463,7 @@ impl Host {
             error: None,
             generation,
             row,
+            key: desk.desk_key.clone(),
         };
         if !self.place(desk, live, replacing) {
             return false;
@@ -579,13 +584,19 @@ impl Host {
             "token": self.local.1,
         })];
         let bridges = self.lock_bridges();
+        // Each row with the bridge its own list started, under its own key.
+        let of = |desk: &PairedDesk, row: Row| {
+            bridges
+                .get(&desk.desk_id)
+                .filter(|live| live.row == row && live.key == desk.desk_key)
+        };
         for desk in self
             .paired
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
-            desks.push(remote_entry(desk, bridges.get(&desk.desk_id)));
+            desks.push(remote_entry(desk, of(desk, Row::Paired)));
         }
         for desk in self
             .members
@@ -593,7 +604,7 @@ impl Host {
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
-            desks.push(remote_entry(desk, bridges.get(&desk.desk_id)));
+            desks.push(remote_entry(desk, of(desk, Row::Member)));
         }
         desks.extend(extra(std::env::var("HOTLINE_EXTRA_DESKS").ok().as_deref()));
         Value::Array(desks)
@@ -702,6 +713,14 @@ impl Host {
             if bridges.get(id).is_some_and(|live| live.row == Row::Member) {
                 bridges.remove(id);
             }
+        }
+        // A bridge to this id under another key is to another desk: it goes
+        // now, under the same hold, before the new key is ever listed.
+        if bridges
+            .get(&desk.desk_id)
+            .is_some_and(|live| live.key != desk.desk_key)
+        {
+            bridges.remove(&desk.desk_id);
         }
         Ok(())
     }
@@ -870,6 +889,8 @@ impl Host {
 /// endpoint yet: the window shows it unreachable, with the reason, and
 /// dials nothing until the list names one.
 fn remote_entry(desk: &PairedDesk, live: Option<&Live>) -> Value {
+    // A bridge opened under another key reaches another desk: none of it is this row's.
+    let live = live.filter(|live| live.key == desk.desk_key);
     let bridge = live.and_then(|live| live.bridge.as_ref());
     let mut entry = json!({
         "id": desk.desk_id,
@@ -1291,6 +1312,7 @@ mod tests {
             error: None,
             generation: 1,
             row: Row::Paired,
+            key: "k".into(),
         };
         assert!(host.place(&desk(), behind, false));
         let listed = host.listed();
@@ -1313,6 +1335,7 @@ mod tests {
             error: Some("The keychain is locked.".into()),
             generation: 3,
             row: Row::Paired,
+            key: "k".into(),
         };
         let entry = remote_entry(&desk(), Some(&failed));
         assert_eq!(entry["id"], "d1");
@@ -1330,6 +1353,7 @@ mod tests {
             error: Some("down".into()),
             generation,
             row: Row::Paired,
+            key: "k".into(),
         }
     }
 
@@ -1411,6 +1435,7 @@ mod tests {
     fn member_live(generation: u64) -> Live {
         Live {
             row: Row::Member,
+            key: "mk".into(),
             ..unreachable_live(generation)
         }
     }
@@ -1507,6 +1532,64 @@ mod tests {
         let (_, new) = host.reconcile(vec![member(), twin]);
         assert!(new.is_empty());
         assert!(host.members.lock().unwrap().is_empty());
+    }
+
+    /// Pairing a desk's id again under another key detaches the old key's
+    /// bridge under the same hold: neither before the new key's bridge
+    /// starts, nor after its save fails, is the new key listed with the old
+    /// bridge's origin and token. A bridge left under another key by any
+    /// other path is not published with the row either.
+    #[tokio::test]
+    async fn a_desk_paired_again_under_another_key_is_never_listed_with_the_old_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        host.paired.lock().unwrap().push(desk());
+        let old = Bridge::start(&desk()).await.unwrap();
+        let (origin, token) = (old.origin.clone(), old.token.clone());
+        let live = |bridge| Live {
+            bridge: Some(bridge),
+            state: State::Open,
+            error: None,
+            generation: 1,
+            row: Row::Paired,
+            key: "k".into(),
+        };
+        assert!(host.place(&desk(), live(old), false));
+        let entry = |host: &Host| {
+            host.listed()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == "d1")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(entry(&host)["origin"], origin.as_str());
+        let again = PairedDesk {
+            desk_key: "k2".into(),
+            ..desk()
+        };
+        // Kept, its bridge not started yet.
+        host.keep_paired(&again).unwrap();
+        let now = entry(&host);
+        assert_eq!(now["key"], "k2");
+        assert_eq!(
+            (now["origin"].as_str(), now["token"].as_str()),
+            (Some(""), Some(""))
+        );
+        assert!(!host.lock_bridges().contains_key("d1"));
+        // Its save fails: the start never comes, and the row still has none of the old bridge.
+        std::fs::create_dir(dir.path().join(REGISTRY)).unwrap();
+        assert!(host.save().is_err());
+        let failed = entry(&host);
+        assert_eq!(failed["key"], "k2");
+        assert_ne!(failed["token"], token.as_str());
+        assert_eq!(failed["origin"], "");
+        // However a bridge under the old key came to be there, the row does not take it.
+        let stray = Bridge::start(&desk()).await.unwrap();
+        host.lock_bridges().insert("d1".into(), live(stray));
+        assert_eq!(entry(&host)["origin"], "");
+        assert_eq!(entry(&host)["token"], "");
     }
 
     /// Each remote row names the key it opens its desk under, so the window
@@ -1676,6 +1759,7 @@ mod tests {
                 error: None,
                 generation: 3,
                 row: Row::Paired,
+                key: "k".into(),
             },
         );
         host.save().unwrap();

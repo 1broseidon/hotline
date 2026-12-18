@@ -224,7 +224,9 @@ Choose 1, 2 or 3 [1]:
 
 An answer that is not 1, 2 or 3 is asked once more and then stops the
 install before anything changes. Without a terminal the address decides, or
-`--reach direct`, `--reach proxy` or `--reach private` says.
+`--reach direct`, `--reach proxy` or `--reach private` says. `--letsencrypt`
+with a tunnel or proxy, or this network only, chosen by flag or answer, stops
+the install before anything changes.
 
 - **Directly.** The desk listens on port 443 (9443 when something on the
   machine has 443, or for a release without the mark below), and on 443 the
@@ -235,18 +237,25 @@ install before anything changes. Without a terminal the address decides, or
 - **Through a tunnel or reverse proxy.** The installer asks for the public
   `https://` address the tunnel or proxy serves, read as strictly as
   `--public-url`, and that goes into the unit and the pairing QR. The desk
-  listens on `127.0.0.1:9443`, which only a tunnel or proxy on the same
-  machine reaches (give the machine's own address for one on another
-  machine), with its own certificate: `--tls self`. No certificate is
-  requested and no port needs opening. It ends by saying to point the tunnel
-  or proxy at `https://127.0.0.1:9443`: it must connect over HTTPS, since
-  the desk listens only with TLS, and accept the server's own certificate.
-  The phone trusts the desk's key, not that certificate, so this costs no
-  trust (see [Public Cloudflare tunnels](#public-cloudflare-tunnels)).
+  listens on `127.0.0.1:9443` with its own certificate (`--tls self`):
+  loopback, which the internet cannot reach, though other programs on the
+  machine can. No certificate is requested and no port needs opening. It
+  ends by saying to point the tunnel or proxy at `https://127.0.0.1:9443`:
+  it must connect over HTTPS, since the desk listens only with TLS, and on
+  that loopback origin accept the server's own certificate. For a proxy on
+  another machine, give this machine's own address: then only the proxy's
+  machine should reach that port, and the proxy should trust the server's
+  own certificate rather than skip the check, which is what the installer
+  says at the end. Either way the proxy cannot read or impersonate the
+  desk, since the phone checks the desk's own key, but it sees who connects
+  and when, and can cut the connection (see
+  [Public Cloudflare tunnels](#public-cloudflare-tunnels)).
 - **Only on this network or over a VPN.** The installer says that phones and
   other desks will reach the server at that address only on this network or
   over a VPN into it, and the server keeps its own certificate, which phones
-  there accept.
+  there accept. `--reach private` chooses only the certificate and those
+  words: it binds and firewalls nothing, and a public URL served with the
+  server's own certificate is still refused by an iPhone.
 
 A re-run never asks, and keeps how the server is reached; `--reach` is for a
 first install only. An installed server changes with `--listen`,
@@ -641,8 +650,10 @@ is an alternative when every hostname in the zone should redirect.
 The match excludes HTTPS, so secure WebSocket upgrades are not redirected.
 Keep the tunnel's origin connection pointed at the desk's **HTTPS** listener.
 The installer's tunnel answer sets the desk up for this: on `127.0.0.1:9443`
-with its own certificate, which the tunnel must accept (`noTLSVerify: true`
-in cloudflared's `originRequest`).
+with its own certificate, which cloudflared on the same machine must accept
+(`noTLSVerify: true` in its `originRequest`, for that loopback origin only).
+A cloudflared on another machine should verify the desk's certificate
+instead, and be the only machine that reaches its port.
 Do not add an origin redirect based on client-supplied forwarding headers.
 
 After deployment, check both the root and a path with a query:
@@ -878,6 +889,9 @@ hotline update --check                   # the installed and available versions
 sudo hotline update                      # the latest server release
 sudo hotline update --version X.Y.Z      # a chosen one, a downgrade included
 ```
+
+A server with certificate files of its own (`--tls-cert`) moved below
+0.53.0-beta.7 needs a restart after each renewal.
 
 `hotline update` (`crates/hotline-cli/src/update.rs`) is only for the
 script-installed binary at `/usr/local/bin/hotline`. It downloads the server

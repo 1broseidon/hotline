@@ -142,7 +142,9 @@ Choose 1, 2 or 3 [1]:
 
 Enter takes the answer the address suggests: 1 for a public IP address or
 hostname, 3 for a private one. Without a terminal the address decides, or
-pass `--reach direct`, `--reach proxy` or `--reach private`.
+pass `--reach direct`, `--reach proxy` or `--reach private`. `--letsencrypt`
+is only for the first; with either other answer the installer stops before
+changing anything.
 
 - **Directly**: the server listens on port 443 and offers to get its own
   [certificate from Let's Encrypt](#a-certificate-for-a-public-address). A
@@ -150,16 +152,22 @@ pass `--reach direct`, `--reach proxy` or `--reach private`.
   or hostname.
 - **Through a tunnel or reverse proxy**: the installer asks for the public
   `https://` address the tunnel or proxy serves, which goes into the pairing
-  QR. The desk listens on `127.0.0.1:9443`, where only a tunnel or proxy on
-  the same machine reaches it (for one on another machine, give the
-  machine's own address), with its own certificate. No certificate is
-  requested and no port needs opening. Point the tunnel or proxy at
-  `https://127.0.0.1:9443`: it must connect over HTTPS and accept the
-  server's own certificate (for Cloudflare Tunnel, `noTLSVerify: true`). The
-  phone trusts the server's key, not that certificate.
+  QR. The desk listens on `127.0.0.1:9443` with its own certificate:
+  loopback, which the internet cannot reach, though other programs on the
+  machine can. No certificate is requested and no port needs opening. Point
+  the tunnel or proxy at `https://127.0.0.1:9443`: it must connect over HTTPS
+  and accept the server's own certificate (for Cloudflare Tunnel,
+  `noTLSVerify: true`, for that loopback origin only). For a proxy on another
+  machine, give this machine's own address, let only the proxy's machine
+  reach that port, and have the proxy trust the server's own certificate
+  rather than skip the check. The proxy cannot read or impersonate the desk,
+  since the phone checks the desk's own key, but it sees who connects and
+  when, and can cut the connection.
 - **Only on this network or over a VPN**: the installer says the address
   works only there, and the server keeps its own certificate, which phones
-  there accept.
+  there accept. `--reach private` chooses only the certificate and those
+  words: it binds and firewalls nothing, and an iPhone still refuses a
+  public URL served with the server's own certificate.
 
 A re-run never asks, and keeps how the server is reached. `--reach` is for a
 first install; an installed server changes with `--listen`, `--public-url`,
@@ -285,6 +293,9 @@ To choose a particular release, including an intentional downgrade:
 ```sh
 sudo /usr/local/bin/hotline update --version X.Y.Z
 ```
+
+A server with certificate files of its own (`--tls-cert`) moved below
+0.53.0-beta.7 needs a restart after each renewal.
 
 The updater downloads the server archive for your architecture, verifies its
 SHA-256 checksum, and replaces only the binaries, `hotline` and the browser's

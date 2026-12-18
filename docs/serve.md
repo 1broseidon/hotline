@@ -457,9 +457,9 @@ done
 ```
 
 From 0.53.0-beta.7 the desk serves the renewed files to its next connection
-without a restart; an older release reads them only when it starts, so on
-one the hook must also run `systemctl restart hotline`, and so must you after
-`hotline update --version` to such a release. `sudo certbot renew --dry-run`
+without a restart; an older release reads them only when it starts, so a
+server on one, installed so or moved there with `hotline update --version`,
+needs the hook to run `systemctl restart hotline` too. `sudo certbot renew --dry-run`
 tries a renewal against Let's Encrypt's staging server. The hook is yours:
 if the desk moves to another user, change it.
 

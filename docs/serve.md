@@ -252,7 +252,9 @@ its life, is set aside for the halfway point; a window is cut short so the
 last fifth stays for retries; and a certificate is never ordered again within
 two hours of its start or of when it arrived, whatever the window or a retry
 says. What renewal information said last for the certificate held, and when
-it may be asked again (its Retry-After, an hour at least), is kept in
+it may be asked again (its Retry-After, kept to between an hour and a day as
+RFC 9773 suggests, so a Retry-After of two days is asked again after one), is
+kept in
 `ari.json`, across restarts too: the desk orders from that window, or half
 the certificate's life, when it is due, without asking again early, and when
 asking again fails it keeps to the window it had. Only Let's Encrypt refusing
@@ -264,10 +266,12 @@ hour, each wait lengthened by a random part of up to half so that many
 servers do not retry together. A `Retry-After` from Let's Encrypt (up to a
 week) is waited out when it is later than that, and the time and the count
 of failures are kept in `renewal.json`, so a restart does not try sooner
-(if that file cannot be written, the log says so). An account that cannot be
-set up is tried again on the same waits, kept in `renewal.json` as such; once
-it is set up again the certificate is scheduled as before, and nothing is
-ordered just because the account came back. Setting up the account or
+(if that file cannot be written, the log says so); until that time nothing at
+all is asked of Let's Encrypt, not even its directory. An account that cannot
+be set up is tried again on the same waits, its time kept in `renewal.json`
+apart from an order's, which it never moves or clears; once it is set up again
+the certificate is scheduled as before, and nothing is ordered just because
+the account came back. Setting up the account or
 asking for renewal information may take 30 seconds, each answer a minute to
 arrive whole, and a whole try ten minutes; a try that takes longer is
 stopped, its check withdrawn, and counted as failed. An answer larger than a

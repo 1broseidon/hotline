@@ -228,10 +228,9 @@ write_unit() {
 }
 
 # The hotline unit as systemd has it loaded, drop-ins it alone can read
-# included, asked as root: load, known (its files), ambient, argv
-# (ExecStart) with exec_path (the one program it runs) and loaded_listen,
-# unit_user and stale (NeedDaemonReload). Returns 1 when systemd cannot say
-# or leaves out any of the seven, ExecStart aside for a unit it does not have.
+# included, asked as root: load, known (its files), ambient, argv and
+# exec_path (ExecStart, one program), loaded_listen, unit_user and stale.
+# Returns 1 when systemd cannot say or leaves out any of the seven keys.
 loaded_unit() {
     said=$(as_root systemctl show -p LoadState,FragmentPath,DropInPaths,AmbientCapabilities,ExecStart,User,NeedDaemonReload hotline) || return 1
     load=$(property LoadState)
@@ -248,12 +247,11 @@ loaded_unit() {
 }
 property() { printf '%s\n' "$said" | sed -n "s/^$1=\\(..*\\)/\\1/p"; }
 
-# Why the unit loaded_unit last read is no place for the desk: systemd
-# cannot run it, has not read a change, or runs it as another user than
-# $desk, the one this run means; and for a binary without the mark ($1
-# empty), which passes a port below 1024 on to every program teammates run
-# and cannot get its own certificate, any grant, --tls letsencrypt, or a
-# port below 1024 or none to read. Returns 1 when there is no reason.
+# Why the unit loaded_unit read is no place for the desk: not runnable or
+# read, a user other than $desk, the one this run means, or, for a binary
+# without the mark ($1 empty), which passes a port below 1024 on to every
+# program teammates run, a grant, --tls letsencrypt or a port below 1024 or
+# none to read. Returns 1 when there is no reason.
 unsafe() {
     port=${loaded_listen##*:}
     if [ "$load" != loaded ] || [ -z "$exec_path" ]; then
@@ -275,10 +273,9 @@ unsafe() {
     fi
 }
 
-# Has systemd read the unit again, then reads as root how it runs it now,
-# the binary at its ExecStart judged by the mark it carries now (marked),
-# or as one without the mark when $1 is empty. Returns 1, the reason in
-# $why, where unsafe finds one.
+# Has systemd read the unit again and reads, as root, how it runs it, the
+# binary at its ExecStart judged by its mark now (marked), or as one without
+# it when $1 is empty. Returns 1, the reason in $why, where unsafe finds one.
 ready() {
     why="systemd could not say how it runs the unit"
     as_root systemctl daemon-reload && loaded_unit || return 1
@@ -287,9 +284,8 @@ ready() {
     ! why=$(unsafe "$marked")
 }
 
-# The one place the desk is started or restarted, and only once ready finds
-# nothing the binary there must not have. Returns 1, the reason in $why,
-# when it did not start it.
+# The one place the desk is started or restarted, once ready finds nothing
+# wrong. Returns 1, the reason in $why, when it did not start it.
 start_desk() {
     ready 1 || return 1
     why="systemd could not start it"
@@ -896,12 +892,9 @@ find_certbot() {
 }
 
 # The deploy hook certbot runs after it gets or renews the hotline
-# certificate. Each time, it asks systemd which user runs the desk and
-# copies the certificate to that user alone, written beside the room and
-# renamed into place, so the desk never reads half a file; where systemd
-# cannot say, or has a change waiting for daemon-reload, it copies nothing
-# and fails. It starts nothing: a desk from before 0.53.0-beta.7, which
-# reads its certificate only when it starts, is said in the journal.
+# certificate: it asks systemd each time who runs the desk and copies it to
+# them alone, renamed into place, or where systemd cannot say for sure
+# copies nothing and fails. It starts nothing.
 hook_text() {
     cat <<HOOK
 #!/bin/sh
@@ -923,35 +916,22 @@ for name in privkey fullchain; do
 done
 [ -z "\${HOTLINE_INSTALLING:-}" ] || exit 0
 
-# Whether a desk of version \$1 reads a renewed certificate by itself: 0.53.0
-# and later, and 0.53.0-beta.7 and later betas. A version it cannot read is
-# taken as one that cannot.
-reloads() {
-    printf '%s\\n' "\$1" | awk '
-        !/^[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[0-9]+)?\$/ { exit 1 }
-        {
-            split(\$0, part, /[.-]/)
-            have = sprintf("%06d%06d%06d", part[1], part[2], part[3])
-            if (have != "000000000053000000") exit !(have > "000000000053000000")
-            exit !(part[4] == "" || part[5] + 0 >= 7)
-        }'
-}
-
-# The desk's binary, from the unit, asked as the desk's user so root runs
-# nothing that user could have changed.
+# A desk before 0.53.0-beta.7, or of a version it cannot read, reads its
+# certificate only at start. Asked as its user, so root runs nothing of theirs.
 binary=\$(sed -n 's|^ExecStart=\\([^ ]*\\).*|\\1|p' "$UNIT" | head -n 1)
 version=\$(runuser -u "\$owner" -- "\${binary:-$BINARY}" --version 2>/dev/null |
-    sed -n 's/^[Hh]otline \\([^ ]*\\)\$/\\1/p' | head -n 1) || version=
-reloads "\$version" ||
-    echo "hotline: the desk (\${version:-version unknown}) reads its certificate only when it starts, so it serves the renewed one from its next start" >&2
+    sed -n 's/^[Hh]otline \\([0-9][0-9.]*\\(-beta\\.[0-9]*\\)\\{0,1\\}\\)\$/\\1/p' | head -n 1) || version=
+case "\$version" in
+    0.53.0-beta.[0-6]) ;;
+    0.53.* | 0.5[4-9].* | 0.[6-9][0-9].* | 0.[1-9][0-9][0-9]*.* | [1-9]*) exit 0 ;;
+esac
+echo "hotline: the desk (\${version:-version unknown}) reads its certificate only when it starts, so it serves the renewed one from its next start" >&2
 HOOK
 }
 
-# Every server run puts the deploy hook in place as written above where
-# certbot gets ($want_certificate) or renews ($tls_flags are certbot's) the
-# certificate the unit serves, and takes it out everywhere else, so no hook
-# from before, written for another user, stays. One that cannot be put in
-# place or taken out stops the install before certbot runs.
+# Every server run puts that hook in place where certbot gets or renews the
+# unit's certificate, and takes it out elsewhere, so no older hook stays; one
+# that cannot be put in place or taken out stops the install.
 deploy_hook() {
     hook=$LETSENCRYPT/renewal-hooks/deploy/hotline
     failed=
@@ -1324,16 +1304,14 @@ wait_listening() {
 
 # Ends a restore by put_back that fell short: what went wrong first
 # ($cause), the state things are in ($1), and what to run to finish it,
-# which for a previous release without the mark ($held) never puts it back
-# or starts it.
+# never, for a previous release without the mark ($held), to put it back or start it.
 not_restored() {
     todo=
     [ -n "$unit_back" ] || todo=" && sudo mv -f $UNIT.previous $UNIT"
-    [ -n "$helper_back" ] || [ -z "$helper_saved$helper_added" ] ||
-        todo="$todo && sudo ${helper_saved:+mv -f $helper.previous}${helper_added:+rm -f} $helper"
+    [ -z "$helper_saved$helper_added" ] || todo="$todo && sudo ${helper_saved:+mv -f $helper.previous}${helper_added:+rm -f} $helper"
     [ -z "$todo" ] || todo="$todo && sudo systemctl daemon-reload"
     state=$1
-    if [ -z "$binary_back" ] && [ -n "$binary_new" ]; then
+    if [ -n "$binary_new" ]; then
         state="$1, and $BINARY is still Hotline $version"
         [ -n "$held" ] || todo="$todo && sudo mv -f $BINARY.previous $BINARY"
     fi
@@ -1341,13 +1319,10 @@ not_restored() {
     fail "$cause, and the previous version could NOT be fully restored: $state. To finish putting it back, run: ${todo# && }${todo:+ && }sudo systemctl restart hotline, then check it with: sudo journalctl -u hotline -n 20"
 }
 
-# After $1 went wrong, puts things as they were and ends the install saying
-# so and where to look ($2). A first install's unit goes. A re-run's
-# previous unit goes back, then its binary, which without the mark goes
-# back only once systemd, having read the unit, gives it nothing it must
-# not have, and its browser helper; the desk is started only by start_desk,
-# and checked down to it listening. A restore that falls short says so.
-# Returns only when nothing was changed.
+# After $1 went wrong, puts things as they were and ends saying so and where
+# to look ($2): a first install's unit goes; a re-run's previous unit, binary
+# (one without the mark only once ready finds the unit no harm to it) and
+# helper go back, and start_desk starts it. Returns when nothing is armed.
 put_back() {
     [ -n "$armed" ] || return 0
     armed=
@@ -1360,20 +1335,18 @@ put_back() {
         fail "$cause, so the unit it put in $UNIT is taken out again; $2"
     fi
     unit_back=
-    binary_back=
-    helper_back=
     as_root mv -f "$UNIT.previous" "$UNIT" || not_restored "$UNIT is still the new unit"
     unit_back=1
     if [ -n "$binary_new" ]; then
         [ -z "$held" ] || ready "" || not_restored "the previous unit is back, but the previous release was not put back, since $why"
         as_root mv -f "$BINARY.previous" "$BINARY" || not_restored "the previous unit is back, but $BINARY could not be put back"
+        binary_new=
     fi
-    binary_back=1
     # A helper this run brought, with none before, goes.
     if [ -n "$helper_saved$helper_added" ]; then
         if [ -n "$helper_saved" ]; then as_root mv -f "$helper.previous" "$helper"; else as_root rm -f "$helper"; fi ||
             not_restored "the previous binary and unit are back, but $helper is still the new one"
-        helper_back=1
+        helper_saved='' helper_added=''
     fi
     start_desk ||
         fail "$cause, and the previous version could NOT be fully restored: its binary and unit are back, but the desk was not started, since $why.$held"
@@ -1404,12 +1377,10 @@ stage_unit() {
         fail "the new unit did not come out as intended, so it was not installed"
 }
 
-# Puts the staged unit in place where it changes anything, once
-# systemd-analyze, where there is one and the binary it looks for, finds
-# nothing wrong. Then systemd reads it, and the install stops where it
-# runs the desk as another user than this run means or is no place for the
-# release going in (ready), before certbot runs or a release without the
-# mark goes in.
+# Puts the staged unit in place where it changes anything and systemd-analyze,
+# where there is one and the binary it looks for, finds nothing wrong; then
+# stops the install, before certbot or a release without the mark, where
+# ready finds the unit no place for the release going in.
 put_unit() {
     if [ -n "$staged" ] && { [ -n "$fresh" ] || ! cmp -s "$staged" "$UNIT"; }; then
         if [ -x "$BINARY" ] && command -v systemd-analyze >/dev/null 2>&1 &&
@@ -1424,11 +1395,9 @@ put_unit() {
         fail "once systemd read the unit, it was no place for Hotline $version ($why), so the desk was not started"
 }
 
-# How every run ends. From a run's first change until its new desk is
-# started (a first install) or listens (a re-run), armed is set, and any way
-# out in between, a command that failed, a refusal or an interruption, puts
-# things as they were first. Its exit status comes in $1, and no signal or
-# failed tidying stops it.
+# How every run ends, with exit status $1: while armed (a re-run until its
+# desk listens, a first install's unit until it starts), any way out puts
+# things as they were first, and no signal or failed tidying stops it.
 leave() {
     trap '' HUP INT TERM
     trap - EXIT
@@ -1642,19 +1611,16 @@ server() {
         elif [ -f "$work/$dir/hotline-browser" ]; then
             helper_added=1
         fi
-        # A previous release without the mark, should it come to that, is
-        # never said to go back or start.
+        # A previous release without the mark is never said to go back or start.
         grep -qaF "$MARK" "$exec_path" 2>/dev/null ||
             held=" The previous release passes any permission to use a port below 1024 on to every program teammates run, so it must not run here until the unit and every drop-in (systemctl cat hotline shows them) give it no AmbientCapabilities, no --tls letsencrypt and no port below 1024"
-        # From here until the new desk listens, any way out puts the
-        # previous version back (leave), an interruption included.
+        # From here until the new desk listens, any way out puts it back (leave).
         armed=1
     fi
 
     # A release with the mark goes in before its unit, one without it after,
-    # so neither runs under a unit meant for the other. certbot runs only
-    # once systemd has read the unit and runs the desk as $desk, the one
-    # user its deploy hook then gives the key to.
+    # and certbot runs only once systemd has read the unit and runs the desk
+    # as $desk, the one user its deploy hook then gives the key to.
     [ -z "$new_enough" ] || { binary_new=1; as_root install -m 0755 "$work/$dir/hotline" "$BINARY"; }
     put_unit
     deploy_hook
@@ -1765,8 +1731,6 @@ server() {
     # Pairing is last and said before its QR: it waits two minutes for a phone
     # that someone without the iPhone app does not have.
     if has_tty; then
-        # Ctrl-C at the QR ends this script where its EXIT trap does not run.
-        rm -rf "$work"
         say "Then pair your iPhone. Hotline for iPhone is in beta: https://testflight.apple.com/join/wwK11AS7"
         say "No iPhone, or not now? Press Ctrl-C to pair later with: $pair"
         say "(a desktop pairs with: $pair --link)"
@@ -1842,9 +1806,7 @@ main() {
     work=$(mktemp -d)
     armed=
     trap 'leave $?' EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
     [ -n "$version" ] || version=$(latest_version)
     [ -n "$version" ] || fail "could not find the latest ${track:-stable} release"
     case "$version" in *[!0-9a-zA-Z.-]*) fail "invalid version" ;; esac

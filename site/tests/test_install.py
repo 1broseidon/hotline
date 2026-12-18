@@ -1280,6 +1280,7 @@ as_root() {{
 
         for version, old in (("hotline 0.53.0-beta.6", True), ("hotline 0.53.0-beta.7", False),
                              ("hotline 0.53.0-beta.12", False), ("hotline 0.53.0", False),
+                             ("hotline 0.53.0-beta.1", True), ("hotline 0.10.2", True), ("hotline 0.100.0", False),
                              ("hotline 0.53.1", False), ("hotline 0.54.0-beta.1", False),
                              ("hotline 1.0.0", False), ("hotline 0.52.4", True),
                              ("hotline 0.9.99", True), ("garbage", True), ("hotline 0.53.0-rc.1", True), ("", True)):

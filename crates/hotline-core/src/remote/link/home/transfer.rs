@@ -39,6 +39,7 @@ impl Remote {
         }
         self.certificate()?.ok_or_else(|| IO.into())
     }
+    #[cfg(test)]
     pub(crate) async fn preview_home(&self, target: HostPin) -> Result<HomePlan, String> {
         let _gate = self.home.gate.lock().await;
         let status = self.home_status()?;
@@ -268,6 +269,7 @@ impl Remote {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) async fn finish_home(
         self: &Arc<Self>,
         id: &str,

@@ -37,6 +37,7 @@ impl Upload {
     }
 }
 impl Phone {
+    #[cfg(test)]
     pub(crate) async fn allow_home(&self, plan: HomePlan) -> Result<Value, String> {
         if plan.selection.is_some()
             || self.cancel.is_cancelled()

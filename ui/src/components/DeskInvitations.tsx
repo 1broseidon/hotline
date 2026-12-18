@@ -31,13 +31,13 @@ export function DeskInvitations({ remote }: { remote: RemoteAccess }) {
 		<Group title="Invite from this desk">
 			{problem ? <Refusal {...problem} /> : !status?.enabled ? (
 				<Footnote>Turn on Remote access in Settings › Connection to invite another computer.</Footnote>
-			) : <InviteActions wire={wire} relayOnly={status.relay?.linksRelayOnly === true} />}
+			) : <InviteActions wire={wire} />}
 		</Group>
 	);
 }
 
 /** One invitation at a time. Losing the listener or leaving Desks closes any unanswered claim. */
-function InviteActions({ wire, relayOnly }: { wire: Wire; relayOnly: boolean }) {
+function InviteActions({ wire }: { wire: Wire }) {
 	const [invite, setInvite] = useState<Invite | null>(null);
 	const [claim, setClaim] = useState<PairingClaim | null>(null);
 	const [seconds, setSeconds] = useState(0);

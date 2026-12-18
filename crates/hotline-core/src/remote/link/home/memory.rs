@@ -244,6 +244,7 @@ fn children(events: &[Value]) -> impl Iterator<Item = ThreadId> + '_ {
     events.iter().filter_map(Link::read).map(|link| link.thread)
 }
 
+#[cfg(test)]
 pub(super) fn snapshot(log: &Log) -> Result<Pack, String> {
     selected(log, None)
 }

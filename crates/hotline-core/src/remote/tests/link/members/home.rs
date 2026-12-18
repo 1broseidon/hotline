@@ -299,11 +299,12 @@ async fn cold_restart_between_retirement_and_acceptance_fires_one_reminder() {
         .unwrap();
     let plan = staged(&laptop, &server, target).await;
     assert_eq!(plan.schedules, 1);
-    // The wire must enforce this even for a client that omits the switch.
-    let error =
-        super::fixture::owner_command(&laptop, "spaces.finishHome", json!({"transfer":plan.id}))
-            .await
-            .unwrap_err();
+    // Even when the switch is omitted, background work still blocks completion.
+    let error = laptop
+        .remote
+        .finish_home(&plan.id, false)
+        .await
+        .unwrap_err();
     assert!(error.contains("background work"), "{error}");
     assert!(has_ada(&laptop) && !has_ada(&server));
     assert_eq!(laptop.room.schedule_list()[0].id, job.id);
@@ -451,57 +452,32 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
     let history = snapshot(&mut mobile, 1, json!({"tape":"ada"})).await;
     assert!(history.iter().any(|e| e["id"] == "user-1"));
     let mut observer = client::open_as(&link_door(&server), &phone).await.unwrap();
-    let source = crate::remote::relay::paired(laptop.root.path())
-        .into_iter()
-        .find(|d| d.desk_id == id(&server))
-        .unwrap();
-    let mut window = client::Client::new(laptop.store.clone())
-        .open(&source, None)
+    let plan = laptop.remote.preview_home(target).await.unwrap();
+    let ticket = desktop(&server)
+        .allow_home(plan.clone())
+        .await
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ready = laptop
+        .remote
+        .prepare_home(plan.clone(), ticket)
         .await
         .unwrap();
-    let plan =
-        super::fixture::owner_command(&laptop, "spaces.previewHome", json!({"target":target}))
-            .await
-            .unwrap();
-    let approval = json!({"id":2,"cmd":"spaces.allowHome","params":{"plan":plan}});
-    assert_eq!(wire_reply(&mut observer, &approval).await["ok"], false);
-    assert_eq!(
-        wire_reply(
-            &mut mobile,
-            &json!({"id":3,"cmd":"spaces.finishHome","params":{"transfer":plan["id"]}})
-        )
-        .await["ok"],
-        false
-    );
-    let ticket = wire_reply(&mut window, &approval).await;
-    assert_eq!(ticket["ok"], true);
-    let ready = super::fixture::owner_command(
-        &laptop,
-        "spaces.prepareHome",
-        json!({"plan":plan,"permit":ticket["result"]}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(ready["phase"], "ready");
+    assert_eq!(ready.phase, HomePhase::Ready);
     let route = json!({"id":21,"cmd":"spaces.chatMove","params":{"personaId":"ada"}});
     assert!(wire_reply(&mut mobile, &route).await["result"].is_null());
     assert!(wire_reply(&mut observer, &route).await["result"].is_null());
-    assert_eq!(wire_reply(&mut window, &approval).await["result"], "staged");
-    let moved = super::fixture::owner_command(
-        &laptop,
-        "spaces.finishHome",
-        json!({"transfer":plan["id"], "resumeBackground":true}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(moved["phase"], "moved");
+    let moved = laptop.remote.finish_home(&plan.id, true).await.unwrap();
+    assert_eq!(moved.phase, HomePhase::Moved);
     let route = json!({"id":22,"cmd":"spaces.chatMove","params":{"personaId":"ada"}});
     let left = wire_reply(&mut mobile, &route).await;
     let right = wire_reply(&mut observer, &route).await;
     assert_eq!(left["ok"], true);
     assert_eq!(left["result"], right["result"]);
     let proof = &left["result"];
-    assert_eq!(proof["transfer"], plan["id"]);
+    assert_eq!(proof["transfer"], plan.id);
     assert_eq!(proof["fromKey"], desk_key(&laptop));
     assert_eq!(proof["toKey"], desk_key(&server));
     assert_eq!(proof["from"], id(&laptop));
@@ -516,7 +492,7 @@ async fn one_space_pairing_follows_the_same_id_to_the_new_server_without_repairi
                 .as_str()
                 .is_some_and(|s| s.contains("Keep the sky blue."))
     }));
-    drop((mobile, observer, window));
+    drop((mobile, observer));
     let mut mobile = client::open_as(&link_door(&laptop), &phone).await.unwrap();
     let mut observer = client::open_as(&link_door(&server), &phone).await.unwrap();
     let present = |events: &[Value]| {

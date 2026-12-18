@@ -2,7 +2,6 @@ import { RelayLoss, RoleRows, useDeskTags } from "./DeskTags";
 import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { PendingMove } from "./MoveTeammate";
-import { SpaceHome } from "./SpaceHome";
 import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
 import { matchesLink, OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
@@ -133,9 +132,6 @@ export function SpaceMembers({
 	const space = list.space.name;
 	const self = list.desks.find((desk) => desk.self);
 	const desktop = self && memberKind(list, self) === "desktop";
-	// After the last server leaves, keep a path to see a lost Home. A new laptop needs no such control.
-	const hasServer = list.desks.some((d) => memberKind(list, d) === "server");
-	const hadServer = !hasServer && list.records.some((r) => r.type === "desk" && r.subject.kind === "server");
 	const [asking, setAsking] = useState<Asking | null>(null);
 	const [read, setRead] = useState<SpaceRemovalRead | null>(null);
 	const wanted = useRef<Asking | null>(null);
@@ -409,10 +405,6 @@ export function SpaceMembers({
 	const first = unseen[0];
 	const shownLog = earlier ? newest : newest.slice(0, 8);
 
-	// Home's row stands under the desk that is Home, and first until it has said which.
-	const homeRow = desktop && (hasServer || hadServer) && <SpaceHome key={`home-${list.space.id}`} list={list} desks={desks} nameOf={nameOf} />;
-
-
 	return (
 		<>
 			<Group title="Desks" count={list.desks.length}>
@@ -429,7 +421,6 @@ export function SpaceMembers({
 						</TextKey>
 					</Row>
 				)}
-				{homeRow}
 				{ordered.flatMap((desk) => [deskRow(desk), seated(desk).map((seat) => <PendingMove key={`pending-${desk.key}`} source={seat} list={list} />)])}
 				{after}
 				<AddRow label="Add a desk" onAdd={onAddDesk} />

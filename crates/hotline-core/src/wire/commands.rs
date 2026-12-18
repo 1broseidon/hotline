@@ -308,33 +308,7 @@ pub(crate) async fn run(
         Command::SpacesChatMove { persona_id } => {
             Ok(json!(remote(parts)?.chat_move(&persona_id).await))
         }
-        Command::SpacesHome {} => Ok(json!(remote(parts)?.home_status()?)),
-        Command::SpacesPreviewHome { target } => {
-            Ok(json!(remote(parts)?.preview_home(target).await?))
-        }
-        Command::SpacesPrepareHome { plan, permit } => {
-            if plan.selection.is_some() {
-                return Err("Review this teammate move again.".into());
-            }
-            Ok(json!(remote(parts)?.prepare_home(*plan, permit).await?))
-        }
-        Command::SpacesFinishHome {
-            transfer,
-            resume_background,
-        } => Ok(json!(
-            remote(parts)?
-                .finish_home(&transfer, resume_background)
-                .await?
-        )),
-        Command::SpacesCancelHome { transfer } => {
-            Ok(json!(remote(parts)?.cancel_home(&transfer).await?))
-        }
-        Command::SpacesAllowHome { .. } => Err("Approve this move from a paired desktop.".into()),
         Command::SpacesComputers {} => Ok(json!(remote(parts)?.space_computers().await?)),
-        Command::SpacesOffer { root, enabled } => {
-            remote(parts)?.offer_space(&root, enabled).await?;
-            Ok(Value::Null)
-        }
         Command::SpacesStopHosted { workload } => {
             remote(parts)?.pause_hosted(&workload).await?;
             Ok(Value::Null)

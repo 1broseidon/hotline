@@ -797,7 +797,6 @@ async fn answered(
         }
         Ok(
             Command::DesksArchive { .. }
-            | Command::SpacesOffer { .. }
             | Command::DesksTags { .. }
             | Command::DesksWork { .. }
             | Command::DesksActivity { .. }
@@ -808,9 +807,9 @@ async fn answered(
             id,
             Refused::because(FORBIDDEN, super::seat::ANSWER_AS_OWNER),
         ),
-        // A paired owner manages a headless server. Offering a desktop's
-        // capacity or resuming its paused work requires its own window.
-        Ok(Command::SpacesOffer { enabled: true, .. } | Command::SpacesResumeHosted { .. })
+        // A paired owner manages a headless server. Resuming its paused work
+        // requires its own window.
+        Ok(Command::SpacesResumeHosted { .. })
             if seat != Seat::Desk && phone.is_none_or(|p| p.desk_kind() != "server") =>
         {
             declined(
@@ -1105,9 +1104,6 @@ async fn answered(
                 {
                     crate::spaces::release_starter(log, id).map(|()| Value::Null)
                 }
-                (Command::SpacesAllowHome { plan }, Some(phone)) if seat == Seat::DesktopOwner => {
-                    phone.allow_home(plan.as_ref().clone()).await
-                }
                 (Command::SpacesConvertProof { desk_id }, Some(phone))
                     if seat == Seat::DesktopOwner =>
                 {
@@ -1127,9 +1123,6 @@ async fn answered(
                 // device its seat proved, a phone's or a desktop's.
                 (Command::DesksAnswer { ask, answer }, Some(phone)) if seat.is_owner() => {
                     phone.answer_work(ask, *answer).map(|()| Value::Null)
-                }
-                (Command::SpacesOffer { root, enabled }, Some(phone)) if seat.is_owner() => {
-                    phone.legacy_offer(root, *enabled).map(|()| Value::Null)
                 }
                 (
                     Command::DesksArchive {

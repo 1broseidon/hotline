@@ -81,21 +81,6 @@ impl Remote {
 }
 
 impl Phone {
-    /// An older owner window may still offer a server. It cannot bypass
-    /// current admission or stop a running computer via the old switch.
-    pub(crate) fn legacy_offer(&self, root: &str, enabled: bool) -> Result<(), String> {
-        let _updates = crate::members::hold_updates();
-        if !self.owns_work()
-            || self
-                .work_owner
-                .as_ref()
-                .is_none_or(|proof| proof.root != root)
-        {
-            return Err("Reopen Devices to check this Space.".into());
-        }
-        self.remote.computer_tag(Some(enabled)).map(drop)
-    }
-
     pub(crate) fn desk_tags(&self, change: Option<&DeskTagChange>) -> Result<DeskTags, String> {
         self.remote.desk_tags(change, Some(self))
     }

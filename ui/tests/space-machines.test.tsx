@@ -48,7 +48,6 @@ async function panel() {
 		const stub = spyOn(wire, "command").mockImplementation((async (cmd: string, params: unknown) => {
 			sent.push({ here: target.here, cmd, params });
 			if (cmd === "spaces.computers") return structuredClone(target);
-			if (cmd === "spaces.offer") target.offering = (params as { enabled: boolean }).enabled;
 			if (cmd === "spaces.stopHosted") target.hosted[0] = { workload: "hosted", controller: "studio", running: false, paused: true };
 			return null;
 		}) as typeof wire.command);
@@ -93,14 +92,11 @@ test("opening reads each desk once and writes nothing, and the page names no tea
 	await close();
 });
 
-test("this desk has one switch, off until turned on, that offers it to the Space", async () => {
-	const { press, writes, group, rows, close } = await panel();
-	expect(group("This Mac").querySelectorAll('input[role="switch"]')).toHaveLength(1);
-	expect(group("This Mac").querySelector<HTMLInputElement>('input[role="switch"]')?.checked).toBe(false);
-	expect(rows("This Mac")).toEqual(["Run teammates’ computers here | Teammates on other desks in DFAM can run their computers on this browser."]);
-	await press("Run teammates’ computers here");
-	expect(writes()).toEqual([{ here: "studio", cmd: "spaces.offer", params: { root: "root", enabled: true } }]);
-	expect(group("This Mac").querySelector<HTMLInputElement>('input[role="switch"]')?.checked).toBe(true);
+test("this desk shows its Computers role as managed in Devices", async () => {
+	const { writes, group, rows, close } = await panel();
+	expect(group("This Mac").querySelectorAll('input[role="switch"]')).toHaveLength(0);
+	expect(rows("This Mac")).toEqual(["Computers | Off | Change this desk’s Computers role in Devices."]);
+	expect(writes()).toHaveLength(0);
 	await close();
 });
 
@@ -116,20 +112,17 @@ test("every other desk is one row that only says how it stands", async () => {
 		"Bare | Desktop | Cannot run computers",
 		"Quiet | Desktop | Not offered",
 	]);
-	// A desk sets its own switch. The one here is the server this window owns, which has no window of its own.
-	expect([...group("In DFAM").querySelectorAll('input[role="switch"]')].map((one) => one.getAttribute("aria-label"))).toEqual(["Run teammates’ computers on Powerhouse"]);
+	expect(group("In DFAM").querySelectorAll('input[role="switch"]')).toHaveLength(0);
 	await close();
 });
 
-test("a server this window owns is offered, stopped and resumed over its own wire", async () => {
+test("a server this window owns is stopped and resumed over its own wire", async () => {
 	const { press, writes, close } = await panel();
 	await press("Stop the computer from Studio on Powerhouse");
 	await press("Resume the computer from Studio on Powerhouse");
-	await press("Run teammates’ computers on Powerhouse");
 	expect(writes()).toEqual([
 		{ here: "server", cmd: "spaces.stopHosted", params: { workload: "hosted" } },
 		{ here: "server", cmd: "spaces.resumeHosted", params: { workload: "hosted" } },
-		{ here: "server", cmd: "spaces.offer", params: { root: "root", enabled: false } },
 	]);
 	await close();
 });

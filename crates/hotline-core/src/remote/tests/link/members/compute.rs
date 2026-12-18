@@ -404,9 +404,7 @@ async fn losing_the_link_stops_work_even_if_the_host_stays_awake() {
 async fn only_the_placement_picker_can_select_the_workload_and_off_stops_it() {
     let (home, host, _, pin, root) = pair().await;
     let runtime = fake(&host).await;
-    owner_command(&host, "spaces.offer", json!({"root":root,"enabled":true}))
-        .await
-        .unwrap();
+    host.remote.offer_space(&root, true).await.unwrap();
     let place = json!({"root":root,"personaId":"ada","enabled":true,"pin":pin});
     owner_command(&home, "spaces.place", place.clone())
         .await

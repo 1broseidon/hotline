@@ -451,30 +451,10 @@ pub enum Command {
         desk_id: String,
         name: String,
     },
-    /// Home moves require both a local window and a desktop owner’s
-    /// authenticated connection to the destination server.
-    #[serde(rename = "spaces.home")]
-    SpacesHome {},
-    #[serde(rename = "spaces.previewHome")]
-    SpacesPreviewHome { target: HostPin },
-    #[serde(rename = "spaces.allowHome")]
-    SpacesAllowHome { plan: Box<HomePlan> },
-    #[serde(rename = "spaces.prepareHome")]
-    SpacesPrepareHome { plan: Box<HomePlan>, permit: String },
-    #[serde(rename = "spaces.finishHome")]
-    SpacesFinishHome {
-        transfer: String,
-        #[serde(default)]
-        resume_background: bool,
-    },
-    #[serde(rename = "spaces.cancelHome")]
-    SpacesCancelHome { transfer: String },
     /// A teammate's placement belongs to the desk it lives on. Sharing
     /// capacity with the Space is controlled by the desk that supplies it.
     #[serde(rename = "spaces.computers")]
     SpacesComputers {},
-    #[serde(rename = "spaces.offer")]
-    SpacesOffer { root: String, enabled: bool },
     /// Where one teammate's computer runs and the desks it could run on.
     #[serde(rename = "spaces.placement")]
     SpacesPlacement { persona_id: String },

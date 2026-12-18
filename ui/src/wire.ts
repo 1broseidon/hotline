@@ -185,16 +185,9 @@ type Results = {
 	"spaces.convert_proof": SpaceJoinOffer;
 	"spaces.tie": SpaceTie;
 	"spaces.chatMove": HomeChat | null;
-	"spaces.home": HomeStatus;
-	"spaces.previewHome": HomePlan;
-	"spaces.allowHome": string;
-	"spaces.prepareHome": HomeStatus;
-	"spaces.finishHome": HomeStatus;
-	"spaces.cancelHome": HomeStatus;
 	"spaces.computers": SpaceComputers;
 	"spaces.placement": ComputerPlace;
 	"spaces.place": PersonaSaved;
-	"spaces.offer": null;
 	"spaces.stopHosted": null;
 	"spaces.resumeHosted": null;
 	/** Settings → Tools → the Space: this desk's servers, whom it shares them with, and other desks' shared with teammates here. */

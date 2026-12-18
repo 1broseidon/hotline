@@ -98,8 +98,7 @@ impl Seat {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
             Command::SpacesSetup { .. } => return self == Seat::Desk,
-            Command::SpacesReleaseStarter { .. } => return self == Seat::DesktopOwner,
-            Command::SpacesAllowHome { .. }
+            Command::SpacesReleaseStarter { .. }
             | Command::SpacesConvertProof { .. }
             | Command::SpacesTie { .. } => return self == Seat::DesktopOwner,
             // The list is read by the desk, a member's desktop and the
@@ -535,15 +534,10 @@ pub(super) const ON_THAT_COMPUTER: &str = "Do this on that computer.";
 pub(super) fn local_desk_only(command: &Command) -> bool {
     matches!(
         command,
-        Command::SpacesHome {}
-            | Command::SpacesPreviewHome { .. }
-            | Command::SpacesPrepareHome { .. }
-            | Command::SpacesFinishHome { .. }
-            | Command::SpacesCancelHome { .. }
-            // Making members of the desks an older pairing reaches widens
-            // what each may do on the others: the person says so once, at
-            // the desktop it starts from.
-            | Command::SpacesConvert { .. }
+        // Making members of the desks an older pairing reaches widens
+        // what each may do on the others: the person says so once, at
+        // the desktop it starts from.
+        Command::SpacesConvert { .. }
     )
 }
 
@@ -574,7 +568,6 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             | Command::SpacesStatus {}
             | Command::SpacesChatMove { .. }
             | Command::SpacesComputers {}
-            | Command::SpacesOffer { .. }
             | Command::SpacesPlacement { .. }
             | Command::SpacesPlace { .. }
             | Command::SpacesStopHosted { .. }
@@ -610,7 +603,6 @@ pub(super) fn desk_only(command: &Command) -> bool {
             }
             | Command::DesksLink { .. }
             | Command::SpacesComputers {}
-            | Command::SpacesOffer { .. }
             | Command::SpacesPlacement { .. }
             | Command::SpacesPlace { .. }
             | Command::SpacesStopHosted { .. }

@@ -5,7 +5,7 @@ import type { HostState, SpaceComputers } from "../generated/contract";
 import { visibleWords } from "./deskWords";
 import { Group } from "./settings/Group";
 import { computerWord } from "./settings/format";
-import { Footnote, Row, SwitchRow, TextKey, Value } from "./settings/Rows";
+import { Footnote, Row, TextKey, Value } from "./settings/Rows";
 
 /** How another desk stands as a place to run computers, in a few plain words. */
 const STATUS: Record<HostState, string> = {
@@ -126,15 +126,12 @@ function Hosted({ hosts, scope, where }: { hosts: Hosts; scope: Scope; where: st
 export function HostRows({ hosts }: { hosts: Hosts }) {
 	const scope = hosts.snapshot?.local;
 	if (!scope) return hosts.problem ? <Footnote tone="danger">{hosts.problem}</Footnote> : null;
-	const { view, wire } = scope;
+	const { view } = scope;
 	const where = computerWord();
 	const state = view.hosts.find((h) => h.id === view.here)?.state;
 	const trouble = view.offering ? blocked(state, where) : undefined;
 	return <>
-		{wire.can("deskTags") ? <Row title="Computers" detail={trouble ?? "Change this desk’s Computers role in Devices."}><Value>{view.offering ? "On" : "Off"}</Value></Row> : <SwitchRow title="Run teammates’ computers here" checked={view.offering}
-			detail={trouble ?? `Teammates on other desks in ${hosts.space} can run their computers on ${where}.`} tone={trouble ? "warn" : undefined}
-			disabled={hosts.busy || (!hosts.comms && !view.offering)}
-			onChange={(enabled) => void hosts.refresh(() => wire.command("spaces.offer", { root: view.root, enabled }))} />}
+		<Row title="Computers" detail={trouble ?? "Change this desk’s Computers role in Devices."}><Value>{view.offering ? "On" : "Off"}</Value></Row>
 		<Hosted hosts={hosts} scope={scope} where={where} />
 	</>;
 }
@@ -165,10 +162,7 @@ export function SpaceDesks({ hosts, list }: { hosts: Hosts; list: SpaceList }) {
 				const trouble = owned.view.offering ? blocked(h.state, words) : undefined;
 				return (
 					<Fragment key={h.admission}>
-						{owned.wire.can("deskTags") ? <Row title={words} tag="Server" detail={trouble ?? STATUS[h.state]} /> : <SwitchRow title={words} tag="Server" label={`Run teammates’ computers on ${words}`} checked={owned.view.offering}
-							detail={trouble ?? (owned.view.offering ? STATUS[h.state] : undefined)} tone={trouble ? "warn" : undefined}
-							disabled={busy || (!comms && !owned.view.offering)}
-							onChange={(enabled) => void refresh(() => owned.wire.command("spaces.offer", { root: owned.view.root, enabled }))} />}
+						<Row title={words} tag="Server" detail={trouble ?? STATUS[h.state]} />
 						<Hosted hosts={hosts} scope={owned} where={words} />
 					</Fragment>
 				);

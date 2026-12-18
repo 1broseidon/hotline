@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { DeskLink, HomeStatus, RemoteStatus, SpaceComputers, SpaceMembersAnswer } from "../src/generated/contract";
+import type { DeskLink, RemoteStatus, SpaceComputers, SpaceMembersAnswer } from "../src/generated/contract";
 import { installDom } from "./dom";
 import { DFAM, KEYS, dfamMembers } from "./spaceMembersFixture";
 
@@ -43,8 +43,7 @@ let addFrom: string | undefined;
 let preview: string;
 /** What `remote.status` answers; null is a desk that has not said. */
 let remoteStatus: RemoteStatus | null;
-/** What `spaces.home` and `spaces.computers` answer; null is a desk with neither to say. */
-let home: HomeStatus | null;
+/** What `spaces.computers` answers; null is a desk with nothing to say. */
 let computers: SpaceComputers | null;
 /** What this computer's own desk answers `desks.tags`. */
 let localTags: unknown;
@@ -62,7 +61,6 @@ beforeEach(() => {
 	addFrom = undefined;
 	preview = "reviewed";
 	remoteStatus = null;
-	home = null;
 	computers = null;
 	localTags = null;
 });
@@ -98,7 +96,6 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 		if (cmd === "spaces.status") return DFAM;
 		if (cmd === "desks.links") return links;
 		if (cmd === "remote.status") return remoteStatus;
-		if (cmd === "spaces.home") return home;
 		if (cmd === "spaces.computers") return computers;
 		if (cmd === "spaces.remove" && params.dryRun) return { falls: params.compromised ? falls : [], keeps };
 		if (cmd === "spaces.remove" && members && !(members instanceof Error)) {
@@ -703,7 +700,7 @@ test("a laptop and phone with no other desks need no placement or folder control
 	const tools = await desksPage(() => {}, undefined, "tools");
 	expect(tools.group("MCP servers")).not.toBeNull();
 	expect(tools.group("Project folders")).toBeNull();
-	for (const cmd of ["spaces.home", "spaces.computers", "desks.access"]) expect(tools.sent(cmd)).toHaveLength(0);
+	for (const cmd of ["spaces.computers", "desks.access"]) expect(tools.sent(cmd)).toHaveLength(0);
 	await tools.act(async () => tools.root.unmount());
 });
 
@@ -715,8 +712,7 @@ test("a previous host can still manage its computer after the last peer leaves",
 	};
 	left();
 	const devices = await desksPage();
-	// Home is read on Devices, where a lost one is seen; computers are asked about only on their own page.
-	expect(devices.sent("spaces.home").length).toBeGreaterThan(0);
+	// Computers are asked about only on their own page.
 	expect(devices.sent("spaces.computers")).toHaveLength(0);
 	await devices.act(async () => devices.root.unmount());
 	for (const restore of restores.splice(0).reverse()) restore();
@@ -798,7 +794,6 @@ test("a phone paired with this desk and in the Space is one row, with both ways 
 });
 
 test("Devices has no desk-wide move action or Home tag", async () => {
-	home = { here: "studio", home: "studio", root: KEYS.studio, phase: "original", servers: [], backup: null, plan: null };
 	const { root, group, act } = await desksPage();
 	const desks = group("Desks")!;
 	expect(desks.textContent).not.toContain("Home");
@@ -817,7 +812,7 @@ test("Computers is this desk's switch, runtime and image, then the Space's other
 	const { container, root, group, act } = await desksPage(() => {}, undefined, "computers");
 	expect(container.querySelector(".set-title")?.textContent).toBe("Computers");
 	expect([...container.querySelectorAll("section.set-group")].map((one) => one.getAttribute("aria-label"))).toEqual(["This browser", "In DFAM"]);
-	expect([...group("This browser")!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Run teammates’ computers here", "Runtime", "Image", "Releases"]);
+	expect([...group("This browser")!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Computers", "Runtime", "Image", "Releases"]);
 	expect([...group("In DFAM")!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Powerhouse"]);
 	expect(group("In DFAM")!.querySelector("input, button.picker")).toBeNull();
 	expect(container.textContent).not.toContain("Manage");

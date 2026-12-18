@@ -336,6 +336,17 @@ pub fn refresh_in_background(root: &Path) {
     refresh_in_background_from(root, REGISTRY_URL);
 }
 
+/// [`refresh_in_background`], waited on: a look at the agents' models
+/// (`models.rs`) runs on the catalogue's adapter versions, which its
+/// sessions will, and not on Hotline's older pins, which a desk that has
+/// never fetched the catalogue would otherwise start. Waits only on a fetch
+/// this call began, which is bounded by [`FETCH_TIMEOUT`].
+pub async fn refresh_and_wait(root: &Path) {
+    if let Some(fetching) = refresh_in_background_from(root, REGISTRY_URL) {
+        let _ = fetching.await;
+    }
+}
+
 fn refresh_in_background_from(root: &Path, url: &str) -> Option<tokio::task::JoinHandle<()>> {
     let stale = read_catalogue(root).is_none_or(|catalogue| !fresh(&catalogue, now_ms()));
     if !stale || !due_for_a_try(root) {

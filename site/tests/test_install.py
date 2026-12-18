@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s site/tests -v
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -48,6 +49,7 @@ class InstallerTests(unittest.TestCase):
         source = source.replace("/usr/libexec/PlistBuddy", str(self.bin / "PlistBuddy"))
         source = source.replace("/proc/", str(self.root / "proc") + "/")
         source = source.replace("/run/systemd/system/", str(self.root / "run") + "/")
+        source = source.replace("LETSENCRYPT=/etc/letsencrypt", f"LETSENCRYPT={self.root / 'letsencrypt'}")
         self.source = self.root / "functions.sh"
         self.source.write_text(source)
 
@@ -63,20 +65,29 @@ class InstallerTests(unittest.TestCase):
         self.binary.chmod(0o755)
 
     # The unit as systemd has it loaded, as systemctl show answers as root: the
-    # unit file as it is, with no drop-in and nothing waiting for daemon-reload,
-    # unless a test sets SYSTEMD_FAILS, SYSTEMD_LOAD, SYSTEMD_FRAGMENT, SYSTEMD_DROPINS,
-    # SYSTEMD_AMBIENT, SYSTEMD_EXEC, SYSTEMD_USER or SYSTEMD_RELOAD.
+    # unit file as it is, run from the binary at $BINARY, with no drop-in and
+    # nothing waiting for daemon-reload, unless a test sets SYSTEMD_FAILS,
+    # SYSTEMD_LOAD, SYSTEMD_FRAGMENT, SYSTEMD_DROPINS, SYSTEMD_AMBIENT, SYSTEMD_EXEC,
+    # SYSTEMD_PATH, SYSTEMD_USER or SYSTEMD_RELOAD. As systemd v257 does (service.c:914,
+    # unit.c:1384-1397), it shows no ExecStart and no drop-in, nor what a drop-in sets,
+    # for a unit with no file of its own: SYSTEMD_ORPHAN_USER is a User= drop-in that
+    # shows only once $UNIT is there.
     SYSTEMD = """systemd_show() {
     case "$*" in
         "show -p LoadState,FragmentPath,DropInPaths,AmbientCapabilities,ExecStart,User,NeedDaemonReload hotline")
             [ -z "${SYSTEMD_FAILS-}" ] || return 1
-            if [ -f "$UNIT" ]; then loaded=loaded; fragment=$UNIT; else loaded=not-found; fragment=; fi
+            loaded=not-found fragment= dropins= user=
+            if [ -f "$UNIT" ]; then
+                loaded=loaded fragment=$UNIT user=${SYSTEMD_ORPHAN_USER:-$(sed -n 's/^User=//p' "$UNIT")}
+                dropins=${SYSTEMD_ORPHAN_USER:+/etc/systemd/system/hotline.service.d/user.conf}
+            fi
             echo "LoadState=${SYSTEMD_LOAD-$loaded}"
             echo "FragmentPath=${SYSTEMD_FRAGMENT-$fragment}"
-            echo "DropInPaths=${SYSTEMD_DROPINS-}"
+            echo "DropInPaths=${SYSTEMD_DROPINS-$dropins}"
             echo "AmbientCapabilities=${SYSTEMD_AMBIENT-$(sed -n 's/^ *AmbientCapabilities *= *//p' "$UNIT" 2>/dev/null)}"
-            echo "ExecStart={ path=/usr/local/bin/hotline ; argv[]=${SYSTEMD_EXEC-$(sed -n 's/^ExecStart=//p' "$UNIT" 2>/dev/null)} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
-            echo "User=${SYSTEMD_USER-$(sed -n 's/^User=//p' "$UNIT" 2>/dev/null)}"
+            [ "${SYSTEMD_LOAD-$loaded}" = not-found ] ||
+                echo "ExecStart={ path=${SYSTEMD_PATH-$BINARY} ; argv[]=${SYSTEMD_EXEC-$(sed -n 's/^ExecStart=//p' "$UNIT" 2>/dev/null)} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
+            echo "User=${SYSTEMD_USER-$user}"
             echo "NeedDaemonReload=${SYSTEMD_RELOAD:-no}"
             ;;
         *) command systemctl "$@" ;;
@@ -84,8 +95,10 @@ class InstallerTests(unittest.TestCase):
 }
 systemctl() { systemd_show "$@"; }
 """
-    # How each fake as_root passes systemctl show on to the fake systemd above.
-    SHOW = 'systemctl) [ "$2" != show ] || { "$@"; return; }; echo "$*" >>"$LOG" ;;'
+    # How each fake as_root passes systemctl show on to the fake systemd above, and
+    # copies, moves and removes files in the scratch root as well as logging them.
+    SHOW = ('systemctl) [ "$2" != show ] || { "$@"; return; }; echo "$*" >>"$LOG" ;;\n'
+            '        cp | mv | rm) echo "$*" >>"$LOG"; "$@" ;;')
 
     def run_shell(self, body, success=True, path=None):
         q = shlex.quote
@@ -388,7 +401,7 @@ as_root() {{
 as_desk() {{ return 0; }}
 owns_port() {{ return 0; }}
 {self.SYSTEMD}
-SYSTEMD_EXEC="/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443"
+SYSTEMD_EXEC="/usr/local/bin/hotline serve --store file --listen 10.0.0.5:9443" SYSTEMD_USER=hotline
 main --server --version 0.26.0 --yes
 
 '''
@@ -468,18 +481,9 @@ main --version 0.50.0 --yes
                         path.unlink()
 
     def test_desk_commands_run_as_the_units_user(self):
-        self.stub("systemctl", '[ "$*" = "show -p User --value hotline" ] && echo agent')
+        # $desk, the user systemd was read to run the desk as, and no other.
         self.stub("sudo", f'echo "sudo $*" >>{shlex.quote(str(self.log))}')
-        self.run_shell('as_desk hotline status')
-        self.assertEqual(self.actions(), [f"sudo -u agent env HOTLINE_DATA_DIR={self.room} hotline status"])
-        self.log.unlink()
-        self.stub("systemctl", "exit 1")
-        self.run_shell('as_desk hotline status')
-        self.assertEqual(self.actions(), [f"sudo -u hotline env HOTLINE_DATA_DIR={self.room} hotline status"])
-        # No system bus, so systemctl answers nobody but root: the unit says who.
-        self.log.unlink()
-        self.unit.write_text("[Service]\nUser=agent\n")
-        self.run_shell('as_desk hotline status')
+        self.run_shell('desk=agent; as_desk hotline status')
         self.assertEqual(self.actions(), [f"sudo -u agent env HOTLINE_DATA_DIR={self.room} hotline status"])
 
     # -- which user runs the desk (BRO-139) ------------------------------------
@@ -616,6 +620,9 @@ echo "$run_user"
                 tar.addfile(entry, io.BytesIO(data))
         (self.root / "checksums.txt").write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
         if unit_exists:
+            # An installed server has its binary too.
+            if not self.binary.exists():
+                self.server_install()
             self.unit.write_bytes((self.PACKAGING / installed_unit).read_bytes())
         source = INSTALL.read_text()
         server = source[source.index("server() {"):source.index("\nmain() {")]
@@ -634,7 +641,7 @@ as_root() {{
     case "$1" in
         sed) "$@" ;;
         {self.SHOW}
-        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
+        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *" $BINARY") echo "$*" >>"$LOG"; cp "$4" "$BINARY" ;; *) echo "$*" >>"$LOG" ;; esac ;;
         *) echo "$*" >>"$LOG" ;;
     esac
 }}
@@ -737,7 +744,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         actions = self.actions()
         self.assertTrue(any(a.startswith("useradd --system --create-home --home-dir /var/lib/hotline") for a in actions), actions)
         self.assertFalse([a for a in actions if a.startswith("install -d")], actions)
-        self.assertIn("enable --now hotline", "\n".join(actions))
+        self.assertIn("systemctl restart hotline", actions)
         self.assertNotIn("The desk will run as", out)
         self.assertIn(f"sudo -u hotline HOTLINE_DATA_DIR={self.room} hotline pair --link", out)
         self.assertNotIn("sudo -u hotline -H bash", out)
@@ -800,7 +807,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.assertIn("apt-get update -q", actions)
         self.assertIn(self.BROWSER, actions)
         # Installed before the desk starts, so its first boot finds them.
-        self.assertLess(actions.index(self.BROWSER), next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
+        self.assertLess(actions.index(self.BROWSER), next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
         self.assertIn("Installing the browser's packages", out)
 
     def test_a_server_without_libdbus_gets_it_before_the_desk_starts(self):
@@ -812,7 +819,7 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.server_run(self.LISTEN)
         actions = self.actions()
         dbus = next(i for i, a in enumerate(actions) if a.endswith("apt-get install -y --no-install-recommends libdbus-1-3"))
-        self.assertLess(dbus, next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
+        self.assertLess(dbus, next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
 
     def test_an_installed_server_gets_the_browser_on_a_rerun_with_browser(self):
         self.server_run("--browser", unit_exists=True, hotline_exists=True)
@@ -828,6 +835,15 @@ main --server --version {version} {"--yes" if yes else ""} {args}
         self.assertIn("systemctl restart hotline", actions)
         self.assertIn("The browser is added", out)
         self.assertFalse([a for a in actions if "/usr/local/bin/hotline " in a + " "], actions)
+
+    def test_an_up_to_date_server_under_a_grant_gets_the_browser_but_its_older_desk_is_never_restarted(self):
+        before = ('installed_version() { installed=1; current=0.26.0; }; helper_missing() { return 1; }\n'
+                  'SYSTEMD_AMBIENT=cap_net_bind_service\n')
+        out = self.server_run("--browser", unit_exists=True, hotline_exists=True, before=before, success=False)
+        self.assertIn(self.BROWSER, self.actions())
+        self.assertIn("the browser is added, but the desk was not restarted, since systemd gives the desk "
+                      "AmbientCapabilities=cap_net_bind_service", out)
+        self.assertNotIn("systemctl restart hotline", self.actions())
 
     def test_an_up_to_date_server_missing_the_helper_is_reinstalled_with_browser(self):
         # Updated by an older `hotline update`, which replaced only `hotline`.
@@ -896,7 +912,8 @@ as_root() {{
         {self.SHOW}
         install) case "$*" in
             *" $UNIT") cp "$4" "$UNIT" ;;
-            *hotline-hook*) echo "$*" >>"$LOG"; cp "$4" {q(str(self.root / "hook"))} ;;
+            *" $BINARY") echo "$*" >>"$LOG"; cp "$4" "$BINARY" ;;
+            *hotline-hook*) echo "$*" >>"$LOG"; cp "$4" {q(str(self.root / "hook"))}; mkdir -p "${{5%/*}}"; cp "$4" "$5" ;;
             *) echo "$*" >>"$LOG" ;;
             esac ;;
         env) case "$*" in *"/certbot "*) "$@" ;; *) echo "$*" >>"$LOG" ;; esac ;;
@@ -936,7 +953,7 @@ as_root() {{
         self.assertIn("systemctl enable --now snap.certbot.renew.timer", actions)
         # The certificate is in place before the desk first starts.
         self.assertLess(actions.index(f"env HOTLINE_INSTALLING=1 RENEWED_LINEAGE={self.root}/letsencrypt/live/hotline {hook}"),
-                        next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
+                        next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
         for said in ("installs certbot", "subscriber", "no\nemail address", "port 80", "six-day",
                      "Keep port 80 open"):
             self.assertIn(said, out)
@@ -957,7 +974,7 @@ as_root() {{
         self.assertEqual(self.rehearsals(), [self.REHEARSAL])
         hook = next(i for i, a in enumerate(actions) if "RENEWED_LINEAGE" in a)
         self.assertLess(hook, actions.index(self.REHEARSAL))
-        self.assertLess(actions.index(self.REHEARSAL), next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
+        self.assertLess(actions.index(self.REHEARSAL), next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
         self.assertIn("The server now uses a Let's Encrypt certificate for 5.6.7.8, renewed by certbot.", out)
         self.assertNotIn("renewing it would fail", out)
 
@@ -975,7 +992,7 @@ as_root() {{
         self.assertNotIn("renewed by certbot.", out)
         # The certificate works today, so the desk serves it and the install goes on.
         self.assertIn("--tls-cert", self.exec_start()[0])
-        self.assertTrue(any("enable --now hotline" in a for a in self.actions()))
+        self.assertTrue(any("systemctl restart hotline" in a for a in self.actions()))
         return out.split("and on this machine:\n")[1].split("Then run the installer")[0]
 
     def test_a_failed_rehearsal_names_ufw_when_it_is_active(self):
@@ -1052,7 +1069,7 @@ as_root() {{
         self.assertIn("run the installer again with --letsencrypt", out)
         self.assertNotIn("--tls", self.exec_start()[0])
         actions = self.actions()
-        self.assertTrue(any("enable --now hotline" in a for a in actions), actions)
+        self.assertTrue(any("systemctl restart hotline" in a for a in actions), actions)
         self.assertFalse([a for a in actions if "RENEWED_LINEAGE" in a], actions)
         self.assertNotIn("Keep port 80 open", out)
 
@@ -1091,18 +1108,43 @@ as_root() {{
                         before=self.le_before())
         self.assertTrue(self.exec_start()[0].endswith(self.TLS_FLAGS.format(tls=self.root / "tls")))
 
-    def test_the_deploy_hook_hands_a_renewal_to_the_desk_whole_and_private(self):
-        self.certbot()
-        me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
-        before = self.le_before() + f"pick_user() {{ run_user={me}; run_because=; }}\n"
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=before)
-        hook = self.root / "hook"
+    ME = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+
+    def lineage(self):
+        """certbot's folder for the hotline certificate, with one in it."""
         lineage = self.root / "letsencrypt/live/hotline"
-        lineage.mkdir(parents=True)
+        lineage.mkdir(parents=True, exist_ok=True)
         (lineage / "fullchain.pem").write_text("CERT\n")
         (lineage / "privkey.pem").write_text("KEY\n")
-        env = {**os.environ, "RENEWED_LINEAGE": str(lineage)}
-        subprocess.run(["sh", str(hook)], check=True, env=env)
+        return lineage
+
+    def run_hook(self, said, lineage=None, install=None, **env):
+        """Runs the deploy hook the installer wrote, as certbot would, where systemctl show answers
+        `said` (None: it fails), runuser runs what it is given, and `install` (a shell body) stands
+        in for install(1) when given. Returns the run, with every systemctl call in self.calls."""
+        hookbin = self.root / "hookbin"
+        hookbin.mkdir(exist_ok=True)
+        self.calls = self.root / "systemctl-calls"
+        self.calls.unlink(missing_ok=True)
+        answer = "exit 1" if said is None else f"printf '%s\\n' {shlex.quote(said)}"
+        tools = {"systemctl": f'echo "$*" >>{shlex.quote(str(self.calls))}; [ "$1" = show ] || exit 0; {answer}',
+                 "runuser": 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"'}
+        if install:
+            tools["install"] = install
+        for name, body in tools.items():
+            (hookbin / name).write_text(f"#!/bin/sh\n{body}\n")
+            (hookbin / name).chmod(0o755)
+        if not install:
+            (hookbin / "install").unlink(missing_ok=True)
+        return subprocess.run(["sh", str(self.root / "hook")], capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{hookbin}:/usr/bin:/bin",
+                                   "RENEWED_LINEAGE": str(lineage or self.lineage()), **env})
+
+    def test_the_deploy_hook_hands_a_renewal_to_the_desk_whole_and_private(self):
+        self.certbot()
+        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
+        ran = self.run_hook(f"User={self.ME}\nNeedDaemonReload=no")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
         tls = self.root / "tls"
         self.assertEqual((tls / "fullchain.pem").read_text(), "CERT\n")
         self.assertEqual((tls / "privkey.pem").read_text(), "KEY\n")
@@ -1111,8 +1153,8 @@ as_root() {{
             self.assertEqual((tls / name).stat().st_mode & 0o777, 0o600)
         self.assertEqual(sorted(p.name for p in tls.iterdir()), ["fullchain.pem", "privkey.pem"])
         # Another certificate's renewal is none of its business.
-        (lineage / "fullchain.pem").write_text("OTHER\n")
-        subprocess.run(["sh", str(hook)], check=True, env={**env, "RENEWED_LINEAGE": str(self.root / "elsewhere")})
+        (self.root / "letsencrypt/live/hotline/fullchain.pem").write_text("OTHER\n")
+        self.run_hook(f"User={self.ME}\nNeedDaemonReload=no", lineage=self.root / "elsewhere")
         self.assertEqual((tls / "fullchain.pem").read_text(), "CERT\n")
 
     def owner_run(self, args, hotline_exists=False, before=""):
@@ -1128,8 +1170,9 @@ as_root() {{
     def test_certbots_key_goes_to_the_login_user_chosen_made_ready_before_certbot_runs(self):
         out, hook, actions, first = self.owner_run("--user agent")
         self.assertLess(actions.index(f"install -d -o agent -g agentgroup -m 0700 {self.room}"), first)
-        self.assertIn('install -d -o "agent" -m 0700', hook)
-        self.assertIn('install -o "agent" -m 0600', hook)
+        # The unit is in place and read by systemd before certbot runs, and the hook names nobody.
+        self.assertLess(actions.index("systemctl daemon-reload"), first)
+        self.assertNotIn('"agent"', hook)
         self.assertNotIn('"hotline"', hook)
         self.assertFalse([a for a in actions if a.startswith("useradd")], actions)
         # The key is read as that user before the unit is given it.
@@ -1142,15 +1185,12 @@ as_root() {{
     def test_certbots_key_goes_to_a_hotline_account_made_first_on_a_clean_host(self):
         out, hook, actions, first = self.owner_run("--user hotline")
         self.assertLess(next(i for i, a in enumerate(actions) if a.startswith("useradd --system")), first)
-        self.assertIn('install -d -o "hotline" -m 0700', hook)
         self.assertIn(f"runuser -u hotline -- test -r {self.root}/tls/privkey.pem", actions)
         self.assertIn("--tls-cert", self.exec_start()[0])
 
     def test_a_hotline_user_already_here_never_gets_the_key_of_a_desk_run_as_someone_else(self):
         out, hook, actions, first = self.owner_run("--user agent", hotline_exists=True)
-        self.assertIn('install -o "agent" -m 0600', hook)
-        self.assertNotIn("hotline\" -m", hook)
-        self.assertNotIn('-o "hotline"', hook)
+        self.assertIn(f"runuser -u agent -- test -r {self.root}/tls/privkey.pem", actions)
         self.assertFalse([a for a in actions if a.startswith("useradd") or "-u hotline" in a], actions)
 
     def test_a_key_the_desks_user_cannot_read_leaves_the_server_its_own_certificate(self):
@@ -1180,18 +1220,16 @@ as_root() {{
     def test_a_rerun_gives_certbots_key_to_the_user_systemd_runs_the_desk_as_and_no_other(self):
         # systemd's User, from a drop-in say, never the unit file's or a guessed hotline.
         self.certbot_rerun("SYSTEMD_USER=agent\n")
-        hook = (self.root / "hook").read_text()
-        self.assertIn('install -o "agent" -m 0600', hook)
-        self.assertNotIn('"hotline"', hook)
+        self.assertIn(f"runuser -u agent -- test -r {self.root}/tls/privkey.pem", self.actions())
+        self.assertFalse([a for a in self.actions() if "-u hotline" in a], self.actions())
         self.assertEqual(len(self.certbot_calls()), 1)
-        # A User change waiting for daemon-reload, no User at all, or none systemd says.
-        for before in ("SYSTEMD_RELOAD=yes\nSYSTEMD_USER=agent\n", "SYSTEMD_USER=\n",
-                       'systemd_show() { echo LoadState=loaded; echo AmbientCapabilities=; echo NeedDaemonReload=no; }\n'):
+        # A User change waiting for daemon-reload, or no User at all.
+        for before, reason in (("SYSTEMD_RELOAD=yes\nSYSTEMD_USER=agent\n", "systemd has not read the unit again since it changed"),
+                               ("SYSTEMD_USER=\n", "systemd runs the desk as root")):
             self.unit.unlink()
             (self.root / "hook").unlink(missing_ok=True)
             out = self.certbot_rerun(before, success=False)
-            self.assertIn("certbot's key goes to the user systemd runs the desk as, which systemd does not say for sure", out)
-            self.assertIn("so nothing was changed", out)
+            self.assertIn(f"systemd cannot run the hotline unit as it is ({reason}), so nothing was changed", out)
             self.assertNotIn("is running", out)
             self.assertEqual(self.actions(), [])
             self.assertFalse((self.root / "hook").exists())
@@ -1222,52 +1260,92 @@ as_root() {{
             self.assertEqual(self.actions(), ["INSTALL"] if installs else [], args)
             self.assertEqual("Already up to date" in out, not installs, args)
 
-    def test_the_hook_restarts_only_a_desk_too_old_to_read_a_renewed_certificate(self):
+    def test_the_hook_starts_nothing_and_tells_the_journal_of_a_desk_that_reads_its_certificate_only_at_start(self):
         self.certbot()
-        me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + f"pick_user() {{ run_user={me}; run_because=; }}\n")
-        hook = self.root / "hook"
-        lineage = self.root / "letsencrypt/live/hotline"
-        lineage.mkdir(parents=True)
-        for name in ("fullchain.pem", "privkey.pem"):
-            (lineage / name).write_text("PEM\n")
+        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before())
         said = self.root / "version"
         desk = self.root / "desk-binary"
         desk.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && cat {shlex.quote(str(said))}\n")
         desk.chmod(0o755)
-        # The hook runs real commands but these two, which the harness's stubs would refuse.
-        hookbin = self.root / "hookbin"
-        hookbin.mkdir()
-        restarts = self.root / "restarts"
-        for name, body in (("runuser", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"'),
-                           ("systemctl", f'echo "$*" >>{shlex.quote(str(restarts))}; [ ! -e {shlex.quote(str(self.root / "refuse"))} ]')):
-            (hookbin / name).write_text(f"#!/bin/sh\n{body}\n")
-            (hookbin / name).chmod(0o755)
+        line = "reads its certificate only when it starts, so it serves the renewed one from its next start"
 
         def renew(version, binary=desk, **env):
             said.write_text(version)
             self.unit.write_text(f"ExecStart={binary} serve --store file\n")
-            restarts.unlink(missing_ok=True)
-            ran = subprocess.run(["sh", str(hook)], capture_output=True, text=True,
-                                 env={**os.environ, "PATH": f"{hookbin}:/usr/bin:/bin", "RENEWED_LINEAGE": str(lineage), **env})
+            ran = self.run_hook(f"User={self.ME}\nNeedDaemonReload=no", **env)
             self.assertEqual(ran.returncode, 0, ran.stderr)
-            return restarts.exists() and restarts.read_text() == "try-restart hotline.service\n", ran.stderr
+            # systemd is only ever asked who runs the desk; nothing is started.
+            self.assertEqual(self.calls.read_text(), "show -p User,NeedDaemonReload hotline\n")
+            return line in ran.stderr, ran.stderr
 
-        for version, restarted in (("hotline 0.53.0-beta.6", True), ("hotline 0.53.0-beta.7", False),
-                                   ("hotline 0.53.0-beta.12", False), ("hotline 0.53.0", False),
-                                   ("hotline 0.53.1", False), ("hotline 0.54.0-beta.1", False),
-                                   ("hotline 1.0.0", False), ("hotline 0.52.4", True),
-                                   ("hotline 0.9.99", True), ("garbage", True), ("hotline 0.53.0-rc.1", True), ("", True)):
-            self.assertEqual(renew(version)[0], restarted, version)
-        # A desk binary that is not there is restarted too, the safe side.
-        self.assertTrue(renew("hotline 0.53.0", binary=self.root / "missing")[0])
-        # The installer starts or restarts the desk itself just after its own run.
-        self.assertFalse(renew("hotline 0.53.0-beta.6", HOTLINE_INSTALLING="1")[0])
-        # A restart that fails never fails certbot's renewal; it says so once.
-        (self.root / "refuse").touch()
-        restarted, stderr = renew("hotline 0.53.0-beta.6")
-        self.assertIn("could not be restarted to serve its renewed certificate", stderr)
+        for version, old in (("hotline 0.53.0-beta.6", True), ("hotline 0.53.0-beta.7", False),
+                             ("hotline 0.53.0-beta.12", False), ("hotline 0.53.0", False),
+                             ("hotline 0.53.1", False), ("hotline 0.54.0-beta.1", False),
+                             ("hotline 1.0.0", False), ("hotline 0.52.4", True),
+                             ("hotline 0.9.99", True), ("garbage", True), ("hotline 0.53.0-rc.1", True), ("", True)):
+            self.assertEqual(renew(version)[0], old, version)
+        # A desk binary that is not there is said too, the safe side, in one line.
+        told, stderr = renew("hotline 0.53.0", binary=self.root / "missing")
+        self.assertTrue(told)
         self.assertEqual(len(stderr.strip().splitlines()), 1, stderr)
+        # The installer starts the desk itself just after its own run.
+        self.assertFalse(renew("hotline 0.53.0-beta.6", HOTLINE_INSTALLING="1")[0])
+        self.assertNotIn("restart", INSTALL.read_text()[INSTALL.read_text().index("hook_text() {"):INSTALL.read_text().index("\nHOOK\n")])
+
+    OLD_HOOK = '#!/bin/sh\ninstall -o "someone-else" -m 0600 "$RENEWED_LINEAGE/privkey.pem" /tmp/key\n'
+
+    def test_a_rerun_puts_the_current_hook_in_place_of_one_for_another_user_and_it_copies_to_the_user_systemd_names(self):
+        self.certbot()
+        self.server_run(self.PUBLIC + " --letsencrypt", version=self.CLEARS, before=self.le_before())
+        hook = self.root / "letsencrypt/renewal-hooks/deploy/hotline"
+        current = hook.read_text()
+        # A hook an older installer wrote for the user the desk ran as then; the desk now runs as agent.
+        hook.write_text(self.OLD_HOOK)
+        self.log.unlink()
+        self.server_run("", hotline_exists=True, version=self.CLEARS, before=self.le_before() + "SYSTEMD_USER=agent\n")
+        self.assertEqual(self.certbot_calls(), [])
+        self.assertEqual(hook.read_text(), current)
+        # At each renewal the hook asks systemd, and copies to that user alone.
+        copies = self.root / "copies"
+        install = (f'echo "$*" >>{shlex.quote(str(copies))}\n'
+                   'while [ "${1#-}" != "$1" ]; do case "$1" in -d) dir=1; shift ;; *) shift 2 ;; esac; done\n'
+                   'if [ -n "${dir:-}" ]; then mkdir -p "$1"; else cp "$1" "$2"; fi')
+        ran = self.run_hook("User=agent\nNeedDaemonReload=no", install=install)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        owners = re.findall(r"-o (\S+)", copies.read_text())
+        self.assertEqual(owners, ["agent"] * 3)
+        self.assertEqual((self.root / "tls/privkey.pem").read_text(), "KEY\n")
+        # Where systemd cannot say for sure, it copies nothing, keeps what is there, fails and says so once.
+        (self.root / "tls/privkey.pem").write_text("OLD KEY\n")
+        for said in ("User=agent\nNeedDaemonReload=yes", "User=\nNeedDaemonReload=no", "NeedDaemonReload=no",
+                     "User=agent", "User=Agent.Smith\nNeedDaemonReload=no", None):
+            copies.unlink(missing_ok=True)
+            ran = self.run_hook(said, install=install)
+            self.assertNotEqual(ran.returncode, 0, said)
+            self.assertFalse(copies.exists(), said)
+            self.assertEqual((self.root / "tls/privkey.pem").read_text(), "OLD KEY\n")
+            self.assertEqual(len(ran.stderr.strip().splitlines()), 1, ran.stderr)
+            self.assertIn("so the renewed certificate was not copied", ran.stderr)
+        # Once the unit no longer serves certbot's certificate, a re-run takes the hook out.
+        self.log.unlink()
+        self.unit.write_text(self.unit.read_text().replace(self.TLS_FLAGS.format(tls=self.root / "tls"), ""))
+        self.server_run("", hotline_exists=True, version=self.CLEARS, before=self.le_before() + "SYSTEMD_USER=agent\n")
+        self.assertFalse(hook.exists())
+
+    def test_a_certbot_setup_that_stops_early_leaves_no_hook_from_before(self):
+        hook = self.root / "letsencrypt/renewal-hooks/deploy/hotline"
+        for before in ("pick_user() { run_user=Agent.Smith; }\n", "rm -f \"$BIN/certbot\"\n"):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            self.certbot()
+            if "certbot" in before:
+                (self.bin / "certbot").unlink()
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            hook.write_text(self.OLD_HOOK)
+            out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + before.replace("rm -f \"$BIN/certbot\"", ":"))
+            self.assertEqual(self.certbot_calls(), [], out)
+            self.assertFalse(hook.exists(), before)
+            self.assertNotIn("--tls", self.exec_start()[0])
 
     def test_addresses_are_sorted_into_what_lets_encrypt_can_reach(self):
         cases = {
@@ -1639,12 +1717,14 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertIn("Get the certificate from Let's Encrypt? y/n [y]: ", (self.root / "screen").read_text())
         # Half an answer that never ended its line is no answer either.
         self.unit.unlink()
+        self.binary.unlink()
         self.log.unlink()
         typed.write_text("y")
         out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
         self.assert_own_certificate(out)
         # Enter on purpose takes the default, yes.
         self.unit.unlink()
+        self.binary.unlink()
         self.log.unlink()
         typed.write_text("\n")
         out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
@@ -1771,7 +1851,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
                 out = self.server_run(args, before=self.le_before(), version=version, success=False)
                 self.assertIn(f"Hotline {version} would pass its permission to use port", out)
                 self.assertIn("so it is not given that port", out)
-                self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
+                self.assertFalse([a for a in self.actions() if str(self.binary) in a.split()], self.actions())
                 self.assertFalse(self.unit.exists())
         # Above 1023 the old release installs as before, with no capability.
         self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443", before=self.le_before(), version="0.53.0-beta.7")
@@ -1796,7 +1876,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         out = self.server_run(f"{self.BUILTIN} --no-letsencrypt", version="1.0.0", mark=False, success=False)
         self.assertIn("Hotline 1.0.0 would pass its permission to use port 443", out)
         self.assertFalse(self.unit.exists())
-        self.assertFalse([a for a in self.actions() if "/usr/local/bin/hotline" in a], self.actions())
+        self.assertFalse([a for a in self.actions() if str(self.binary) in a.split()], self.actions())
 
     def assert_refused_unchanged(self, out, installed):
         """A refusal before the first change: the unit as it was, nothing installed or restarted."""
@@ -1842,7 +1922,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.log.unlink()
         self.server_run("", hotline_exists=True, before=self.le_before(), version="0.52.1")
         self.assertNotIn("AmbientCapabilities", self.unit.read_text())
-        self.assertTrue([a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")], self.actions())
+        self.assertTrue([a for a in self.actions() if a.endswith(f" {self.binary}")], self.actions())
 
     def high_port_installed(self):
         """A server on 9443 installed by a release with the mark, its unit with no capability."""
@@ -1857,7 +1937,6 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         for before, reason in (
                 # A drop-in in a folder the person installing cannot read: only systemd knows it.
                 ("SYSTEMD_DROPINS=/root/private/hotline.service.d/port.conf SYSTEMD_AMBIENT=cap_net_bind_service", self.GRANT),
-                ("SYSTEMD_RELOAD=yes", "systemd has not read the unit again since it changed"),
                 # An override of ExecStart on a high port that gets its own certificate.
                 (f"SYSTEMD_DROPINS=/etc/systemd/system/hotline.service.d/tls.conf SYSTEMD_EXEC='{tls} --tls=letsencrypt'",
                  "the desk gets its own certificate from Let's Encrypt, with --tls letsencrypt"),
@@ -1870,7 +1949,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         # With none of them the downgrade goes ahead.
         self.log.unlink(missing_ok=True)
         self.server_run("", hotline_exists=True, version="0.52.1")
-        self.assertTrue([a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")], self.actions())
+        self.assertTrue([a for a in self.actions() if a.endswith(f" {self.binary}")], self.actions())
 
     def test_an_old_release_is_refused_for_a_grant_written_another_way_which_a_move_removes(self):
         installed = self.high_port_installed()
@@ -1916,18 +1995,97 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
                 self.assertEqual(self.actions(), [])
                 self.assertFalse(self.unit.exists())
 
-    def test_a_unit_systemd_reads_as_a_grant_never_gets_a_release_without_the_mark(self):
-        # Once the new unit is in and read, systemd says it grants the port after all.
-        after_reload = """systemctl() {
-    if [ "$1" = show ] && grep -q "^systemctl daemon-reload" "$LOG" && ! grep -q "^mv -f" "$LOG"; then
+    # Once a new unit is in and read, systemd says it grants the port after all: until a restore
+    # has begun, or (a grant that stays) from then on too.
+    def test_a_first_install_reads_who_systemd_runs_its_unit_as_before_certbot_or_a_start(self):
+        # A User= drop-in with no unit of its own: systemd shows it only once the unit is there.
+        self.certbot()
+        for version, args in ((self.CLEARS, f"{self.PUBLIC} --letsencrypt --user agent"), ("0.52.1", self.PUBLIC)):
+            self.log.unlink(missing_ok=True)
+            self.unit.unlink(missing_ok=True)
+            self.binary.unlink(missing_ok=True)
+            out = self.server_run(args, version=version, before=self.le_before() + "SYSTEMD_ORPHAN_USER=intruder\n",
+                                  success=False)
+            desk = "agent" if "--user agent" in args else "hotline"
+            self.assertIn(f"once systemd read the unit, it was no place for Hotline {version} (systemd runs the desk as "
+                          f"intruder, not {desk}), so the desk was not started", out)
+            self.assertIn(f"so the unit it put in {self.unit} is taken out again", out)
+            actions = self.actions()
+            self.assertEqual(self.certbot_calls(), [])
+            self.assertFalse([a for a in actions if "RENEWED_LINEAGE" in a or "runuser" in a or "hotline-hook" in a], actions)
+            self.assertNotIn("systemctl restart hotline", actions)
+            self.assertEqual(actions[-2:], [f"rm -f {self.unit}", "systemctl daemon-reload"])
+            self.assertFalse(self.unit.exists())
+
+    def test_systemd_is_read_whole_and_a_pending_reload_stops_any_rerun_before_any_change(self):
+        keys = ("LoadState", "FragmentPath", "DropInPaths", "AmbientCapabilities", "ExecStart", "User", "NeedDaemonReload")
+        for unit_exists in (False, True):
+            for key in keys:
+                if key == "ExecStart" and not unit_exists:
+                    continue  # systemd shows none for a unit it does not have
+                self.log.unlink(missing_ok=True)
+                self.unit.unlink(missing_ok=True)
+                out = self.server_run(self.LISTEN, unit_exists=unit_exists, hotline_exists=True, version=self.CLEARS,
+                                      before=f'systemctl() {{ systemd_show "$@" | grep -v "^{key}="; }}', success=False)
+                self.assertIn("systemd could not say how it runs the hotline unit", out, key)
+                self.assertEqual(self.actions(), [], key)
+        # A release with the mark too, with no certificate asked for.
+        installed = self.high_port_installed()
+        out = self.server_run("", hotline_exists=True, version=self.CLEARS, before="SYSTEMD_RELOAD=yes", success=False)
+        self.assertIn("systemd cannot run the hotline unit as it is (systemd has not read the unit again since it "
+                      "changed), so nothing was changed", out)
+        self.assert_refused_unchanged(out, installed)
+
+    def test_a_rerun_with_no_binary_to_put_back_changes_nothing(self):
+        installed = self.high_port_installed()
+        self.binary.unlink()
+        out = self.server_run("", hotline_exists=True, version=self.CLEARS, success=False)
+        self.assertIn(f"there is no {self.binary} to put back should the update fail, so nothing was changed", out)
+        self.assert_refused_unchanged(out, installed)
+
+    def test_a_first_install_whose_unit_cannot_be_taken_out_again_says_so(self):
+        out = self.server_run(self.LISTEN, version=self.CLEARS, success=False,
+                              before="SYSTEMD_ORPHAN_USER=intruder\n" + self.failing('"systemctl daemon-reload"', always=True))
+        said = self.said(out)
+        self.assertIn(f"the unit it put in {self.unit} could not be taken out again; run: sudo rm -f {self.unit} && "
+                      "sudo systemctl daemon-reload", said)
+        self.assertNotIn("is taken out again", out)
+
+    def test_start_desk_is_the_only_place_the_installer_starts_the_desk(self):
+        lines = INSTALL.read_text().splitlines()
+        verbs = {"start", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "condrestart", "--now"}
+        starts = []
+        for number, line in enumerate(lines, 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for match in re.finditer(r"(sudo )?systemctl((?:\s+[^\s;|&)}]+)+)", line):
+                if match.group(1):
+                    continue  # advice to the person, in a sentence
+                words = [w.strip('"') for w in match.group(2).split()]
+                verb_varies = words[0].startswith("$")
+                if verb_varies or (verbs & set(words) and {"hotline", "hotline.service"} & set(words)):
+                    starts.append((number, line.strip()))
+        gate = lines.index("start_desk() {") + 1
+        end = lines.index("}", gate)
+        self.assertEqual(len(starts), 1, starts)
+        self.assertEqual(starts[0][1], "as_root systemctl restart hotline")
+        self.assertTrue(gate < starts[0][0] <= end, starts)
+        # The deploy hook only asks systemd who runs the desk.
+        hook = INSTALL.read_text().split("hook_text() {")[1].split("\nHOOK\n")[0]
+        self.assertEqual(re.findall(r"systemctl [^\n]*", hook), ["systemctl show -p User,NeedDaemonReload hotline 2>/dev/null) || said="])
+
+    AFTER_RELOAD = """systemctl() {{
+    if [ "$1" = show ] && grep -q "^systemctl daemon-reload" "$LOG" {until}; then
         SYSTEMD_AMBIENT=cap_net_bind_service systemd_show "$@"
     else
         systemd_show "$@"
     fi
-}
+}}
 """
-        said = (f"once systemd read the unit, it was no place for Hotline 0.52.1 ({self.GRANT}), "
-                "so that release was not installed")
+
+    def test_a_unit_systemd_reads_as_a_grant_never_gets_a_release_without_the_mark(self):
+        after_reload = self.AFTER_RELOAD.format(until='&& ! grep -q "^mv -f" "$LOG"')
+        said = f"once systemd read the unit, it was no place for Hotline 0.52.1 ({self.GRANT}), so the desk was not started"
         self.high_port_installed()
         self.server_install("0.25.0")
 
@@ -1936,17 +2094,38 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*) answer=$2 
         self.assertIn(said, out)
         self.assertIn("so the previous version and unit are back", out)
         actions = self.actions()
-        self.assertFalse([a for a in actions if a.endswith(" /usr/local/bin/hotline")], actions)
+        self.assertFalse([a for a in actions if a.endswith(f" {self.binary}")], actions)
         self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
         self.assertLess(actions.index("systemctl daemon-reload"), actions.index(f"mv -f {self.unit}.previous {self.unit}"))
         # A first install takes its unit out again, and its binary never goes in.
         self.unit.unlink()
+        self.binary.unlink()
         self.log.unlink()
         out = self.server_run(self.LISTEN, version="0.52.1", before=after_reload, success=False)
         self.assertIn(said, out)
+        self.assertIn(f"so the unit it put in {self.unit} is taken out again; what went wrong is above", out)
         actions = self.actions()
         self.assertEqual(actions[-2:], [f"rm -f {self.unit}", "systemctl daemon-reload"])
-        self.assertFalse([a for a in actions if "/usr/local/bin/hotline" in a], actions)
+        self.assertFalse([a for a in actions if str(self.binary) in a.split()], actions)
+        self.assertNotIn("systemctl restart hotline", actions)
+        self.assertFalse(self.unit.exists())
+
+    def test_a_grant_that_stays_never_restarts_a_previous_release_without_the_mark_nor_says_to(self):
+        # The previous desk, a release without the mark, never replaced: the grant is there before
+        # and after the restore, and the restore starts nothing and says to start nothing.
+        self.high_port_installed()
+        self.server_install("0.25.0")
+        out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
+                              version="0.52.1", before=self.AFTER_RELOAD.format(until=""), success=False)
+        said = self.said(out)
+        self.assertIn(f"once systemd read the unit, it was no place for Hotline 0.52.1 ({self.GRANT})", out)
+        self.assertIn("could NOT be fully restored: its binary and unit are back, but the desk was not started, since "
+                      f"{self.GRANT}." + self.HELD, said)
+        self.assertNotIn("restart", said)
+        actions = self.actions()
+        self.assertNotIn("systemctl restart hotline", actions)
+        self.assertFalse([a for a in actions if a.endswith(f" {self.binary}")], actions)
+        self.assertIn(f"mv -f {self.unit}.previous {self.unit}", actions)
 
     def test_an_old_release_on_443_is_offered_certbot_never_its_own_certificate(self):
         self.certbot()
@@ -1981,7 +2160,7 @@ sleep() {{ :; }}
             self.assertIn(f"cp{' -p' if path == self.binary else ''} {path} {path}.previous", actions)
             self.assertIn(f"mv -f {path}.previous {path}", actions)
         self.assertLess(actions.index(f"cp -p {self.binary} {self.binary}.previous"),
-                        next(i for i, a in enumerate(actions) if a.endswith(" /usr/local/bin/hotline")))
+                        next(i for i, a in enumerate(actions) if a.endswith(f" {self.binary}")))
         self.assertFalse([a for a in actions if a.startswith("rm -f") and ".previous" in a], actions)
         self.assertNotIn("is running, with the same room", out)
 
@@ -2008,12 +2187,13 @@ sleep() {{ :; }}
             self.stub("systemd-analyze", "exit 1")
             out = self.server_run("--listen 10.0.0.5:9444 --public-url https://5.6.7.8:9444", hotline_exists=True,
                                   version=version, success=False)
-            self.assertIn("systemd refused the new unit, so the previous version and unit are back", out)
+            self.assertIn("systemd refused the new unit, so it was not installed", out)
+            self.assertIn("so the previous version and unit are back", out)
             self.assertIn(f"mv -f {self.unit}.previous {self.unit}", self.actions())
             self.assertEqual(self.unit.read_text(), installed)
             # A release with the mark went in first and comes out again; one without it, which
             # goes in only after its unit, never went in.
-            replaced = [a for a in self.actions() if a.endswith(" /usr/local/bin/hotline")]
+            replaced = [a for a in self.actions() if a.endswith(f" {self.binary}")]
             self.assertEqual(bool(replaced), version == self.CLEARS, version)
             self.assertEqual(f"mv -f {self.binary}.previous {self.binary}" in self.actions(), version == self.CLEARS)
 
@@ -2032,7 +2212,7 @@ sleep() {{ :; }}
     case "$1" in
         sed) "$@" ;;
         {self.SHOW}
-        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
+        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *" $BINARY") echo "$*" >>"$LOG"; cp "$4" "$BINARY" ;; *) echo "$*" >>"$LOG" ;; esac ;;
         *) echo "$*" >>"$LOG" ;;
     esac
     case "$*" in {command}) {fails} ;; esac
@@ -2050,14 +2230,13 @@ sleep() {{ :; }}
         return out, self.actions()
 
     def assert_put_back(self, out, actions):
-        """The previous unit back and read by systemd before the previous binary, then a restart; no backup let go."""
+        """The previous unit and binary back, then read by systemd and restarted; no backup let go."""
         self.assertIn("the install stopped before the new desk was listening, so the previous version and unit are back; "
                       "what went wrong is above", out)
         unit = actions.index(f"mv -f {self.unit}.previous {self.unit}")
-        reload = actions.index("systemctl daemon-reload", unit)
-        binary = actions.index(f"mv -f {self.binary}.previous {self.binary}")
-        self.assertLess(reload, binary)
-        self.assertLess(binary, actions.index("systemctl restart hotline", binary))
+        binary = actions.index(f"mv -f {self.binary}.previous {self.binary}", unit)
+        reload = actions.index("systemctl daemon-reload", binary)
+        self.assertLess(reload, actions.index("systemctl restart hotline", reload))
         self.assertFalse([a for a in actions if a.startswith("rm -f") and ".previous" in a], actions)
         self.assertNotIn("is running, with the same room", out)
         self.assertNotIn("could NOT", out)
@@ -2073,20 +2252,20 @@ sleep() {{ :; }}
         out, actions = self.rerun_failing('*"apt-get install -y --no-install-recommends libdbus-1-3"')
         self.assert_put_back(out, actions)
         # Before the unit was ever touched: the new binary was the first change.
-        self.assertTrue([a for a in actions if a.endswith(" /usr/local/bin/hotline")], actions)
+        self.assertTrue([a for a in actions if a.endswith(f" {self.binary}")], actions)
 
     def test_an_interrupted_install_puts_the_previous_version_back(self):
         # A TERM once the new binary and unit are in, before systemd has read the unit.
         out, actions = self.rerun_failing("never", before='node_setup() { grep -q "^mv -f" "$LOG" || kill -TERM $$; }\n')
         self.assert_put_back(out, actions)
-        self.assertLess(next(i for i, a in enumerate(actions) if a.endswith(" /usr/local/bin/hotline")),
+        self.assertLess(next(i for i, a in enumerate(actions) if a.endswith(f" {self.binary}")),
                         actions.index(f"mv -f {self.unit}.previous {self.unit}"))
 
     def test_a_restore_whose_restart_fails_says_it_is_not_restored_and_fails(self):
         out, actions = self.rerun_failing('"systemctl restart hotline"', always=True)
         self.assertIn("the install stopped before the new desk was listening, and the previous version could NOT be "
-                      "fully restored: the previous binary and unit are back, but the desk did not start again. "
-                      "To finish putting it back, run: sudo systemctl restart hotline", out)
+                      "fully restored: its binary and unit are back, but the desk was not started, since systemd could "
+                      "not start it." + self.HELD, self.said(out))
         self.assertNotIn("so the previous version and unit are back", out)
 
     @staticmethod
@@ -2094,36 +2273,39 @@ sleep() {{ :; }}
         """The installer's last word, the line its failure ends on."""
         return [line for line in out.splitlines() if line.startswith("hotline: ")][-1]
 
-    HELD = ("The previous release, kept at {binary}.previous, passes any permission to use a port below 1024 on to "
-            "every program teammates run, so it must not run here until the unit and every drop-in (systemctl cat "
-            "hotline shows them) give it no AmbientCapabilities, no --tls letsencrypt and no port below 1024")
+    HELD = (" The previous release passes any permission to use a port below 1024 on to every program teammates "
+            "run, so it must not run here until the unit and every drop-in (systemctl cat hotline shows them) give it "
+            "no AmbientCapabilities, no --tls letsencrypt and no port below 1024")
 
     def test_a_restore_systemd_cannot_read_never_puts_the_older_binary_under_the_new_unit(self):
         out, actions = self.rerun_failing('"systemctl daemon-reload"', always=True)
         said = self.said(out)
-        self.assertIn(f"could NOT be restored: the previous unit is back in {self.unit}, but systemd has not read it, "
-                      f"and {self.binary} is still Hotline {self.CLEARS}. First run: sudo systemctl daemon-reload. "
-                      + self.HELD.format(binary=self.binary), said)
+        self.assertIn("could NOT be restored: the previous unit is back, but the previous release was not put back, "
+                      f"since systemd could not say how it runs the unit, and {self.binary} is still Hotline {self.CLEARS}. "
+                      f"First run: sudo rm -f {self.root}/hotline-browser && sudo systemctl daemon-reload." + self.HELD, said)
         # Nothing says to put the older binary back or start the desk before systemd is seen to be safe.
         self.assertNotIn("restart", said)
         self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", said)
         self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
+        self.assertNotIn("systemctl restart hotline", actions)
         self.assertNotIn("so the previous version and unit are back", out)
-        # A previous binary with the mark is said to go back, and the desk to restart.
+        # A previous binary with the mark goes back, and is not started while systemd cannot say how.
         self.unit.unlink()
         out, actions = self.rerun_failing('"systemctl daemon-reload"', always=True, previous_mark=True)
-        self.assertIn(f"To finish putting it back, run: sudo systemctl daemon-reload && sudo mv -f {self.binary}.previous "
-                      f"{self.binary} && sudo rm -f {self.root}/hotline-browser && sudo systemctl restart hotline", out)
+        self.assertIn("could NOT be fully restored: its binary and unit are back, but the desk was not started, since "
+                      "systemd could not say how it runs the unit.", self.said(out))
+        self.assertIn(f"mv -f {self.binary}.previous {self.binary}", actions)
+        self.assertNotIn("systemctl restart hotline", actions)
 
     def test_an_older_binary_is_never_put_back_where_systemd_grants_it_a_low_port(self):
         # A drop-in only systemd can read grants the port.
         grant = "SYSTEMD_DROPINS=/root/private/hotline.service.d/port.conf SYSTEMD_AMBIENT=cap_net_bind_service\n"
         out, actions = self.rerun_failing('"systemctl restart hotline"', before=grant)
         said = self.said(out)
-        self.assertIn("could NOT be restored: the previous unit is back, but systemd gives the desk what the previous "
-                      f"release must not have ({self.GRANT}), so the desk was not restarted, and {self.binary} is still "
-                      f"Hotline {self.CLEARS}. " + self.HELD.format(binary=self.binary), said)
-        self.assertNotIn("restart hotline", said)
+        self.assertIn("could NOT be restored: the previous unit is back, but the previous release was not put back, "
+                      f"since {self.GRANT}, and {self.binary} is still Hotline {self.CLEARS}.", said)
+        self.assertTrue(said.endswith(self.HELD), said)
+        self.assertNotIn("restart", said)
         self.assertNotIn("To finish putting it back", said)
         self.assertNotIn(f"mv -f {self.binary}.previous {self.binary}", actions)
         # A previous binary with the mark goes back all the same.
@@ -2189,8 +2371,9 @@ sleep() { :; }
 '''
         out = self.server_run("--listen 10.0.0.5:9445 --public-url https://5.6.7.8:9445", hotline_exists=True,
                               before=before, version=self.CLEARS, success=False)
-        self.assertIn("could NOT be fully restored: the previous binary and unit are back, but the desk did not start "
-                      "listening again", out)
+        self.assertIn("could NOT be restored: the previous binary and unit are back, but the desk did not start "
+                      "listening again; its log is above." + self.HELD, out)
+        self.assertNotIn("restart hotline", self.said(out))
 
     def test_an_older_desk_is_asked_of_ss_and_one_that_does_not_hold_its_port_is_put_back(self):
         self.server_run("--listen 10.0.0.5:9443 --public-url https://5.6.7.8:9443")
@@ -2206,7 +2389,7 @@ as_root() {
         systemctl) case "$*" in *MainPID*) echo 4242 ;; *" show "*) "$@"; return ;; esac; echo "$*" >>"$LOG" ;;
 
         ss) shift; ss "$@" ;;
-        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *) echo "$*" >>"$LOG" ;; esac ;;
+        install) case "$*" in *" $UNIT") cp "$4" "$UNIT" ;; *" $BINARY") echo "$*" >>"$LOG"; cp "$4" "$BINARY" ;; *) echo "$*" >>"$LOG" ;; esac ;;
         *) echo "$*" >>"$LOG" ;;
     esac
 }
@@ -2329,7 +2512,7 @@ package_install() {{ as_root env DEBIAN_FRONTEND=noninteractive apt-get install 
         self.assertEqual(self.node_prompts(), ["PROMPT Install Node.js now? y/n"])
         actions = self.actions()
         self.assertIn(self.NODE_INSTALL, actions)
-        self.assertLess(actions.index(self.NODE_INSTALL), next(i for i, a in enumerate(actions) if "enable --now hotline" in a))
+        self.assertLess(actions.index(self.NODE_INSTALL), next(i for i, a in enumerate(actions) if "systemctl restart hotline" in a))
         self.assertNotIn("no npx", out)
 
     def test_no_says_in_one_line_how_to_add_node_later(self):
@@ -2350,7 +2533,7 @@ package_install() {{ as_root env DEBIAN_FRONTEND=noninteractive apt-get install 
         self.assertIn("This system's Node.js package is 18.19.1, older than 22.", out)
         self.assertIn("curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt-get install -y nodejs", out)
         self.assertNotIn(self.NODE_INSTALL, self.actions())
-        self.assertTrue(any("enable --now hotline" in a for a in self.actions()))
+        self.assertTrue(any("systemctl restart hotline" in a for a in self.actions()))
 
     def test_an_installed_desk_gets_node_only_when_asked(self):
         out = self.node_run("", answer="y", unit_exists=True, hotline_exists=True)

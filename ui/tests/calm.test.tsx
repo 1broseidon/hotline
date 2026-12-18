@@ -113,7 +113,7 @@ test("a linked desk's teammates stay their colour through flaps and the grace, a
 	const { Rail } = await import("../src/components/Rail");
 	const list = (state: "open" | "connecting" | "unreachable") => [
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1:1", token: "t" },
-		{ id: "grizzly", name: "grizzly", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "g", state },
+		{ id: "grizzly", name: "grizzly", key: "g", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "g", state },
 	];
 	replaceDesks(list("open"));
 	setActiveDesk(LOCAL_DESK);
@@ -182,11 +182,11 @@ test("Settings › Desks keeps one word per desk through flaps, reconnects past 
 	const { replaceDesks, setActiveDesk, wireFor, LOCAL_DESK } = await import("../src/desks");
 	const list = (state: "open" | "connecting" | "unreachable") => [
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1:1", token: "t" },
-		{ id: "grizzly", name: "grizzly", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "g", state },
+		{ id: "grizzly", name: "grizzly", key: "g", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "g", state },
 	];
 	replaceDesks(list("open"));
 	setActiveDesk(LOCAL_DESK);
-	let link = { deskId: "grizzly", name: "grizzly", dials: true, state: "connected", teammates: [], takesMessages: true, thisDeskId: "here", asking: false, asked: false };
+	let link = { deskId: "grizzly", key: "g", name: "grizzly", dials: true, state: "connected", teammates: [], takesMessages: true, thisDeskId: "here", asking: false, asked: false };
 	const own = wireFor(LOCAL_DESK);
 	const command = spyOn(own, "command").mockImplementation((async (cmd: string) => (cmd === "desks.links" ? [link] : null)) as typeof own.command);
 	restores.push(() => command.mockRestore());
@@ -233,7 +233,7 @@ test("a remote desk on screen whose bridge socket stays open while the desk is a
 	const { Rail } = await import("../src/components/Rail");
 	const list = (state: "open" | "unreachable" | "revoked") => [
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1:1", token: "t" },
-		{ id: "grizzly", name: "grizzly", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "g", state },
+		{ id: "grizzly", name: "grizzly", key: "g", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "g", state },
 	];
 	replaceDesks(list("open"));
 	setActiveDesk("grizzly");

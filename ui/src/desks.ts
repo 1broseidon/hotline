@@ -163,7 +163,7 @@ export function replaceDesks(next: Desk[]) {
 		const now = next.find((desk) => desk.id === id);
 		const before = desks.find((desk) => desk.id === id);
 		const unpaired = (now?.state === "revoked") !== (before?.state === "revoked");
-		if (now === undefined || before === undefined || now.origin !== before.origin || now.token !== before.token || unpaired) {
+		if (now === undefined || before === undefined || now.key !== before.key || now.origin !== before.origin || now.token !== before.token || unpaired) {
 			one.close();
 			wires.delete(id);
 		}

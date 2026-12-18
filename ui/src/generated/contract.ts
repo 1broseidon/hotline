@@ -1414,6 +1414,18 @@ export type DeskDiscovery = { id: string, desks: Array<FoundDesk>, listening: bo
  */
 export type DeskLink = { deskId: string, 
 /**
+ * The other desk's key, the one the link pins: a window joins the link
+ * to a desk it opens only under this same key, never by id alone.
+ * Absent on a link that never kept one.
+ */
+key?: string, 
+/**
+ * This desk's own key, the one the other desk's side of the link pins:
+ * a window that opens the other desk too reads and sets that side only
+ * where it names this key.
+ */
+thisDeskKey?: string, 
+/**
  * What this desk calls it: the person's name for it, else its own name
  * cut short.
  */

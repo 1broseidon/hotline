@@ -14,6 +14,7 @@ import { installDom } from "./dom";
 
 const link = (fields: Partial<DeskLink> = {}): DeskLink => ({
 	deskId: "grizzly",
+	key: "g",
 	name: "grizzly",
 	dials: true,
 	state: "offline",
@@ -50,7 +51,7 @@ async function list(state: State) {
 	const { LOCAL_DESK } = await import("../src/desks");
 	return [
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1:1", token: "t-local" },
-		{ id: "grizzly", name: "grizzly", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "t-grizzly", state, ...(state === "unreachable" ? { error: "Connection refused" } : {}) },
+		{ id: "grizzly", name: "grizzly", key: "g", kind: "remote" as const, origin: "http://127.0.0.1:2", token: "t-grizzly", state, ...(state === "unreachable" ? { error: "Connection refused" } : {}) },
 	];
 }
 

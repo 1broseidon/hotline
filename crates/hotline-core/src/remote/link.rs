@@ -120,6 +120,7 @@ impl Remote {
         let log = &self.agents()?.log;
         let current = crate::spaces::current(log);
         let relay_only = lock(&self.state).saved.links_relay_only;
+        let me = self.noise_key().ok();
         Ok(linked::records(log)
             .into_iter()
             // A link made by invitation is listed once it is confirmed.
@@ -151,6 +152,8 @@ impl Remote {
                     name: record.shown(),
                     their_side: links.theirs(&record.desk_id),
                     this_desk_id: self.status_desktop_id(),
+                    this_desk_key: me.clone(),
+                    key: record.key.clone(),
                     asking: record.asking,
                     asked: record.asked_at.is_some(),
                     dials: !relay_only && (record.dials || self.endpoints_of(&record).is_some()),
@@ -193,6 +196,14 @@ impl Remote {
         if let Some(record) = linked::record(log, desk_id) {
             if let Some(reason) = record.space_error(crate::spaces::current(log).as_ref()) {
                 return Err(reason.into());
+            }
+            // A pairing under the same id must not inherit this link.
+            if record
+                .key
+                .as_deref()
+                .is_none_or(|key| relay::paired_under_another_key(&self.root, desk_id, key))
+            {
+                return Err(linked::UNLINK_FIRST.into());
             }
             return self.desk_link(desk_id);
         }

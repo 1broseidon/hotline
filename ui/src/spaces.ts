@@ -84,7 +84,7 @@ watchDesks(() => {
 	registry = undefined;
 	for (const before of previous) {
 		const now = desks.find((desk) => desk.id === before.id);
-		if (!now || now.origin !== before.origin || now.token !== before.token || unavailable(now)) {
+		if (!now || now.key !== before.key || now.origin !== before.origin || now.token !== before.token || unavailable(now)) {
 			status.delete(before.id);
 			requests.delete(before.id);
 			if (before.id === LOCAL_DESK) publishList(null);

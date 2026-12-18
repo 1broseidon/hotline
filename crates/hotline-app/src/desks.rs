@@ -296,16 +296,16 @@ impl Host {
     /// the window no longer lists or opens it. Pairing with it again is the
     /// person's own step, as adding it back to the Space is.
     fn retire_removed(&self, removed: &[String]) {
-        let retired: Vec<String> = self
+        let retired: Vec<_> = self
             .paired
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|desk| removed.contains(&desk.desk_key))
-            .map(|desk| desk.desk_id.clone())
+            .map(|desk| (desk.desk_id.clone(), desk.desk_key.clone()))
             .collect();
-        for desk_id in retired {
-            if let Err(error) = self.forget(&desk_id) {
+        for (desk_id, key) in retired {
+            if let Err(error) = self.forget(&desk_id, &key) {
                 eprintln!(
                     "[desks] {desk_id} was removed from the Space and is still listed: {error}"
                 );
@@ -865,12 +865,18 @@ impl Host {
     }
 
     /// Stops reaching a desk from this window and forgets it.
-    fn forget(&self, desk_id: &str) -> Result<(), String> {
+    fn forget(&self, desk_id: &str, key: &str) -> Result<(), String> {
         {
             // Both under one hold, as `place` takes them: a start still
             // finishing finds the desk gone and installs nothing.
             let mut bridges = self.lock_bridges();
             let mut paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
+            if !paired
+                .iter()
+                .any(|desk| desk.desk_id == desk_id && desk.desk_key == key)
+            {
+                return Err("The paired desk changed. Check Devices again.".into());
+            }
             if bridges
                 .get(desk_id)
                 .is_some_and(|live| live.row == Row::Paired)
@@ -1255,8 +1261,12 @@ pub fn desk_list(host: tauri::State<'_, Arc<Host>>) -> Value {
 }
 
 #[tauri::command]
-pub async fn desk_forget(host: tauri::State<'_, Arc<Host>>, desk_id: String) -> Result<(), String> {
-    host.forget(&desk_id)
+pub async fn desk_forget(
+    host: tauri::State<'_, Arc<Host>>,
+    desk_id: String,
+    key: String,
+) -> Result<(), String> {
+    host.forget(&desk_id, &key)
 }
 
 /// Keeps a paired desk's server as a relay only: the window offers it when
@@ -1362,7 +1372,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         host.paired.lock().unwrap().push(desk());
-        host.forget("d1").unwrap();
+        host.forget("d1", "k").unwrap();
         assert!(!host.place(&desk(), unreachable_live(1), false));
         assert!(host.lock_bridges().is_empty());
     }
@@ -1485,7 +1495,7 @@ mod tests {
             .count();
         assert_eq!(rows, 1);
         // Forgotten, it is a member row again on the next poll.
-        host.forget("m1").unwrap();
+        host.forget("m1", "mk").unwrap();
         assert!(!host.lock_bridges().contains_key("m1"));
         let (_, new) = host.reconcile(vec![member()]);
         assert_eq!(new.len(), 1);
@@ -1571,6 +1581,7 @@ mod tests {
         };
         // Kept, its bridge not started yet.
         host.keep_paired(&again).unwrap();
+        assert!(host.forget("d1", "k").is_err());
         let now = entry(&host);
         assert_eq!(now["key"], "k2");
         assert_eq!(
@@ -1779,7 +1790,7 @@ mod tests {
         let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         assert!(reopened.paired.lock().unwrap()[0].relay.is_none());
 
-        host.forget("d1").unwrap();
+        host.forget("d1", "k").unwrap();
         host.learn_relay("d1", "k", 3, relay).unwrap();
         let reopened = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         assert!(reopened.paired.lock().unwrap().is_empty());

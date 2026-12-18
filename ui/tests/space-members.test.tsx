@@ -16,6 +16,7 @@ import { DFAM, KEYS, dfamMembers } from "./spaceMembersFixture";
 
 const link = (fields: Partial<DeskLink> = {}): DeskLink => ({
 	deskId: "beastie",
+	key: keyed(fields.deskId ?? "beastie").key ?? "b",
 	name: "Beastie",
 	dials: true,
 	state: "offline",
@@ -73,8 +74,8 @@ afterEach(async () => {
 	await teardown();
 });
 
-/** The key the shell opens a fixture member's row under: its own, as the member list has it; none for a desk in no Space. */
-const keyed = (id: string): { key?: string } => (id in KEYS ? { key: KEYS[id as keyof typeof KEYS] } : {});
+/** The key the shell opens a fixture member's row under: its own as listed, or the independent pairing key. */
+const keyed = (id: string): { key?: string } => (id in KEYS ? { key: KEYS[id as keyof typeof KEYS] } : { key: "b" });
 
 /** The Studio's window: its own desk, Powerhouse and Mini opened as owner, and grizzly, paired here and in no Space. */
 async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) => void = () => {}, review?: string, page: "devices" | "computers" | "tools" = "devices", seats?: (wire: typeof import("../src/desks").wireFor) => void) {
@@ -319,7 +320,7 @@ test("a desk paired here under a member's id with another key is another compute
 	localTags = { teammates: true, computers: true, relayId: null, relayCapable: false };
 	asked = [];
 	const through: string[] = [];
-	const page = await desksPage(() => {}, undefined, "devices", (wireFor) => {
+	const mockSeat = (wireFor: typeof import("../src/desks").wireFor) => {
 		const wire = wireFor("powerhouse");
 		const can = spyOn(wire, "can").mockImplementation((name) => name === "deskTags" || name === "deskWork");
 		const open = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
@@ -331,8 +332,9 @@ test("a desk paired here under a member's id with another key is another compute
 			return null;
 		}) as typeof wire.command);
 		restores.push(() => can.mockRestore(), () => open.mockRestore(), () => command.mockRestore());
-	});
-	const { replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	};
+	const page = await desksPage(() => {}, undefined, "devices", mockSeat);
+	const { replaceDesks, LOCAL_DESK, wireFor } = await import("../src/desks");
 	const { refreshSpaces, spaceDesks } = await import("../src/spaces");
 	const window = (key: string, name: string) => [
 		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
@@ -340,7 +342,10 @@ test("a desk paired here under a member's id with another key is another compute
 		{ id: "mini", name: "Mini", kind: "remote" as const, key: KEYS.mini, origin: "http://127.0.0.1/mini", token: "t-mini", state: "open" as const },
 	];
 	const show = async (key: string, name: string) => {
-		await page.act(async () => replaceDesks(window(key, name)));
+		await page.act(async () => {
+			replaceDesks(window(key, name));
+			mockSeat(wireFor);
+		});
 		refreshSpaces();
 		await page.settle();
 		through.length = 0;
@@ -1057,7 +1062,7 @@ test("a move neither starts from nor goes to a desk paired under a member's id w
 	const { wireFor, replaceDesks, LOCAL_DESK } = await import("../src/desks");
 	const { refreshSpaces } = await import("../src/spaces");
 	const { MoveTeammate } = await import("../src/components/MoveTeammate");
-	for (const id of [LOCAL_DESK, "powerhouse"]) {
+	const mockSeat = (id: string) => {
 		const wire = wireFor(id);
 		const can = spyOn(wire, "can").mockImplementation((cap) => cap === "deskTags" || cap === "teammateMove");
 		const on = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
@@ -1068,12 +1073,16 @@ test("a move neither starts from nor goes to a desk paired under a member's id w
 			return null;
 		}) as typeof wire.command);
 		restores.push(() => can.mockRestore(), () => on.mockRestore(), () => command.mockRestore());
-	}
+	};
+	mockSeat(LOCAL_DESK);
 	const show = async (key: string, source: string) => {
-		await act(async () => replaceDesks([
-			{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
-			{ id: "powerhouse", name: "Powerhouse", kind: "remote" as const, key, origin: "http://127.0.0.1/powerhouse", token: "t-powerhouse", state: "open" as const },
-		]));
+		await act(async () => {
+			replaceDesks([
+				{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
+				{ id: "powerhouse", name: "Powerhouse", kind: "remote" as const, key, origin: "http://127.0.0.1/powerhouse", token: "t-powerhouse", state: "open" as const },
+			]);
+			mockSeat("powerhouse");
+		});
 		refreshSpaces();
 		await act(async () => root.render(<MoveTeammate key={`${key}:${source}`} picked={{ id: "ada", name: "Ada", source, all: ["ada"] }} close={() => {}} />));
 		await settle();
@@ -1106,4 +1115,27 @@ test("a move neither starts from nor goes to a desk paired under a member's id w
 	} finally {
 		await act(async () => root.unmount());
 	}
+});
+
+test("a confirmed link and a different pairing sharing its id have separate names and controls", async () => {
+	links = [link(), link({ deskId: "grizzly", key: "a", name: "Cabin", state: "connected", asked: false })];
+	const page = await desksPage();
+	const other = page.group("Other desks")!;
+	expect(rowOf(other, "Cabin")).toBeDefined();
+	expect(rowOf(other, "grizzly")).toBeDefined();
+	const { deskTagName, linkNamesNow } = await import("../src/deskLinks");
+	expect(deskTagName({ id: "grizzly", name: "grizzly", key: "b" }, linkNamesNow())).toBe("grizzly");
+	expect(deskTagName({ id: "grizzly", name: "grizzly", key: "a" }, linkNamesNow())).toBe("Cabin");
+	const menu = await page.menu("Cabin");
+	expect(menu.map((item) => item.textContent)).toEqual(["Rename…", "Unlink…"]);
+	await page.press(menu[1]);
+	expect(other.textContent).toContain("Unlink Cabin?");
+	expect(other.textContent).not.toContain("Unlink grizzly?");
+	await page.press(page.button("Cancel", other));
+	const paired = await page.menu("grizzly");
+	expect(paired.map((item) => item.textContent)).toEqual(["Forget…"]);
+	await page.press(paired[0]);
+	expect(other.textContent).toContain("Forget grizzly?");
+	expect(other.textContent).not.toContain("Forget Cabin?");
+	await page.act(async () => page.root.unmount());
 });

@@ -5,7 +5,7 @@ import { PendingMove } from "./MoveTeammate";
 import { SpaceHome } from "./SpaceHome";
 import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";
-import { OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
+import { matchesLink, OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
 import { convertible, convertSpace, memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceOffer, type SpaceRemovalRead, memberId, memberSeat } from "../spaces";
 import { Refusal } from "../ui/Refusal";
@@ -153,7 +153,7 @@ export function SpaceMembers({
 	/* The window seat a member is opened through, bound by its id and key (memberSeat): none for a member whose id
 	 * another shares, for one that names itself "local", or for one whose id a desk under another key holds here. */
 	const seatOf = (desk: ListedDesk) => memberSeat(list.desks, desk, desks);
-	/* Whether the member's id is its own here (memberId): only then is a link of that id its, or an address still to come its seat. */
+	/* Whether the member's id is its own here (memberId): only then can an address still to come be its seat. */
 	const named = (desk: ListedDesk) => memberId(list.desks, desk, desks) !== null;
 	const openable = (desk: ListedDesk) => {
 		const seat = seatOf(desk);
@@ -194,13 +194,13 @@ export function SpaceMembers({
 		}
 	};
 
-	const linkOf = (desk: ListedDesk) => (named(desk) ? links.find((link) => link.deskId === desk.deskId) : undefined);
+	const linkOf = (desk: ListedDesk) => links.find((link) => !desk.self && matchesLink(link, desk.deskId, desk.key));
 	const nameOf = (desk: ListedDesk) => (desk.self ? undefined : linkOf(desk)?.name) ?? shortDeskName(desk.name);
 	/** A member by the name this desk says, else the name its record gave it, else its key. */
 	const said = (id: string, key?: string): string => {
-		const desk = list.desks.find((one) => one.deskId === id);
+		const desk = list.desks.find((one) => one.deskId === id && (!key || one.key === key));
 		if (desk) return nameOf(desk);
-		const named = list.devices.find((one) => one.id === id)?.name ?? list.records.findLast((record) => record.subject.id === id && record.subject.name)?.subject.name;
+		const named = list.devices.find((one) => one.id === id && (!key || one.key === key))?.name ?? list.records.findLast((record) => record.subject.id === id && (!key || record.subject.key === key) && record.subject.name)?.subject.name;
 		return named ?? (key ? keyCode(key) : "A desk no longer here");
 	};
 
@@ -310,7 +310,7 @@ export function SpaceMembers({
 		const link = linkOf(desk);
 		if (asking?.key === desk.key && asking.id === desk.deskId) return removal(asking);
 		if (choosing === desk.key) return leaving(desk, name);
-		if (renaming === desk.deskId && link)
+		if (renaming === desk.key && link)
 			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
 		// Only a desktop's window opens the other members, so only there does its way to one say why it is offline.
 		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(id === null ? undefined : desks.find((one) => one.id === id), !named(desk)) : (STATE[desk.state] ?? STATE.offline);
@@ -360,7 +360,7 @@ export function SpaceMembers({
 						)}
 						{open && link && (
 							<Row kid title={`Rename ${name}`} detail="The name this desk calls it by.">
-								<TextKey label={`Rename ${name}`} onClick={() => setRenaming(desk.deskId)}>Rename…</TextKey>
+								<TextKey label={`Rename ${name}`} onClick={() => setRenaming(desk.key)}>Rename…</TextKey>
 							</Row>
 						)}
 						{open && activity && id !== null && <DeskActivityRow on={id} name={own} />}

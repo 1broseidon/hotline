@@ -568,7 +568,7 @@ describe("renaming a linked desk in Settings › Desks", () => {
 		const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
 		replaceDesks([
 			{ id: "local", name: "This computer", kind: "local", origin: "", token: "" },
-			{ id: "server", name: "s223265.wholesaleinternet.net", kind: "remote", origin: "", token: "s", state: "open" },
+			{ id: "server", name: "s223265.wholesaleinternet.net", key: "s", kind: "remote", origin: "", token: "s", state: "open" },
 		]);
 		setActiveDesk("local");
 		let name = "s223265";
@@ -578,7 +578,7 @@ describe("renaming a linked desk in Settings › Desks", () => {
 			if (cmd === "desks.rename" && params.name === "grizzly") throw new Error("Another linked desk goes by grizzly. Pick another name.");
 			if (cmd === "desks.rename") name = params.name === "" ? "s223265" : (params.name ?? name);
 			if (cmd === "desks.links")
-				return [{ deskId: "server", name, ownName: "s223265.wholesaleinternet.net", dials: true, state: "connected", teammates: [], takesMessages: true }];
+				return [{ deskId: "server", key: "s", name, ownName: "s223265.wholesaleinternet.net", dials: true, state: "connected", teammates: [], takesMessages: true }];
 			return null;
 		}) as Wire["command"]);
 		restores.push(() => command.mockRestore());
@@ -622,14 +622,14 @@ describe("renaming a linked desk in Settings › Desks", () => {
 			await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 			expect(box.textContent).toContain("Another linked desk goes by grizzly. Pick another name.");
 			expect(titles()).not.toContain("grizzly");
-			const { useLinkNames } = await import("../src/deskLinks");
+			const { deskTagName, useLinkNames } = await import("../src/deskLinks");
 			let seen: Readonly<Record<string, string>> = {};
 			function Names() {
 				seen = useLinkNames();
 				return null;
 			}
 			await act(async () => root.render(<Names />));
-			expect(seen).toEqual({ server: "powerhouse" });
+			expect(deskTagName({ id: "server", key: "s", name: "server" }, seen)).toBe("powerhouse");
 		} finally {
 			await act(async () => root.unmount());
 		}

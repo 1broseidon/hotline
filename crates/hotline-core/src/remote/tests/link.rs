@@ -313,6 +313,15 @@ async fn a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_wa
         )
     );
     assert!(!trusted.dials);
+    // Each side's listing names the key its link pins and this desk's own:
+    // the laptop's pins the key its window opens Grizzly under, and what
+    // Grizzly's pins is the key the laptop says is its own.
+    let here = laptop.remote.desk_links().unwrap().remove(0);
+    let there = grizzly.remote.desk_links().unwrap().remove(0);
+    assert_eq!(here.key.as_deref(), Some(paired(&laptop).desk_key.as_str()));
+    assert_eq!(there.key, here.this_desk_key);
+    assert_eq!(here.key, there.this_desk_key);
+    assert!(here.key.is_some() && there.key.is_some());
     until("each desk sees the other's teammate", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })
@@ -1976,4 +1985,33 @@ async fn a_refused_dial_back_forgets_the_addresses_and_keeps_the_link() {
         crate::linked::record(&grizzly.log, &laptop_id).unwrap().key,
         Some(desk_key(&laptop))
     );
+}
+
+#[tokio::test]
+async fn a_pairing_under_another_key_cannot_claim_a_confirmed_link() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let id = grizzly.remote.status_desktop_id();
+    let link = laptop
+        .remote
+        .link(&id, expected(&laptop, &grizzly))
+        .await
+        .unwrap();
+    let mut replacement = paired(&laptop);
+    assert_eq!(link.key.as_ref(), Some(&replacement.desk_key));
+    replacement.desk_key = laptop.remote.noise_key().unwrap();
+    fs::write(
+        laptop.root.path().join("desks.json"),
+        serde_json::to_vec(&[replacement]).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        laptop
+            .remote
+            .link(&id, expected(&laptop, &grizzly))
+            .await
+            .is_err()
+    );
+    assert_eq!(laptop.remote.desk_links().unwrap()[0].key, link.key);
 }

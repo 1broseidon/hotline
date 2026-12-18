@@ -1,6 +1,11 @@
 import { useEffect, useReducer } from "react";
 import type { Connection } from "./wire";
 
+/** The rail and Devices share reconnect history only for the same pairing. */
+export function deskCalmKey(desk: { id: string; key?: string }) {
+	return desk.key ? `desk:${desk.id}:${desk.key}` : `desk:${desk.id}`;
+}
+
 /** What `windowUp` reads of the desk on screen (desks.ts `Desk`). */
 type DeskState = { kind: "local" | "remote"; state?: "connecting" | "open" | "unreachable" | "revoked" | "outdated" | "notAdmitted" | undefined };
 

@@ -226,8 +226,13 @@ impl Host {
         let mut bridges = self.lock_bridges();
         let paired = self.paired.lock().unwrap_or_else(PoisonError::into_inner);
         let mut members = self.members.lock().unwrap_or_else(PoisonError::into_inner);
+        // Ids two listed members share, counted before any is left out
+        // for being this desk's own id or a pairing's.
+        let ids: Vec<String> = listed.iter().map(|desk| desk.desk_id.clone()).collect();
+        let shared = |desk: &PairedDesk| ids.iter().filter(|id| **id == desk.desk_id).count() > 1;
         let now: Vec<PairedDesk> = listed
             .into_iter()
+            .filter(|desk| !shared(desk))
             .filter(|desk| desk.desk_id != LOCAL)
             .filter(|desk| {
                 paired
@@ -235,13 +240,6 @@ impl Host {
                     .all(|known| known.desk_id != desk.desk_id && known.desk_key != desk.desk_key)
             })
             .collect();
-        let shared = |desk: &PairedDesk| {
-            now.iter()
-                .filter(|other| other.desk_id == desk.desk_id)
-                .count()
-                > 1
-        };
-        let now: Vec<PairedDesk> = now.iter().filter(|desk| !shared(desk)).cloned().collect();
         let gone: Vec<String> = members
             .iter()
             .filter(|was| !now.iter().any(|desk| same(desk, was)))
@@ -1485,6 +1483,27 @@ mod tests {
         );
         let (gone, new) = host.reconcile(vec![member()]);
         assert!(gone.is_empty() && new.is_empty());
+    }
+
+    /// Two listed members under one id stay ambiguous when a pairing takes
+    /// one of them by its key: the other does not get the id to itself.
+    #[test]
+    fn member_desks_sharing_an_id_are_counted_before_a_pairing_takes_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
+        let paired = PairedDesk {
+            desk_id: "p".into(),
+            desk_key: "pk".into(),
+            ..member()
+        };
+        host.keep_paired(&paired).unwrap();
+        let twin = PairedDesk {
+            desk_key: "pk".into(),
+            ..member()
+        };
+        let (_, new) = host.reconcile(vec![member(), twin]);
+        assert!(new.is_empty());
+        assert!(host.members.lock().unwrap().is_empty());
     }
 
     /// Two member desks under one id are ambiguous: neither is listed or

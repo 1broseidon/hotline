@@ -238,10 +238,18 @@ impl Remote {
             return Vec::new();
         };
         let me = self.noise_key().unwrap_or_default();
-        members
+        let others: Vec<_> = members
             .desks
             .iter()
             .filter(|desk| desk.subject.key != me)
+            .collect();
+        // An id two members go by names neither, whether or not this desk
+        // can reach both: counted before any is left out for want of an
+        // address, so the one it can reach never gets the id to itself.
+        let shared = |id: &str| others.iter().filter(|desk| desk.subject.id == id).count() > 1;
+        others
+            .iter()
+            .filter(|desk| !shared(&desk.subject.id))
             .filter_map(|desk| {
                 let mut reach = self.member_reach(&desk.subject.key).into_iter();
                 let mut relay = None;

@@ -1199,7 +1199,7 @@ async fn leaving_the_space_reads_the_setting_as_ask_and_an_unreadable_list_refus
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desktop_and_phone_owners_inspect_and_stop_work_on_a_headless_server_while_companion_and_link_cannot()
-{
+ {
     use crate::contract::{DeviceRole, PairKind};
     use crate::remote::{client, sealed};
     use futures_util::{SinkExt, StreamExt};
@@ -1243,10 +1243,7 @@ async fn desktop_and_phone_owners_inspect_and_stop_work_on_a_headless_server_whi
 
     // Pair a phone owner via the Space QR on `home`, then let `host` learn it.
     let space = crate::spaces::current(&home.log).unwrap();
-    let qr = home
-        .remote
-        .space_phone(space.id, "local", vec![])
-        .unwrap();
+    let qr = home.remote.space_phone(space.id, "local", vec![]).unwrap();
     let (phone_owner, _) = sealed::keypair().unwrap();
     let claim = json!({"secret":qr.payload.secret,"name":"Owner phone"});
     client::claim_as(&qr.payload, &phone_owner, &claim)

@@ -327,7 +327,8 @@ mod tests {
                 .mode,
             DeskMode::Ask
         );
-        let always = br#"{"mode":"always","admission":"adm-1","changes":[],"futureField":{"nested":1}}"#;
+        let always =
+            br#"{"mode":"always","admission":"adm-1","changes":[],"futureField":{"nested":1}}"#;
         atomic_write(&tmp.path().join(FILE), always).unwrap();
         assert_eq!(
             Saved::read(tmp.path(), Bound::Admission("adm-1".into()))

@@ -900,7 +900,10 @@ impl Remote {
                 None
             };
             let classic = if keep_classic
-                && s.relay.classic_cancel.as_ref().is_none_or(|c| c.is_cancelled())
+                && s.relay
+                    .classic_cancel
+                    .as_ref()
+                    .is_none_or(|c| c.is_cancelled())
                 && let Some(id) = s.saved.relay.clone()
                 && let Some(desk) = stand_ins(&self.root).into_iter().find(|d| d.desk_id == id)
             {

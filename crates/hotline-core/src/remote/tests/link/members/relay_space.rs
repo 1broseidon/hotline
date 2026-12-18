@@ -148,7 +148,10 @@ async fn classic_relay_visitor_still_connects_after_a_space_relay_is_chosen() {
     for other in [&b, &space_hub] {
         linked_by(&a, other).await;
     }
-    until("all peers admitted", || knows_on(&b, &id(&space_hub), "Dan")).await;
+    until("all peers admitted", || {
+        knows_on(&b, &id(&space_hub), "Dan")
+    })
+    .await;
 
     // Configure classic `/relay/<deskId>` on `b` through `classic_hub`.
     let invite = classic_hub.pairing_v2(DeviceRole::Owner).unwrap();
@@ -161,7 +164,9 @@ async fn classic_relay_visitor_still_connects_after_a_space_relay_is_chosen() {
         serde_json::to_vec(&vec![paired.clone()]).unwrap(),
     )
     .unwrap();
-    b.remote.relay_through(Some(paired.desk_id.clone())).unwrap();
+    b.remote
+        .relay_through(Some(paired.desk_id.clone()))
+        .unwrap();
     until("classic relay ready", || standing(&b).is_some()).await;
     let classic_url = standing(&b).unwrap();
     assert!(classic_url.contains(&format!("/relay/{}", id(&b))));

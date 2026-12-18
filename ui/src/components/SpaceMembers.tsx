@@ -51,11 +51,11 @@ const WAITING: RowState = { glyph: "off", label: "Waiting", detail: "It hasn’t
  * says why: one state word and one reason. The window has no address for it,
  * none of the addresses it has answers, it has not accepted this desk yet
  * (the shell's `notAdmitted`), or the way to it has ended (`revoked`).
- * The window knows its desks by id alone, so a member whose id another
- * member shares is not told apart here and says only Offline.
+ * The window knows its desks by id alone, so a member with no seat here
+ * (its id shared, or "local") is not told apart and says only Offline.
  */
-function offlineAs(window: Desk | undefined, shared: boolean): RowState {
-	if (shared) return STATE.offline;
+function offlineAs(window: Desk | undefined, unseated: boolean): RowState {
+	if (unseated) return STATE.offline;
 	if (!window) return { glyph: "off", label: "Offline", detail: "No address for it yet" };
 	if (window.state === "notAdmitted") return WAITING;
 	if (window.state === "revoked") return REFUSED;
@@ -150,11 +150,21 @@ export function SpaceMembers({
 	/* Teammates on other desks can work on a desk only where there is another desk. */
 	const working = list.desks.length > 1;
 	const sharedId = (desk: ListedDesk) => list.desks.some((other) => other.deskId === desk.deskId && other.key !== desk.key);
-	const openable = (desk: ListedDesk) => !sharedId(desk) && desks.some((one) => one.id === windowDeskId(desk) && one.state !== "revoked" && one.state !== "outdated");
-	const workSeats = useDeskWorkSeats(working ? list.desks.filter(openable).map(windowDeskId) : []);
+	/* The window seat a member is opened through: none for a member whose id another shares, nor for one that
+	 * names itself "local", which is this computer's own seat (windowDeskId), so nothing of it reaches this desk. */
+	const seatOf = (desk: ListedDesk) => (sharedId(desk) ? null : windowDeskId(desk));
+	const openable = (desk: ListedDesk) => {
+		const seat = seatOf(desk);
+		return seat !== null && desks.some((one) => one.id === seat && one.state !== "revoked" && one.state !== "outdated");
+	};
+	const seated = (desk: ListedDesk): string[] => {
+		const seat = seatOf(desk);
+		return seat !== null && openable(desk) ? [seat] : [];
+	};
+	const workSeats = useDeskWorkSeats(working ? list.desks.flatMap(seated) : []);
 
 	const identityOf = (desk: ListedDesk) => JSON.stringify([list.space.id, desk.deskId, desk.key, list.records.filter((r) => r.subject.key === desk.key && (r.type === "desk" || r.type === "remove")).map((r) => r.sig).sort()]);
-	const tags = useDeskTags(list.desks.filter((desk) => openable(desk) && desk.state === "inSpace").map((desk) => [windowDeskId(desk), identityOf(desk)]));
+	const tags = useDeskTags(list.desks.filter((desk) => desk.state === "inSpace").flatMap((desk) => seated(desk).map((seat): [string, string] => [seat, identityOf(desk)])));
 	/* Which desks' rows are open, by the identity their settings are kept under, for as long as the page is:
 	 * each on its own, all closed at first. What needs the person inside a closed one is said on its row. */
 	const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
@@ -182,7 +192,7 @@ export function SpaceMembers({
 		}
 	};
 
-	const linkOf = (desk: ListedDesk) => sharedId(desk) ? undefined : links.find((link) => link.deskId === desk.deskId);
+	const linkOf = (desk: ListedDesk) => (seatOf(desk) === null ? undefined : links.find((link) => link.deskId === desk.deskId));
 	const nameOf = (desk: ListedDesk) => (desk.self ? undefined : linkOf(desk)?.name) ?? shortDeskName(desk.name);
 	/** A member by the name this desk says, else the name its record gave it, else its key. */
 	const said = (id: string, key?: string): string => {
@@ -292,7 +302,8 @@ export function SpaceMembers({
 	 * sentence is inside.
 	 */
 	const deskRow = (desk: ListedDesk): ReactNode => {
-		const id = windowDeskId(desk);
+		// No seat: nothing of this computer's own desk is read or changed from this row.
+		const id = seatOf(desk);
 		const name = nameOf(desk);
 		const link = linkOf(desk);
 		if (asking?.key === desk.key && asking.id === desk.deskId) return removal(asking);
@@ -300,23 +311,24 @@ export function SpaceMembers({
 		if (renaming === desk.deskId && link)
 			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, next))} onCancel={() => setRenaming(null)} />;
 		// Only a desktop's window opens the other members, so only there does its way to one say why it is offline.
-		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(desks.find((one) => one.id === id), sharedId(desk)) : (STATE[desk.state] ?? STATE.offline);
+		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(desks.find((one) => one.id === id), id === null) : (STATE[desk.state] ?? STATE.offline);
 		const kind = memberKind(list, desk);
-		const settings = tags.values[id];
+		const settings = id === null ? undefined : tags.values[id];
+		const error = id === null ? undefined : tags.errors[id];
 		const cacheKey = identityOf(desk);
 		const open = opened.has(cacheKey);
-		const opens = !sharedId(desk) && desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
-		const roles = Boolean(settings || tags.relay === desk.deskId || tags.errors[id]);
+		const opens = id !== null && desks.some((one) => one.id === id && one.kind === "remote" && one.state !== "revoked" && one.state !== "outdated") && id !== activeDeskId();
+		const roles = id !== null && Boolean(settings || tags.relay === desk.deskId || error);
 		const works = working && kind !== "phone";
-		const activity = working && workSeats.has(id);
+		const activity = working && id !== null && workSeats.has(id);
 		const has = roles || works || opens || Boolean(link) || activity || !desk.self;
 		const word = computerWord();
 		const own = desk.self && word !== "this browser" ? word : name;
-		const failed = tags.errors[id] ? { words: settings ? "Couldn't change its roles" : "Couldn't read its roles", tone: "danger" as const } : undefined;
+		const failed = error ? { words: settings ? "Couldn't change its roles" : "Couldn't read its roles", tone: "danger" as const } : undefined;
 		// One signal a line: a state that already needs the person keeps its own words.
 		const note = state.tone ? undefined : (failed ?? notes[cacheKey] ?? undefined);
 		const panel = `desk-${desk.key.slice(0, 12).replace(/[^A-Za-z0-9_-]/g, "")}-${list.desks.indexOf(desk)}`;
-		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && !sharedId(desk) && state !== REFUSED && state !== WAITING && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
+		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && id !== null && state !== REFUSED && state !== WAITING && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
 		const labels = settings && !note ? [settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean) : [];
 		return (
 			<Fragment key={desk.key}>
@@ -336,12 +348,12 @@ export function SpaceMembers({
 				</Row>
 				{has && (
 					<div id={panel} className="set-disclosed" hidden={!open}>
-						{open && roles && <RoleRows said={said} desks={list.desks.map(d => d.deskId)} tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={own} />}
+						{open && roles && id !== null && <RoleRows said={said} desks={list.desks.map(d => d.deskId)} tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={own} />}
 						{/* Keyed by the admission, not the row's key: a desk removed and admitted again under the same key, in one update, starts from what this admission said, never the last one's. */}
 						{works && <DeskWorkRow key={cacheKey} deskId={cacheKey} on={openable(desk) ? id : null} name={own} kind={kind} state={desk.state} open={open} onNote={noteOf(cacheKey)} />}
 						{open && opens && (
 							<Row kid title={`Open ${name}`} detail={`Switches this window to ${name}.`}>
-								<TextKey label={`Open ${name}`} onClick={() => openOnDesk(id, {})}>Open</TextKey>
+								<TextKey label={`Open ${name}`} onClick={() => id !== null && openOnDesk(id, {})}>Open</TextKey>
 							</Row>
 						)}
 						{open && link && (
@@ -349,7 +361,7 @@ export function SpaceMembers({
 								<TextKey label={`Rename ${name}`} onClick={() => setRenaming(desk.deskId)}>Rename…</TextKey>
 							</Row>
 						)}
-						{open && activity && <DeskActivityRow on={id} name={own} />}
+						{open && activity && id !== null && <DeskActivityRow on={id} name={own} />}
 						{open && !desk.self && (
 							<div className="set-row set-parted" data-kid="">
 								<RowText title={`Remove ${name}`} detail={`From ${space}, or as lost or compromised.`} />
@@ -416,7 +428,7 @@ export function SpaceMembers({
 					</Row>
 				)}
 				{homeRow}
-				{ordered.flatMap((desk) => [deskRow(desk), openable(desk) && <PendingMove key={`pending-${desk.key}`} source={windowDeskId(desk)} list={list} />])}
+				{ordered.flatMap((desk) => [deskRow(desk), seated(desk).map((seat) => <PendingMove key={`pending-${desk.key}`} source={seat} list={list} />)])}
 				{after}
 				<AddRow label="Add a desk" onAdd={onAddDesk} />
 				{note && <Footnote tone="accent">{note}</Footnote>}

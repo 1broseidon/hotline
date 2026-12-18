@@ -71,10 +71,11 @@ export function PendingMove({ source, list }: { source: string; list: SpaceList 
 		setBusy(true);
 		setError("");
 		try {
-			if (committed && dest) {
-				const target = await request(windowDeskId(dest), { step: "status" });
+			const at = dest ? windowDeskId(dest) : null;
+			if (committed && at) {
+				const target = await request(at, { step: "status" });
 				// An earlier receipt may already be archived behind another move.
-				if (typeof target !== "string" && "phase" in target && target.plan?.id === plan.id && target.phase === "preparing") await approve(windowDeskId(dest), plan);
+				if (typeof target !== "string" && "phase" in target && target.plan?.id === plan.id && target.phase === "preparing") await approve(at, plan);
 			}
 			await request(source, { step: committed ? "resume" : "cancel", transfer: plan.id });
 			setStatus(undefined);
@@ -115,9 +116,11 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 	const [missing, setMissing] = useState("");
 	const live = useRef(true);
 	useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-	const candidates = list.desks.filter((d) => d !== source && d.state === "inSpace" && desks.some((row) => row.id === windowDeskId(d) && (row.kind === "local" || row.state === "open")));
-	const tags = useDeskTags(candidates.map((d) => [windowDeskId(d), d.key]));
-	const targets = candidates.filter((d) => tags.values[windowDeskId(d)]?.teammates);
+	// Only a member with a seat in this window: one that names itself "local" has none.
+	const seat = (d: SpaceList["desks"][number]) => windowDeskId(d) ?? "";
+	const candidates = list.desks.filter((d) => d !== source && d.state === "inSpace" && windowDeskId(d) !== null && desks.some((row) => row.id === windowDeskId(d) && (row.kind === "local" || row.state === "open")));
+	const tags = useDeskTags(candidates.map((d) => [seat(d), d.key]));
+	const targets = candidates.filter((d) => tags.values[seat(d)]?.teammates);
 	const dest = targets.find((d) => d.key === destination);
 	const ids = JSON.stringify(all ? picked.all : [picked.id]);
 	useEffect(() => {
@@ -133,7 +136,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 				|| answer.selection.running.some((j) => !answer.selection?.ids.includes(j.personaId) || j.pausedOnMove || j.dispatching !== undefined || j.endedAt !== undefined)
 				|| answer.from.desk !== source.deskId || answer.to.desk !== dest.deskId || answer.selection.resume !== resume
 				|| JSON.stringify(answer.selection.ids) !== JSON.stringify((JSON.parse(ids) as string[]).sort())) throw new Error("The move changed. Review it again.");
-			const agents = await wireFor(windowDeskId(dest)).command("backends.list", {});
+			const agents = await wireFor(seat(dest)).command("backends.list", {});
 			if (!current) return;
 			const absent = answer.selection.agents.find((id) => !agents.some((agent) => agent.id === id && !agent.unavailable));
 			if (absent) setMissing(`${visibleWords(absent)} isn’t installed on ${title(list, dest)}. Install it there first.`);
@@ -151,7 +154,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 		if (!plan || !dest || missing || busy || !plan.selection || JSON.stringify(plan.selection.ids) !== JSON.stringify((JSON.parse(ids) as string[]).sort()) || plan.selection.resume !== resume || plan.to.desk !== dest.deskId) return;
 		setBusy(true);
 		try {
-			const permit = await approve(windowDeskId(dest), plan);
+			const permit = await approve(seat(dest), plan);
 			if (!live.current || typeof permit !== "string") throw new Error("Review the move again.");
 			await request(picked.source, { step: "start", plan, permit });
 			close();

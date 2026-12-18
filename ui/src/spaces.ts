@@ -189,9 +189,15 @@ let listTimer: ReturnType<typeof setInterval> | null = null;
 const listListeners = new Set<() => void>();
 const LIST_EVERY_MS = 4000;
 
-/** The id this window knows a listed desk by: its own desk is the local one. */
-export function windowDeskId(desk: Pick<ListedDesk, "deskId" | "self">): string {
-	return desk.self ? LOCAL_DESK : desk.deskId;
+/**
+ * The id this window knows a listed desk by: its own desk is the local one.
+ * That id is this computer's alone: another member that names itself so has
+ * no seat in this window (null), so nothing of it can reach this computer's
+ * desk. Its row stays, and it is removed by its key.
+ */
+export function windowDeskId(desk: Pick<ListedDesk, "deskId" | "self">): string | null {
+	if (desk.self) return LOCAL_DESK;
+	return desk.deskId === LOCAL_DESK ? null : desk.deskId;
 }
 
 /** What kind of computer a member is, as the record that admitted it says. */

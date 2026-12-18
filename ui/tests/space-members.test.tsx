@@ -278,6 +278,39 @@ test("a member that shares its id says no reason to pair again, even where the S
 	await act(async () => root.unmount());
 });
 
+test("a member that names itself local has no seat here: this computer's own roles are read and changed only from its own row", async () => {
+	for (const state of ["offline", "inSpace"] as const) {
+		const list = dfamMembers();
+		const key = "Lo4c4lK3yT2uI9oP3aS6dF8gH1jK4lZ7xC0vB5nM2q0";
+		members = { ...list, desks: [...list.desks, { deskId: "local", name: "Lookalike", key, state, self: false }] };
+		localTags = { teammates: true, computers: true, relayId: null, relayCapable: false };
+		asked = [];
+		const page = await desksPage(() => {}, undefined, "devices", (wireFor) => {
+			const wire = wireFor("local");
+			const can = spyOn(wire, "can").mockImplementation((name) => name === "deskTags" || name === "deskWork");
+			const open = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
+			restores.push(() => can.mockRestore(), () => open.mockRestore());
+		});
+		const desks = page.group("Desks")!;
+		const labels = (name: string) => [...(rowOf(desks, name)?.querySelectorAll(".desk-tags .set-tag") ?? [])].map((one) => one.textContent);
+		// This computer's roles are on its own row and nowhere else.
+		expect(labels("Mac Studio")).toEqual(["Teammates", "Computers"]);
+		expect(labels("Lookalike")).toEqual([]);
+		const lookalike = await page.unfold("Lookalike");
+		expect(lookalike.querySelector("input[role=switch]")).toBeNull();
+		expect(lookalike.textContent).not.toContain("Open Lookalike");
+		expect(lookalike.querySelector('button[aria-label="Remove Lookalike…"]')).not.toBeNull();
+		expect(desks.textContent).not.toContain("pair it again");
+		// Its own row's switches still change this computer.
+		const own = await page.unfold("Mac Studio");
+		const switches = [...own.querySelectorAll<HTMLInputElement>("input[role=switch]")];
+		expect(switches.length).toBe(2);
+		await page.press(switches[1]);
+		expect(page.sent("desks.tags").filter((one) => (one as { change?: unknown }).change)).toEqual([{ change: { tag: "computers", enabled: false } }]);
+		await page.act(async () => page.root.unmount());
+	}
+});
+
 test("a desk outside the list stands under Other desks with the one way in, paired here or only linked", async () => {
 	links = [link(), link({ deskId: "otter", name: "otter", state: "connected", asked: false, takesMessages: true })];
 	const routes: unknown[] = [];

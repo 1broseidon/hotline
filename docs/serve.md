@@ -169,12 +169,9 @@ hotline serve --store file --listen 192.0.2.10:9443 \
   --public-url https://desk.example:9443 --tls self
 ```
 
-Replace the example address with this host's actual address. When the
-host in `--public-url` is a private address, the installer says that phones
-and other desks will reach the server only on this network or over a VPN
-into it, and at a terminal offers to put a public IP address or hostname in
-its place, keeping the port. It never looks at `--listen` for this: a cloud
-machine listens on a private address with a public one mapped to it. Wildcards,
+Replace the example address with this host's actual address. The installer
+asks [how phones and other desks reach the server](#how-phones-and-other-desks-reach-it)
+once it has the public URL. Wildcards,
 port zero and fallback to a different address are refused. If the address
 is late at boot, Remote waits for it without widening; the local Door stays
 available for status. `--listen` and `--public-url` are required. IPv6 uses
@@ -184,11 +181,8 @@ brackets (`--listen '[2001:db8::10]:9443'`). For a supplied certificate use
 desk looks at the two files' modified time and size at each new connection
 and serves a changed pair from then on, so from 0.53.0-beta.7 a renewed
 certificate needs no restart. Connections already open keep the old one. An
-older server reads its certificate only when it starts, so the installer
-gives certbot's certificate only to 0.53.0-beta.7 or later: it refuses,
-before changing anything, `--letsencrypt` on another port for an older
-release, or moving a server certbot serves to one, and its hook restarts
-nothing. A replacement that
+older server reads its certificate only when it starts, so there a renewal
+needs a restart. A replacement that
 cannot be read, whose key does not match, or that is not valid yet or any
 more is refused: the desk keeps the certificate it has and logs one line,
 `[remote] still serving the previous certificate, because …`.
@@ -205,10 +199,58 @@ The certificate still decides whether iPhone connects at all. On a home or
 private network the server's own certificate (`--tls self`) is fine. On a
 public address iPhone refuses a self-signed certificate, so a server there
 needs a publicly trusted one: from Let's Encrypt, for an IP address or a
-hostname, which the server gets itself on port 443 (below) or certbot gets
-on another port, or from a proxy in front of it. The other way is to open no port
+hostname, which the server gets itself on port 443 (below) or you get
+[by hand](#a-certificate-by-hand-on-another-port) where 443 cannot be used,
+or from a tunnel or proxy in front of it. The other way is to open no port
 and reach the desk [through a relay](#relay). A relay on a public address
 needs a trusted certificate of its own.
+
+### How phones and other desks reach it
+
+A first install asks one question once it has the public URL, with the
+answer that URL suggests, so Enter is right in the common case: 1 for a
+public IP address or hostname, 3 for a private, loopback, link-local or
+CGNAT address or a name under `.local`, `.lan` and the like. It never looks
+at `--listen` for this: a cloud machine listens on a private address with a
+public one mapped to it.
+
+```text
+How will phones and other desks reach this server?
+  1. Directly, at a public IP or hostname
+  2. Through a tunnel or reverse proxy
+  3. Only on this network or over a VPN
+Choose 1, 2 or 3 [1]:
+```
+
+An answer that is not 1, 2 or 3 is asked once more and then stops the
+install before anything changes. Without a terminal the address decides, or
+`--reach direct`, `--reach proxy` or `--reach private` says.
+
+- **Directly.** The desk listens on port 443 (9443 when something on the
+  machine has 443, or for a release without the mark below), and on 443 the
+  installer offers the [certificate the server gets itself](#a-certificate-for-a-public-address).
+  A cloud machine whose own address is private is asked here for its public
+  IP that does not change or its hostname, keeping the port and path, with
+  Enter keeping the private one.
+- **Through a tunnel or reverse proxy.** The installer asks for the public
+  `https://` address the tunnel or proxy serves, read as strictly as
+  `--public-url`, and that goes into the unit and the pairing QR. The desk
+  listens on `127.0.0.1:9443`, which only a tunnel or proxy on the same
+  machine reaches (give the machine's own address for one on another
+  machine), with its own certificate: `--tls self`. No certificate is
+  requested and no port needs opening. It ends by saying to point the tunnel
+  or proxy at `https://127.0.0.1:9443`: it must connect over HTTPS, since
+  the desk listens only with TLS, and accept the server's own certificate.
+  The phone trusts the desk's key, not that certificate, so this costs no
+  trust (see [Public Cloudflare tunnels](#public-cloudflare-tunnels)).
+- **Only on this network or over a VPN.** The installer says that phones and
+  other desks will reach the server at that address only on this network or
+  over a VPN into it, and the server keeps its own certificate, which phones
+  there accept.
+
+A re-run never asks, and keeps how the server is reached; `--reach` is for a
+first install only. An installed server changes with `--listen`,
+`--public-url`, `--letsencrypt` and `--no-letsencrypt`.
 
 ### A certificate for a public address
 
@@ -349,21 +391,21 @@ says to start or put back a previous release without the mark. To go back to suc
 line under `[Service]` with `sudo systemctl edit --full hotline`. Behind a
 mapping (443 outside, 9443 on the machine) the unit needs no capability.
 
-The installer offers all of this on a first install whose address is
-public and on port 443, which is the port it suggests. At a terminal it asks,
+The installer offers all of this on a first install reached directly whose
+address is public and on port 443, which is the port it suggests. At a terminal it asks,
 yes by default, after saying that this accepts the Subscriber Agreement,
 that no email address is given, and that the address will be in public
-certificate logs. Without a terminal, or with `--yes`, only `--letsencrypt`
-turns it on; otherwise it says in one line how to. At the end it says that the one thing
+certificate logs. A no keeps the server's own certificate, and the installer
+says in one sentence that phones outside this network will refuse it.
+Without a terminal, or with `--yes`, only `--letsencrypt` turns it on;
+otherwise it says the same in one line, with how to. At the end it says that the one thing
 left is to open TCP port 443 to the internet, in the provider's firewall and
 on this machine, with the command for this machine's firewall when it finds
 ufw, firewalld or Oracle-style iptables rules in use. It changes no firewall
 itself. `--no-letsencrypt` keeps the server's own certificate, and on a
-re-run turns `--tls letsencrypt` off, even on the same release; a server
-whose certificate comes from certbot keeps it, with a sentence on how to
-remove it. When
-something on the machine already has port 443 it suggests 9443 instead, and
-the certbot route below applies. A re-run never moves an installed server to
+re-run turns `--tls letsencrypt` off, even on the same release. When
+something on the machine already has port 443 it suggests 9443 instead,
+where the server keeps its own certificate and says so in one sentence. A re-run never moves an installed server to
 another port or another way of getting its certificate by itself:
 `--letsencrypt` on a server whose public URL is on port 443 moves it to this
 one, and moving a server that has it off port 443 drops it, with a sentence
@@ -373,120 +415,60 @@ To go back to the server's own certificate, take `--tls letsencrypt` out of
 the unit's `ExecStart` (or put `--tls self` in its place), restart, and
 delete `/var/lib/hotline/room/letsencrypt`.
 
-### Through certbot, on another port
+### A certificate by hand, on another port
 
-A server whose public URL is on a port other than 443 can get a certificate
-through certbot, which Let's Encrypt checks over port 80 instead. Servers
-installed before the desk could get its own certificate use this route, and
-keep it until they are moved.
-
-The installer offers a certificate through certbot at a terminal whenever
-it sets the address phones and other desks connect to, if the host in
-`--public-url` is a public IP address or a hostname on a port other than
-443. It never asks about a private, loopback,
-link-local or CGNAT address. `--letsencrypt` asks for one without a
-terminal, and `--no-letsencrypt` declines. Saying yes installs certbot (the
-snap where snapd is, else the system's package), accepts Let's Encrypt's
-[subscriber agreement](https://letsencrypt.org/repository/) and registers an
-account with no email address. Let's Encrypt checks the address over port
-80, so TCP port 80 must be open to the internet when the certificate is
-issued and at each renewal. If it is closed, the installer says so and
-carries on with the server's own certificate. Run it again with
-`--letsencrypt` once the port is open.
-
-A certificate in hand does not prove the port is open: Let's Encrypt can
-issue on a check it made of the same address in the last few hours. So once
-the certificate is in place, new or kept, the installer rehearses a renewal
-with `certbot renew --dry-run --cert-name hotline`. A dry run renews against
-Let's Encrypt's staging server (registering an account there, also with no
-email address), checks port 80 afresh with the same standalone listener and
-profile, and saves nothing: certbot 5.12 skips the deploy hook and leaves
-the live files alone. If the rehearsal fails, the installer says the
-certificate works for now but its renewal would fail, names both places to
-open port 80 (the provider's firewall and this machine's) and, when it finds
-ufw active, firewalld running, or iptables rules that reject what they do
-not allow (as on Oracle Cloud's Ubuntu images, saved with
-`netfilter-persistent`), prints the command for this machine. It changes no
-firewall itself. Run the installer again with `--letsencrypt` to check.
-
-A certificate for an IP address needs certbot 5.3 or later. Let's Encrypt
-gives one only from its `shortlived` profile, valid for 160 hours (about six
-days). A hostname gets an ordinary certificate. Certbot renews either from
-a timer that runs twice a day: the snap's `snap.certbot.renew.timer`, a
-package's `certbot.timer` or `certbot-renew.timer` (the installer turns it
-on, since Fedora ships it off), or, with none of those, a
-`hotline-certbot.timer` the installer writes. Certbot renews when Let's
-Encrypt's renewal information (ARI) says to, or else halfway through a
-certificate that lasts under ten days: about three days before a six-day
-certificate ends. Renewals that ARI asks for are exempt from Let's Encrypt's
-rate limits. Running the installer again keeps a certificate that is not due
-(`--keep-until-expiring`), reuses the account and writes the same hook.
-
-The same by hand, for an IP address. For a hostname, use
-`-d desk.example.com` in place of the last two certbot flags.
+The installer never runs certbot and never writes, reads or removes a
+certbot hook. A public server that cannot use port 443 can still serve a
+Let's Encrypt certificate you get and renew yourself, through certbot, which
+Let's Encrypt checks over port 80 instead. TCP port 80 must then be open to
+the internet, in the provider's firewall and on the machine, when the
+certificate is issued and at each renewal. A certificate for an IP address
+needs certbot 5.3 or later and Let's Encrypt's `shortlived` profile, valid
+for about six days; for a hostname, use `-d desk.example.com` in place of the
+last two certbot flags.
 
 ```sh
 sudo snap install --classic certbot
-sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
-sudo tee /etc/letsencrypt/renewal-hooks/deploy/hotline >/dev/null <<'HOOK'
-#!/bin/sh
-# Copies a new or renewed certificate to where the desk reads it.
-set -eu
-[ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/hotline ] || exit 0
-owner=hotline   # the user the desk runs as, named, never guessed at renewal
-install -d -o "$owner" -m 0700 /var/lib/hotline/tls
-for name in privkey fullchain; do
-    install -o "$owner" -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
-    mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
-done
-# It starts nothing: a server before 0.53.0-beta.7 reads its certificate
-# only at start, so this is for 0.53.0-beta.7 and later.
-HOOK
-sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/hotline
 sudo certbot certonly --standalone --non-interactive --agree-tos \
-  --register-unsafely-without-email --keep-until-expiring --cert-name hotline \
+  --register-unsafely-without-email --cert-name hotline \
   --ip-address 203.0.113.7 --required-profile shortlived
-sudo RENEWED_LINEAGE=/etc/letsencrypt/live/hotline /etc/letsencrypt/renewal-hooks/deploy/hotline
+sudo install -d -o hotline -m 0700 /var/lib/hotline/tls   # the user the desk runs as
+sudo install -o hotline -m 0600 /etc/letsencrypt/live/hotline/fullchain.pem /var/lib/hotline/tls/
+sudo install -o hotline -m 0600 /etc/letsencrypt/live/hotline/privkey.pem /var/lib/hotline/tls/
 sudo systemctl edit --full hotline   # add the two flags below to ExecStart
 sudo systemctl restart hotline
-sudo certbot renew --dry-run         # tries a renewal against Let's Encrypt's staging server
 ```
 
 The flags are `--tls-cert /var/lib/hotline/tls/fullchain.pem --tls-key
-/var/lib/hotline/tls/privkey.pem`. The hook is run by hand once because
-certbot runs it after a new certificate but not when it keeps one. The desk
-reads copies, not `/etc/letsencrypt/live`, because that folder is root's
-alone. The installer runs certbot only once the unit is in place and
-systemd, having read it again, runs the desk as the user the run means: on a
-first install the account it chose, so a `User=` drop-in systemd shows only
-once the unit exists stops it there and the unit is taken out again; on a
-re-run the `User` systemd runs the desk as, and a re-run stops before
-changing anything when systemd names none or has a change waiting for a
-daemon-reload, with or without a certificate. Its hook names no user: at each
-run it asks `systemctl show -p User,NeedDaemonReload hotline` and copies to
-that user alone, and where it cannot read them or a reload is pending it
-copies nothing, keeps the files there, writes one line and fails. It starts
-nothing. Every server run of the installer puts the current hook in place
-where certbot gets or renews the unit's certificate and removes it
-elsewhere, so a hook from before, written for another user, does not stay; a
-hook that cannot be put in place or taken out stops the install before
-certbot runs. It serves the certificate only once that user can read the key
-(`runuser -u USER -- test -r /var/lib/hotline/tls/privkey.pem`). A run that
-finds the server already up to date changes nothing, the hook included; run
-it with `--force` to refresh the hook.
-
-To undo it, take the two flags out of the unit and restart, then delete the
-certificate, the hook and, if the installer wrote it, the timer:
+/var/lib/hotline/tls/privkey.pem`. The desk reads copies, because
+`/etc/letsencrypt/live` is root's alone. Certbot renews from its own timer;
+to copy each renewal for the desk, give certbot a deploy hook of your own,
+for example `/etc/letsencrypt/renewal-hooks/deploy/hotline`:
 
 ```sh
-sudo systemctl edit --full hotline   # remove --tls-cert … --tls-key …
-sudo systemctl restart hotline
-sudo certbot delete --cert-name hotline
-sudo rm -f /etc/letsencrypt/renewal-hooks/deploy/hotline
-sudo rm -rf /var/lib/hotline/tls
-sudo systemctl disable --now hotline-certbot.timer
-sudo rm -f /etc/systemd/system/hotline-certbot.service /etc/systemd/system/hotline-certbot.timer
+#!/bin/sh
+# Copies a renewed certificate to where the desk reads it.
+set -eu
+[ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/hotline ] || exit 0
+for name in privkey fullchain; do
+    install -o hotline -m 0600 "$RENEWED_LINEAGE/$name.pem" /var/lib/hotline/tls/.$name.pem.new
+    mv -f /var/lib/hotline/tls/.$name.pem.new /var/lib/hotline/tls/$name.pem
+done
 ```
+
+From 0.53.0-beta.7 the desk serves the renewed files to its next connection
+without a restart; an older release reads them only when it starts, so on
+one the hook must also run `systemctl restart hotline`, and so must you after
+`hotline update --version` to such a release. `sudo certbot renew --dry-run`
+tries a renewal against Let's Encrypt's staging server. The hook is yours:
+if the desk moves to another user, change it.
+
+The installer leaves certificate files a unit names as they are on every
+re-run, whoever set them up (an earlier installer's certbot route
+included), and says in one line that they are yours to renew. To go back to
+the server's own certificate, take the two flags out of the unit and
+restart; `sudo certbot delete --cert-name hotline` and removing the hook and
+`/var/lib/hotline/tls` tidy up the rest.
 
 Paired phones keep their pairing either way, since they trust the desk's
 key and not its certificate. An iPhone away from the server's network
@@ -658,6 +640,9 @@ is an alternative when every hostname in the zone should redirect.
 
 The match excludes HTTPS, so secure WebSocket upgrades are not redirected.
 Keep the tunnel's origin connection pointed at the desk's **HTTPS** listener.
+The installer's tunnel answer sets the desk up for this: on `127.0.0.1:9443`
+with its own certificate, which the tunnel must accept (`noTLSVerify: true`
+in cloudflared's `originRequest`).
 Do not add an origin redirect based on client-supplied forwarding headers.
 
 After deployment, check both the root and a path with a query:

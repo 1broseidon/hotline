@@ -176,8 +176,19 @@ impl Refusals {
                 .min(REFUSED_MOST)
         };
         self.tries = self.tries.saturating_add(1);
-        planned.mul_f64(0.8 + 0.4 * roll.clamp(0.0, 1.0))
+        jitter(planned, roll)
     }
+}
+
+/// Applies ±20% jitter so reconnects across desks and windows do not synchronize.
+fn jitter(duration: Duration, roll: f64) -> Duration {
+    duration.mul_f64(0.8 + 0.4 * roll.clamp(0.0, 1.0))
+}
+
+/// Exponential retry wait starting at `first`, capped at `max`, jittered ±20%.
+pub fn jittered_retry(tries: u32, first: Duration, max: Duration) -> Duration {
+    let roll = f64::from(uuid::Uuid::new_v4().as_bytes()[0]) / 255.0;
+    jitter(first.saturating_mul(1u32 << tries.min(10)).min(max), roll)
 }
 
 /// One desk's schedule of dials, from its first failure until a dial opens.
@@ -192,7 +203,7 @@ impl Backoff {
     /// again: the slow wait, jittered, whatever the schedule.
     pub(super) fn outdated() -> Duration {
         let roll = f64::from(uuid::Uuid::new_v4().as_bytes()[0]) / 255.0;
-        SLOW.mul_f64(0.8 + 0.4 * roll)
+        jitter(SLOW, roll)
     }
 
     /// A dial failed now: how long to wait before the next, at a random
@@ -214,7 +225,7 @@ impl Backoff {
                 .min(FAST_MOST)
         };
         self.tries = self.tries.saturating_add(1);
-        planned.mul_f64(0.8 + 0.4 * roll.clamp(0.0, 1.0))
+        jitter(planned, roll)
     }
 
     /// Whether the desk has been away long enough to be dialled slowly.

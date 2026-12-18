@@ -1,8 +1,9 @@
 //! A paired phone enters the real wire through a separate, opt-in TLS listener.
 //! Its identity key uses the same OS credential store as provider credentials.
+mod address;
 mod admission;
 mod attachments;
-mod backoff;
+pub mod backoff;
 pub mod bridge;
 mod browser_screen;
 pub mod certificate;

@@ -955,8 +955,8 @@ fn held_to(reach: LinkReach, desk_id: &str, loopback: bool, bare: bool) -> Optio
                 let name = name.trim_end_matches('.').to_ascii_lowercase();
                 !(name == "localhost" || name.ends_with(".localhost"))
             }
-            url::Host::Ipv4(ip) => dialable(ip.into(), loopback),
-            url::Host::Ipv6(ip) => dialable(ip.into(), loopback),
+            url::Host::Ipv4(ip) => super::address::dialable_ip(ip.into(), loopback),
+            url::Host::Ipv6(ip) => super::address::dialable_ip(ip.into(), loopback),
         };
         machine.then_some((raw, url))
     };
@@ -973,75 +973,7 @@ fn held_to(reach: LinkReach, desk_id: &str, loopback: bool, bare: bool) -> Optio
     Some(LinkReach { url, public, relay }).filter(LinkReach::any)
 }
 
-/// Whether an address is one machine another desk may be at: never no
-/// machine (unspecified), many (multicast, broadcast), a link-local one, or
-/// this desk's own (loopback, unless `loopback`). An IPv4 address written as
-/// IPv6 is held to the IPv4 rules.
-fn dialable(ip: std::net::IpAddr, loopback: bool) -> bool {
-    use std::net::IpAddr;
-    match ip {
-        IpAddr::V4(ip) => {
-            !(ip.is_unspecified()
-                || ip.is_link_local()
-                || ip.is_multicast()
-                || ip.is_broadcast()
-                || (ip.is_loopback() && !loopback))
-        }
-        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
-            Some(ip) => dialable(ip.into(), loopback),
-            None => {
-                !(ip.is_unspecified()
-                    || ip.is_multicast()
-                    || ip.segments()[0] & 0xffc0 == 0xfe80
-                    || (ip.is_loopback() && !loopback))
-            }
-        },
-    }
-}
-
-fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
-    let mut url = url::Url::parse(base).map_err(|_| "Invalid desk URL.")?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("A desk URL must use HTTPS without credentials, query or fragment.".into());
-    }
-    url.set_path(&format!("{}/{path}", url.path().trim_end_matches('/')));
-    Ok(url)
-}
-
-/// The same shape accepted by the phone: HTTPS, an optional base path, and
-/// `/relay/<deskId>`. Discovery comes from Noise, never from TLS or a redirect.
-fn relay_endpoint(raw: &str) -> Option<String> {
-    let raw = raw.trim();
-    if raw.len() > 512 {
-        return None;
-    }
-    endpoint(raw, "v2").ok()?;
-    let url = url::Url::parse(raw).ok()?;
-    let path = url.path().trim_end_matches('/');
-    let parts: Vec<_> = path.strip_prefix('/')?.split('/').collect();
-    let (id, base) = parts.split_last()?;
-    let (relay, prefix) = base.split_last()?;
-    if *relay != "relay"
-        || id.is_empty()
-        || id.len() > 64
-        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        || !prefix.iter().all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
-        })
-    {
-        return None;
-    }
-    Some(format!("{}{path}", url.origin().ascii_serialization()))
-}
+use super::address::{endpoint, relay_endpoint};
 
 struct Hello {
     /// None means no valid discovery; Some(None) explicitly clears a relay.

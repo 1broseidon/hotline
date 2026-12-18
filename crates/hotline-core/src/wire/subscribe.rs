@@ -289,6 +289,35 @@ pub(super) fn subscribe(
             );
             return Ok(());
         }
+        Target::View(ViewName::SpaceMembers) => {
+            let remote = parts
+                .remote
+                .upgrade()
+                .ok_or_else(|| "Space members are unavailable.".to_owned())?;
+            let mut changed = remote.watch_members();
+            let weak = parts.remote.clone();
+            reply(sender, id, Ok(Value::Null));
+            let out = sender.clone();
+            subscriptions.insert(
+                id,
+                tokio::spawn(async move {
+                    loop {
+                        let _ = changed.borrow_and_update();
+                        let Some(remote) = weak.upgrade() else {
+                            break;
+                        };
+                        let snapshot = remote.space_members_served();
+                        drop(remote);
+                        if !send(&out, json!({"sub": id, "snapshot": snapshot}))
+                            || changed.changed().await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                }),
+            );
+            return Ok(());
+        }
         Target::View(ViewName::Roster) => {
             reply(sender, id, Ok(Value::Null));
             let room_events = log.subscribe(&StreamId::Room);

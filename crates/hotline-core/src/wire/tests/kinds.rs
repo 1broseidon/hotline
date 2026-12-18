@@ -543,6 +543,13 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
         Seat::Link,
     ] {
         assert_eq!(seat.permits(&members), seat.permits(&chat));
+        assert_eq!(
+            seat.permits_sub(&crate::contract::Target::View(
+                crate::contract::ViewName::SpaceMembers
+            )),
+            seat.permits(&members),
+            "{seat:?}"
+        );
     }
     for seat in [Seat::Desk, Seat::DesktopOwner] {
         assert!(seat.permits(&remove) && seat.permits(&comms) && seat.permits(&members));

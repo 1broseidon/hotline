@@ -972,13 +972,15 @@ impl Remote {
                         if revoked {
                             return;
                         }
-                        let wait = Duration::from_millis((500u64 << tries.min(6)).min(30_000));
+                        let wait = super::backoff::jittered_retry(
+                            tries,
+                            super::backoff::FIRST,
+                            super::backoff::FAST_MOST,
+                        );
                         tries = tries.saturating_add(1);
                         wait
                     }
                 };
-                let jitter = 0.8 + (f64::from(Uuid::new_v4().as_bytes()[0]) / 255.0) * 0.4;
-                let wait = wait.mul_f64(jitter);
                 tokio::select! { () = cancel.cancelled() => return, () = tokio::time::sleep(wait) => {} }
             }
         });

@@ -222,6 +222,10 @@ pub enum ViewName {
     /// hello says `deskWork`.
     #[serde(rename = "deskAnswers")]
     DeskAnswers,
+    /// Live `SpaceMembersAnswer` (including `SpaceSnapshot` v2) pushed on
+    /// every membership change (`spaceMembersPush`).
+    #[serde(rename = "spaceMembers")]
+    SpaceMembers,
 }
 
 /// One row of the roster view: who the teammate is, the last thing either

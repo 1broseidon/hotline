@@ -7,16 +7,7 @@ pub(super) const ALL: &str = "all";
 /// A busy port falls back to an ephemeral one, and whatever was bound is saved.
 pub(super) const DEFAULT_PORT: u16 = 8788;
 
-pub(super) fn reachable(ip: IpAddr) -> bool {
-    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
-        return false;
-    }
-    match ip {
-        IpAddr::V4(ip) => !ip.is_link_local() && ip != Ipv4Addr::BROADCAST,
-        // A phone cannot reuse this computer's interface scope for fe80:: URLs.
-        IpAddr::V6(ip) => !ip.is_unicast_link_local() && ip.to_ipv4_mapped().is_none(),
-    }
-}
+pub(super) use super::address::reachable_ip as reachable;
 
 // Some macOS virtual bridges expose the subnet address itself as an interface.
 // It is enumerable but cannot receive a TCP connection from this machine.

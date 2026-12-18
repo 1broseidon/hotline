@@ -413,14 +413,17 @@ impl Seat {
         let mut capabilities = self.capabilities();
         // Only a desk that has a member list now says it answers with one,
         // and only to the seats that may read it.
-        if matches!(self, Seat::PhoneOwner | Seat::DesktopOwner)
+        if matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner)
             && parts
                 .remote
                 .upgrade()
                 .is_some_and(|remote| remote.has_space_members())
         {
-            capabilities.push(SPACE_MEMBERS);
-            capabilities.push("spaceChatMove");
+            if self != Seat::Desk {
+                capabilities.push(SPACE_MEMBERS);
+                capabilities.push("spaceChatMove");
+            }
+            capabilities.push(SPACE_MEMBERS_PUSH);
         }
         if (self.is_owner() || self == Seat::Desk)
             && let Some(voice) = &parts.voice
@@ -448,7 +451,12 @@ impl Seat {
         // Read by the seats that may inspect or answer remote work.
         if matches!(
             target,
-            Target::View(ViewName::ComputerAccess | ViewName::DeskAsks | ViewName::DeskAnswers)
+            Target::View(
+                ViewName::ComputerAccess
+                    | ViewName::DeskAsks
+                    | ViewName::DeskAnswers
+                    | ViewName::SpaceMembers
+            )
         ) {
             return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
         }
@@ -501,6 +509,8 @@ pub(super) const DESK_INVITATIONS: &str = "deskInvitations";
 
 /// The capability of an owner's seat on a desk that has a member list.
 pub(super) const SPACE_MEMBERS: &str = "spaceMembers";
+/// The capability of a seat that may subscribe to `ViewName::SpaceMembers`.
+pub(super) const SPACE_MEMBERS_PUSH: &str = "spaceMembersPush";
 
 /// What a seat that may not set "Teammates on other desks can work here"
 /// is told.

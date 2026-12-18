@@ -29,62 +29,7 @@ fn offer_bytes(offer: &SpaceRelayOffer) -> Vec<u8> {
     bytes
 }
 
-fn base_ok(base: &str, loopback: bool) -> bool {
-    if base.len() > 260
-        || !base.starts_with("https://")
-        || base.ends_with('/')
-        || base.contains(['@', '?', '#', '\\', '%'])
-    {
-        return false;
-    }
-    let Some(url) = url::Url::parse(base).ok() else {
-        return false;
-    };
-    let public = match url.host() {
-        Some(url::Host::Domain(domain)) => {
-            let name = domain.trim_end_matches('.');
-            name.contains('.')
-                && name
-                    .rsplit_once('.')
-                    .is_none_or(|(_, suffix)| suffix != "local")
-                && !name.ends_with(".internal")
-                && !name.ends_with(".home.arpa")
-        }
-        Some(url::Host::Ipv4(ip)) => {
-            !(ip.is_private()
-                || ip.is_link_local()
-                || (ip.is_loopback() && !loopback)
-                || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])))
-        }
-        Some(url::Host::Ipv6(ip)) => {
-            !ip.is_unique_local()
-                && !ip.is_unicast_link_local()
-                && ip.to_ipv4_mapped().is_none()
-                && (!ip.is_loopback() || loopback)
-        }
-        None => false,
-    };
-    if !public || url.port() == Some(0) {
-        return false;
-    }
-    let normalized = url.as_str().trim_end_matches('/');
-    let raw = format!("{base}/relay/probe");
-    normalized == base
-        && !url
-            .path()
-            .split('/')
-            .any(|s| matches!(s, "." | ".." | "relay"))
-        && client::dial_back_at(
-            crate::contract::LinkReach {
-                url: None,
-                public: None,
-                relay: Some(raw.clone()),
-            },
-            "probe",
-            loopback,
-        )
-        .is_some_and(|r| r.relay.as_ref() == Some(&raw))
-}
+use super::address::public_https_base as base_ok;
 
 fn verified(m: &Members, o: &SpaceRelayOffer, loopback: bool) -> bool {
     m.root() == o.root

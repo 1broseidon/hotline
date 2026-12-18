@@ -93,9 +93,13 @@ enum Row {
     Member,
 }
 
-/// How long a bridge that would not start waits before the next try.
+/// How long a bridge that would not start waits before the next try (jittered ±20%).
 fn retry_after(tries: u32) -> Duration {
-    Duration::from_millis((250u64 << tries.min(7)).min(30_000))
+    hotline_core::remote::backoff::jittered_retry(
+        tries,
+        Duration::from_millis(250),
+        Duration::from_secs(30),
+    )
 }
 
 impl Host {

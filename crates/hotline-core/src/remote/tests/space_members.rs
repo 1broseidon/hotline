@@ -224,8 +224,8 @@ async fn a_desktop_members_key_opens_a_member_desktop_and_a_member_server_as_a_d
     for desk in [&mini, &server] {
         assert!(desk.remote.devices().is_empty(), "nothing was paired");
         let (_, hello) = seated(desk, &private(&studio)).await.unwrap();
-        // The desk-only set and no phone's sync: a desktop owner's seat.
-        assert!(can(&hello, "spacePhoneAdmission") && can(&hello, "deskInvitations"));
+        // The desk-only set and no legacy sync/admission capabilities: a desktop owner's seat.
+        assert!(!can(&hello, "spacePhoneAdmission") && can(&hello, "deskInvitations"));
         assert!(!can(&hello, "spacePhoneSync"));
         assert!(can(&hello, "spaceMembers"));
     }
@@ -353,7 +353,7 @@ async fn a_phone_that_joined_once_opens_a_desk_another_desk_added_later_and_read
         "the phone never paired here"
     );
     let (mut socket, hello) = seated(&den, &phone).await.unwrap();
-    assert!(can(&hello, "spacePhoneSync"), "a phone owner's seat");
+    assert!(!can(&hello, "spacePhoneSync"), "legacy sync removed");
     assert!(!can(&hello, "spacePhoneAdmission") && !can(&hello, "deskInvitations"));
     assert!(can(&hello, "spaceMembers"));
     // Straight after the hello, as the phone asks.

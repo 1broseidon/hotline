@@ -135,6 +135,7 @@ pub(super) async fn add_owner(home: &Harness, server: &Harness) {
 async fn a_desk_removed_from_the_space_is_left_out_of_a_scan() {
     let home = Harness::new().await;
     let space = crate::spaces::rename(&home.desk.log, "DFAM").unwrap();
+    home.remote.found_members().unwrap();
     let server = Harness::new().await;
     crate::spaces::join(&server.desk.log, &space).unwrap();
     add_owner(&home, &server).await;

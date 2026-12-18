@@ -76,8 +76,6 @@ as_root() {
     if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
 }
 
-# The user the unit runs the desk as: hotline, unless a drop-in changed it
-# (User=agent, to reach a signed-in CLI), and then only that user can read the room.
 # Whether the installed unit serves only a relay. agents,relay is a full server.
 unit_is_relay() {
     grep -Eq '^ExecStart=.* --capabilities[ =]relay( |$)' "$UNIT"
@@ -128,6 +126,8 @@ exec_without_tls() {
     }'
 }
 
+# The user the unit runs the desk as: hotline, unless a drop-in changed it
+# (User=agent, to reach a signed-in CLI), and then only that user can read the room.
 desk_user() {
     user=$(systemctl show -p User --value hotline 2>/dev/null || true)
     # With no system bus systemctl answers only root, so the unit is read: it

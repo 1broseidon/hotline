@@ -177,7 +177,8 @@ test("the Space is drawn from its member list: a row a desk, in one of three sta
 	expect([...space.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Mini was added to DFAM by Beastie", "Mini", "Mac Studio", "Powerhouse", "Beastie"]);
 	expect(signal("Mac Studio")).toEqual(["on", "This browser", ""]);
 	expect(signal("Powerhouse")).toEqual(["on", "Server", ""]);
-	expect(signal("Beastie")).toEqual(["off", "Desktop", "Offline"]);
+	// Offline, and this window has no address for it: said in one reason.
+	expect(signal("Beastie")).toEqual(["off", "Desktop", "No address for it yet"]);
 	expect(signal("Mini")).toEqual(["warn", "Desktop", "Needs update"]);
 	expect(rowOf(space, "Mini")!.querySelector(".set-row-detail")?.getAttribute("data-tone")).toBe("warn");
 	for (const words of HALF_STATES) expect(space.textContent).not.toContain(words);
@@ -191,6 +192,36 @@ test("the Space is drawn from its member list: a row a desk, in one of three sta
 	expect(await inside("Mac Studio")).toEqual([WORK]);
 	// Each opens on its own: opening one closed none.
 	expect(["Mini", "Mac Studio", "Powerhouse", "Beastie"].map((name) => caret(name)?.getAttribute("aria-expanded"))).toEqual(["false", "true", "true", "true"]);
+	await act(async () => root.unmount());
+});
+
+test("a member this window cannot open says one state and one reason, from the window's own way to it", async () => {
+	const { root, act, group, settle } = await desksPage();
+	const { replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	const remote = (id: string, name: string, state: "open" | "revoked" | "unreachable" = "open") => ({ id, name, kind: "remote" as const, origin: `http://127.0.0.1/${id}`, token: `t-${id}`, state });
+	const listed = (beastie: "revoked" | "unreachable" | null) => [
+		{ id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1/local", token: "t-local" },
+		remote("powerhouse", "Powerhouse"),
+		remote("mini", "Mini"),
+		remote("grizzly", "grizzly"),
+		...(beastie ? [remote("beastie", "Beastie", beastie)] : []),
+	];
+	const said = () => {
+		const row = rowOf(group("Desks"), "Beastie")!;
+		return [row.querySelector(".set-glyph")?.getAttribute("aria-label"), row.querySelector(".set-row-detail")?.textContent ?? ""];
+	};
+	// It turned this desk's key away: refused, which a later change to the list may answer.
+	await act(async () => replaceDesks(listed("revoked")));
+	await settle();
+	expect(said()).toEqual(["Refused", "It hasn’t accepted this desk"]);
+	// None of the addresses this window knows for it answers.
+	await act(async () => replaceDesks(listed("unreachable")));
+	await settle();
+	expect(said()).toEqual(["Offline", "Can’t reach it from here"]);
+	// The window has no way to it at all.
+	await act(async () => replaceDesks(listed(null)));
+	await settle();
+	expect(said()).toEqual(["Offline", "No address for it yet"]);
 	await act(async () => root.unmount());
 });
 

@@ -223,6 +223,47 @@ async fn a_desk_asleep_while_another_joined_learns_of_it_from_one_member_and_lin
     assert_eq!(members_of(&mini), keys(&[&studio, &mini, &beastie]));
 }
 
+/// Well inside the thirty seconds a member channel waits between its own
+/// looks at the list (`LIST_EVERY` rosters, two seconds apart): what a desk
+/// holds this soon was pushed to it, not polled.
+const PUSHED_WITHIN: Duration = Duration::from_secs(8);
+
+/// Waits for `holds`, failing once [`PUSHED_WITHIN`] has passed.
+async fn pushed(what: &str, mut holds: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + PUSHED_WITHIN;
+    while !holds() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "not within {PUSHED_WITHIN:?}: {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_desk_one_member_admits_is_in_every_other_members_list_without_waiting_for_a_look() {
+    let (studio, powerhouse, beastie) = studio_and_two_servers().await;
+    // Each channel between them has sent its list already, so another look
+    // at it is a poll away.
+    let mini = desk("dan", "Dan").await;
+    linked_by(&studio, &mini).await;
+    let key = desk_key(&mini);
+    pushed("both servers hold the desk the studio admitted", || {
+        powerhouse.remote.member(&key).is_some() && beastie.remote.member(&key).is_some()
+    })
+    .await;
+    // And each links with it by itself, as the list says.
+    let mini_id = id(&mini);
+    until("the servers link with the new desk", || {
+        knows_on(&powerhouse, &mini_id, "Dan") && knows_on(&beastie, &mini_id, "Dan")
+    })
+    .await;
+    assert_eq!(
+        members_of(&mini),
+        keys(&[&studio, &powerhouse, &beastie, &mini])
+    );
+}
+
 /// A desk that went away and has not come back yet.
 struct Asleep {
     root: tempfile::TempDir,

@@ -888,13 +888,11 @@ impl Remote {
             } else if selected.revision.is_some() {
                 None
             } else if let Some(id) = s.saved.relay.clone() {
-                match stand_ins(&self.root).into_iter().find(|d| d.desk_id == id) {
-                    Some(desk) => Some((desk, primary_cancel, None)),
-                    None => {
-                        s.relay.error =
-                            Some("This computer no longer pairs with that desk.".into());
-                        None
-                    }
+                if let Some(desk) = stand_ins(&self.root).into_iter().find(|d| d.desk_id == id) {
+                    Some((desk, primary_cancel, None))
+                } else {
+                    s.relay.error = Some("This computer no longer pairs with that desk.".into());
+                    None
                 }
             } else {
                 None
@@ -903,7 +901,7 @@ impl Remote {
                 && s.relay
                     .classic_cancel
                     .as_ref()
-                    .is_none_or(|c| c.is_cancelled())
+                    .is_none_or(CancellationToken::is_cancelled)
                 && let Some(id) = s.saved.relay.clone()
                 && let Some(desk) = stand_ins(&self.root).into_iter().find(|d| d.desk_id == id)
             {

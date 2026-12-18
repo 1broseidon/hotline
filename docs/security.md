@@ -5932,10 +5932,11 @@ model would choose to use the tools.
   operations only and only for the newest 20. Older pages keep outcomes.
   Timestamp ties use descending operation id throughout. It is a table of
   `desk-operations.sqlite3` in the worked-on desk's data folder, mode
-  0600, outside the backup allowlist and the room log. `desks.access`
-  (the desk's own window) and `desks.activity` (the person's seats, a
-  page of twenty at a time) are its only readers; a peer's status
-  request reads another table.
+  0600, outside the backup allowlist and the room log. `desks.access`,
+  `desks.stop`, `computerAccess`, and `desks.activity` are readable by the
+  person's owner seats (`Seat::Desk`, `Seat::DesktopOwner`,
+  `Seat::PhoneOwner`, with remote seats rechecked via `owns_work()`); a
+  peer's status request reads another table.
 - Folder grants from earlier builds are not honoured. `desk-access.json`
   stays on disk and is never read: the setting alone decides.
 - Residual risk. This is the widest thing a linked desk can be given: a

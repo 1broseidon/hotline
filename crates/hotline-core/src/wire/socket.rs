@@ -801,7 +801,9 @@ async fn answered(
             | Command::DesksTags { .. }
             | Command::DesksWork { .. }
             | Command::DesksActivity { .. }
-            | Command::DesksAnswer { .. },
+            | Command::DesksAnswer { .. }
+            | Command::DesksAccess {}
+            | Command::DesksStop { .. },
         ) if seat != Seat::Desk && !phone.is_some_and(crate::remote::Phone::owns_work) => declined(
             id,
             Refused::because(FORBIDDEN, super::seat::ANSWER_AS_OWNER),

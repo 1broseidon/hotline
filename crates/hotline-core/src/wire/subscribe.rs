@@ -36,7 +36,7 @@ pub(super) fn subscribe(
     let remote_work = seat != Seat::Desk
         && matches!(
             target,
-            Target::View(ViewName::DeskAsks | ViewName::DeskAnswers)
+            Target::View(ViewName::ComputerAccess | ViewName::DeskAsks | ViewName::DeskAnswers)
         );
     if !seat.permits_sub(&target)
         || (remote_work
@@ -203,6 +203,15 @@ pub(super) fn subscribe(
                 tokio::spawn(async move {
                     loop {
                         let snapshot = activity.borrow_and_update().clone();
+                        if remote_work
+                            && !out
+                                .work_owner
+                                .as_ref()
+                                .is_some_and(crate::remote::Phone::owns_work)
+                        {
+                            out.cancel.cancel();
+                            break;
+                        }
                         if !send(&out, json!({"sub":id, "snapshot":snapshot}))
                             || activity.changed().await.is_err()
                         {

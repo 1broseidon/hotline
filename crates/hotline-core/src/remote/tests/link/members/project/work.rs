@@ -1196,3 +1196,118 @@ async fn leaving_the_space_reads_the_setting_as_ask_and_an_unreadable_list_refus
         .unwrap();
     assert_eq!(lone.remote.work_here(None), Ok(DeskMode::Always));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_and_phone_owners_inspect_and_stop_work_on_a_headless_server_while_companion_and_link_cannot()
+{
+    use crate::contract::{DeviceRole, PairKind};
+    use crate::remote::{client, sealed};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    async fn read_reply(socket: &mut client::Connection, id: i64) -> Value {
+        loop {
+            let Some(Ok(Message::Text(text))) = socket.next().await else {
+                panic!("socket closed waiting for reply {id}");
+            };
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            if frame["id"] == id {
+                return frame;
+            }
+        }
+    }
+
+    async fn send_cmd(socket: &mut client::Connection, id: i64, cmd: &str, params: Value) -> Value {
+        socket
+            .send(Message::text(
+                json!({"id":id,"cmd":cmd,"params":params}).to_string(),
+            ))
+            .await
+            .unwrap();
+        read_reply(socket, id).await
+    }
+
+    async fn read_sub(socket: &mut client::Connection, id: i64) -> Value {
+        socket
+            .send(Message::text(
+                json!({"id":id,"sub":{"view":"computerAccess"}}).to_string(),
+            ))
+            .await
+            .unwrap();
+        read_reply(socket, id).await
+    }
+
+    let (home, host, _, _, _) = super::super::fixture::pair().await;
+    let home_key = home.remote.noise_keys().unwrap().0;
+    let host_door = link_door(&host);
+
+    // Pair a phone owner via the Space QR on `home`, then let `host` learn it.
+    let space = crate::spaces::current(&home.log).unwrap();
+    let qr = home
+        .remote
+        .space_phone(space.id, "local", vec![])
+        .unwrap();
+    let (phone_owner, _) = sealed::keypair().unwrap();
+    let claim = json!({"secret":qr.payload.secret,"name":"Owner phone"});
+    client::claim_as(&qr.payload, &phone_owner, &claim)
+        .await
+        .unwrap();
+    let list = home.remote.list().unwrap();
+    host.remote
+        .join_members(list.root(), list.records())
+        .unwrap();
+
+    // Pair a companion phone directly with `host`.
+    let companion_qr = host
+        .remote
+        .pairing_as(DeviceRole::Companion, Some(PairKind::Phone))
+        .unwrap();
+    let (companion, _) = sealed::keypair().unwrap();
+    let companion_claim = json!({"secret":companion_qr.payload.secret,"name":"Companion"});
+    client::claim_as(&companion_qr.payload, &companion, &companion_claim)
+        .await
+        .unwrap();
+
+    // DesktopOwner and PhoneOwner can read desks.access, subscribe to
+    // computerAccess, and invoke desks.stop (missing op, never forbidden).
+    for (name, key) in [("DesktopOwner", &home_key), ("PhoneOwner", &phone_owner)] {
+        let mut seat = client::open_as(&host_door, key).await.unwrap();
+        let access = send_cmd(&mut seat, 1, "desks.access", json!({})).await;
+        assert_eq!(access["ok"], true, "{name}: {access}");
+        let sub = read_sub(&mut seat, 2).await;
+        assert_eq!(sub["ok"], true, "{name}: {sub}");
+        let stop = send_cmd(&mut seat, 3, "desks.stop", json!({"operation":"missing"})).await;
+        assert_eq!(stop["ok"], false, "{name}: {stop}");
+        assert_ne!(
+            stop["code"], "forbidden",
+            "{name} should not be forbidden from desks.stop: {stop}"
+        );
+    }
+
+    // Companion phone is still refused.
+    let mut seat = client::open_as(&host_door, &companion).await.unwrap();
+    for (seq, cmd, params) in [
+        (1, "desks.access", json!({})),
+        (2, "desks.stop", json!({"operation":"missing"})),
+    ] {
+        let reply = send_cmd(&mut seat, seq, cmd, params).await;
+        assert_eq!(reply["ok"], false, "companion {cmd}: {reply}");
+        assert_eq!(reply["code"], "forbidden", "{reply}");
+    }
+    let sub = read_sub(&mut seat, 3).await;
+    assert_eq!(sub["ok"], false, "companion sub: {sub}");
+    assert_eq!(sub["code"], "forbidden", "{sub}");
+
+    // Linked desk is still refused on both commands.
+    let links = home.room.links();
+    for (cmd, params) in [
+        ("desks.access", json!({})),
+        ("desks.stop", json!({"operation":"missing"})),
+    ] {
+        let answer = links.call(&id(&host), cmd, params).await;
+        assert!(
+            matches!(answer, Err(linked::CallError::Refused(_))),
+            "link {cmd}: {answer:?}"
+        );
+    }
+}

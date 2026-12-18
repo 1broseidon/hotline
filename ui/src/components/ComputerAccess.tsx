@@ -1,9 +1,9 @@
 import { WorkConsent } from "./WorkConsent";
 import { visibleWords } from "./deskWords";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { allDesks, LOCAL_DESK, useDesks, wireFor } from "../desks";
+import { allDesks, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
 import type { DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../generated/contract";
-import type { Connection } from "../wire";
+import type { Connection, Wire } from "../wire";
 import { Picker } from "../ui/Menu";
 import { clockTime, shortDate } from "./settings/format";
 import { ReadSheet, SheetEntry } from "./settings/ReadSheet";
@@ -19,11 +19,6 @@ const MODES: { id: DeskMode; name: string }[] = [
 	{ id: "ask", name: "Ask every time" },
 	{ id: "never", name: "Never allow" },
 ];
-
-function local() {
-	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) throw new Error("Open this computer’s desk to manage access.");
-	return wireFor(LOCAL_DESK);
-}
 
 /**
  * What a seat that may read and change a desk's "Teammates on other desks
@@ -378,15 +373,15 @@ function Outcome({ event }: { event: DeskOutcome }) {
 	);
 }
 
-/** One operation running here for a teammate on another desk, with Stop. */
-function Running({ item }: { item: DeskOperation }) {
+/** One operation running on a desk for a teammate on another desk, with Stop. */
+function Running({ item, wire, whereLabel }: { item: DeskOperation; wire: Wire; whereLabel: string }) {
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState("");
 	const stop = async () => {
 		if (busy) return;
 		setBusy(true);
 		try {
-			await local().command("desks.stop", { operation: item.id });
+			await wire.command("desks.stop", { operation: item.id });
 		} catch (err) {
 			setProblem(String(err));
 		} finally {
@@ -394,7 +389,7 @@ function Running({ item }: { item: DeskOperation }) {
 		}
 	};
 	return (
-		<section className="access-question" aria-label={`${visibleWords(item.name)} on this computer`}>
+		<section className="access-question" aria-label={`${visibleWords(item.name)} on ${visibleWords(whereLabel)}`}>
 			<div className="access-byline"><strong>{visibleWords(item.name)}</strong> · {visibleWords(item.deskName)}<span>In progress</span></div>
 			<div className="access-request selectable">
 				{item.action === "shell" ? <p>Run a command</p> : <p>{asks[item.action] ?? item.action} <bdi>{visibleWords(item.path || ".")}</bdi></p>}
@@ -408,21 +403,58 @@ function Running({ item }: { item: DeskOperation }) {
 	);
 }
 
-/** Shown even while another desk is open. No polling or network discovery. */
+/** Active remote-work operations on this computer (always) and on the selected desk. */
 export function ComputerActivity() {
-	const present = useDesks().some((desk) => desk.id === LOCAL_DESK);
-	const [active, setActive] = useState<DeskOperation[]>([]);
+	const desks = useDesks();
+	const activeDesk = useActiveDesk();
+	const hasLocal = desks.some((desk) => desk.id === LOCAL_DESK);
+	const remoteId = activeDesk && activeDesk.id !== LOCAL_DESK && activeDesk.kind === "remote" ? activeDesk.id : null;
+	const [active, setActive] = useState<Record<string, DeskOperation[]>>({});
 	useEffect(() => {
-		if (!present) return;
-		const wire = local();
-		const off = wire.onConnection((state) => { if (state !== "open") setActive([]); });
-		const close = wire.subscribe<DeskOperation>({ view: "computerAccess" }, {
-			snapshot: setActive, event: () => {}, refused: () => setActive([]),
-		});
-		return () => { close(); off(); };
-	}, [present]);
-	if (!present || active.length === 0) return null;
+		const watched = [
+			...(hasLocal ? [{ id: LOCAL_DESK, remote: false }] : []),
+			...(remoteId !== null ? [{ id: remoteId, remote: true }] : []),
+		];
+		const stops: (() => void)[] = [];
+		for (const target of watched) {
+			const wire = wireFor(target.id);
+			let close: (() => void) | undefined;
+			const setList = (items: DeskOperation[]) => setActive((prev) => ({ ...prev, [target.id]: items }));
+			const drop = () => {
+				close?.();
+				close = undefined;
+				setList([]);
+			};
+			const watch = () => {
+				if (target.remote && !wire.can(DESK_WORK)) {
+					drop();
+					return;
+				}
+				if (close) return;
+				close = wire.subscribe<DeskOperation>({ view: "computerAccess" }, {
+					snapshot: setList, event: () => {}, refused: () => setList([]),
+				});
+			};
+			const off = wire.onConnection((state) => {
+				if (state === "open") watch();
+				else drop();
+			});
+			if (!target.remote || wire.can(DESK_WORK)) watch();
+			stops.push(() => {
+				off();
+				drop();
+			});
+		}
+		return () => {
+			for (const stop of stops) stop();
+		};
+	}, [hasLocal, remoteId]);
+	const entries = [
+		...(hasLocal ? (active[LOCAL_DESK] ?? []).map((item) => ({ deskId: LOCAL_DESK, whereLabel: "this computer", item })) : []),
+		...(remoteId !== null ? (active[remoteId] ?? []).map((item) => ({ deskId: remoteId, whereLabel: activeDesk?.name ?? remoteId, item })) : []),
+	];
+	if (entries.length === 0) return null;
 	return <aside className="access-stack" aria-label="On this computer" aria-live="polite">
-		{active.map((item) => <Running key={item.id} item={item} />)}
+		{entries.map(({ deskId, whereLabel, item }) => <Running key={`${deskId}:${item.id}`} item={item} wire={wireFor(deskId)} whereLabel={whereLabel} />)}
 	</aside>;
 }

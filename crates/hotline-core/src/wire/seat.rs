@@ -119,7 +119,9 @@ impl Seat {
             Command::DesksTags { .. }
             | Command::DesksWork { .. }
             | Command::DesksAnswer { .. }
-            | Command::DesksActivity { .. } => {
+            | Command::DesksActivity { .. }
+            | Command::DesksAccess {}
+            | Command::DesksStop { .. } => {
                 return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
             }
             _ => {}
@@ -449,13 +451,10 @@ impl Seat {
     }
 
     pub fn permits_sub(self, target: &Target) -> bool {
-        if matches!(target, Target::View(ViewName::ComputerAccess)) {
-            return self == Seat::Desk;
-        }
-        // Read by the seats that may answer one (`Command::DesksAnswer`).
+        // Read by the seats that may inspect or answer remote work.
         if matches!(
             target,
-            Target::View(ViewName::DeskAsks | ViewName::DeskAnswers)
+            Target::View(ViewName::ComputerAccess | ViewName::DeskAsks | ViewName::DeskAnswers)
         ) {
             return matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner);
         }
@@ -541,8 +540,6 @@ pub(super) fn local_desk_only(command: &Command) -> bool {
             | Command::SpacesPrepareHome { .. }
             | Command::SpacesFinishHome { .. }
             | Command::SpacesCancelHome { .. }
-            | Command::DesksAccess {}
-            | Command::DesksStop { .. }
             // Making members of the desks an older pairing reaches widens
             // what each may do on the others: the person says so once, at
             // the desktop it starts from.

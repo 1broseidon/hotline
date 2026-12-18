@@ -286,6 +286,47 @@ test("a running command shows on this computer with Stop", async () => {
 	await close();
 });
 
+test("a running command on the selected remote server shows with Stop sent to that desk", async () => {
+	const { replaceDesks, setActiveDesk, wireFor, LOCAL_DESK } = await import("../src/desks");
+	replaceDesks([
+		{ id: LOCAL_DESK, kind: "local", name: "Studio", origin: "ws://localhost:2010", token: "studio" },
+		{ id: "server", kind: "remote", state: "open", name: "Server", origin: "ws://localhost:2011", token: "remote" },
+	]);
+	setActiveDesk("server");
+	const local = wireFor(LOCAL_DESK);
+	const remote = wireFor("server");
+	let remoteWatch: Handlers<DeskOperation> | undefined;
+	const localSent: unknown[] = [];
+	const remoteSent: { cmd: string; params: unknown }[] = [];
+	const can = spyOn(remote, "can").mockImplementation((cap) => cap === "deskWork");
+	const localSub = spyOn(local, "subscribe").mockImplementation(() => () => {});
+	const localSend = spyOn(local, "command").mockImplementation((async (cmd: string, params: unknown) => { localSent.push({ cmd, params }); return null; }) as typeof local.command);
+	const remoteSub = spyOn(remote, "subscribe").mockImplementation(((target: unknown, h: Handlers<DeskOperation>) => {
+		if (JSON.stringify(target) === '{"view":"computerAccess"}') remoteWatch = h;
+		return () => { remoteWatch = undefined; };
+	}) as typeof remote.subscribe);
+	const remoteSend = spyOn(remote, "command").mockImplementation((async (cmd: string, params: unknown) => {
+		remoteSent.push({ cmd, params });
+		return null;
+	}) as typeof remote.command);
+	restores.push(() => can.mockRestore(), () => localSub.mockRestore(), () => localSend.mockRestore(), () => remoteSub.mockRestore(), () => remoteSend.mockRestore());
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { ComputerActivity } = await import("../src/components/ComputerAccess");
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	await act(async () => root.render(<ComputerActivity />));
+	await act(async () => remoteWatch?.snapshot([{ id: "srv-op", name: "Laszlo", deskName: "Powerhouse", action: "shell", path: "", detail: "uptime" }]));
+	const aside = container.querySelector("aside")!;
+	expect(aside.querySelector("section")?.getAttribute("aria-label")).toBe("Laszlo on Server");
+	const stop = [...document.querySelectorAll("button")].find((b) => b.textContent === "Stop")!;
+	await act(async () => stop.click());
+	expect(localSent).toEqual([]);
+	expect(remoteSent).toEqual([{ cmd: "desks.stop", params: { operation: "srv-op" } }]);
+	await act(async () => root.unmount());
+});
+
 const ask: DeskAsk = { scope: { account: "worker", space: "Sample", server: false }, id: "op-1", deskId: "powerhouse", personaId: "laszlo", name: "Laszlo", deskName: "Powerhouse", action: "shell", text: "git status", directory: null, pattern: null, removed: null, added: null, more: 0, at: 5, reach: "machine" };
 
 test("the card says who wants to work where, shows all that would run, and each key answers on the desk it is about", async () => {

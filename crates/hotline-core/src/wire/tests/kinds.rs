@@ -590,23 +590,19 @@ fn only_the_desk_and_a_desktop_change_a_space_and_only_the_desk_converts_one() {
 }
 
 #[test]
-fn only_the_local_window_sees_and_stops_work_and_only_a_link_carries_desk_calls() {
-    let local = [
+fn only_the_persons_seats_see_and_stop_work_and_only_a_link_carries_desk_calls() {
+    let ops = [
         Command::DesksAccess {},
         Command::DesksStop {
             operation: "x".into(),
         },
     ];
-    for op in local {
-        assert!(Seat::Desk.permits(&op));
-        for seat in [
-            Seat::Owner,
-            Seat::DesktopOwner,
-            Seat::PhoneOwner,
-            Seat::Phone,
-            Seat::Link,
-        ] {
-            assert!(!seat.permits(&op));
+    for op in ops {
+        for seat in [Seat::Desk, Seat::DesktopOwner, Seat::PhoneOwner] {
+            assert!(seat.permits(&op), "{seat:?} {op:?}");
+        }
+        for seat in [Seat::Owner, Seat::Phone, Seat::Link] {
+            assert!(!seat.permits(&op), "{seat:?} {op:?}");
         }
     }
     let command = Command::FederationMcp {
@@ -688,15 +684,14 @@ fn working_on_another_desk_is_set_and_answered_only_by_the_persons_own_seats() {
             );
         }
     }
-    // What runs here now, and its Stop, stay in the desk's own window.
+    // What runs on this desk, and its Stop, are open to the person's own seats.
     for seat in every {
-        let local = seat == Seat::Desk;
-        assert_eq!(seat.permits(&Command::DesksAccess {}), local);
+        assert_eq!(seat.permits(&Command::DesksAccess {}), persons(seat));
         assert_eq!(
             seat.permits(&Command::DesksStop {
                 operation: "x".into()
             }),
-            local
+            persons(seat)
         );
     }
 }

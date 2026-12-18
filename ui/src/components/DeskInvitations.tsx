@@ -127,7 +127,7 @@ function InviteActions({ wire, relayOnly }: { wire: Wire; relayOnly: boolean }) 
 				refreshSpaces();
 			}
 		} catch (e) {
-			// A wrong code spends the claim on the first try (remote/found.rs).
+			// A wrong code spends the claim on the first try on older desks.
 			void cancelPairing(wire, id);
 			invitationId.current = null;
 			if (code === undefined || !(e instanceof Error) || !e.message.startsWith("That code doesn't match")) throw e;
@@ -147,14 +147,14 @@ function InviteActions({ wire, relayOnly }: { wire: Wire; relayOnly: boolean }) 
 						<TextKey disabled={busy} onClick={() => void begin("desktop")}>Pair a desktop</TextKey>
 					</Row>
 					<Footnote>{OWNER_NOTICE}</Footnote>
-					<Row title="Teammate messages" detail="No owner access" tip={relayOnly ? "By link · no owner access" : "Nearby or by link · no owner access"}>
+					<Row title="Teammate messages" detail="No owner access" tip="By link · no owner access">
 						<TextKey disabled={busy} onClick={() => void begin("desk")}>Link teammates only</TextKey>
 					</Row>
 				</>
 			) : (
 				<>
 					{claim ? <ClaimRow claim={claim} busy={busy} answer={answer} /> : (
-						<Row title={invite.kind === "desktop" || relayOnly ? "Paste on the other computer" : "Choose this desk nearby or paste the link"} detail={<>Expires in <span className="set-mono">{seconds}s</span></>}>
+						<Row title="Paste on the other computer" detail={<>Expires in <span className="set-mono">{seconds}s</span></>}>
 							<TextKey disabled={busy} onClick={() => {
 								void cancelPairing(wire, invite.pairing.id);
 								invitationId.current = null;

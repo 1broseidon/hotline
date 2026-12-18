@@ -41,9 +41,6 @@ struct Connection {
 pub(super) struct Permit {
     admission: Arc<Admission>,
     id: Uuid,
-    /// The TCP peer the listener accepted, for a direct connection; none
-    /// for a seat a relayed device takes, which has no peer on this desk.
-    peer: Option<IpAddr>,
     deadline: Instant,
     evicted: CancellationToken,
     authenticated: CancellationToken,
@@ -81,7 +78,6 @@ impl Admission {
                     let permit = Arc::new(Permit {
                         admission: self.clone(),
                         id: Uuid::new_v4(),
-                        peer: Some(ip),
                         deadline: accepted + PRE_AUTH_LIFETIME,
                         evicted: CancellationToken::new(),
                         authenticated: CancellationToken::new(),
@@ -120,7 +116,6 @@ impl Admission {
         let permit = Arc::new(Permit {
             admission: self.clone(),
             id: Uuid::new_v4(),
-            peer: None,
             deadline: Instant::now() + PRE_AUTH_LIFETIME,
             evicted: CancellationToken::new(),
             authenticated: CancellationToken::new(),
@@ -156,13 +151,6 @@ fn has_seat(connections: &VecDeque<Connection>, device: &str) -> bool {
 }
 
 impl Permit {
-    /// Where a direct connection came from, as the listener's own socket
-    /// said it (an IPv4 address written as IPv6 is read as IPv4): never a
-    /// field a client sends. None for a relayed device's seat.
-    pub fn peer(&self) -> Option<IpAddr> {
-        self.peer
-    }
-
     /// A control registration leaves admission for its own pool. Its
     /// mutations must still share eviction's lock and the original deadline.
     pub fn while_pending<T>(&self, action: impl FnOnce() -> T) -> Option<T> {

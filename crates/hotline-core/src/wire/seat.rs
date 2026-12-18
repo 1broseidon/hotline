@@ -415,16 +415,6 @@ impl Seat {
 
     pub(super) fn capabilities_for(self, parts: &Parts) -> Vec<&'static str> {
         let mut capabilities = self.capabilities();
-        // Looking for desks on the network: the local desk's own window, on
-        // a desktop app (never a served desk or a relay-only server).
-        if self == Seat::Desk
-            && parts
-                .remote
-                .upgrade()
-                .is_some_and(|remote| remote.discovers())
-        {
-            capabilities.push(DESK_DISCOVERY);
-        }
         // Only a desk that has a member list now says it answers with one,
         // and only to the seats that may read it.
         if matches!(self, Seat::PhoneOwner | Seat::DesktopOwner)
@@ -515,8 +505,6 @@ pub(super) const PAIR_AGAIN: &str = "Desk only, or pair again.";
 pub(super) const DESK_LINKS: &str = "deskLinks";
 /// The capability of a seat that makes desktop and desk invitations.
 pub(super) const DESK_INVITATIONS: &str = "deskInvitations";
-/// The capability of the seat that looks for desks on its network.
-pub(super) const DESK_DISCOVERY: &str = "deskDiscovery";
 
 /// The capability of an owner's seat on a desk that has a member list.
 pub(super) const SPACE_MEMBERS: &str = "spaceMembers";
@@ -555,9 +543,6 @@ pub(super) fn local_desk_only(command: &Command) -> bool {
             | Command::SpacesCancelHome { .. }
             | Command::DesksAccess {}
             | Command::DesksStop { .. }
-            | Command::DesksDiscover { .. }
-            | Command::DesksLinkFound { .. }
-            | Command::DesksLinkSettle { .. }
             // Making members of the desks an older pairing reaches widens
             // what each may do on the others: the person says so once, at
             // the desktop it starts from.

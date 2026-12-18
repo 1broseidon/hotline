@@ -708,26 +708,15 @@ async fn relay_only_links_require_a_live_visit_from_claim_to_roster() {
     stand_in(&home, &relay).await;
     let server = home.remote.status().relay.unwrap();
     assert!(!server.links_relay_only);
-    let air = crate::remote::found::fake::Air::new();
-    home.remote.use_network(air.network());
-    let before = home
-        .remote
-        .desk_invitation_here(Some(DeviceRole::Owner))
-        .unwrap();
-    let id = before["id"].as_str().unwrap();
-    assert!(home.remote.advertising(id));
     home.remote
         .route_links(Some(server.desk_id), Some(true))
         .unwrap();
-    assert!(!home.remote.advertising(id));
     // An older caller cannot inadvertently switch the policy off.
     assert!(home.remote.relay_through(None).is_err());
     let invitation = home
         .remote
         .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
         .unwrap();
-    home.remote.advertise(&invitation.id);
-    assert!(!home.remote.advertising(&invitation.id));
     assert_eq!(Some(&invitation.payload.url), server.url.as_ref());
     assert_eq!(invitation.payload.relay, server.url);
     assert!(invitation.payload.public.is_none());
@@ -821,7 +810,12 @@ async fn relay_only_links_close_a_live_dial_and_stay_closed_without_a_relay_afte
     let laptop = sleep_and_wake(laptop, &[&home_id]).await;
     let status = laptop.remote.status().relay.unwrap();
     assert!(status.links_relay_only && status.url.is_none());
-    assert!(laptop.remote.desk_invitation_here(None).is_err());
+    assert!(
+        laptop
+            .remote
+            .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+            .is_err()
+    );
     assert!(
         laptop
             .remote

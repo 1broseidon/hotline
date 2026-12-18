@@ -1,13 +1,10 @@
 import { OWNER_NOTICE } from "./WorkConsent";
 import { useState } from "react";
 import { linkDeskWith } from "../deskLinks";
-import { LOCAL_DESK, useDesks, wireFor } from "../desks";
-import type { FoundDesk, FoundInvitation } from "../generated/contract";
 import { pairDeskByLink, pairDeskOverSsh } from "../native";
 import { useSpaceMembers } from "../spaces";
-import { Refusal, type Refused } from "../ui/Refusal";
+import { Refusal } from "../ui/Refusal";
 import { Segmented } from "../ui/Segmented";
-import { DiscoveredGroup, foundRefusal, useDiscovered, useFoundLink } from "./DiscoveredDesks";
 import { RelayFallback, unreachable } from "./RelayFallback";
 import { keepPairedRelay, SPACE_JOIN_NOTICE, spacedCode } from "./ConnectionSection";
 import { Group } from "./settings/Group";
@@ -17,7 +14,7 @@ import { FormFoot, FormRow, Footnote, PrimaryButton, Row, TextKey } from "./sett
 const METHODS = [{ id: "link", name: "Invitation" }, { id: "ssh", name: "Pair over SSH" }] as const;
 type Method = (typeof METHODS)[number]["id"];
 type Target = { deskId: string; name: string };
-type Confirmation = { code: string; deskId?: string; found?: FoundInvitation };
+type Confirmation = { code: string; deskId?: string };
 
 /**
  * Both kinds of invitation share one field. Read just enough of PairingPayload.link()
@@ -38,7 +35,7 @@ function teammatesOnly(link: string): boolean {
 }
 
 /**
- * Pair for direct access. Only a teammate invitation or a nearby desk makes a link instead.
+ * Pair for direct access. Only a teammate invitation makes a link instead.
  * In a Space with a member list (spaces.ts) pairing is the first half of adding the desk to
  * the Space, and Desks asks the second: a link alone adds nobody, and the page says so.
  */
@@ -50,55 +47,18 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [addedRelay, setAddedRelay] = useState<string | null>(null);
 	const [code, setCode] = useState<Confirmation | null>(null);
-	const [foundRefused, setFoundRefused] = useState<Refused | null>(null);
 	const space = useSpaceMembers()?.space.name;
 	const linkOnly = space ? `This links teammates only. To add the desk to ${space}, choose Add to ${space} in Devices.` : "This links teammates only. For direct access, choose Finish setup in Devices.";
 
-	// The local desk owns discovery, even when the selected teammate lives elsewhere.
-	const local = useDesks().some((desk) => desk.id === LOCAL_DESK) ? wireFor(LOCAL_DESK) : null;
 	const viaLink = method === "link";
-	const nearby = !finish && viaLink && !code;
-	const discovered = useDiscovered(nearby ? local : null);
-	const foundLink = useFoundLink(local, code?.found ?? null);
-	const codeProblem = refusal ?? foundLink.problem;
 	const invitation = link.trim();
 	const linking = viaLink && teammatesOnly(invitation);
 	const ready = viaLink ? invitation.startsWith("hotline://pair") && !(finish && linking) : sshTarget(target.trim());
-	const disabled = busy || (code ? !!code.found && !foundLink.taken : !ready);
+	const disabled = busy || (!code && !ready);
 
 	const clearFeedback = () => {
 		setRefusal(null);
-		setFoundRefused(null);
 		setAddedRelay(null);
-	};
-
-	const linkFound = async (desk: FoundDesk) => {
-		if (!nearby || !local || busy) return;
-		setBusy(true);
-		clearFeedback();
-		try {
-			const invited = await local.command("desks.link_found", { desk });
-			setLink("");
-			if (!invited.claimId || invited.key !== desk.key) throw new Error("Couldn't verify that desk");
-			setCode({ code: invited.code, found: invited });
-		} catch (error) {
-			setFoundRefused(foundRefusal(desk.name, error));
-		} finally {
-			setBusy(false);
-		}
-	};
-
-	const settleFound = async (yes: boolean) => {
-		setBusy(true);
-		setRefusal(null);
-		try {
-			await foundLink.settle(yes);
-			if (yes && onLinked) onLinked();
-			else back.onBack();
-		} catch (error) {
-			setRefusal(error instanceof Error ? error.message : String(error));
-			setBusy(false);
-		}
 	};
 
 	const connect = async () => {
@@ -141,7 +101,6 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 	const submit = () => {
 		if (disabled) return;
 		if (!code) void connect();
-		else if (code.found) void settleFound(true);
 		else if (code.deskId !== undefined) onOpen(code.deskId);
 		else if (onLinked) onLinked();
 		else back.onBack();
@@ -153,14 +112,14 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 				{code ? (
 					<Group title="Code">
 						<Row
-							title={<span className="set-code selectable" data-spent={(code.found !== undefined && foundLink.taken) || undefined}>{spacedCode(code.code)}</span>}
-							detail={!code.found ? "Confirm on the other desk" : foundLink.taken ? `${code.found.name} took the code` : `Type it on ${code.found.name}`}
+							title={<span className="set-code selectable">{spacedCode(code.code)}</span>}
+							detail="Confirm on the other desk"
 						/>
 						{code.deskId === undefined && (space ? <Footnote>{linkOnly}</Footnote> : <>
 							<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
 							<Footnote>For direct access, choose Finish setup in Devices.</Footnote>
 						</>)}
-						{codeProblem && <Refusal message={codeProblem} />}
+						{refusal && <Refusal message={refusal} />}
 					</Group>
 				) : (
 					<Group label="How to connect">
@@ -197,14 +156,13 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 					</Group>
 				)}
 				<FormFoot note={!code && viaLink && "Works once, for two minutes"}>
-					{(!code || code.found) && <TextKey disabled={busy} onClick={code ? () => void settleFound(false) : back.onBack}>Cancel</TextKey>}
+					{!code && <TextKey disabled={busy} onClick={back.onBack}>Cancel</TextKey>}
 					<PrimaryButton type="submit" disabled={disabled}>
 						{code ? "Done" : linking && !finish ? (busy ? "Linking…" : "Link teammates only") : busy ? "Pairing…" : "Pair"}
 					</PrimaryButton>
 				</FormFoot>
 			</form>
-			{nearby && !invitation && <DiscoveredGroup rows={discovered} busy={busy} said={foundRefused && <Refusal {...foundRefused} />} onChoose={(desk) => void linkFound(desk)} />}
-			{!code && ((linking && unreachable(refusal ?? undefined)) || unreachable(foundRefused?.detail)) && <RelayFallback inviting />}
+			{!code && linking && unreachable(refusal ?? undefined) && <RelayFallback inviting />}
 		</SettingsPage>
 	);
 }

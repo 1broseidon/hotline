@@ -809,7 +809,7 @@ silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: stri
  * Require teammate links to enter here through that relay. Omitted
  * keeps the current policy (direct first on a new desk).
  */
-linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "desks.discover", "params": { id?: string, stop?: boolean, } } | { "cmd": "desks.link_found", "params": { desk: FoundDesk, } } | { "cmd": "desks.link_settle", "params": { deskId: string, key: string, claimId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
 /**
  * Match the selected key as well. An id alone must be unique.
  */
@@ -1404,12 +1404,6 @@ more: number, at: number,
 reach: Reach, };
 
 /**
- * One look for desks on the network (`desks.discover`): what it has heard
- * so far, and whether it still listens.
- */
-export type DeskDiscovery = { id: string, desks: Array<FoundDesk>, listening: boolean, };
-
-/**
  * One linked desk, for `desks.links`.
  */
 export type DeskLink = { deskId: string, 
@@ -1598,46 +1592,6 @@ writable: boolean,
  * client.
  */
 identity?: string, };
-
-/**
- * A desk heard on this computer's network offering a link (task-606,
- * discovery), as `desks.discover` answers it and `desks.link_found` takes
- * it back. Anything on the network can say anything, so the desk checks a
- * row again when the window hands it back, as it would a pasted link.
- */
-export type FoundDesk = { 
-/**
- * What it calls itself, as plain text of at most 40 characters.
- */
-name: string, 
-/**
- * Its Noise public key, base64url: what the claim is sealed to.
- */
-key: string, 
-/**
- * Its commitment to the nonce its answer reveals, base64url.
- */
-commit: string, 
-/**
- * At most two `https://<address>:<port>` of its own listener, each on
- * a private network this computer is on.
- */
-at: Array<string>, 
-/**
- * The generation it said, at or above the floor.
- */
-generation: number, };
-
-/**
- * The code shown by the claiming window and the exact local claim it settles.
- */
-export type FoundInvitation = { deskId: string, key: string, claimId: string, name: string, code: string, };
-
-/**
- * A link this desk claimed from a found desk, while it waits on the person
- * here (`desks.link_settle`): whether that desk took the code.
- */
-export type FoundLink = { taken: boolean, };
 
 /**
  * A search hit that names whose conversation it came from.

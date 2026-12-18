@@ -9,9 +9,6 @@ pub mod certificate;
 mod channel;
 pub mod client;
 pub mod floor;
-mod found;
-#[cfg(test)]
-pub(crate) use found::fake;
 // The Space computer tests run on Unix only.
 #[cfg(all(test, unix))]
 use link::ScreenViewer;
@@ -296,9 +293,6 @@ pub struct Remote {
     /// The generation this desk says it is ([`floor::GENERATION`]). Only a
     /// test lowers it, to stand a desk from before 0.53 on the same wire.
     generation: std::sync::atomic::AtomicU32,
-    /// Same-network discovery (task-606): the advertisement's and the look's
-    /// network, the running look, and what found claims left behind.
-    found: found::Found,
     /// Each dial of a linked desk's door, and each found under the version
     /// floor, in order, for the tests of how soon it dials again.
     #[cfg(test)]
@@ -838,7 +832,6 @@ impl Remote {
             browser_drivers: Mutex::default(),
             agents,
             generation: std::sync::atomic::AtomicU32::new(floor::GENERATION),
-            found: found::Found::new(),
             #[cfg(test)]
             link_dials: Mutex::default(),
         });

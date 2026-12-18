@@ -45,6 +45,8 @@ let remoteStatus: RemoteStatus | null;
 /** What `spaces.home` and `spaces.computers` answer; null is a desk with neither to say. */
 let home: HomeStatus | null;
 let computers: SpaceComputers | null;
+/** What this computer's own desk answers `desks.tags`. */
+let localTags: unknown;
 
 beforeEach(() => {
 	({ teardown } = installDom());
@@ -61,6 +63,7 @@ beforeEach(() => {
 	remoteStatus = null;
 	home = null;
 	computers = null;
+	localTags = null;
 });
 
 afterEach(async () => {
@@ -101,6 +104,8 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 		if (cmd === "spaces.set_comms" && members && !(members instanceof Error)) members = { ...members, comms: params.on === true };
 		if (cmd === "spaces.convert" && params.dryRun) return { desks: unconverted, preview, ...(addFrom ? { addFrom } : {}) };
 		if (cmd === "spaces.convert" && params.expected !== preview) throw new Error("The desks changed. Review the list again.");
+		if (cmd === "desks.tags") return localTags;
+		if (cmd === "desks.work" && localTags) return { mode: "ask" };
 		return null;
 	}) as typeof own.command);
 	restores.push(() => command.mockRestore());
@@ -211,14 +216,14 @@ test("a member this window cannot open says one state and one reason, from the w
 		const row = rowOf(group("Desks"), "Beastie")!;
 		return [row.querySelector(".set-glyph")?.getAttribute("aria-label"), row.querySelector(".set-row-detail")?.textContent ?? ""];
 	};
-	// The shell's notAdmitted: it turned this desk's key away for now, not having heard this desk joined.
+	// The shell's notAdmitted: it turned this desk's key away for now, and is asked again.
 	await act(async () => replaceDesks(listed("notAdmitted")));
 	await settle();
-	expect(said()).toEqual(["Waiting", "It hasn’t heard this desk joined yet"]);
-	// The shell's revoked: it turned this desk away for good. Only this says Refused.
+	expect(said()).toEqual(["Waiting", "It hasn’t accepted this desk yet"]);
+	// The shell's revoked: the way to it has ended, for whatever reason. Only this says Refused.
 	await act(async () => replaceDesks(listed("revoked")));
 	await settle();
-	expect(said()).toEqual(["Refused", "It turned this desk away"]);
+	expect(said()).toEqual(["Refused", "This desk can’t connect to it"]);
 	// None of the addresses this window knows for it answers.
 	await act(async () => replaceDesks(listed("unreachable")));
 	await settle();
@@ -247,9 +252,29 @@ test("a member whose id another member shares is not told apart by the window's 
 	expect(rows.length).toBe(2);
 	for (const row of rows) {
 		expect(row.querySelector(".set-glyph")?.getAttribute("aria-label")).toBe("Offline");
-		expect(row.textContent).not.toContain("hasn’t heard");
+		expect(row.textContent).not.toContain("hasn’t accepted");
 		expect(row.textContent).not.toContain("Refused");
 	}
+	await act(async () => root.unmount());
+});
+
+test("a member that shares its id says no reason to pair again, even where the Space has chosen a Relay", async () => {
+	const list = dfamMembers();
+	const other = "Be4st1eR7tY2uI9oP3aS6dF8gH1jK4lZ7xC0vB5nM2r";
+	members = { ...list, desks: [...list.desks, { deskId: "beastie", name: "Beastie", key: other, state: "offline", self: false }] };
+	localTags = { teammates: true, computers: false, relayId: null, relayCapable: false, spaceRelay: { base: null, revision: "r1", offer: null, affected: [], away: [], ready: [] } };
+	const { root, act, group } = await desksPage(() => {}, undefined, "devices", (wireFor) => {
+		const wire = wireFor("local");
+		const can = spyOn(wire, "can").mockImplementation((name) => name === "deskTags");
+		const open = spyOn(wire, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; });
+		restores.push(() => can.mockRestore(), () => open.mockRestore());
+	});
+	const rows = [...(group("Desks")?.querySelectorAll<HTMLElement>(".set-row") ?? [])];
+	// The Space's Relay revision is known: an offline desk with a seat here would be told to pair again.
+	expect(rows.find((row) => row.querySelector(".set-row-name")?.textContent === "Mini")).toBeDefined();
+	const beasties = rows.filter((row) => row.querySelector(".set-row-name")?.textContent === "Beastie");
+	expect(beasties.length).toBe(2);
+	for (const row of beasties) expect(row.textContent).not.toContain("pair it again");
 	await act(async () => root.unmount());
 });
 

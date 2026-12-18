@@ -41,16 +41,16 @@ const STATE: Record<ListedDesk["state"], RowState> = {
 	needsUpdate: { glyph: "warn", label: "Needs update", detail: "Needs update", tone: "warn" },
 };
 
-/** An offline member that refused this desk's key for good: it was removed, or the key is not this desk's. */
-const REFUSED: RowState = { glyph: "off", label: "Refused", detail: "It turned this desk away" };
-/** An offline member that refused this desk's key for now: it has not heard this desk is in the Space, and is asked again until it has. */
-const WAITING: RowState = { glyph: "off", label: "Waiting", detail: "It hasn’t heard this desk joined yet" };
+/** An offline member the window's way to it has ended for good (the shell's `revoked`): why, it cannot know. */
+const REFUSED: RowState = { glyph: "off", label: "Refused", detail: "This desk can’t connect to it" };
+/** An offline member that refused this desk's key for now (the shell's `notAdmitted`), and is asked again. */
+const WAITING: RowState = { glyph: "off", label: "Waiting", detail: "It hasn’t accepted this desk yet" };
 
 /**
  * An offline member of the Space, as this desktop's window's own way to it
  * says why: one state word and one reason. The window has no address for it,
- * none of the addresses it has answers, it has not heard this desk joined
- * (the shell's `notAdmitted`), or it refused this desk for good (`revoked`).
+ * none of the addresses it has answers, it has not accepted this desk yet
+ * (the shell's `notAdmitted`), or the way to it has ended (`revoked`).
  * The window knows its desks by id alone, so a member whose id another
  * member shares is not told apart here and says only Offline.
  */
@@ -316,7 +316,7 @@ export function SpaceMembers({
 		// One signal a line: a state that already needs the person keeps its own words.
 		const note = state.tone ? undefined : (failed ?? notes[cacheKey] ?? undefined);
 		const panel = `desk-${desk.key.slice(0, 12).replace(/[^A-Za-z0-9_-]/g, "")}-${list.desks.indexOf(desk)}`;
-		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && state !== REFUSED && state !== WAITING && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
+		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && !sharedId(desk) && state !== REFUSED && state !== WAITING && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
 		const labels = settings && !note ? [settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean) : [];
 		return (
 			<Fragment key={desk.key}>

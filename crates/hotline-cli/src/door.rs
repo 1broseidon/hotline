@@ -542,6 +542,8 @@ mod tests {
             retry: "2026-12-17T15:04:05+00:00".into(),
             failures: 2,
             setup: false,
+            order_retry: None,
+            setup_retry: None,
         };
         fs::write(
             dir.join("renewal.json"),

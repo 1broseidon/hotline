@@ -403,10 +403,21 @@ fn an_unsafe_window_is_set_aside_and_a_certificate_just_issued_is_never_ordered_
     assert_eq!(retrying.due(now, Some(&arrived), None), now + hours(2));
     // A retry of setting up the account is no order: the certificate is
     // due when it would be without it.
-    retrying.setting_up = true;
-    assert_eq!(retrying.due(now, Some(&arrived), None), now + hours(80));
+    let failure = Failure::new("Let's Encrypt could not be reached", BY_ITSELF, "down");
+    let mut setting_up = Schedule::new(0.5, hours(2));
+    setting_up.failed_at(&failure, now, 0.0, None, true);
+    assert_eq!(setting_up.setup_retry, Some(now + FIRST_RETRY));
+    assert_eq!(setting_up.retry, None);
+    assert_eq!(setting_up.due(now, Some(&arrived), None), now + hours(80));
+    // And it never moves an order's retry: not sooner, not later, and not
+    // away once the account is set up.
+    let order = retrying.retry;
+    retrying.failed_at(&failure, now, 0.0, Some(now + hours(30)), true);
+    assert_eq!(retrying.retry, order);
+    assert_eq!(retrying.setup_retry, Some(now + hours(30)));
     retrying.set_up();
-    assert_eq!(retrying.retry, None);
+    assert_eq!(retrying.setup_retry, None);
+    assert_eq!(retrying.retry, order);
 }
 
 #[test]
@@ -419,6 +430,8 @@ fn a_retry_time_and_the_failures_before_it_outlast_a_restart() {
         retry,
         failures,
         setup: false,
+        order_retry: None,
+        setup_retry: None,
     };
     let later = now + Duration::from_hours(3);
     let restored = Schedule::restore(Some(&renewal(at(later), 4)), now, 0.5, Duration::ZERO);
@@ -626,6 +639,8 @@ fn status_reads_the_last_failure_until_a_renewal_clears_it() {
         retry: "2026-12-17T15:00:00+00:00".into(),
         failures: 1,
         setup: false,
+        order_retry: None,
+        setup_retry: None,
     };
     fs::write(
         root.path().join(DIRECTORY).join(RENEWAL),
@@ -689,6 +704,8 @@ mod fake {
         pub ari_limited: bool,
         /// Every answer's Retry-After, whatever it would have been.
         pub retry_after: Option<&'static str>,
+        /// The directory fails with a server error.
+        pub directory_down: bool,
         /// The nth order (from 0), and whether it names what it replaces.
         pub refuse: Refuse,
         pub issue: Issue,
@@ -743,6 +760,7 @@ mod fake {
                 ari_answers: None,
                 ari_limited: false,
                 retry_after: None,
+                directory_down: false,
                 refuse: Box::new(|_, _| None),
                 issue,
                 challenges: Arc::default(),
@@ -789,6 +807,17 @@ mod fake {
                 .unwrap_or_default();
             match (method.as_str(), path) {
                 ("GET", "/dir") => {
+                    lock(&self.log).push("directory".into());
+                    if self.directory_down {
+                        return json(
+                            503,
+                            &serde_json::json!({
+                                "type": "urn:ietf:params:acme:error:serverInternal",
+                                "detail": "down",
+                            }),
+                            &[],
+                        );
+                    }
                     if self.huge_directory {
                         return reply(200, vec![b' '; ANSWER_LIMIT + 1], &[]);
                     }
@@ -1562,6 +1591,107 @@ async fn a_rate_limited_renewal_waits_its_retry_after_across_a_restart() {
     running.await.unwrap();
 }
 
+#[tokio::test]
+async fn an_orders_retry_outlasts_a_directory_that_fails_and_recovers_across_restarts() {
+    // A certificate due now, no account set up yet, and an order's retry
+    // still to come: hours away, then two seconds.
+    let root = tempfile::tempdir().unwrap();
+    let ca = Ca::new();
+    let fake_with = |down: bool| {
+        let mut fake = Fake::new(Box::new(|_| panic!("nothing is issued")));
+        fake.ari = Some((SystemTime::now() - Duration::from_hours(2), hour_ago()));
+        fake.directory_down = down;
+        fake.refuse = Box::new(|_, _| {
+            Some(Refusal::Problem(
+                429,
+                "rateLimited",
+                "too many new orders",
+                Some(3600),
+            ))
+        });
+        Arc::new(fake)
+    };
+    let at = |time: SystemTime| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339();
+    let record = |order: SystemTime| Renewal {
+        problem: "Let's Encrypt's rate limit was reached".into(),
+        check: BY_ITSELF.into(),
+        retry: at(order),
+        failures: 1,
+        setup: false,
+        order_retry: Some(at(order)),
+        setup_retry: None,
+    };
+    let fake = fake_with(true);
+    let mut renewer = fake::renewer(root.path(), &fake);
+    keep_good(
+        &mut renewer,
+        &ca,
+        SystemTime::now() - Duration::from_hours(100),
+    );
+    let renewal_path = renewer.dir.join(RENEWAL);
+    let hours = record(SystemTime::now() + Duration::from_hours(3));
+    let kept = serde_json::to_vec(&hours).unwrap();
+    atomic_write(&renewal_path, &kept).unwrap();
+    // Hours left: with the directory down, then back, nothing is asked of
+    // Let's Encrypt, not even its directory, and the retry stays as it was.
+    for down in [true, false] {
+        let fake = fake_with(down);
+        let renewer = fake::renewer(root.path(), &fake);
+        let cancel = CancellationToken::new();
+        let running = tokio::spawn(renewer.run(cancel.clone()));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancel.cancel();
+        running.await.unwrap();
+        assert!(lock(&fake.log).is_empty(), "{:?}", lock(&fake.log));
+        assert_eq!(fs::read(&renewal_path).unwrap(), kept, "{down}");
+    }
+    // Two seconds left, the directory down: nothing until then; after it,
+    // setting up the account fails, and its retry leaves the order's be.
+    let order = SystemTime::now() + Duration::from_secs(2);
+    atomic_write(&renewal_path, &serde_json::to_vec(&record(order)).unwrap()).unwrap();
+    let fake = fake_with(true);
+    let renewer = fake::renewer(root.path(), &fake);
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(lock(&fake.log).is_empty(), "{:?}", lock(&fake.log));
+    until("the directory asked", || fake.asked("directory") == 1).await;
+    until("the setup failure kept", || {
+        fs::read(&renewal_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Renewal>(&bytes).ok())
+            .is_some_and(|renewal| renewal.setup_retry.is_some())
+    })
+    .await;
+    cancel.cancel();
+    running.await.unwrap();
+    assert!(SystemTime::now() >= order);
+    assert_eq!(fake.asked("newOrder"), 0, "{:?}", lock(&fake.log));
+    let renewal: Renewal = serde_json::from_slice(&fs::read(&renewal_path).unwrap()).unwrap();
+    assert_eq!(renewal.order_retry, Some(at(order)), "{renewal:?}");
+    assert!(renewal.setup, "{renewal:?}");
+    assert_eq!(renewal.failures, 2);
+    // Back up, its setup retry a second away: the account is set up, and
+    // the order, long due, is made then.
+    let mut renewal = renewal;
+    renewal.setup_retry = Some(at(SystemTime::now() + Duration::from_secs(1)));
+    atomic_write(&renewal_path, &serde_json::to_vec(&renewal).unwrap()).unwrap();
+    let fake = fake_with(false);
+    let renewer = fake::renewer(root.path(), &fake);
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(renewer.run(cancel.clone()));
+    until("an order", || fake.asked("newOrder") == 1).await;
+    cancel.cancel();
+    running.await.unwrap();
+    let log = lock(&fake.log).clone();
+    assert_eq!(
+        log.first().map(String::as_str),
+        Some("directory"),
+        "{log:?}"
+    );
+    assert_eq!(fake.asked("newAccount"), 1, "{log:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_retry_after_longer_than_time_can_hold_is_kept_to_a_week() {
     // On a rate limit: kept as the retry hint, a week at most.
@@ -1741,6 +1871,8 @@ async fn an_account_set_up_again_goes_back_to_the_schedule_and_orders_nothing_ea
         retry: at(SystemTime::now() + Duration::from_secs(1)),
         failures: 1,
         setup: true,
+        order_retry: None,
+        setup_retry: None,
     };
     atomic_write(&renewal_path, &serde_json::to_vec(&record).unwrap()).unwrap();
     let cancel = CancellationToken::new();

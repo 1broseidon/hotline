@@ -616,10 +616,17 @@ pub struct Renewal {
     /// after a restart.
     #[serde(default)]
     pub failures: u32,
-    /// Whether what failed was setting up the account, before any order:
-    /// its retry sets the account up again and orders nothing by itself.
+    /// Whether what failed last was setting up the account, before any
+    /// order: its retry sets the account up again and orders nothing.
     #[serde(default)]
     pub setup: bool,
+    /// When an order is tried again, RFC 3339, kept apart from setting up
+    /// the account so neither ever moves the other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_retry: Option<String>,
+    /// When setting up the account is tried again, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_retry: Option<String>,
 }
 
 /// What renewal information last said for one certificate, as kept in
@@ -655,6 +662,10 @@ impl Asked {
         let now = SystemTime::now();
         parse_time(&self.next).map_or(now, |next| next.min(now + RECHECK.1.max(LONGEST_HINT)))
     }
+}
+
+fn rfc3339(at: SystemTime) -> String {
+    chrono::DateTime::<chrono::Utc>::from(at).to_rfc3339()
 }
 
 fn parse_time(text: &str) -> Option<SystemTime> {
@@ -771,11 +782,12 @@ impl Held {
 #[derive(Debug)]
 struct Schedule {
     failures: u32,
-    /// When a failed try is made again.
+    /// When a failed order is made again.
     retry: Option<SystemTime>,
-    /// Whether that try is setting up the account, which orders nothing:
-    /// once it works, the certificate held is scheduled as before.
-    setting_up: bool,
+    /// When setting up the account, which failed, is tried again. It orders
+    /// nothing, and neither moves nor clears [`Self::retry`]: once it works,
+    /// the certificate held is scheduled as before.
+    setup_retry: Option<SystemTime>,
     /// The failure last logged, so the same one is not logged on every try.
     said: Option<Failure>,
     /// Where in ARI's window this certificate is renewed, from 0 to 1: chosen
@@ -790,7 +802,7 @@ impl Schedule {
         Self {
             failures: 0,
             retry: None,
-            setting_up: false,
+            setup_retry: None,
             said: None,
             pick,
             fresh,
@@ -806,12 +818,19 @@ impl Schedule {
             return schedule;
         };
         schedule.failures = renewal.failures;
-        schedule.setting_up = renewal.setup;
-        schedule.retry = chrono::DateTime::parse_from_rfc3339(&renewal.retry)
-            .ok()
-            .map(SystemTime::from)
-            .filter(|retry| *retry > now)
-            .map(|retry| retry.min(now + LONGEST_HINT));
+        let pending = |text: Option<&String>| {
+            text.and_then(|text| parse_time(text))
+                .filter(|retry| *retry > now)
+                .map(|retry| retry.min(now + LONGEST_HINT))
+        };
+        // A record from before the two were kept apart has one, `retry`.
+        let (order, setup) = match (&renewal.order_retry, &renewal.setup_retry) {
+            (None, None) if renewal.setup => (None, Some(&renewal.retry)),
+            (None, None) => (Some(&renewal.retry), None),
+            (order, setup) => (order.as_ref(), setup.as_ref()),
+        };
+        schedule.retry = pending(order);
+        schedule.setup_retry = pending(setup);
         schedule
     }
 
@@ -835,7 +854,7 @@ impl Schedule {
         let held_since = held
             .received
             .map_or(held.not_before, |received| received.max(held.not_before));
-        if let Some(retry) = self.retry.filter(|_| !self.setting_up) {
+        if let Some(retry) = self.retry {
             return retry.max(held_since + self.fresh);
         }
         let (start, end) = window
@@ -856,17 +875,31 @@ impl Schedule {
         due.max(held_since + self.fresh)
     }
 
-    /// A try failed at `now`: when it is tried again, and whether the failure
-    /// is new enough to log. The wait doubles from [`FIRST_RETRY`] to
-    /// [`SLOWEST`], and `jitter` (0 to 1) adds up to half again; a
-    /// Retry-After `hint` from Let's Encrypt that is later is kept to instead,
-    /// up to [`LONGEST_HINT`].
+    /// An order failed: as [`Self::failed_at`].
+    #[cfg(test)]
     fn failed(
         &mut self,
         failure: &Failure,
         now: SystemTime,
         jitter: f64,
         hint: Option<SystemTime>,
+    ) -> bool {
+        self.failed_at(failure, now, jitter, hint, false)
+    }
+
+    /// An order, or setting up the account (`setup`), failed at `now`: when
+    /// it is tried again, and whether the failure is new enough to log. The
+    /// wait doubles from [`FIRST_RETRY`] to [`SLOWEST`], and `jitter`, from
+    /// 0 to 1, adds up to half again; a Retry-After `hint` from Let's Encrypt
+    /// that is later is kept to instead, up to [`LONGEST_HINT`]. The two
+    /// retries are kept apart, so neither moves the other.
+    fn failed_at(
+        &mut self,
+        failure: &Failure,
+        now: SystemTime,
+        jitter: f64,
+        hint: Option<SystemTime>,
+        setup: bool,
     ) -> bool {
         self.failures = self.failures.saturating_add(1);
         let doubled = FIRST_RETRY.saturating_mul(1 << self.failures.saturating_sub(1).min(16));
@@ -877,7 +910,11 @@ impl Schedule {
         if let Some(hint) = hint {
             retry = retry.max(hint.min(now + LONGEST_HINT));
         }
-        self.retry = Some(retry);
+        if setup {
+            self.setup_retry = Some(retry);
+        } else {
+            self.retry = Some(retry);
+        }
         let new = self.said.as_ref() != Some(failure);
         self.said = Some(failure.clone());
         new
@@ -888,13 +925,10 @@ impl Schedule {
     }
 
     /// Setting up the account worked again: its retry is done, and the
-    /// certificate held is scheduled as before; the failures so far still
-    /// count towards the next wait.
+    /// certificate held is scheduled as before, an order's retry included;
+    /// the failures so far still count towards the next wait.
     fn set_up(&mut self) {
-        if self.setting_up {
-            self.setting_up = false;
-            self.retry = None;
-        }
+        self.setup_retry = None;
     }
 }
 
@@ -1185,10 +1219,14 @@ impl Renewer {
         loop {
             let now = SystemTime::now();
             let held = self.held(now);
+            // An order's retry still to come is waited out before anything
+            // else is asked of Let's Encrypt; the order sets the account up
+            // itself.
+            let ordering_later = schedule.retry.is_some_and(|retry| retry > now);
             // A retry of setting up the account is waited for and made
             // again; it orders nothing by itself.
-            if schedule.setting_up
-                && let Some(retry) = schedule.retry.filter(|retry| *retry > now)
+            if let Some(retry) = schedule.setup_retry.filter(|retry| *retry > now)
+                && !ordering_later
             {
                 let wait = retry.duration_since(now).unwrap_or_default();
                 tokio::select! {
@@ -1197,7 +1235,8 @@ impl Renewer {
                 }
             }
             if held.as_ref().is_some_and(|held| held.id.is_some())
-                && (account.is_none() || schedule.setting_up)
+                && !ordering_later
+                && (account.is_none() || schedule.setup_retry.is_some())
             {
                 let ready = tokio::select! {
                     () = cancel.cancelled() => return,
@@ -1207,9 +1246,9 @@ impl Renewer {
                     self.failed(&mut schedule, failure, true);
                     continue;
                 }
-                if schedule.setting_up {
+                if schedule.setup_retry.is_some() {
                     schedule.set_up();
-                    self.forget_failure();
+                    self.keep(&schedule);
                 }
             }
             let mut recheck = None;
@@ -1278,7 +1317,7 @@ impl Renewer {
             match tried {
                 Ok(until) => {
                     schedule.succeeded(random_fraction());
-                    self.forget_failure();
+                    self.keep(&schedule);
                     eprintln!(
                         "[remote] Let's Encrypt: new certificate for {}, valid until {}; serving it to new connections",
                         self.name.text(),
@@ -1287,19 +1326,6 @@ impl Renewer {
                 }
                 Err(failure) => self.failed(&mut schedule, failure, false),
             }
-        }
-    }
-
-    /// Removes the failure kept in renewal.json, once it is over.
-    fn forget_failure(&self) {
-        let path = self.dir.join(RENEWAL);
-        if let Err(error) = fs::remove_file(&path)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            eprintln!(
-                "[remote] Let's Encrypt: the old failure in {} could not be removed ({error}); hotline status may still show it",
-                path.display()
-            );
         }
     }
 
@@ -1333,24 +1359,71 @@ impl Renewer {
     fn failed(&self, schedule: &mut Schedule, failure: Failure, setup: bool) {
         let now = SystemTime::now();
         let hint = lock(&self.hint).take();
-        let new = schedule.failed(&failure, now, random_fraction(), hint);
-        schedule.setting_up = setup;
-        let retry = schedule.retry.unwrap_or(now);
-        let retry = chrono::DateTime::<chrono::Utc>::from(retry).to_rfc3339();
+        let new = schedule.failed_at(&failure, now, random_fraction(), hint, setup);
         if new {
+            let retry = if setup {
+                schedule.setup_retry
+            } else {
+                schedule.retry
+            };
             eprintln!(
-                "[remote] Let's Encrypt: {} ({}). {} Trying again at {retry}; the server keeps the certificate it has.",
-                failure.what, failure.detail, failure.check
+                "[remote] Let's Encrypt: {} ({}). {} Trying again at {}; the server keeps the certificate it has.",
+                failure.what,
+                failure.detail,
+                failure.check,
+                rfc3339(retry.unwrap_or(now))
             );
         }
+        self.keep(schedule);
+    }
+
+    /// Keeps the schedule's retries in renewal.json, with the failure last
+    /// had, for a restart and `hotline status`; removes it when none is to
+    /// come. Says so in the log when it cannot.
+    fn keep(&self, schedule: &Schedule) {
+        let path = self.dir.join(RENEWAL);
+        let next = match (schedule.setup_retry, schedule.retry) {
+            (Some(setup), Some(order)) => Some((setup.max(order), setup >= order)),
+            (Some(setup), None) => Some((setup, true)),
+            (None, Some(order)) => Some((order, false)),
+            (None, None) => None,
+        };
+        let Some((next, setup)) = next else {
+            if let Err(error) = fs::remove_file(&path)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                eprintln!(
+                    "[remote] Let's Encrypt: the old failure in {} could not be removed ({error}); hotline status may still show it",
+                    path.display()
+                );
+            }
+            return;
+        };
+        // After a restart the failure is the one renewal.json last kept.
+        let (problem, check) = match schedule.said.as_ref() {
+            Some(failure) => (failure.what.clone(), failure.check.to_owned()),
+            None => fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Renewal>(&bytes).ok())
+                .map_or_else(
+                    || {
+                        (
+                            "Let's Encrypt could not be reached".into(),
+                            BY_ITSELF.into(),
+                        )
+                    },
+                    |kept| (kept.problem, kept.check),
+                ),
+        };
         let renewal = Renewal {
-            problem: failure.what,
-            check: failure.check.into(),
-            retry,
+            problem,
+            check,
+            retry: rfc3339(next),
             failures: schedule.failures,
             setup,
+            order_retry: schedule.retry.map(rfc3339),
+            setup_retry: schedule.setup_retry.map(rfc3339),
         };
-        let path = self.dir.join(RENEWAL);
         let written = serde_json::to_vec(&renewal)
             .map_err(io::Error::other)
             .and_then(|bytes| atomic_write(&path, &bytes));

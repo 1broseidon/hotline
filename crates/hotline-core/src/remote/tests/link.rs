@@ -1180,6 +1180,7 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
             ask_open: false,
             admission: None,
             found: false,
+            found_claim: None,
             endpoints: None,
         },
     )
@@ -1584,6 +1585,7 @@ fn link_record(
         ask_open: false,
         admission: None,
         found: false,
+        found_claim: None,
         endpoints,
     }
 }

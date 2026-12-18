@@ -23,6 +23,8 @@ fn discovery_commands() -> [Command; 3] {
         },
         Command::DesksLinkSettle {
             desk_id: "lou".into(),
+            key: "key".into(),
+            claim_id: "claim".into(),
             yes: Some(true),
         },
     ]
@@ -105,7 +107,10 @@ async fn discover_found_and_settle_are_the_local_desks_only() {
         for (cmd, params) in [
             ("desks.discover", json!({})),
             ("desks.link_found", json!({"desk": row})),
-            ("desks.link_settle", json!({"deskId": "lou", "yes": true})),
+            (
+                "desks.link_settle",
+                json!({"deskId": "lou", "key":"key", "claimId":"claim","yes": true}),
+            ),
         ] {
             let answer = asked(seat, cmd, params).await;
             assert_eq!(answer["ok"], false, "{seat:?} {cmd}: {answer}");
@@ -213,4 +218,18 @@ async fn a_served_desk_says_no_desk_discovery() {
             .capabilities_for(&desk.parts())
             .contains(&super::super::seat::DESK_DISCOVERY)
     );
+}
+
+#[test]
+fn settling_a_found_link_requires_both_key_and_claim() {
+    for params in [
+        json!({"deskId":"lou","yes":true}),
+        json!({"deskId":"lou","key":"key","yes":false}),
+        json!({"deskId":"lou","claimId":"claim"}),
+    ] {
+        assert!(
+            serde_json::from_value::<Command>(json!({"cmd":"desks.link_settle","params":params}))
+                .is_err()
+        );
+    }
 }

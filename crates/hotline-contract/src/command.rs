@@ -292,7 +292,7 @@ pub enum Command {
         stop: bool,
     },
     /// Claims a link with `desk`, a row `desks.discover` answered, checked
-    /// again here. Answers a `LinkInvited` whose code the person types on
+    /// again here. Answers a `FoundInvitation` whose code the person types on
     /// that desk; nothing opens until `desks.link_settle` says yes. The
     /// local desk's own window only.
     #[serde(rename = "desks.link_found")]
@@ -303,6 +303,8 @@ pub enum Command {
     #[serde(rename = "desks.link_settle")]
     DesksLinkSettle {
         desk_id: String,
+        key: String,
+        claim_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         yes: Option<bool>,

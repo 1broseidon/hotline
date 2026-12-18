@@ -264,8 +264,15 @@ pub(crate) async fn run(
         // connection starts one (`wire/socket.rs`).
         Command::DesksDiscover { .. } => Err("Looking needs a live desk connection.".into()),
         Command::DesksLinkFound { desk } => Ok(json!(remote(parts)?.link_found(desk).await?)),
-        Command::DesksLinkSettle { desk_id, yes } => {
-            remote(parts)?.link_settle(&desk_id, yes).await
+        Command::DesksLinkSettle {
+            desk_id,
+            key,
+            claim_id,
+            yes,
+        } => {
+            remote(parts)?
+                .link_settle(&desk_id, &key, &claim_id, yes)
+                .await
         }
         Command::DesksLinkWith { link } => Ok(json!(remote(parts)?.link_with(&link).await?)),
         Command::SpacesPairPhone {

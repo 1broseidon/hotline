@@ -28,6 +28,7 @@ let restores: (() => void)[];
 let teardown: () => Promise<void>;
 
 const grizzly = { name: "Grizzly", key: "k".repeat(43), commit: "c".repeat(43), at: ["https://192.168.1.9:8788"], generation: 53 };
+const claim = { deskId: "grizzly-id", key: grizzly.key, claimId: "the-first-claim" };
 const studio = { name: "Studio", key: "s".repeat(43), commit: "d".repeat(43), at: ["https://192.168.1.12:8788"], generation: 53 };
 
 beforeEach(() => {
@@ -167,7 +168,7 @@ describe("discovered desks on Add a desk", () => {
 	test("a_discovered_desk_shows_the_code_to_type_there", async () => {
 		respond = ({ cmd, params }) => {
 			if (cmd === "desks.discover") return { id: "look", desks: [grizzly, studio], listening: params["stop"] !== true };
-			if (cmd === "desks.link_found") return { deskId: "grizzly-id", name: "Grizzly", code: "482913" };
+			if (cmd === "desks.link_found") return { ...claim, name: "Grizzly", code: "482913" };
 			if (cmd === "desks.link_settle") return params["yes"] === undefined ? { taken: false } : null;
 			throw new Error(`Unexpected command ${cmd}`);
 		};
@@ -237,7 +238,7 @@ describe("discovered desks on Add a desk", () => {
 		let taken = false;
 		respond = ({ cmd, params }) => {
 			if (cmd === "desks.discover") return { id: "look", desks: [grizzly], listening: params["stop"] !== true };
-			if (cmd === "desks.link_found") return { deskId: "grizzly-id", name: "Grizzly", code: "482913" };
+			if (cmd === "desks.link_found") return { ...claim, name: "Grizzly", code: "482913" };
 			if (cmd === "desks.link_settle") return params["yes"] === undefined ? { taken } : null;
 			throw new Error(`Unexpected command ${cmd}`);
 		};
@@ -257,7 +258,7 @@ describe("discovered desks on Add a desk", () => {
 		expect(document.querySelector(".set-code")?.hasAttribute("data-spent")).toBe(true);
 		expect(text()).not.toContain("Type it on");
 		await click("Done");
-		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ deskId: "grizzly-id", yes: true }]);
+		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ ...claim, yes: true }]);
 		expect(backs).toBe(1);
 		expect(opened).toEqual([]);
 		// Answered: leaving says no more.
@@ -265,10 +266,44 @@ describe("discovered desks on Add a desk", () => {
 		expect(sent("desks.link_settle").filter((params) => params["yes"] === false)).toEqual([]);
 	});
 
+	test("a replaced claim is explained while waiting for the other desk", async () => {
+		const changed = "That pairing changed. Choose the nearby desk again.";
+		respond = ({ cmd }) => {
+			if (cmd === "desks.discover") return { id: "look", desks: [grizzly], listening: true };
+			if (cmd === "desks.link_found") return { ...claim, name: "Grizzly", code: "482913" };
+			throw new Error(changed);
+		};
+		await mount();
+		await tick();
+		await click("Grizzly");
+		await tick();
+		expect(text()).toContain(changed);
+		expect(sent("desks.link_settle")).toEqual([claim]);
+	});
+
+	test("a stale Done keeps the page open and shows the refusal for the original claim", async () => {
+		const changed = "That pairing changed. Choose the nearby desk again.";
+		respond = ({ cmd, params }) => {
+			if (cmd === "desks.discover") return { id: "look", desks: [grizzly], listening: true };
+			if (cmd === "desks.link_found") return { ...claim, name: "Grizzly", code: "482913" };
+			if (cmd === "desks.link_settle" && params["yes"] === true) throw new Error(changed);
+			return { taken: true };
+		};
+		await mount();
+		await tick();
+		await click("Grizzly");
+		await tick();
+		await click("Done");
+		expect(text()).toContain(changed);
+		expect(backs).toBe(0);
+		await unmount();
+		expect(sent("desks.link_settle")).toEqual([claim, { ...claim, yes: true }, { ...claim, yes: false }]);
+	});
+
 	test("cancel or leaving the page deletes a found link", async () => {
 		respond = ({ cmd, params }) => {
 			if (cmd === "desks.discover") return { id: "look", desks: [grizzly], listening: params["stop"] !== true };
-			if (cmd === "desks.link_found") return { deskId: "grizzly-id", name: "Grizzly", code: "482913" };
+			if (cmd === "desks.link_found") return { ...claim, name: "Grizzly", code: "482913" };
 			if (cmd === "desks.link_settle") return params["yes"] === undefined ? { taken: true } : null;
 			throw new Error(`Unexpected command ${cmd}`);
 		};
@@ -276,7 +311,7 @@ describe("discovered desks on Add a desk", () => {
 		await tick();
 		await click("Grizzly");
 		await click("Cancel");
-		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ deskId: "grizzly-id", yes: false }]);
+		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ ...claim, yes: false }]);
 		expect(backs).toBe(1);
 		await unmount();
 		root = createRoot(container);
@@ -285,6 +320,6 @@ describe("discovered desks on Add a desk", () => {
 		await tick();
 		await click("Grizzly");
 		await unmount();
-		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ deskId: "grizzly-id", yes: false }]);
+		expect(sent("desks.link_settle").filter((params) => params["yes"] !== undefined)).toEqual([{ ...claim, yes: false }]);
 	});
 });

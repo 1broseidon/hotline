@@ -63,6 +63,7 @@ fn save_link(log: &crate::log::Log, desk_id: &str, name: &str, dials: bool) {
             ask_open: false,
             admission: None,
             found: false,
+            found_claim: None,
             endpoints: None,
         },
     )

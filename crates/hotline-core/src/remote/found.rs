@@ -19,7 +19,7 @@
 //! The network is behind [`Network`], so the rules are tested without a
 //! socket; [`mdns`] is the real one, on `mdns-sd`.
 use super::*;
-use crate::contract::{DeskDiscovery, FoundDesk, FoundLink, LinkInvited, LinkReach, PairKind};
+use crate::contract::{DeskDiscovery, FoundDesk, FoundInvitation, FoundLink, LinkReach, PairKind};
 use crate::linked::{self, Record};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::net::SocketAddr;
@@ -427,7 +427,7 @@ pub(super) struct Found {
     /// The links this desk claimed from a found desk that the other desk
     /// took (its dial let in, or it dialled here): kept in memory only, so
     /// a restart asks for a new dial before Done.
-    taken: Mutex<std::collections::HashSet<String>>,
+    taken: Mutex<std::collections::HashMap<String, String>>,
 }
 
 struct Look {
@@ -474,10 +474,6 @@ impl Found {
         if misses.0 >= 2 {
             *misses = (0, now + PASTE_ONLY_FOR_MS);
         }
-    }
-
-    fn taken(&self, desk_id: &str) -> bool {
-        lock(&self.taken).contains(desk_id)
     }
 
     fn stop_look(&self) {
@@ -772,11 +768,11 @@ impl Remote {
     /// Its answer must open the commitment it advertised; then the record is
     /// kept unconfirmed and marked found, and the code is answered, for the
     /// person to type on that desk. Nothing opens until `desks.link_settle`.
-    pub async fn link_found(self: &Arc<Self>, desk: FoundDesk) -> Result<LinkInvited, String> {
+    pub async fn link_found(self: &Arc<Self>, desk: FoundDesk) -> Result<FoundInvitation, String> {
         self.link_out(self.claim_found(desk)).await
     }
 
-    async fn claim_found(self: &Arc<Self>, desk: FoundDesk) -> Result<LinkInvited, String> {
+    async fn claim_found(self: &Arc<Self>, desk: FoundDesk) -> Result<FoundInvitation, String> {
         let links = self.link_registry()?;
         let log = &self.agents()?.log;
         let binding = linked::SpaceBinding::invited(log)?;
@@ -880,6 +876,8 @@ impl Remote {
         } else {
             name
         };
+        let claim_id = Uuid::new_v4().to_string();
+        let mut taken = lock(&self.found.taken);
         linked::save(
             log,
             &Record {
@@ -900,14 +898,18 @@ impl Remote {
                 ask_open: false,
                 admission: None,
                 found: true,
+                found_claim: Some(claim_id.clone()),
             },
         )?;
         links.forget(&desk_id);
-        lock(&self.found.taken).remove(&desk_id);
+        taken.remove(&desk_id);
+        drop(taken);
         // Dialled to learn whether that desk took the code; nothing is said.
         self.dial(desk_id.clone());
-        Ok(LinkInvited {
+        Ok(FoundInvitation {
             desk_id,
+            key: row.key,
+            claim_id,
             name,
             code: code(&public, &their_key, &na, &nb),
         })
@@ -919,52 +921,50 @@ impl Remote {
     pub async fn link_settle(
         self: &Arc<Self>,
         desk_id: &str,
+        key: &str,
+        claim_id: &str,
         yes: Option<bool>,
     ) -> Result<Value, String> {
         let log = &self.agents()?.log;
-        let waiting = linked::record(log, desk_id)
-            .filter(|record| record.found && record.unconfirmed.is_some());
-        let Some(record) = waiting else {
-            return Err("That link ended.".into());
+        let record = linked::pending_found(log, desk_id, key, claim_id)?;
+        let taken = self.found_was_taken(desk_id, claim_id);
+        let Some(yes) = yes else {
+            return Ok(json!(FoundLink { taken }));
         };
-        let taken = self.found.taken(desk_id);
-        match yes {
-            None => Ok(json!(FoundLink { taken })),
-            Some(true) if !taken => Err("That desk hasn't taken the code.".into()),
-            Some(true) => {
-                linked::update(log, desk_id, |record| {
-                    let waiting = record.found && record.unconfirmed.is_some();
-                    record.found = false;
-                    record.unconfirmed = None;
-                    waiting
-                })?;
-                lock(&self.found.taken).remove(desk_id);
-                self.dial_link(desk_id.to_owned());
-                Ok(Value::Null)
-            }
-            Some(false) => {
-                lock(&self.found.taken).remove(desk_id);
-                if taken {
-                    // That desk linked: it is told, as an unlink tells it.
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(20), self.say_goodbye(&record))
-                            .await;
-                }
-                self.drop_unconfirmed_link(desk_id);
-                Ok(Value::Null)
-            }
+        if yes && !taken {
+            return Err("That desk hasn't taken the code.".into());
         }
+        if !yes && taken {
+            let _ = tokio::time::timeout(Duration::from_secs(20), self.say_goodbye(&record)).await;
+        }
+        let mut seen = lock(&self.found.taken);
+        linked::settle_found(log, desk_id, key, claim_id, yes)?;
+        seen.remove(desk_id);
+        if yes {
+            self.dial_link(desk_id.to_owned());
+        } else {
+            self.link_registry()?.forget(desk_id);
+        }
+        Ok(Value::Null)
     }
 
-    /// Whether the other desk of the found link `desk_id` took the code.
-    pub(super) fn found_was_taken(&self, desk_id: &str) -> bool {
-        self.found.taken(desk_id)
+    pub(super) fn found_was_taken(&self, desk_id: &str, claim_id: &str) -> bool {
+        lock(&self.found.taken)
+            .get(desk_id)
+            .is_some_and(|id| id == claim_id)
     }
 
-    /// The other desk of the found link `desk_id` took the code: its dial
-    /// was let in there, or it dialled here.
-    pub(super) fn found_taken(&self, desk_id: &str) {
-        lock(&self.found.taken).insert(desk_id.to_owned());
+    /// A late dial for a previous claim must not mark its replacement taken.
+    pub(super) fn found_taken(&self, record: &Record) {
+        let (Some(key), Some(claim_id), Ok(agents)) =
+            (&record.key, &record.found_claim, self.agents())
+        else {
+            return;
+        };
+        let mut taken = lock(&self.found.taken);
+        if linked::pending_found(&agents.log, &record.desk_id, key, claim_id).is_ok() {
+            taken.insert(record.desk_id.clone(), claim_id.clone());
+        }
     }
 
     /// Whether `desk_id`'s record is a found link the person here has not

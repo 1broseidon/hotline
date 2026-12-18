@@ -1505,13 +1505,7 @@ mod tests {
         assert_eq!(gone, ["m1"]);
         assert!(new.is_empty(), "neither is started");
         assert!(!host.lock_bridges().contains_key("m1"));
-        assert!(
-            rows(&host)
-                .iter()
-                .all(|row| row["origin"] == "" && row["token"] == "" && row["state"] != "open"),
-            "{:?}",
-            rows(&host)
-        );
+        assert_eq!(rows(&host), [] as [Value; 0], "neither is listed");
         for desk in [member(), other.clone()] {
             assert!(!host.place(&desk, member_live(host.reserve()), false));
         }

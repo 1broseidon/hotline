@@ -1074,7 +1074,7 @@ as_root() {{
     def test_the_deploy_hook_hands_a_renewal_to_the_desk_whole_and_private(self):
         self.certbot()
         me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
-        before = self.le_before() + f"desk_user() {{ echo {me}; }}\n"
+        before = self.le_before() + f"pick_user() {{ run_user={me}; run_because=; }}\n"
         self.server_run(f"{self.PUBLIC} --letsencrypt", before=before)
         hook = self.root / "hook"
         lineage = self.root / "letsencrypt/live/hotline"
@@ -1095,6 +1095,59 @@ as_root() {{
         subprocess.run(["sh", str(hook)], check=True, env={**env, "RENEWED_LINEAGE": str(self.root / "elsewhere")})
         self.assertEqual((tls / "fullchain.pem").read_text(), "CERT\n")
 
+    def owner_run(self, args, hotline_exists=False, before=""):
+        """A first certbot install; the hook as written, and where in the actions each step came."""
+        self.certbot()
+        out = self.server_run(f"{self.PUBLIC} --letsencrypt {args}", hotline_exists=hotline_exists,
+                              before=self.le_before() + before)
+        actions = self.actions()
+        certonly = next(i for i, a in enumerate(actions) if a.startswith("CERTBOT certonly"))
+        hook = next(i for i, a in enumerate(actions) if "hotline-hook" in a)
+        return out, (self.root / "hook").read_text(), actions, min(certonly, hook)
+
+    def test_certbots_key_goes_to_the_login_user_chosen_made_ready_before_certbot_runs(self):
+        out, hook, actions, first = self.owner_run("--user agent")
+        self.assertLess(actions.index(f"install -d -o agent -g agentgroup -m 0700 {self.room}"), first)
+        self.assertIn('install -d -o "agent" -m 0700', hook)
+        self.assertIn('install -o "agent" -m 0600', hook)
+        self.assertNotIn('"hotline"', hook)
+        self.assertFalse([a for a in actions if a.startswith("useradd")], actions)
+        # The key is read as that user before the unit is given it.
+        tls = self.root / "tls"
+        check = actions.index(f"runuser -u agent -- test -r {tls}/privkey.pem")
+        self.assertLess(next(i for i, a in enumerate(actions) if "RENEWED_LINEAGE" in a), check)
+        self.assertIn("--tls-cert", self.exec_start()[0])
+        self.assertIn("User=agent", self.unit.read_text().splitlines())
+
+    def test_certbots_key_goes_to_a_hotline_account_made_first_on_a_clean_host(self):
+        out, hook, actions, first = self.owner_run("--user hotline")
+        self.assertLess(next(i for i, a in enumerate(actions) if a.startswith("useradd --system")), first)
+        self.assertIn('install -d -o "hotline" -m 0700', hook)
+        self.assertIn(f"runuser -u hotline -- test -r {self.root}/tls/privkey.pem", actions)
+        self.assertIn("--tls-cert", self.exec_start()[0])
+
+    def test_a_hotline_user_already_here_never_gets_the_key_of_a_desk_run_as_someone_else(self):
+        out, hook, actions, first = self.owner_run("--user agent", hotline_exists=True)
+        self.assertIn('install -o "agent" -m 0600', hook)
+        self.assertNotIn("hotline\" -m", hook)
+        self.assertNotIn('-o "hotline"', hook)
+        self.assertFalse([a for a in actions if a.startswith("useradd") or "-u hotline" in a], actions)
+
+    def test_a_key_the_desks_user_cannot_read_leaves_the_server_its_own_certificate(self):
+        before = self.le_before().replace('        */certbot | ufw', '        runuser) echo "$*" >>"$LOG"; return 1 ;;\n        */certbot | ufw')
+        self.certbot()
+        out = self.server_run(f"{self.PUBLIC} --letsencrypt --user agent", before=before)
+        self.assertIn(f"The certificate was copied to {self.root}/tls, but agent cannot read its key there, "
+                      "so the server keeps its own certificate.", out)
+        self.assertNotIn("--tls", self.exec_start()[0])
+        # A user whose name the hook cannot carry plainly gets no certbot at all.
+        self.unit.unlink()
+        self.log.unlink()
+        out = self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + "pick_user() { run_user=Agent.Smith; }")
+        self.assertIn("Agent.Smith is not a plain user name", out)
+        self.assertEqual(self.certbot_calls(), [])
+        self.assertNotIn("--tls", self.exec_start()[0])
+
     def test_an_up_to_date_server_is_installed_again_for_a_certificate_or_node(self):
         self.server_install("0.26.0")
         for args, installs in (("--letsencrypt", True), ("--node", True), ("--no-letsencrypt --no-node", False)):
@@ -1106,7 +1159,7 @@ as_root() {{
     def test_the_hook_restarts_only_a_desk_too_old_to_read_a_renewed_certificate(self):
         self.certbot()
         me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
-        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + f"desk_user() {{ echo {me}; }}\n")
+        self.server_run(f"{self.PUBLIC} --letsencrypt", before=self.le_before() + f"pick_user() {{ run_user={me}; run_because=; }}\n")
         hook = self.root / "hook"
         lineage = self.root / "letsencrypt/live/hotline"
         lineage.mkdir(parents=True)

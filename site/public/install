@@ -870,13 +870,13 @@ find_certbot() {
 }
 
 # The deploy hook certbot runs after it gets or renews the hotline
-# certificate: a copy for the desk's user, written beside the room and
-# renamed into place, so the desk never reads half a file. A desk from
-# before 0.53.0-beta.7 reads its certificate only when it starts, so the
-# hook restarts one; the installer's own runs say HOTLINE_INSTALLING=1,
+# certificate: a copy for the desk's user, $owner, written beside the room
+# and renamed into place, so the desk never reads half a file. The user is
+# written into the hook by name, never worked out at renewal time. A desk
+# from before 0.53.0-beta.7 reads its certificate only when it starts, so
+# the hook restarts one; the installer's own runs say HOTLINE_INSTALLING=1,
 # since the installer starts or restarts the desk itself just after.
 install_hook() {
-    owner=$(desk_user)
     cat >"$work/hotline-hook" <<HOOK
 #!/bin/sh
 # Written by the Hotline installer (https://hotline.dev/docs/server/install/).
@@ -981,9 +981,14 @@ firewall_hint() {
 }
 
 # Gets a certificate for host $1 of kind $2 (ip or name) and hands it to the
-# desk. When it cannot, it says why and returns 1, and the install goes on
-# with the server's own certificate.
+# desk's user, $owner, whose account is there already. When it cannot, it
+# says why and returns 1, and the install goes on with the server's own
+# certificate.
 get_certificate() {
+    if ! printf '%s\n' "$owner" | grep -Eq '^[a-z_][a-z0-9_-]*$'; then
+        say "certbot's deploy hook gives the certificate's key to the desk's user by name, and $owner is not a plain user name (lowercase letters, digits, - and _), so the server keeps its own certificate."
+        return 1
+    fi
     find_certbot "$2" || return 1
     host=$1
     kind=$2
@@ -1009,6 +1014,11 @@ get_certificate() {
         say "The certificate could not be copied to $TLS; the server keeps its own certificate."
         return 1
     }
+    # The desk reads the key as its user, so that user is asked to read it.
+    if ! as_root runuser -u "$owner" -- test -r "$TLS/privkey.pem"; then
+        say "The certificate was copied to $TLS, but $owner cannot read its key there, so the server keeps its own certificate."
+        return 1
+    fi
     renewal_timer
     # Let's Encrypt can issue on a proof it checked within the last hours, so
     # a certificate in hand does not prove port 80 is open now. A dry run
@@ -1446,6 +1456,23 @@ server() {
         capabilities="--capabilities relay "
     fi
 
+    # The account the desk runs as is made before anything is handed to it:
+    # certbot's deploy hook gives the certificate's key to this one by name.
+    if [ -n "$fresh" ]; then
+        owner=${run_user:-hotline}
+    else
+        owner=$(desk_user)
+    fi
+    if [ -n "$run_user" ]; then
+        # The room stays where `hotline pair` and `status` look for it. Its
+        # parent is open to enter and the room itself is the user's alone.
+        as_root install -d -m 0755 /var/lib/hotline
+        as_root install -d -o "$run_user" -g "$run_group" -m 0700 "$ROOM"
+    elif [ "$owner" = hotline ] && ! id hotline >/dev/null 2>&1; then
+        nologin=$(command -v nologin || echo /usr/sbin/nologin)
+        as_root useradd --system --create-home --home-dir /var/lib/hotline --shell "$nologin" hotline
+    fi
+
     certificate=
     [ -z "$builtin" ] || certificate=1
     if [ -n "$want_certificate" ] && get_certificate "$cert_host" "$cert_kind"; then
@@ -1510,15 +1537,6 @@ server() {
         as_root install -m 0755 "$work/$dir/hotline-browser" /usr/local/bin/hotline-browser
     fi
     [ -z "$browser" ] || browser_packages
-    if [ -n "$run_user" ]; then
-        # The room stays where `hotline pair` and `status` look for it. Its
-        # parent is open to enter and the room itself is the user's alone.
-        as_root install -d -m 0755 /var/lib/hotline
-        as_root install -d -o "$run_user" -g "$run_group" -m 0700 "$ROOM"
-    elif ! id hotline >/dev/null 2>&1; then
-        nologin=$(command -v nologin || echo /usr/sbin/nologin)
-        as_root useradd --system --create-home --home-dir /var/lib/hotline --shell "$nologin" hotline
-    fi
     if [ -n "$staged" ] && { [ -n "$fresh" ] || ! cmp -s "$staged" "$UNIT"; }; then
         # systemd's own reading of the unit, where it has one to offer. It
         # looks for the binary, so it runs once that is in place.

@@ -341,7 +341,10 @@ fn event_id(space: &str) -> String {
     format!("{SNAPSHOT_KIND}:{space}")
 }
 
-fn read_snapshot(events: &[Value], verify: Verify) -> Result<Option<SpaceSnapshot>, String> {
+pub(super) fn read_snapshot(
+    events: &[Value],
+    verify: Verify,
+) -> Result<Option<SpaceSnapshot>, String> {
     let Some(space) = spaces::read(events)? else {
         return Ok(None);
     };
@@ -373,6 +376,15 @@ fn read_snapshot(events: &[Value], verify: Verify) -> Result<Option<SpaceSnapsho
 /// Loads and verifies this desk's stored `SpaceSnapshot`, if any.
 pub fn load_snapshot(log: &Log, verify: Verify) -> Result<Option<SpaceSnapshot>, String> {
     log.read(&StreamId::Room, |events| read_snapshot(events, verify))
+}
+
+pub(super) fn snapshot_event(space: &str, candidate: &SpaceSnapshot) -> Value {
+    json!({
+        "id": event_id(space),
+        "kind": SNAPSHOT_KIND,
+        "snapshot": candidate,
+        "ts": now(),
+    })
 }
 
 /// Verifies and stores `candidate` as the Space's current `SpaceSnapshot`.
@@ -410,12 +422,7 @@ pub fn store_snapshot(
         verify,
     )?;
     if outcome == SnapshotOutcome::Updated {
-        let event = json!({
-            "id": event_id(&space.id),
-            "kind": SNAPSHOT_KIND,
-            "snapshot": candidate,
-            "ts": now(),
-        });
+        let event = snapshot_event(&space.id, candidate);
         super::append(log, &[event]).map_err(SnapshotError::Storage)?;
     }
     Ok(outcome)

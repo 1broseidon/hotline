@@ -195,20 +195,19 @@ impl Remote {
         list::members(&self.agents()?.log, &verify)?.ok_or_else(|| NOT_IN_SPACE.into())
     }
 
-    /// Signs one record of this desk's Space's list, under this desk's own
-    /// admission. An admission names every removal of its subject's key this
-    /// desk holds, so it must only ever be signed for a pairing the person
-    /// just confirmed; a removal's `ext` carries its `keeps`. The record is
-    /// not stored: `merge_members` does that.
-    pub fn sign_member(
+    /// Signs one record against the already-loaded `members` snapshot without
+    /// re-reading from disk. When `allow_readmission` is `false` (automatic
+    /// promotion), any existing removal for the subject fails closed instead
+    /// of emitting `ext.after`.
+    pub(super) fn sign_member_in(
         &self,
+        space_id: &str,
+        members: &Members,
         record_type: SpaceMemberType,
         subject: SpaceMemberSubject,
         mut ext: Map<String, Value>,
+        allow_readmission: bool,
     ) -> Result<SpaceMemberRecord, String> {
-        let agents = self.agents()?;
-        let space = crate::spaces::stored(&agents.log)?.ok_or(NOT_IN_SPACE)?;
-        let members = self.list()?;
         let me = self.member_subject()?;
         let signer = members
             .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
@@ -216,10 +215,13 @@ impl Remote {
         let admits = matches!(record_type, SpaceMemberType::Desk | SpaceMemberType::Device);
         if admits {
             if members.trusts(&subject.key).is_none() {
-                list::has_room(&members, subject.kind.ok_or("This record names no kind.")?)?;
+                list::has_room(members, subject.kind.ok_or("This record names no kind.")?)?;
             }
             let after = members.removals_of(&subject.key);
             if !after.is_empty() {
+                if !allow_readmission {
+                    return Err("That desk was removed from this Space.".into());
+                }
                 ext.insert("after".into(), json!(after));
             }
         }
@@ -234,7 +236,7 @@ impl Remote {
         ext.insert("signerAdmission".into(), signer.admission.into());
         self.signed(SpaceMemberRecord {
             v: 1,
-            space: space.id,
+            space: space_id.to_string(),
             record_type,
             subject,
             // As its admission names this desk, which is what a reader checks.
@@ -244,6 +246,23 @@ impl Remote {
             ext,
             sig: String::new(),
         })
+    }
+
+    /// Signs one record of this desk's Space's list, under this desk's own
+    /// admission. An admission names every removal of its subject's key this
+    /// desk holds, so it must only ever be signed for a pairing the person
+    /// just confirmed; a removal's `ext` carries its `keeps`. The record is
+    /// not stored: `merge_members` does that.
+    pub fn sign_member(
+        &self,
+        record_type: SpaceMemberType,
+        subject: SpaceMemberSubject,
+        ext: Map<String, Value>,
+    ) -> Result<SpaceMemberRecord, String> {
+        let agents = self.agents()?;
+        let space = crate::spaces::stored(&agents.log)?.ok_or(NOT_IN_SPACE)?;
+        let members = self.list()?;
+        self.sign_member_in(&space.id, &members, record_type, subject, ext, true)
     }
 
     /// Starts this desk's Space's list if it has none: this desk's own
@@ -333,6 +352,25 @@ impl Remote {
     ) -> Result<Change, String> {
         let me = self.member_subject()?;
         list::join(&self.agents()?.log, &me, root, records, &verify)
+    }
+
+    pub(super) fn join_members_checked(
+        &self,
+        root: &str,
+        records: Vec<SpaceMemberRecord>,
+        snapshot: Option<&SpaceSnapshot>,
+        authorize: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(Change, bool), String> {
+        let me = self.member_subject()?;
+        list::join_checked(
+            &self.agents()?.log,
+            &me,
+            root,
+            records,
+            snapshot,
+            &verify,
+            authorize,
+        )
     }
 
     /// Adds records to the list: this desk's own, or another member's from

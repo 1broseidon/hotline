@@ -50,6 +50,7 @@ pub use snapshot::{
 use crate::{linked::plain, spaces};
 use hotline_contract::{
     SpaceLogEntry, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject, SpaceMemberType,
+    SpaceSnapshot,
 };
 use hotline_store::log::{Log, StreamId};
 use serde_json::{Value, json};
@@ -949,6 +950,104 @@ pub fn found(log: &Log, root: &SpaceMemberRecord, verify: Verify) -> Result<Memb
         append(log, &events)?;
     }
     Ok(members)
+}
+
+/// Authorizes, prepares, and commits a single admission record under both the
+/// link-record lock and the membership write lock (in the canonical order
+/// `linked::RECORDS -> members::WRITE`), ensuring a concurrent removal or
+/// unlink cannot race between authorization and append.
+pub fn admit_checked(
+    log: &Log,
+    me: &str,
+    verify: Verify,
+    prepare: impl FnOnce(&Members) -> Result<Option<SpaceMemberRecord>, String>,
+) -> Result<(Members, Change), String> {
+    let _links = crate::linked::records_held();
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = strict(log)?.ok_or(NOT_IN_SPACE)?;
+    let root = held.root.clone().ok_or(NOT_IN_SPACE)?;
+    let before = evaluate(&held.space, &root, &held.records, verify);
+    if before.trusts(me).is_none() {
+        return Err(NOT_IN_SPACE.into());
+    }
+    let Some(record) = prepare(&before)? else {
+        return Ok((before, Change::default()));
+    };
+    let (after, change, events) = union(&held, &root, &before, vec![record], me, verify);
+    if !change.stored && change.full {
+        return Err(FULL.into());
+    }
+    if !change.stored {
+        return Err("This desk cannot change this Space.".into());
+    }
+    append(log, &events)?;
+    Ok((after, change))
+}
+
+/// Joins this desk to a Space under both `linked::RECORDS` and
+/// `members::WRITE` (canonical lock order), running `authorize` before writing
+/// anything. If an optional `snapshot` verifies cleanly against the current
+/// snapshot (or the newly joined `after` members when none exists), it is
+/// appended atomically with the root pin and membership records; invalid or
+/// unchanged snapshots are skipped without failing the valid v1 join.
+pub fn join_checked(
+    log: &Log,
+    me: &SpaceMemberSubject,
+    root: &str,
+    records: Vec<SpaceMemberRecord>,
+    snapshot: Option<&SpaceSnapshot>,
+    verify: Verify,
+    authorize: impl FnOnce() -> Result<(), String>,
+) -> Result<(Change, bool), String> {
+    let _links = crate::linked::records_held();
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    authorize()?;
+    let room_events = log
+        .try_load_strict(&StreamId::Room)
+        .map_err(|e| e.to_string())?;
+    let held = held(&room_events)?.ok_or(NOT_IN_SPACE)?;
+    if held.root.as_ref().is_some_and(|pinned| pinned != root) {
+        return Err(OTHER_ROOT.into());
+    }
+    let before = evaluate(&held.space, root, &held.records, verify);
+    let (after, change, mut events) = union(&held, root, &before, records, &me.key, verify);
+    let admitted = after.trusts(&me.key).is_some_and(|member| {
+        member.subject.id == me.id
+            && member.subject.sign_key == me.sign_key
+            && member.subject.kind == me.kind
+    });
+    if !admitted {
+        return Err("This desk was not added to that Space.".into());
+    }
+    if held.root.is_none() {
+        events.push(pin_event(&held.space, root));
+    }
+    let mut snapshot_updated = false;
+    if let Some(snap) = snapshot
+        && let Ok(current) = snapshot::read_snapshot(&room_events, verify)
+    {
+        let bootstrap = if current.is_none() {
+            snapshot_members(&after)
+        } else {
+            Vec::new()
+        };
+        if verify_snapshot(
+            current.as_ref(),
+            &bootstrap,
+            snap,
+            &held.space,
+            root,
+            verify,
+        ) == Ok(SnapshotOutcome::Updated)
+        {
+            events.push(snapshot::snapshot_event(&held.space, snap));
+            snapshot_updated = true;
+        }
+    }
+    if !events.is_empty() {
+        append(log, &events)?;
+    }
+    Ok((change, snapshot_updated))
 }
 
 /// The only way this desk becomes a member of a list it did not found, and

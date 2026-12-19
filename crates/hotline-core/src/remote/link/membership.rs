@@ -198,7 +198,19 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await?
         }
-        Role::Join => remote.join_over(channel, key, space).await?,
+        Role::Join => {
+            remote
+                .join_over(
+                    channel,
+                    desk_id,
+                    key,
+                    space,
+                    pairing,
+                    ended,
+                    auto_promote_proof.as_ref(),
+                )
+                .await?
+        }
     };
     // Both are members under one root, however they came to be: the older
     // pairing of that desk's window here is the member's from now on.
@@ -606,6 +618,53 @@ impl Remote {
         Ok(Some(root))
     }
 
+    fn recheck_join_or_admit(
+        &self,
+        desk_id: &str,
+        key: &str,
+        space: &Space,
+        pairing: bool,
+        ended: &CancellationToken,
+        auto_promote_proof: Option<&(Option<String>, Option<String>, bool)>,
+    ) -> Result<(), String> {
+        if ended.is_cancelled() {
+            return Err(linked::RELINK.into());
+        }
+        let log = &self.agents()?.log;
+        let current = crate::spaces::stored(log)?;
+        let record = linked::record(log, desk_id).ok_or(linked::RELINK)?;
+        if record.key.as_deref() != Some(key) || current.as_ref().is_none_or(|s| s.id != space.id) {
+            return Err(linked::RELINK.into());
+        }
+        if !pairing {
+            if !record.confirmed_in(current.as_ref()) {
+                return Err("That link is not confirmed for auto-promotion.".into());
+            }
+            let still_proven = match auto_promote_proof {
+                Some((window, proof, true)) => self.verify_desktop_owner_proof(
+                    desk_id,
+                    key,
+                    &space.id,
+                    window.as_deref(),
+                    proof.as_deref(),
+                ),
+                Some((window, _, false)) => {
+                    window.is_some()
+                        && relay::paired(&self.root)
+                            .iter()
+                            .any(|desk| desk.desk_id == desk_id && desk.desk_key == key)
+                        && Client::new(self.store.clone()).window_key(key).as_deref()
+                            == window.as_deref()
+                }
+                None => false,
+            };
+            if !still_proven {
+                return Err("That desktop owner proof is no longer valid.".into());
+            }
+        }
+        Ok(())
+    }
+
     /// The checks an admission is signed after: the Noise key is the
     /// channel's own, never one the frame names for another desk; the
     /// signing key is proved by its signature over this Space and both
@@ -641,84 +700,69 @@ impl Remote {
         {
             return Err("That desk did not prove its keys.".into());
         }
-        let recheck = || -> Result<(), String> {
-            if ended.is_cancelled() {
-                return Err(linked::RELINK.into());
-            }
-            let log = &self.agents()?.log;
-            let current = crate::spaces::stored(log)?;
-            let record = linked::record(log, desk_id).ok_or(linked::RELINK)?;
-            if record.key.as_deref() != Some(key)
-                || current.as_ref().is_none_or(|s| s.id != space.id)
-            {
-                return Err(linked::RELINK.into());
-            }
-            if !pairing {
-                if !record.confirmed_in(current.as_ref()) {
-                    return Err("That link is not confirmed for auto-promotion.".into());
-                }
-                let still_proven = match auto_promote_proof {
-                    Some((window, proof, true)) => self.verify_desktop_owner_proof(
-                        desk_id,
-                        key,
-                        &space.id,
-                        window.as_deref(),
-                        proof.as_deref(),
-                    ),
-                    Some((window, _, false)) => {
-                        window.is_some()
-                            && relay::paired(&self.root)
-                                .iter()
-                                .any(|desk| desk.desk_id == desk_id && desk.desk_key == key)
-                            && Client::new(self.store.clone()).window_key(key).as_deref()
-                                == window.as_deref()
-                    }
-                    None => false,
-                };
-                if !still_proven {
-                    return Err("That desktop owner proof is no longer valid.".into());
-                }
-            }
-            Ok(())
-        };
-        recheck()?;
+        self.recheck_join_or_admit(desk_id, key, space, pairing, ended, auto_promote_proof)?;
         // A record names no address, and a name is plain text.
         subject.reach = None;
         subject.name = subject
             .name
             .map(|name| linked::plain(&name, 48))
             .filter(|name| !name.is_empty());
-        let before = self.found_members()?;
-        before.trusts(&me).ok_or(list::NOT_IN_SPACE)?;
-        if !pairing && before.removed.iter().any(|removed| removed == key) {
-            return Err("That desk was removed from this Space.".into());
+        self.found_members()?;
+        let (after, change) = list::admit_checked(&self.agents()?.log, &me, &verify, |before| {
+            self.recheck_join_or_admit(desk_id, key, space, pairing, ended, auto_promote_proof)?;
+            if !pairing
+                && (before.removed.iter().any(|removed| removed == key)
+                    || !before.removals_of(key).is_empty())
+            {
+                return Err("That desk was removed from this Space.".into());
+            }
+            // Asked again after a channel that died mid-way: the admission it
+            // was given then stands, and no second one is signed.
+            let admitted = before.trusts(key).is_some_and(|member| {
+                member.subject.id == subject.id
+                    && member.subject.sign_key == subject.sign_key
+                    && Some(member.kind) == subject.kind
+            });
+            if admitted {
+                return Ok(None);
+            }
+            let record_type = if subject.kind == Some(SpaceMemberKind::Phone) {
+                SpaceMemberType::Device
+            } else {
+                SpaceMemberType::Desk
+            };
+            Ok(Some(self.sign_member_in(
+                &space.id,
+                before,
+                record_type,
+                subject,
+                serde_json::Map::new(),
+                pairing,
+            )?))
+        })?;
+        if change.stored {
+            let _ = self.sync_snapshot_from_members(false);
         }
-        recheck()?;
-        // Asked again after a channel that died mid-way: the admission it
-        // was given then stands, and no second one is signed.
-        let admitted = before.trusts(key).is_some_and(|member| {
-            member.subject.id == subject.id
-                && member.subject.sign_key == subject.sign_key
-                && Some(member.kind) == subject.kind
-        });
-        let change = if admitted {
-            Change::default()
-        } else {
-            self.admit_member(subject)?.1
-        };
-        let members = list::members(&self.agents()?.log, &verify)?.ok_or(list::NOT_IN_SPACE)?;
-        Ok((members.root().to_string(), members.records(), change))
+        Ok((after.root().to_string(), after.records(), change))
     }
 
     /// Asks the desk of this link to sign this desk in, and joins the list
     /// it hands over. The only place this desk joins a list it did not
     /// found: a record naming this desk that arrives any other way puts it
     /// in nothing.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "join_over rechecks the exact prelude link and owner proof under lock"
+    )]
     async fn join_over<S: AsyncRead + AsyncWrite + Unpin>(
         self: &Arc<Self>,
         channel: &mut Channel<S>,
+        desk_id: &str,
         key: &str,
         space: &Space,
+        pairing: bool,
+        ended: &CancellationToken,
+        auto_promote_proof: Option<&(Option<String>, Option<String>, bool)>,
     ) -> Result<Option<String>, String> {
         self.keep_desk_id()?;
         let ask = Join {
@@ -748,10 +792,12 @@ impl Remote {
                 break (root, snapshot);
             }
         };
-        let mut change = self.join_members(&root, records)?;
-        if let Some(snap) = snapshot
-            && self.accept_peer_snapshot(&snap).unwrap_or(false)
-        {
+        let (mut change, snapshot_updated) =
+            self.join_members_checked(&root, records, snapshot.as_ref(), || {
+                self.recheck_join_or_admit(desk_id, key, space, pairing, ended, auto_promote_proof)
+                    .map_err(|_| linked::RELINK.to_string())
+            })?;
+        if snapshot_updated {
             change.settings = true;
             change.stored = true;
         }
@@ -1533,5 +1579,345 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    async fn channel_pair() -> (
+        Channel<tokio::io::DuplexStream>,
+        Channel<tokio::io::DuplexStream>,
+    ) {
+        use tokio_tungstenite::WebSocketStream;
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let (a_priv, a_pub) = sealed::keypair().unwrap();
+        let (b_priv, _b_pub) = sealed::keypair().unwrap();
+        let mut init = sealed::initiator(&b_priv, &a_pub).unwrap();
+        let mut resp = sealed::responder(&a_priv).unwrap();
+        let mut buf1 = [0u8; 256];
+        let n1 = init.write_message(&[], &mut buf1).unwrap();
+        let mut out1 = [0u8; 256];
+        resp.read_message(&buf1[..n1], &mut out1).unwrap();
+        let mut buf2 = [0u8; 256];
+        let n2 = resp.write_message(&[], &mut buf2).unwrap();
+        let mut out2 = [0u8; 256];
+        init.read_message(&buf2[..n2], &mut out2).unwrap();
+        let (s1, s2) = tokio::io::duplex(64 * 1024);
+        let client = Channel::new(
+            WebSocketStream::from_raw_socket(s1, Role::Client, None).await,
+            init.into_transport_mode().unwrap(),
+        );
+        let server = Channel::new(
+            WebSocketStream::from_raw_socket(s2, Role::Server, None).await,
+            resp.into_transport_mode().unwrap(),
+        );
+        (client, server)
+    }
+
+    #[tokio::test]
+    async fn join_over_refuses_commit_when_unlinked_cancelled_or_revoked_mid_flight() {
+        let store_a = Arc::new(crate::credentials::MemoryStore::default());
+        let store_b = Arc::new(crate::credentials::MemoryStore::default());
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let desk_a =
+            Arc::new(crate::desk::Desk::open_with_store(dir_a.path(), store_a.clone()).unwrap());
+        let desk_b =
+            Arc::new(crate::desk::Desk::open_with_store(dir_b.path(), store_b.clone()).unwrap());
+        let host = Arc::new(
+            Remote::open_with_store(
+                dir_a.path(),
+                crate::wire::Agents {
+                    log: desk_a.log.clone(),
+                    room: desk_a.clone(),
+                    parts: desk_a.parts(),
+                },
+                store_a,
+            )
+            .unwrap(),
+        );
+        let peer = Arc::new(
+            Remote::open_with_store(
+                dir_b.path(),
+                crate::wire::Agents {
+                    log: desk_b.log.clone(),
+                    room: desk_b.clone(),
+                    parts: desk_b.parts(),
+                },
+                store_b.clone(),
+            )
+            .unwrap(),
+        );
+        let space = crate::spaces::ensure(&desk_a.log).unwrap();
+        crate::spaces::join(&desk_b.log, &space).unwrap();
+        let host_id = host.status_desktop_id();
+        let peer_id = peer.status_desktop_id();
+        let host_key = host.desk_noise_key().unwrap();
+        let peer_key = peer.desk_noise_key().unwrap();
+
+        let (window_priv, window_pub_raw) = sealed::keypair().unwrap();
+        let window_pub = URL_SAFE_NO_PAD.encode(window_pub_raw);
+        store_b
+            .set(
+                &format!("remote-client-{}", crate::remote::hash(&host_key)),
+                &serde_json::to_vec(&json!({
+                    "private": window_priv,
+                    "desk": client::decode_key(&host_key).unwrap(),
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        fs::write(
+            dir_b.path().join("desks.json"),
+            serde_json::to_vec(&vec![client::PairedDesk {
+                desk_id: host_id.clone(),
+                name: "Host".into(),
+                url: "https://host.example".into(),
+                desk_key: host_key.clone(),
+                relay: None,
+                public: None,
+                relay_declined: false,
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+        lock(&peer.state).saved.grants.push(Grant {
+            device: RemoteDevice {
+                id: "g-owner".into(),
+                name: "Host Window".into(),
+                paired_at: 1,
+                role: DeviceRole::Owner,
+                kind: Some(PairKind::Desktop),
+                public_key: Some(window_pub.clone()),
+                current: None,
+            },
+            push: None,
+            space_phone_root: None,
+            member: None,
+            work_proof: None,
+        });
+        linked::save(
+            &desk_b.log,
+            &Record {
+                desk_id: host_id.clone(),
+                name: "Host".into(),
+                dials: false,
+                key: Some(host_key.clone()),
+                space: Some(linked::SpaceBinding::Bound {
+                    id: space.id.clone(),
+                    key: host_key.clone(),
+                }),
+                endpoints: None,
+                teammates: Vec::new(),
+                called: None,
+                whole: false,
+                unconfirmed: None,
+                found: false,
+                found_claim: None,
+                admission: None,
+            },
+        )
+        .unwrap();
+
+        let members = host.found_members().unwrap();
+        host.admit_member(peer.member_subject().unwrap()).unwrap();
+        let snap = host.ensure_snapshot().unwrap().unwrap();
+        let records = host.list().unwrap().records();
+        let root = members.root().to_string();
+
+        let (mut client_ch, mut server_ch) = channel_pair().await;
+        let ended = CancellationToken::new();
+        let proof_arg = (Some(window_pub), None, false);
+        let join_task = tokio::spawn({
+            let peer = peer.clone();
+            let host_id = host_id.clone();
+            let host_key = host_key.clone();
+            let space = space.clone();
+            let ended = ended.clone();
+            async move {
+                peer.join_over(
+                    &mut client_ch,
+                    &host_id,
+                    &host_key,
+                    &space,
+                    false,
+                    &ended,
+                    Some(&proof_arg),
+                )
+                .await
+            }
+        });
+
+        let asked = read(&mut server_ch, FRAME_MAX).await.unwrap();
+        assert!(asked.get("join").is_some());
+        // Race: unlink, cancel, and revoke owner grant while `admitted` is pending.
+        linked::remove(&desk_b.log, &host_id).unwrap();
+        lock(&peer.state).saved.grants.clear();
+        ended.cancel();
+        send(
+            &mut server_ch,
+            json!({"admitted": {"root": root, "records": records, "more": false, "snapshot": snap}}),
+        )
+        .await
+        .unwrap();
+
+        let err = join_task.await.unwrap().unwrap_err();
+        assert_eq!(err, linked::RELINK);
+        assert!(linked::record(&desk_b.log, &host_id).is_none());
+        let events = desk_b.log.load(&crate::log::StreamId::Room);
+        assert!(
+            !events.iter().any(|e| matches!(
+                e["kind"].as_str(),
+                Some(list::ROOT_KIND | list::KIND | list::SNAPSHOT_KIND)
+            )),
+            "failed join_over must write no root, member, or snapshot: {events:?}"
+        );
+        // Clean join_checked with an invalid snapshot still commits v1 without the bad snapshot.
+        linked::save(
+            &desk_b.log,
+            &Record {
+                desk_id: host_id.clone(),
+                name: "Host".into(),
+                dials: false,
+                key: Some(host_key.clone()),
+                space: Some(linked::SpaceBinding::Bound {
+                    id: space.id,
+                    key: host_key.clone(),
+                }),
+                endpoints: None,
+                teammates: Vec::new(),
+                called: None,
+                whole: false,
+                unconfirmed: None,
+                found: false,
+                found_claim: None,
+                admission: None,
+            },
+        )
+        .unwrap();
+        let mut forged_snap = snap.clone();
+        forged_snap.comms = false;
+        let (_change, snap_ok) = peer
+            .join_members_checked(
+                &root,
+                host.list().unwrap().records(),
+                Some(&forged_snap),
+                || Ok(()),
+            )
+            .unwrap();
+        assert!(!snap_ok);
+        assert!(peer.list().unwrap().trusts(&peer_key).is_some());
+        assert_eq!(
+            peer.list().unwrap().trusts(&peer_key).unwrap().subject.id,
+            peer_id
+        );
+        assert!(peer.current_snapshot().is_none());
+    }
+
+    #[tokio::test]
+    async fn auto_promote_never_emits_after_and_admit_checked_serializes_with_unlink() {
+        let store_a = Arc::new(crate::credentials::MemoryStore::default());
+        let store_b = Arc::new(crate::credentials::MemoryStore::default());
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let desk_a =
+            Arc::new(crate::desk::Desk::open_with_store(dir_a.path(), store_a.clone()).unwrap());
+        let desk_b =
+            Arc::new(crate::desk::Desk::open_with_store(dir_b.path(), store_b.clone()).unwrap());
+        let host = Remote::open_with_store(
+            dir_a.path(),
+            crate::wire::Agents {
+                log: desk_a.log.clone(),
+                room: desk_a.clone(),
+                parts: desk_a.parts(),
+            },
+            store_a,
+        )
+        .unwrap();
+        let peer = Remote::open_with_store(
+            dir_b.path(),
+            crate::wire::Agents {
+                log: desk_b.log.clone(),
+                room: desk_b.clone(),
+                parts: desk_b.parts(),
+            },
+            store_b,
+        )
+        .unwrap();
+        let space = crate::spaces::ensure(&desk_a.log).unwrap();
+        crate::spaces::join(&desk_b.log, &space).unwrap();
+        let peer_id = peer.status_desktop_id();
+        let peer_key = peer.desk_noise_key().unwrap();
+        let host_key = host.desk_noise_key().unwrap();
+        host.found_members().unwrap();
+        host.admit_member(peer.member_subject().unwrap()).unwrap();
+        host.remove_member(&peer_key, false).unwrap();
+        let members = host.list().unwrap();
+        assert_ne!(members.removals_of(&peer_key), [] as [String; 0]);
+
+        // Automatic promotion (`allow_readmission = false`) must never generate `ext.after`.
+        let err = host
+            .sign_member_in(
+                &space.id,
+                &members,
+                SpaceMemberType::Desk,
+                peer.member_subject().unwrap(),
+                serde_json::Map::new(),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(err, "That desk was removed from this Space.");
+
+        // Confirm `admit_checked` holds `linked::RECORDS` across `prepare`, blocking concurrent unlink.
+        linked::save(
+            &desk_a.log,
+            &Record {
+                desk_id: peer_id.clone(),
+                name: "Peer".into(),
+                dials: false,
+                key: Some(peer_key.clone()),
+                space: Some(linked::SpaceBinding::Bound {
+                    id: space.id,
+                    key: peer_key.clone(),
+                }),
+                endpoints: None,
+                teammates: Vec::new(),
+                called: None,
+                whole: false,
+                unconfirmed: None,
+                found: false,
+                found_claim: None,
+                admission: None,
+            },
+        )
+        .unwrap();
+        let records_before = members.records();
+        let snap_before = host.current_snapshot();
+        let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished_unlink = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let log_unlink = desk_a.log.clone();
+        let peer_id_unlink = peer_id;
+        let entered_t = entered.clone();
+        let finished_t = finished_unlink.clone();
+        let res = list::admit_checked(&desk_a.log, &host_key, &verify, |before| {
+            entered_t.store(true, std::sync::atomic::Ordering::SeqCst);
+            let handle = std::thread::spawn(move || {
+                linked::remove(&log_unlink, &peer_id_unlink).unwrap();
+                finished_t.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            tx.send(handle).unwrap();
+            std::thread::sleep(Duration::from_millis(40));
+            assert!(
+                !finished_unlink.load(std::sync::atomic::Ordering::SeqCst),
+                "linked::remove must wait for admit_checked"
+            );
+            assert!(before.removed.iter().any(|r| r == &peer_key));
+            Err("That desk was removed from this Space.".into())
+        });
+        assert!(entered.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(res.is_err());
+        rx.recv().unwrap().join().unwrap();
+        assert!(finished_unlink.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(host.list().unwrap().trusts(&peer_key).is_none());
+        assert_eq!(host.list().unwrap().records(), records_before);
+        assert_eq!(host.current_snapshot(), snap_before);
     }
 }

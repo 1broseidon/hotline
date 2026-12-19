@@ -262,6 +262,14 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
         .raw(&t.beastie, "space", json!({"action": "catalog"}))
         .await
         .unwrap();
+    // Rolling-upgrade compatibility: Beta 5-8 peers still read Offer.granted.
+    let granted: Vec<&str> = catalog["result"]["servers"][0]["granted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(granted, ["cleo"]);
     let revision = catalog["result"]["servers"][0]["revision"]
         .as_u64()
         .unwrap();
@@ -412,6 +420,14 @@ async fn a_removed_desk_loses_its_teammates_grants_for_good() {
         .raw(&t.beastie, "space", json!({"action": "catalog"}))
         .await
         .unwrap();
+    // Rolling-upgrade compatibility: Beta 5-8 peers still read Offer.granted.
+    let granted: Vec<&str> = catalog["result"]["servers"][0]["granted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(granted, ["cleo"]);
     let revision = catalog["result"]["servers"][0]["revision"]
         .as_u64()
         .unwrap();

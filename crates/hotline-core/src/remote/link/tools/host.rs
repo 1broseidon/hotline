@@ -91,12 +91,24 @@ impl Remote {
 
     pub(super) async fn catalog_for(
         &self,
-        _desk: &str,
+        desk: &str,
         _binding: &Binding,
     ) -> Result<Catalog, String> {
         let standing = self.tool_standing().ok_or(DENIED)?;
         let book = self.settle_tools()?;
         let servers = self.local_servers()?;
+        let granted: Vec<String> = self
+            .link_registry()
+            .ok()
+            .and_then(|links| links.roster(desk))
+            .map(|rows| {
+                rows.into_iter()
+                    .filter(|row| crate::paths::valid_persona_id(&row.persona_id))
+                    .map(|row| row.persona_id)
+                    .take(super::seen::MOST_GRANTED)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut offers = Vec::new();
         for share in book.shared.iter().filter(|s| standing.holds(s)) {
             let Some((server, _)) = servers.iter().find(|(s, _)| s.id == share.server) else {
@@ -107,7 +119,7 @@ impl Remote {
                 name: share.name.clone(),
                 revision: share.revision,
                 state: self.host_state(server).await,
-                granted: Vec::new(),
+                granted: granted.clone(),
             });
         }
         Ok(Catalog {

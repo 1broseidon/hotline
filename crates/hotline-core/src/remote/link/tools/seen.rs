@@ -21,7 +21,7 @@ const RETRY: Duration = if cfg!(test) {
 };
 const ASK_WITHIN: Duration = Duration::from_secs(5);
 pub(super) const LIST_WITHIN: Duration = Duration::from_secs(15);
-const MOST_GRANTED: usize = 200;
+pub(super) const MOST_GRANTED: usize = 200;
 
 #[derive(Default)]
 pub(in crate::remote) struct Seen {

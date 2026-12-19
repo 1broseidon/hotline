@@ -3,12 +3,13 @@
 //! runs every call. Another desk learns only a stable id, a name, the
 //! host's admission, a revision and whether it can answer.
 //!
-//! Sharing makes a server visible. Each teammate on another desk is then
-//! chosen separately, on the host, and that grant binds both admissions,
-//! the Space root and both desk identities like a project grant. The host
-//! checks it again on every list and call, over the same encrypted link
-//! and under its own capability (`space-mcp-v1`), apart from project tools
-//! and Space computers.
+//! Sharing makes a server visible to every desk in the Space. Each
+//! teammate's own desk enforces its local `mcpPolicy` before exposing the
+//! server's loopback door, while the host still checks Space membership,
+//! admission, and revision on every list and call over the same encrypted
+//! link under its own capability (`space-mcp-v1`), apart from project tools
+//! and Space computers. For Beta 5-8 rolling upgrades, catalog offers
+//! project the asking desk's active roster into `granted`.
 //!
 //! The requesting desk keeps the last catalog it heard from each host, so
 //! a teammate's session can start while that host sleeps and its tools say

@@ -482,7 +482,7 @@ fn linked_again_under(powerhouse: &Linked, beastie_id: &str, admission: &str, cl
 #[tokio::test]
 async fn a_link_of_an_earlier_admission_is_refused_while_its_end_is_held_up() {
     let (studio, powerhouse, beastie) = studio_and_two_servers().await;
-    let (beastie_id, powerhouse_id) = (id(&beastie), id(&powerhouse));
+    let beastie_id = id(&beastie);
     let made = linked::record(&powerhouse.log, &beastie_id).unwrap();
     let old = powerhouse
         .remote
@@ -512,14 +512,24 @@ async fn a_link_of_an_earlier_admission_is_refused_while_its_end_is_held_up() {
         ..made
     };
     assert!(powerhouse.remote.bound_to_admission(&bound));
-    // Beastie dials again and again; the old record lets nothing in.
-    let dialled = lock(&beastie.remote.link_dials).len();
-    until("beastie dials powerhouse three more times", || {
-        crate::remote::backoff::reached(&powerhouse_id);
+    // A refused dial-back drops its address and can wait for a fresh hint.
+    // Dial the pinned listener directly each time so every refusal must come
+    // from Powerhouse, regardless of which server opened the original link.
+    let target = link_door(&powerhouse);
+    let (private, _) = beastie.remote.noise_keys().unwrap();
+    let client = client::Client::new(beastie.store.clone());
+    for _ in 0..3 {
+        let result = client
+            .link(&target, &private, &beastie_id, beastie.remote.generation())
+            .await;
+        match result {
+            Err(client::OpenError::Revoked) => {}
+            Err(error) => panic!("expected a sealed refusal, got {error:?}"),
+            Ok(_) => panic!("the old admission let Beastie in"),
+        }
+        assert!(!powerhouse.room.links().is_open(&beastie_id));
         assert!(!knows_on(&powerhouse, &beastie_id, "Cleo"));
-        lock(&beastie.remote.link_dials).len() >= dialled + 3
-    })
-    .await;
+    }
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!knows_on(&powerhouse, &beastie_id, "Cleo"));
 

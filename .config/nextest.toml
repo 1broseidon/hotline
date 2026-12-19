@@ -19,11 +19,15 @@ fail-fast = false
 # unfiltered, which writes the file whole.
 default-filter = "not package(hotline-contract)"
 
-# The three-desk cap test replays 1,024 signed records over real links.
-# Reserve the six hosted runner slots while it runs so unrelated builds
-# and fixtures cannot exhaust its delivery deadline. Keep the normal timeout.
+# Reserve the six hosted runner slots for each full-history replay
+# and the two consecutive Relay changes measured against one deadline.
+# The push test must finish within eight seconds, before periodic sync.
 [[profile.default.overrides]]
-filter = "test(snapshot_comms_off_past_v1_cap_propagates_to_all_peers_and_survives_reconnect)"
+filter = """
+  test(snapshot_comms_off_past_v1_cap_propagates_to_all_peers_and_survives_reconnect)
+  | test(comms_seq_preserves_off_across_relay_churn_restart_and_equal_seq_conflicts)
+  | test(a_relay_choice_reaches_every_member_and_each_registers_under_it_without_a_restart)
+"""
 threads-required = 6
 priority = 90
 

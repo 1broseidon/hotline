@@ -20,6 +20,16 @@ async fn review(window: &Linked, from: &Linked, to: &Linked, who: &str) -> HomeP
 }
 
 async fn consent(window: &Linked, to: &Linked, plan: &HomePlan) -> String {
+    // Approval runs on the destination. After a restart the source can
+    // already see it while the reverse roster is still in flight.
+    let from = &plan.from.desk;
+    until("the destination sees the source on the move link", || {
+        let links = to.room.links();
+        links.members_root(from).as_deref() == Some(plan.root.as_str())
+            && links.theirs(from) == Some(crate::contract::LinkSide::On)
+            && links.takes(from, linked::SPACE_HOME) == Some(true)
+    })
+    .await;
     command(
         window,
         to,

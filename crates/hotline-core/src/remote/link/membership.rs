@@ -1262,10 +1262,17 @@ impl Remote {
         {
             last["home"] = proof;
         }
-        if let Some(snap) = snapshot
-            && let Some(last) = frames.last_mut()
-        {
-            last["snapshot"] = json!(snap);
+        if let Some(snap) = snapshot {
+            // On a live v2 link, do not queue a signed Off behind a large
+            // legacy replay. The ordinary last copy still lets a receiver
+            // that needed the signer's admission verify it after merging.
+            // Both go through the same authority, revision and rate checks.
+            if !snap.comms && sent.is_some() && frames.len() > 1 {
+                frames.insert(0, json!({"records": [], "snapshot": snap}));
+            }
+            if let Some(last) = frames.last_mut() {
+                last["snapshot"] = json!(snap);
+            }
         }
         *sent = Some(now);
         frames

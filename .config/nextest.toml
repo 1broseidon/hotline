@@ -19,6 +19,14 @@ fail-fast = false
 # unfiltered, which writes the file whole.
 default-filter = "not package(hotline-contract)"
 
+# The three-desk cap test replays 1,024 signed records over real links.
+# Reserve the six hosted runner slots while it runs so unrelated builds
+# and fixtures cannot exhaust its delivery deadline. Keep the normal timeout.
+[[profile.default.overrides]]
+filter = "test(snapshot_comms_off_past_v1_cap_propagates_to_all_peers_and_survives_reconnect)"
+threads-required = 6
+priority = 90
+
 [profile.ci]
 # One retry, only so that a test which fails and then passes is reported as
 # FLAKY by name (scripts/flaky_tests.py reads it out of the JUnit report). A

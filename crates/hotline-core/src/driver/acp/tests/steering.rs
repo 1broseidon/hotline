@@ -225,7 +225,7 @@ async fn a_line_the_agent_did_not_take_comes_back_to_be_said_again() {
         }
         assert_eq!(steered.cancels.load(Ordering::SeqCst), stops, "{outcome:?}");
         let unserved = outcome.is_none();
-        assert_eq!(driver.live.steerable.load(Ordering::SeqCst), !unserved);
+        assert_eq!(lock(&driver.live.steerable).is_some(), !unserved);
         assert_eq!(
             lock(&driver.live.session).info.capabilities.active_input,
             !unserved

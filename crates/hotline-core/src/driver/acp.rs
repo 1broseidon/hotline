@@ -36,6 +36,7 @@ mod compaction;
 pub mod efforts;
 pub mod grok_build;
 pub(crate) mod grok_settings;
+mod grok_steering;
 mod install;
 mod live;
 pub mod models;
@@ -45,6 +46,7 @@ pub(crate) mod plan;
 pub mod registry;
 mod session;
 pub(crate) mod signin;
+mod steering;
 mod translate;
 pub(crate) mod updates;
 
@@ -92,12 +94,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use steering::{Delivery, Steering};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
 use translate::{
-    ask_permission, operator_blocks, operator_fact, receive, steer_lane, stop_reason_of,
-    text_block, try_steer, usage_of,
+    ask_permission, operator_blocks, operator_fact, receive, stop_reason_of, text_block, usage_of,
 };
 
 /// How many updates may be in flight before the connection waits for the room
@@ -244,6 +246,8 @@ type Line = (String, Vec<Attachment>);
 /// The running turn's way in for lines sent while it works.
 struct Lane {
     admit: mpsc::UnboundedSender<Line>,
+    /// A normal Grok cancel starts the pending correction as new work.
+    grok_interjected: bool,
     /// Raised by Stop. A line still waiting on the agent's answer is dropped
     /// with the turn rather than keeping the turn from ending.
     stop: CancellationToken,
@@ -256,7 +260,7 @@ impl Lane {
 }
 
 /// How long a steered line may wait for the agent to say whether it took it.
-/// An agent that never answers hands the line back, to be said as a prompt.
+/// This bounds an acknowledgment, never an active Antigravity prompt.
 const STEER_REPLY: Duration = Duration::from_secs(30);
 
 /// Plain-language stand-ins for ACP tool kinds, for a permission request that
@@ -946,6 +950,14 @@ impl Driver for ChildAgent {
             fail(&sender, error).await;
             return receiver;
         }
+        if self.live.grok_closed.swap(false, Ordering::SeqCst)
+            && !self.live.needs_restart()
+            && let Err(error) = self.reopen_grok().await
+        {
+            self.live.fail(None);
+            fail(&sender, error).await;
+            return receiver;
+        }
         if self.live.needs_restart()
             && let Err(error) = self.restart_after_failure().await
         {
@@ -1057,6 +1069,7 @@ impl Driver for ChildAgent {
         }
         let live = self.live.clone();
         let capability = self.capability.clone();
+        let (opened, ready) = oneshot::channel();
         tokio::spawn(async move {
             if let Some(capability) = &capability
                 && let Err(error) = capability.check()
@@ -1081,40 +1094,8 @@ impl Driver for ChildAgent {
             }
             lock(&live.said).take();
             live.forget_desk_answers();
-            let request = connection.send_request(PromptRequest::new(session_id.clone(), blocks));
-            // Opened only once the prompt is on the wire, so no line reaches
-            // the agent ahead of the turn it was sent into.
-            let over = CancellationToken::new();
-            let lane = live.steerable.load(Ordering::SeqCst).then(|| {
-                let (admit, lines) = mpsc::unbounded_channel();
-                let stop = CancellationToken::new();
-                *lock(&live.steering) = Some(Lane {
-                    admit,
-                    stop: stop.clone(),
-                });
-                tokio::spawn(steer_lane(
-                    live.clone(),
-                    connection.clone(),
-                    session_id.clone(),
-                    lines,
-                    over.clone(),
-                    stop,
-                ))
-            });
-            if live.cancelled.load(Ordering::SeqCst) {
-                let lane = lock(&live.steering).take();
-                if let Some(lane) = lane {
-                    lane.stop();
-                }
-                let _ = connection.send_notification(CancelNotification::new(session_id));
-            }
-            let answered = request.block_task().await;
-            over.cancel();
-            // The turn is over the moment the agent answers it, so the cards
-            // it raised are settled here and not after the transcript has
-            // caught up: a permission answered in between would be a decision
-            // written down for an agent that had already stopped listening.
-            // `cancel` settles first for the same reason.
+            let answered = steering::prompt(&live, &connection, session_id, blocks, opened).await;
+            // A permission must not outlive the prompt that asked for it.
             live.settle_permissions();
             live.flush().await;
             // Antigravity holds the prompt open while its helpers work and
@@ -1124,19 +1105,8 @@ impl Driver for ChildAgent {
             live.end_commands().await;
             // No step of a finished turn takes what its endpoint answered.
             live.forget_desk_answers();
-            // Anything the agent sends after answering belongs to no turn of
-            // Hotline's; it is work the agent took up by itself (see
-            // `between_turns`). A line still on its way in is either taken into
-            // this turn or handed back before the turn is written as over,
-            // which is when the session looks for it.
+            // Later updates belong to work the agent took up by itself.
             live.release_updates(&sender);
-            if let Some(lane) = lane {
-                lock(&live.steering).take();
-                let refused = lane.await.unwrap_or_default();
-                if !live.cancelled.load(Ordering::SeqCst) {
-                    lock(&live.unconsumed).extend(refused);
-                }
-            }
             match answered {
                 Ok(response) => {
                     if response.stop_reason == acp::StopReason::Refusal {
@@ -1187,33 +1157,44 @@ impl Driver for ChildAgent {
             }
             live.release_updates(&sender);
         });
+        // The room checks for waiting corrections immediately on return.
+        // A silent first tool may give it no second chance for a long time.
+        let _ = ready.await;
         receiver
     }
 
     /// A line sent while the agent works goes into its turn when the agent
-    /// offered steering; otherwise it waits in the session for the next.
+    /// can take it. Grok only accepts text, so keep a file with its line.
     fn steer(&self, text: String, attachments: Vec<Attachment>) -> bool {
-        if self.check_capability().is_err() || self.live.cancelled.load(Ordering::SeqCst) {
+        let method = *lock(&self.live.steerable);
+        if self.check_capability().is_err()
+            || self.live.cancelled.load(Ordering::SeqCst)
+            || method.is_none()
+            || (!attachments.is_empty() && method == Some(Steering::Grok))
+        {
             return false;
         }
-        lock(&self.live.steering)
-            .as_ref()
-            .is_some_and(|lane| lane.admit.send((text, attachments)).is_ok())
+        lock(&self.live.steering).as_mut().is_some_and(|lane| {
+            if lane.admit.send((text, attachments)).is_err() {
+                return false;
+            }
+            lane.grok_interjected = method == Some(Steering::Grok);
+            true
+        })
     }
 
-    /// An ACP agent's one way in mid-turn is its steering extension, which
-    /// queues the line for the agent's next step: Hotline cuts nothing short
-    /// to deliver it. A line the agent refuses comes back unconsumed, and the
-    /// session drops it rather than say it as a prompt (`sides.rs`).
+    /// Only the extension can ask the agent to refuse if it went idle.
+    /// A quiet housekeeping hint must never start work by itself.
     fn note(&self, text: String) -> bool {
-        self.steer(text, Vec::new())
+        let method = *lock(&self.live.steerable);
+        method == Some(Steering::Extension) && self.steer(text, Vec::new())
     }
 
     /// Nothing goes in while the conversation compacts: a steer would cut the
     /// compaction short, and the note is only a hint about a quiet turn.
     async fn note_unprompted(&self, text: String) {
         if self.check_capability().is_err()
-            || !self.live.steerable.load(Ordering::SeqCst)
+            || *lock(&self.live.steerable) != Some(Steering::Extension)
             || self.live.cancelled.load(Ordering::SeqCst)
             || lock(&self.live.unprompted_open).is_none()
             || self.live.compacting()
@@ -1227,7 +1208,7 @@ impl Driver for ChildAgent {
             // Try the advertised, non-starting extension once, with no replay.
             let _ = tokio::time::timeout(
                 Duration::from_millis(500),
-                try_steer(&self.live, &connection, &session_id, &text, &[]),
+                steering::extension(&connection, &session_id, &text, &[]),
             )
             .await;
         }
@@ -1239,9 +1220,14 @@ impl Driver for ChildAgent {
 
     fn cancel(&self) {
         self.live.cancelled.store(true, Ordering::SeqCst);
-        let lane = lock(&self.live.steering).take();
-        if let Some(lane) = lane {
-            lane.stop();
+        {
+            let mut steering = lock(&self.live.steering);
+            if let Some(lane) = steering.take() {
+                if lane.grok_interjected {
+                    self.live.grok_closed.store(true, Ordering::SeqCst);
+                }
+                lane.stop();
+            }
         }
         self.live.settle_permissions();
         // The cancel below interrupts a compaction as well.
@@ -1264,6 +1250,11 @@ impl Driver for ChildAgent {
                 stop_reason: "aborted".into(),
                 usage: None,
             });
+        }
+        // The prompt task closes Grok instead. Sending cancel first would
+        // let the agent execute the very message the person just stopped.
+        if self.live.grok_closed.load(Ordering::SeqCst) {
+            return;
         }
         let Some(connection) = lock(&self.live.connection).clone() else {
             return;

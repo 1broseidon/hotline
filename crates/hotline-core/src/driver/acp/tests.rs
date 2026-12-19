@@ -1,6 +1,8 @@
 mod antigravity;
+mod antigravity_steering;
 mod compaction;
 mod config;
+mod grok_steering;
 mod lifecycle;
 mod oauth_proxy;
 mod session_new;

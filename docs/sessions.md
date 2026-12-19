@@ -470,9 +470,11 @@ owed: the next message is said, whatever tools the agent used to find the
 answer first and whatever follow it. A reaction (`react`, by Hotline Agent's
 kind or an ACP agent's MCP name) pays the debt too, so a line answered with
 one leaves no message to promote, and narration after the answer is
-thinking as before. This holds
-for any driver, since both take the line through `Driver::steer`; a work
-thread's runner does not yet tell its voice.
+thinking as before. This holds for any driver in both the main chat and a
+work thread. A work thread can admit the line directly while its runner waits
+for output, so the runner checks for it before classifying the first update
+that arrives. A line returned unused keeps its original words and attachments.
+Stop discards even a refusal that arrives as the turn ends.
 
 Hotline's own `activity`, `outcome` and `react` are bookkeeping, not work.
 The house style asks for `outcome` after the report, and a report followed
@@ -1567,27 +1569,41 @@ close with the process and take their trees with them.
 
 ### Steering an ACP turn
 
-A line sent while an ACP teammate works reaches the running turn when the
-agent offers the steering extension. The agent says so in `initialize`, under
-`_meta.steering.supported`, which is what sets `capabilities.activeInput`.
-Hotline then sends the line as a `_session/steering` request carrying
-`idleBehavior: "promptRequired"`. Claude Agent ACP 0.78.0 and Codex ACP 1.12.0
-advertise this extension. Native Antigravity 1.5.27, Grok Build 2.0.15 and
-Muse Code 1.5.1 do not. Hotline queues input for those three even where
-the CLI has another way to steer. The [pre-release steering plan](plans/steering-before-beta-9.md)
-records the tested alternatives and remaining delivery checks.
+Hotline chooses the input method once at initialization. The same decision
+sets `capabilities.activeInput` and opens the running turn to follow-ups.
+The room gets the stream after the primary prompt is on the wire and input
+is ready, even when the first tool has no output.
 
-Lines go one at a time, in the order they were said, and only while Hotline's
-`session/prompt` is out. A line the agent does not take comes back to the
-session, with every line after it, and is said as a prompt of its own once the
-turn ends. That covers an agent that had already gone idle, an error, and no
-answer within 30 seconds. An agent can start a turn of its own for the line
-anyway (`startedNewTurn`). Codex's adapter does this when a line lands just as
-its turn ends. Hotline cancels that turn and says the line again, because it
-drops updates for a turn it did not open. An agent that advertised the method
-and then answers that it has no such method is not asked again on that
-connection. Stop drops held lines, as it drops queued ones. The agent's own
-message ids keep a reply cut off by a steered line apart from the reply to it.
+- An advertised `_meta.steering.supported` takes precedence. Claude Agent
+  and Codex receive `_session/steering` with `idleBehavior: "promptRequired"`.
+  An idle refusal leaves the line with Hotline. If the agent starts a
+  detached turn anyway (`startedNewTurn`), Hotline cancels it and submits
+  the line as a regular prompt. Only this method takes housekeeping notes.
+- [Native Antigravity](https://antigravity.google/docs/ide/extensions/acp/#work-with-the-agent)
+  (Antigravity ACP Server 1.x from 1.5.27) takes another `session/prompt`
+  on the same session, including the original file links. It can hold
+  several replies open. They share one transcript, one set of permission
+  cards and one turn end. It answers the previous prompt when it accepts a correction.
+  Input stays open until the last prompt ends or the person presses Stop.
+- Unified Grok Build 2.x from 2.0.15 with xAI metadata and close and resume
+  support takes text through `_x.ai/interject`. Its `queued` receipt means
+  Grok owns the message. Files stay with their text for the next turn.
+  On Stop after an interjection, Hotline closes the session and resumes it
+  on the next prompt. Sending ordinary cancel first can let the queued text
+  start work after Stop. Unsteered turns still use ordinary cancel.
+- Other adapters, including Muse Code 1.5.1, keep lines in Hotline's queue.
+
+The final response wins a race with a line waiting for admission or
+compaction. A definite rejection returns the unsent tail in order. If
+Antigravity already received a newer correction, Hotline warns instead
+of replaying a rejected older one over it. A model refusal counts as a
+delivered prompt. A missing method disables steering on that connection.
+An ambiguous receipt or an acknowledgment missing for 30 seconds gives
+a warning and no automatic retry. This bound never applies to the duration
+of an Antigravity prompt. Stop discards outstanding input.
+
+The [steering review](plans/steering-before-beta-9.md) records the adapter
+checks and remaining release tests.
 
 Hotline's own tools cannot be a function call into another process. The
 same handler Hotline Agent calls directly is served over streamable HTTP on a

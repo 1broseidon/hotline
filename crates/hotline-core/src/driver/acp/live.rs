@@ -115,11 +115,14 @@ pub(super) struct Live {
     pub(super) reached_child: AtomicBool,
     /// Whether the agent takes a line into a running turn. Offered at
     /// `initialize`, and withdrawn if the agent then refuses the method.
-    pub(super) steerable: AtomicBool,
+    pub(super) steerable: Mutex<Option<Steering>>,
     /// Where a line sent during the running turn goes. Open only while a
     /// `session/prompt` is out and not stopped; the rest of the time `steer`
     /// says no and the session keeps the line queued.
     pub(super) steering: Mutex<Option<Lane>>,
+    /// Stop closed a Grok session to discard its queued correction. Reopen
+    /// that session on the next prompt, never as an unsolicited turn.
+    pub(super) grok_closed: AtomicBool,
     /// Lines let into a turn that the agent did not take, handed back to the
     /// session to be said as prompts of their own.
     pub(super) unconsumed: Mutex<Vec<Line>>,

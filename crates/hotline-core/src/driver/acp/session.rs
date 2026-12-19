@@ -291,10 +291,9 @@ impl ChildAgent {
 
         lock(&self.live.auth_methods).clone_from(&initialized.auth_methods);
         self.live.initialized();
-        let capabilities = capabilities_of(&initialized);
-        self.live
-            .steerable
-            .store(capabilities.active_input, Ordering::SeqCst);
+        let steering = Steering::offered(&self.backend_id, &initialized);
+        *lock(&self.live.steerable) = steering;
+        let capabilities = capabilities_of(&initialized, steering);
         {
             let mut session = lock(&self.live.session);
             // A person reads this name, so a backend Hotline lists goes by
@@ -372,6 +371,44 @@ impl ChildAgent {
             capability,
         )
         .map_err(|error| format!("The ACP callback workspace could not be opened: {error}"))
+    }
+
+    /// After Stop on a steered Grok turn, reuse the normal restore path
+    /// with the session we just closed and today's tool grants.
+    pub(super) async fn reopen_grok(&self) -> Result<(), String> {
+        let connection = lock(&self.live.connection)
+            .clone()
+            .ok_or("Grok disconnected.")?;
+        let mut persona = lock(&self.persona)
+            .clone()
+            .ok_or("Grok has no launch configuration.")?;
+        let info = lock(&self.live.session).info.clone();
+        if !info.current_model_id.is_empty() {
+            persona.model_id = Some(info.current_model_id.clone());
+        }
+        persona.mode_id = info.current_mode_id.clone().or(persona.mode_id);
+        persona.session_checkpoints = vec![crate::contract::SessionCheckpoint {
+            backend_id: self.backend_id.clone(),
+            session_id: info.session_id.ok_or("Grok has no session to reopen.")?,
+        }];
+        self.check_capability()?;
+        tokio::time::timeout(
+            self.bounds.known,
+            self.open_session(&connection, &persona, info.capabilities),
+        )
+        .await
+        .map_err(|_| "Grok didn’t reopen the conversation in time.")??;
+        self.check_capability()?;
+        if !lock(&self.live.session).info.context_restored {
+            self.live.briefed.store(false, Ordering::SeqCst);
+        }
+        self.adopt_disposition(&persona).await;
+        self.check_capability()?;
+        let restored = self.live.publish_info();
+        if persona.mode_id.is_some() && restored.current_mode_id != persona.mode_id {
+            return Err("Grok didn’t restore the selected mode. Your message wasn’t sent.".into());
+        }
+        Ok(())
     }
 
     /// Reopens the agent's own memory of this conversation when it can, and
@@ -1168,19 +1205,14 @@ fn granted_directories(persona: &Persona) -> Vec<PathBuf> {
         .collect()
 }
 
-/// What the agent said it can do. Taking a line into a running turn is not an
-/// ACP capability yet; it rides in `initialize`'s `_meta`, where the steering
-/// extension puts it.
-fn capabilities_of(initialized: &acp::InitializeResponse) -> SessionCapabilities {
+/// What the agent said it can do, including the input path we can use.
+fn capabilities_of(
+    initialized: &acp::InitializeResponse,
+    steering: Option<Steering>,
+) -> SessionCapabilities {
     let capabilities = &initialized.agent_capabilities;
     SessionCapabilities {
-        active_input: initialized
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.get("steering"))
-            .and_then(|steering| steering.get("supported"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        active_input: steering.is_some(),
         load_session: capabilities.load_session,
         resume: capabilities.session_capabilities.resume.is_some(),
         fork: capabilities.session_capabilities.fork.is_some(),

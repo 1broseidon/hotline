@@ -211,6 +211,8 @@ pub struct SpaceSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub relay: Option<SpaceRelayOffer>,
+    #[serde(default)]
+    pub relay_seq: u64,
     pub comms: bool,
     pub signer: String,
     pub signer_key: String,

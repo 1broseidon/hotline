@@ -526,7 +526,7 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
     let mut events = Vec::with_capacity(list::RECORDS_MAX);
     while count < list::RECORDS_MAX {
         let mut ext = Map::new();
-        ext.insert("on".into(), json!(count % 2 == 0));
+        ext.insert("on".into(), json!(count.is_multiple_of(2)));
         ext.insert("root".into(), root.clone().into());
         ext.insert("signerAdmission".into(), signer.admission.clone().into());
         let rec = studio
@@ -646,4 +646,227 @@ async fn initial_snapshot_requires_v1_desktop_authority_and_allows_late_joiner_e
         SnapshotOutcome::Updated
     );
     assert_eq!(mini.remote.current_snapshot().unwrap().epoch, 5);
+}
+
+fn fill_v1_to_cap(studio: &TestDesk, space_id: &str) {
+    let mut count = studio.records().len();
+    let root = studio.remote.list().unwrap().root().to_string();
+    let me = studio.remote.member_subject().unwrap();
+    let signer = studio
+        .remote
+        .list()
+        .unwrap()
+        .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
+        .unwrap();
+    while count < list::RECORDS_MAX {
+        let mut ext = Map::new();
+        ext.insert("on".into(), json!(count.is_multiple_of(2)));
+        ext.insert("root".into(), root.clone().into());
+        ext.insert("signerAdmission".into(), signer.admission.clone().into());
+        let rec = studio
+            .remote
+            .signed(SpaceMemberRecord {
+                v: 1,
+                space: space_id.to_string(),
+                record_type: SpaceMemberType::Setting,
+                subject: SpaceMemberSubject {
+                    id: list::COMMS.into(),
+                    key: String::new(),
+                    sign_key: None,
+                    name: None,
+                    reach: None,
+                    kind: None,
+                },
+                signer: signer.subject.id.clone(),
+                seq: (count + 1) as u64,
+                ts: now(),
+                ext,
+                sig: String::new(),
+            })
+            .unwrap();
+        let id = list::record_id(&rec).unwrap();
+        studio
+            .desk
+            .log
+            .append(
+                &crate::log::StreamId::Room,
+                &json!({"id": format!("{}:{}", list::KIND, id), "kind": list::KIND, "record": rec, "ts": 0}),
+            )
+            .unwrap();
+        count += 1;
+    }
+}
+
+#[tokio::test]
+async fn concurrent_epoch_one_conflict_reconciles_fail_closed_at_epoch_two() {
+    let (studio, space) = founded();
+    let mini = desk_of(false);
+    studio.pair(&space, &mini).unwrap();
+    mini.remote.merge_members(studio.records()).unwrap();
+
+    // Ensure both desktops independently compile conflicting epoch 1 snapshots
+    // (one with comms: false, one with comms: true).
+    let snap_id = format!("{}:{}", list::SNAPSHOT_KIND, space.id);
+    for desk in [&studio, &mini] {
+        desk.desk
+            .log
+            .append(
+                &crate::log::StreamId::Room,
+                &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "deleted": true, "ts": 0}),
+            )
+            .unwrap();
+    }
+    let mut studio_e1 = studio.remote.ensure_snapshot().unwrap().unwrap();
+    studio_e1.comms = false;
+    let studio_e1 = studio.remote.sign_snapshot(studio_e1).unwrap();
+    studio
+        .desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "snapshot": studio_e1, "ts": 1}),
+        )
+        .unwrap();
+
+    let mut mini_e1 = mini.remote.ensure_snapshot().unwrap().unwrap();
+    mini_e1.comms = true;
+    let mini_e1 = mini.remote.sign_snapshot(mini_e1).unwrap();
+    mini.desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "snapshot": mini_e1, "ts": 1}),
+        )
+        .unwrap();
+
+    // Strict `verify_snapshot` / `accept_snapshot` still rejects conflicts.
+    assert_eq!(
+        studio.remote.accept_snapshot(&mini_e1).unwrap_err(),
+        list::SnapshotError::Conflict
+    );
+
+    // Deterministic reconciler elects min(studio.id, mini.id) and produces epoch 2
+    // with fail-closed `comms: false`.
+    let (leader, follower, leader_cand, follower_cand) =
+        if studio.remote.status_desktop_id() < mini.remote.status_desktop_id() {
+            (&studio, &mini, &mini_e1, &studio_e1)
+        } else {
+            (&mini, &studio, &studio_e1, &mini_e1)
+        };
+    assert!(!follower.remote.accept_peer_snapshot(follower_cand).unwrap());
+    assert!(leader.remote.accept_peer_snapshot(leader_cand).unwrap());
+    let reconciled = leader.remote.current_snapshot().unwrap();
+    assert_eq!(reconciled.epoch, 2);
+    assert!(!reconciled.comms);
+
+    assert!(follower.remote.accept_peer_snapshot(&reconciled).unwrap());
+    assert_eq!(follower.remote.current_snapshot().unwrap(), reconciled);
+}
+
+#[tokio::test]
+async fn relay_seq_advances_monotonically_across_select_clear_unrelated_and_reselect_past_cap() {
+    let (studio, space) = founded();
+    let relay = desk_of(true);
+    studio.pair(&space, &relay).unwrap();
+    studio.remote.ensure_snapshot().unwrap();
+    fill_v1_to_cap(&studio, &space.id);
+    relay.remote.merge_members(studio.records()).unwrap();
+
+    let members = studio.remote.list().unwrap();
+    let studio_admission = members.trusts(&studio.key()).unwrap().admission.clone();
+    let relay_admission = members.trusts(&relay.key()).unwrap().admission.clone();
+    let v1_seq = members.next_seq(list::RELAY).unwrap().saturating_sub(1);
+    let rev0 = studio.remote.relay_choice().revision;
+    let sign_offer = |seq: u64, previous: Option<String>| {
+        let mut offer = crate::contract::SpaceRelayOffer {
+            space: space.id.clone(),
+            root: members.root().to_string(),
+            seq,
+            previous,
+            owner: studio_admission.clone(),
+            desk_id: relay.remote.status_desktop_id(),
+            key: relay.key(),
+            admission: relay_admission.clone(),
+            base: "https://relay.example.com".into(),
+            sig: String::new(),
+        };
+        let mut bytes = b"hotline-space-relay-offer-v1\0".to_vec();
+        bytes.extend(serde_json::to_vec(&offer).unwrap());
+        offer.sig = URL_SAFE_NO_PAD.encode(relay.remote.signing_key().unwrap().sign(&bytes));
+        offer
+    };
+
+    let offer1 = sign_offer(v1_seq + 1, rev0.clone());
+    studio
+        .remote
+        .choose_relay(rev0.as_deref(), Some(&offer1))
+        .unwrap();
+    let s1 = studio.remote.current_snapshot().unwrap();
+    assert_eq!(s1.relay_seq, v1_seq + 1);
+    let rev1 = studio.remote.relay_choice().revision;
+    assert_ne!(rev1, rev0);
+
+    // Clear relay -> seq S+1, disabled revision changes.
+    studio.remote.choose_relay(rev1.as_deref(), None).unwrap();
+    let s2 = studio.remote.current_snapshot().unwrap();
+    assert_eq!(s2.relay, None);
+    assert_eq!(s2.relay_seq, v1_seq + 2);
+    let rev2 = studio.remote.relay_choice().revision;
+    assert_ne!(rev2, rev1);
+    assert!(rev2.is_some());
+
+    // Unrelated comms update -> relay_seq stays S+1 and revision stays stable.
+    studio.remote.set_space_comms(false).unwrap();
+    let s3 = studio.remote.current_snapshot().unwrap();
+    assert_eq!(s3.relay_seq, v1_seq + 2);
+    assert_eq!(studio.remote.relay_choice().revision, rev2);
+
+    // Re-select relay -> seq S+2.
+    let offer2 = sign_offer(v1_seq + 3, rev2.clone());
+    studio
+        .remote
+        .choose_relay(rev2.as_deref(), Some(&offer2))
+        .unwrap();
+    let s4 = studio.remote.current_snapshot().unwrap();
+    assert_eq!(s4.relay_seq, v1_seq + 3);
+    assert_eq!(s4.relay, Some(offer2));
+}
+
+#[tokio::test]
+async fn migrate_legacy_comms_propagates_failure() {
+    let (studio, space) = founded();
+    let peer = desk_of(true);
+    studio.pair(&space, &peer).unwrap();
+    // Create a confirmed Space link previously marked `paused: true`, and no snapshot.
+    studio
+        .desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({
+                "kind": "desk_link",
+                "id": format!("desk_link:{}", peer.remote.status_desktop_id()),
+                "deskId": peer.remote.status_desktop_id(),
+                "name": "Peer",
+                "dials": true,
+                "key": peer.key(),
+                "paused": true,
+                "space": {"bound": {"id": space.id, "key": peer.key()}},
+                "ts": 1,
+            }),
+        )
+        .unwrap();
+    let snap_id = format!("{}:{}", list::SNAPSHOT_KIND, space.id);
+    studio
+        .desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "deleted": true, "ts": 2}),
+        )
+        .unwrap();
+    // Corrupt the signing identity so `set_space_comms(false)` fails and must propagate.
+    studio.remote.sign_identity.write(b"not-json").unwrap();
+    let err = studio.remote.migrate_legacy_comms();
+    assert!(err.is_err(), "expected migrate_legacy_comms to return Err");
 }

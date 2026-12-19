@@ -57,6 +57,7 @@ pub const FEATURES: &[&str] = &[
     COMMS,
     DIALS_BACK,
     MEMBERS,
+    SPACE_SNAPSHOT,
     DESK_MCP,
     SPACE_COMPUTE,
     SPACE_HOME,
@@ -119,6 +120,9 @@ pub const DESK_HOST: &str = "desk-host-v1";
 
 /// The feature a desk takes its Space's member list under (0.53.0-beta.4).
 pub const MEMBERS: &str = "members";
+/// Carries compact signed `SpaceSnapshot` v2 over `federation.members` and
+/// join handshakes so state edits converge past v1 `RECORDS_MAX`.
+pub const SPACE_SNAPSHOT: &str = "space-snapshot-v2";
 
 /// The feature a desk keeps a link up from its own side under, dialling the
 /// desk that made it back (0.53).

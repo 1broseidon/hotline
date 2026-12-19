@@ -98,8 +98,7 @@ impl Remote {
         let book = self.settle_tools()?;
         let takes_policy = self
             .link_registry()
-            .ok()
-            .is_some_and(|links| links.takes(desk, linked::SPACE_MCP_POLICY) == Some(true));
+            .is_ok_and(|links| links.takes(desk, linked::SPACE_MCP_POLICY) == Some(true));
         if !takes_policy {
             return Ok(Catalog {
                 revision: book.revision,
@@ -137,8 +136,7 @@ impl Remote {
         let standing = self.tool_standing().ok_or(DENIED)?;
         let takes_policy = self
             .link_registry()
-            .ok()
-            .is_some_and(|links| links.takes(&who.desk, linked::SPACE_MCP_POLICY) == Some(true));
+            .is_ok_and(|links| links.takes(&who.desk, linked::SPACE_MCP_POLICY) == Some(true));
         if !takes_policy {
             return Err(DENIED.into());
         }

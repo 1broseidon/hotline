@@ -104,6 +104,7 @@ async fn set_space_comms(room: &Arc<Room>, on: bool) {
                 epoch: 1,
                 members: crate::members::snapshot_members(&members),
                 relay: None,
+                relay_seq: 0,
                 comms: on,
                 signer: "self-desk".into(),
                 signer_key: sign_key,
@@ -737,4 +738,23 @@ async fn a_desk_linked_with_two_lists_each_teammate_once_and_passes_nothing_betw
         .filter(|item| item.title == "Hand off")
         .count();
     assert_eq!(kept, 1);
+}
+
+#[tokio::test]
+async fn corrupt_space_snapshot_causes_space_comms_on_to_fail_closed() {
+    let room = desk("corrupt-snap", ("ada", "Ada"), ("bob", "Bob"), true);
+    let (_, _, _) = ensure_test_space_root(&room);
+    assert!(room.space_comms_on());
+    room.log
+        .append(
+            &StreamId::Room,
+            &json!({
+                "id": format!("{}:{TEST_SPACE_ID}", crate::members::SNAPSHOT_KIND),
+                "kind": crate::members::SNAPSHOT_KIND,
+                "snapshot": {"broken": true},
+                "ts": 1,
+            }),
+        )
+        .unwrap();
+    assert!(!room.space_comms_on());
 }

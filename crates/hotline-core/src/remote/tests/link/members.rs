@@ -1406,11 +1406,117 @@ async fn chosen_link_and_untyped_legacy_grant_do_not_auto_promote() {
         }
     }
     studio.room.links().reopen(&p);
-    until("typed desktop grant with valid X25519 proof auto-promotes", || {
-        let both = keys(&[&studio, &powerhouse]);
-        members_of(&studio) == both && members_of(&powerhouse) == both
+    until(
+        "typed desktop grant with valid X25519 proof auto-promotes",
+        || {
+            let both = keys(&[&studio, &powerhouse]);
+            members_of(&studio) == both && members_of(&powerhouse) == both
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn snapshot_comms_off_past_v1_cap_propagates_to_all_peers_and_survives_reconnect() {
+    let studio = desk("ada", "Ada").await;
+    let powerhouse = server("bob", "Bob").await;
+    let beastie = server("cleo", "Cleo").await;
+    let (s, p, b) = (id(&studio), id(&powerhouse), id(&beastie));
+    linked_by(&studio, &powerhouse).await;
+    linked_by(&studio, &beastie).await;
+    until("all three desks link directly", || {
+        knows_on(&powerhouse, &b, "Cleo") && knows_on(&beastie, &p, "Bob")
     })
     .await;
+    studio.remote.ensure_snapshot().unwrap();
+    let space = crate::spaces::stored(&studio.log).unwrap().unwrap();
+    let root = studio.remote.list().unwrap().root().to_string();
+    let me = studio.remote.member_subject().unwrap();
+    let signer = studio
+        .remote
+        .list()
+        .unwrap()
+        .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
+        .unwrap();
+    // Fill v1 member log to RECORDS_MAX on Studio.
+    let mut count = studio.remote.list().unwrap().records().len();
+    while count < crate::members::RECORDS_MAX {
+        let mut ext = serde_json::Map::new();
+        ext.insert("on".into(), json!(true));
+        ext.insert("root".into(), root.clone().into());
+        ext.insert("signerAdmission".into(), signer.admission.clone().into());
+        let rec = studio
+            .remote
+            .signed(crate::contract::SpaceMemberRecord {
+                v: 1,
+                space: space.id.clone(),
+                record_type: crate::contract::SpaceMemberType::Setting,
+                subject: crate::contract::SpaceMemberSubject {
+                    id: crate::members::COMMS.into(),
+                    key: String::new(),
+                    sign_key: None,
+                    name: None,
+                    reach: None,
+                    kind: None,
+                },
+                signer: signer.subject.id.clone(),
+                seq: (count + 1) as u64,
+                ts: now(),
+                ext,
+                sig: String::new(),
+            })
+            .unwrap();
+        let rec_id = crate::members::record_id(&rec).unwrap();
+        studio
+            .log
+            .append(
+                &crate::log::StreamId::Room,
+                &json!({"id": format!("{}:{rec_id}", crate::members::KIND), "kind": crate::members::KIND, "record": rec, "ts": 0}),
+            )
+            .unwrap();
+        count += 1;
+    }
+
+    // Turning comms off at Studio succeeds via SpaceSnapshot v2 even at RECORDS_MAX
+    // and propagates to both servers (B and C).
+    let (_, change) = studio.remote.set_space_comms(false).unwrap();
+    studio.remote.members_changed(&change);
+    until("snapshot comms=false reaches both servers", || {
+        !studio.room.space_comms_on()
+            && !powerhouse.room.space_comms_on()
+            && !beastie.room.space_comms_on()
+            && powerhouse
+                .remote
+                .current_snapshot()
+                .is_some_and(|snap| !snap.comms)
+            && beastie
+                .remote
+                .current_snapshot()
+                .is_some_and(|snap| !snap.comms)
+    })
+    .await;
+
+    // Even after B<->C reconnects, comms remains blocked.
+    powerhouse.room.links().reopen(&b);
+    until("servers reopen their link", || {
+        powerhouse.room.links().is_open(&b) && beastie.room.links().is_open(&p)
+    })
+    .await;
+    assert!(!powerhouse.room.space_comms_on());
+    assert!(!beastie.room.space_comms_on());
+    let err = TeammateTools::new(&powerhouse.room, "bob")
+        .call(
+            "send",
+            &json!({"to": ["Cleo"], "title": "Should stay blocked", "message": "Check them."}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.contains("are off on this desk. Nothing was sent."),
+        "{err}"
+    );
+    assert!(!held_from_there(&beastie, "cleo", "Should stay blocked"));
+    let _ = s;
 }
 
 mod relay_space;

@@ -1588,13 +1588,13 @@ async fn session<S>(
                         } else {
                             let mut list = None;
                             frames.extend(
-                                crate::wire::federation_from(&received, &desk_id, &key, &room, None, &mut |records, reach| {
-                                    list = Some((records, reach));
+                                crate::wire::federation_from(&received, &desk_id, &key, &room, None, &mut |records, reach, snapshot| {
+                                    list = Some((records, reach, snapshot));
                                 })
                                 .await,
                             );
-                            if let Some((records, reach)) = list {
-                                remote.members_heard(&key, members_root.as_deref(), records, reach, received["params"].get("home"), &mut members_heard);
+                            if let Some((records, reach, snapshot)) = list {
+                                remote.members_heard(&key, members_root.as_deref(), records, reach, snapshot, received["params"].get("home"), &mut members_heard);
                             }
                             list_moved |= members_sent.is_none() && received["cmd"] == "federation.roster";
                             if received["cmd"] == "federation.roster" && let Some(root) = &members_root {

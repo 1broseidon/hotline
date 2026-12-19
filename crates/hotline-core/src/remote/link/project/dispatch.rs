@@ -72,7 +72,7 @@ impl Operations {
                 &peer.key.clone(),
                 &room,
                 Some(peer),
-                &mut |_, _| {},
+                &mut |_, _, _| {},
             )
             .await
         });

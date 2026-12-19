@@ -20,6 +20,7 @@ use super::space::{INVALID, PRELUDE_MAX, read, send};
 use super::*;
 use crate::contract::{
     SpaceDeskState, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject, SpaceMemberType,
+    SpaceSnapshot,
 };
 use crate::members::{self as list, Change, Member, Members};
 use crate::remote::channel::Channel;
@@ -136,7 +137,14 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
     speaks_members_v2: bool,
     ended: &CancellationToken,
 ) -> Result<Option<String>, String> {
-    let mine = remote.standing(pairing, confirmed, speaks_members_v2, desk_id, key, &space.id)?;
+    let mine = remote.standing(
+        pairing,
+        confirmed,
+        speaks_members_v2,
+        desk_id,
+        key,
+        &space.id,
+    )?;
     send(channel, json!({"members": mine})).await?;
     let theirs: Standing =
         serde_json::from_value(read(channel, PRELUDE_MAX).await?["members"].clone())
@@ -579,11 +587,17 @@ impl Remote {
         // Told before the joiner answers: the admission stands here whether
         // or not this channel lives to hear it was taken.
         self.members_changed(&change);
+        let snapshot = self.current_snapshot();
         let frames = in_frames(records);
         let last = frames.len() - 1;
         for (index, records) in frames.into_iter().enumerate() {
-            let frame =
+            let mut frame =
                 json!({"admitted": {"root": root, "records": records, "more": index < last}});
+            if index == last
+                && let Some(snap) = &snapshot
+            {
+                frame["admitted"]["snapshot"] = json!(snap);
+            }
             send(channel, frame).await?;
         }
         if read(channel, PRELUDE_MAX).await?["member"] != true {
@@ -635,7 +649,7 @@ impl Remote {
             let current = crate::spaces::stored(log)?;
             let record = linked::record(log, desk_id).ok_or(linked::RELINK)?;
             if record.key.as_deref() != Some(key)
-                || !current.as_ref().is_some_and(|s| s.id == space.id)
+                || current.as_ref().is_none_or(|s| s.id != space.id)
             {
                 return Err(linked::RELINK.into());
             }
@@ -713,7 +727,7 @@ impl Remote {
         };
         send(channel, json!({"join": ask})).await?;
         let mut records: Vec<SpaceMemberRecord> = Vec::new();
-        let root = loop {
+        let (root, snapshot) = loop {
             let frame = read(channel, FRAME_MAX).await?;
             let admitted = frame.get("admitted").ok_or(INVALID)?;
             // That desk adds nobody: the link stays a link between two desks.
@@ -727,10 +741,20 @@ impl Remote {
                 return Err(INVALID.into());
             }
             if admitted["more"] != true {
-                break admitted["root"].as_str().ok_or(INVALID)?.to_string();
+                let root = admitted["root"].as_str().ok_or(INVALID)?.to_string();
+                let snapshot: Option<SpaceSnapshot> = admitted
+                    .get("snapshot")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok());
+                break (root, snapshot);
             }
         };
-        let change = self.join_members(&root, records)?;
+        let mut change = self.join_members(&root, records)?;
+        if let Some(snap) = snapshot
+            && self.accept_peer_snapshot(&snap).unwrap_or(false)
+        {
+            change.settings = true;
+            change.stored = true;
+        }
         send(channel, json!({"member": true})).await?;
         self.members_changed(&change);
         Ok(Some(root))
@@ -1061,11 +1085,17 @@ impl Remote {
         } else {
             None
         };
-        let stamp = if home.is_some() {
-            format!("{digest}:moved")
+        let snapshot = if links.takes(desk_id, linked::SPACE_SNAPSHOT) == Some(true) {
+            self.current_snapshot()
         } else {
-            digest
+            None
         };
+        let snap_id = snapshot.as_ref().and_then(list::snapshot_id);
+        let stamp = format!(
+            "{digest}:{}:{}",
+            if home.is_some() { "moved" } else { "" },
+            snap_id.as_deref().unwrap_or("")
+        );
         let now = (stamp, reach);
         if sent.as_ref() == Some(&now) {
             return Vec::new();
@@ -1074,6 +1104,9 @@ impl Remote {
             .into_iter()
             .map(|records| json!({"records": records}))
             .collect();
+        if frames.is_empty() && snapshot.is_some() {
+            frames.push(json!({"records": []}));
+        }
         if !now.1.is_empty()
             && let Some(last) = frames.last_mut()
         {
@@ -1084,21 +1117,31 @@ impl Remote {
         {
             last["home"] = proof;
         }
+        if let Some(snap) = snapshot
+            && let Some(last) = frames.last_mut()
+        {
+            last["snapshot"] = json!(snap);
+        }
         *sent = Some(now);
         frames
     }
 
-    /// A linked desk sent member records. They are added to this desk's
-    /// list only from a desk that list holds as a member now, over a
-    /// channel both said that list's root in, and no faster than
-    /// [`MERGES_A_MINUTE`]. Anything else is dropped, counted, and answered
-    /// as if it were taken.
+    /// A linked desk sent member records (and optionally a signed
+    /// `SpaceSnapshot` v2). They are added to this desk's list only from a
+    /// desk that list holds as a member now, over a channel both said that
+    /// list's root in, and no faster than [`MERGES_A_MINUTE`]. Anything else
+    /// is dropped, counted, and answered as if it were taken.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries optional v2 snapshot alongside existing federation.members payload"
+    )]
     pub(super) fn members_heard(
         self: &Arc<Self>,
         key: &str,
         root: Option<&str>,
         records: Vec<SpaceMemberRecord>,
         reach: Option<MemberReach>,
+        snapshot: Option<SpaceSnapshot>,
         proof: Option<&Value>,
         heard: &mut VecDeque<tokio::time::Instant>,
     ) {
@@ -1116,6 +1159,7 @@ impl Remote {
         let from_a_member = root.is_some()
             && heard.len() < MERGES_A_MINUTE
             && records.len() <= RECORDS_MOST
+            && (!records.is_empty() || snapshot.is_some())
             && self.membership().is_some_and(|(_, members, _)| {
                 Some(members.root()) == root
                     && members.desks.iter().any(|desk| desk.subject.key == key)
@@ -1125,10 +1169,21 @@ impl Remote {
             return;
         }
         heard.push_back(now);
-        let Ok(change) = self.merge_members(records) else {
-            links.members_dropped(offered);
-            return;
+        let mut change = if records.is_empty() {
+            Change::default()
+        } else {
+            let Ok(change) = self.merge_members(records) else {
+                links.members_dropped(offered);
+                return;
+            };
+            change
         };
+        if let Some(snap) = snapshot
+            && self.accept_peer_snapshot(&snap).unwrap_or(false)
+        {
+            change.settings = true;
+            change.stored = true;
+        }
         links.members_dropped(change.dropped);
         if let Some(proof) = proof {
             self.accept_home_proof(proof);
@@ -1347,7 +1402,7 @@ mod tests {
         )
         .unwrap();
 
-        let (got_window, proof) = Client::new(store_b.clone())
+        let (got_window, proof) = Client::new(store_b)
             .window_promote_proof(&host_key, &space.id, &peer_key, &peer_id, &host_id)
             .unwrap();
         assert_eq!(got_window, window_pub);
@@ -1446,7 +1501,7 @@ mod tests {
             .is_err()
         );
         // Active link with bad proof fails.
-        let bad_arg = (Some(window_pub.clone()), Some("f".repeat(proof.len())), true);
+        let bad_arg = (Some(window_pub), Some("f".repeat(proof.len())), true);
         assert!(
             host.admit_joiner(
                 Join {

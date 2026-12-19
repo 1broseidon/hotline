@@ -21,16 +21,19 @@ pub(in crate::session) enum Shut {
 
 impl Room {
     /// Single Space-wide `comms` setting (from `SpaceSnapshot` if present,
-    /// else v1 `members`, defaulting to `true`).
+    /// else v1 `members`, defaulting to `true`). Corrupt state fails closed.
     pub(crate) fn space_comms_on(&self) -> bool {
         let verify = &crate::remote::members::verify;
-        if let Ok(Some(snap)) = crate::members::load_snapshot(&self.log, verify) {
-            return snap.comms;
+        match crate::members::load_snapshot(&self.log, verify) {
+            Ok(Some(snap)) => return snap.comms,
+            Ok(None) => {}
+            Err(_) => return false,
         }
-        crate::members::members(&self.log, verify)
-            .ok()
-            .flatten()
-            .is_none_or(|members| members.comms)
+        match crate::members::members(&self.log, verify) {
+            Ok(Some(members)) => members.comms,
+            Ok(None) => true,
+            Err(_) => false,
+        }
     }
 
     /// Whether the link with `record`'s desk is shut, and by which side.

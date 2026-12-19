@@ -145,7 +145,10 @@ pub fn snapshot_shaped(snapshot: &SpaceSnapshot, space: &str, root: &str) -> boo
         return false;
     }
     if let Some(relay) = &snapshot.relay
-        && (relay.space != space || relay.root != root)
+        && (relay.space != space
+            || relay.root != root
+            || relay.seq < 1
+            || snapshot.relay_seq < relay.seq)
     {
         return false;
     }
@@ -224,6 +227,9 @@ pub fn verify_snapshot(
                 Err(SnapshotError::Conflict)
             };
         }
+        if candidate.relay_seq < cur.relay_seq {
+            return Err(SnapshotError::Stale);
+        }
         &cur.members
     } else {
         bootstrap
@@ -235,6 +241,31 @@ pub fn verify_snapshot(
         return Err(SnapshotError::BadSignature);
     }
     Ok(SnapshotOutcome::Updated)
+}
+
+/// Checks whether a conflicting same-epoch snapshot is authentic (same
+/// `space`/`root`/`epoch`, valid shape, signed by an active `Desktop` in
+/// `current.members`, and valid Ed25519 signature). Used solely to gate
+/// deterministic `epoch + 1` reconciliation — never weakens `verify_snapshot`.
+pub fn verify_conflicting_snapshot(
+    current: &SpaceSnapshot,
+    candidate: &SpaceSnapshot,
+    space: &str,
+    root: &str,
+    verify: Verify,
+) -> bool {
+    if candidate.space != space
+        || candidate.root != root
+        || candidate.epoch != current.epoch
+        || !snapshot_shaped(candidate, space, root)
+    {
+        return false;
+    }
+    let Some(bytes) = snapshot_signed_bytes(candidate) else {
+        return false;
+    };
+    active_desktop(&current.members, &candidate.signer, &candidate.signer_key)
+        && verify(&candidate.signer_key, &bytes, &candidate.sig)
 }
 
 /// Converts evaluated v1 `Members` into an unsigned `SpaceSnapshot` at
@@ -263,6 +294,11 @@ pub fn compile_snapshot(
         })
         .collect();
     rows.sort_by(|a, b| a.key.cmp(&b.key));
+    let relay_seq = members
+        .next_seq(super::RELAY)
+        .unwrap_or(1)
+        .saturating_sub(1)
+        .max(relay.as_ref().map_or(0, |offer| offer.seq));
     SpaceSnapshot {
         v: SNAPSHOT_VERSION,
         space: space.to_string(),
@@ -270,6 +306,7 @@ pub fn compile_snapshot(
         epoch: 1,
         members: rows,
         relay,
+        relay_seq,
         comms: members.comms,
         signer: signer.subject.id.clone(),
         signer_key: signer.subject.sign_key.clone().unwrap_or_default(),
@@ -434,6 +471,7 @@ mod tests {
                 base: "https://relay.example.com".into(),
                 sig: SIG_OK.into(),
             }),
+            relay_seq: 1,
             comms: true,
             signer: signer.into(),
             signer_key: signer_key.into(),
@@ -531,5 +569,62 @@ mod tests {
             .unwrap_err(),
             SnapshotError::Unauthorized
         );
+    }
+
+    #[test]
+    fn relay_seq_is_monotonic_and_conflicting_snapshot_requires_authentic_desktop() {
+        let allow = |key: &str, _msg: &[u8], _sig: &str| key == KEY_A || key == KEY_B;
+        let mut e1 = snap(1, HEX_A, "studio", KEY_A);
+        e1.members.push(desktop("mini", KEY_B, HEX_B));
+        e1.relay_seq = 3;
+        if let Some(relay) = e1.relay.as_mut() {
+            relay.seq = 3;
+        }
+        assert!(snapshot_shaped(&e1, "space-1", HEX_A));
+
+        let mut bad_relay_seq = e1.clone();
+        bad_relay_seq.relay_seq = 2;
+        assert!(!snapshot_shaped(&bad_relay_seq, "space-1", HEX_A));
+
+        let mut zero_offer_seq = e1.clone();
+        zero_offer_seq.relay.as_mut().unwrap().seq = 0;
+        assert!(!snapshot_shaped(&zero_offer_seq, "space-1", HEX_A));
+
+        let mut regressed = e1.clone();
+        regressed.epoch = 2;
+        regressed.relay = None;
+        regressed.relay_seq = 2;
+        assert_eq!(
+            verify_snapshot(Some(&e1), &[], &regressed, "space-1", HEX_A, &allow).unwrap_err(),
+            SnapshotError::Stale
+        );
+
+        let mut valid_conflict = e1.clone();
+        valid_conflict.comms = false;
+        valid_conflict.signer = "mini".into();
+        valid_conflict.signer_key = KEY_B.into();
+        assert!(verify_conflicting_snapshot(
+            &e1,
+            &valid_conflict,
+            "space-1",
+            HEX_A,
+            &allow
+        ));
+        assert!(!verify_conflicting_snapshot(
+            &e1,
+            &valid_conflict,
+            "space-1",
+            HEX_A,
+            &|_, _, _| false
+        ));
+        let mut wrong_epoch = valid_conflict;
+        wrong_epoch.epoch = 2;
+        assert!(!verify_conflicting_snapshot(
+            &e1,
+            &wrong_epoch,
+            "space-1",
+            HEX_A,
+            &allow
+        ));
     }
 }

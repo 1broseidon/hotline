@@ -557,7 +557,10 @@ async fn legacy_space_tools_book_is_disabled_on_upgrade_for_all_peers() {
     assert_eq!(catalog["result"]["servers"], json!([]));
     let call = json!({"action": "call", "server": legacy_id, "revision": 4,
         "tool": "shout", "arguments": {"text": "legacy"}});
-    assert_eq!(refused(t.raw(&t.beastie, "cleo", call.clone()).await), DENIED);
+    assert_eq!(
+        refused(t.raw(&t.beastie, "cleo", call.clone()).await),
+        DENIED
+    );
 
     let links = t.studio.room.links();
     let roster = links.roster(&id(&t.powerhouse)).unwrap_or_default();

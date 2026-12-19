@@ -44,7 +44,7 @@ mod snapshot;
 pub use snapshot::{
     SNAPSHOT_BYTES_MAX, SNAPSHOT_KIND, SNAPSHOT_VERSION, SnapshotError, SnapshotOutcome,
     compile_snapshot, load_snapshot, snapshot_id, snapshot_members, snapshot_shaped,
-    snapshot_signed_bytes, store_snapshot, verify_snapshot,
+    snapshot_signed_bytes, store_snapshot, verify_conflicting_snapshot, verify_snapshot,
 };
 
 use crate::{linked::plain, spaces};

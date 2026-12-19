@@ -56,10 +56,16 @@ async fn a_legacy_link_can_unlink_but_cannot_publish_ask_or_deliver() {
     }
     assert_eq!(crate::linked::record(&desk.log, "laptop"), Some(legacy));
     let unlink = json!({"id":2,"cmd":"federation.unlink","params":{}});
-    let stale =
-        crate::wire::federation_from(&unlink, "laptop", "old-peer", &room, None, &mut |_, _| {})
-            .await
-            .unwrap();
+    let stale = crate::wire::federation_from(
+        &unlink,
+        "laptop",
+        "old-peer",
+        &room,
+        None,
+        &mut |_, _, _| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(stale["ok"], false);
     assert!(crate::linked::record(&desk.log, "laptop").is_some());
     assert_eq!(

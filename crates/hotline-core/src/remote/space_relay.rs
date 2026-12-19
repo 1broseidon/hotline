@@ -137,48 +137,48 @@ fn choice_with_snapshot(m: &Members, snapshot: Option<&SpaceSnapshot>, loopback:
     let Some(snap) = snapshot.filter(|snap| snap.root == m.root()) else {
         return v1;
     };
+    let v1_seq = m.next_seq(list::RELAY).unwrap_or(1).saturating_sub(1);
     let host = snap
         .relay
         .clone()
         .filter(|offer| verified(m, offer, loopback));
     let revision = match (&host, &v1.host, v1.revision) {
-        (Some(snap_offer), Some(v1_offer), Some(rev)) if snap_offer == v1_offer => Some(rev),
+        (Some(snap_offer), Some(v1_offer), Some(rev))
+            if snap_offer == v1_offer && v1_seq == snap.relay_seq =>
+        {
+            Some(rev)
+        }
         (Some(snap_offer), _, _) => {
             let mut hasher = Sha256::new();
             hasher.update(b"hotline-space-relay-rev-v2\0");
             hasher.update(offer_bytes(snap_offer));
             hasher.update(snap_offer.sig.as_bytes());
-            Some(
-                hasher
-                    .finalize()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect(),
-            )
+            Some(hex::encode(hasher.finalize()))
         }
-        (None, Some(_), v1_rev) => {
+        (None, _, Some(rev))
+            if snap.relay_seq > 0 && v1.host.is_none() && v1_seq == snap.relay_seq =>
+        {
+            Some(rev)
+        }
+        (None, _, _) if snap.relay_seq > 0 => {
             let mut hasher = Sha256::new();
             hasher.update(b"hotline-space-relay-cleared-v2\0");
             hasher.update(snap.root.as_bytes());
-            hasher.update(v1_rev.unwrap_or_default().as_bytes());
-            Some(
-                hasher
-                    .finalize()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect(),
-            )
+            hasher.update(b"\0");
+            hasher.update(snap.relay_seq.to_string().as_bytes());
+            Some(hex::encode(hasher.finalize()))
         }
-        (None, None, rev) => rev,
+        (None, _, rev) => rev,
     };
     Choice { revision, host }
 }
 
 fn next_relay_seq(m: &Members, snapshot: Option<&SpaceSnapshot>) -> Option<u64> {
     let v1_max = m.next_seq(list::RELAY).unwrap_or(1).saturating_sub(1);
-    let snap_max = snapshot
-        .and_then(|snap| snap.relay.as_ref())
-        .map_or(0, |offer| offer.seq);
+    let snap_max = snapshot.map_or(0, |snap| {
+        snap.relay_seq
+            .max(snap.relay.as_ref().map_or(0, |offer| offer.seq))
+    });
     v1_max.max(snap_max).checked_add(1)
 }
 
@@ -265,10 +265,12 @@ impl Remote {
         {
             return Err(CHANGED.into());
         }
+        let next_seq = expected_seq.ok_or(CHANGED)?;
         // Snapshot edits never block on v1 `RECORDS_MAX`.
         let updated_snapshot = if snapshot.is_some() {
             self.update_snapshot(|snap, _| {
                 snap.relay = route.cloned();
+                snap.relay_seq = next_seq;
             })?
         } else {
             None

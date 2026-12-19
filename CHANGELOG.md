@@ -10,23 +10,24 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Added
 
-- Add a desk once for the whole Space. Settings → Desks shows members, recent changes, a shared communication switch and removal for lost devices.
-- Bring together existing owner-paired desks in one review. The desk asks again if the list or access changes before confirmation.
-- Settings → Desks groups desks by Space and offers Finish setup for teammate links without owner access.
+- Antigravity and Grok Build accept text corrections while a teammate works. Grok queues messages with attachments until the next turn.
+- Add a desk once for the whole Space. Settings → Space & Devices shows members, recent changes, a shared communication switch and removal for lost devices.
+- Eligible owner-paired desktops join the Space after the desk verifies their identities and current grants.
+- Settings → Space & Devices groups desks by Space and offers Finish setup for teammate links without owner access.
 - A Space QR code grants a compatible phone owner access to eligible desks, including later additions on reconnect. Single-desk pairing remains available.
 - The Linux server installer accepts `--server --track beta`. Stable remains the default.
 - Spaces group desks in the team list. Member desks link automatically within their Space. Leaving keeps local teammates and history. Rejoining does not restore old approvals or undelivered mail.
-- Desktop invitations, nearby desk discovery and an optional relay route for teammate links under Settings → Remote → Network.
+- Invite another desk and choose a Relay for your Space.
 - A teammate's computer can run on another desk in its Space. Turn on Run teammates' computers here in Settings → Computers; each teammate's Computer settings then offer Runs on, Automatic or a desk by name.
-- A teammate can work on another desk in its Space, a Hotline Server included, with the file and shell tools it has at home. Each desk keeps its own setting, Teammates on other desks can work here: Always allow, Ask every time (the default) or Never allow. Settings → Devices shows it under every desk of the Space, and you can change any desk's from any desktop of the Space or your phone. A request's card shows on every window and phone of yours; the first answer counts, and the others say who answered. A teammate without Whole machine is kept to a folder of its own on that desk. Each desk's Recent activity opens from its row's menu.
+- A teammate can work on another desk in its Space, a Hotline Server included, with the file and shell tools it has at home. Each desk keeps its own setting, Teammates on other desks can work here: Always allow, Ask every time (the default) or Never allow. Settings → Space & Devices shows it under every desk of the Space, and you can change any desk's from any desktop of the Space or your phone. A request's card shows on every window and phone of yours; the first answer counts, and the others say who answered. A teammate without Whole machine is kept to a folder of its own on that desk. Each desk's Recent activity opens from its row's menu.
 - A Space computer's screen and files open from any desk in the Space.
-- Share a desk's MCP servers with the Space in Settings → Tools. Sharing is off until you turn it on, and each teammate is granted a server by name.
+- Share individual MCP servers with your Space in Settings → Tools. A teammate’s All setting covers future shares too.
 - Archive a teammate from its menu. It keeps everything it had, leaves the team list and does no work until you restore it. Settings can archive a quiet teammate after a time you choose.
-- Move your team from a desktop to a Hotline Server in Settings → Devices. Teammates, conversations, notes and schedules move; sign-ins and permissions stay on the desk they were given on.
+- Owners can inspect and stop work from other desks on a Hotline Server.
 - A native Antigravity teammate can be set to Always approve. It is off by default.
-- Each desk in Settings → Devices is one row that opens to its roles (Teammates, Computers, Relay), its work setting, Recent activity and removal. Several rows can be open at once. Recent activity and the Space's Recent changes open in a sheet.
-- A new desk asks whether to start a Space or join one before it shows the team. Existing desks keep everything on upgrade.
-- Move chosen teammates between desks of a Space from Settings → Devices, after a review of what moves. Their schedules hold until the move starts.
+- Each desk in Settings → Space & Devices is one row that opens to its roles (Teammates, Computers, Relay), its work setting, Recent activity and removal. Several rows can be open at once. Recent activity and the Space's Recent changes open in a sheet.
+- A new desk starts with its own Space and can join another.
+- Move chosen teammates between desks of a Space from Settings → Space & Devices, after a review of what moves. Their schedules hold until the move starts.
 - A Space can choose a desk as its Relay. The choice is signed, and each desk registers on its own sealed route.
 - A picture, video or sound a teammate sends as a file opens in the window's viewer, up to 25 MB.
 - A first server install asks once how phones and other desks reach the server: directly at a public IP or hostname, through a tunnel or reverse proxy, or only on this network or over a VPN. Enter takes the answer the address suggests, and `--reach direct|proxy|private` answers without a terminal. Behind a tunnel or proxy the desk listens on 127.0.0.1 with its own certificate and needs no open port.
@@ -38,9 +39,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Changed
 
+- Check Allow cross-desk communications after upgrading. One Space switch replaces individual pauses. Earlier MCP shares require sharing again on updated desks.
+- Desk invitations replace nearby discovery. Move selected teammates between desks in place of the earlier Move Home action.
 - A 0.53 desktop requires 0.53 or later to open or link another desk. Pre-Space teammate links need to be made again. A teammate-only link does not grant owner access.
-- Either end can reconnect a teammate link. Add a desk now opens inside Settings → Desks.
-- Settings is organised around the Space: Devices, Computers, Tools and Connection. Devices replaces Desks, and every phone is listed once.
+- Either end can reconnect a teammate link. Add a desk now opens inside Settings → Space & Devices.
+- Space & Devices lists each desk and phone once. Connection and Tools hold network and sharing settings.
 - A screen capture is kept as a file beside its conversation and shown as a small picture that loads whole when pressed.
 - A removed teammate's conversation, side threads, runs and search results are refused to every desk and phone. Its conversation, files and captures stay on disk and in backups, and the question before removing says so.
 - The desk's windows never leave their own page and open no windows of their own. Links still open in your browser.
@@ -48,7 +51,10 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Fixed
 
-- Settings → Desks offers Pair again for older pairings that cannot read a Space.
+- Answers to side questions appear in work threads. Stop takes precedence over a late refusal of a correction.
+- A change to the Relay cannot undo a separate decision to turn communications off. Conflicting Relay choices at the same revision resolve to a cleared Relay so phones can receive later removals.
+- Desk admission and revocation run in order. A shared MCP grant for selected servers stays bound to the desk that offered them.
+- Settings → Space & Devices offers Pair again for older pairings that cannot read a Space.
 - A sign-in returns to the desk that started it, even if you switch desks while signing in.
 - Control borders and radio dots line up on standard-density displays.
 - Hotline on Linux no longer crashes when cookies are shared with a browser that has closed.

@@ -4,10 +4,9 @@ import type { DeviceRole, RemoteDevice, SpaceDevice } from "../generated/contrac
 import { writeClipboard } from "../native";
 import { type PhoneCode, startPhone } from "../phonePairing";
 import type { Space } from "../spaces";
-import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import type { RemoteAccess } from "./remoteAccess";
-import { ComputerWord, shortDate } from "./settings/format";
+import { shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
 import { ConfirmRow, EmptyRow, Footnote, Glyph, MoreKey, Row, TextKey, Value } from "./settings/Rows";
 
@@ -56,21 +55,18 @@ export function phoneRows(devices: readonly RemoteDevice[], inSpace: readonly Sp
 /**
  * Every phone, once: the ones paired with this desk and the ones in the
  * Space, a phone that is both on one row. At rest the group is only phones.
- * Linking a phone is the group's key: it opens the code, and what the code
- * links to (the Space or this desk alone) is chosen there, beside it. With
- * remote access off the group says so in one row and turns it on there, and
- * a code that is showing when remote access goes off is cancelled at once.
+ * Adding a phone in a Space always creates a single Space QR. With remote
+ * access off the group says so in one row and turns it on there, and a code
+ * that is showing when remote access goes off is cancelled at once.
  */
 export function Phones({ remote, space, members }: { remote: RemoteAccess; space?: Space | undefined; members?: SpacePhones | undefined }) {
 	const { wire, status, setStatus, busy, run, clock, setClock, revision, pending } = remote;
-	const [single, setSingle] = useState(false);
-	const spaceIdFor = (one: boolean) => (space && !one ? space.id : undefined);
 	const phone = useRef<ReturnType<typeof startPhone> | null>(null);
 	const [issued, setIssued] = useState<PhoneCode | null>(null);
 	const pairing = issued?.code ?? null;
 	const [copied, setCopied] = useState(false);
 	const [linked, setLinked] = useState(false);
-	/** A code is being asked for: its place is held open, so choosing what it links to does not close it. */
+	/** A code is being asked for: its place is held open while the desk prepares it. */
 	const [opening, setOpening] = useState(false);
 	const [revoking, setRevoking] = useState<string | null>(null);
 	const mounted = useRef(false);
@@ -185,10 +181,10 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 	});
 	const expiresAt = pairing ? Number(pairing.expiresAt) : 0;
 	const expired = pairing !== null && expiresAt <= clock;
-	const beginPairing = (one = single) => run("Couldn't link a phone", async () => {
+	const beginPairing = () => run("Couldn't link a phone", async () => {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
 		clearPhone();
-		const spaceId = spaceIdFor(one);
+		const spaceId = space?.id;
 		const current = startPhone(wire, spaceId);
 		phone.current = current;
 		setOpening(true);
@@ -208,13 +204,7 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 		setCopied(false);
 	});
 	const showing = pairing !== null && !expired && !linked;
-	const inSpaceCode = showing ? issued?.spaceId !== undefined : spaceIdFor(single) !== undefined;
 	const on = status?.enabled === true;
-	/** Choosing what the code links to asks for a new code: the one showing was for the other choice. */
-	const linkTo = (one: boolean) => {
-		setSingle(one);
-		void beginPairing(one);
-	};
 
 	return (
 		<section aria-label="Mobile pairing">
@@ -262,15 +252,8 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 						</div>
 						{space && (
 							<>
-								<Row title="Link to" detail={single ? "One desk" : "One scan"}>
-									<Picker updown label="Phone access" value={single ? "single" : "space"} disabled={busy}
-										choices={[{ id: "space", name: `Space · ${space.name}` }, { id: "single", name: "This desk only" }]}
-										placeholder="Space" onChange={(id) => linkTo(id === "single")} />
-								</Row>
-								{inSpaceCode && members
-									? <Footnote>Your phone gets owner access to every desk in {members.space}, including desks added later.</Footnote>
-									: <Footnote>Owner access: {ComputerWord()}</Footnote>}
-								{!single && <Footnote>{OWNER_NOTICE}</Footnote>}
+								{members && <Footnote>Your phone gets owner access to every desk in {members.space}, including desks added later</Footnote>}
+								<Footnote>{OWNER_NOTICE}</Footnote>
 							</>
 						)}
 					</section>

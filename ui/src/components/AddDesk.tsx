@@ -48,7 +48,7 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 	const [addedRelay, setAddedRelay] = useState<string | null>(null);
 	const [code, setCode] = useState<Confirmation | null>(null);
 	const space = useSpaceMembers()?.space.name;
-	const linkOnly = space ? `This links teammates only. To add the desk to ${space}, choose Add to ${space} in Devices.` : "This links teammates only. For direct access, choose Finish setup in Devices.";
+	const linkOnly = space ? `This links teammates only. To add the desk to ${space}, choose Add to ${space} in Space & Devices.` : "This links teammates only. For direct access, add it in Space & Devices.";
 
 	const viaLink = method === "link";
 	const invitation = link.trim();
@@ -107,7 +107,7 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 	};
 
 	return (
-		<SettingsPage title={finish ? (space ? `Add ${finish.name} to ${space}` : `Finish setup for ${finish.name}`) : onLinked ? "Join a Space" : "Add a desk"} back={back} scope={scope}>
+		<SettingsPage title={finish ? (space ? `Add ${finish.name} to ${space}` : `Add ${finish.name}`) : onLinked ? "Join a Space" : "Add a desk"} back={back} scope={scope}>
 			<form onSubmit={(event) => { event.preventDefault(); submit(); }}>
 				{code ? (
 					<Group title="Code">
@@ -115,10 +115,9 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 							title={<span className="set-code selectable">{spacedCode(code.code)}</span>}
 							detail="Confirm on the other desk"
 						/>
-						{code.deskId === undefined && (space ? <Footnote>{linkOnly}</Footnote> : <>
+						{code.deskId === undefined && (space ? <Footnote>{linkOnly}</Footnote> : (
 							<Footnote>{SPACE_JOIN_NOTICE}</Footnote>
-							<Footnote>For direct access, choose Finish setup in Devices.</Footnote>
-						</>)}
+						))}
 						{refusal && <Refusal message={refusal} />}
 					</Group>
 				) : (

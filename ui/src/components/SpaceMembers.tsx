@@ -467,21 +467,6 @@ export function SpaceMembers({
 }
 
 /**
- * The desks this computer linked and paired before the Space kept a member
- * list, made members together after the person has read what each is
- * granted: one desk is asked as any added desk is, several as one card. Where
- * a linked desk keeps the list already and this one has none, there is
- * nothing to agree to here, and the row says where this desk is added from.
- * Asked again whenever `standing` moves (who is in the Space, who is linked,
- * what this window can open), since any of those can end the offer or make
- * one.
- */
-/** Kept as a no-op stub until Phase 2B UI consolidation. */
-export function BringTogether(_props: { space: string; standing: string }) {
-	return null;
-}
-
-/**
  * A linked desk's name, being changed: what this computer's desk calls it
  * everywhere. Saved empty, it goes by its own name again. Enter saves, Esc
  * keeps the name it had.

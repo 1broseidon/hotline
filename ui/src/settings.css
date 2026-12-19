@@ -1109,22 +1109,6 @@
 	.set-callout > .set-row {
 		margin: 0 calc(-1 * var(--set-over));
 	}
-	/* The move review has no status glyph. Its words stay on the page
-	 * column, with equal space around the switch and action buttons. */
-	.set-callout.set-home {
-		margin-inline: calc(-2 * var(--set-over));
-		padding-inline: calc(2 * var(--set-over));
-	}
-	.set-home .set-foot {
-		overflow-wrap: anywhere;
-		color: var(--ink-2);
-	}
-	.set-home > .set-row:first-child {
-		padding-bottom: 0;
-	}
-	.set-home > .set-foot + .set-row {
-		margin-top: 8px;
-	}
 	.move-prompt {
 		display: block;
 		width: 100%;
@@ -1150,8 +1134,7 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	.move-review .set-row-detail[data-whole],
-	.set-home .set-row-name {
+	.move-review .set-row-detail[data-whole] {
 		overflow-wrap: anywhere;
 	}
 	.set-callout + .set-row::before,

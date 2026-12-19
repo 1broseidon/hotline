@@ -47,8 +47,9 @@ export type Desk = {
 	state?: DeskState;
 	/** Why a remote desk can't be reached from here, when the shell knows: its bridge would not start. */
 	error?: string;
-	/** The person said to keep this desk as it is rather than as a relay only (ADR 0006), so it is not offered again. */
-	relayDeclined?: boolean;
+	/** True when this desk is below the soft version floor (M2); the bridge stays open so the person can inspect and update it. */
+	outdated?: boolean;
+	needsUpdate?: boolean;
 };
 
 declare global {

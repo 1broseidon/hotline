@@ -6,7 +6,6 @@ import { useWorkAsks, type WorkAsk } from "../deskWork";
 import { activeDeskId } from "../desks";
 import { useSpaceDesks } from "../spaces";
 import type { TranscriptEvent } from "../generated/contract";
-import { type LinkAsk, useLinkAsks } from "../room";
 import { dmOf } from "../tape";
 import type { RosterEntry } from "../wire";
 import { type Ask, AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
@@ -17,19 +16,13 @@ import { WorkAskCard } from "./WorkAskCard";
 /**
  * One thing waiting on the person in the Needs you line: a card of the
  * open conversation, a teammate's ask from any conversation on any desk
- * the window shows, a linked desk's ask of one of those desks, or a
- * teammate on another desk asking to work on one of them.
+ * the window shows, or a teammate on another desk asking to work on one of them.
  */
-type Waiting = { key: string; ts: number } & ({ kind: "card"; ask: Ask } | { kind: "teammate"; ask: DeskAsk } | { kind: "desk"; ask: LinkAsk } | { kind: "work"; ask: WorkAsk });
+type Waiting = { key: string; ts: number } & ({ kind: "card"; ask: Ask } | { kind: "teammate"; ask: DeskAsk } | { kind: "work"; ask: WorkAsk });
 
 /** A teammate's ask to work on a desk, as the collapsed line says it. */
 function workAskLine(ask: WorkAsk): string {
 	return `${ask.ask.name} wants to work on another desk`;
-}
-
-/** A linked desk's ask, as the collapsed line says it. */
-function linkAskLine(ask: LinkAsk): string {
-	return `${ask.name} wants cross-desk communications`;
 }
 
 /** How long the keys stay dead under a card that slid into an answered one's place, or that changed under them. */
@@ -109,9 +102,6 @@ export function useNeedsYou({
 		[rosters, fullSeats, openDesk, personaId, desks],
 	);
 	const teammates = useDeskAsks(sources);
-	/* A linked desk's ask is a desk's own card, read from each full seat's room as it moves. */
-	const fullDesks = useMemo(() => desks.map((desk) => desk.id).filter((id) => fullSeats.has(id)), [desks, fullSeats]);
-	const linkAsks = useLinkAsks(fullDesks);
 	/* A teammate's ask to work on a desk is that desk's own card too, read from every desk in the Space this window may answer it on. */
 	const allDesks = useMemo(() => desks.map((desk) => desk.id), [desks]);
 	const workAsks = useWorkAsks(allDesks);
@@ -124,10 +114,9 @@ export function useNeedsYou({
 			[
 				...own.map((ask): Waiting => ({ kind: "card", key: ask.id, ts: ask.ts, ask })),
 				...teammates.map((ask): Waiting => ({ kind: "teammate", key: ask.key, ts: ask.event.ts, ask })),
-				...linkAsks.map((ask): Waiting => ({ kind: "desk", key: ask.key, ts: ask.ts, ask })),
 				...workShown.map((ask): Waiting => ({ kind: "work", key: ask.key, ts: ask.ts, ask })),
 			].sort((a, b) => a.ts - b.ts),
-		[own, teammates, linkAsks, workShown],
+		[own, teammates, workShown],
 	);
 
 	/* With nothing left waiting it closes, and does not open by itself for the next one. */
@@ -219,7 +208,7 @@ export function useNeedsYou({
 				<fieldset className="ask-hold" disabled={held} onClickCapture={held ? swallow : undefined}>
 					{shown.kind === "work" ? (
 						<WorkAskCard key={shown.key} ask={shown.ask} desk={targetName(shown.ask.on)} />
-					) : shown.kind === "desk" ? null : shown.kind === "teammate" ? (
+					) : shown.kind === "teammate" ? (
 						<TeammateAskCard
 							key={shown.key}
 							deskId={shown.ask.deskId}
@@ -253,7 +242,7 @@ export function useNeedsYou({
 								? `${waiting.length} things need you`
 								: shown !== null
 									? "Needs you"
-									: `Needs you · ${first.kind === "work" ? workAskLine(first.ask) : first.kind === "desk" ? linkAskLine(first.ask) : first.kind === "teammate" ? askLine(first.ask.event, ownerName) : askLine(first.ask, ownerName)}`,
+									: `Needs you · ${first.kind === "work" ? workAskLine(first.ask) : first.kind === "teammate" ? askLine(first.ask.event, ownerName) : askLine(first.ask, ownerName)}`,
 					},
 					sleeping: false as const,
 					open: shown !== null,

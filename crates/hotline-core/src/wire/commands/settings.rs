@@ -154,7 +154,7 @@ pub(super) fn update_settings(log: &Log, patch: Map<String, Value>) -> Result<Va
 }
 
 /// The ids of the room's tool sources, as settings hold them now.
-pub(super) fn server_ids(log: &Log) -> Vec<String> {
+fn server_ids(log: &Log) -> Vec<String> {
     room::settings(log)
         .get("mcpServers")
         .and_then(Value::as_array)

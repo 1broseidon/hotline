@@ -228,13 +228,8 @@ pub(crate) fn allowed_elsewhere(room: &[Value], caller: &str, target: &Persona) 
 /// what it reaches on the footing it stands on: the senders who hand it
 /// work unasked, that work reaching what was added too. Nothing when no
 /// Always is in force, or nothing grew.
-pub(crate) fn told(
-    room: &[Value],
-    previous: &Persona,
-    updated: &Persona,
-    servers: &[String],
-) -> Option<AlwaysTold> {
-    let grew = widened(previous, updated, servers)?;
+pub(crate) fn told(room: &[Value], previous: &Persona, updated: &Persona) -> Option<AlwaysTold> {
+    let grew = widened(previous, updated)?;
     let senders = senders_in_force(room, updated);
     (!senders.is_empty()).then_some(AlwaysTold { senders, grew })
 }
@@ -321,32 +316,12 @@ pub(crate) fn asked_again_words(
     )
 }
 
-/// The servers a policy grants out of those the desk has.
-fn granted<'a>(persona: &'a Persona, servers: &'a [String]) -> HashSet<&'a str> {
-    match persona.mcp_policy.mode {
-        PolicyMode::All => servers.iter().map(String::as_str).collect(),
-        PolicyMode::Some => persona
-            .mcp_policy
-            .server_ids
-            .iter()
-            .map(String::as_str)
-            .collect(),
-        PolicyMode::None => HashSet::new(),
-    }
-}
-
 /// Whether `updated` reaches more than `previous` did on the footing it
 /// stands on, and how: what the person is told of an Always in force
-/// ([`told`]). `servers` are the desk's MCP servers. Only what lets the
-/// teammate touch more counts; a
-/// narrowing, its goal or its model do not, and a move to another agent or
-/// Whole machine is a new footing, which suspends an Always rather than
-/// growing it.
-pub(crate) fn widened(
-    previous: &Persona,
-    updated: &Persona,
-    servers: &[String],
-) -> Option<AccessGrowth> {
+/// ([`told`]). A narrowing, its goal or its model do not count. A move
+/// to another agent or Whole machine is a new footing, which suspends
+/// an Always rather than growing it.
+pub(crate) fn widened(previous: &Persona, updated: &Persona) -> Option<AccessGrowth> {
     if updated.cwd != previous.cwd {
         return Some(AccessGrowth::Workspace);
     }
@@ -380,8 +355,20 @@ pub(crate) fn widened(
     {
         return Some(AccessGrowth::Secret);
     }
-    let had = granted(previous, servers);
-    if !granted(updated, servers).is_subset(&had) {
+    // All includes current and future Space gateways even on a desk
+    // without local servers. None and All may retain an inactive selection.
+    let had = &previous.mcp_policy;
+    let now = &updated.mcp_policy;
+    let servers_grew = match (had.mode, now.mode) {
+        (PolicyMode::All, _) | (_, PolicyMode::None) => false,
+        (_, PolicyMode::All) => true,
+        (PolicyMode::None, PolicyMode::Some) => !now.server_ids.is_empty(),
+        (PolicyMode::Some, PolicyMode::Some) => {
+            let selected: HashSet<_> = had.server_ids.iter().collect();
+            now.server_ids.iter().any(|id| !selected.contains(id))
+        }
+    };
+    if servers_grew {
         return Some(AccessGrowth::McpServer);
     }
     None

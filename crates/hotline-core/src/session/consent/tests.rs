@@ -40,16 +40,12 @@ fn bob() -> Persona {
     bob
 }
 
-fn servers() -> Vec<String> {
-    vec!["docs".into(), "mail".into()]
-}
-
 /// How Bob's access grew in `change`, if it did.
 fn after(change: impl FnOnce(&mut Persona)) -> Option<AccessGrowth> {
     let previous = bob();
     let mut updated = bob();
     change(&mut updated);
-    widened(&previous, &updated, &servers())
+    widened(&previous, &updated)
 }
 
 /// A change to Bob's record.
@@ -123,10 +119,41 @@ fn each_growth_of_the_recipients_access_on_its_footing_is_named() {
     let mut off = bob();
     off.computer.as_mut().unwrap().enabled = false;
     assert_eq!(
-        widened(&off, &bob(), &servers()),
+        widened(&off, &bob()),
         Some(AccessGrowth::Computer),
         "the computer turned on"
     );
+}
+
+#[test]
+fn always_warns_on_granting_all_without_local_servers_but_not_narrowing_to_a_shared_one() {
+    let log = scratch("shared-always");
+    let mut none = bob();
+    none.mcp_policy = McpPolicy {
+        mode: PolicyMode::None,
+        server_ids: vec![format!(
+            "space:studio:{}:12345678-1234-4123-8123-123456789abc",
+            "a".repeat(64)
+        )],
+    };
+    enrol(&log, &none);
+    grant(&log, "ada", "bob", "hotline").unwrap();
+    let before = log.load(&StreamId::Room);
+    let mut all = none.clone();
+    all.mcp_policy.mode = PolicyMode::All;
+    let mut selected = none.clone();
+    selected.mcp_policy.mode = PolicyMode::Some;
+    for (from, to) in [(&none, &all), (&none, &selected), (&selected, &all)] {
+        assert_eq!(
+            told(&before, from, to),
+            Some(AlwaysTold {
+                senders: vec!["ada".into()],
+                grew: AccessGrowth::McpServer,
+            })
+        );
+    }
+    assert_eq!(told(&before, &all, &selected), None);
+    assert_eq!(told(&before, &all, &all), None);
 }
 
 #[test]
@@ -209,7 +236,7 @@ fn growing_access_keeps_an_always_in_force_and_tells_who_hands_it_work() {
         let mut updated = previous.clone();
         change(&mut updated);
         assert_eq!(
-            told(&before, &previous, &updated, &servers()),
+            told(&before, &previous, &updated),
             Some(AlwaysTold {
                 senders: vec!["ada".into(), "cy".into()],
                 grew,
@@ -224,12 +251,7 @@ fn growing_access_keeps_an_always_in_force_and_tells_who_hands_it_work() {
         enrol(&quiet, &previous);
         grant(&quiet, "dee", "bob", "claude-acp").unwrap();
         assert_eq!(
-            told(
-                &quiet.load(&StreamId::Room),
-                &previous,
-                &updated,
-                &servers()
-            ),
+            told(&quiet.load(&StreamId::Room), &previous, &updated),
             None,
             "{what}: no Always in force, no line"
         );

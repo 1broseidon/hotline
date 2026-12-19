@@ -193,6 +193,16 @@ pub struct Grant {
     pub missing: Vec<String>,
 }
 
+impl Grant {
+    /// A selected Space gateway is absent from local settings but present
+    /// in the session. Only an exact id match clears a missing entry.
+    pub fn attach(&mut self, extra: Vec<McpServer>) {
+        self.missing
+            .retain(|id| !extra.iter().any(|server| &server.id == id));
+        self.servers.extend(extra);
+    }
+}
+
 pub fn validate_http_url(raw: &str) -> std::io::Result<()> {
     let url = url::Url::parse(raw)
         .map_err(|_| std::io::Error::other("Enter a full HTTP or HTTPS tool-source URL."))?;
@@ -1025,6 +1035,25 @@ mod tests {
         );
         assert_eq!(granted.servers.len(), 1);
         assert_eq!(granted.missing, ["gone"]);
+    }
+
+    #[test]
+    fn attaching_a_selected_gateway_clears_only_its_own_missing_entry() {
+        let shared = "space:studio:current:search";
+        let stale = "space:studio:previous:search";
+        let mut granted = grant(
+            &[named("docs", "Docs")],
+            &McpPolicy {
+                mode: PolicyMode::Some,
+                server_ids: vec!["docs".into(), shared.into(), stale.into(), "gone".into()],
+            },
+        );
+        granted.attach(vec![named(shared, "Search")]);
+        assert_eq!(granted.missing, [stale, "gone"]);
+        assert_eq!(
+            granted.servers,
+            [named("docs", "Docs"), named(shared, "Search")]
+        );
     }
 
     #[tokio::test]

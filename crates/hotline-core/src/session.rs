@@ -435,9 +435,9 @@ impl Agents for DeskAgents {
             &mcp::servers(&room::settings(&self.log)),
             &persona.mcp_policy,
         );
-        // The computer is not part of mcpPolicy: a teammate that asked for a
-        // machine gets it even on a policy of none.
-        grant.servers.extend(extra_mcp);
+        // The computer has its own grant. Space gateways have already
+        // passed the teammate's MCP policy before the session starts.
+        grant.attach(extra_mcp);
         let capability = tools.capability();
         if persona.backend_id == HOTLINE_BACKEND_ID {
             let driver = InProcess::new(

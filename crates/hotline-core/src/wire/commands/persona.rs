@@ -775,12 +775,7 @@ pub(super) fn update_persona(
     // consent, and the person, making this change, is told who hands the
     // teammate work unasked (`session/consent.rs`). A new agent or Whole
     // machine is a new footing, which suspends it until it asks once.
-    let told = consent::told(
-        &log.load(&StreamId::Room),
-        &previous,
-        &updated,
-        &super::settings::server_ids(log),
-    );
+    let told = consent::told(&log.load(&StreamId::Room), &previous, &updated);
     room::append_persona(log, &updated)?;
     if updated.avatar.is_none() {
         crate::session::avatar::remove_except(log.root(), id, None);

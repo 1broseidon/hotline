@@ -139,6 +139,11 @@ pub(super) trait Witness {
     fn steer(&mut self) -> bool {
         false
     }
+
+    /// Work threads can also take a line directly while awaiting an update.
+    fn person_joined(&self) -> bool {
+        false
+    }
 }
 
 /// One chunk of a message's words as they arrive.
@@ -208,6 +213,11 @@ pub(super) async fn drive_updates(
             } => continue,
             update = updates.recv() => update,
         };
+        // A work thread may have admitted the question while we slept. Even
+        // this first update can already be the answer.
+        if witness.person_joined() {
+            voice.heard_person();
+        }
         // Classify what the driver said before narration can change its kind.
         match &received {
             Some(Update::Message { kind, id, text }) => {

@@ -201,6 +201,32 @@ async fn a_line_handed_back_is_heard_without_the_working_mark() {
     assert!(!heard.contains(MID_TURN), "{heard}");
 }
 
+/// Even a driver already finishing normally may return a refused line
+/// after the person has pressed Stop. It must not restart the work.
+#[tokio::test]
+async fn stop_drops_a_line_the_driver_hands_back_at_the_end() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::new(vec![ends()])
+            .gated(gate.clone())
+            .steerable()
+            .on_cancel(vec![ends()]),
+    );
+    let room = room("main-steer-stop", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "Check files", None, None).await.unwrap();
+    until("a turn is open", || agents.prompts().len() == 1).await;
+    room.prompt("ada", "Keep going", None, None).await.unwrap();
+    until("the turn took the follow-up", || {
+        agents.steered().len() == 1
+    })
+    .await;
+    room.cancel("ada").unwrap();
+    gate.add_permits(2);
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(agents.prompts(), ["Check files"]);
+}
+
 /// A reaction is often the teammate's first act on the person's line, and
 /// the line's read receipt is written at that same moment: both rewrite the
 /// line, and neither drops the other's.

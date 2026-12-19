@@ -185,6 +185,53 @@ async fn parked_after(room: &Room, id: &str) {
     .await;
 }
 
+/// Steering a parked turn wakes the parent while its helper is still
+/// running. A second correction belongs in that same turn, in order.
+#[tokio::test]
+async fn a_question_and_a_correction_reach_the_parent_before_the_helper_returns() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::new(vec![
+            helper("h1"),
+            says("start", "One helper is checking."),
+            Update::Parked,
+            says("answer", "The helper is checking the new file."),
+            Update::Parked,
+            reports("h1"),
+            says("done", "Finished."),
+            ends(),
+        ])
+        .gated(gate.clone())
+        .consuming(),
+    );
+    let room = room("steer-helper-wait", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "Check files", None, None).await.unwrap();
+    gate.add_permits(3);
+    parked_after(&room, "start").await;
+    room.prompt("ada", "Which file?", None, None).await.unwrap();
+    room.prompt("ada", "Use the new file", None, None)
+        .await
+        .unwrap();
+    until("both messages arrived", || agents.steered().len() == 2).await;
+    let heard = agents.steered();
+    assert!(heard[0].starts_with("Which file?"));
+    assert!(heard[1].starts_with("Use the new file"));
+    until_awaiting(&room, "ada", false).await;
+    gate.add_permits(2);
+    parked_after(&room, "answer").await;
+    assert!(
+        tape(&room, "ada")
+            .iter()
+            .any(|e| e["id"] == "answer" && e["kind"] == "agent")
+    );
+    gate.add_permits(3);
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(agents.cancel_count(), 0);
+    assert_eq!(agents.prompts(), ["Check files"]);
+    assert_eq!(agents.steered(), heard);
+}
+
 /// A teammate that starts four helpers and waits on them, saying a line as
 /// some report, is one notification on the phone: nothing while the turn
 /// waits, and when it is over, its report. What it says after each wait is

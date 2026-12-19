@@ -72,6 +72,7 @@ use crate::driver::{CapabilityLease, Driver};
 use crate::log::StreamId;
 use crate::thread::{AgentBinding, Link, Opener, SIDE_IDLE_MS, ThreadState};
 pub(super) use brief::{OpenedBy, work_preamble};
+use input::Steered;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write;
@@ -131,7 +132,7 @@ pub(super) struct LiveSide {
     turns: Mutex<Turns<Line>>,
     /// Lines taken into the turn in flight ([`Turns::steer_into`]), until it
     /// ends: what its driver never used goes back to the queue as it was said.
-    steered: Mutex<Vec<Line>>,
+    steered: Mutex<Steered>,
     /// When the person last said something, or the teammate last finished.
     last_used: Mutex<i64>,
     /// The deliveries this agent has been handed, so that handing one over
@@ -454,7 +455,7 @@ impl Occupant for LiveSide {
             *lock(&self.request) = Some(request.request.clone());
             room.fold_carried(&self.id, &request.request);
         }
-        if let Some(id) = &line.said {
+        if let Some((id, _)) = &line.said {
             self.heard(room, id);
         }
         if let Some(id) = &line.delivery {
@@ -523,7 +524,6 @@ impl Occupant for LiveSide {
         let thread = self.thread();
         let mut line = held.line.take().expect("a turn is taken once");
         let driver = self.driver().expect("turns run only once the agent is up");
-        let steer = || room.steer_into_work(self);
         let work_for = line.return_for.clone().unwrap_or_else(|| {
             if line.said.is_some() && line.from.is_none() && line.request.is_none() {
                 return super::ownership::WorkFor::Person;
@@ -550,7 +550,7 @@ impl Occupant for LiveSide {
                     thread: &thread,
                     persona_id: &self.persona_id,
                     driver: driver.as_ref(),
-                    steer: Some(&steer),
+                    steer: Some(self),
                 },
                 line,
                 room.reach_of(&self.persona_id),
@@ -579,20 +579,22 @@ impl Occupant for LiveSide {
             }
             return Then::Stop;
         }
-        let cut = lock(&side.cut).take().filter(|_| cut_short(&driven));
         // Take back unconsumed input under the same queue lock as the
         // one-shot call offer, so it cannot be mistaken for a person's line.
         let mut turns = lock(&side.turns);
-        let mut steered = std::mem::take(&mut *lock(&side.steered));
+        let requested = lock(&side.cut).take();
+        let cut = requested.filter(|_| cut_short(&driven));
+        let mut steered = std::mem::take(&mut *lock(&side.steered)).lines;
         if let Some(driver) = side.driver() {
             let unconsumed = driver.take_unconsumed();
             // An Interrupt keeps what the person said into the turn it cut, and
             // so does a restart, for the next start.
-            let cancelled = cut != Some(Cut::Interrupt)
-                && !room.closing()
-                && driven.stop_reason.as_deref().is_some_and(|reason| {
-                    matches!(reason, "cancelled" | "canceled" | "aborted" | "revoked")
-                });
+            let cancelled = requested == Some(Cut::Stop)
+                || (cut != Some(Cut::Interrupt)
+                    && !room.closing()
+                    && driven.stop_reason.as_deref().is_some_and(|reason| {
+                        matches!(reason, "cancelled" | "canceled" | "aborted" | "revoked")
+                    }));
             let mut handed_back = Vec::new();
             // The overrun note is Hotline's, not the person's: an ACP agent
             // that refused it hands it back, and it is not said as a prompt.
@@ -604,10 +606,9 @@ impl Occupant for LiveSide {
                 // A line steered in goes back as it was said, with the request
                 // it carries; matched from the end, as the driver hands them
                 // back last first.
-                let line = match steered
-                    .iter()
-                    .rposition(|line| line.text == text && line.attachments == attachments)
-                {
+                let line = match steered.iter().rposition(|line| {
+                    line.steering_text() == text && line.attachments == attachments
+                }) {
                     Some(index) if steered[index].call_inbox => {
                         steered.remove(index);
                         continue;
@@ -1159,7 +1160,7 @@ impl Room {
             request: Mutex::new(None),
             cut: Mutex::new(None),
             steer: Mutex::new(Steer::None),
-            steered: Mutex::new(Vec::new()),
+            steered: Mutex::default(),
             backend_id: persona.backend_id.clone(),
             up: OnceLock::new(),
             capability: lease,
@@ -1755,6 +1756,8 @@ impl Room {
                 client_desk: client.as_ref().and_then(|c| c.desk.clone()),
             },
         );
+        let person =
+            super::marks::person(text, attachments.as_ref().is_some_and(|a| !a.is_empty()));
         let said = side.with_name_news(self, text);
         let said = match told {
             Some(told) => format!("{said}\n\n{told}"),
@@ -1785,7 +1788,7 @@ impl Room {
             Line {
                 call_inbox: false,
                 return_for: None,
-                said: Some(said_id),
+                said: Some((said_id, person)),
                 voice,
                 text: text.clone(),
                 attachments: attachments.unwrap_or_default(),

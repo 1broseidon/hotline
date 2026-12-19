@@ -342,16 +342,18 @@ impl Room {
         let Some(stream) = StreamId::of_thread(&self.work_thread(thread)) else {
             return Err(None);
         };
-        let read = self
+        let event = self
             .log
             .load(&stream)
-            .iter()
+            .into_iter()
             .rev()
             .find(|event| event["id"] == line.said.as_str())
-            .is_none_or(|event| event["receipt"] == "read");
-        if read {
-            return Err(None);
-        }
+            .filter(|event| event["receipt"] != "read")
+            .ok_or(None)?;
+        let person = super::marks::person(
+            event["text"].as_str().unwrap_or_default(),
+            !line.attachments.is_empty(),
+        );
         let _working = self.working().map_err(Some)?;
         self.resume_in_work(
             thread,
@@ -366,7 +368,7 @@ impl Room {
                 delivery: None,
                 wake: false,
                 steer: line.steer,
-                said: Some(line.said.clone()),
+                said: Some((line.said.clone(), person)),
             },
         )
         .await
@@ -383,7 +385,7 @@ fn thread_pending(side: &LiveSide, lines: Vec<Line>) -> Vec<PendingLine> {
         .filter_map(|line| {
             Some(PendingLine {
                 persona_id: side.teammate().to_string(),
-                said: line.said?,
+                said: line.said?.0,
                 text: line.text,
                 attachments: line.attachments,
                 steer: line.steer,

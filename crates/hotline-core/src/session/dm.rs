@@ -410,8 +410,14 @@ impl Occupant for Session {
             };
             handed_back.push(wire);
         }
-        {
+        // Stop also owns a refusal still on its way back from the driver.
+        // Under the queue lock, either we see Stop or its drain sees our lines.
+        let cut = {
             let mut turns = lock(&session.turns);
+            let cut = lock(&session.cut).take();
+            if cut == Some(super::exchanges::Cut::Stop) {
+                handed_back.clear();
+            }
             if room.closing() {
                 drop(turns);
                 // `handed_back` is last line first.
@@ -422,8 +428,8 @@ impl Occupant for Session {
                     turns.waiting.push_front(wire);
                 }
             }
-        }
-        let cut = lock(&session.cut).take();
+            cut
+        };
         let failed_wake = room.settle_inbox_offer(
             &session.persona_id,
             &held.offered,

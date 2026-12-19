@@ -3,6 +3,26 @@ use super::*;
 use crate::session::exchanges::steered_text;
 use hotline_voice::call_room::Handed;
 
+/// The lines the driver took, and whether one needs the turn's next words
+/// to be shown as chat. The person's line can arrive between any two updates.
+#[derive(Default)]
+pub(super) struct Steered {
+    pub(super) lines: Vec<Line>,
+    person_joined: bool,
+}
+
+impl LiveSide {
+    pub(in crate::session) fn take_person_joined(&self) -> bool {
+        std::mem::take(&mut lock(&self.steered).person_joined)
+    }
+}
+
+impl Line {
+    pub(super) fn steering_text(&self) -> String {
+        crate::session::marks::steered(&self.text, self.said.as_ref().map(|(_, kind)| *kind))
+    }
+}
+
 impl Room {
     pub(in crate::session) async fn wake_call_inbox(
         self: &Arc<Self>,
@@ -53,7 +73,7 @@ impl Room {
                 // Once attempted, even a refusal or unconsumed input is done.
                 // A colleague's question keeps its turn to itself.
                 if self.person_steers(&side) && driver.steer(line.text.clone(), Vec::new()) {
-                    lock(&side.steered).push(line);
+                    lock(&side.steered).lines.push(line);
                 }
                 return;
             }
@@ -298,26 +318,44 @@ impl Room {
         let Some(driver) = side.driver() else {
             return;
         };
-        let taken = lock(&side.turns).steer_into(
+        // Admission and recording the answer owed must be indivisible to
+        // both the next streamed word and the end of the turn. Handle any
+        // exchange outside the locks as it can wake another thread.
+        let mut turns = lock(&side.turns);
+        if turns.waiting.is_empty() {
+            return;
+        }
+        let mut steered = lock(&side.steered);
+        let taken = turns.steer_into(
             driver.as_ref(),
             |line| line.steer,
-            |line| (line.text.clone(), line.attachments.clone()),
+            |line| (line.steering_text(), line.attachments.clone()),
         );
-        for line in &taken {
-            if line.said.is_some() && line.from.is_none() && line.request.is_none() {
-                self.set_work_for(&side.thread, super::super::ownership::WorkFor::Person);
+        let person = taken.iter().any(|line| line.said.is_some());
+        steered.person_joined |= person;
+        let mut deliveries = Vec::new();
+        for line in taken {
+            if line.delivery.is_some() || line.request.is_some() {
+                deliveries.push((line.delivery.clone(), line.request.clone()));
             }
-            if let Some(id) = &line.delivery {
-                side.heard(self, id);
+            steered.lines.push(line);
+        }
+        drop(steered);
+        drop(turns);
+        if person {
+            self.set_work_for(&side.thread, super::super::ownership::WorkFor::Person);
+        }
+        for (delivery, request) in deliveries {
+            if let Some(id) = delivery {
+                side.heard(self, &id);
             }
-            if let Some(request) = &line.request
+            if let Some(request) = request
                 && self.begin_request(&request.request).is_ok()
             {
                 self.fold_carried(&side.id, &request.request);
-                *lock(&side.request) = Some(request.request.clone());
+                *lock(&side.request) = Some(request.request);
             }
         }
-        lock(&side.steered).extend(taken);
     }
 
     /// Whether the person's line in `side` may join its turn in flight: not

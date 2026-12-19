@@ -135,10 +135,9 @@ pub(super) struct Line {
     /// The line joins the turn in flight when its driver takes input mid-turn
     /// ([`Turns::steer_into`]), and waits behind it when it does not.
     pub steer: bool,
-    /// The person's line this is, by the id it was written under on the
-    /// thread's stream: read once its turn begins, and kept for the next start
-    /// when a restart finds it still waiting.
-    pub said: Option<String>,
+    /// The person's line by its stream id and kind. Classify before stamping
+    /// the time and other context, so an emoji alone stays a reaction.
+    pub said: Option<(String, super::marks::Person)>,
 }
 
 /// The exchange request a turn answers: a handoff, or a colleague's question.
@@ -161,7 +160,7 @@ pub(super) struct Seat<'a> {
     pub driver: &'a dyn Driver,
     /// Looks at the lines waiting behind the turn, between one update and the
     /// next, for a kind whose turns lines can steer.
-    pub steer: Option<&'a (dyn Fn() + Send + Sync)>,
+    pub steer: Option<&'a super::sides::LiveSide>,
 }
 
 /// What starts a turn: a line the driver is told, or the work the agent took
@@ -312,11 +311,17 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
 
     fn steer(&mut self) -> bool {
         if (self.open)()
-            && let Some(steer) = self.seat.steer
+            && let Some(side) = self.seat.steer
         {
-            steer();
+            self.threads.room.steer_into_work(side);
         }
         false
+    }
+
+    fn person_joined(&self) -> bool {
+        self.seat
+            .steer
+            .is_some_and(super::sides::LiveSide::take_person_joined)
     }
 
     fn write(&mut self, event: TranscriptEvent, _asked: bool) {

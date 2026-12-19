@@ -3,6 +3,7 @@ use crate::contract::{DeltaKind, SessionCheckpoint, StreamDelta};
 use crate::driver::rig::Said;
 use crate::driver::{MessageKind, Update};
 use crate::mcp::server::TeammateTools;
+use crate::session::marks::{MID_TURN, REACTION};
 use crate::session::tests::{Fake, Scripted, enrol, persona, scratch};
 use crate::test_support::until;
 use crate::thread::SIDE_IDLE_MS;
@@ -1621,7 +1622,10 @@ async fn a_persons_line_said_mid_turn_joins_the_turn_in_flight() {
     room.prompt_side(&id, "Make it 4 steps in all", None)
         .await
         .unwrap();
-    assert_eq!(agents.steered(), ["Make it 4 steps in all"]);
+    assert_eq!(
+        agents.steered(),
+        [format!("Make it 4 steps in all\n\n{MID_TURN}")]
+    );
     gate.add_permits(10);
     settled(&room, &id).await;
     assert_eq!(agents.prompts(), ["Do it in 5 steps"], "no second turn");
@@ -1632,6 +1636,91 @@ async fn a_persons_line_said_mid_turn_joins_the_turn_in_flight() {
             .all(|event| event["kind"] != "notice"),
         "nothing says it waits"
     );
+}
+
+/// A work thread can admit the question directly while the runner is
+/// waiting. Its very first update may already be the answer.
+#[tokio::test]
+async fn a_question_in_a_work_thread_is_answered_in_chat_before_the_next_tool() {
+    let gate = Arc::new(Semaphore::new(0));
+    let read = |id: &str| Update::ToolCall {
+        call_id: id.to_string(),
+        title: "Read the file".into(),
+        kind: "read".into(),
+    };
+    let agents = Fake::new(
+        Scripted::new(vec![
+            say("opening", "Checking."),
+            read("first"),
+            say("answer", "Two files remain."),
+            read("second"),
+            say("aside", "Looking at the logs."),
+            read("third"),
+            say("done", "Finished."),
+            turn(),
+        ])
+        .gated(gate.clone())
+        .consuming(),
+    );
+    let room = room("work-chat", agents.clone());
+    let id = room.start_side("ada", "Check files").await.unwrap().side_id;
+    gate.add_permits(2);
+    until("the first tool", || {
+        side_stream(&room, &id)
+            .iter()
+            .any(|event| event["kind"] == "tool")
+    })
+    .await;
+    room.prompt_side(&id, "How many left?", None).await.unwrap();
+    assert_eq!(agents.steered(), [format!("How many left?\n\n{MID_TURN}")]);
+    gate.add_permits(4);
+    until("the third tool", || {
+        side_stream(&room, &id)
+            .iter()
+            .filter(|event| event["kind"] == "tool")
+            .count()
+            >= 3
+    })
+    .await;
+    let events = side_stream(&room, &id);
+    assert!(
+        events
+            .iter()
+            .any(|event| event["id"] == "answer" && event["kind"] == "agent"),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["id"] == "aside" && event["kind"] == "thought"),
+        "{events:?}"
+    );
+    room.prompt_side(&id, "👍", None).await.unwrap();
+    assert_eq!(agents.steered()[1], format!("👍\n\n{REACTION}"));
+    gate.add_permits(2);
+    settled(&room, &id).await;
+    assert_eq!(agents.prompts(), ["Check files"]);
+}
+
+/// A refusal can be pending even when Stop races with a normal end.
+#[tokio::test]
+async fn stopping_a_work_thread_discards_a_refusal_returned_at_the_end() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::new(vec![turn()])
+            .gated(gate.clone())
+            .steerable()
+            .on_cancel(vec![turn()]),
+    );
+    let room = room("work-stop", agents.clone());
+    let id = room.start_side("ada", "Check files").await.unwrap().side_id;
+    until("a turn is open", || agents.prompts().len() == 1).await;
+    room.prompt_side(&id, "Keep going", None).await.unwrap();
+    assert_eq!(agents.steered().len(), 1);
+    room.cancel_side(&id).unwrap();
+    gate.add_permits(2);
+    settled(&room, &id).await;
+    assert_eq!(agents.prompts(), ["Check files"]);
 }
 
 /// An agent that cannot take a line mid-turn hears it when the turn ends,
@@ -1686,7 +1775,10 @@ async fn a_steered_line_the_agent_never_used_is_the_next_turn() {
     room.prompt_side(&id, "Use the other file", None)
         .await
         .unwrap();
-    assert_eq!(agents.steered(), ["Use the other file"]);
+    assert_eq!(
+        agents.steered(),
+        [format!("Use the other file\n\n{MID_TURN}")]
+    );
     gate.add_permits(10);
     until("the unused line runs next", || agents.prompts().len() == 2).await;
     assert_eq!(agents.prompts()[1], "Use the other file");
@@ -1787,7 +1879,10 @@ async fn a_line_steered_into_a_thread_turn_the_restart_cuts_is_kept() {
     room.prompt_side(&id, "Use the other file", None)
         .await
         .unwrap();
-    assert_eq!(agents.steered(), ["Use the other file"]);
+    assert_eq!(
+        agents.steered(),
+        [format!("Use the other file\n\n{MID_TURN}")]
+    );
 
     let stopped = room.stop_for_restart(Duration::ZERO).await;
     let kept = kept_for_next_start(&room);

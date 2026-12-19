@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { DeskLink, LinkInvited, LinkSpaces } from "./generated/contract";
 import { allDesks, LOCAL_DESK, wireFor } from "./desks";
+import { hasSpaceMembersPush, onSpaceMembersPush } from "./spaces";
 
 /**
  * The desks this computer's desk is linked with (ADR 0003), so their
@@ -51,6 +52,8 @@ function keepNames(next: DeskLink[]) {
 	for (const listener of nameListeners) listener();
 }
 let timer: ReturnType<typeof setInterval> | null = null;
+let stopConn: (() => void) | null = null;
+let stopPush: (() => void) | null = null;
 const EVERY_MS = 4000;
 
 /**
@@ -86,17 +89,45 @@ async function readDeskLinks(): Promise<void> {
 	}
 }
 
+function stopFallback() {
+	if (timer !== null) {
+		clearInterval(timer);
+		timer = null;
+	}
+}
+
+function stopPushWatch() {
+	stopPush?.();
+	stopPush = null;
+}
+
 function subscribe(listener: () => void) {
 	listeners.add(listener);
-	if (timer === null) {
-		void readDeskLinks();
-		timer = setInterval(() => void readDeskLinks(), EVERY_MS);
+	if (stopConn === null && stopPush === null && timer === null) {
+		const wire = local();
+		if (wire === null) {
+			void readDeskLinks();
+		} else {
+			stopConn = wire.onConnection((state) => {
+				if (state === "open" && hasSpaceMembersPush()) {
+					stopFallback();
+					void readDeskLinks();
+					if (stopPush === null) stopPush = onSpaceMembersPush(() => void readDeskLinks());
+				} else if (state === "open" || stopPush === null) {
+					stopPushWatch();
+					void readDeskLinks();
+					if (timer === null) timer = setInterval(() => void readDeskLinks(), EVERY_MS);
+				}
+			});
+		}
 	}
 	return () => {
 		listeners.delete(listener);
-		if (listeners.size === 0 && timer !== null) {
-			clearInterval(timer);
-			timer = null;
+		if (listeners.size === 0) {
+			stopConn?.();
+			stopConn = null;
+			stopPushWatch();
+			stopFallback();
 		}
 	};
 }

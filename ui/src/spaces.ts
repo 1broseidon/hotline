@@ -87,10 +87,16 @@ watchDesks(() => {
 		if (!now || now.key !== before.key || now.origin !== before.origin || now.token !== before.token || unavailable(now)) {
 			status.delete(before.id);
 			requests.delete(before.id);
-			if (before.id === LOCAL_DESK) publishList(null);
+			if (before.id === LOCAL_DESK) {
+				publishList(null);
+				rebindListWatch();
+			}
 		}
 	}
 	previous = desks;
+	if (listListeners.size + pushListeners.size > 0 && watchedLocal === null && desks.some((desk) => desk.id === LOCAL_DESK)) {
+		rebindListWatch();
+	}
 });
 
 function unavailable(desk: Desk) {
@@ -104,7 +110,7 @@ function validStatus(answer: Status | undefined): answer is Status {
 
 async function refresh(desk: Desk) {
 	if (unavailable(desk) || desk.state === "unreachable") return;
-	if (desk.id === LOCAL_DESK) void readMembers();
+	if (desk.id === LOCAL_DESK && stopListSub === null) void readMembers();
 	const request = Symbol();
 	requests.set(desk.id, request);
 	const answer = await wireFor(desk.id).command("spaces.status", {}).catch((error: unknown): typeof NEEDS_PAIRING | undefined =>
@@ -184,11 +190,91 @@ export function useSpaceWatch() {
 export type SpaceList = SpaceMembersAnswer;
 type ListedDesk = SpaceList["desks"][number];
 
+const SPACE_MEMBERS_PUSH = "spaceMembersPush";
+
 let list: SpaceList | null = null;
 let listRequest: symbol | null = null;
 let listTimer: ReturnType<typeof setInterval> | null = null;
+let stopListConn: (() => void) | null = null;
+let stopListSub: (() => void) | null = null;
+let watchedLocal: ReturnType<typeof wireFor> | null = null;
+let pushActive = false;
 const listListeners = new Set<() => void>();
+const pushListeners = new Set<() => void>();
 const LIST_EVERY_MS = 4000;
+
+/** Whether the local desk advertises `spaceMembersPush` on its current session. */
+export function hasSpaceMembersPush(): boolean {
+	return allDesks().some((desk) => desk.id === LOCAL_DESK) && wireFor(LOCAL_DESK).can(SPACE_MEMBERS_PUSH);
+}
+
+function stopListFallback() {
+	if (listTimer !== null) {
+		clearInterval(listTimer);
+		listTimer = null;
+	}
+}
+
+function stopListSubscription() {
+	stopListSub?.();
+	stopListSub = null;
+}
+
+function startListFallback() {
+	if (listTimer === null) {
+		void readMembers();
+		listTimer = setInterval(() => void readMembers(), LIST_EVERY_MS);
+	}
+}
+
+function tearDownListWatch() {
+	stopListConn?.();
+	stopListConn = null;
+	stopListSubscription();
+	stopListFallback();
+	watchedLocal = null;
+	pushActive = false;
+}
+
+function rebindListWatch() {
+	tearDownListWatch();
+	if (listListeners.size + pushListeners.size === 0) return;
+	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) return;
+	const wire = wireFor(LOCAL_DESK);
+	watchedLocal = wire;
+	stopListConn = wire.onConnection((state) => {
+		if (watchedLocal !== wire) return;
+		if (state === "open") {
+			if (wire.can(SPACE_MEMBERS_PUSH)) {
+				pushActive = true;
+				stopListFallback();
+				stopListSubscription();
+				// The core delivers one whole `SpaceMembersAnswer | null` object as `snapshot`.
+				stopListSub = wire.subscribe<SpaceList | null>({ view: "spaceMembers" }, {
+					snapshot: (answer) => {
+						applyList(answer);
+						for (const listener of pushListeners) listener();
+					},
+					event: () => {},
+					refused: () => {
+						if (watchedLocal !== wire) return;
+						pushActive = false;
+						stopListSubscription();
+						startListFallback();
+					},
+				});
+			} else {
+				pushActive = false;
+				stopListSubscription();
+				startListFallback();
+			}
+		} else {
+			stopListSubscription();
+			// Keep polling stopped once this wire advertised push; reconnect re-subscribes.
+			if (!pushActive) startListFallback();
+		}
+	});
+}
 
 /**
  * The id this window knows a listed desk by: its own desk is the local one.
@@ -257,6 +343,11 @@ function publishList(next: SpaceList | null) {
 	for (const listener of [...listListeners, ...listeners]) listener();
 }
 
+function applyList(answer: unknown) {
+	const here = validList(answer) ? answer.desks.find((desk) => desk.self) : undefined;
+	publishList(validList(answer) && here && memberKind(answer, here) === "desktop" ? answer : null);
+}
+
 /** Asks this computer's desk again. A refusal leaves what it last said; no list is null. */
 async function readMembers(): Promise<void> {
 	if (!allDesks().some((desk) => desk.id === LOCAL_DESK)) {
@@ -273,26 +364,32 @@ async function readMembers(): Promise<void> {
 		return;
 	}
 	if (listRequest !== request) return;
-	const here = validList(answer) ? answer.desks.find((desk) => desk.self) : undefined;
-	publishList(validList(answer) && here && memberKind(answer, here) === "desktop" ? answer : null);
+	applyList(answer);
 }
 
 function watchList(listener: () => void) {
 	listListeners.add(listener);
-	if (listTimer === null) {
-		void readMembers();
-		listTimer = setInterval(() => void readMembers(), LIST_EVERY_MS);
-	}
+	if (stopListConn === null) rebindListWatch();
 	return () => {
 		listListeners.delete(listener);
-		if (listListeners.size === 0 && listTimer !== null) {
-			clearInterval(listTimer);
-			listTimer = null;
-		}
+		if (listListeners.size + pushListeners.size === 0) tearDownListWatch();
 	};
 }
 
-/** The member list, asked for again every few seconds while something shows it. */
+/**
+ * Runs `listener` whenever the local desk pushes a `spaceMembers` snapshot,
+ * keeping the single shared subscription alive without polling.
+ */
+export function onSpaceMembersPush(listener: () => void): () => void {
+	pushListeners.add(listener);
+	if (stopListConn === null) rebindListWatch();
+	return () => {
+		pushListeners.delete(listener);
+		if (listListeners.size + pushListeners.size === 0) tearDownListWatch();
+	};
+}
+
+/** The member list, pushed over `spaceMembers` when supported or polled otherwise. */
 export function useSpaceMembers(): SpaceList | null {
 	return useSyncExternalStore(watchList, () => list, () => list);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { allDesks, type Desk, useDesks, wireFor } from "../desks";
-import { memberKind, memberSeat, type SpaceList, useSpaceDesks, useSpaceMembers } from "../spaces";
+import { hasSpaceMembersPush, memberKind, memberSeat, onSpaceMembersPush, type SpaceList, useSpaceDesks, useSpaceMembers } from "../spaces";
 import type { HomePlan, HomeStatus, MoveAction, ScheduledJob } from "../generated/contract";
 import { calendarWords } from "../jobRuns";
 import { durationText } from "../room";
@@ -75,9 +75,33 @@ export function PendingMove({ source, list }: { source: string; list: SpaceList 
 				if (current && answer && typeof answer !== "string" && "phase" in answer) setStatus(answer);
 			}, () => {});
 		};
-		const off = wire.onConnection((state) => { if (state === "open") check(); });
-		const timer = setInterval(check, 4000);
-		return () => { current = false; off(); clearInterval(timer); };
+		let timer: ReturnType<typeof setInterval> | null = null;
+		let stopPush: (() => void) | null = null;
+		const stopFallback = () => {
+			if (timer !== null) {
+				clearInterval(timer);
+				timer = null;
+			}
+		};
+		const stopPushWatch = () => {
+			stopPush?.();
+			stopPush = null;
+		};
+		const off = wire.onConnection((state) => {
+			if (state === "open") {
+				check();
+				if (hasSpaceMembersPush()) {
+					stopFallback();
+					if (stopPush === null) stopPush = onSpaceMembersPush(check);
+				} else {
+					stopPushWatch();
+					if (timer === null) timer = setInterval(check, 4000);
+				}
+			} else if (stopPush === null) {
+				if (timer === null) timer = setInterval(check, 4000);
+			}
+		});
+		return () => { current = false; off(); stopPushWatch(); stopFallback(); };
 	}, [source, busy, origin]);
 	if (!origin || !status || !pending(status) || !status.plan || status.plan.selection?.space !== list.space.id) return null;
 	const plan = status.plan;

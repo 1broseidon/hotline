@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, wireFor } from "../desks";
+import { hasSpaceMembersPush, onSpaceMembersPush } from "../spaces";
 import type { DeskTagChange, DeskTags, SpaceRelayStatus } from "../generated/contract";
 import { Footnote, Row, RowText, SwitchRow, TextKey } from "./settings/Rows";
 import { visibleWords } from "./deskWords";
@@ -60,13 +61,13 @@ export function useDeskTags(seats: [string, string][]) {
 	const local = values[LOCAL_DESK];
 	const relay = local?.relayId;
 	const status = local?.spaceRelay;
-	// The selected host knows which authenticated registrations are live.
-	// Never let a late poll overwrite a switch, a reconnect or a new Space.
+	// Refresh relay status on `spaceMembers` push when advertised; fall back to 5s polling on older desks.
+	// Never let a late read overwrite a switch, a reconnect or a new Space.
 	useEffect(() => {
 		if (!relay || busy) return;
 		let active = true;
 		let pending = false;
-		const timer = setInterval(async () => {
+		const refresh = async () => {
 			if (pending) return;
 			pending = true;
 			for (const id of new Set([LOCAL_DESK, relay])) {
@@ -78,7 +79,12 @@ export function useDeskTags(seats: [string, string][]) {
 				if (active && next && revisions.current.get(id) === rev) setValues((old) => old[id] ? { ...old, [id]: next } : old);
 			}
 			pending = false;
-		}, 5000);
+		};
+		if (hasSpaceMembersPush()) {
+			const stop = onSpaceMembersPush(() => void refresh());
+			return () => { active = false; stop(); };
+		}
+		const timer = setInterval(() => void refresh(), 5000);
 		return () => { active = false; clearInterval(timer); };
 	}, [busy, identity, relay]);
 	const setRelay = async (on: string, deskId: string, key: string, remove: boolean) => {

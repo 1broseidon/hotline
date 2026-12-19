@@ -1054,10 +1054,14 @@ choose_certificate() {
 # @agentclientprotocol/claude-agent-acp, asks for Node.js 22 or later.
 NODE_MAJOR=22
 
+service_path() {
+    sed -n 's/^Environment=PATH=//p' "$UNIT" | tail -n 1
+}
+
 # The major version of the node beside the first npx on the unit's PATH,
 # asked as the desk's user so nothing in their home runs as root.
 service_node() {
-    unit_path=$(sed -n 's/^Environment=PATH=//p' "$UNIT" | tail -n 1)
+    unit_path=$(service_path)
     old_ifs=$IFS
     IFS=:
     for dir in $unit_path; do
@@ -1119,7 +1123,10 @@ node_setup() {
     fi
     have=$(service_node)
     if [ -z "$have" ] || [ "$have" -lt "$NODE_MAJOR" ]; then
-        say "Node.js $packaged is installed, but the desk's PATH ($unit_path) finds ${have:+Node.js $have before it}${have:-no npx}. Change the PATH with: sudo systemctl edit hotline"
+        # service_node runs in a subshell. Read the unit here for the warning.
+        found="no npx"
+        [ -z "$have" ] || found="Node.js $have before it"
+        say "Node.js $packaged is installed, but the desk's PATH ($(service_path)) finds $found. To change the PATH, run sudo systemctl edit hotline"
     fi
 }
 

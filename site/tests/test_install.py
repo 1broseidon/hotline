@@ -1438,6 +1438,9 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*|Choose*) an
         self.assertNotIn("--add-service", out)
 
     def test_a_consent_nobody_could_answer_is_declined_and_only_enter_takes_its_default(self):
+        # Enter also accepts the Node.js prompt. Keep that path independent
+        # of the runner's package lists, just like the Node.js tests below.
+        self.stub("apt-cache", 'echo "  Candidate: 22.22.0+dfsg-1"')
         source = INSTALL.read_text()
         ask = source[source.index("ask() {"):source.index("has_tty() {")]
         typed = self.root / "typed"
@@ -1450,6 +1453,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*|Choose*) an
         self.assertIn(self.CONSENT.format(host="5.6.7.8"), out)
         self.assertIn(f"The server keeps its own certificate, {self.REFUSED}.\n", out)
         self.assert_own_certificate(out)
+        self.assertNotIn(self.NODE_INSTALL, self.actions())
         self.assertIn("To add it later, install Node.js", out)
         screen = (self.root / "screen").read_text()
         self.assertIn("Choose 1, 2 or 3 [1]: Get the certificate from Let's Encrypt? y/n [y]: ", screen)
@@ -1460,6 +1464,7 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*|Choose*) an
         typed.write_text("y")
         out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
         self.assert_own_certificate(out)
+        self.assertNotIn(self.NODE_INSTALL, self.actions())
         # Enter on purpose takes the default, yes.
         self.unit.unlink()
         self.binary.unlink()
@@ -1467,6 +1472,9 @@ ask() { echo "PROMPT $1 [$2]" >>"$LOG"; case "$1" in Listen*|Phones*|Choose*) an
         typed.write_text("\n")
         out = self.server_run(self.BUILTIN, before=before, version=self.CLEARS, yes=False)
         self.assert_builtin(out, "10.0.0.5:443", "https://5.6.7.8")
+        self.assertIn(self.NODE_INSTALL, self.actions())
+        self.assertIn("finds no npx", out)
+        self.assertTrue(any("systemctl restart hotline" in a for a in self.actions()))
 
     def test_an_installed_server_moves_to_the_server_itself_only_when_asked_and_keeps_it(self):
         self.certbot()

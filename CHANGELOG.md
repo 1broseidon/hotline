@@ -51,6 +51,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Fixed
 
+- The server installer can finish and explain how to fix the service’s PATH if Node.js was installed but the service still cannot find it.
 - Answers to side questions appear in work threads. Stop takes precedence over a late refusal of a correction.
 - A change to the Relay cannot undo a separate decision to turn communications off. Conflicting Relay choices at the same revision resolve to a cleared Relay so phones can receive later removals.
 - Desk admission and revocation run in order. A shared MCP grant for selected servers stays bound to the desk that offered them.

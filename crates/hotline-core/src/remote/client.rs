@@ -186,6 +186,37 @@ impl Client {
         Some(URL_SAFE_NO_PAD.encode(dh.pubkey()))
     }
 
+    /// Computes `(window_pub, proof)` proving possession of the X25519 window
+    /// private key paired with `desk_key`, domain-separated to this Space and
+    /// link pair so neither side can replay or spoof an owner grant.
+    pub(super) fn window_promote_proof(
+        &self,
+        desk_key: &str,
+        space_id: &str,
+        my_key: &str,
+        my_desk_id: &str,
+        peer_desk_id: &str,
+    ) -> Option<(String, String)> {
+        use snow::resolvers::CryptoResolver;
+        let desk = decode_key(desk_key).ok()?;
+        let bytes = self.store.get(&identity_slot(desk_key)).ok()??;
+        let identity = read_identity(&bytes, &desk).ok()?;
+        let mut dh =
+            snow::resolvers::DefaultResolver.resolve_dh(&snow::params::DHChoice::Curve25519)?;
+        dh.set(&identity.private);
+        let window_pub = URL_SAFE_NO_PAD.encode(dh.pubkey());
+        let shared = x25519_shared(&identity.private, &desk)?;
+        let proof = promote_proof_digest(
+            &shared,
+            space_id,
+            my_key,
+            desk_key,
+            my_desk_id,
+            peer_desk_id,
+        );
+        Some((window_pub, proof))
+    }
+
     /// Finish setup for an existing teammate link. The invitation carries a
     /// Noise key but no desk id. Check the link's pin before touching the
     /// key store or spending the invitation, then check the sealed reply's
@@ -894,12 +925,50 @@ fn read_identity(bytes: &[u8], desk: &[u8; 32]) -> Result<Identity, String> {
     }
     Ok(identity)
 }
-fn decode_key(key: &str) -> Result<[u8; 32], String> {
+pub(super) fn decode_key(key: &str) -> Result<[u8; 32], String> {
     URL_SAFE_NO_PAD
         .decode(key)
         .ok()
         .and_then(|k| k.try_into().ok())
         .ok_or("Invalid desk identity key.".into())
+}
+
+pub(super) fn x25519_shared(private: &[u8; 32], remote_pub: &[u8; 32]) -> Option<[u8; 32]> {
+    use snow::resolvers::CryptoResolver;
+    let mut dh =
+        snow::resolvers::DefaultResolver.resolve_dh(&snow::params::DHChoice::Curve25519)?;
+    dh.set(private);
+    let mut shared = [0u8; 32];
+    dh.dh(remote_pub, &mut shared).ok()?;
+    if shared.iter().all(|byte| *byte == 0) {
+        return None;
+    }
+    Some(shared)
+}
+
+pub(super) fn promote_proof_digest(
+    shared: &[u8; 32],
+    space_id: &str,
+    prover_key: &str,
+    target_key: &str,
+    prover_desk_id: &str,
+    target_desk_id: &str,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"hotline-space-auto-promote-v1\0");
+    hasher.update(shared);
+    for part in [
+        space_id,
+        prover_key,
+        target_key,
+        prover_desk_id,
+        target_desk_id,
+    ] {
+        hasher.update(b"\0");
+        hasher.update(part.as_bytes());
+    }
+    hex::encode(hasher.finalize())
 }
 /// What of `reach`, where the linked desk `desk_id` says it can be dialled
 /// back, this desk may dial (security review R1): checked as it arrives and

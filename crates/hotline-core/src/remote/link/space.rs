@@ -103,10 +103,11 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
         return Err(CLOSED.into());
     }
     let here = spaces::stored(log)?;
+    let confirmed = record.confirmed_in(here.as_ref());
     if let Some(error) = record.space_error(here.as_ref()) {
         return Err(error.into());
     }
-    let offer = || json!({"space": here, "members": true});
+    let offer = || json!({"space": here, "members": true, "membersV2": true});
     let frame = if let Some(frame) = first {
         frame
     } else {
@@ -114,6 +115,7 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
         read(channel, PRELUDE_MAX).await?
     };
     let speaks_members = frame["members"] == true;
+    let speaks_members_v2 = frame["membersV2"] == true;
     let there: Option<Space> =
         serde_json::from_value(frame.get("space").ok_or(INVALID)?.clone()).map_err(|_| INVALID)?;
     if !dialled {
@@ -146,7 +148,18 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     // A list is larger than anything said so far; nothing is half-read here.
     let mut channel = sealed.limited(FRAME_MAX);
     let root = if speaks_members {
-        membership::settle(remote, &mut channel, desk_id, key, &space, pairing, ended).await?
+        membership::settle(
+            remote,
+            &mut channel,
+            desk_id,
+            key,
+            &space,
+            pairing,
+            confirmed,
+            speaks_members_v2,
+            ended,
+        )
+        .await?
     } else {
         None
     };

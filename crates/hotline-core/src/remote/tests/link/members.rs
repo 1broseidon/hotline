@@ -1334,4 +1334,83 @@ async fn a_new_server_switches_only_on_review_then_joins_over_the_owner_link() {
     .await;
     assert_eq!(crate::spaces::stored(&node.log).unwrap(), Some(space));
 }
+
+#[tokio::test]
+async fn chosen_link_and_untyped_legacy_grant_do_not_auto_promote() {
+    let studio = desk("ada", "Ada").await;
+    let powerhouse = server("bob", "Bob").await;
+    let space = crate::spaces::rename(&studio.log, "DFAM").unwrap();
+    crate::spaces::join(&powerhouse.log, &space).unwrap();
+    connect(&studio, &powerhouse).await;
+    let (s, p) = (id(&studio), id(&powerhouse));
+
+    // A `Chosen` (not `Bound`) link with a saved pairing in `desks.json`
+    // must NOT auto-promote.
+    for (here, there, dials) in [(&studio, &powerhouse, true), (&powerhouse, &studio, false)] {
+        let key = desk_key(there);
+        linked::save(
+            &here.log,
+            &linked::Record {
+                space: Some(linked::SpaceBinding::Chosen {
+                    id: space.id.clone(),
+                }),
+                ..link_record(&id(there), dials, Some(key), None)
+            },
+        )
+        .unwrap();
+    }
+    studio.remote.restore_links();
+    powerhouse.remote.restore_links();
+    until("the chosen link opens", || {
+        studio.room.links().is_open(&p) && powerhouse.room.links().is_open(&s)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(members_of(&studio).is_none());
+    assert!(members_of(&powerhouse).is_none());
+
+    // Downgrading the owner grant on Powerhouse to untyped legacy (`kind: None`)
+    // on a `Bound` link must also NOT auto-promote.
+    for (here, there, dials) in [(&studio, &powerhouse, true), (&powerhouse, &studio, false)] {
+        let key = desk_key(there);
+        linked::save(
+            &here.log,
+            &linked::Record {
+                space: Some(linked::SpaceBinding::Bound {
+                    id: space.id.clone(),
+                    key: key.clone(),
+                }),
+                ..link_record(&id(there), dials, Some(key), None)
+            },
+        )
+        .unwrap();
+    }
+    for grant in &mut lock(&powerhouse.remote.state).saved.grants {
+        if grant.device.role == DeviceRole::Owner {
+            grant.device.kind = None;
+        }
+    }
+    studio.room.links().reopen(&p);
+    until("the bound link reopens with untyped grant", || {
+        studio.room.links().is_open(&p) && powerhouse.room.links().is_open(&s)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(members_of(&studio).is_none());
+    assert!(members_of(&powerhouse).is_none());
+
+    // Restoring `PairKind::Desktop` allows auto-promotion with X25519 proof.
+    for grant in &mut lock(&powerhouse.remote.state).saved.grants {
+        if grant.device.role == DeviceRole::Owner {
+            grant.device.kind = Some(PairKind::Desktop);
+        }
+    }
+    studio.room.links().reopen(&p);
+    until("typed desktop grant with valid X25519 proof auto-promotes", || {
+        let both = keys(&[&studio, &powerhouse]);
+        members_of(&studio) == both && members_of(&powerhouse) == both
+    })
+    .await;
+}
+
 mod relay_space;

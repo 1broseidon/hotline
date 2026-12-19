@@ -153,6 +153,75 @@ async fn removing_a_tool_source_takes_it_out_of_every_grant() {
     assert_eq!(granted(&log), [] as [String; 0]);
 }
 
+#[tokio::test]
+async fn saving_mcp_servers_keeps_selected_space_tool_ids_and_prunes_ghosts() {
+    let quiet = Arc::new(Quiet::new());
+    let (root, log, port) = door_with("keep-space-tools", quiet);
+    let prefixed_uuid = uuid::Uuid::new_v4().to_string();
+    let prefixed_id = format!("space-{prefixed_uuid}");
+    let raw_heard_id = uuid::Uuid::new_v4().to_string();
+    let heard = json!({
+        "root": "root-1",
+        "hosts": {
+            "studio": {
+                "key": "studio-key",
+                "admission": "studio-1",
+                "name": "Studio",
+                "revision": 1,
+                "servers": [{
+                    "id": raw_heard_id,
+                    "name": "Search",
+                    "revision": 1,
+                    "state": "ready",
+                    "granted": [],
+                }],
+                "tools": {},
+            }
+        }
+    });
+    crate::credentials::atomic_write(
+        &root.join("space-tools-heard.json"),
+        &serde_json::to_vec(&heard).unwrap(),
+    )
+    .unwrap();
+    log.append(
+        &StreamId::Room,
+        &json!({ "kind": "setting", "id": "mcpServers", "value": [
+            { "id": "prism", "type": "http", "name": "Prism", "url": "http://127.0.0.1:9086/mcp" },
+        ] }),
+    )
+    .unwrap();
+    let mut socket = desk(port).await;
+    let ada = create(&mut socket, 1, "Ada").await;
+    let ada_id = ada["id"].as_str().unwrap().to_string();
+    ask(
+        &mut socket,
+        json!({ "id": 2, "cmd": "persona.update", "params": { "id": ada_id, "patch": {
+            "mcpPolicy": {
+                "mode": "some",
+                "serverIds": ["prism", "ghost", prefixed_id, raw_heard_id],
+            },
+        } } }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 2).await["ok"], true);
+    ask(
+        &mut socket,
+        json!({ "id": 3, "cmd": "settings.update", "params": { "patch": { "mcpServers": [] } } }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 3).await["ok"], true);
+    // Reload from disk to confirm the retained ids persisted.
+    let reloaded = Log::open(&root);
+    let policy = room::roster(&reloaded)
+        .into_iter()
+        .find(|persona| persona.id == ada_id)
+        .unwrap()
+        .mcp_policy;
+    assert_eq!(policy.mode, crate::contract::PolicyMode::Some);
+    assert_eq!(policy.server_ids, [prefixed_id, raw_heard_id]);
+}
+
 /// A server that no longer exists is settled, not an error, even when a
 /// policy still names its id: its missing rows leave the ledger the last
 /// start published. A server that exists and failed, and the computer, stay.

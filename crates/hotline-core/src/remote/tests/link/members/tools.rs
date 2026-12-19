@@ -262,14 +262,8 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
         .raw(&t.beastie, "space", json!({"action": "catalog"}))
         .await
         .unwrap();
-    // Rolling-upgrade compatibility: Beta 5-8 peers still read Offer.granted.
-    let granted: Vec<&str> = catalog["result"]["servers"][0]["granted"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert_eq!(granted, ["cleo"]);
+    // Never project peer rosters into Offer.granted.
+    assert_eq!(catalog["result"]["servers"][0]["granted"], json!([]));
     let revision = catalog["result"]["servers"][0]["revision"]
         .as_u64()
         .unwrap();
@@ -420,14 +414,8 @@ async fn a_removed_desk_loses_its_teammates_grants_for_good() {
         .raw(&t.beastie, "space", json!({"action": "catalog"}))
         .await
         .unwrap();
-    // Rolling-upgrade compatibility: Beta 5-8 peers still read Offer.granted.
-    let granted: Vec<&str> = catalog["result"]["servers"][0]["granted"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert_eq!(granted, ["cleo"]);
+    // Never project peer rosters into Offer.granted.
+    assert_eq!(catalog["result"]["servers"][0]["granted"], json!([]));
     let revision = catalog["result"]["servers"][0]["revision"]
         .as_u64()
         .unwrap();
@@ -508,4 +496,132 @@ async fn a_space_at_rest_writes_nothing_about_shared_servers() {
     assert!(before[2][0].is_some(), "Beastie kept what it heard");
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(desks.map(written), before);
+}
+
+fn beta8_features() -> Vec<String> {
+    linked::FEATURES
+        .iter()
+        .copied()
+        .filter(|feature| *feature != linked::SPACE_MCP_POLICY)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn legacy_space_tools_book_is_disabled_on_upgrade_for_all_peers() {
+    let t = Trial::new().await;
+    let standing = t.studio.remote.membership().unwrap();
+    let here = standing.1.trusts(&standing.2).unwrap().clone();
+    let legacy_id = Uuid::new_v4().to_string();
+    let legacy = json!({
+        "revision": 5,
+        "shared": [{
+            "id": legacy_id,
+            "server": "search",
+            "name": "Search",
+            "revision": 4,
+            "fingerprint": "stale",
+            "space": standing.0.id,
+            "root": standing.1.root(),
+            "admission": here.admission,
+        }],
+        "grants": [{
+            "id": "g-alice",
+            "tool": legacy_id,
+            "desk_id": id(&t.beastie),
+            "persona_id": "alice",
+            "name": "Alice",
+            "desk_name": "Beastie",
+        }],
+    });
+    fs::write(
+        t.studio.root.path().join("space-tools.json"),
+        serde_json::to_vec(&legacy).unwrap(),
+    )
+    .unwrap();
+
+    // Settling drops the legacy share and advances the revision so neither a
+    // Beta 9 peer nor a Beta 8 peer inherits access to it.
+    let studio_view = Trial::view(&t.studio).await;
+    assert!(studio_view.local[0].id.is_none());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(t.studio.root.path().join("space-tools.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["revision"], 6);
+    assert_eq!(saved["shared"], json!([]));
+
+    let catalog = t
+        .raw(&t.beastie, "space", json!({"action": "catalog"}))
+        .await
+        .unwrap();
+    assert_eq!(catalog["result"]["servers"], json!([]));
+    let call = json!({"action": "call", "server": legacy_id, "revision": 4,
+        "tool": "shout", "arguments": {"text": "legacy"}});
+    assert_eq!(refused(t.raw(&t.beastie, "cleo", call.clone()).await), DENIED);
+
+    let links = t.studio.room.links();
+    let roster = links.roster(&id(&t.powerhouse)).unwrap_or_default();
+    let comms = links.theirs(&id(&t.powerhouse));
+    links.set_roster(&id(&t.powerhouse), roster, beta8_features(), comms);
+    let beta8_catalog = t
+        .raw(&t.powerhouse, "space", json!({"action": "catalog"}))
+        .await
+        .unwrap();
+    assert_eq!(beta8_catalog["result"]["servers"], json!([]));
+    assert_eq!(refused(t.raw(&t.powerhouse, "bob", call).await), DENIED);
+    assert_eq!(t.ran(), [] as [String; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn space_mcp_v2_enforces_peer_capability_and_selected_local_policy() {
+    let t = Trial::with(PolicyMode::Some).await;
+    let shared = t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+
+    // A Beta 8 peer (without space-mcp-v2) gets an empty catalog and DENIED on
+    // list and call.
+    let links = t.studio.room.links();
+    let roster = links.roster(&id(&t.powerhouse)).unwrap_or_default();
+    let comms = links.theirs(&id(&t.powerhouse));
+    links.set_roster(&id(&t.powerhouse), roster, beta8_features(), comms);
+    let beta8_catalog = t
+        .raw(&t.powerhouse, "space", json!({"action": "catalog"}))
+        .await
+        .unwrap();
+    assert_eq!(beta8_catalog["result"]["servers"], json!([]));
+    let list = json!({"action": "list", "server": shared, "revision": 1});
+    assert_eq!(refused(t.raw(&t.powerhouse, "bob", list).await), DENIED);
+    let call = json!({"action": "call", "server": shared, "revision": 1,
+        "tool": "shout", "arguments": {"text": "beta8"}});
+    assert_eq!(refused(t.raw(&t.powerhouse, "bob", call).await), DENIED);
+    assert_eq!(t.ran(), [] as [String; 0]);
+
+    // PolicyMode::Some with unselected id excludes the shared server.
+    t.beastie.room.start("cleo").await.unwrap();
+    assert!(
+        t.cleo
+            .latest_mcps()
+            .iter()
+            .all(|server| server.name != "Search")
+    );
+
+    // Selecting the shared server id (raw UUID or space-<uuid>) exposes it.
+    let mut cleo = crate::room::roster(&t.beastie.log)
+        .into_iter()
+        .find(|p| p.id == "cleo")
+        .unwrap();
+    cleo.mcp_policy.server_ids = vec![shared.clone()];
+    crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
+    t.beastie.room.reattach("cleo").await.unwrap();
+    let door = t.door().await;
+    assert_eq!(said(&shout(&door, "selected").await), "SELECTED");
+    door.cancel().await.unwrap();
+
+    cleo.mcp_policy.server_ids = vec![format!("space-{shared}")];
+    crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
+    t.beastie.room.reattach("cleo").await.unwrap();
+    let door = t.door().await;
+    assert_eq!(said(&shout(&door, "prefixed").await), "PREFIXED");
+    assert_eq!(t.ran(), ["selected", "prefixed"]);
+    door.cancel().await.unwrap();
 }

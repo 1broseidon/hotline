@@ -64,6 +64,7 @@ pub const FEATURES: &[&str] = &[
     SPACE_SCREEN,
     SPACE_ANSWER,
     SPACE_MCP,
+    SPACE_MCP_POLICY,
     DESK_WORK,
     SPACE_ROOM,
     DESK_REACH,
@@ -87,6 +88,10 @@ pub const SPACE_ROOM: &str = "space-room-v1";
 /// granted teammate may list, and calls. Separate from desk projects and
 /// Space computers, and it too advertises no grant.
 pub const SPACE_MCP: &str = "space-mcp-v1";
+/// Enforces local `mcpPolicy` for Space-shared MCP servers before exposing
+/// them to teammates. Hosts share catalogs and accept calls only from peers
+/// advertising this capability, never projecting peer rosters into `granted`.
+pub const SPACE_MCP_POLICY: &str = "space-mcp-v2";
 
 /// Understands a teammate on another desk working on this one with the
 /// seven tools of the desk's own loop: `tools/call` with a tool's name and

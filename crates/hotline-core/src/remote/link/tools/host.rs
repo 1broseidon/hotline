@@ -96,21 +96,23 @@ impl Remote {
     ) -> Result<Catalog, String> {
         let standing = self.tool_standing().ok_or(DENIED)?;
         let book = self.settle_tools()?;
-        let servers = self.local_servers()?;
-        let granted: Vec<String> = self
+        let takes_policy = self
             .link_registry()
             .ok()
-            .and_then(|links| links.roster(desk))
-            .map(|rows| {
-                rows.into_iter()
-                    .filter(|row| crate::paths::valid_persona_id(&row.persona_id))
-                    .map(|row| row.persona_id)
-                    .take(super::seen::MOST_GRANTED)
-                    .collect()
-            })
-            .unwrap_or_default();
+            .is_some_and(|links| links.takes(desk, linked::SPACE_MCP_POLICY) == Some(true));
+        if !takes_policy {
+            return Ok(Catalog {
+                revision: book.revision,
+                servers: Vec::new(),
+            });
+        }
+        let servers = self.local_servers()?;
         let mut offers = Vec::new();
-        for share in book.shared.iter().filter(|s| standing.holds(s)) {
+        for share in book
+            .shared
+            .iter()
+            .filter(|s| standing.holds(s) && s.scope == ShareScope::Space)
+        {
             let Some((server, _)) = servers.iter().find(|(s, _)| s.id == share.server) else {
                 continue;
             };
@@ -119,7 +121,7 @@ impl Remote {
                 name: share.name.clone(),
                 revision: share.revision,
                 state: self.host_state(server).await,
-                granted: granted.clone(),
+                granted: Vec::new(),
             });
         }
         Ok(Catalog {
@@ -128,15 +130,23 @@ impl Remote {
         })
     }
 
-    /// Checks that `server` is currently shared with the Space at `revision`.
-    /// Each teammate's own desk enforces its local `mcpPolicy`.
-    fn granted(&self, _who: &Teammate, server: &str, revision: u64) -> Result<Shared, String> {
+    /// Checks that `server` is currently shared Space-wide at `revision` and
+    /// that the asking desk advertises `space-mcp-v2`. Each teammate's own
+    /// desk enforces its local `mcpPolicy`.
+    fn granted(&self, who: &Teammate, server: &str, revision: u64) -> Result<Shared, String> {
         let standing = self.tool_standing().ok_or(DENIED)?;
+        let takes_policy = self
+            .link_registry()
+            .ok()
+            .is_some_and(|links| links.takes(&who.desk, linked::SPACE_MCP_POLICY) == Some(true));
+        if !takes_policy {
+            return Err(DENIED.into());
+        }
         let book = self.settle_tools()?;
         let share = book
             .shared
             .into_iter()
-            .find(|s| s.id == server && standing.holds(s))
+            .find(|s| s.id == server && standing.holds(s) && s.scope == ShareScope::Space)
             .ok_or(DENIED)?;
         if share.revision != revision {
             return Err(STALE.into());

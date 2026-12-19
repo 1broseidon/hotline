@@ -164,19 +164,45 @@ pub(super) fn server_ids(log: &Log) -> Vec<String> {
         .collect()
 }
 
+/// Space-shared offer UUIDs currently recorded on this desk.
+fn heard_space_tool_ids(root: &std::path::Path) -> std::collections::HashSet<String> {
+    let Ok(file) = crate::credentials::private_read(&root.join("space-tools-heard.json")) else {
+        return std::collections::HashSet::new();
+    };
+    let Ok(value) = serde_json::from_reader::<_, Value>(file) else {
+        return std::collections::HashSet::new();
+    };
+    value["hosts"]
+        .as_object()
+        .into_iter()
+        .flat_map(|hosts| hosts.values())
+        .filter_map(|host| host["servers"].as_array())
+        .flatten()
+        .filter_map(|offer| offer["id"].as_str())
+        .filter(|id| crate::hands::uuid(id))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_space_tool_id(heard: &std::collections::HashSet<String>, id: &str) -> bool {
+    id.strip_prefix("space-").is_some_and(crate::hands::uuid) || heard.contains(id)
+}
+
 /// A tool source removed from settings leaves every teammate's grant with
 /// it. Removing it was the decision; a policy still naming it would only be
 /// a warning that it is gone, on every teammate that ever had it. Each save
 /// of the list settles every grant against it, so one left behind by an
-/// older build goes too.
+/// older build goes too. Space-shared MCP server ids are kept so saving
+/// local servers never strips a teammate's Selected Space tools.
 fn forget_removed_servers(log: &Log) -> Result<(), String> {
     let servers = server_ids(log);
+    let heard = heard_space_tool_ids(log.root());
     for mut persona in room::roster(log) {
         let granted = persona.mcp_policy.server_ids.len();
         persona
             .mcp_policy
             .server_ids
-            .retain(|id| servers.contains(id));
+            .retain(|id| servers.contains(id) || is_space_tool_id(&heard, id));
         if persona.mcp_policy.server_ids.len() != granted {
             persona.updated_at = now();
             room::append_persona(log, &persona)?;

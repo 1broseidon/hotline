@@ -23,7 +23,7 @@ fn standing() -> Standing {
 }
 
 #[test]
-fn a_legacy_book_with_grants_loads_cleanly_and_keeps_shared_servers() {
+fn a_legacy_book_with_grants_loads_as_legacy_scope() {
     let dir = tempfile::tempdir().unwrap();
     let id = Uuid::new_v4().to_string();
     let legacy = json!({
@@ -60,6 +60,7 @@ fn a_legacy_book_with_grants_loads_cleanly_and_keeps_shared_servers() {
     assert_eq!(book.revision, 3);
     assert_eq!(book.shared.len(), 1);
     assert_eq!(book.shared[0].server, "search");
+    assert_eq!(book.shared[0].scope, ShareScope::Legacy);
 }
 
 #[test]
@@ -74,6 +75,7 @@ fn a_share_counts_only_under_the_space_and_admission_it_was_made_in() {
         space: "dfam".into(),
         root: "root".into(),
         admission: "beastie-1".into(),
+        scope: ShareScope::Space,
     };
     assert!(now.holds(&share));
     for change in [

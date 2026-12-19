@@ -3,13 +3,13 @@
 //! runs every call. Another desk learns only a stable id, a name, the
 //! host's admission, a revision and whether it can answer.
 //!
-//! Sharing makes a server visible to every desk in the Space. Each
-//! teammate's own desk enforces its local `mcpPolicy` before exposing the
-//! server's loopback door, while the host still checks Space membership,
-//! admission, and revision on every list and call over the same encrypted
-//! link under its own capability (`space-mcp-v1`), apart from project tools
-//! and Space computers. For Beta 5-8 rolling upgrades, catalog offers
-//! project the asking desk's active roster into `granted`.
+//! Sharing makes a server visible to every desk in the Space that advertises
+//! `space-mcp-v2`. Each teammate's own desk enforces its local `mcpPolicy`
+//! before exposing the server's loopback door, while the host checks Space
+//! membership, admission, `space-mcp-v2`, `ShareScope::Space`, and revision
+//! on every list and call over the same encrypted link under `space-mcp-v1`,
+//! apart from project tools and Space computers. Legacy Beta 5-8 shares (no
+//! `scope` field) are disabled on upgrade rather than expanded Space-wide.
 //!
 //! The requesting desk keeps the last catalog it heard from each host, so
 //! a teammate's session can start while that host sleeps and its tools say
@@ -70,6 +70,14 @@ pub(in crate::remote) struct Shares {
     wake: Arc<tokio::sync::Notify>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ShareScope {
+    #[default]
+    Legacy,
+    Space,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Shared {
@@ -85,11 +93,14 @@ struct Shared {
     space: String,
     root: String,
     admission: String,
+    #[serde(default)]
+    scope: ShareScope,
 }
 
 /// Book of servers this desk shares with the whole Space. Unknown legacy
 /// fields (such as removed per-teammate `grants`) are accepted on load so
-/// previously shared servers stay `shared: true` across upgrades.
+/// legacy Beta 5-8 entries deserialize as `ShareScope::Legacy` and are
+/// disabled by `settle_tools` rather than silently expanded Space-wide.
 #[derive(Default, Serialize, Deserialize)]
 struct Book {
     /// Advances with every change another desk could see.
@@ -241,16 +252,17 @@ impl Remote {
             .collect())
     }
 
-    /// Brings the book in line with this desk's settings: a removed server
-    /// leaves with its grants, and a changed one takes a new revision.
-    /// Answers the book as it stands.
+    /// Brings the book in line with this desk's settings: legacy Beta 5-8
+    /// shares and removed servers are dropped, and a changed one takes a new
+    /// revision. Answers the book as it stands.
     fn settle_tools(&self) -> Result<Book, String> {
         let servers = self.local_servers()?;
         let _file = lock(&self.shares.file);
         let mut book = load(&self.root)?;
         let mut moved = false;
         book.shared.retain(|share| {
-            let kept = servers.iter().any(|(s, _)| s.id == share.server);
+            let kept = share.scope == ShareScope::Space
+                && servers.iter().any(|(s, _)| s.id == share.server);
             moved |= !kept;
             kept
         });
@@ -394,6 +406,7 @@ impl Remote {
                         space: standing.space.clone(),
                         root: standing.root.clone(),
                         admission: standing.local.clone(),
+                        scope: ShareScope::Space,
                     });
                 }
                 (Some(at), false) => {

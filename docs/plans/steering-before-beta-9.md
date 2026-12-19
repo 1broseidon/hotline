@@ -14,10 +14,20 @@ Three backends can take a message during a turn today. Hotline queues messages o
 | Codex ACP 1.12.0 | Advertises the same extension. | Retain the late-message check. Verify that an unexpected new turn never repeats work. |
 | Hotline Agent (Rig) | Hotline controls the model loop and accepts input directly. | Preserve running tool results and let the next model step hear the correction before starting more tools. |
 | Antigravity 1.5.27 | Queues. The extension is absent. | Use another `session/prompt` on the same active session, as [Google documents](https://antigravity.google/docs/ide/extensions/acp/#work-with-the-agent). |
-| Grok Build 2.0.15 | Queues. The unified CLI recognizes `_x.ai/interject` with a session ID and text. | Verify the response and turn ownership in a disposable session. Keep unsupported attachments together with their message. Treat legacy CLI variants separately. |
-| Muse Code 1.5.1 | Queues. Native `muse acp` rejects all three steering methods tested. | Check native ACP with a controlled active turn. If it cannot steer, evaluate [Muse's session protocol](https://dev.meta.ai/docs/muse-code/changelog) and [the former adapter's translation](https://github.com/BrokkAi/muse-acp#readme) of `turn/steer`. Preserve existing sessions, sign-in, approvals and tool access. |
+| Grok Build 2.0.15 | Queues. The unified CLI recognizes `_x.ai/interject` with a session ID and text. | Use the confirmed text path on the unified CLI. Check late delivery and cancellation. Keep unsupported attachments together with their message. Treat legacy CLI variants separately. |
+| Muse Code 1.5.1 | Queues. Native `muse acp` rejects all three steering methods tested. | Overlapping prompts produced two turns in the native echo test. Evaluate [Muse's session protocol](https://dev.meta.ai/docs/muse-code/changelog) and [the former adapter's translation](https://github.com/BrokkAi/muse-acp#readme) of `turn/steer`. Preserve existing sessions, sign-in, approvals and tool access. |
 
-The installed adapters answered isolated handshakes. Claude and Codex set `_meta.steering.supported`. Antigravity, Grok and Muse returned JSON-RPC −32601 for the extension and `session/inject`. Grok and Muse also rejected `turn/steer` over ACP. Grok's own method reached session lookup and returned −32602 for a nonexistent session. These checks started no model turns. A recognized method alone cannot prove delivery during work.
+The installed adapters answered isolated handshakes. Claude and Codex set `_meta.steering.supported`. Antigravity, Grok and Muse returned JSON-RPC −32601 for the extension and `session/inject`. Grok and Muse also rejected `turn/steer` over ACP. Grok's own method reached session lookup and returned −32602 for a nonexistent session. The handshakes started no model turns.
+
+### Local delivery checks
+
+**Grok Build.** A local Responses API stub held the first response open. The CLI emitted `_x.ai/session/interjection` and returned `queued` for the correction. Its next model request carried both messages before the original ACP prompt ended. The test client sent a single ACP prompt. Treat the acknowledgment as ownership by Grok. Replaying that line from Hotline risks a duplicate.
+
+**Muse Code.** With the built-in echo provider, a second native ACP prompt sent during the first reply produced a second turn. Each returned its own `end_turn`. Under the separate `muse serve` protocol, `turn/steer` returned `accepted` with a different turn ID. The original echo transcript lacked the correction. The echo may have already finished generating when the second message arrived. Both launchers declined a local model on this installation. Before choosing a transport, confirm delivery during sustained work in a disposable session.
+
+**Claude, Codex and Rig.** The shared ACP fixture passed injection, refusal, late delivery and Stop checks. The Rig tests passed input during retry, preservation of an active tool result and a side question while a job runs. The Claude and Codex checks used their real initialization responses and simulated turns for the delivery tests.
+
+These local checks used synthetic input. No paid agent sessions or real user work were involved.
 
 ## Implementation order
 

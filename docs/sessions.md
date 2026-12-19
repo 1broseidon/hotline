@@ -1571,11 +1571,11 @@ A line sent while an ACP teammate works reaches the running turn when the
 agent offers the steering extension. The agent says so in `initialize`, under
 `_meta.steering.supported`, which is what sets `capabilities.activeInput`.
 Hotline then sends the line as a `_session/steering` request carrying
-`idleBehavior: "promptRequired"`. Claude Code's and Codex's adapters offer
-it, as Muse Code's did while it ran on one (until 0.50). Gemini CLI, Cursor's
-CLI, opencode and Grok Build did not as of 2026-09-24, nor Muse Code's own
-`muse acp` as of 1.4.28 (2026-12-10); their lines wait for the turn to end, as
-every ACP line did before.
+`idleBehavior: "promptRequired"`. Claude Agent ACP 0.78.0 and Codex ACP 1.12.0
+advertise this extension. Native Antigravity 1.5.27, Grok Build 2.0.15 and
+Muse Code 1.5.1 do not. Hotline queues input for those three even where
+the CLI has another way to steer. The [pre-release steering plan](plans/steering-before-beta-9.md)
+records the tested alternatives and remaining delivery checks.
 
 Lines go one at a time, in the order they were said, and only while Hotline's
 `session/prompt` is out. A line the agent does not take comes back to the

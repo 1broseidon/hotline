@@ -1461,6 +1461,9 @@ async fn session<S>(
         Option<LinkReach>,
     )> = None;
     let mut roster = tokio::time::interval(ROSTER_EVERY);
+    // Each tick reads the latest state. Replaying missed ticks ahead of
+    // incoming frames can starve those frames after a large member merge.
+    roster.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
     let mut heard = tokio::time::Instant::now();

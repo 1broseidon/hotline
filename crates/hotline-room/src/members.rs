@@ -815,13 +815,10 @@ fn event_id(id: &str) -> String {
     format!("{KIND}:{id}")
 }
 
-/// A record of another Space is not read at all, so nothing of a Space a
-/// desk left can be evaluated, served or sent in the one it joined.
-fn held(events: &[Value]) -> Result<Option<Held>, String> {
-    let Some(space) = spaces::read(events)? else {
-        return Ok(None);
-    };
-    let pin = format!("{ROOT_KIND}:{}", space.id);
+/// Snapshots need the same pin checks as the v1 list, without decoding and
+/// hashing the entire history on every roster tick.
+fn pinned_root(events: &[Value], space: &str) -> Result<Option<String>, String> {
+    let pin = format!("{ROOT_KIND}:{space}");
     let root = match events.iter().find(|event| event["id"] == pin.as_str()) {
         None => None,
         // Dropped when this desk left a list it alone was ever a desk of
@@ -839,6 +836,16 @@ fn held(events: &[Value]) -> Result<Option<Held>, String> {
                 .to_string(),
         ),
     };
+    Ok(root)
+}
+
+/// A record of another Space is not read at all, so nothing of a Space a
+/// desk left can be evaluated, served or sent in the one it joined.
+fn held(events: &[Value]) -> Result<Option<Held>, String> {
+    let Some(space) = spaces::read(events)? else {
+        return Ok(None);
+    };
+    let root = pinned_root(events, &space.id)?;
     let records = events
         .iter()
         .filter(|event| event["kind"] == KIND && event["deleted"] != true)

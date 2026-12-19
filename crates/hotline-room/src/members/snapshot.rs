@@ -376,10 +376,7 @@ pub(super) fn read_snapshot(
     let Some(space) = spaces::read(events)? else {
         return Ok(None);
     };
-    let Some(held) = super::held(events)? else {
-        return Ok(None);
-    };
-    let Some(root) = held.root else {
+    let Some(root) = super::pinned_root(events, &space.id)? else {
         return Ok(None);
     };
     let id = event_id(&space.id);

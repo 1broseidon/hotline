@@ -770,10 +770,16 @@ async fn an_older_pairing_between_two_desks_a_third_converted_ends_with_the_remo
     let mini = desk("bob", "Bob").await;
     let laptop = desk("cleo", "Cleo").await;
     crate::spaces::rename(&studio.log, "DFAM").unwrap();
-    linked_as_beta3(&studio, &mini).await;
-    linked_as_beta3(&studio, &laptop).await;
     // The laptop's window has operated the mini since before any list.
     connect(&laptop, &mini).await;
+    linked_as_beta3(&studio, &mini).await;
+    // Establish one root before starting the second automatic conversion.
+    let first = keys(&[&studio, &mini]);
+    until("studio and mini share the first list", || {
+        members_of(&studio) == first && members_of(&mini) == first
+    })
+    .await;
+    linked_as_beta3(&studio, &laptop).await;
     let (mini_id, laptop_id) = (id(&mini), id(&laptop));
     let (studio_key, laptop_key) = (desk_key(&studio), desk_key(&laptop));
     until("the beta.3 links are up", || {

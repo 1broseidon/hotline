@@ -834,16 +834,15 @@ impl Remote {
         let (relay, relay_seq) = match cur.relay_seq.cmp(&candidate.relay_seq) {
             std::cmp::Ordering::Greater => (cur.relay.clone(), cur.relay_seq),
             std::cmp::Ordering::Less => (candidate.relay.clone(), candidate.relay_seq),
-            std::cmp::Ordering::Equal => match (&cur.relay, &candidate.relay) {
-                (Some(a), Some(b)) if a == b => (Some(a.clone()), cur.relay_seq),
-                (None, None) => (None, cur.relay_seq),
-                (None, Some(_)) | (Some(_), None) | (Some(_), Some(_)) => (
-                    None,
-                    cur.relay_seq
-                        .checked_add(1)
-                        .ok_or("Relay sequence overflowed.")?,
-                ),
-            },
+            std::cmp::Ordering::Equal if cur.relay == candidate.relay => {
+                (cur.relay.clone(), cur.relay_seq)
+            }
+            std::cmp::Ordering::Equal => (
+                None,
+                cur.relay_seq
+                    .checked_add(1)
+                    .ok_or("Relay sequence overflowed.")?,
+            ),
         };
         let (comms, comms_seq) = match cur.comms_seq.cmp(&candidate.comms_seq) {
             std::cmp::Ordering::Greater => (cur.comms, cur.comms_seq),

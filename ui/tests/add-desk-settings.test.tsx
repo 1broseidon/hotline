@@ -91,7 +91,7 @@ const byWords = (selector: string, words: string) => [...container.querySelector
 const title = () => container.querySelector(".set-title")?.textContent;
 const settingsRail = () => container.querySelector('nav[aria-label="Settings"]');
 const teamRail = () => container.querySelector('nav[aria-label="Team"]');
-const current = () => container.querySelector('.set-rail-item[aria-current="true"]')?.textContent;
+const current = () => container.querySelector('.set-rail-item[aria-current="true"] span')?.textContent;
 
 describe("Add a desk", () => {
 	/* Owner, 2026-12-11: "why does add a desk close the settings menu and show the agent rail".
@@ -101,41 +101,41 @@ describe("Add a desk", () => {
 		await act(async () => root!.render(<App />));
 		await settle();
 		await press(container.querySelector('button[aria-label="Settings"]'));
-		await press(byWords(".set-rail-item", "Space & Devices"));
-		expect(title()).toBe("Space & Devices");
+		await press(container.querySelector(".set-rail-item"));
+		expect(title()).toBe("Space");
 
-		await press(byWords(".set-add", "Add desk"));
-		expect(title()).toBe("Add a desk");
+		await press(container.querySelector('button[aria-label="Add desk"]'));
+		expect(title()).toBe("Add a computer or server");
 		expect(settingsRail()).not.toBeNull();
 		expect(teamRail()).toBeNull();
-		expect(current()).toBe("Space & Devices");
-		expect(container.querySelector(".set-back")?.textContent).toBe("Space & Devices");
+		expect(current()).toBe("Space");
+		expect(container.querySelector(".set-back")?.textContent).toBe("Space");
 
 		await press(container.querySelector(".set-back"));
-		expect(title()).toBe("Space & Devices");
+		expect(title()).toBe("Space");
 		expect(settingsRail()).not.toBeNull();
 
 		// Cancel is the same way back; another section leaves the page behind.
-		await press(byWords(".set-add", "Add desk"));
-		await press(byWords("button", "Cancel"));
-		expect(title()).toBe("Space & Devices");
-		await press(byWords(".set-add", "Add desk"));
-		await press(byWords(".set-rail-item", "Connection"));
-		await press(byWords(".set-rail-item", "Space & Devices"));
-		expect(title()).toBe("Space & Devices");
+		await press(container.querySelector('button[aria-label="Add desk"]'));
+		await press(container.querySelector(".set-back"));
+		expect(title()).toBe("Space");
+		await press(container.querySelector('button[aria-label="Add desk"]'));
+		await press(byWords(".set-rail-item", "Tools"));
+		await press(container.querySelector(".set-rail-item"));
+		expect(title()).toBe("Space");
 	});
 
-	test("from the welcome opens Settings › Space & Devices with Add a desk showing, and back from settings is the welcome", async () => {
+	test("from the welcome opens Settings › Space with Add a desk showing, and back from settings is the welcome", async () => {
 		setUp = false;
 		await act(async () => root!.render(<App />));
 		await settle();
 		expect(container.textContent).toContain("Welcome to Hotline");
-		await press(byWords("button", "Connect"));
-		expect(title()).toBe("Add a desk");
+		await press(byWords("button", "Connect a server"));
+		expect(title()).toBe("Add a computer or server");
 		expect(settingsRail()).not.toBeNull();
-		expect(current()).toBe("Space & Devices");
+		expect(current()).toBe("Space");
 		await press(container.querySelector(".set-back"));
-		expect(title()).toBe("Space & Devices");
+		expect(title()).toBe("Space");
 		await press(container.querySelector('button[aria-label="Back to the team"]'));
 		expect(container.textContent).toContain("Welcome to Hotline");
 	});

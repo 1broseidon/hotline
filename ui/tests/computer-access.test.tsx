@@ -99,8 +99,7 @@ async function devices(seats: Record<string, Seat> = {}) {
 	const picker = (name: string) => container.querySelector<HTMLButtonElement>(`[aria-label^='Teammates on other desks can work here: ${name}']`);
 	/** Opens a desk's picker and takes the choice named `choice`; answers the choices it listed. */
 	const pick = async (name: string, choice: string) => {
-		await act(async () => picker(name)!.click());
-		const items = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")];
+		const items = [...picker(name)!.querySelectorAll("button")];
 		const item = items.find((one) => one.textContent?.includes(choice));
 		if (!item) throw new Error(`No choice ${choice} in ${document.body.textContent}`);
 		await act(async () => item.click());
@@ -126,32 +125,28 @@ async function devices(seats: Record<string, Seat> = {}) {
 }
 
 test("each desk of the Space has the row and picker, read and changed on that desk itself, naming it", async () => {
-	const { render, row, pick, picker, rows, sent, close, LOCAL_DESK, press, container } = await devices();
+	const { render, row, pick, picker, sent, close, LOCAL_DESK, press, container } = await devices();
 	await render(<>{row(LOCAL_DESK, "studio", "this Mac", "desktop")}{row("powerhouse", "powerhouse", "Powerhouse", "server")}{row("beastie", "beastie", "Beastie", "desktop")}</>);
-	expect(rows()).toEqual([
-		{ name: "Teammates on other desks can work here", detail: "Open files, edit them and run commands on this Mac.", value: "", picker: expect.stringContaining("Ask every time") },
-		{ name: "Teammates on other desks can work here", detail: "Open files, edit them and run commands on Powerhouse.", value: "", picker: expect.stringContaining("Ask every time") },
-		{ name: "Teammates on other desks can work here", detail: "Open files, edit them and run commands on Beastie.", value: "", picker: expect.stringContaining("Never allow") },
-	]);
+	expect([...container.querySelectorAll('[aria-pressed="true"]')].map((one) => one.textContent)).toEqual(["Ask me", "Ask me", "Don’t allow"]);
 	// Each row read its own desk.
 	expect(sent.map((one) => [one.desk, one.cmd])).toEqual([[LOCAL_DESK, "desks.work"], ["powerhouse", "desks.work"], ["beastie", "desks.work"]]);
 	sent.length = 0;
 	// Only the confirmed choice reaches the server.
-	expect(await pick("Powerhouse", "Always allow")).toEqual(["Always allow", "Ask every time", "Never allow"]);
+	expect(await pick("Powerhouse", "Allow automatically")).toEqual(["Ask me", "Allow automatically", "Don’t allow"]);
 	expect(sent).toEqual([]);
 	expect(container.textContent).toContain("Always allow on Powerhouse?");
-	expect(container.textContent).toContain("That includes Hotline’s own keys on this server.");
-	expect(container.textContent).toContain("run commands as worker");
+	expect(container.textContent).toContain("Hotline’s server keys");
+	expect(container.textContent).toContain("worker’s files and secrets");
 	expect(document.activeElement?.textContent).toBe("Cancel");
 	await press("Cancel");
 	expect(sent).toEqual([]);
-	expect(picker("Powerhouse")?.textContent).toContain("Ask every time");
-	await pick("Powerhouse", "Always allow");
+	expect(picker("Powerhouse")?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Ask me");
+	await pick("Powerhouse", "Allow automatically");
 	await press("Always allow");
 	expect(sent.filter((one) => one.params && (one.params as { mode?: string }).mode !== undefined)).toEqual([{ desk: "powerhouse", cmd: "desks.work", params: { mode: "always" } }]);
-	expect(picker("Powerhouse")?.textContent).toContain("Always allow");
-	expect(rows()[1]?.detail).toBe("Teammates on other desks work here without asking.");
-	expect(picker("this Mac")?.textContent).toContain("Ask every time");
+	expect(picker("Powerhouse")?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Allow automatically");
+	expect(container.textContent).toContain("Teammates can work here without asking.");
+	expect(picker("this Mac")?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Ask me");
 	expect(document.querySelector("[role=dialog], [role=alertdialog]")).toBeNull();
 	// No list of teammates, no folders, no form.
 	expect(document.querySelector("input")).toBeNull();

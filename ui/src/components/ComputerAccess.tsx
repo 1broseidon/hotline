@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
 import type { DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../generated/contract";
 import type { Connection, Wire } from "../wire";
-import { Picker } from "../ui/Menu";
+import { Segmented } from "../ui/Segmented";
 import { clockTime, shortDate } from "./settings/format";
 import { ReadSheet, SheetEntry } from "./settings/ReadSheet";
-import { EmptyRow, Footnote, Row, TextKey, Value } from "./settings/Rows";
+import { EmptyRow, Footnote, OpenRow, Row, TextKey, Value } from "./settings/Rows";
 
 const verbs: Record<string, string> = { shell: "Ran a command", read: "Read a file", ls: "Listed files", grep: "Searched files", glob: "Found files", write: "Wrote a file", edit: "Edited a file" };
 const asks: Record<string, string> = { read: "Read", ls: "List", grep: "Search", glob: "Find in", write: "Write", edit: "Edit" };
@@ -207,15 +207,17 @@ export function DeskWorkRow({ deskId, on, name, kind, state, open = true, onNote
 			return <WorkConsent desk={name} scope={data.scope} cancel={() => setConfirming(false)} confirm={() => void choose("always")} />;
 		}
 		return (
-			<Row kid title={title} whole tone={problem ? "danger" : undefined}
-				detail={problem || (data.mode === "always" ? "Teammates on other desks work here without asking." : `Open files, edit them and run commands on ${name}.`)}>
-				<Picker updown value={data.mode} choices={MODES} placeholder="Ask every time" label={`${title}: ${name}`} disabled={busy}
+			<div className="space-work">
+				<Segmented value={data.mode} label={`${title}: ${name}`} disabled={busy}
+					choices={[{ id: "ask", name: "Ask me" }, { id: "always", name: "Allow automatically" }, { id: "never", name: "Don’t allow" }]}
 					onChange={(id) => {
-						if (id !== "always") void choose(id as DeskMode);
+						if (id === data.mode) return;
+						if (id !== "always") void choose(id);
 						else if (data.scope) setConfirming(true);
-						else setProblem("Update this desk before choosing Always allow.");
+						else setProblem("Update this desk before allowing automatic access.");
 					}} />
-			</Row>
+				<Footnote tone={problem ? "danger" : undefined}>{problem || (data.mode === "always" ? "Teammates can work here without asking." : data.mode === "ask" ? "You get an approval card before a teammate opens files, edits them or runs a command." : "Teammates on other desks can’t work here.")}</Footnote>
+			</div>
 		);
 	}
 	if (live && !problem) return null;
@@ -264,9 +266,7 @@ export function DeskActivityRow({ on, name }: { on: string; name: string }) {
 	const changed = changedWords(setting);
 	return (
 		<>
-			<Row kid title="Recent activity" detail={changed ?? `What teammates on other desks did on ${name}.`}>
-				<TextKey label={`Show recent activity on ${name}`} onClick={() => setOpen(true)}>Show</TextKey>
-			</Row>
+			<OpenRow title="Recent activity" detail={changed ?? `What teammates on other desks did on ${name}.`} label={`Show recent activity on ${name}`} onOpen={() => setOpen(true)} />
 			{open && <DeskActivitySheet on={on} name={name} changed={changed} onClose={() => setOpen(false)} />}
 		</>
 	);
@@ -452,7 +452,7 @@ function useDeskOperations(targets: readonly { id: string; remote: boolean }[]):
 
 /**
  * Live remote-work operations running on one desk (`on`), inside its opened
- * row in Settings › Space & Devices, each with a Stop button. Works on remote
+ * row in Settings › Space, each with a Stop button. Works on remote
  * servers as well when this seat holds `deskWork` (E9).
  */
 export function DeskActiveOps({ on, name }: { on: string; name: string }) {

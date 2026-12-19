@@ -1125,6 +1125,43 @@ async fn handshake_first(
     Err(failure)
 }
 
+/// What [`claim_found`] says when no address of the found desk opened.
+pub(super) const UNREACHABLE: &str = "The desk is unreachable.";
+/// What it says when the found desk opened but never answered.
+pub(super) const SILENT: &str = "The desk did not answer within ten seconds.";
+
+/// A found desk's claim (discovery, D.3), under `private`, pinned to the
+/// found desk's `key`, at its addresses `at` only: the first that opens a
+/// socket gets the claim, and no other is tried after it, whatever happens
+/// next. One claim per press. Answers the desk's sealed answer and the
+/// address that took it.
+pub(super) async fn claim_found(
+    at: &[String],
+    private: &[u8; 32],
+    key: &[u8; 32],
+    claim: &str,
+) -> Result<(Vec<u8>, String), String> {
+    let identity = Identity {
+        private: *private,
+        desk: *key,
+    };
+    for base in at {
+        let Ok(Ok(socket)) =
+            tokio::time::timeout(Duration::from_secs(10), dial(base, "v2/pair")).await
+        else {
+            continue;
+        };
+        let (_, reply, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            sealed_over(socket, &identity, claim),
+        )
+        .await
+        .map_err(|_| SILENT.to_string())??;
+        return Ok((reply, base.clone()));
+    }
+    Err(UNREACHABLE.into())
+}
+
 /// One sealed handshake: the channel, the desk's answer, and the
 /// handshake's hash, the same on both ends once both messages have passed.
 async fn handshake(

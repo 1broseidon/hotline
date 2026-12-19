@@ -141,12 +141,13 @@ export function RelayLoss({ status, name, said, plain = false }: { status: Space
  * Computers as switches, and the Relay, chosen after a confirmation. A desk
  * whose roles could not be read says so in their place.
  */
-export function RoleRows({ tags, on, name, deskId, memberKey, said = id => id, desks = [] }: {
+export function RoleRows({ tags, on, name, deskId, memberKey, server, said = id => id, desks = [] }: {
 	tags: ReturnType<typeof useDeskTags>;
 	on: string;
 	name: string;
 	deskId: string;
 	memberKey: string;
+	server: boolean;
 	said?: (id: string) => string;
 	desks?: string[];
 }) {
@@ -154,7 +155,7 @@ export function RoleRows({ tags, on, name, deskId, memberKey, said = id => id, d
 	const cancel = useRef<HTMLButtonElement>(null);
 	const data = tags.values[on];
 	const relay = tags.relay === deskId;
-	const available = tags.status && (relay || data?.spaceRelay?.base);
+	const available = tags.status && (relay || (server && data?.relayCapable && data.spaceRelay?.base));
 	const identity = JSON.stringify([deskId, memberKey, name, tags.status?.revision, data?.spaceRelay?.base, relay]);
 	const confirm = review === identity;
 	useEffect(() => {
@@ -170,8 +171,8 @@ export function RoleRows({ tags, on, name, deskId, memberKey, said = id => id, d
 	if (!data && !relay) return error ? <Row kid whole title="Roles" detail={error} tone="danger" /> : null;
 	return <>
 		{data && <>
-		<SwitchRow kid title="Teammates" label={`Teammates on ${name}`} detail="Teammates can live and work on this desk." checked={data.teammates} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "teammates", enabled })} />
-		<SwitchRow kid title="Computers" label={`Computers on ${name}`} detail="Runs computers for teammates in this Space." checked={data.computers} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "computers", enabled })} />
+		<SwitchRow title="Host teammates" label={`Teammates on ${name}`} detail="Teammates can live and work on this desk." checked={data.teammates} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "teammates", enabled })} />
+		<SwitchRow title="Run virtual computers" label={`Computers on ${name}`} detail="Runs computers for teammates in this Space." checked={data.computers} disabled={tags.busy} onChange={(enabled) => void tags.change(on, { tag: "computers", enabled })} />
 		</>}
 		{moving && ready.length < total.length && !confirm && <Row kid whole title="Relay" detail={`${ready.length} of ${total.length} desks have moved to this Relay.${away.length > 0 ? ` Away, so not yet moved: ${names(away, said)}.` : ""}`} />}
 		{confirm && available && tags.status ? <>
@@ -185,10 +186,8 @@ export function RoleRows({ tags, on, name, deskId, memberKey, said = id => id, d
 				</span>
 			</div>
 		</> : available ? (
-			<SwitchRow kid title="Relay" label={`Relay on ${name}`} detail={relay ? "Carries connections for this Space." : "Carries connections from outside your network."} checked={relay} disabled={tags.busy} onChange={() => setReview(identity)} />
-		) : (
-			<Row kid whole title="Relay" detail="This desk needs a public HTTPS address and Remote turned on." />
-		)}
+			<SwitchRow title="Keep phone connected away from home" label={`Relay on ${name}`} detail="Lets your phone reach all desks off home Wi-Fi with end-to-end encryption." checked={relay} disabled={tags.busy} onChange={() => setReview(identity)} />
+		) : null}
 		{error && <Footnote tone="danger">{error}</Footnote>}
 	</>;
 }

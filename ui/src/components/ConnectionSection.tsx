@@ -171,7 +171,7 @@ function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; bac
  * tunnel gives it, and the relay servers that carry it across networks. Who
  * is paired is on Devices; this page is only the way in.
  */
-export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (() => void) | undefined } = {}) {
+export function ConnectionSection({ scope, onBack, panel, back }: { panel?: "addresses" | "relay"; back?: Back; scope?: Scope; onBack?: (() => void) | undefined } = {}) {
 	// This page controls this computer, even when a remote teammate is active.
 	const remote = useRemoteAccess();
 	const { status, setStatus, setError, busy, run, mounted } = remote;
@@ -211,7 +211,7 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 	const addRelay = async (link: string) => {
 		let added = false;
 		if (!relayInvitation(link)) {
-			setError({ message: "Use a relay link here. Add a desk in Settings › Space & Devices." });
+			setError({ message: "Use a relay link here. Add a desk in Settings › Space." });
 			return false;
 		}
 		await run("Couldn't pair the relay", async () => {
@@ -235,7 +235,8 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 	// Connection is drawn only for this computer's own desk (a server's says
 	// where it is set instead), so everything here is kept on this computer.
 	const where = scope?.computer;
-	const toConnection: Back = { label: "Connection", onBack: () => setPage(null) };
+	const title = panel === "addresses" ? "Addresses & proxy" : panel === "relay" ? "Away-from-home relay" : "Connection";
+	const toConnection: Back = { label: title, onBack: () => setPage(null) };
 	const refusal = remote.problem ? <Refusal {...remote.problem} /> : null;
 
 	if (page === "public" && status) {
@@ -246,8 +247,8 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 	}
 	const meta = status === null ? undefined : status.enabled ? `Listening on ${host === "all" ? "all IPs" : host}` : "Remote access off";
 	return (
-		<SettingsPage title="Connection" meta={meta} scope={where} docs="phone/away/" onBack={onBack}>
-			<Group title="Network">
+		<SettingsPage title={title} back={back} meta={panel === "relay" ? undefined : meta} scope={where} docs="phone/away/" onBack={onBack}>
+			{panel !== "relay" && <><Group title="Network">
 				<SwitchRow
 					title="Remote access"
 					detail={status?.enabled ? "Off disconnects every phone" : "Phones can't reach this desk"}
@@ -279,10 +280,11 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 					))}
 				</Group>
 			)}
-			<Group title="Relay servers" count={status?.spaceRoute === undefined && relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
+			</>}
+			{panel !== "addresses" && <Group title="Relay servers" count={status?.spaceRoute === undefined && relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
 				{status?.spaceRoute !== undefined ? (
 					<>
-						<Row title="Space Relay" detail={relay ? `Via ${relay.name} · managed in Space & Devices` : "Managed in Space & Devices"} />
+						<Row title="Space Relay" detail={relay ? `Via ${relay.name} · managed in Space` : "Managed in Space"} />
 						{status.spaceRoute === true && !relay && (
 							<Row title="Teammate links" detail="Paused until the Space has a Relay">
 								<TextKey disabled={busy} onClick={() => void run("Couldn't change the route", async () => setStatus(await wire.command("remote.relay", { linksRelayOnly: false })))}>Use Automatic</TextKey>
@@ -343,7 +345,7 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 					</>
 				)}
 				{relay?.error && status?.enabled && <Footnote tone="danger">{`${relay.name}: ${relay.error}`}</Footnote>}
-			</Group>
+			</Group>}
 			{refusal}
 		</SettingsPage>
 	);

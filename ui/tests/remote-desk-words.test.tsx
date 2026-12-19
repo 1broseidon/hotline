@@ -96,7 +96,7 @@ describe("files on a desk elsewhere", () => {
 	});
 });
 
-describe("Settings › Connection on a desk elsewhere", () => {
+describe("Settings › Space › Advanced on a desk elsewhere", () => {
 	test("a server's gives the commands to run there, under its name", async () => {
 		onGrizzly("server");
 		await draw(<Settings section="remote" />);
@@ -105,11 +105,11 @@ describe("Settings › Connection on a desk elsewhere", () => {
 		expect(container.textContent).not.toMatch(/the server/i);
 	});
 
-	test("a desktop app's points to its own Space & Devices page, with no command it does not have", async () => {
+	test("a desktop app's points to its own Space page, with no command it does not have", async () => {
 		onGrizzly("desktop");
 		await draw(<Settings section="remote" />);
 		expect(groupTitle()).toBe("On grizzly");
-		expect(rows()).toEqual([["Settings › Space & Devices", "Pair or revoke phones"]]);
+		expect(rows()).toEqual([["Settings › Space", "Pair or revoke phones"]]);
 		expect(container.textContent).not.toContain("hotline pair");
 	});
 

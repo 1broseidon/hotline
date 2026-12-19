@@ -1,6 +1,5 @@
-import { OWNER_NOTICE } from "./WorkConsent";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { DeviceRole, RemoteDevice, SpaceDevice } from "../generated/contract";
+import type { RemoteDevice, SpaceDevice } from "../generated/contract";
 import { writeClipboard } from "../native";
 import { type PhoneCode, startPhone } from "../phonePairing";
 import type { Space } from "../spaces";
@@ -17,9 +16,6 @@ const SPACE_REFUSALS = [
 	"Too many addresses for one scan.",
 	"Enable remote access first.",
 ];
-
-/** A relay device may only stand in on this desk's relay (ADR 0006). */
-const ROLE_LABELS: Record<DeviceRole, string> = { owner: "Owner", companion: "Companion", relay: "Relay only" };
 
 /** The Space's side of the phones: who its member list names, and the one way a phone leaves it. */
 export type SpacePhones = {
@@ -55,8 +51,8 @@ export function phoneRows(devices: readonly RemoteDevice[], inSpace: readonly Sp
 /**
  * Every phone, once: the ones paired with this desk and the ones in the
  * Space, a phone that is both on one row. At rest the group is only phones.
- * Adding a phone in a Space always creates a single Space QR. With remote
- * access off the group says so in one row and turns it on there, and a code
+ * Adding a phone in a Space always creates a single Space QR. Adding enables
+ * connections if necessary. A code
  * that is showing when remote access goes off is cancelled at once.
  */
 export function Phones({ remote, space, members }: { remote: RemoteAccess; space?: Space | undefined; members?: SpacePhones | undefined }) {
@@ -120,16 +116,16 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 	const rows = phoneRows(status?.devices ?? [], inSpace);
 	const phoneRow = ({ paired: device, member }: PhoneRow): ReactNode => {
 		const name = device?.name ?? member?.name ?? "";
-		const key = device ? `paired:${device.id}` : `member:${member?.key}`;
+		const key = device ? JSON.stringify(["paired", device.id, device.publicKey]) : `member:${member?.key}`;
 		const removal = member && members?.asking(member);
 		if (removal) return removal;
 		if (device && revoking === device.id)
 			return (
 				<ConfirmRow
 					key={key}
-					question={`Revoke ${device.name}?`}
+					question={`Remove ${device.name}?`}
 					detail="It can't reach this desk"
-					act="Revoke"
+					act="Remove"
 					busy={busy}
 					holdCancel={false}
 					onCancel={() => setRevoking(null)}
@@ -143,27 +139,22 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 					}}
 				/>
 			);
-		const code = member?.key.slice(0, 8);
-		// Two members under one id are told apart by their keys.
-		const twin = member !== undefined && inSpace.some((other) => other.id === member.id && other.key !== member.key);
-		// In the Space and not paired here, once this desk has said who is: said on the row, as every phone's standing is.
-		const apart = !device && status ? "Not linked to this desk" : undefined;
+		const connected = device?.publicKey && status?.enabled && status.connectedDeviceIds?.includes(device.id);
+		const presence = connected ? "Connected" : device?.publicKey && status?.enabled && !status.error && !status.connectedDeviceIds ? "Paired" : "Offline";
 		const revoke = device && (() => setRevoking(device.id));
 		const remove = member && members && (() => members.onRemove(member));
 		return (
 			<Row
 				key={key}
-				glyph={device ? <Glyph state={device.publicKey ? "on" : "warn"} label={device.publicKey ? "Paired" : "Needs re-pair"} /> : apart ? <Glyph state="off" label={apart} /> : undefined}
+				glyph={<Glyph state={connected ? "on" : device && !device.publicKey ? "warn" : "off"} label={presence} />}
 				title={name}
-				tag={device ? ROLE_LABELS[device.role].toLowerCase() : undefined}
-				detail={device ? (device.publicKey ? <>Paired <span className="set-mono">{shortDate(Number(device.pairedAt))}</span></> : "Needs re-pair · link it again") : [twin ? code : undefined, apart].filter(Boolean).join(" · ") || undefined}
-				tip={device ? undefined : code}
+				detail={device ? (device.publicKey ? `${presence} · Added ${shortDate(Number(device.pairedAt))}` : "Needs re-pair · link it again") : "Not linked to this desk"}
 				tone={device && !device.publicKey ? "warn" : undefined}
 			>
 				{remove ? (
 					<TextKey danger label={`Remove ${name} from ${members?.space}`} onClick={remove}>Remove</TextKey>
 				) : revoke && (
-					<TextKey danger disabled={busy} onClick={revoke}>Revoke</TextKey>
+					<TextKey danger disabled={busy} onClick={revoke}>Remove</TextKey>
 				)}
 			</Row>
 		);
@@ -171,14 +162,18 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 	if (rows.length === 0 && !status && !remote.problem) return null;
 	if (!wire) return rows.length === 0 ? null : <Group title="Phones" count={rows.length}>{rows.map((row) => phoneRow(row))}</Group>;
 
-	const turnOn = () => run("Couldn't change remote access", async () => {
-		setStatus(await wire.command("remote.configure", { enabled: true, host: status?.host ?? "all" }));
-	});
 	const expiresAt = pairing ? Number(pairing.expiresAt) : 0;
 	const expired = pairing !== null && expiresAt <= clock;
 	const beginPairing = () => run("Couldn't link a phone", async () => {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
 		clearPhone();
+		if (!status) return;
+		if (!status.enabled) {
+			const next = await wire.command("remote.configure", { enabled: true, host: status.host });
+			if (!mounted.current) return;
+			setStatus(next);
+			if (!next.enabled || next.error) throw new Error(next.error ?? "Couldn’t enable connections.");
+		}
 		const spaceId = space?.id;
 		const current = startPhone(wire, spaceId);
 		phone.current = current;
@@ -198,6 +193,7 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 		setClock(Date.now());
 		setCopied(false);
 	});
+	const seconds = Math.max(0, Math.ceil((expiresAt - clock) / 1000));
 	const showing = pairing !== null && !expired && !linked;
 	const on = status?.enabled === true;
 
@@ -207,29 +203,25 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 				title="Phones"
 				count={rows.length}
 				action={
-					on && space && showing ? (
+					space && showing ? (
 						<TextKey disabled={busy} onClick={clearPhone}>Cancel</TextKey>
-					) : on ? (
-						<TextKey disabled={busy} onClick={() => void beginPairing()}>
-							Add phone
+					) : status ? (
+						<TextKey label="Add phone" disabled={busy} onClick={() => void beginPairing()}>
+							+ Add phone
 						</TextKey>
 					) : undefined
 				}
 			>
-				{status && !on && (
-					<Row title="Remote access is off" detail="Phones can't reach this desk">
-						<TextKey disabled={busy} onClick={() => void turnOn()}>Turn on</TextKey>
-					</Row>
-				)}
 				{on && (showing || opening) && (
 					<section className="set-callout" aria-label="Pairing code">
 						<div className="set-pairing">
 							{pairing && showing && <img className="set-qr" src={`data:image/svg+xml,${encodeURIComponent(pairing.qrSvg)}`} alt="Pairing QR code" />}
 							{pairing && showing ? (
 								<div className="set-pairing-words">
-									<p className="set-row-title">Scan with the phone app</p>
+									<p className="set-row-title">Scan with Hotline on your phone</p>
+									{space && <p className="set-row-detail">Connects to all desks and servers in <strong>{space.name}</strong> automatically.</p>}
 									<p className="set-row-detail">
-										Expires in <span className="set-mono">{Math.max(0, Math.ceil((expiresAt - clock) / 1000))}s</span>
+										Expires in <span className="set-mono">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
 									</p>
 									<TextKey disabled={busy} onClick={() => void run("Couldn't copy the link", async () => {
 										try { await writeClipboard(issued?.spaceId ? pairing.url : pairing.link); }
@@ -245,17 +237,11 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 								</div>
 							)}
 						</div>
-						{space && (
-							<>
-								{members && <Footnote>Your phone gets owner access to every desk in {members.space}, including desks added later</Footnote>}
-								<Footnote>{OWNER_NOTICE}</Footnote>
-							</>
-						)}
 					</section>
 				)}
 				{linked && <Footnote tone="accent">Phone linked</Footnote>}
 				{expired && !linked && <Footnote>Code expired</Footnote>}
-				{on && rows.length === 0 && !pairing && !space && <EmptyRow>No phones yet</EmptyRow>}
+				{rows.length === 0 && !pairing && !opening && <EmptyRow>No phones yet</EmptyRow>}
 				{rows.map((row) => phoneRow(row))}
 				{remote.problem && <Refusal {...remote.problem} />}
 			</Group>

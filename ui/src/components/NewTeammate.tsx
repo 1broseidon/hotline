@@ -74,7 +74,7 @@ export function NewTeammate({
 			</Band>
 			<Scroll>
 				{canCreate ? <TeammateForm models={models} onCreated={onCreated} onProviders={onProviders} /> :
-					<p className="wz-lead p-4">{tags.error || (tagged.length ? "Choose a desk with Teammates turned on." : "Turn on Teammates for a desk in Space & Devices.")}</p>}
+					<p className="wz-lead p-4">{tags.error || (tagged.length ? "Choose a desk with Teammates turned on." : "Turn on Teammates for a desk in Space.")}</p>}
 			</Scroll>
 		</div>
 	);

@@ -297,7 +297,7 @@ type Seats = readonly Pick<Desk, "id" | "kind" | "key">[];
  * while no other member shares it, it is not "local", and no desk of the
  * window holds it under another key. A link of that id is named by it.
  */
-export function memberId(listed: Listed, desk: Member, desks: Seats): string | null {
+function memberId(listed: Listed, desk: Member, desks: Seats): string | null {
 	const id = windowDeskId(desk);
 	if (id === null || desk.self) return id;
 	if (listed.some((other) => other.deskId === desk.deskId && other.key !== desk.key)) return null;

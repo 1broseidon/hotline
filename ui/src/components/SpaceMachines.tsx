@@ -80,7 +80,7 @@ type Hosts = ReturnType<typeof useSpaceComputers>;
 
 /**
  * Active hosted computers on one desk of the Space (local or owned server),
- * rendered inside that desk's expandable row in Space & Devices. Never
+ * rendered inside that desk's expandable row in Space. Never
  * duplicates the Computers role toggle.
  */
 export function HostedRows({ hosts, deskId, where }: { hosts: Hosts; deskId: string; where: string }) {

@@ -1152,6 +1152,7 @@ async fn where_a_desk_is_dialled_back_goes_only_to_a_desk_that_says_dialback() {
             called: None,
             whole: false,
             space: Some(crate::linked::SpaceBinding::Invited {
+                join_space: false,
                 local: Some(space.id),
             }),
             unconfirmed: None,
@@ -1553,7 +1554,10 @@ fn link_record(
         teammates: Vec::new(),
         called: None,
         whole: false,
-        space: Some(crate::linked::SpaceBinding::Invited { local: None }),
+        space: Some(crate::linked::SpaceBinding::Invited {
+            join_space: false,
+            local: None,
+        }),
         unconfirmed: None,
         admission: None,
         found: false,

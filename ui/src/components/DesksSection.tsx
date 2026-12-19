@@ -2,13 +2,13 @@ import { OWNER_NOTICE } from "./WorkConsent";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { remoteKind } from "../deskWords";
 import type { DeskTarget } from "../useNavigation";
-import { DeskInvitations } from "./DeskInvitations";
+import { ConnectionSection } from "./ConnectionSection";
 import { forgetDesk } from "../native";
 import { LOCAL_DESK, useDesks, wireFor, type Desk } from "../desks";
 import { type Calm, deskCalmKey, useCalmAll } from "../calm";
 import { linkDesk, linkWords, matchesLink, OUTDATED, renameDesk, shortDeskName, unlinkDesk, useDeskLinks } from "../deskLinks";
-import { memberSeat, refreshSpaces, useSpaceMembers, useSpaces, type Space } from "../spaces";
-import { grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
+import { memberSeat, memberKind, refreshSpaces, useSpaceMembers, useSpaces, type Space } from "../spaces";
+import { type NewServer, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
 import { PairedDesktops, phoneRows, Phones, type SpacePhones } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
@@ -17,13 +17,15 @@ import type { MenuEntry } from "../ui/Menu";
 import { ComputerWord, count } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
-import { AddRow, ConfirmRow, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, TextKey, Value } from "./settings/Rows";
+import { OpenRow, SwitchRow, ConfirmRow, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, TextKey, Value } from "./settings/Rows";
 
 function linkSpaces(home?: Space, peer?: Space): LinkSpaces | null {
 	if (!home || !peer || home.unverified || peer.unverified) return null;
 	if (!home.ungrouped && !peer.ungrouped && home.id !== peer.id) return null;
 	return { local: home.ungrouped ? null : home.id, peer: peer.ungrouped ? null : peer.id };
 }
+
+const SERVER_REACH = "If this server has a public address, it can keep your phone connected away from home automatically.";
 
 type Confirmation =
 	| { deskId: string; action: "review" }
@@ -56,9 +58,9 @@ type Confirmation =
  *
  * Phones are one list (Phones.tsx): the ones paired with this computer's
  * desk and the ones in the Space, a phone that is both on one row. The
- * desktops paired to open this desk fold at the foot of the desks.
+ * desktop grants stay available for revocation under Advanced.
  */
-export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(target?: DeskTarget): void; review?: string | undefined; scope?: Scope; onBack?: (() => void) | undefined }) {
+export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { advanced?: boolean; onMain?: () => void; onAddDesk(target?: DeskTarget): void; review?: string | undefined; scope?: Scope; onBack?: (() => void) | undefined }) {
 	const desks = useDesks();
 	const spaces = useSpaces();
 	const spaceOf = (id: string) => spaces.find((space) => space.deskIds.includes(id));
@@ -69,6 +71,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const links = useDeskLinks();
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState<Confirmation | null>(review ? { deskId: review, action: "review" } : null);
+	const [newServer, setNewServer] = useState<NewServer | null>(null);
 	/** What the last add to the Space came to, in a sentence. */
 	const [added, setAdded] = useState<string | null>(null);
 	// The owner connection can arrive after the pairing code. Ask once, only
@@ -133,18 +136,13 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const ordered = [...desks].sort((a, b) => Number(needsYou(shown(b))) - Number(needsYou(shown(a))));
 	// A member is in the Space or it is not: how this window reaches it is not the page's to count.
 	const counted = desks.filter((desk) => !isMember(desk.id));
-	const away = counted.filter((desk) => shown(desk) === "away").length;
-	const unpaired = counted.filter((desk) => desk.kind === "remote" && desk.state === "revoked").length;
-	const outdated = list?.desks.filter((desk) => {
-		const seat = memberSeat(list.desks, desk, desks);
-		const windowDesk = seat === null ? undefined : desks.find((one) => one.id === seat);
-		return desk.state === "needsUpdate" || windowDesk?.outdated === true || windowDesk?.needsUpdate === true || windowDesk?.state === "outdated";
-	}).length ?? 0;
-	const problems = [outdated > 0 ? `${outdated} ${outdated === 1 ? "needs" : "need"} update` : "", away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
-	const total = list ? list.desks.length + counted.length + elsewhere.filter((link) => !isMemberLink(link)).length : desks.length + elsewhere.length;
-	// The page's phones are the ones its list draws: paired here or in the Space, each once.
+	const total = list?.desks.length ?? counted.length + elsewhere.length;
 	const phoneTotal = phoneRows(remote.status?.devices ?? [], list?.devices ?? []).length;
-	const meta = [count(total, "desk"), phoneTotal > 0 ? count(phoneTotal, "phone") : "", ...problems].filter(Boolean).join(" · ");
+	const servers = list?.desks.filter((desk) => memberKind(list, desk) === "server").length ?? 0;
+	const relay = remote.status?.relay;
+	const reachable = remote.status?.enabled && relay?.url && !relay.error;
+	const meta = <>{count(total - servers, "desktop")} · {count(servers, "server")} · {count(phoneTotal, "phone")}{reachable && <> · <span data-tone="accent">Reachable anywhere</span></>}</>;
+	const [showAdvanced, setAdvanced] = useState(!!advanced);
 
 	const rowsOf = (desk: Desk): ReactNode => {
 		const link = linkOf(desk);
@@ -167,12 +165,13 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 			&& space && !space.unverified && !space.ungrouped && space.id !== home.id && wireFor(desk.id).can("serverStarter");
 		if (starter && asking?.action === "server" && asking.from === space.id && asking.to === home.id) {
 			return <ConfirmRow key={desk.id} question={`Move ${name} from ${space.name} to ${home.name}?`}
-				detail={`This closes the server’s empty Space. ${grantWords("server", home.name)}.`}
+				detail={`This closes the server’s empty Space. ${grantWords("server", home.name)}. ${SERVER_REACH}`}
 				act="Move" busy={linking === desk.id} holdCancel={false} onCancel={() => setConfirming(null)}
 				onAct={() => void act(desk.id, async () => {
-					if (!asking.key) throw new Error("Check the server in Space & Devices again.");
+					if (!asking.key) throw new Error("Check the server in Space again.");
 					await wireFor(desk.id).command("spaces.releaseStarter", { id: asking.from, key: asking.key });
 					await linkDesk(desk.id, asking.key, { local: asking.to, peer: null });
+					setNewServer({ id: desk.id, key: asking.key, space: asking.to, expires: Date.now() + 30000 });
 				})} />;
 		}
 		// A refresh must never retarget an open confirmation, even to an identically named Space.
@@ -214,7 +213,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 				<Row
 					glyph={<Glyph state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
 					title={name}
-					detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), needsPairing ? "Pair again to link teammates" : undefined, space && !space.ungrouped && space.id !== home?.id ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
+					detail={shown(desk) === "outdated" ? `Update Hotline on ${name}` : [link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), needsPairing ? "Pair again to link teammates" : undefined, space && !space.ungrouped && space.id !== home?.id ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
 						.filter(Boolean)
 						.join(" · ")}
 					tip={[link?.ownName, detail(desk, shown(desk)), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
@@ -229,14 +228,6 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 					)}
 					{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
 				</Row>
-				{shown(desk) === "outdated" && (
-					<Row
-						kid
-						tone="warn"
-						title="Update desk"
-						detail={desk.state === "open" ? "Older Hotline · connection stays open" : "Update Hotline on this desk"}
-					/>
-				)}
 			</Fragment>
 		);
 	};
@@ -289,20 +280,19 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 		{members.map((desk) => <Fragment key={JSON.stringify([desk.id, desk.key])}>{rowsOf(desk)}</Fragment>)}
 		{linked.map((link) => <Fragment key={JSON.stringify(["link", link.deskId, link.key])}>{elsewhereRows(link)}</Fragment>)}
 	</>;
-	const options = grouped && <MoreKey label="Space options" entries={[
-		{ kind: "item", id: "rename", text: "Rename Space…", onSelect: editSpace },
-		...(leaves ? [{ kind: "item" as const, id: "leave", text: "Leave Space…", danger: true, onSelect: () => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id }) }] : []),
-	]} />;
+	const leave = grouped && leaves && (confirming?.action === "leave" && confirming.spaceId === home.id ? (
+		<ConfirmRow question={`Leave ${home.name}?`} detail="This desk keeps its teammates and chat history. Other desks stay in the Space."
+			act="Leave" busy={linking === LOCAL_DESK} holdCancel={false} onCancel={() => setConfirming(null)}
+			onAct={() => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.leave", { id: confirming.spaceId }); })} />
+	) : <Row title={`Leave ${home.name}`} detail="Keeps this desk’s teammates and chats and disconnects the other desks.">
+		<TextKey danger onClick={() => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id })}>Leave…</TextKey>
+	</Row>);
 	const spaceRows = <>
-		{home && !home.unverified && (confirming?.action === "leave" && confirming.spaceId === home.id && leaves ? (
-			<ConfirmRow question={`Leave ${home.name}?`} detail="This desk keeps its teammates and chat history. Other desks stay in the Space."
-				act="Leave" busy={linking === LOCAL_DESK} holdCancel={false} onCancel={() => setConfirming(null)}
-				onAct={() => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.leave", { id: confirming.spaceId }); })} />
-		) : editingSpace ? (
+		{grouped && (editingSpace ? (
 			<RenameRow key={home.id} space initial={home.ungrouped ? "" : home.name} busy={linking === LOCAL_DESK}
 				onCancel={() => { setEditingSpace(false); setRefusal(null); }}
 				onSave={(name) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.rename", { name }); })} />
-		) : null)}
+		) : <Row title={home.name}><span className="space-action"><TextKey onClick={editSpace}>Rename</TextKey></span></Row>)}
 		{editingSpace && refusal !== null && <Refusal message={refusal} />}
 	</>;
 	/* Adding a desk to a Space with a member list is one question, asked at the head of the Space: the
@@ -326,6 +316,9 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 						<PrimaryButton disabled={kind === null || linking === desk.id}
 							onClick={() => void act(desk.id, async () => {
 								await linkDesk(desk.id, confirming.key, confirming.expected);
+								if (kind === "server" && confirming.key && confirming.expected.local) {
+									setNewServer({ id: desk.id, key: confirming.key, space: confirming.expected.local, expires: Date.now() + 30000 });
+								}
 								setAdded(`${desk.name} is now in ${space}. It will connect to the other desks by itself.`);
 							})}>
 							Add
@@ -333,36 +326,65 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 					</span>
 				</div>
 				{kind === "desktop" && <Footnote>{OWNER_NOTICE}</Footnote>}
+				{kind === "server" && <Footnote>{SERVER_REACH}</Footnote>}
 			</section>
 		);
 	};
-	const desktops = <PairedDesktops remote={remote} />;
-	// A phone is linked to the whole Space only where this computer's desk is in a named one.
-	// What this computer lets the other desks' teammates do sits with the desks, ahead of the phones.
 	const phones = (members?: SpacePhones) => <Phones key={grouped ? home.id : ""} remote={remote} space={grouped ? home : undefined} members={members} />;
-	return (
-		<SettingsPage title="Space & Devices" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
-			{list ? (
-				<SpaceMembers list={list} desks={desks} links={links} options={options} lead={addAsk()} spaceLead={spaceRows} note={added} after={desktops} phones={phones} onAddDesk={() => onAddDesk()} />
-			) : (
-				<>
-					<Group title="Desks" count={here.length + linkedHere.length} action={options}>
-						{spaceRows}
-						{renderList(here, linkedHere)}
-						{desktops}
-						<AddRow label="Add desk" onAdd={() => onAddDesk()} />
-					</Group>
-					{phones()}
-				</>
-			)}
-			{other.length + remaining.length > 0 && <Group title="Other desks" count={other.length + remaining.length}>
-				{renderList(other, remaining)}
-			</Group>}
-			{!editingSpace && refusal !== null && <Refusal message={refusal} />}
-			<DeskInvitations remote={remote} />
+	const add = <span className="space-action"><TextKey label="Add desk" onClick={() => onAddDesk()}>+ Add</TextKey></span>;
+	const otherDesks = other.length + remaining.length > 0 && <Group title="Other desks" count={other.length + remaining.length}>
+		{renderList(other, remaining)}
+	</Group>;
+	const problem = !editingSpace && refusal !== null && <Refusal message={refusal} />;
+	const back = () => {
+		setConfirming(null);
+		setAdvanced(false);
+		if (advanced) onMain?.();
+	};
+	const advancedPage = (sharing?: ReactNode, history?: ReactNode) => <Advanced
+		name={grouped ? home.name : "Space"} remote={remote} onBack={back} sharing={sharing}
+		history={<>{history}{leave}{problem}</>} />;
+	if (showAdvanced && !list) return advancedPage();
+	const main = (rows: ReactNode, members?: SpacePhones) => (
+		<SettingsPage title="Space" meta={meta} onBack={onBack}>
+			{grouped && <Group title="Name">{spaceRows}</Group>}
+			<Group title="Desks & servers" count={list?.desks.length ?? here.length + linkedHere.length} action={add}>
+				{addAsk()}
+				{rows}
+				{added && <Footnote tone="accent">{added}</Footnote>}
+			</Group>
+			{phones(members)}
+			{otherDesks}
+			{problem}
+			<section className="space-footer"><OpenRow title="Advanced" detail="Network, cross-desk sharing, history" onOpen={() => setAdvanced(true)} /></section>
 		</SettingsPage>
 	);
+	return list ? <SpaceMembers key={list.space.id} list={list} desks={desks} links={links} main={main}
+		newServer={remote.status?.relay === null ? newServer : null} advanced={showAdvanced ? advancedPage : undefined} />
+		: main(renderList(here, linkedHere));
+}
 
+function Advanced({ name, remote, onBack, sharing, history }: {
+	name: string; remote: ReturnType<typeof useRemoteAccess>; onBack(): void; sharing?: ReactNode; history: ReactNode;
+}) {
+	const [panel, setPanel] = useState<"addresses" | "relay" | null>(null);
+	const { status, wire, run, busy, setStatus } = remote;
+	if (panel && wire) return <ConnectionSection panel={panel} back={{ label: "Advanced", onBack: () => setPanel(null) }} />;
+	return <SettingsPage title="Advanced" back={{ label: name, onBack }}>
+		{sharing && <Group title="Sharing">{sharing}</Group>}
+		{wire && <Group title="Network">
+			<SwitchRow title="Allow phone & desk connections" detail="Turning this off disconnects phones and other desks from this computer"
+				checked={status?.enabled ?? false} disabled={!status || busy}
+				onChange={(enabled) => void run("Couldn’t change connections", async () => {
+					setStatus(await wire.command("remote.configure", { enabled, host: status?.host ?? "all" }));
+				})} />
+			<OpenRow title="Away-from-home relay" value={status?.relay?.name ?? "None"} onOpen={() => setPanel("relay")} />
+			<OpenRow title="Addresses & proxy" value={status?.publicUrl ?? (status?.host === "all" ? "All networks" : status?.host)} onOpen={() => setPanel("addresses")} />
+			<PairedDesktops remote={remote} />
+			{remote.problem && <Refusal {...remote.problem} />}
+		</Group>}
+		<Group title="History & Space">{history}</Group>
+	</SettingsPage>;
 }
 
 /** Where a desk stands as the row shows it: its raw state read calmly (calm.ts). */

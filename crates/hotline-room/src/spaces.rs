@@ -88,8 +88,8 @@ fn source(events: &[Value]) -> Option<&str> {
     events.iter().find(|event| event["id"] == KIND)?["source"].as_str()
 }
 
-/// A fresh desktop may restart between opening its door and deciding. Keep
-/// that choice pending even though startup will have saved remote.json.
+/// Only a first install starts Personal. A desk that explicitly left or
+/// was already waiting to join must stay available for admission.
 pub fn bootstrap(log: &Log, server: bool, installed: bool, name: &str) -> Result<(), String> {
     let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let room = events(log)?;
@@ -101,7 +101,7 @@ pub fn bootstrap(log: &Log, server: bool, installed: bool, name: &str) -> Result
             return Ok(());
         }
         if !installed && !crate::room::has_had_a_teammate(&room) {
-            return persist(log, None, "waiting");
+            return persist(log, Some(&personal()), "chosen");
         }
     }
     let mut space = personal();
@@ -268,15 +268,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_run_waits_across_restarts_and_never_renames_a_joined_space() {
+    fn first_run_keeps_personal_across_restarts_and_respects_leaving() {
         let root = tempfile::tempdir().unwrap();
         let log = Log::open(root.path());
         bootstrap(&log, false, false, "Studio").unwrap();
         bootstrap(&log, false, true, "Studio").unwrap();
-        assert!(stored(&log).unwrap().is_none());
-        assert!(setup(&log, Some(" "), None).is_err());
-        let chosen = setup(&log, Some("Team"), None).unwrap();
-        assert_eq!(chosen["space"]["name"], "Team");
+        let chosen = setup(&log, None, None).unwrap();
+        assert_eq!(chosen["space"]["name"], "Personal");
+        assert_eq!(chosen["upgraded"], false);
         assert!(unrooted_solo(&log).unwrap());
         assert!(setup(&log, Some("Late"), None).is_err());
         leave(&log, chosen["space"]["id"].as_str().unwrap()).unwrap();
@@ -290,7 +289,7 @@ mod tests {
     fn starting_a_space_checks_its_name_as_renaming_does() {
         let root = tempfile::tempdir().unwrap();
         let log = Log::open(root.path());
-        bootstrap(&log, false, false, "Studio").unwrap();
+        persist(&log, None, "waiting").unwrap();
         for name in [" ", "My  Team", "A\nB", &"w".repeat(49)] {
             assert_eq!(
                 setup(&log, Some(name), None),

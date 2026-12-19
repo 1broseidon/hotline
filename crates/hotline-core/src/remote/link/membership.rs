@@ -2479,7 +2479,7 @@ mod tests {
                 "iter {iter}: admit failed: {admit_res:?}"
             );
             assert!(
-                matches!(claim_res, Ok(v2::Claimed::Linked(_))),
+                matches!(claim_res, Ok(v2::Claimed::Linked(..))),
                 "iter {iter}: claim failed or refused"
             );
         }

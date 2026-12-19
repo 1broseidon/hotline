@@ -477,6 +477,9 @@ fn independent(frame: &Value) -> bool {
             | Command::LinkIcon { .. }
             | Command::DesksLink { .. }
             | Command::DesksLinkWith { .. }
+            | Command::DesksDiscover { .. }
+            | Command::DesksLinkFound { .. }
+            | Command::DesksLinkSettle { .. }
             | Command::DesksUnlink { .. }
             | Command::FileRead { .. }
             | Command::AvatarRead { .. }
@@ -895,7 +898,21 @@ async fn answered(
                     _,
                 ) => {
                     let command = seat.invitation(command);
-                    let result = commands::run(command, log, room, parts).await;
+                    // A desk invitation the local desk's own window makes is
+                    // advertised on the network for its two minutes
+                    // (discovery, D.1); one an owner seat from another
+                    // computer makes never is.
+                    let result = match (&command, parts.remote.upgrade()) {
+                        (
+                            Command::RemotePairing {
+                                role,
+                                kind: Some(crate::contract::PairKind::Desk),
+                                ..
+                            },
+                            Some(remote),
+                        ) if seat == Seat::Desk => remote.desk_invitation_here(*role),
+                        _ => commands::run(command, log, room, parts).await,
+                    };
                     if let Ok(value) = &result
                         && let Some(id) = value.get("id").and_then(Value::as_str)
                     {
@@ -916,6 +933,13 @@ async fn answered(
                     }
                     result
                 }
+                // A look ends with this socket (discovery, D.2).
+                (Command::DesksDiscover { id, stop }, _) => match parts.remote.upgrade() {
+                    Some(remote) => remote
+                        .discover(id.clone(), *stop, sender.cancel.clone())
+                        .map(|look| json!(look)),
+                    None => Err("Remote access is not available on this desk.".into()),
+                },
                 (
                     Command::AgentAuthStart {
                         persona_id,

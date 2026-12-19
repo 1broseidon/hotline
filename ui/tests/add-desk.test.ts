@@ -124,6 +124,7 @@ async function mount(desks: Desk[], selected?: typeof finish) {
 	await act(async () => { root!.render(page(selected)); });
 }
 async function fill(value: string, field = "#desk-link") {
+	if (!container.querySelector(field)) await click("Paste link");
 	const input = container.querySelector(field) as HTMLInputElement;
 	// One line, as Pair a relay's: a long link scrolls in it rather than wrapping.
 	expect(input.tagName).toBe("INPUT");
@@ -140,7 +141,7 @@ async function pairFrom(desks: Desk[], link: string) {
 async function linkFrom() {
 	await mount([local]);
 	await fill(teammateLink);
-	expect(container.textContent).toContain("Space & Devices");
+	expect(container.textContent).toContain("Space");
 	expect(container.textContent).toContain("joins the other desk’s Space");
 	await click("Link teammates only");
 	expect(shell).toEqual([]);
@@ -158,12 +159,13 @@ function said() { return container.querySelector('[role="status"]')?.textContent
 describe("Add a desk", () => {
 	test("starts with a desktop invitation, with SSH for a server and no separate link flow", async () => {
 		await mount([local]);
-		expect(container.querySelector("h2")?.textContent).toBe("Add a desk");
+		expect(container.querySelector("h2")?.textContent).toBe("Add a computer or server");
 		expect(container.querySelector(".set-back")?.textContent).toBe("Desks");
+		await click("Paste link");
 		const words = container.textContent ?? "";
 		expect(words).not.toMatch(/window|Open a desk here|Link desks|joins the other desk’s Space/);
 		expect(words).toContain("On a server: hotline pair --desktop --link");
-		expect(words).toContain("Settings › Space & Devices › Pair a desktop");
+		expect(words).toContain("Settings › Space › + Add › Copy invite");
 		expect(words).toContain("Works once, for two minutes");
 		expect(container.querySelector("#desk-link")).not.toBeNull();
 		await click("Pair over SSH");
@@ -204,10 +206,11 @@ describe("Add a desk", () => {
 	test("Cancel goes back to Desks, as its way back does", async () => {
 		replaceDesks([local]);
 		await act(async () => { root!.render(page()); });
+		await click("Paste link");
 		await click("Cancel");
-		expect(back).toBe(1);
+		expect(back).toBe(0);
 		await act(async () => (container.querySelector(".set-back") as HTMLButtonElement).click());
-		expect(back).toBe(2);
+		expect(back).toBe(1);
 	});
 
 	test("a relay link says it added a relay, chooses it when none is chosen, and never lists a desk", async () => {
@@ -226,7 +229,7 @@ describe("Add a desk", () => {
 		replaceDesks([local, grizzly]);
 		setActiveDesk("grizzly");
 		await pairFrom([local, grizzly], "hotline://pair?p=relay");
-		expect(said()).toBe("Added Muskox as a relay. Choose it under Settings › Connection.");
+		expect(said()).toBe("Added Muskox as a relay. Choose it under Settings › Space › Advanced.");
 		expect(chosen).toBe("grizzly");
 		expect(core(local).calls.some((call) => call.cmd === "remote.relay")).toBe(false);
 		expect(core(grizzly).calls.map((call) => call.cmd)).toEqual(["client.hello"]);
@@ -294,7 +297,7 @@ describe("Add a desk", () => {
 		await linkFrom();
 		expect(said()).toBe(linkFailure);
 		expect(container.textContent).not.toContain("Try a relay");
-		expect(core(local).calls.some((call) => call.cmd.startsWith("remote."))).toBe(false);
+		expect(core(local).calls.some((call) => call.cmd.startsWith("remote.") && call.cmd !== "remote.status")).toBe(false);
 	});
 
 	test("a teammate invitation uses the same field but links only, with a code from this computer", async () => {

@@ -954,11 +954,59 @@
 	.set-rail-item:hover > svg {
 		color: var(--ink);
 	}
-	.set-rail .desk-switch {
-		height: 36px;
-		margin-bottom: 4px;
-		padding: 0 8px;
+	.set-rail-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 12px 8px 6px;
+		gap: 6px;
 	}
+	.set-rail-heading .set-rail-label { padding: 0; flex-shrink: 0; }
+	.set-rail-heading .desk-switch {
+		width: auto;
+		min-width: 0;
+		height: 22px;
+		margin: 0;
+		padding: 0 5px;
+		background: var(--fill-hover);
+		border: var(--hairline) solid var(--line);
+		border-radius: 5px;
+		font-size: var(--text-xs);
+	}
+	.set-rail-item:has(.space-initial) { height: 36px; }
+	.space-initial {
+		display: grid;
+		place-items: center;
+		width: 20px;
+		height: 20px;
+		flex-shrink: 0;
+		border-radius: 6px;
+		color: var(--accent-ink);
+		background: color-mix(in oklab, var(--accent) 14%, transparent);
+		font-size: var(--text-xs);
+	}
+	.space-count {
+		margin-left: auto;
+		flex-shrink: 0;
+		font: var(--text-xs) var(--font-mono);
+		color: var(--ink-3);
+	}
+	.space-work .segmented { display: flex; width: 100%; }
+	.space-work .segment { flex: 1; justify-content: center; text-align: center; white-space: normal; height: auto; min-height: 32px; }
+	.space-action .set-key, .set-title-row > .set-end .set-key {
+		background: var(--fill-hover);
+		border: var(--hairline) solid var(--line);
+		color: var(--ink);
+	}
+	.set-group:is([aria-label="Phones"], [aria-label="Activity & removal"]) .set-key-danger:not(:hover) {
+		background: transparent;
+		border-color: transparent;
+		color: var(--danger);
+	}
+	.space-add-options > .set-group:has(> .set-rule) { margin-top: 36px; }
+	.space-add-options[inert] { opacity: 0.6; }
+	.set-callout > .set-foot:last-child { padding-bottom: 12px; }
+	.space-footer { border-top: 1px solid var(--set-hair); padding-top: 10px; }
 	.set-rail .desk-switch .desk-dot {
 		width: 6px;
 		height: 6px;

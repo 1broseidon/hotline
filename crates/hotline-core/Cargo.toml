@@ -147,6 +147,13 @@ webpki-roots = "1"
 hyper-util = { version = "0.1", features = ["tokio", "client-proxy", "client-legacy", "http1", "http2"] }
 http-body-util = "0.1"
 if-addrs = "0.14"
+# Same-network discovery for Add a desk (task-606, discovery): a desk
+# invitation's two-minute advertisement and a two-second look. Pure Rust, no
+# unsafe, no async runtime of its own. Its README calls it beta and it parses
+# packets from anyone on the network, so it is pinned exactly, lives only
+# while a look or an advertisement does, and what it answers is held to the
+# rules in `remote/found.rs` as hostile. Default features off: no logging.
+mdns-sd = { version = "=0.22.1", default-features = false }
 socket2 = "0.6"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tempfile = "3"

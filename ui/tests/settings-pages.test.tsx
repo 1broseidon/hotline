@@ -181,6 +181,10 @@ async function eachScreen(check: (name: string) => void) {
 		await draw(<Settings section={section as (typeof PAGES)[number]} />);
 		// A desk elsewhere's Connection is the note of where it pairs: no page under it.
 		if (section === "remote" && container.querySelector(".set-open") === null) continue;
+		if (section === "remote") {
+			await press(".set-open", sub === "relay" ? "Away-from-home relay" : "Addresses & proxy");
+			check(`remote › ${sub} overview`);
+		}
 		await press(selector, text);
 		check(`${section} › ${sub}`);
 	}
@@ -251,6 +255,10 @@ describe("the scope is said once per page", () => {
 		await eachScreen((name) => {
 			if (name === "about" || name === "shortcuts") return;
 			const scopes = [...container.querySelectorAll(".set-scope")];
+			if (name === "desks") {
+				expect(scopes.length, name).toBe(0);
+				return;
+			}
 			expect(scopes.length, name).toBe(1);
 			const page = scopes[0]!.textContent?.replace("Kept on ", "");
 			for (const where of container.querySelectorAll(".set-where")) {
@@ -388,6 +396,7 @@ describe("a detail page says its facts one way: the name at the left, the value 
 	test("Connection's addresses each say what they are and can be copied", async () => {
 		replaceDesks([LOCAL]);
 		await draw(<Settings section="remote" />);
+		await press(".set-open", "Addresses & proxy");
 		const row = [...container.querySelectorAll(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === "192.0.2.1:9451")!;
 		expect(row.querySelector('button[aria-label="Copy 192.0.2.1:9451"]')?.textContent).toBe("Copy");
 	});

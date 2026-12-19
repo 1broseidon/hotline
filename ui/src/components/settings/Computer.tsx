@@ -53,7 +53,7 @@ const CUSTOM_IMAGE = "custom";
 /**
  * Computers: this desk's container runtime, image and releases. Which desks
  * host computers for teammates in a Space is configured under Settings ›
- * Space & Devices.
+ * Space.
  */
 export function ComputerSection({
 	runtime,

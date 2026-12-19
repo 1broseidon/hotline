@@ -8,7 +8,6 @@ import {
 	ChevronDownIcon,
 	ComputerIcon,
 	DesksIcon,
-	DeviceIcon,
 	InboxIcon,
 	InfoIcon,
 	KeyboardIcon,
@@ -29,12 +28,13 @@ import { SecretsSection } from "./Secrets";
 import { ShortcutsSection } from "./Shortcuts";
 import { SkillsSection } from "./Skills";
 import { UpdatesSection } from "./UpdatesSection";
-import { ConnectionSection } from "./ConnectionSection";
+import { phoneRows } from "./Phones";
+import { useRemoteAccess } from "./remoteAccess";
 import { DesksSection } from "./DesksSection";
 import { AddDesk } from "./AddDesk";
 import { type Desk, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
-import { useActiveSpace, useSpaceDesks } from "../spaces";
-import { deskTagName, useLinkNames } from "../deskLinks";
+import { useActiveSpace, useSpaceDesks, useSpaceMembers } from "../spaces";
+import { deskTagName, shortDeskName, useLinkNames } from "../deskLinks";
 import { useRemoteKind } from "../deskWords";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
@@ -68,25 +68,11 @@ export type SettingsSection =
 
 type Glyph = (props: { className?: string }) => ReactNode;
 
-/**
- * The rail's pages, in three groups, each page with its glyph (owner
- * 2026-12-14, settings around the Space). One question places a page: is it
- * about the Space, or about this desk? The Space's group goes by the
- * Space's own name: its devices, its teammates' computers, its tools, and
- * how it is reached. Then what this desk keeps for itself, and the app.
- * The ids are older than the titles (`desks` is Devices, `computer` is
- * Computers, `remote` is Connection): links, hotkeys and the menu open
- * pages by id. Keyboard shortcuts stands in the dock.
- */
-const SPACE_GROUP = "space";
+// Keep the original section ids for menus and shortcuts. Remote opens Advanced.
 const RAIL: { label: string; items: { id: SettingsSection; title: string; glyph: Glyph }[] }[] = [
 	{
-		label: SPACE_GROUP,
-		items: [
-			{ id: "desks", title: "Space & Devices", glyph: DesksIcon },
-			{ id: "remote", title: "Connection", glyph: DeviceIcon },
-			{ id: "tools", title: "Tools", glyph: ToolsIcon },
-		],
+		label: "Space",
+		items: [{ id: "desks", title: "Space", glyph: DesksIcon }],
 	},
 	{
 		label: "This desk",
@@ -94,6 +80,7 @@ const RAIL: { label: string; items: { id: SettingsSection; title: string; glyph:
 			{ id: "general", title: "General", glyph: SettingsIcon },
 			{ id: "providers", title: "Providers", glyph: SparkleIcon },
 			{ id: "voice", title: "Voice", glyph: VoiceIcon },
+			{ id: "tools", title: "Tools", glyph: ToolsIcon },
 			{ id: "computer", title: "Computers", glyph: ComputerIcon },
 			{ id: "skills", title: "Skills", glyph: SkillsIcon },
 			{ id: "secrets", title: "Secrets", glyph: LockIcon },
@@ -138,8 +125,11 @@ export function SettingsRail({
 	const desks = useSpaceDesks();
 	const here = useActiveDesk();
 	const space = useActiveSpace();
-	// A desk in no Space yet still has the pages; their group says what they are for.
-	const spaceName = space && !space.ungrouped ? space.name : "Space";
+	const members = useSpaceMembers();
+	const remote = useRemoteAccess(useDesks().some((desk) => desk.id === LOCAL_DESK));
+	const spaceName = members?.space.name ?? (space && !space.ungrouped ? space.name : "Space");
+	const phones = phoneRows(remote.status?.devices ?? [], members?.devices ?? []).length;
+	const total = members?.desks.length ?? desks.length;
 	const list = useRef<HTMLDivElement>(null);
 	// Up and down walk the pages, as a list does; Tab leaves the rail.
 	const walk = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -154,31 +144,31 @@ export function SettingsRail({
 	};
 	return (
 		<nav aria-label="Settings" className="rail settings-rail set-rail flex flex-col" style={width !== undefined ? { width } : undefined}>
-			{/* Settings are a desk's: the desk of the teammate open, or another one picked here. */}
-			{desks.length > 1 && here !== null && onDesk !== undefined && (
-				<div className="shrink-0 px-2 pt-1">
-					<DeskSwitcher desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />
-				</div>
-			)}
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows walk the buttons inside; each is its own key. */}
 			<div ref={list} className="set-rail-list min-h-0 flex-1 overflow-y-auto px-2 pb-2" onKeyDown={walk}>
 				{RAIL.map((group) => {
-					const label = group.label === SPACE_GROUP ? spaceName : group.label;
+					const label = group.label;
 					return (
 					<section key={group.label} className="set-rail-group" aria-label={label}>
-						<p className="set-rail-label" aria-hidden="true">
-							{label}
-						</p>
+						<div className="set-rail-heading">
+							<p className="set-rail-label">{label}</p>
+							{label === "This desk" && desks.length > 1 && here && onDesk &&
+								<DeskSwitcher desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />}
+						</div>
 						{group.items.map((one) => (
 							<button
 								key={one.id}
 								type="button"
 								className="set-rail-item"
-								aria-current={section === one.id ? "true" : undefined}
+								aria-label={one.id === "desks" ? `${spaceName}, ${total} desks, ${phones} phones` : undefined}
+								aria-current={(section === "remote" ? "desks" : section) === one.id ? "true" : undefined}
 								onClick={() => onSection(one.id)}
 							>
-								<one.glyph />
-								<span>{one.title}</span>
+								{one.id === "desks" ? <>
+									<b className="space-initial" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
+									<span>{spaceName}</span>
+									<small className="space-count">{total} · {phones}</small>
+								</> : <><one.glyph /><span>{one.title}</span></>}
 							</button>
 						))}
 					</section>
@@ -258,13 +248,15 @@ function DeskSwitcher({
 }) {
 	const names = useLinkNames();
 	const versions = useDeskVersions(desks);
-	const name = deskWord(here, names);
+	const localName = useSpaceMembers()?.desks.find(desk => desk.self)?.name;
+	const labelFor = (desk: Desk) => desk.kind === "local" && localName ? shortDeskName(localName) : deskWord(desk, names);
+	const name = labelFor(here);
 	const entries: MenuEntry[] = desks.map((desk) => {
 		const aside = deskAside(desk, versions[desk.id]);
 		return {
 			kind: "item",
 			id: desk.id,
-			text: deskWord(desk, names),
+			text: labelFor(desk),
 			icon: <span className="desk-dot" data-state={deskState(desk)} aria-hidden="true" />,
 			...(aside === undefined ? {} : { shortcut: aside }),
 			checked: desk.id === here.id,
@@ -433,9 +425,9 @@ export function Settings({
 			);
 		case "desks":
 			return addingDesk && (addingDesk === true || "deskId" in addingDesk) ? (
-				<AddDesk finish={addingDesk === true ? undefined : addingDesk} back={{ label: "Space & Devices", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
+				<AddDesk finish={addingDesk === true ? undefined : addingDesk} back={{ label: space && !space.ungrouped && !space.unverified ? space.name : "Space", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
 			) : (
-				<DesksSection review={addingDesk ? addingDesk.review : undefined} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
+				<DesksSection key="desks" review={addingDesk ? addingDesk.review : undefined} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
 			);
 		case "providers":
 			return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} scope={scope} />;
@@ -467,7 +459,7 @@ export function Settings({
 			if (!local && here?.kind !== "local") {
 				return <ElsewhereConnectionNote deskId={here?.id} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} />;
 			}
-			return <ConnectionSection scope={scope} onBack={onBack} />;
+			return <DesksSection key="remote" advanced onMain={() => onSection?.("desks")} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />;
 		}
 		case "updates":
 			return <UpdatesSection scope={scope} onBack={onBack} />;
@@ -525,7 +517,7 @@ function ElsewhereConnectionNote({ deskId, deskName, scope, onBack }: { deskId: 
 						<Row mono title="hotline revoke" detail="Remove one" />
 					</>
 				) : kind === "desktop" ? (
-					<Row title="Settings › Space & Devices" detail="Pair or revoke phones" />
+					<Row title="Settings › Space" detail="Pair or revoke phones" />
 				) : (
 					<Row title="Pair and revoke phones" detail="Only on that desk" />
 				)}

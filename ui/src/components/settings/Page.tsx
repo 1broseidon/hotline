@@ -21,6 +21,7 @@ export type Back = { label: string; onBack(): void };
 export function SettingsPage({
 	title,
 	meta,
+	actions,
 	scope,
 	docs,
 	back,
@@ -30,6 +31,7 @@ export function SettingsPage({
 	title: string;
 	/** Live state in five words or fewer, in the instrument face; nothing when the page has none to say. */
 	meta?: ReactNode;
+	actions?: ReactNode;
 	/** Where the page's settings are kept (a desk's short name, or this Mac); undefined with one desk in the window. */
 	scope?: string | undefined;
 	/** The docs-site slug that explains this page ("setup/tools/#web-search"). */
@@ -55,6 +57,7 @@ export function SettingsPage({
 						)}
 						<div className="set-title-row">
 							<h2 className="set-title selectable">{title}</h2>
+							{actions && <span className="set-end">{actions}</span>}
 							{(scope !== undefined || docs !== undefined) && (
 								<span className="set-head-aside">
 									{scope !== undefined && (

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PairingClaim, SealedPairing } from "../generated/contract";
 import { writeClipboard } from "../native";
 import { cancelPairing } from "../phonePairing";
@@ -8,7 +8,6 @@ import type { Wire } from "../wire";
 import { SPACE_JOIN_NOTICE, spacedCode } from "./ConnectionSection";
 import type { RemoteAccess } from "./remoteAccess";
 import { Group } from "./settings/Group";
-import { OWNER_NOTICE } from "./WorkConsent";
 import { Footnote, Glyph, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
 type Invite = { pairing: SealedPairing; kind: "desktop" | "desk" };
@@ -18,7 +17,7 @@ type Invite = { pairing: SealedPairing; kind: "desktop" | "desk" };
  * teammate elsewhere. It reads remote access through the page's one read
  * (`remote`), so an invitation closes the moment that read sees it go off.
  */
-export function DeskInvitations({ remote }: { remote: RemoteAccess }) {
+export function DeskInvitations({ remote, nearby = false, showOnce }: { remote: RemoteAccess; nearby?: boolean; showOnce?: RefObject<boolean> | undefined }) {
 	const { wire, status } = remote;
 	const [allowed, setAllowed] = useState(false);
 	// A seat paired before 0.53 keeps its existing links, but can't issue invitations.
@@ -28,16 +27,16 @@ export function DeskInvitations({ remote }: { remote: RemoteAccess }) {
 		: remote.error;
 	if (!wire || !allowed || (!status && !problem)) return null;
 	return (
-		<Group title="Invite from this desk">
-			{problem ? <Refusal {...problem} /> : !status?.enabled ? (
-				<Footnote>Turn on Remote access in Settings › Connection to invite another computer.</Footnote>
-			) : <InviteActions wire={wire} />}
+		<Group title={nearby ? "Nearby on Wi-Fi" : "On another network"}>
+			{problem ? <Refusal {...problem} /> : <InviteActions wire={wire} nearby={nearby} remote={remote} showOnce={showOnce} />}
 		</Group>
 	);
 }
 
 /** One invitation at a time. Losing the listener or leaving Desks closes any unanswered claim. */
-function InviteActions({ wire }: { wire: Wire }) {
+function InviteActions({ wire, nearby, remote, showOnce }: { wire: Wire; nearby: boolean; remote: RemoteAccess; showOnce: RefObject<boolean> | undefined }) {
+	const { status, run: changeListener, setStatus } = remote;
+	const enabled = status?.enabled;
 	const [invite, setInvite] = useState<Invite | null>(null);
 	const [claim, setClaim] = useState<PairingClaim | null>(null);
 	const [seconds, setSeconds] = useState(0);
@@ -57,6 +56,13 @@ function InviteActions({ wire }: { wire: Wire }) {
 	}, [wire]);
 	useEffect(() => {
 		if (!invite) return;
+		if (!enabled) {
+			invitationId.current = null;
+			void cancelPairing(wire, invite.pairing.id);
+			setClaim(null);
+			setInvite(null);
+			return;
+		}
 		const { id, expiresAt } = invite.pairing;
 		let active = true;
 		let polling = false;
@@ -85,7 +91,7 @@ function InviteActions({ wire }: { wire: Wire }) {
 		};
 		const timer = setInterval(() => void poll(), 2000);
 		return () => { active = false; clearInterval(timer); };
-	}, [invite, wire]);
+	}, [invite, wire, enabled]);
 
 	const run = async (message: string, action: () => Promise<void>) => {
 		if (pending.current) return;
@@ -103,6 +109,14 @@ function InviteActions({ wire }: { wire: Wire }) {
 		}
 	};
 	const begin = (kind: Invite["kind"]) => run("Couldn't create the invitation", async () => {
+		if (!enabled) {
+			const ready = await changeListener("Couldn’t allow connections", async () => {
+				const next = await wire.command("remote.configure", { enabled: true, host: status?.host ?? "all" });
+				setStatus(next);
+				if (!next.enabled || next.error) throw new Error(next.error || "Check the network address in Advanced.");
+			});
+			if (!ready || !mounted.current) return;
+		}
 		const pairing = await wire.command("remote.pairing", kind === "desk" ? { kind, cancel: false } : { kind, role: "owner", cancel: false });
 		if (!pairing || !("link" in pairing)) throw new Error("No invitation returned");
 		if (!mounted.current) {
@@ -113,21 +127,38 @@ function InviteActions({ wire }: { wire: Wire }) {
 		setInvite({ pairing, kind });
 		setSeconds(Math.ceil((pairing.expiresAt - Date.now()) / 1000));
 		setCopied(false);
+		if (kind === "desktop") {
+			await writeClipboard(pairing.link);
+			setCopied(true);
+		}
 	});
+	// Only the explicit Leave and join confirmation asks for visibility.
+	// Returning from Paste, expiry and a remount must not open a new invitation.
+	const show = useEffectEvent(() => { void begin("desk"); });
+	useEffect(() => {
+		if (!nearby || !showOnce?.current || !wire.can("deskDiscovery")) return;
+		let active = true;
+		queueMicrotask(() => {
+			if (!active || !showOnce.current) return;
+			showOnce.current = false;
+			show();
+		});
+		return () => { active = false; };
+	}, [nearby, showOnce, wire]);
 	const answer = (yes: boolean, code?: string) => run("Couldn't answer", async () => {
 		if (!invite || !claim) return;
 		const id = invite.pairing.id;
 		try {
-			await wire.command("remote.confirm", code === undefined ? { id, yes } : { id, yes, code });
+			await wire.command("remote.confirm", code === undefined ? { id, yes } : { id, yes, code, ...(nearby && yes && claim.found ? { joinSpace: true } : {}) });
 			invitationId.current = null;
 			if (!yes) setAnswered("Nothing was added");
 			else if (invite.kind === "desktop") setAnswered("Desktop paired · Owner access granted");
 			else {
-				setAnswered(claim.found ? "Teammate link approved · Finish on the other desk" : "Teammate link approved");
+				setAnswered(claim.found ? "Code accepted · Confirm on the other desk" : "Teammate link approved");
 				refreshSpaces();
 			}
 		} catch (e) {
-			// A wrong code spends the claim on the first try on older desks.
+			// A wrong code spends the claim on the first try (remote/found.rs).
 			void cancelPairing(wire, id);
 			invitationId.current = null;
 			if (code === undefined || !(e instanceof Error) || !e.message.startsWith("That code doesn't match")) throw e;
@@ -140,21 +171,25 @@ function InviteActions({ wire }: { wire: Wire }) {
 	return (
 		<>
 			{error && <Refusal {...error} />}
+			{!enabled && remote.error && <Refusal {...remote.error} />}
 			{answered && <Footnote tone="accent">{answered}</Footnote>}
 			{!invite ? (
-				<>
-					<Row title="Owner access" detail="Use this desk remotely">
-						<TextKey disabled={busy} onClick={() => void begin("desktop")}>Pair a desktop</TextKey>
-					</Row>
-					<Footnote>{OWNER_NOTICE}</Footnote>
-					<Row title="Teammate messages" detail="No owner access" tip="By link · no owner access">
-						<TextKey disabled={busy} onClick={() => void begin("desk")}>Link teammates only</TextKey>
-					</Row>
+				nearby ? <Row title="Show this computer nearby" detail={enabled ? "On the other computer, open Space and choose + Add." : "Turns on connections and shows this computer for two minutes."}>
+						<TextKey disabled={busy} onClick={() => void begin("desk")}>Make visible</TextKey>
+					</Row> : <>
+						<Row title="Invite another computer" detail={enabled ? "Copy a one-time link to give another desktop access to this desk." : "Turns on connections and copies a one-time invite link."}>
+							<TextKey disabled={busy} onClick={() => void begin("desktop")}>Copy invite</TextKey>
+						</Row>
+						<details><summary className="set-key">More options</summary>
+							<Row title="Teammate messages" detail="No owner access">
+								<TextKey disabled={busy} onClick={() => void begin("desk")}>Link teammates only</TextKey>
+							</Row>
+						</details>
 				</>
 			) : (
 				<>
 					{claim ? <ClaimRow claim={claim} busy={busy} answer={answer} /> : (
-						<Row title="Paste on the other computer" detail={<>Expires in <span className="set-mono">{seconds}s</span></>}>
+						<Row title={invite.kind === "desktop" ? "Paste on the other computer" : "Choose this desk nearby or paste the link"} detail={<>Expires in <span className="set-mono">{seconds}s</span></>}>
 							<TextKey disabled={busy} onClick={() => {
 								void cancelPairing(wire, invite.pairing.id);
 								invitationId.current = null;
@@ -168,8 +203,8 @@ function InviteActions({ wire }: { wire: Wire }) {
 							})}>{copied ? "Copied" : "Copy link"}</TextKey>
 						</Row>
 					)}
-					{invite.kind === "desktop" && <Footnote>{OWNER_NOTICE}</Footnote>}
-					<Footnote>{invite.kind === "desk" ? SPACE_JOIN_NOTICE : "Confirming gives the other computer owner access to this desk."}</Footnote>
+					{nearby && claim?.found && <Footnote>Confirm only your own computer. Joining gives both desktops full access to each other and the Space.</Footnote>}
+					<Footnote>{nearby ? "Enter the six digits shown on the other computer." : invite.kind === "desk" ? SPACE_JOIN_NOTICE : "Confirming gives the other computer owner access to this desk."}</Footnote>
 				</>
 			)}
 		</>

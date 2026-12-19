@@ -358,16 +358,17 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn solo_space_mints_its_root_on_setup_and_on_boot() {
-        // Fresh desktop creates a Space via space_setup -> immediately rooted.
+        // A fresh desktop is rooted before the window opens.
         let dir = tempfile::tempdir().unwrap();
         let held = RoomLock::take(dir.path()).unwrap();
         let booted = boot(dir.path(), &held, Backend::File, None).await.unwrap();
         let log = &booted.desk.as_ref().unwrap().log;
-        assert!(crate::spaces::stored(log).unwrap().is_none());
-        booted.remote.space_setup(Some("Studio"), None).unwrap();
+        let status = booted.remote.space_setup(None, None).unwrap();
+        assert_eq!(status["space"]["name"], "Personal");
+        assert_eq!(status["upgraded"], false);
         let members = crate::members::members(log, &crate::remote::members::verify)
             .unwrap()
-            .expect("space_setup must immediately pin a root");
+            .expect("first boot must immediately pin a root");
         assert_eq!(members.desks.len(), 1);
         drop(booted);
         drop(held);

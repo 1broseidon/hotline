@@ -141,10 +141,10 @@ test("Unlink from a menu opened while connecting still reaches the desk after th
 test("a desk on 0.52 or older is listed as needing an update, its link kept, and is never offered a link", async () => {
 	links = [link({ state: "outdated", error: "Update that desk first." })];
 	const { container, root, act } = await settings("outdated");
-	expect(container.textContent).toContain("Needs update");
+	expect(container.textContent).toContain("Update Hotline on grizzly");
 	expect(container.textContent).not.toContain("Linked · needs update");
 	// The row's detail says it in words, and its tip says what to do.
-	const detail = [...container.querySelectorAll(".set-row-detail")].find((one) => one.textContent?.includes("Needs update"));
+	const detail = [...container.querySelectorAll(".set-row-detail")].find((one) => one.textContent?.includes("Update Hotline on grizzly"));
 	expect(detail?.getAttribute("data-tone")).toBe("warn");
 	expect(detail?.getAttribute("title")).toContain("Update that desk first");
 	await act(async () => more(container)!.click());
@@ -181,10 +181,8 @@ test("two Spaces called Personal stay separate; management can forget but not me
 	links = [];
 	const { container, root, act } = await settings("open", true);
 	expect(container.textContent).toContain("Other desks");
-	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Space options"]')!.click());
-	await act(async () => new Promise((done) => setTimeout(done, 20)));
-	expect(items().map((one) => one.textContent)).toContain("Rename Space…");
-	await act(async () => items().find((one) => one.textContent === "Rename Space…")!.click());
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Rename")!.click());
+	expect(container.querySelector('input[aria-label="Space name"]')).not.toBeNull();
 	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Cancel")!.click());
 	await act(async () => more(container)!.click());
 	await act(async () => new Promise((done) => setTimeout(done, 20)));
@@ -197,10 +195,9 @@ test("leaving a Space needs confirmation and sends the local ID, not the name sh
 	links = [];
 	const { container, root, act } = await settings("open", true);
 	const button = (text: string) => [...container.querySelectorAll("button")].find((one) => one.textContent === text)!;
+	await act(async () => container.querySelector<HTMLButtonElement>(".space-footer button")!.click());
 	const ask = async () => {
-		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Space options"]')!.click());
-		await act(async () => new Promise((done) => setTimeout(done, 20)));
-		await act(async () => items().find((one) => one.textContent === "Leave Space…")!.click());
+		await act(async () => button("Leave…").click());
 		expect(container.textContent).toContain("Leave Personal?");
 	};
 	await ask();
@@ -291,7 +288,7 @@ test("Add desk targets the linked desk, without touching the teammate grant", as
 	const routes: unknown[] = [];
 	const { container, root, act } = await settings("open", true, null, (route) => routes.push(route));
 	expect(container.textContent).not.toContain("this window");
-	expect(container.textContent).toContain("3 desks");
+	expect(container.textContent).toContain("3 desktops");
 	expect(container.textContent).toContain("Linked · Pair to chat");
 	expect(container.textContent!.indexOf("Beastie")).toBeLessThan(container.textContent!.indexOf("Other desks"));
 	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Add desk" && !one.classList.contains("set-add"))!.click());

@@ -84,7 +84,7 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 		}
 	};
 
-	if(status?.spaceRoute !== undefined) return <Footnote>Choose a Relay for the Space in Space & Devices.</Footnote>;
+	if(status?.spaceRoute !== undefined) return <Footnote>Choose a Relay for the Space in Space.</Footnote>;
 	// A relay-only pairing has no desk socket. Its grant says what we may
 	// ask, not whether the server will answer. Registration checks that.
 	const choices = [
@@ -98,7 +98,7 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 	}
 	return (
 		<Group title="Try a relay">
-			{inviting && <Footnote>On the other desk, choose a relay in Settings › Connection, then paste a new link here.</Footnote>}
+			{inviting && <Footnote>On the other desk, choose a relay in Settings › Space › Advanced, then paste a new link here.</Footnote>}
 			{status && (choices.length > 0 || relay) && (
 				<Row title="Relay to this computer" detail="For connections from other networks">
 					<Picker
@@ -113,13 +113,13 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 				</Row>
 			)}
 			{relay && <LinkRoute relay={relay} busy={busy} onChange={(only) => void choose(relay.deskId, only)} />}
-			{status && !relay && choices.length === 0 && <Footnote>To use a server here, go to Settings › Connection › Pair a relay.</Footnote>}
-			{relay && !status.enabled && <Footnote>Turn on Remote access in Settings › Connection to use {relay.name}.</Footnote>}
+			{status && !relay && choices.length === 0 && <Footnote>To use a server here, go to Settings › Space › Advanced › Away-from-home relay › Pair a relay.</Footnote>}
+			{relay && !status.enabled && <Footnote>Allow connections in Settings › Space › Advanced to use {relay.name}.</Footnote>}
 			{relay && status.enabled && !error && (
 				status.error ? <Refusal message="Check Remote access" detail={status.error} />
 				: relay.error ? <Refusal message={`Couldn't reach ${relay.name}`} detail={relay.error} />
 				: !relay.url ? <Footnote>Connecting to {relay.name}…</Footnote>
-				: <Footnote tone="accent">{inviting ? `To invite from here through ${relay.name}, use Settings › Space & Devices › Link teammates only. Paste that link on the other desk.` : `${relay.name} can now carry connections to this computer.`}</Footnote>
+				: <Footnote tone="accent">{inviting ? `To invite from here through ${relay.name}, use Settings › Space › Add › More options › Link teammates only. Paste that link on the other desk.` : `${relay.name} can now carry connections to this computer.`}</Footnote>
 			)}
 			{error && <Refusal {...error} />}
 		</Group>

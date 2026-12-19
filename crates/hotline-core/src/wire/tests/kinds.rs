@@ -125,6 +125,7 @@ fn desk_only() -> Vec<Command> {
         pairing(PairKind::Desktop),
         pairing(PairKind::Desk),
         Command::RemoteConfirm {
+            join_space: false,
             id: "invitation".into(),
             yes: true,
             code: None,
@@ -334,6 +335,7 @@ fn owner_phone_cannot_make_a_desktop_or_link_invitation() {
     }
     // Nor confirm someone else's claim of one.
     let confirm = Command::RemoteConfirm {
+        join_space: false,
         id: "invitation".into(),
         yes: true,
         code: None,

@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type AgentRow, FIRST_CLASS, HOTLINE, keepPlaces, otherGroups, SETUP_DOCS } from "../agents";
 import type { ConfigChoice, Provider, Welcome as WelcomeState } from "../generated/contract";
 import { CheckIcon, ChevronRightIcon, KeyIcon, MoreIcon, PlusIcon } from "../icons";
@@ -10,6 +10,7 @@ import { Refusal } from "../ui/Refusal";
 import { Scroll } from "../ui/Scroll";
 import { wire, type Connection } from "../wire";
 import { ConnectProvider } from "./ConnectProvider";
+import { JoinSpace } from "./SpaceSetup";
 import { Hello } from "./Hello";
 import { KeyPicker, keyServices, ServiceMark, signInLine, signInServices } from "./ServicePicker";
 import { InfoTip, NOT_INSTALLED, Sheet } from "./SheetParts";
@@ -59,6 +60,7 @@ export function Welcome({
 	onCreated(personaId: string): void;
 	onConnectServer: (() => void) | null;
 }) {
+	const join = useContext(JoinSpace);
 	const [view, setView] = useState<View>("hello");
 	const [state, setState] = useState<WelcomeState | null>(null);
 	const [providers, setProviders] = useState<Provider[]>([]);
@@ -111,19 +113,12 @@ export function Welcome({
 
 	return (
 		<div className="welcome">
-			{view === "hello" && (
-				<>
-					<Hello onStart={() => setView("agents")} />
-					{onConnectServer !== null && (
-						<p className="wz-aside">
-							Team on another desk?
-							<button type="button" className="set-key" onClick={onConnectServer}>
-								Connect
-							</button>
-						</p>
-					)}
-				</>
-			)}
+			{view !== "agents" && onConnectServer && <p className="wz-aside">
+				Already use Hotline?
+				{join && <button type="button" className="set-key" onClick={join}>Join your Space</button>}
+				<button type="button" className="set-key" onClick={onConnectServer}>Connect a server</button>
+			</p>}
+			{view === "hello" && <Hello onStart={() => setView("agents")} />}
 			{view === "agents" && (
 				<AgentsStep
 					models={models}

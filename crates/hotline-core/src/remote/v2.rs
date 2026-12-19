@@ -40,6 +40,14 @@ pub(super) struct Window {
     /// What a claim of a desktop or desk invitation made, waiting on the
     /// person here. Its window is spent while it waits.
     pub(super) claim: Option<Pending>,
+    /// The nonce a found claim's answer reveals (discovery, D.3): 32 fresh
+    /// random bytes made with the window, unrelated to the secret, and
+    /// committed to by the advertisement.
+    pub(super) nb: [u8; 32],
+    /// The window's advertisement on the network while it runs (D.1). It
+    /// ends, with a goodbye, when it is dropped: by any claim, by the
+    /// window being cancelled, replaced, expired or closed with Remote.
+    pub(super) advert: Option<Box<dyn found::Advertising>>,
 }
 pub(super) struct Pending {
     name: String,
@@ -49,6 +57,17 @@ pub(super) struct Pending {
     code: Option<String>,
     claimed_at: i64,
     made: Made,
+    /// A claim from a desk that found the invitation on the network: what
+    /// its code is made of, for the person to type.
+    found: Option<FoundClaim>,
+}
+/// A found claim's half of its code (D.3): the claiming desk's key, as its
+/// handshake proved it, this desk's, and both nonces.
+struct FoundClaim {
+    a: Vec<u8>,
+    b: [u8; 32],
+    na: [u8; 32],
+    nb: [u8; 32],
 }
 enum Made {
     /// A desktop's grant, in `Saved::unconfirmed`, and the grant of the
@@ -75,8 +94,14 @@ struct Keys {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Claim {
-    /// The pasted invitation's secret.
-    secret: String,
+    /// A pasted invitation's secret. A claim carries it or `found`, never
+    /// both and never neither.
+    #[serde(default)]
+    secret: Option<String>,
+    /// The claiming desk's nonce, base64url, from a desk that found this
+    /// desk's invitation on the network (D.3).
+    #[serde(default)]
+    found: Option<String>,
     name: String,
     /// `"relay"` from a desktop pairing only to use this server's relay, or
     /// `"link"` from a desk claiming a desk invitation. A relay window
@@ -98,8 +123,10 @@ pub(super) struct Claim {
 /// What a claim with the right secret comes to.
 pub(super) enum Claimed {
     Granted(DeviceRole, Undo),
-    /// A desk invitation's claim: a link record and nothing else.
-    Linked(Undo),
+    /// A desk invitation's claim: a link record and nothing else, and for a
+    /// found claim what its answer adds (`found`: the nonce, this desk's
+    /// public address and relay).
+    Linked(Undo, Option<Value>),
     /// The claim does not match the window's kind or role, or names a desk
     /// this one cannot link with: nothing is stored, and the window stays
     /// open. The word is what this invitation is for, or `linked`.
@@ -116,6 +143,9 @@ pub(super) struct Undo {
     replaced: Option<(Grant, bool)>,
     link: Option<String>,
     secret: String,
+    /// A found claim: its answer may have revealed the nonce, so the window
+    /// is closed, never opened again.
+    found: bool,
     /// The key of the phone this claim made a member of the Space.
     member: Option<String>,
 }
@@ -189,6 +219,19 @@ impl Remote {
         {
             eprintln!("[remote] could not take back an unanswered link: {e}");
         }
+        // The nonce is revealed once (D.3): a window whose found claim's
+        // answer was written never takes another claim.
+        if undo.found {
+            if s.sealed_pairing
+                .as_ref()
+                .is_some_and(|w| w.id == undo.window)
+            {
+                s.sealed_pairing = None;
+            }
+            drop(s);
+            self.found.claim_ended(false, now());
+            return;
+        }
         if let Some(window) = s.sealed_pairing.as_mut().filter(|w| w.id == undo.window) {
             window.result = None;
             window.claim = None;
@@ -204,7 +247,12 @@ impl Remote {
             && window.id == undo.window
             && let Some(claim) = window.claim.as_mut()
         {
-            claim.code = Some(sealed::pair_code(hash));
+            claim.code = Some(match &claim.found {
+                // Never the handshake hash, which a machine answering the
+                // claim itself could grind (D.3).
+                Some(found) => found::code(&found.a, &found.b, &found.na, &found.nb),
+                None => sealed::pair_code(hash),
+            });
         }
     }
 
@@ -469,6 +517,8 @@ impl Remote {
         } else {
             String::new()
         };
+        let mut nb = [0u8; 32];
+        getrandom::fill(&mut nb).map_err(message)?;
         let window = Window {
             space_phone,
             id: Uuid::new_v4().to_string(),
@@ -478,6 +528,8 @@ impl Remote {
             expires_at: payload.expires_at,
             result: None,
             claim: None,
+            nb,
+            advert: None,
         };
         Ok((window, payload, url))
     }
@@ -511,11 +563,14 @@ impl Remote {
             .filter(|w| w.id == id)
             .ok_or("That pairing window is closed.")?;
         if let Some(claim) = &window.claim {
+            // A found claim's code is never said here: the person types the
+            // one the other desk shows (D.4), so no window and no seat can
+            // read it off this desk.
             return Ok(claim.code.as_ref().map(|code| PairingClaim {
                 name: claim.name.clone(),
                 kind: claim.kind,
-                code: Some(code.clone()),
-                found: false,
+                code: claim.found.is_none().then(|| code.clone()),
+                found: claim.found.is_some(),
             }));
         }
         if window.expires_at <= now() {
@@ -534,11 +589,21 @@ impl Remote {
         self: &Arc<Self>,
         id: &str,
         yes: bool,
-        _code: Option<&str>,
+        code: Option<&str>,
+    ) -> Result<(), String> {
+        self.confirm_nearby(id, yes, code, false)
+    }
+
+    pub(crate) fn confirm_nearby(
+        self: &Arc<Self>,
+        id: &str,
+        yes: bool,
+        code: Option<&str>,
+        join_space: bool,
     ) -> Result<(), String> {
         let claim = {
             let mut s = lock(&self.state);
-            let Some(_claim) = s
+            let Some(claim) = s
                 .sealed_pairing
                 .as_ref()
                 .filter(|w| w.id == id)
@@ -547,6 +612,9 @@ impl Remote {
             else {
                 return Err("Nothing to confirm.".into());
             };
+            if yes && claim.found.is_some() && code.is_none() {
+                return Err("Type the code that desk shows.".into());
+            }
             s.sealed_pairing
                 .take()
                 .and_then(|w| w.claim)
@@ -556,16 +624,33 @@ impl Remote {
             self.refuse_pending(claim);
             return Ok(());
         }
-        self.accept_claim(claim.made)
+        if claim.found.is_some() {
+            let typed: String = code
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let expected = claim.code.clone().unwrap_or_default();
+            if !crate::wire::same_secret(&typed, &expected) {
+                self.refuse_pending(claim);
+                return Err(found::CODE_MISMATCH.into());
+            }
+            self.found.claim_ended(true, now());
+        }
+        self.accept_claim(claim.made, join_space && claim.found.is_some())
     }
 
     /// Deletes what a claim waiting on the person here made, as their no or
-    /// for want of an answer.
+    /// for want of an answer; a found one counts towards invitations being
+    /// paste only for a while.
     fn refuse_pending(&self, claim: Pending) {
+        if claim.found.is_some() {
+            self.found.claim_ended(false, now());
+        }
         self.refuse_claim(claim.made);
     }
 
-    fn accept_claim(self: &Arc<Self>, made: Made) -> Result<(), String> {
+    fn accept_claim(self: &Arc<Self>, made: Made, join_space: bool) -> Result<(), String> {
         match made {
             Made::Grant { device, .. } => {
                 let mut s = lock(&self.state);
@@ -591,18 +676,33 @@ impl Remote {
                 fresh,
             } => {
                 let log = &self.agents()?.log;
-                let waiting = linked::record(log, &desk_id).is_some_and(|record| {
-                    record.key == update.key && record.unconfirmed.is_some() == fresh
-                });
-                if !waiting {
-                    return Err("That claim ran out. Link again.".into());
-                }
-                linked::update(log, &desk_id, |record| {
+                let mut accepted = false;
+                linked::update_pinned(log, &desk_id, update.key.as_deref(), |record| {
+                    // Recheck this pending admission under the writer lock. A
+                    // later invitation from the same key needs its own approval.
+                    if record.key != update.key
+                        || record.unconfirmed.is_some() != fresh
+                        || (fresh && record.unconfirmed != update.unconfirmed)
+                    {
+                        return false;
+                    }
+                    accepted = true;
+                    if join_space
+                        && fresh
+                        && record.unconfirmed.is_some()
+                        && let Some(linked::SpaceBinding::Invited { join_space, .. }) =
+                            &mut record.space
+                    {
+                        *join_space = true;
+                    }
                     record.name = update.name;
                     record.endpoints = update.endpoints;
                     record.unconfirmed = None;
                     true
                 })?;
+                if !accepted {
+                    return Err("That claim ran out. Link again.".into());
+                }
                 self.dial_link(desk_id);
                 Ok(())
             }
@@ -804,21 +904,36 @@ impl Remote {
         self: &Arc<Self>,
         public: &[u8],
         payload: &[u8],
-        _peer: Option<IpAddr>,
+        peer: Option<IpAddr>,
     ) -> Result<Claimed, String> {
-        self.claim_from(public, payload, None)
+        self.claim_from(public, payload, peer, None)
     }
 
     pub(super) fn claim_from(
         self: &Arc<Self>,
         public: &[u8],
         payload: &[u8],
+        peer: Option<IpAddr>,
         visit: Option<&CancellationToken>,
     ) -> Result<Claimed, String> {
         let claim: Claim = serde_json::from_slice(payload).map_err(|_| "Invalid pairing claim.")?;
-        if public.len() != 32 || claim.name.trim().is_empty() || claim.name.len() > 80 {
+        if public.len() != 32
+            || claim.name.trim().is_empty()
+            || claim.name.len() > 80
+            || claim.secret.is_some() == claim.found.is_some()
+        {
             return Err("Invalid pairing claim.".into());
         }
+        let na: Option<[u8; 32]> = match &claim.found {
+            Some(nonce) => Some(
+                URL_SAFE_NO_PAD
+                    .decode(nonce)
+                    .ok()
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .ok_or("Invalid pairing claim.")?,
+            ),
+            None => None,
+        };
         let relay_claim = claim.purpose.as_deref() == Some("relay");
         let link_claim = claim.purpose.as_deref() == Some("link");
         if claim.purpose.is_some() && !relay_claim && !link_claim {
@@ -831,6 +946,13 @@ impl Remote {
         } else {
             None
         };
+        // A found claim's peer is held to this desk's one network, read
+        // before the state is held too.
+        let home = if na.is_some() {
+            self.home_network()
+        } else {
+            Vec::new()
+        };
         let mut s = lock(&self.state);
         Self::throttle(&mut s)?;
         let public_key = URL_SAFE_NO_PAD.encode(public);
@@ -840,11 +962,33 @@ impl Remote {
             || window.expires_at <= now()
             || window.result.is_some()
             || window.claim.is_some()
-            || !crate::wire::same_secret(&window.secret, &claim.secret)
+            || claim
+                .secret
+                .as_ref()
+                .is_some_and(|secret| !crate::wire::same_secret(&window.secret, secret))
         {
             return Err("Pairing is closed.".into());
         }
         let (role, kind) = (window.role, window.kind);
+        // A found claim has no secret behind it (D.3): it is taken only by a
+        // desk invitation advertised now, as a link claim, that arrived on
+        // this desk's own listener from a private address on one of its
+        // subnets. Never through the relay door, so knowing this desk's key
+        // is not enough to claim from anywhere while a window is open. A
+        // refused one is answered as a closed window is, with nothing: no
+        // nonce, and no word that a window is open. It stays open.
+        if na.is_some() {
+            let here =
+                peer.is_some_and(|peer| found::on_network(peer, &home, self.loopback_here()));
+            if window.advert.is_none()
+                || kind != Some(PairKind::Desk)
+                || !link_claim
+                || claim.kind.is_some()
+                || !here
+            {
+                return Err("Pairing is closed.".into());
+            }
+        }
         // The throttle above has already counted this claim. A claim's own
         // word only catches an honest mismatch: what is saved is the
         // window's kind.
@@ -876,7 +1020,7 @@ impl Remote {
                     return Ok(Claimed::Refused("link"));
                 }
                 let own_key = own_key.expect("read above for a link claim");
-                return self.claim_link(s, public, &own_key, claim);
+                return self.claim_link(s, public, &own_key, claim, na);
             }
         }
         // Recheck under the membership lock, after validating the claim and
@@ -983,6 +1127,7 @@ impl Remote {
                     device: device.id.clone(),
                     replaced: replaced.clone(),
                 },
+                found: None,
             });
         }
         let mut undo = Undo {
@@ -992,6 +1137,7 @@ impl Remote {
             replaced,
             link: None,
             secret,
+            found: false,
             member: None,
         };
         window.result = Some(device.clone());
@@ -1018,6 +1164,7 @@ impl Remote {
         public: &[u8],
         own_key: &[u8; 32],
         claim: Claim,
+        na: Option<[u8; 32]>,
     ) -> Result<Claimed, String> {
         let log = &self.agents()?.log;
         let desk_id = claim.desk_id.unwrap_or_default();
@@ -1088,11 +1235,22 @@ impl Remote {
                 links.forget(&desk_id);
             }
         }
+        // What a found claim's answer adds: the nonce, revealed in the
+        // answer that spends the window, and where else this desk is.
+        let answer = na.map(|_| {
+            json!({
+                "nonce": URL_SAFE_NO_PAD.encode(s.sealed_pairing.as_ref().map_or([0; 32], |w| w.nb)),
+                "public": self.public_endpoint_of(&s),
+                "relay": s.relay.url,
+            })
+        });
         let window = s
             .sealed_pairing
             .as_mut()
             .expect("the window was checked open above, under this same lock");
         let secret = std::mem::take(&mut window.secret);
+        // Claimed by any claim, the advertisement ends.
+        window.advert = None;
         window.claim = Some(Pending {
             name,
             kind: PairKind::Desk,
@@ -1103,16 +1261,26 @@ impl Remote {
                 update,
                 fresh,
             },
+            found: na.map(|na| FoundClaim {
+                a: public.to_vec(),
+                b: *own_key,
+                na,
+                nb: window.nb,
+            }),
         });
-        Ok(Claimed::Linked(Undo {
-            space_phone: None,
-            window: window.id.clone(),
-            device: None,
-            replaced: None,
-            link: fresh.then_some(desk_id),
-            secret,
-            member: None,
-        }))
+        Ok(Claimed::Linked(
+            Undo {
+                space_phone: None,
+                window: window.id.clone(),
+                device: None,
+                replaced: None,
+                link: fresh.then_some(desk_id),
+                secret,
+                found: na.is_some(),
+                member: None,
+            },
+            answer,
+        ))
     }
 
     /// The seat of the device or desk whose handshake proved `public`: its

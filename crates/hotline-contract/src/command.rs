@@ -265,11 +265,52 @@ pub enum Command {
     /// that desk shows, typed here; a wrong one deletes the claim.
     #[serde(rename = "remote.confirm")]
     RemoteConfirm {
+        /// Explicit approval for full Space membership on a fresh nearby link.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        join_space: bool,
         id: String,
         yes: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         code: Option<String>,
+    },
+    /// Looks for desks on this computer's network offering a link (task-606,
+    /// discovery). With no `id` it starts a look, replacing any other: it
+    /// asks for two seconds and listens for at most two minutes. With `id`
+    /// it answers what that look heard; with `stop` too it ends it. The
+    /// look also ends when the socket that started it closes. The local
+    /// desk's own window only, on a desktop app.
+    #[serde(rename = "desks.discover")]
+    DesksDiscover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        stop: bool,
+    },
+    /// Claims a link with `desk`, a row `desks.discover` answered, checked
+    /// again here. Answers a `FoundInvitation` whose code the person types on
+    /// that desk; nothing opens until `desks.link_settle` says yes. The
+    /// local desk's own window only.
+    #[serde(rename = "desks.link_found")]
+    DesksLinkFound { desk: FoundDesk },
+    /// A link claimed from a found desk: with no `yes`, whether that desk
+    /// took the code (a `FoundLink`); yes once it has, to open the link; no
+    /// to delete it. The local desk's own window only.
+    #[serde(rename = "desks.link_settle")]
+    DesksLinkSettle {
+        /// Explicit approval for full Space membership on a fresh nearby link.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        join_space: bool,
+        desk_id: String,
+        key: String,
+        claim_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        yes: Option<bool>,
     },
     /// This desk's Space, or null for a private, ungrouped desk.
     #[serde(rename = "spaces.status")]

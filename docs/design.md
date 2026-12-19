@@ -1633,36 +1633,34 @@ or removes a member. Teammates gain nothing from the list: a message from
 another desk still enters under the receiving teammate's own grants, with
 the first-contact card.
 
-In Settings → Desks, **Create Space** names this desk's own Space. On a
-desktop in a Space the page is drawn from the member list: a row is a desk,
-with its kind, in one of three states (connected, offline, needs update),
-and says nothing of links or pairings. **Add a desk** pairs with it as
-owner and then asks one question, "Add <desk> to <Space> as a <kind>?",
-with what that kind is granted. A desk outside the list stays under **Other
-desks** with **Add to <Space>**, which pairs first when this window has
-not. Phones of the Space are listed under it. Opening, discovering or
-relaying never adds a desk. Separate Spaces cannot be merged, even with the
-same name. Rename changes the local label, not the ID. A server's own
-window, and a Space of servers alone, keep pairing desk by desk.
+A fresh desktop starts in a rooted **Personal** Space. Welcome offers
+**Join your Space** on a second computer. Leaving first takes explicit
+confirmation. A desk that already left stays ungrouped, and an upgrade
+keeps the existing Space or acknowledges its own migration once.
 
-A desk leaves the Space from its opened row: **Remove…** asks which of
-two ways first. **Remove from
-<Space>** takes that desk out and keeps the desks and phones it added.
-**Remove as lost or compromised** also removes everything it added, and
-whatever those added; the question lists what goes with it, and what it
-added that stays because another desk added it too. A phone is removed
-from its own row. A removed desk is refused by each desk of the Space as
-that desk hears of the removal, learns of it from the first member it
-dials, and ends ungrouped with its own teammates and history. It comes
-back only by being added again. **Space options → Leave Space** takes this
-desk out the same way.
+**Settings → Space** shows the name, the desks and servers, and the phones.
+Rename edits the name in place and keeps the Space ID. Open a desk to
+review its roles, permissions for work from other desks, recent activity
+and removal. Tools on the selected desk controls which servers it shares.
 
-One switch, **Allow cross-desk communications**, is the whole Space's: off,
-nothing crosses between its desks. It never answers a teammate's
-first-contact card. **Recent changes** says who added or removed whom, each
-with the first eight characters of the member's key. A change another desk
-made stands at the head of the list until dismissed, and the owner's phones
-are sent a notification of it.
+**Add** looks for a computer made visible on the local network. The person
+types the six digits on that computer and confirms on the first one.
+Both windows must approve Space membership. A one-time link and server
+pairing over SSH remain available. Separate Spaces cannot merge even when
+they have the same name. A paired desk outside the member list keeps its
+own row under **Other desks**. Pairing alone gives no Space membership.
+When a newly approved server offers a public HTTPS address and the Space
+has never chosen a relay, the open page requests its signed relay offer.
+An existing route or a deliberate clear takes precedence.
+
+**Remove normally** keeps the desks and phones that computer added.
+**This device was lost or stolen** shows which other members would lose
+access and which have another path into the Space. A removed desk keeps
+its own chats and teammates. It rejoins only by being added again.
+
+**Advanced** holds the Space's messaging switch, this computer's listener,
+relay and addresses, the signed change history with key codes, and Leave.
+The messaging switch never answers a teammate's first-contact card.
 
 A Space whose desks were linked one at a time before 0.53.0-beta.4 has no
 list until the person says so once. On a desktop that is linked with other
@@ -1678,21 +1676,17 @@ Desks of a Space reach each other with no route for the person to choose:
 a desk's own listener first, then its public address, then the desk's
 relay. The addresses are hints the desks pass each other; whichever
 answers, the connection is sealed to the member's key. A relay carries an
-encrypted connection and cannot grant access. Under Settings → Remote →
-Network, **Always relay** restricts this desk's links to that relay. If the
+encrypted connection and cannot grant access. Under Settings → Space → Advanced →
+Away-from-home relay, **Always relay** restricts this desk's links to that relay. If the
 relay goes away, those links pause. Phone and owner connections are
 separate.
 
-A phone scans a Space once in **Settings → Remote**, at a desktop. In a
-Space with a member list the phone becomes a member: its one key opens
-every desk of the Space, including a desk any desktop adds later, and it
-reads the list from the desks it opens. Removing the phone from the Space
-ends it on every desk. Revoking it in one desk's Remote settings refuses it
-at that desk until it is added to the Space again. A desk with no member
-list introduces only the desks it can open as owner in the Space, each of
-which grants access independently, and checks again whenever the phone
-reconnects. **This desk only** and older single-desk pairings never opt in
-automatically.
+**Add phone** turns on the local listener when necessary and shows a
+short-lived QR code for the Space. The phone can reach current and future
+members with its own key. A single **Remove** ends access across the Space
+for a member phone or revokes a local-only pairing here. Existing local
+pairings stay local. An older desk that cannot report live connections
+shows a paired phone as paired.
 
 ### Linked desks
 

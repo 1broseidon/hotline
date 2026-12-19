@@ -253,9 +253,9 @@ describe("the greeting", () => {
 		expect(container.querySelector(".wz-gathering .wz-live-mark")).not.toBeNull();
 		expect(document.activeElement?.textContent).toBe("Start");
 		expect(document.activeElement?.className).toContain("wz-key");
-		expect(text()).toContain("Team on another desk?");
-		expect(button("Connect").className).not.toContain("btn-primary");
-		await press("Connect");
+		expect(text()).toContain("Already use Hotline?");
+		expect(button("Connect a server").className).not.toContain("btn-primary");
+		await press("Connect a server");
 		expect(serverAsked).toBe(1);
 		expect(text()).toContain("Welcome to Hotline");
 		await press("Start");
@@ -268,7 +268,7 @@ describe("the greeting", () => {
 	test("a desk on another computer has nothing to choose between: no other desk to connect to", async () => {
 		await show({ server: false });
 		expect(text()).toContain("Welcome to Hotline");
-		expect(text()).not.toContain("Team on another desk?");
+		expect(text()).not.toContain("Already use Hotline?");
 		expect(buttons().map((one) => one.textContent)).toEqual(["Start"]);
 	});
 });

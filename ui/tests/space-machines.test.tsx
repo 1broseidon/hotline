@@ -11,7 +11,7 @@ afterEach(async () => {
 	await teardown();
 });
 
-/** Hosted computers folded into each desk's expandable row in Space & Devices. */
+/** Hosted computers folded into each desk's expandable row in Space. */
 async function panel() {
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");

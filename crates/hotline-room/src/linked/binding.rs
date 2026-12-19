@@ -19,6 +19,8 @@ pub enum SpaceBinding {
     /// Invitations and discovery show no preview of the remote Space. Each
     /// side pins its own membership when the claim is made.
     Invited {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        join_space: bool,
         local: Option<String>,
     },
     /// This link chose the Space but still needs a matching acknowledgement.
@@ -37,6 +39,7 @@ pub enum SpaceBinding {
 impl SpaceBinding {
     pub fn invited(log: &Log) -> Result<Self, String> {
         Ok(Self::Invited {
+            join_space: false,
             local: spaces::stored(log)?.map(|space| space.id),
         })
     }
@@ -46,7 +49,7 @@ impl Record {
     pub fn space_error(&self, current: Option<&Space>) -> Option<&'static str> {
         match &self.space {
             Some(
-                SpaceBinding::Owner(LinkSpaces { local, .. }) | SpaceBinding::Invited { local },
+                SpaceBinding::Owner(LinkSpaces { local, .. }) | SpaceBinding::Invited { local, .. },
             ) if current.map(|space| &space.id) == local.as_ref() => None,
             Some(SpaceBinding::Chosen { id }) if current.is_some_and(|space| space.id == *id) => {
                 None

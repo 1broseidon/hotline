@@ -360,15 +360,15 @@ describe("the rail", () => {
 		replaceDesks([LOCAL]);
 		await draw(<SettingsRail section="about" onSection={(one) => opened.push(one)} onBack={() => {}} />);
 		// What is the Space's stands first (3 consolidated surfaces), then what this desk keeps, then the app.
-		expect(items().map((one) => one.textContent)).toEqual(["Space & Devices", "Connection", "Tools", "General", "Providers", "Voice", "Computers", "Skills", "Secrets", "Inbound", "Updates", "Backup", "About"]);
-		expect(items().every((one) => one.querySelector("svg") !== null)).toBe(true);
+		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Updates", "Backup", "About"]);
+		expect(items().every((one) => one.querySelector("svg, .space-initial") !== null)).toBe(true);
 		// A desk in no Space yet says only Space; no page or group is called Remote or Room.
 		expect([...container.querySelectorAll(".set-rail-label")].map((one) => one.textContent)).toEqual(["Space", "This desk", "App"]);
 		expect(container.textContent).not.toMatch(/Remote|Room/);
 		expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("About");
-		// The ids are the ones links, hotkeys and the menu open: Space & Devices is `desks`, Connection `remote`, Tools `tools`.
-		for (const index of [0, 1, 2]) await act(async () => items()[index]!.click());
-		expect(opened).toEqual(["desks", "remote", "tools"]);
+		// The ids are the ones links, hotkeys and the menu open: Space is `desks`, Connection `remote`, Tools `tools`.
+		for (const index of [0, 1, 4]) await act(async () => items()[index]!.click());
+		expect(opened).toEqual(["desks", "general", "tools"]);
 	});
 
 	test("up and down walk the pages", async () => {
@@ -377,7 +377,7 @@ describe("the rail", () => {
 		await draw(<SettingsRail section="general" onSection={(one) => opened.push(one)} onBack={() => {}} />);
 		items()[0]!.focus();
 		await act(async () => items()[0]!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
-		expect(opened).toEqual(["remote"]);
+		expect(opened).toEqual(["general"]);
 	});
 });
 
@@ -411,8 +411,8 @@ describe("the desk switcher", () => {
 		setActiveDesk(SERVER.id);
 		await mount();
 		// The rail's first group goes by the Space the open desk is in, and is named so for a screen reader.
-		expect(container.querySelector(".set-rail-label")?.textContent).toBe("Personal");
-		expect(container.querySelector(".set-rail-group")?.getAttribute("aria-label")).toBe("Personal");
+		expect(container.querySelector(".set-rail-item span")?.textContent).toBe("Personal");
+		expect(container.querySelector(".set-rail-group")?.getAttribute("aria-label")).toBe("Space");
 		const line = container.querySelector<HTMLButtonElement>(".desk-switch")!;
 		expect(line.textContent).toBe("s223265");
 		expect(line.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("open");

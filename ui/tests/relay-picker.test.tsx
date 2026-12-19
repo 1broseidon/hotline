@@ -160,7 +160,7 @@ describe("the relay fallback", () => {
 		chosen = "grizzly";
 		refuse = "remote.relay";
 		await mount(<RelayFallback inviting />);
-		expect(text()).toContain("Settings › Space & Devices › Link teammates only");
+		expect(text()).toContain("Settings › Space › Add › More options › Link teammates only");
 		const items = await openMenu("Relay to this computer");
 		await settle(() => items.find((item) => item.textContent?.includes("Muskox"))!.click());
 		expect(chosen).toBe("grizzly");
@@ -234,7 +234,7 @@ describe("the Relay picker", () => {
 		});
 		await click("Pair");
 		expect(shell).toEqual([]);
-		expect(text()).toContain("Use a relay link here. Add a desk in Settings › Space & Devices.");
+		expect(text()).toContain("Use a relay link here. Add a desk in Settings › Space.");
 	});
 
 	test("Add a relay pairs from the relay link and stands in on it", async () => {
@@ -313,7 +313,7 @@ describe("the Relay picker", () => {
 		spaceRoute = false;
 		await mount();
 		expect(text()).toContain("Space Relay");
-		expect(text()).toContain("Managed in Space & Devices");
+		expect(text()).toContain("Managed in Space");
 		expect(container.querySelector('[aria-label="Relay"]')).toBeNull();
 		expect(text()).not.toContain("Relay through");
 		expect(text()).not.toContain("Pair a relay");

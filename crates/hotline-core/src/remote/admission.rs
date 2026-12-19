@@ -41,6 +41,9 @@ struct Connection {
 pub(super) struct Permit {
     admission: Arc<Admission>,
     id: Uuid,
+    /// The TCP peer the listener accepted, for a direct connection; none
+    /// for a seat a relayed device takes, which has no peer on this desk.
+    peer: Option<IpAddr>,
     deadline: Instant,
     evicted: CancellationToken,
     authenticated: CancellationToken,
@@ -78,6 +81,7 @@ impl Admission {
                     let permit = Arc::new(Permit {
                         admission: self.clone(),
                         id: Uuid::new_v4(),
+                        peer: Some(ip),
                         deadline: accepted + PRE_AUTH_LIFETIME,
                         evicted: CancellationToken::new(),
                         authenticated: CancellationToken::new(),
@@ -116,6 +120,7 @@ impl Admission {
         let permit = Arc::new(Permit {
             admission: self.clone(),
             id: Uuid::new_v4(),
+            peer: None,
             deadline: Instant::now() + PRE_AUTH_LIFETIME,
             evicted: CancellationToken::new(),
             authenticated: CancellationToken::new(),
@@ -131,6 +136,13 @@ impl Admission {
             released: permit.released.clone(),
         });
         Some(permit)
+    }
+
+    pub(super) fn connected(&self) -> std::collections::HashSet<String> {
+        lock(&self.connections)
+            .iter()
+            .filter_map(|c| c.device.clone())
+            .collect()
     }
 
     #[cfg(test)]
@@ -151,6 +163,13 @@ fn has_seat(connections: &VecDeque<Connection>, device: &str) -> bool {
 }
 
 impl Permit {
+    /// Where a direct connection came from, as the listener's own socket
+    /// said it (an IPv4 address written as IPv6 is read as IPv4): never a
+    /// field a client sends. None for a relayed device's seat.
+    pub fn peer(&self) -> Option<IpAddr> {
+        self.peer
+    }
+
     /// A control registration leaves admission for its own pool. Its
     /// mutations must still share eviction's lock and the original deadline.
     pub fn while_pending<T>(&self, action: impl FnOnce() -> T) -> Option<T> {
@@ -310,6 +329,22 @@ mod tests {
         drop(replacement);
         drop(pending);
         assert_eq!(admission.counts(), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn presence_tracks_authenticated_seats_only() {
+        let admission = Arc::new(Admission::default());
+        let direct = admission
+            .accept("127.0.0.1".parse().unwrap(), Instant::now())
+            .await;
+        assert!(admission.connected().is_empty());
+        assert!(direct.authenticate("phone"));
+        let other = admission.seat("phone").unwrap();
+        assert_eq!(admission.connected().len(), 1);
+        drop(direct);
+        assert!(admission.connected().contains("phone"));
+        drop(other);
+        assert!(admission.connected().is_empty());
     }
 
     #[tokio::test]

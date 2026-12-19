@@ -75,12 +75,18 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
         Some(read(channel, PRELUDE_MAX).await?)
     };
     let record = linked::record(log, desk_id).ok_or(linked::RELINK)?;
-    // The person made this link over their owner seat on both desks, and
-    // it is not bound yet: the one moment a desk is added to a member list,
-    // or joins one. A link by invitation or discovery is between desks
-    // that may be two people's; it gives no owner seat either way, so it
-    // adds nobody.
-    let pairing = matches!(record.space, Some(linked::SpaceBinding::Owner(_)));
+    // Both desktops must explicitly agree to membership. Ordinary invitations
+    // and nearby confirmations from older windows stay teammate links.
+    let pairing = matches!(
+        record.space,
+        Some(
+            linked::SpaceBinding::Owner(_)
+                | linked::SpaceBinding::Invited {
+                    join_space: true,
+                    ..
+                }
+        )
+    );
     if ended.is_cancelled()
         || record.key.as_deref() != Some(key)
         || record.found

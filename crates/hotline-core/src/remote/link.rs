@@ -949,6 +949,16 @@ impl Remote {
                     remote.end_stale_link(&record);
                     return Dialled::Stop;
                 }
+                // A found link the other desk took waits on the person's
+                // Done here (discovery, D.4): nothing is dialled meanwhile.
+                if Self::found_unsettled(&record) && record.found_claim.as_deref().is_some_and(|id| remote.found_was_taken(desk_id, id)) {
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Dialled::Stop,
+                        () = changed => {}
+                    }
+                    return Dialled::Waited;
+                }
                 let stood = |open_for| stood(&record, open_for);
                 // Open already, whoever dialled it: nothing to dial until it closes.
                 if links.is_open(desk_id) {
@@ -1013,6 +1023,15 @@ impl Remote {
                         #[cfg(test)]
                         lock(&remote.link_dials).push("outdated");
                         Dialled::Outdated
+                    }
+                    // A found link let in there: that desk took the code. It
+                    // is noted and nothing is said over the channel, not
+                    // even a roster; the link opens only on the person's
+                    // Done here, never on an accepted dial (D.4).
+                    Ok((mut channel, _)) if Self::found_unsettled(&record) => {
+                        remote.found_taken(&record);
+                        let _ = tokio::time::timeout(STEP_WITHIN, channel.close()).await;
+                        Dialled::Waited
                     }
                     Ok((channel, _)) => {
                         let agreed = tokio::select! {
@@ -1112,6 +1131,7 @@ impl Remote {
         // one, never reused with what the old one was given.
         let record = linked::record(log, desk_id).filter(|record| {
             (record.unconfirmed.is_none() || record.dials)
+                && !Self::found_unsettled(record)
                 && record.key.as_deref() == Some(public.as_str())
                 && !self.removed_from_space(&public)
         })?;
@@ -1129,8 +1149,15 @@ impl Remote {
         self.agents().is_ok_and(|agents| {
             linked::record(&agents.log, desk_id).is_some_and(|record| {
                 let waiting = record.unconfirmed.is_some() && !record.dials;
+                let found = Self::found_unsettled(&record);
                 let ours = record.key.as_deref() == Some(public.as_str());
-                waiting && ours
+                // The other desk of a found link dialling here took the code
+                // there (it dials only once confirmed): noted, and told it
+                // waits on this desk (discovery, D.4).
+                if found && ours {
+                    self.found_taken(&record);
+                }
+                (waiting || found) && ours
             })
         })
     }

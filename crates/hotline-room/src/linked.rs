@@ -398,11 +398,19 @@ pub fn settle_found(
     key: &str,
     claim_id: &str,
     yes: bool,
+    join_space: bool,
 ) -> Result<(), String> {
     let _held = records_held();
     let mut current = pending_found(log, desk_id, key, claim_id)?;
     if !yes {
         return remove_held(log, desk_id);
+    }
+    if let Some(SpaceBinding::Invited {
+        join_space: approved,
+        ..
+    }) = &mut current.space
+    {
+        *approved = join_space;
     }
     current.found = false;
     current.found_claim = None;

@@ -2919,10 +2919,95 @@ it lets a colleague use another's tools.
   stolen invitation first, claimed before the person's own, and it yields a
   link (`Seat::Link`: a roster and inbox items behind the first-contact
   card), never an owner seat.
-- **Links made from a found desk (removed):** desk-only mDNS nearby
-  discovery (`remote/found.rs`, `remote/found/mdns.rs`, `desks.discover`,
-  `desks.link_found`, `desks.link_settle`, `deskDiscovery`) has been
-  removed; teammate links are made by pasting an invitation link.
+- **Links made from a found desk (0.53, task-606, discovery):** a desk
+  invitation the local desk's own window opens (`remote.pairing` kind desk
+  from `Seat::Desk` only; never one an owner seat opens, a phone's or a
+  desktop's, and never on a served desk or a relay-only server) is
+  advertised on the local network for its two minutes as
+  `_hotline._tcp.local.`, through `mdns-sd` (pinned 0.22.1, default
+  features off, `remote/found/mdns.rs`). The advertisement says six things
+  and nothing else: `v`, `kind`, the desk's name (plain, 40 characters,
+  so it fits a TXT entry), its Noise key, `c` (a
+  SHA-256 commitment to a 32-byte nonce `nb` made with the window) and the
+  generation. Never the secret, `nb`, the desk id, the relay or public
+  address. It is on only the listener's private addresses (10/8,
+  172.16/12, 192.168/16, fc00::/7) and only the interfaces holding them;
+  none, no advertisement. Discovery runs on one network, the interface
+  holding the default route's address (`network::addresses` puts it
+  first), its private addresses only: advertised on, looked on, a found
+  claim's peer and a row's addresses all held to it, never a bridge to a
+  teammate's computer, a VPN or a tunnel beside it; no default route,
+  nothing advertised and an empty look (`found::home`).
+  An IPv6-only network has no discovery (the route is found over IPv4);
+  paste works.
+  A VPN holding the default route takes discovery with it: a
+  point-to-point tunnel has no peers and no multicast, so nothing is
+  found; a VPN that carries multicast between its members is a network
+  the person joined, bounded by the typed code and Done; while a
+  full-tunnel VPN is up, the home LAN is not looked on.
+  The advertisement ends with a goodbye when any claim takes the window,
+  or it is cancelled, replaced, expires or Remote stops. Add a desk's
+  Invitation page looks (`desks.discover`, `Seat::Desk` only, on a
+  desktop app's own Remote; capability `deskDiscovery`): one daemon, two
+  queries in its first two seconds, then only listening, for at most two
+  minutes or until the page closes, a row is pressed or another look
+  starts, it holds eight rows, or its library keeps more than 256 cached
+  records (PTR, SRV, TXT, address, NSEC and subtype together) or cannot
+  say how many (`get_metrics`, read each time it reads); no retry. An
+  ended look keeps its rows. Whatever it hears is hostile: a row needs
+  `v` 1, kind desk, a 32-byte key and commitment, a key not this desk's,
+  a generation
+  at the floor, and at least one address that passes
+  `client::dial_back_at` and is private, inside a subnet of this desk's
+  one network, at a port of 1024 or more (at most two, IPv4
+  first); eight distinct keys at most, names through `linked::plain` at
+  40. A row the window hands back (`desks.link_found`) is checked again by
+  the same function. The claim carries the claiming desk's nonce `na` and
+  no secret, at the row's addresses only, once per press. The inviting
+  desk takes it only on a window advertised now, as a link claim, that
+  arrived on its own listener from a private address on its one
+  network: the peer address comes from the accepted TCP connection
+  (`admission::Permit::peer`), and a claim the relay carried has none.
+  A found claim refused for any of these is answered as a closed window
+  is, with nothing (no nonce, and no word that a window is open), and the
+  window stays open. Its answer reveals `nb` once: a window whose found
+  claim was answered never
+  takes another claim, even when the answer could not be sent. The six
+  digits are SHA-256("hotline/found-code/1" ‖ A's key ‖ B's key ‖ `na` ‖
+  `nb`), never the handshake hash, so a machine answering the claim
+  itself cannot grind them, and each side's nonce was fixed before it saw
+  the other's. The inviting desk's poll never carries the code: its person
+  types the code the claiming desk shows (`remote.confirm` with `code`;
+  wrong, the claim is deleted at the one try). The claiming desk keeps the
+  record marked `found`: an accepted dial notes that the other desk took
+  the code, says nothing over the channel and closes it; the link opens
+  only on the person's Confirm (`desks.link_settle` yes). No, or the usual
+  six-minute sweep, deletes it. Two found claims in a row that end
+  unconfirmed make this desk's invitations paste only for ten minutes.
+  macOS asks for Local Network access (`NSLocalNetworkUsageDescription`);
+  denied, the look is empty and nothing is advertised, with no error.
+  Membership is a separate decision on each desktop. Only the local
+  window can opt into `joinSpace` on `remote.confirm` for a found claim
+  or on `desks.link_settle`. Both decisions must be affirmative for the
+  sealed link to request new Space membership. A missing field defaults
+  to false, including in stored records. The existing Space IDs, keys,
+  roles and signed admission rules still apply. A desktop added this way
+  receives full access to member desks.
+  Tests include `remote/tests/found.rs` and `wire/tests/discovery.rs`.
+- **Residual risk (discovery):** someone on the same network learns,
+  for those two minutes, that an invitation is open, the desk's name, its
+  public key (a stable identifier), address and port. They can spoof rows
+  (eight at most, crowding out the real desk; paste still works), and can
+  claim an open invitation first, which spends that window (the
+  ten-minute paste-only rule keeps paste usable). The code covers that the
+  two screens ran one claim with each other only when the person types it
+  on the inviting desk and presses Confirm on the claiming one.
+  A person who approves a stranger's computer can give it desktop access
+  to the Space. Check the code on the computer being added. The private
+  peer rule trusts the TCP peer address: a reverse proxy or NAT hairpin on
+  the LAN that makes outside traffic look private would let a claim
+  through it, still bound by the typed code. Loopback is never a peer on
+  this rule outside a test rig's loopback listener.
   A teammate's computer reaches other desks on the LAN through this
   Mac's NAT, so to another desk it looks like this Mac; it cannot hear
   that desk's advertisement, and the typed code still bounds it.

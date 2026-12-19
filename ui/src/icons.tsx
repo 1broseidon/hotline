@@ -491,14 +491,6 @@ export const UpdatesIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
-/* Remote: a phone, the thing that reaches the desk from away. */
-export const DeviceIcon = ({ className }: IconProps) => (
-	<Icon className={className}>
-		<rect x="4.5" y="1.75" width="7" height="12.5" rx="1.5" />
-		<path d="M7.25 11.75h1.5" />
-	</Icon>
-);
-
 /* A choice made in place: a pull-down's chevrons, one up and one down. */
 export const UpDownIcon = ({ className }: IconProps) => (
 	<Icon className={className}>

@@ -99,6 +99,12 @@ the Space, including a desk added later, with no pairing on that desk.
   carries an optional signed `snapshot` (`SpaceSnapshot` v2) alongside the
   v1 `records` projection for Beta 5–8 phones. The answer is
   `null` on a desk with no list.
+- On v2 the phone saves the signed roster epoch and signer set, the Relay
+  revision and sequence, and the communications value and sequence. A newer
+  roster cannot roll either sequence back or change a value at its current
+  sequence. After a conflict the desk advances the disputed sequence so
+  the phone can accept the resolution and subsequent removals. A phone
+  removed from the Space saves the verified pins together with the denial.
 - The phone reads; it signs and forwards nothing. `spaces.remove`,
   `spaces.set_comms` and `spaces.leave` are refused on its seat.
 - The desk serves at most 64 desks and 1,024 records, which are the

@@ -133,7 +133,7 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked }: { back: Back;
 									<span className="set-hint">{linkOnly}</span>
 								) : (
 									<>
-										<span className="set-hint selectable">On {finish?.name ?? "the other desk"}: Settings › Devices › Pair a desktop</span>
+										<span className="set-hint selectable">On {finish?.name ?? "the other desk"}: Settings › Space & Devices › Pair a desktop</span>
 										<span className="set-hint selectable">On a server: <span className="set-mono">hotline pair --desktop --link</span></span>
 									</>
 								)}

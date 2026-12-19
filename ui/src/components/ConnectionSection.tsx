@@ -211,7 +211,7 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 	const addRelay = async (link: string) => {
 		let added = false;
 		if (!relayInvitation(link)) {
-			setError({ message: "Use a relay link here. Add a desk in Settings › Devices." });
+			setError({ message: "Use a relay link here. Add a desk in Settings › Space & Devices." });
 			return false;
 		}
 		await run("Couldn't pair the relay", async () => {
@@ -279,44 +279,69 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 					))}
 				</Group>
 			)}
-			<Group title="Relay servers" count={relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
-				{status?.spaceRoute !== undefined && <Row title="Space Relay" detail="Choose a Relay for the Space in Devices." />}
-                {status?.spaceRoute === true && !relay && <Row title="Teammate links" detail="Paused until the Space has a Relay."><TextKey disabled={busy} onClick={() => void run("Couldn't change the route",async()=>setStatus(await wire.command("remote.relay",{linksRelayOnly:false})))}>Use Automatic</TextKey></Row>}
-                {status?.spaceRoute === undefined && (capable.length > 0 || relayOnly.length > 0 || relay) && (
-					<Row title="Relay through" detail={relay?.url ? `Also through ${relay.name}` : "A paired server"}>
-						<Picker
-							updown
-							value={relay?.deskId ?? ""}
-							choices={[
-								...(relay?.linksRelayOnly ? [] : [{ id: "", name: "None" }]),
-								...(relay && !capable.some((desk) => desk.id === relay.deskId) && !relayOnly.some((one) => one.deskId === relay.deskId) ? [{ id: relay.deskId, name: relay.name }] : []),
-								...capable.map((desk) => ({ id: desk.id, name: desk.name })),
-								// Labelled by this desktop's grant there, which pairing fixed;
-								// what the server runs can change after it and is not kept.
-								...relayOnly.map((one) => ({ id: one.deskId, name: one.name, detail: "Relay" })),
-							]}
-							placeholder="None"
-							label="Relay"
-							disabled={busy || !status}
-							onChange={(id) => void relayThrough(id || null)}
-						/>
-					</Row>
+			<Group title="Relay" count={status?.spaceRoute === undefined && relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
+				{status?.spaceRoute !== undefined ? (
+					<>
+						<Row title="Space Relay" detail={relay ? `Via ${relay.name} · managed in Space & Devices` : "Managed in Space & Devices"} />
+						{status.spaceRoute === true && !relay && (
+							<Row title="Teammate links" detail="Paused until the Space has a Relay">
+								<TextKey disabled={busy} onClick={() => void run("Couldn't change the route", async () => setStatus(await wire.command("remote.relay", { linksRelayOnly: false })))}>Use Automatic</TextKey>
+							</Row>
+						)}
+						{relay && <LinkRoute relay={relay} busy={busy} onChange={(linksRelayOnly) => void run("Couldn't change the route", async () => {
+							setStatus(await wire.command("remote.relay", { deskId: relay.deskId, linksRelayOnly }));
+						})} />}
+						{relayOnly.map((one) =>
+							asking === one.deskId ? (
+								<ConfirmRow key={one.deskId} question={`Forget ${one.name}?`} act="Forget" busy={busy} holdCancel={false} onCancel={() => setAsking(null)} onAct={() => { setAsking(null); void forget(one.deskId); }} />
+							) : (
+								<Row key={one.deskId} title={one.name} detail="Relay only">
+									<TextKey danger disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onClick={() => setAsking(one.deskId)}>
+										Forget
+									</TextKey>
+								</Row>
+							),
+						)}
+					</>
+				) : (
+					<>
+						{(capable.length > 0 || relayOnly.length > 0 || relay) && (
+							<Row title="Relay through" detail={relay?.url ? `Also through ${relay.name}` : "A paired server"}>
+								<Picker
+									updown
+									value={relay?.deskId ?? ""}
+									choices={[
+										...(relay?.linksRelayOnly ? [] : [{ id: "", name: "None" }]),
+										...(relay && !capable.some((desk) => desk.id === relay.deskId) && !relayOnly.some((one) => one.deskId === relay.deskId) ? [{ id: relay.deskId, name: relay.name }] : []),
+										...capable.map((desk) => ({ id: desk.id, name: desk.name })),
+										// Labelled by this desktop's grant there, which pairing fixed;
+										// what the server runs can change after it and is not kept.
+										...relayOnly.map((one) => ({ id: one.deskId, name: one.name, detail: "Relay" })),
+									]}
+									placeholder="None"
+									label="Relay"
+									disabled={busy || !status}
+									onChange={(id) => void relayThrough(id || null)}
+								/>
+							</Row>
+						)}
+						{relay && <LinkRoute relay={relay} busy={busy} onChange={(linksRelayOnly) => void run("Couldn't change the route", async () => {
+							setStatus(await wire.command("remote.relay", { deskId: relay.deskId, linksRelayOnly }));
+						})} />}
+						{relayOnly.map((one) =>
+							asking === one.deskId ? (
+								<ConfirmRow key={one.deskId} question={`Forget ${one.name}?`} act="Forget" busy={busy} holdCancel={false} onCancel={() => setAsking(null)} onAct={() => { setAsking(null); void forget(one.deskId); }} />
+							) : (
+								<Row key={one.deskId} title={one.name} detail="Relay only">
+									<TextKey danger disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onClick={() => setAsking(one.deskId)}>
+										Forget
+									</TextKey>
+								</Row>
+							),
+						)}
+						<AddRow label="Pair a relay" disabled={busy} onAdd={() => setPage("relay")} />
+					</>
 				)}
-				{relay && <LinkRoute relay={relay} busy={busy} onChange={(linksRelayOnly) => void run("Couldn't change the route", async () => {
-					setStatus(await wire.command("remote.relay", { deskId: relay.deskId, linksRelayOnly }));
-				})} />}
-				{relayOnly.map((one) =>
-					asking === one.deskId ? (
-						<ConfirmRow key={one.deskId} question={`Forget ${one.name}?`} act="Forget" busy={busy} holdCancel={false} onCancel={() => setAsking(null)} onAct={() => { setAsking(null); void forget(one.deskId); }} />
-					) : (
-						<Row key={one.deskId} title={one.name} detail="Relay only">
-							<TextKey danger disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onClick={() => setAsking(one.deskId)}>
-								Forget
-							</TextKey>
-						</Row>
-					),
-				)}
-				<AddRow label="Pair a relay" disabled={busy} onAdd={() => setPage("relay")} />
 				{relay?.error && status?.enabled && <Footnote tone="danger">{`${relay.name}: ${relay.error}`}</Footnote>}
 			</Group>
 			{refusal}

@@ -90,8 +90,8 @@ export function McpRows({
 
 /**
  * The servers other desks in the Space share with this teammate, said
- * read-only: the desk that runs a server chooses who uses it. With its MCP
- * servers set to None it gets none of them either.
+ * read-only: each teammate's local MCP policy decides which shared servers it
+ * gets, so with MCP servers set to None it gets none of them either.
  */
 export function SharedServerRows({ personaId, off }: { personaId: string; off: boolean }) {
 	const { view } = useSpaceTools(personaId);

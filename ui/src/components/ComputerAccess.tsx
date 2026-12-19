@@ -403,18 +403,14 @@ function Running({ item, wire, whereLabel }: { item: DeskOperation; wire: Wire; 
 	);
 }
 
-/** Active remote-work operations on this computer (always) and on the selected desk. */
-export function ComputerActivity() {
-	const desks = useDesks();
-	const activeDesk = useActiveDesk();
-	const hasLocal = desks.some((desk) => desk.id === LOCAL_DESK);
-	const remoteId = activeDesk && activeDesk.id !== LOCAL_DESK && activeDesk.kind === "remote" ? activeDesk.id : null;
+function useDeskOperations(targets: readonly { id: string; remote: boolean }[]): Record<string, DeskOperation[]> {
+	const key = targets.map((t) => `${t.id}:${t.remote ? "r" : "l"}`).join("\n");
 	const [active, setActive] = useState<Record<string, DeskOperation[]>>({});
 	useEffect(() => {
-		const watched = [
-			...(hasLocal ? [{ id: LOCAL_DESK, remote: false }] : []),
-			...(remoteId !== null ? [{ id: remoteId, remote: true }] : []),
-		];
+		const watched = key === "" ? [] : key.split("\n").map((entry) => {
+			const at = entry.lastIndexOf(":");
+			return { id: entry.slice(0, at), remote: entry.slice(at + 1) === "r" };
+		}).filter((t) => allDesks().some((desk) => desk.id === t.id));
 		const stops: (() => void)[] = [];
 		for (const target of watched) {
 			const wire = wireFor(target.id);
@@ -432,7 +428,9 @@ export function ComputerActivity() {
 				}
 				if (close) return;
 				close = wire.subscribe<DeskOperation>({ view: "computerAccess" }, {
-					snapshot: setList, event: () => {}, refused: () => setList([]),
+					snapshot: (items) => setList(Array.isArray(items) ? items : []),
+					event: () => {},
+					refused: () => setList([]),
 				});
 			};
 			const off = wire.onConnection((state) => {
@@ -448,7 +446,55 @@ export function ComputerActivity() {
 		return () => {
 			for (const stop of stops) stop();
 		};
-	}, [hasLocal, remoteId]);
+	}, [key]);
+	return active;
+}
+
+/**
+ * Live remote-work operations running on one desk (`on`), inside its opened
+ * row in Settings › Space & Devices, each with a Stop button. Works on remote
+ * servers as well when this seat holds `deskWork` (E9).
+ */
+export function DeskActiveOps({ on, name }: { on: string; name: string }) {
+	const ops = useDeskOperations([{ id: on, remote: on !== LOCAL_DESK }])[on] ?? [];
+	const [stopping, setStopping] = useState<string | null>(null);
+	const [problem, setProblem] = useState("");
+	if (ops.length === 0 && !problem) return null;
+	const stop = async (id: string) => {
+		if (stopping !== null) return;
+		setStopping(id);
+		setProblem("");
+		try {
+			await wireFor(on).command("desks.stop", { operation: id });
+		} catch (err) {
+			setProblem(err instanceof Error ? err.message : String(err));
+		} finally {
+			setStopping(null);
+		}
+	};
+	return <>
+		{ops.map((item) => {
+			const action = item.action === "shell" ? "Running a command" : `${asks[item.action] ?? item.action} ${visibleWords(item.path || ".")}`;
+			return (
+				<Row kid key={item.id} title={`${visibleWords(item.name)} · ${visibleWords(item.deskName)}`} detail={action} tone="warn">
+					<TextKey danger disabled={stopping === item.id} label={`Stop ${visibleWords(item.name)} on ${visibleWords(name)}`} onClick={() => void stop(item.id)}>Stop</TextKey>
+				</Row>
+			);
+		})}
+		{problem && <Footnote tone="danger">{problem}</Footnote>}
+	</>;
+}
+
+/** Active remote-work operations on this computer (always) and on the selected desk. */
+export function ComputerActivity() {
+	const desks = useDesks();
+	const activeDesk = useActiveDesk();
+	const hasLocal = desks.some((desk) => desk.id === LOCAL_DESK);
+	const remoteId = activeDesk && activeDesk.id !== LOCAL_DESK && activeDesk.kind === "remote" ? activeDesk.id : null;
+	const active = useDeskOperations([
+		...(hasLocal ? [{ id: LOCAL_DESK, remote: false }] : []),
+		...(remoteId !== null ? [{ id: remoteId, remote: true }] : []),
+	]);
 	const entries = [
 		...(hasLocal ? (active[LOCAL_DESK] ?? []).map((item) => ({ deskId: LOCAL_DESK, whereLabel: "this computer", item })) : []),
 		...(remoteId !== null ? (active[remoteId] ?? []).map((item) => ({ deskId: remoteId, whereLabel: activeDesk?.name ?? remoteId, item })) : []),

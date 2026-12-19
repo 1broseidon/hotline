@@ -84,7 +84,7 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 		}
 	};
 
-	if(status?.spaceRoute !== undefined) return <Footnote>Choose a Relay for the Space in Devices.</Footnote>;
+	if(status?.spaceRoute !== undefined) return <Footnote>Choose a Relay for the Space in Space & Devices.</Footnote>;
 	// A relay-only pairing has no desk socket. Its grant says what we may
 	// ask, not whether the server will answer. Registration checks that.
 	const choices = [
@@ -119,7 +119,7 @@ export function RelayFallback({ inviting = false }: { inviting?: boolean }) {
 				status.error ? <Refusal message="Check Remote access" detail={status.error} />
 				: relay.error ? <Refusal message={`Couldn't reach ${relay.name}`} detail={relay.error} />
 				: !relay.url ? <Footnote>Connecting to {relay.name}…</Footnote>
-				: <Footnote tone="accent">{inviting ? `To invite from here through ${relay.name}, use Settings › Devices › Link teammates only. Paste that link on the other desk.` : `${relay.name} can now carry connections to this computer.`}</Footnote>
+				: <Footnote tone="accent">{inviting ? `To invite from here through ${relay.name}, use Settings › Space & Devices › Link teammates only. Paste that link on the other desk.` : `${relay.name} can now carry connections to this computer.`}</Footnote>
 			)}
 			{error && <Refusal {...error} />}
 		</Group>

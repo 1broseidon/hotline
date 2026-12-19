@@ -7,21 +7,16 @@ import { wire } from "../../wire";
 import { visibleWords } from "../deskWords";
 import { Group } from "./Group";
 import { EmptyRow, Footnote, Glyph, type GlyphState, Row, SwitchRow } from "./Rows";
-import type { TeamMember } from "./Tools";
 
 const glyphs: Record<SharedTool["state"], GlyphState> = { ready: "on", offline: "off", signIn: "warn", needsUpdate: "warn" };
 
-function names(list: string[]): string {
-	return list.length <= 2 ? list.join(" and ") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
-}
-
 /**
- * Settings → Tools, the Space's part: this desk's servers, each shared or
- * not, and under a shared one the teammates on other desks chosen for it;
- * then the servers other desks share with teammates here. Sharing shows a
- * server to the Space and chooses nobody. Not drawn outside a Space.
+ * Settings → Tools, the Space's part: each local MCP server has a single
+ * "Share with Space" switch (`spaces.shareTool`), and each teammate's local
+ * `mcpPolicy` decides access. Servers other desks share are listed below.
+ * Not drawn outside a Space.
  */
-export function SpaceToolsGroups({ servers, team }: { servers: McpServer[]; team: readonly TeamMember[] }) {
+export function SpaceToolsGroups({ servers }: { servers: McpServer[] }) {
 	const standing = JSON.stringify([activeDeskId(), servers.map((one) => [one.id, one.name])]);
 	const { view, refresh } = useSpaceTools(standing);
 	const [busy, setBusy] = useState(false);
@@ -46,8 +41,7 @@ export function SpaceToolsGroups({ servers, team }: { servers: McpServer[]; team
 		const name = visibleWords(tool.name);
 		const shareId = tool.id;
 		const signIn = shareId && tool.state !== "ready";
-		const chosen = tool.grants.map((grant) => visibleWords(grant.name));
-		const detail = !shareId ? undefined : signIn ? `${toolStates[tool.state]} on this desk` : chosen.length ? `For ${names(chosen)}` : "Choose teammates";
+		const detail = !shareId ? undefined : signIn ? `${toolStates[tool.state]} on this desk` : "Shared with Space";
 		return (
 			<Fragment key={tool.server}>
 				<SwitchRow
@@ -63,14 +57,12 @@ export function SpaceToolsGroups({ servers, team }: { servers: McpServer[]; team
 			</Fragment>
 		);
 	};
-	const nameOf = (id: string) => visibleWords(team.find((one) => one.id === id)?.name ?? id);
 	const other = (tool: SharedTool) => {
-		const chosen = tool.teammates.map(nameOf);
-		const detail = tool.state !== "ready" ? toolStates[tool.state] : chosen.length ? `For ${names(chosen)}` : "Not shared with teammates here";
+		const detail = tool.state !== "ready" ? toolStates[tool.state] : "Governed by MCP policy";
 		return (
 			<Row key={`${tool.host}/${tool.id}`} glyph={<Glyph state={glyphs[tool.state]} label={toolStates[tool.state]} />}
 				title={visibleWords(tool.name)} tag={visibleWords(tool.hostName)} detail={detail}
-				tone={tool.state === "signIn" || tool.state === "needsUpdate" ? "warn" : undefined} dim={!chosen.length} />
+				tone={tool.state === "signIn" || tool.state === "needsUpdate" ? "warn" : undefined} />
 		);
 	};
 	return (
@@ -78,7 +70,7 @@ export function SpaceToolsGroups({ servers, team }: { servers: McpServer[]; team
 			<Group title={`Shared in ${space}`} count={sharedCount || undefined}>
 				{problem && <Footnote tone="danger">{problem}</Footnote>}
 				{view.local.length === 0 ? <EmptyRow>No servers to share</EmptyRow> : view.local.map(local)}
-				<Footnote>Shared servers run on this desk, with its sign-ins. Each teammate’s MCP policy decides access.</Footnote>
+				<Footnote>Shared servers run on this desk, with its sign-ins. Each teammate’s MCP policy decides access</Footnote>
 			</Group>
 			{view.shared.length > 0 && (
 				<Group title="From other desks" count={view.shared.length}>

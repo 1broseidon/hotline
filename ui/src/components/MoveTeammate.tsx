@@ -177,7 +177,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 			close();
 		} catch (e) {
 			setPlan(undefined);
-			setError(`${errorWords(e)} Check Devices for an unfinished move before trying again.`);
+			setError(`${errorWords(e)} Check Space & Devices for an unfinished move before trying again.`);
 		} finally { setBusy(false); }
 	};
 	const dismiss = () => { if (!busy) close(); };
@@ -186,7 +186,7 @@ function Review({ list, source, desks, picked, close }: { list: SpaceList; sourc
 			<Row title="Runs on"><Picker label="Runs on" placeholder="Choose a desk" value={dest?.key ?? ""} disabled={busy}
 				choices={targets.map((d) => ({ id: d.key, name: title(list, d) }))}
 				onChange={(key) => { choose(key); setPlan(undefined); setResume(false); }} /></Row>
-			{!targets.length && <Footnote>Open another desk with Teammates turned on in Devices.</Footnote>}
+			{!targets.length && <Footnote>Open another desk with Teammates turned on in Space & Devices.</Footnote>}
 			{picked.all.length > 1 && <SwitchRow title={`Move all ${picked.all.length} teammates`} checked={all} disabled={busy}
 				onChange={(on) => { setAll(on); setPlan(undefined); setResume(false); }} />}
 			{plan && dest && <>

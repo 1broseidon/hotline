@@ -135,7 +135,11 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	const counted = desks.filter((desk) => !isMember(desk.id));
 	const away = counted.filter((desk) => shown(desk) === "away").length;
 	const unpaired = counted.filter((desk) => desk.kind === "remote" && desk.state === "revoked").length;
-	const outdated = list?.desks.filter((desk) => desk.state === "needsUpdate").length ?? 0;
+	const outdated = list?.desks.filter((desk) => {
+		const seat = memberSeat(list.desks, desk, desks);
+		const windowDesk = seat === null ? undefined : desks.find((one) => one.id === seat);
+		return desk.state === "needsUpdate" || windowDesk?.outdated === true || windowDesk?.needsUpdate === true || windowDesk?.state === "outdated";
+	}).length ?? 0;
 	const problems = [outdated > 0 ? `${outdated} ${outdated === 1 ? "needs" : "need"} update` : "", away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
 	const total = list ? list.desks.length + counted.length + elsewhere.filter((link) => !isMemberLink(link)).length : desks.length + elsewhere.length;
 	// The page's phones are the ones its list draws: paired here or in the Space, each once.
@@ -166,7 +170,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 				detail={`This closes the server’s empty Space. ${grantWords("server", home.name)}.`}
 				act="Move" busy={linking === desk.id} holdCancel={false} onCancel={() => setConfirming(null)}
 				onAct={() => void act(desk.id, async () => {
-					if (!asking.key) throw new Error("Check the server in Devices again.");
+					if (!asking.key) throw new Error("Check the server in Space & Devices again.");
 					await wireFor(desk.id).command("spaces.releaseStarter", { id: asking.from, key: asking.key });
 					await linkDesk(desk.id, asking.key, { local: asking.to, peer: null });
 				})} />;
@@ -206,25 +210,34 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 			actions.push({ kind: "item", id: "forget", text: "Forget…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, key: desk.key, action: "forget" }) });
 		}
 		return (
-			<Row
-				key={desk.id}
-				glyph={<Glyph state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
-				title={name}
-				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), needsPairing ? "Pair again to link teammates" : undefined, space && !space.ungrouped && space.id !== home?.id ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
-					.filter(Boolean)
-					.join(" · ")}
-				tip={[link?.ownName, detail(desk, shown(desk)), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
-				tone={shown(desk) === "revoked" ? "danger" : needsPairing || needsYou(shown(desk)) ? "warn" : undefined}
-			>
-				{starter && linking !== desk.id ? (
-					<TextKey onClick={() => setConfirming({ deskId: desk.id, key: desk.key, action: "server", from: space.id, to: home.id })}>Add to {home.name}</TextKey>
-				) : list && needsPairing && linking !== desk.id ? (
-					<TextKey onClick={() => onAddDesk()}>Add to {list.space.name}</TextKey>
-				) : desk.kind === "remote" && !link && expected && desk.state === "open" && linking !== desk.id && (
-					<TextKey onClick={() => setConfirming({ deskId: desk.id, key: desk.key, action: "link", expected })}>{list ? `Add to ${list.space.name}` : space?.id === home?.id ? "Link teammates" : "Join Space"}</TextKey>
+			<Fragment key={desk.id}>
+				<Row
+					glyph={<Glyph state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
+					title={name}
+					detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), needsPairing ? "Pair again to link teammates" : undefined, space && !space.ungrouped && space.id !== home?.id ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
+						.filter(Boolean)
+						.join(" · ")}
+					tip={[link?.ownName, detail(desk, shown(desk)), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
+					tone={shown(desk) === "revoked" ? "danger" : needsPairing || needsYou(shown(desk)) ? "warn" : undefined}
+				>
+					{starter && linking !== desk.id ? (
+						<TextKey onClick={() => setConfirming({ deskId: desk.id, key: desk.key, action: "server", from: space.id, to: home.id })}>Add to {home.name}</TextKey>
+					) : list && needsPairing && linking !== desk.id ? (
+						<TextKey onClick={() => onAddDesk()}>Add to {list.space.name}</TextKey>
+					) : desk.kind === "remote" && !link && expected && desk.state === "open" && linking !== desk.id && (
+						<TextKey onClick={() => setConfirming({ deskId: desk.id, key: desk.key, action: "link", expected })}>{list ? `Add to ${list.space.name}` : space?.id === home?.id ? "Link teammates" : "Join Space"}</TextKey>
+					)}
+					{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
+				</Row>
+				{shown(desk) === "outdated" && (
+					<Row
+						kid
+						tone="warn"
+						title="Update desk"
+						detail={desk.state === "open" ? "Older Hotline · connection stays open" : "Update Hotline on this desk"}
+					/>
 				)}
-				{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
-			</Row>
+			</Fragment>
 		);
 	};
 
@@ -328,7 +341,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 	// What this computer lets the other desks' teammates do sits with the desks, ahead of the phones.
 	const phones = (members?: SpacePhones) => <Phones key={grouped ? home.id : ""} remote={remote} space={grouped ? home : undefined} members={members} />;
 	return (
-		<SettingsPage title="Devices" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
+		<SettingsPage title="Space & Devices" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
 			{list ? (
 				<SpaceMembers list={list} desks={desks} links={links} options={options} lead={addAsk()} spaceLead={spaceRows} note={added} after={desktops} phones={phones} onAddDesk={() => onAddDesk()} />
 			) : (
@@ -337,7 +350,7 @@ export function DesksSection({ onAddDesk, review, scope, onBack }: { onAddDesk(t
 						{spaceRows}
 						{renderList(here, linkedHere)}
 						{desktops}
-						<AddRow label="Add a desk" onAdd={() => onAddDesk()} />
+						<AddRow label="Add desk" onAdd={() => onAddDesk()} />
 					</Group>
 					{phones()}
 				</>
@@ -360,8 +373,8 @@ function shownState(desk: Desk, calm: Calm): Shown {
 	if (desk.state === "revoked") return "revoked";
 	// A member desk of this Space that has not accepted this computer yet: it is asked again until it has.
 	if (desk.state === "notAdmitted") return "waiting";
-	// On 0.52 or older: kept, and not opened (task-606, version floor).
-	if (desk.state === "outdated") return "outdated";
+	// On 0.52 or older, or below the soft version floor (M2).
+	if (desk.state === "outdated" || desk.outdated || desk.needsUpdate) return "outdated";
 	if (desk.state === "open" || desk.state === undefined) return "connected";
 	if (calm === "up") return "connected";
 	if (calm === "starting") return "connecting";

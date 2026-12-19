@@ -8,7 +8,7 @@ import { Refusal } from "../ui/Refusal";
 import type { RemoteAccess } from "./remoteAccess";
 import { shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
-import { ConfirmRow, EmptyRow, Footnote, Glyph, MoreKey, Row, TextKey, Value } from "./settings/Rows";
+import { ConfirmRow, EmptyRow, Footnote, Glyph, Row, TextKey, Value } from "./settings/Rows";
 
 // Match whole, fixed host messages only. A refusal can quote a private invitation URL.
 const SPACE_REFUSALS = [
@@ -160,15 +160,10 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 				tip={device ? undefined : code}
 				tone={device && !device.publicKey ? "warn" : undefined}
 			>
-				{revoke && remove ? (
-					<MoreKey label={`More for ${name}`} entries={[
-						{ kind: "item", id: "revoke", text: "Revoke on this desk…", danger: true, disabled: busy, onSelect: revoke },
-						{ kind: "item", id: "remove", text: `Remove from ${members?.space}…`, danger: true, onSelect: remove },
-					]} />
-				) : revoke ? (
+				{remove ? (
+					<TextKey danger label={`Remove ${name} from ${members?.space}`} onClick={remove}>Remove</TextKey>
+				) : revoke && (
 					<TextKey danger disabled={busy} onClick={revoke}>Revoke</TextKey>
-				) : remove && (
-					<TextKey danger label={`Remove ${name} from ${members?.space}`} onClick={remove}>Remove…</TextKey>
 				)}
 			</Row>
 		);
@@ -216,7 +211,7 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 						<TextKey disabled={busy} onClick={clearPhone}>Cancel</TextKey>
 					) : on ? (
 						<TextKey disabled={busy} onClick={() => void beginPairing()}>
-							Link a phone
+							Add phone
 						</TextKey>
 					) : undefined
 				}

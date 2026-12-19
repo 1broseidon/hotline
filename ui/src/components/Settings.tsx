@@ -83,10 +83,9 @@ const RAIL: { label: string; items: { id: SettingsSection; title: string; glyph:
 	{
 		label: SPACE_GROUP,
 		items: [
-			{ id: "desks", title: "Devices", glyph: DesksIcon },
-			{ id: "computer", title: "Computers", glyph: ComputerIcon },
-			{ id: "tools", title: "Tools", glyph: ToolsIcon },
+			{ id: "desks", title: "Space & Devices", glyph: DesksIcon },
 			{ id: "remote", title: "Connection", glyph: DeviceIcon },
+			{ id: "tools", title: "Tools", glyph: ToolsIcon },
 		],
 	},
 	{
@@ -95,6 +94,7 @@ const RAIL: { label: string; items: { id: SettingsSection; title: string; glyph:
 			{ id: "general", title: "General", glyph: SettingsIcon },
 			{ id: "providers", title: "Providers", glyph: SparkleIcon },
 			{ id: "voice", title: "Voice", glyph: VoiceIcon },
+			{ id: "computer", title: "Computers", glyph: ComputerIcon },
 			{ id: "skills", title: "Skills", glyph: SkillsIcon },
 			{ id: "secrets", title: "Secrets", glyph: LockIcon },
 			{ id: "inbound", title: "Inbound", glyph: InboxIcon },
@@ -192,7 +192,9 @@ export function SettingsRail({
 
 /** How a desk is doing, for its dot: a local desk is reachable while the window runs. */
 function deskState(desk: Desk): "open" | "connecting" | "unreachable" | "revoked" | "outdated" | "notAdmitted" {
-	return desk.kind === "local" ? "open" : (desk.state ?? "open");
+	if (desk.kind === "local") return "open";
+	if (desk.state === "outdated" || desk.outdated || desk.needsUpdate) return "outdated";
+	return desk.state ?? "open";
 }
 
 /**
@@ -431,7 +433,7 @@ export function Settings({
 			);
 		case "desks":
 			return addingDesk && (addingDesk === true || "deskId" in addingDesk) ? (
-				<AddDesk finish={addingDesk === true ? undefined : addingDesk} back={{ label: "Devices", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
+				<AddDesk finish={addingDesk === true ? undefined : addingDesk} back={{ label: "Space & Devices", onBack: onDesksBack ?? (() => {}) }} scope={scope?.computer} onOpen={onDeskAdded ?? (() => {})} />
 			) : (
 				<DesksSection review={addingDesk ? addingDesk.review : undefined} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
 			);
@@ -523,7 +525,7 @@ function ElsewhereConnectionNote({ deskId, deskName, scope, onBack }: { deskId: 
 						<Row mono title="hotline revoke" detail="Remove one" />
 					</>
 				) : kind === "desktop" ? (
-					<Row title="Settings › Devices" detail="Pair or revoke phones" />
+					<Row title="Settings › Space & Devices" detail="Pair or revoke phones" />
 				) : (
 					<Row title="Pair and revoke phones" detail="Only on that desk" />
 				)}

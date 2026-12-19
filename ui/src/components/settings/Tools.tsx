@@ -238,7 +238,7 @@ export function ToolsSection({
 				<Footnote>Allowed per teammate</Footnote>
 				{added !== null && <Footnote tone="accent">{added}</Footnote>}
 			</Group>
-			<SpaceToolsGroups servers={servers} team={team} />
+			<SpaceToolsGroups servers={servers} />
 			<WebSearchGroup web={web} onOpen={setSearch} />
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>

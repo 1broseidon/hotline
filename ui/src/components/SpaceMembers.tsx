@@ -7,7 +7,8 @@ import { matchesLink, OUTDATED, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
 import { memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceRemovalRead, memberId, memberSeat } from "../spaces";
 import { Refusal } from "../ui/Refusal";
-import { DeskActivityRow, type DeskNote, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
+import { DeskActiveOps, DeskActivityRow, type DeskNote, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
+import { HostedRows, useSpaceComputers } from "./SpaceMachines";
 import { openOnDesk } from "../useNavigation";
 import { clockTime, computerWord, ComputerWord, count, shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
@@ -16,6 +17,10 @@ import { AddRow, DangerButton, Footnote, Glyph, type GlyphState, OpenRow, Primar
 import { ChevronRightIcon } from "../icons";
 
 type ListedDesk = SpaceList["desks"][number];
+
+function isMemberOutdated(member: ListedDesk, windowDesk: Desk | undefined): boolean {
+	return member.state === "needsUpdate" || windowDesk?.outdated === true || windowDesk?.needsUpdate === true || windowDesk?.state === "outdated";
+}
 
 /** A removal being asked in place: a desk's two ways out, or a phone's one. */
 type Asking = { id: string; key: string; name: string; lost: boolean; phone: boolean };
@@ -144,6 +149,8 @@ export function SpaceMembers({
 	const [choosing, setChoosing] = useState<string | null>(null);
 	/* Teammates on other desks can work on a desk only where there is another desk. */
 	const working = list.desks.length > 1;
+	const across = list.desks.length > 1 || list.records.some((record) => record.type === "desk" && record.subject.key !== self?.key);
+	const hosts = useSpaceComputers(across ? list : null, desks);
 	const sharedId = (desk: ListedDesk) => list.desks.some((other) => other.deskId === desk.deskId && other.key !== desk.key);
 	/* The window seat a member is opened through, bound by its id and key (memberSeat): none for a member whose id
 	 * another shares, for one that names itself "local", or for one whose id a desk under another key holds here. */
@@ -307,8 +314,14 @@ export function SpaceMembers({
 		if (choosing === desk.key) return leaving(desk, name);
 		if (renaming === desk.key && link)
 			return <RenameRow key={desk.key} initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, desk.key, next))} onCancel={() => setRenaming(null)} />;
+		const windowDesk = id === null ? undefined : desks.find((one) => one.id === id);
+		const isOutdated = desk.state === "needsUpdate" || windowDesk?.outdated === true || windowDesk?.needsUpdate === true || windowDesk?.state === "outdated";
 		// Only a desktop's window opens the other members, so only there does its way to one say why it is offline.
-		const state = desk.state === "offline" && desktop && !desk.self ? offlineAs(id === null ? undefined : desks.find((one) => one.id === id), !named(desk)) : (STATE[desk.state] ?? STATE.offline);
+		const state: RowState = isOutdated
+			? STATE.needsUpdate
+			: desk.state === "offline" && desktop && !desk.self
+				? offlineAs(windowDesk, !named(desk))
+				: (STATE[desk.state] ?? STATE.offline);
 		const kind = memberKind(list, desk);
 		const settings = id === null ? undefined : tags.values[id];
 		const error = id === null ? undefined : tags.errors[id];
@@ -325,8 +338,11 @@ export function SpaceMembers({
 		// One signal a line: a state that already needs the person keeps its own words.
 		const note = state.tone ? undefined : (failed ?? notes[cacheKey] ?? undefined);
 		const panel = `desk-${desk.key.slice(0, 12).replace(/[^A-Za-z0-9_-]/g, "")}-${list.desks.indexOf(desk)}`;
-		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && id !== null && state !== REFUSED && state !== WAITING && tags.status?.revision ? "Unavailable. Open it on its own network, or pair it again." : state.detail)].filter(Boolean).join(" · ");
-		const labels = settings && !note ? [settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"].filter(Boolean) : [];
+		const lead = [sharedId(desk) ? keyCode(desk.key) : desk.name !== name ? desk.name : undefined, note?.words ?? (desk.state === "offline" && id !== null && state !== REFUSED && state !== WAITING && tags.status?.revision ? "Unavailable — open on its network or pair again" : state.detail)].filter(Boolean).join(" · ");
+		const labels = [
+			isOutdated && "Update desk",
+			...(settings && !note ? [settings.teammates && "Teammates", settings.computers && "Computers", tags.relay === desk.deskId && "Relay"] : []),
+		].filter(Boolean);
 		return (
 			<Fragment key={desk.key}>
 				<Row
@@ -334,7 +350,7 @@ export function SpaceMembers({
 					title={name}
 					tag={desk.self ? ComputerWord() : kind && KIND[kind]}
 					detail={lead === "" && labels.length === 0 ? undefined : <>{lead}{labels.length > 0 && <span className="desk-tags">{labels.map((label) => <span key={String(label)} className="set-tag">{label}</span>)}</span>}</>}
-					tip={[desk.name, desk.state === "needsUpdate" ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
+					tip={[desk.name, isOutdated ? OUTDATED : state.label, keyCode(desk.key)].join(" · ")}
 					tone={note?.tone ?? state.tone}
 				>
 					{has && (
@@ -343,27 +359,37 @@ export function SpaceMembers({
 						</button>
 					)}
 				</Row>
+				{isOutdated && (
+					<Row
+						kid
+						tone="warn"
+						title="Update desk"
+						detail={windowDesk?.state === "open" ? "Older Hotline · connection stays open" : "Update Hotline on this desk"}
+					/>
+				)}
 				{has && (
 					<div id={panel} className="set-disclosed" hidden={!open}>
 						{open && roles && id !== null && <RoleRows said={said} desks={list.desks.map(d => d.deskId)} tags={tags} on={id} deskId={desk.deskId} memberKey={desk.key} name={own} />}
+						{open && across && <HostedRows hosts={hosts} deskId={desk.deskId} where={own} />}
 						{/* Keyed by the admission, not the row's key: a desk removed and admitted again under the same key, in one update, starts from what this admission said, never the last one's. */}
 						{works && <DeskWorkRow key={cacheKey} deskId={cacheKey} on={openable(desk) ? id : null} name={own} kind={kind} state={desk.state} open={open} onNote={noteOf(cacheKey)} />}
+						{open && activity && id !== null && <DeskActiveOps on={id} name={own} />}
 						{open && opens && (
-							<Row kid title={`Open ${name}`} detail={`Switches this window to ${name}.`}>
+							<Row kid title={`Open ${name}`} detail={`Switches this window to ${name}`}>
 								<TextKey label={`Open ${name}`} onClick={() => id !== null && openOnDesk(id, {})}>Open</TextKey>
 							</Row>
 						)}
 						{open && link && (
-							<Row kid title={`Rename ${name}`} detail="The name this desk calls it by.">
+							<Row kid title={`Rename ${name}`} detail="The name this desk calls it by">
 								<TextKey label={`Rename ${name}`} onClick={() => setRenaming(desk.key)}>Rename…</TextKey>
 							</Row>
 						)}
 						{open && activity && id !== null && <DeskActivityRow on={id} name={own} />}
 						{open && !desk.self && (
 							<div className="set-row set-parted" data-kid="">
-								<RowText title={`Remove ${name}`} detail={`From ${space}, or as lost or compromised.`} />
+								<RowText title="Remove from Space" detail={`Leaves every desk and phone in ${space}`} />
 								<span className="set-end">
-									<TextKey danger label={`Remove ${name}…`} onClick={() => { setRefusal(null); setRenaming(null); setChoosing(desk.key); }}>Remove…</TextKey>
+									<TextKey danger label={`Remove ${name} from ${space}`} onClick={() => { setRefusal(null); setRenaming(null); setChoosing(desk.key); }}>Remove</TextKey>
 								</span>
 							</div>
 						)}
@@ -374,7 +400,11 @@ export function SpaceMembers({
 	};
 
 	// What needs the person stands first, then this computer; nothing else moves a row.
-	const rank = (desk: ListedDesk) => (desk.state === "needsUpdate" ? 0 : desk.self ? 1 : 2);
+	const rank = (desk: ListedDesk) => {
+		const seat = seatOf(desk);
+		const windowDesk = seat === null ? undefined : desks.find((one) => one.id === seat);
+		return isMemberOutdated(desk, windowDesk) ? 0 : desk.self ? 1 : 2;
+	};
 	const ordered = [...list.desks].sort((a, b) => rank(a) - rank(b));
 
 	const newest = [...list.log].sort((a, b) => b.ts - a.ts);
@@ -406,30 +436,6 @@ export function SpaceMembers({
 
 	return (
 		<>
-			<Group title="Desks" count={list.desks.length}>
-				{lead}
-				{first && (
-					<Row
-						title={sentence(first, true)}
-						tag={codeOf(first)}
-						detail={[whenWords(first.ts), unseen.length > 1 ? `${count(unseen.length - 1, "more change")} below` : undefined].filter(Boolean).join(" · ")}
-					>
-						<TextKey label="Dismiss this change" onClick={dismiss}>
-							Dismiss
-						</TextKey>
-					</Row>
-				)}
-				{ordered.flatMap((desk) => [deskRow(desk), seated(desk).map((seat) => <PendingMove key={`pending-${desk.key}`} source={seat} list={list} />)])}
-				{after}
-				<AddRow label="Add a desk" onAdd={onAddDesk} />
-				{note && <Footnote tone="accent">{note}</Footnote>}
-			</Group>
-			{phones({
-				space,
-				phones: list.devices,
-				asking: (phone) => (asking?.key === phone.key && asking.id === phone.id ? removal(asking) : null),
-				onRemove: (phone) => askRemoval({ id: phone.id, key: phone.key, name: phone.name, lost: false, phone: true }),
-			})}
 			<Group title={space} action={options}>
 				{spaceLead}
 				<SwitchRow
@@ -461,6 +467,30 @@ export function SpaceMembers({
 					</ReadSheet>
 				)}
 			</Group>
+			<Group title="Desks" count={list.desks.length}>
+				{lead}
+				{first && (
+					<Row
+						title={sentence(first, true)}
+						tag={codeOf(first)}
+						detail={[whenWords(first.ts), unseen.length > 1 ? `${count(unseen.length - 1, "more change")} below` : undefined].filter(Boolean).join(" · ")}
+					>
+						<TextKey label="Dismiss this change" onClick={dismiss}>
+							Dismiss
+						</TextKey>
+					</Row>
+				)}
+				{ordered.flatMap((desk) => [deskRow(desk), seated(desk).map((seat) => <PendingMove key={`pending-${desk.key}`} source={seat} list={list} />)])}
+				{after}
+				<AddRow label="Add desk" onAdd={onAddDesk} />
+				{note && <Footnote tone="accent">{note}</Footnote>}
+			</Group>
+			{phones({
+				space,
+				phones: list.devices,
+				asking: (phone) => (asking?.key === phone.key && asking.id === phone.id ? removal(asking) : null),
+				onRemove: (phone) => askRemoval({ id: phone.id, key: phone.key, name: phone.name, lost: false, phone: true }),
+			})}
 			{refusal !== null && <Refusal message={refusal} />}
 		</>
 	);

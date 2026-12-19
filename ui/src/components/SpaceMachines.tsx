@@ -1,29 +1,9 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, type Desk, wireFor } from "../desks";
 import { memberKind, memberSeat, type SpaceList } from "../spaces";
-import type { HostState, SpaceComputers } from "../generated/contract";
+import type { SpaceComputers } from "../generated/contract";
 import { visibleWords } from "./deskWords";
-import { Group } from "./settings/Group";
-import { computerWord } from "./settings/format";
-import { Footnote, Row, TextKey, Value } from "./settings/Rows";
-
-/** How another desk stands as a place to run computers, in a few plain words. */
-const STATUS: Record<HostState, string> = {
-	available: "Runs computers", inUse: "Runs computers · 1 running", occupied: "Runs computers · 1 running",
-	paused: "Runs computers", notShared: "Not offered", offline: "Offline", unsupported: "Needs an update",
-	runtimeNeeded: "Cannot run computers", full: "Full", storageUnavailable: "Low on storage",
-};
-
-/** Why a desk that offers cannot run a computer yet, as its switch's line. */
-function blocked(state: HostState | undefined, where: string): string | undefined {
-	switch (state) {
-		case "runtimeNeeded": return `Start a container runtime on ${where} to run computers there.`;
-		case "unsupported": return `The 0.13.0 computer image is needed on ${where}.`;
-		case "full": return `A computer needs 2 CPUs and 4 GB of memory on ${where}.`;
-		case "storageUnavailable": return `Storage on ${where} could not be checked.`;
-		default: return undefined;
-	}
-}
+import { Row, TextKey, Value } from "./settings/Rows";
 
 /** The ids for the window, the signed desk and its admission are distinct.
  * Capture the exact wire before a click, even when the active chat moves. */
@@ -98,12 +78,23 @@ export function useSpaceComputers(list: SpaceList | null, desks: readonly Desk[]
 
 type Hosts = ReturnType<typeof useSpaceComputers>;
 
-/** The computers a desk is running or has paused for other desks, each named by the desk it belongs to, with its one key. */
-function Hosted({ hosts, scope, where }: { hosts: Hosts; scope: Scope; where: string }) {
-	const { busy, refresh, name, comms } = hosts;
+/**
+ * Active hosted computers on one desk of the Space (local or owned server),
+ * rendered inside that desk's expandable row in Space & Devices. Never
+ * duplicates the Computers role toggle.
+ */
+export function HostedRows({ hosts, deskId, where }: { hosts: Hosts; deskId: string; where: string }) {
+	const { snapshot, busy, refresh, name, comms } = hosts;
+	if (!snapshot) return null;
+	const scope = snapshot.local.view.here === deskId
+		? snapshot.local
+		: snapshot.peers.find((peer) => peer.view.here === deskId);
+	if (!scope) return null;
 	const kept = scope.view.hosted.length;
+	const live = scope.view.hosted.filter((d) => d.running || d.paused);
+	if (live.length === 0 && kept === 0) return null;
 	return <>
-		{scope.view.hosted.filter((d) => d.running || d.paused).map((d) => {
+		{live.map((d) => {
 			const resume = d.paused && !d.running;
 			const action = resume ? "Resume" : "Stop";
 			const from = name(d.controller);
@@ -114,62 +105,6 @@ function Hosted({ hosts, scope, where }: { hosts: Hosts; scope: Scope; where: st
 				</Row>
 			);
 		})}
-		{kept > 0 && <Row kid title="Files kept" detail="Each computer's files stay here while it is off"><Value mono>{kept}</Value></Row>}
+		{kept > 0 && <Row kid title="Files kept" detail="Kept here while off"><Value mono>{kept}</Value></Row>}
 	</>;
-}
-
-/**
- * This desk's one switch, first in its group on Settings › Computers:
- * whether teammates on the Space's other desks may run their computers
- * here. Under it, what it is running for them now.
- */
-export function HostRows({ hosts }: { hosts: Hosts }) {
-	const scope = hosts.snapshot?.local;
-	if (!scope) return hosts.problem ? <Footnote tone="danger">{hosts.problem}</Footnote> : null;
-	const { view } = scope;
-	const where = computerWord();
-	const state = view.hosts.find((h) => h.id === view.here)?.state;
-	const trouble = view.offering ? blocked(state, where) : undefined;
-	return <>
-		<Row title="Computers" detail={trouble ?? "Change this desk’s Computers role in Devices."}><Value>{view.offering ? "On" : "Off"}</Value></Row>
-		<Hosted hosts={hosts} scope={scope} where={where} />
-	</>;
-}
-
-/**
- * The Space's other desks, one row each: its name, its kind, and how it
- * stands as a place to run computers. Each desk sets its own switch, so
- * these rows only say; a server this window owns has no window of its
- * own, and is the one row with a switch.
- */
-export function SpaceDesks({ hosts, list }: { hosts: Hosts; list: SpaceList }) {
-	const { snapshot, busy, problem, refresh, name, space, comms } = hosts;
-	const local = snapshot?.local.view;
-	const others = local?.hosts.filter((h) => h.id !== local.here) ?? [];
-	const kind = (id: string) => {
-		const desk = list.desks.find((d) => d.deskId === id);
-		return desk && memberKind(list, desk) === "server" ? "Server" : "Desktop";
-	};
-	// The last other desk left: this desk's own switch is all there is to say.
-	if (local && local.hosts.length > 0 && others.length === 0) return null;
-	return (
-		<Group title={`In ${space}`} action={<TextKey disabled={busy} onClick={() => void refresh()}>Refresh</TextKey>}>
-			{busy && !local && <Footnote>Checking desks…</Footnote>}
-			{others.map((h) => {
-				const owned = snapshot?.peers.find((s) => s.view.here === h.id);
-				const words = name(h.id);
-				if (!owned) return <Row key={h.admission} title={words} tag={kind(h.id)}><Value tone="quiet">{STATUS[h.state]}</Value></Row>;
-				const trouble = owned.view.offering ? blocked(h.state, words) : undefined;
-				return (
-					<Fragment key={h.admission}>
-						<Row title={words} tag="Server" detail={trouble ?? STATUS[h.state]} />
-						<Hosted hosts={hosts} scope={owned} where={words} />
-					</Fragment>
-				);
-			})}
-			{local && !problem && local.hosts.length === 0 && <Footnote tone="accent">Teammates are moving. Computers wait until it finishes.</Footnote>}
-			{!comms && <Footnote>Cross-desk communication is off. No computer starts on another desk.</Footnote>}
-			{local && others.length > 0 && <Footnote>A desk runs one computer at a time for {space}, with 2 CPUs and 4 GB of memory. It shares no folders or sign-ins.</Footnote>}
-		</Group>
-	);
 }

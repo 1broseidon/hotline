@@ -31,7 +31,7 @@ impl Room {
         match view.mcp_policy.mode {
             PolicyMode::None => Vec::new(),
             PolicyMode::All => servers,
-            PolicyMode::Selected => servers
+            PolicyMode::Some => servers
                 .into_iter()
                 .filter(|server| {
                     let raw = server.id.strip_prefix("space-").unwrap_or(&server.id);

@@ -382,7 +382,9 @@ mod tests {
                 .is_none()
         );
         let held2 = RoomLock::take(dir2.path()).unwrap();
-        let booted2 = boot(dir2.path(), &held2, Backend::File, None).await.unwrap();
+        let booted2 = boot(dir2.path(), &held2, Backend::File, None)
+            .await
+            .unwrap();
         let members2 = crate::members::members(
             &booted2.desk.as_ref().unwrap().log,
             &crate::remote::members::verify,

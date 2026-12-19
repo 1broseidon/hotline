@@ -43,7 +43,6 @@ pub(super) const NO_TOOL: &str = "This shared server has no tool by that name. N
 pub(super) const UNKNOWN: &str = "The shared server stopped before it answered.";
 const STORAGE: &str = "Shared server settings could not be read.";
 const NO_SPACE: &str = "Join a Space to share tools.";
-const CHANGED: &str = "That teammate or server changed. Choose again.";
 
 /// The private book of what this desk shares, outside backups and the room log.
 const BOOK: &str = "space-tools.json";
@@ -496,7 +495,7 @@ impl ProjectChannel {
             }
             Ask::Catalog => json!(remote.catalog_for(desk, &binding).await?),
             Ask::List { server, revision } => {
-                let teammate = Teammate::of(remote, desk, who, &binding)?;
+                let teammate = Teammate::of(remote, desk, who)?;
                 remote.list_for(&teammate, &server, revision).await?
             }
             Ask::Call {
@@ -505,7 +504,7 @@ impl ProjectChannel {
                 tool,
                 arguments,
             } => {
-                let teammate = Teammate::of(remote, desk, who, &binding)?;
+                let teammate = Teammate::of(remote, desk, who)?;
                 remote
                     .call_for(
                         &teammate,
@@ -528,11 +527,10 @@ impl ProjectChannel {
 pub(super) struct Teammate {
     desk: String,
     persona: String,
-    binding: Binding,
 }
 
 impl Teammate {
-    fn of(remote: &Remote, desk: &str, who: &str, binding: &Binding) -> Result<Self, String> {
+    fn of(remote: &Remote, desk: &str, who: &str) -> Result<Self, String> {
         let listed = remote
             .link_registry()?
             .roster(desk)
@@ -543,7 +541,6 @@ impl Teammate {
         Ok(Self {
             desk: desk.to_owned(),
             persona: who.to_owned(),
-            binding: binding.clone(),
         })
     }
 }

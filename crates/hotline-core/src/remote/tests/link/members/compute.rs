@@ -382,7 +382,10 @@ async fn losing_the_link_stops_work_even_if_the_host_stays_awake() {
     assert!(list(&first).await.is_err());
     let home = sleeping.wake().await;
     until("Home reconnected", || {
-        knows_on(&host, &me.desk, "Ada") && knows_on(&home, &pin.desk, "Bob")
+        knows_on(&host, &me.desk, "Ada")
+            && knows_on(&home, &pin.desk, "Bob")
+            && home.room.links().theirs(&pin.desk) == Some(crate::contract::LinkSide::On)
+            && home.room.links().takes(&pin.desk, linked::SPACE_COMPUTE) == Some(true)
     })
     .await;
     let again = home.remote.computer_route(&ada, &work).await.unwrap();

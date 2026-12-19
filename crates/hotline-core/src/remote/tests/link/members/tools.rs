@@ -257,7 +257,7 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
     assert_eq!(t.ran(), ["hello", "secret-set"]);
     let list = json!({"action": "list", "server": shared, "revision": 0});
     let view = Trial::view(&t.studio).await;
-    assert!(view.local[0].grants.is_empty());
+    assert_eq!(view.local[0].grants, []);
     let catalog = t
         .raw(&t.beastie, "space", json!({"action": "catalog"}))
         .await
@@ -269,7 +269,10 @@ async fn a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through() 
         json!({"action": "call", "server": server, "revision": revision,
             "tool": "shout", "arguments": {"text": "forged"}})
     };
-    let bob_reply = t.raw(&t.powerhouse, "bob", call(&shared, revision)).await.unwrap();
+    let bob_reply = t
+        .raw(&t.powerhouse, "bob", call(&shared, revision))
+        .await
+        .unwrap();
     assert_eq!(bob_reply["result"]["text"], "FORGED");
     // A teammate Beastie does not have, named by Beastie's channel.
     assert_eq!(

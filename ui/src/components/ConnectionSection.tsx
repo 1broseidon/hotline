@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import type { PairedRelay, RemoteStatus } from "../generated/contract";
-import { allDesks, LOCAL_DESK, useConnectedRemotes, useDesks, wireFor, type Desk } from "../desks";
+import { allDesks, LOCAL_DESK, useConnectedRemotes, useDesks, wireFor } from "../desks";
 import { forgetRelay, pairDeskByLink, writeClipboard } from "../native";
 import { Picker } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
-import type { RosterEntry } from "../wire";
 import { LinkRoute, relayDesks } from "./RelayFallback";
 import { useRemoteAccess } from "./remoteAccess";
 import { ComputerWord, hostOf } from "./settings/format";
@@ -62,32 +61,6 @@ function PublicAddressPage({ status, busy, back, where, error, onSave }: { statu
 			{error && <Refusal {...error} />}
 		</SettingsPage>
 	);
-}
-
-/**
- * Whether to offer keeping `desk`'s server as a relay only (ADR 0006): its
- * hello on this session said it runs a relay, the person has not declined,
- * and this desktop has no teammates there. The roster is asked for afresh,
- * since a kept one may be from before a teammate was made.
- */
-function useRelayOffer(desk: Desk | undefined): boolean {
-	const [offer, setOffer] = useState(false);
-	const deskId = desk?.id;
-	const declined = desk?.relayDeclined === true;
-	// A new endpoint is a new connection, and its hello is the one to read.
-	const endpoint = desk === undefined ? "" : `${desk.origin} ${desk.token}`;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new endpoint is a new connection to read.
-	useEffect(() => {
-		setOffer(false);
-		if (deskId === undefined || declined) return;
-		const remote = wireFor(deskId);
-		remote.connect();
-		return remote.subscribe<RosterEntry>({ view: "roster" }, {
-			snapshot: (entries) => setOffer(entries.length === 0 && (remote.serves()?.includes("relay") ?? false)),
-			event: () => setOffer(false),
-		});
-	}, [deskId, declined, endpoint]);
-	return offer;
 }
 
 /**

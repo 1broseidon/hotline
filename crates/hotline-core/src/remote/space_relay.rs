@@ -128,25 +128,49 @@ impl Choice {
 
 /// Reads the active relay choice from the compact `SpaceSnapshot` when
 /// available (falling back to v1 `RELAY` setting records).
-fn choice_with_snapshot(
-    m: &Members,
-    snapshot: Option<&SpaceSnapshot>,
-    loopback: bool,
-) -> Choice {
+///
+/// The revision only changes when the relay choice itself changes or clears,
+/// so unrelated membership or `comms` epochs never cancel `link_route` or
+/// churn standing relay registrations.
+fn choice_with_snapshot(m: &Members, snapshot: Option<&SpaceSnapshot>, loopback: bool) -> Choice {
     let v1 = choice(m, loopback);
     let Some(snap) = snapshot.filter(|snap| snap.root == m.root()) else {
         return v1;
-    };
-    let revision = match (&snap.relay, v1.revision) {
-        (Some(_), _) => list::snapshot_id(snap),
-        (None, Some(_)) => list::snapshot_id(snap),
-        (None, None) if snap.epoch > 1 => list::snapshot_id(snap),
-        (None, None) => None,
     };
     let host = snap
         .relay
         .clone()
         .filter(|offer| verified(m, offer, loopback));
+    let revision = match (&host, &v1.host, v1.revision) {
+        (Some(snap_offer), Some(v1_offer), Some(rev)) if snap_offer == v1_offer => Some(rev),
+        (Some(snap_offer), _, _) => {
+            let mut hasher = Sha256::new();
+            hasher.update(b"hotline-space-relay-rev-v2\0");
+            hasher.update(offer_bytes(snap_offer));
+            hasher.update(snap_offer.sig.as_bytes());
+            Some(
+                hasher
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            )
+        }
+        (None, Some(_), v1_rev) => {
+            let mut hasher = Sha256::new();
+            hasher.update(b"hotline-space-relay-cleared-v2\0");
+            hasher.update(snap.root.as_bytes());
+            hasher.update(v1_rev.unwrap_or_default().as_bytes());
+            Some(
+                hasher
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            )
+        }
+        (None, None, rev) => rev,
+    };
     Choice { revision, host }
 }
 

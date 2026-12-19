@@ -139,7 +139,11 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
         Role::Neither => mine
             .root
             .filter(|root| mine.member && theirs.member && theirs.root.as_ref() == Some(root)),
-        Role::Admit => remote.admit_over(channel, desk_id, key, space, pairing).await?,
+        Role::Admit => {
+            remote
+                .admit_over(channel, desk_id, key, space, pairing)
+                .await?
+        }
         Role::Join => remote.join_over(channel, key, space).await?,
     };
     // Both are members under one root, however they came to be: the older
@@ -628,10 +632,9 @@ impl Remote {
         let Ok(Agents { room, .. }) = self.agents() else {
             return;
         };
-        let on = room.space_comms_on();
         let room = room.clone();
         tokio::spawn(async move {
-            room.apply_space_comms(on).await;
+            room.apply_space_comms().await;
         });
     }
 
@@ -1055,11 +1058,23 @@ mod tests {
         assert_eq!(role(&fresh_server, &studio, true, false), Role::Join);
         // A server in the list adds nobody, and two servers found nothing.
         assert_eq!(role(&server_in, &fresh_desktop, true, false), Role::Neither);
-        assert_eq!(role(&fresh_server, &fresh_server, true, false), Role::Neither);
+        assert_eq!(
+            role(&fresh_server, &fresh_server, true, false),
+            Role::Neither
+        );
         // Where neither has a list one desktop founds it, the same one on both.
-        assert_eq!(role(&fresh_desktop, &fresh_desktop, true, false), Role::Admit);
-        assert_eq!(role(&fresh_desktop, &fresh_desktop, false, false), Role::Join);
-        assert_eq!(role(&fresh_desktop, &fresh_server, false, false), Role::Admit);
+        assert_eq!(
+            role(&fresh_desktop, &fresh_desktop, true, false),
+            Role::Admit
+        );
+        assert_eq!(
+            role(&fresh_desktop, &fresh_desktop, false, false),
+            Role::Join
+        );
+        assert_eq!(
+            role(&fresh_desktop, &fresh_server, false, false),
+            Role::Admit
+        );
         // Two members have nobody to add; two roots are two Spaces.
         assert_eq!(role(&studio, &server_in, true, false), Role::Neither);
         let other = standing(Some("q"), true, Desktop);

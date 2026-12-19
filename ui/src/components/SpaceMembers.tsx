@@ -1,6 +1,5 @@
 import { RelayLoss, RoleRows, useDeskTags } from "./DeskTags";
-import { OWNER_NOTICE } from "./WorkConsent";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 import { PendingMove } from "./MoveTeammate";
 import type { SpacePhones } from "./Phones";
 import { activeDeskId, type Desk } from "../desks";

@@ -1111,21 +1111,3 @@ async fn a_reader_from_before_the_relay_role_loads_relay_grants_and_trusts_none(
     assert!(saved.relay_grants.is_empty());
     assert_eq!(saved.grants.len(), 1);
 }
-
-/// Reads frames until the answer to command 1, or none when the socket ends
-/// first: a move ends the caller's sessions, which may cut its answer off.
-async fn answer_to_one(wire: &mut client::Connection) -> Option<Value> {
-    tokio::time::timeout(ANSWER, async {
-        while let Some(Ok(message)) = wire.next().await {
-            if let Message::Text(text) = message {
-                let frame: Value = serde_json::from_str(&text).unwrap();
-                if frame["id"] == 1 {
-                    return Some(frame);
-                }
-            }
-        }
-        None
-    })
-    .await
-    .expect("the served desk neither answered nor closed")
-}

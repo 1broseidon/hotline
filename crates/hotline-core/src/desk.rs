@@ -526,6 +526,11 @@ impl RoomHandle for Desk {
         self.room.federation_reach(desk_id, reach)
     }
 
+    async fn apply_space_comms(&self) {
+        let on = self.room.space_comms_on();
+        self.room.apply_space_comms(on).await;
+    }
+
     async fn federation_deliver(
         &self,
         desk_id: &str,

@@ -432,17 +432,19 @@ async fn private_and_tailnet_addresses_are_kept() {
     );
 }
 
-/// Review R4: the desk that made a link dials where it is paired with the
-/// other desk, and keeps nothing that desk says of where it is dialled.
+/// Q1: links are bidirectional, so both sides accept validated `reach` hints
+/// (still restricted to the same address validation rules).
 #[tokio::test]
-async fn the_desk_that_made_the_link_ignores_reach() {
+async fn both_sides_of_a_confirmed_link_accept_validated_reach() {
     let here = DialledBack::linked_with_laptop(true);
+    let reach = json!({"url": "https://192.168.1.20:8788"});
+    let parsed: crate::contract::LinkReach = serde_json::from_value(reach.clone()).unwrap();
     assert_eq!(
-        here.kept(json!({"url": "https://192.168.1.20:8788"})).await,
-        None
+        here.kept(reach).await,
+        Some(serde_json::to_value(&parsed).unwrap())
     );
-    assert_eq!(here.links.endpoints("laptop"), None, "nothing held");
-    assert_eq!(here.on_record(), None);
+    assert_eq!(here.links.endpoints("laptop"), Some(Some(parsed.clone())));
+    assert_eq!(here.on_record(), Some(parsed));
 }
 
 /// Review R4: `reach` in a roster whose features do not say `dialback` is

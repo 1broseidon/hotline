@@ -376,8 +376,8 @@ impl Room {
         // a first-contact card.
         let same_space = caller
             .node
-            .as_deref()
-            .is_none_or(|desk_id| self.in_same_space(desk_id));
+            .as_ref()
+            .is_none_or(|node| self.in_same_space(&node.id));
         if same_space && !crate::session::consent::asks_the_person(caller, target) {
             return true;
         }

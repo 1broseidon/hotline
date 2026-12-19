@@ -117,6 +117,9 @@ pub trait RoomHandle: Send + Sync + 'static {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Applies Space-wide `comms` side effects (settle cards, stop fetches,
+    /// close unsent mail, wake held items, nudge links).
+    async fn apply_space_comms(&self) {}
     /// A linked desk sent a message for one of this desk's teammates, or the
     /// answer to one of theirs.
     async fn federation_deliver(

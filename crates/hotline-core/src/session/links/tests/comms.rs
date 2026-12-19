@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::contract::{InboxCrossing, InboxItem, InboxState, LinkSide, LinkedFate};
+use crate::session::now_ms;
 use crate::store::inbox as kept;
 
 const LOU_THERE: &str = "grizzly-desk/lou";
@@ -596,20 +597,24 @@ async fn same_space_skips_first_contact_card_unless_escalating() {
     assert!(grizzly.in_same_space(LAPTOP));
     assert!(laptop.in_same_space(GRIZZLY));
 
-    let caller = persona("laptop-desk/clementine", "Clementine");
-    let mut same_access = persona("lou", "Lou");
+    let caller = persona("laptop-desk/clementine");
+    let mut same_access = persona("lou");
     same_access.node = None;
-    let mut same_caller = caller.clone();
-    same_caller.node = Some(LAPTOP.into());
-    same_caller.permissions = same_access.permissions.clone();
+    same_access.reach = Some(crate::contract::Reach::Workspace);
+    let mut same_caller = caller;
+    same_caller.node = Some(crate::contract::PersonaNode {
+        id: LAPTOP.into(),
+        name: "laptop".into(),
+    });
+    same_caller.reach = Some(crate::contract::Reach::Workspace);
     same_caller.backend_id = same_access.backend_id.clone();
     assert!(
         grizzly.collaboration_granted(&same_caller, &same_access),
         "same-Space non-escalating pair skips first-contact card"
     );
 
-    let mut wider_target = same_access.clone();
-    wider_target.permissions.filesystem = crate::contract::FilesystemAccess::FullDisk;
+    let mut wider_target = same_access;
+    wider_target.reach = Some(crate::contract::Reach::Machine);
     assert!(
         !grizzly.collaboration_granted(&same_caller, &wider_target),
         "same-Space escalating pair still requires a card"

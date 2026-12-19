@@ -241,7 +241,9 @@ impl Remote {
                     .map(|h| {
                         h.servers
                             .iter()
-                            .filter(|s| !h.tools.contains_key(&tools_key(&s.id, s.revision, "space")))
+                            .filter(|s| {
+                                !h.tools.contains_key(&tools_key(&s.id, s.revision, "space"))
+                            })
                             .map(|s| (s.id.clone(), s.revision))
                             .collect()
                     })

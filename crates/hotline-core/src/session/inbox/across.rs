@@ -39,9 +39,9 @@
 
 use super::{Origin, Room, Sending, kept, lock, moved, now_ms, title_of};
 use crate::contract::{
-    InboxCrossing, InboxItem, InboxNotice, InboxOutcome, InboxState, InboxWants, LinkSide,
-    LinkedAnswer, LinkedDelivery, LinkedFate, LinkedItem, LinkedLanded, LinkedReceipt,
-    LinkedRefusal, Persona, ThreadId,
+    InboxCrossing, InboxItem, InboxNotice, InboxOutcome, InboxState, InboxWants, LinkedAnswer,
+    LinkedDelivery, LinkedFate, LinkedItem, LinkedLanded, LinkedReceipt, LinkedRefusal, Persona,
+    ThreadId,
 };
 use crate::linked::{self, CallError, Record};
 use crate::session::links::{Shut, comms_off_words};
@@ -823,7 +823,7 @@ impl Room {
         // This side's switch off answers `paused` before anything here is
         // looked at: whether a receiver exists, where an item sent before
         // stands. Off tells that desk nothing but that it is off.
-        if linked::confirmed_record(&self.log, desk_id).is_none_or(|record| record.paused) {
+        if linked::confirmed_record(&self.log, desk_id).is_none() || !self.space_comms_on() {
             return refused(LinkedRefusal::Paused);
         }
         let plain_title = crate::fence::one_line(&wire.title);

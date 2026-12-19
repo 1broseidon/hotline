@@ -781,17 +781,6 @@ impl std::fmt::Display for OpenError {
     }
 }
 
-/// The capabilities a pair answer or a hello says the server runs.
-fn serves(said: &Value) -> Vec<String> {
-    said["serves"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
-
 /// What a computer shows while the desk it claimed waits on the person's yes.
 pub const UNCONFIRMED: &str = "Confirm on the other computer.";
 /// What a window shows while a member desk has not heard this desk joined.
@@ -1286,7 +1275,6 @@ impl Client {
     pub fn connect(&self, desk: &PairedDesk) -> Session {
         let (send, outgoing) = tokio::sync::mpsc::channel(64);
         let (incoming, receive) = tokio::sync::mpsc::channel(64);
-        let (state, watch) = tokio::sync::watch::channel(State::Connecting);
         let (state, watch) = tokio::sync::watch::channel(State::Connecting);
         let (outdated_tx, outdated_rx) = tokio::sync::watch::channel(false);
         let (relay, endpoints) = tokio::sync::watch::channel(desk.relay.clone());

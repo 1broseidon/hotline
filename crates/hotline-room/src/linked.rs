@@ -278,8 +278,7 @@ pub fn legacy_all_paused(events: &[Value]) -> Option<bool> {
         .filter(|event| event["kind"] == KIND && event["deleted"] != true)
         .filter(|event| {
             serde_json::from_value::<Record>((*event).clone())
-                .ok()
-                .is_some_and(|record| record.confirmed_in(Some(&space)))
+                .is_ok_and(|record| record.confirmed_in(Some(&space)))
         })
         .collect();
     if links.is_empty() {
@@ -1595,42 +1594,50 @@ mod tests {
     /// legacy link was paused.
     #[test]
     fn legacy_desk_link_events_deserialize_and_report_all_paused() {
-        let events = vec![
-            json!({
-                "type": "desk_link",
-                "deskId": "alpha",
-                "name": "Alpha",
-                "dials": true,
-                "key": "k1",
-                "paused": true,
-                "askedAt": 123,
-                "declinedAt": 456,
-                "asking": true,
-                "askOpen": true,
-            }),
-            json!({
-                "type": "desk_link",
-                "deskId": "beta",
-                "name": "Beta",
-                "paused": true,
-            }),
-        ];
-        let parsed: Record = serde_json::from_value(events[0].clone()).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        let space = crate::spaces::ensure(&log).unwrap();
+        let mut events = log.load(&StreamId::Room);
+        let alpha = json!({
+            "kind": KIND,
+            "deskId": "alpha",
+            "name": "Alpha",
+            "dials": true,
+            "key": "k1",
+            "space": SpaceBinding::Bound { id: space.id.clone(), key: "k1".into() },
+            "paused": true,
+            "askedAt": 123,
+            "declinedAt": 456,
+            "asking": true,
+            "askOpen": true,
+        });
+        let beta = json!({
+            "kind": KIND,
+            "deskId": "beta",
+            "name": "Beta",
+            "key": "k2",
+            "space": SpaceBinding::Bound { id: space.id.clone(), key: "k2".into() },
+            "paused": true,
+        });
+        let parsed: Record = serde_json::from_value(alpha.clone()).unwrap();
         assert_eq!(parsed.desk_id, "alpha");
         assert!(parsed.dials);
+        events.push(alpha.clone());
+        events.push(beta);
         assert_eq!(legacy_all_paused(&events), Some(true));
 
-        let mixed = vec![
-            events[0].clone(),
-            json!({
-                "type": "desk_link",
-                "deskId": "beta",
-                "name": "Beta",
-                "paused": false,
-            }),
-        ];
+        let mut mixed = log.load(&StreamId::Room);
+        mixed.push(alpha);
+        mixed.push(json!({
+            "kind": KIND,
+            "deskId": "beta",
+            "name": "Beta",
+            "key": "k2",
+            "space": SpaceBinding::Bound { id: space.id, key: "k2".into() },
+            "paused": false,
+        }));
         assert_eq!(legacy_all_paused(&mixed), Some(false));
-        assert_eq!(legacy_all_paused(&[]), None);
+        assert_eq!(legacy_all_paused(&log.load(&StreamId::Room)), None);
     }
 
     /// A roster frame reads the record, then writes its names back. The

@@ -15,7 +15,6 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import type { PairedRelay } from "./generated/contract";
 
 export function isDesktop(): boolean {
 	return window.__hotlineDesk !== undefined;

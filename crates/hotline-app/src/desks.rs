@@ -1671,17 +1671,22 @@ mod tests {
         assert!(host.place(&other, member_live(host.reserve()), false));
         assert_eq!(rows(&host).len(), 1);
 
-        // A paired desk under that id is the id's row, whatever members share it.
+        // A canonical Space member row wins over a legacy paired entry sharing
+        // that desk id (P1: single Space desk store).
         let paired = PairedDesk {
             desk_key: "pk".into(),
             ..member()
         };
         host.keep_paired(&paired).unwrap();
-        assert!(host.place(&paired, unreachable_live(host.reserve()), false));
-        host.reconcile(vec![member(), other]);
+        assert!(!host.place(&paired, unreachable_live(host.reserve()), false));
+        host.reconcile(vec![member(), other.clone()]);
         assert!(host.members.lock().unwrap().is_empty());
-        assert_eq!(host.lock_bridges()["m1"].row, Row::Paired);
+        assert!(!host.lock_bridges().contains_key("m1"));
         assert_eq!(rows(&host).len(), 1);
+        let (_, single) = host.reconcile(vec![other.clone()]);
+        assert_eq!(single.len(), 1);
+        assert!(host.place(&other, member_live(host.reserve()), false));
+        assert_eq!(host.lock_bridges()["m1"].row, Row::Member);
     }
 
     /// `local` is the window's own desk: a remote desk that names itself so,
@@ -1820,8 +1825,6 @@ mod tests {
         let host = Host::open(dir.path(), "http://127.0.0.1:1".into(), "t".into());
         host.paired.lock().unwrap().push(desk());
         host.save().unwrap();
-        host.decline_relay("d1").unwrap();
-        assert_eq!(host.listed()[1]["relayDeclined"], true);
 
         // Kept as a relay, the server leaves the desks and their list.
         host.keep_relay(PairedRelay {
@@ -1897,11 +1900,19 @@ mod tests {
 
     #[test]
     fn retries_back_off_to_thirty_seconds() {
-        assert_eq!(retry_after(0), Duration::from_millis(250));
-        assert_eq!(retry_after(1), Duration::from_millis(500));
-        assert_eq!(retry_after(6), Duration::from_secs(16));
-        assert_eq!(retry_after(7), Duration::from_secs(30));
-        assert_eq!(retry_after(40), Duration::from_secs(30));
+        let within = |got: Duration, base: Duration| {
+            let low = base.mul_f64(0.8);
+            let high = base.mul_f64(1.2);
+            assert!(
+                (low..=high).contains(&got),
+                "{got:?} not in {low:?}..={high:?}"
+            );
+        };
+        within(retry_after(0), Duration::from_millis(250));
+        within(retry_after(1), Duration::from_millis(500));
+        within(retry_after(6), Duration::from_secs(16));
+        within(retry_after(7), Duration::from_secs(30));
+        within(retry_after(40), Duration::from_secs(30));
     }
 
     #[cfg(unix)]

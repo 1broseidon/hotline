@@ -158,10 +158,10 @@ pub fn unrooted_solo(log: &Log) -> Result<bool, String> {
     let Some(space) = read(&room)? else {
         return Ok(false);
     };
-    let pin = format!("{}:{}" , crate::members::ROOT_KIND, space.id);
-    let pinned = room
-        .iter()
-        .any(|e| e["id"] == pin.as_str() && e["kind"] == crate::members::ROOT_KIND && e["deleted"] != true);
+    let pin = format!("{}:{}", crate::members::ROOT_KIND, space.id);
+    let pinned = room.iter().any(|e| {
+        e["id"] == pin.as_str() && e["kind"] == crate::members::ROOT_KIND && e["deleted"] != true
+    });
     if pinned {
         return Ok(false);
     }

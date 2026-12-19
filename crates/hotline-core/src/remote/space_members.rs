@@ -8,7 +8,7 @@
 //! key to come back in on. Leaving is this desk's own removal and the same
 //! wipe. Confirmed links with paired desks auto-promote into the Space on
 //! connect (`link/membership.rs`).
-use super::client::Client;
+use super::client::{Client, PairedDesk};
 use super::members::verify;
 use super::*;
 use crate::contract::{
@@ -832,29 +832,6 @@ impl Phone {
                     .and_then(|member| member.subject.name)
             })
             .unwrap_or_else(|| "A device of the Space".to_owned())
-    }
-}
-
-pub(super) async fn receive(owner: &mut Connection) -> Option<Value> {
-    let Message::Text(text) = owner.next().await?.ok()? else {
-        return None;
-    };
-    serde_json::from_str(&text).ok()
-}
-
-pub(super) async fn ask(
-    owner: &mut Connection,
-    id: u32,
-    cmd: &str,
-    params: Value,
-) -> Option<Value> {
-    let request = json!({"id":id,"cmd":cmd,"params":params});
-    owner.send(Message::text(request.to_string())).await.ok()?;
-    loop {
-        let mut reply = receive(owner).await?;
-        if reply["id"] == id {
-            return (reply["ok"] == true).then(|| reply["result"].take());
-        }
     }
 }
 

@@ -261,7 +261,8 @@ impl Room {
     /// did, still in force.
     fn still_fetching(&self, item: &InboxItem, desk_id: &str) -> bool {
         !self.always_gone(item)
-            && linked::confirmed_record(&self.log, desk_id).is_some_and(|record| !record.paused)
+            && linked::confirmed_record(&self.log, desk_id).is_some()
+            && self.space_comms_on()
             && crate::paths::thread_key(&item.from, &item.to)
                 .is_some_and(|key| self.brake(&key).is_none())
             && kept::of(&self.log, &item.to)
@@ -452,7 +453,7 @@ impl Room {
 
     /// Messages from `desk_id` are off: what was fetched for its items is
     /// let go of, and each fetch starts over once they are on again.
-    pub(super) fn stop_fetches(&self, desk_id: &str) {
+    pub(in crate::session) fn stop_fetches(&self, desk_id: &str) {
         for persona in crate::room::roster(&self.log) {
             for item in kept::of(&self.log, &persona.id) {
                 if from_desk(&item, desk_id) && fetching(&item) {

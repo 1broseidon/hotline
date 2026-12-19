@@ -308,7 +308,11 @@ impl Remote {
 
     /// `spaces.setup` on a live desk: immediately signs the root record for a
     /// newly created solo Space so no Space ever exists without a root.
-    pub(crate) fn space_setup(&self, name: Option<&str>, ack: Option<&str>) -> Result<Value, String> {
+    pub(crate) fn space_setup(
+        &self,
+        name: Option<&str>,
+        ack: Option<&str>,
+    ) -> Result<Value, String> {
         let log = &self.agents()?.log;
         let out = crate::spaces::setup(log, name, ack)?;
         self.ensure_solo_root()?;
@@ -432,8 +436,7 @@ impl Remote {
         let mut ext = Map::new();
         ext.insert("on".into(), on.into());
         let record = self.sign_member(SpaceMemberType::Setting, subject, ext)?;
-        let _ = self.update_snapshot(|snap, _| snap.comms = on);
-        match self.apply(record.clone()) {
+        let result = match self.apply(record.clone()) {
             Ok(out) => Ok(out),
             Err(error) if error == list::FULL => Ok((
                 record,
@@ -444,7 +447,11 @@ impl Remote {
                 },
             )),
             Err(error) => Err(error),
+        };
+        if result.is_ok() {
+            let _ = self.update_snapshot(|snap, _| snap.comms = on);
         }
+        result
     }
 
     /// The member of this desk's Space holding this Noise key, and its
@@ -509,12 +516,15 @@ impl Remote {
         let me = self.member_subject()?;
         let Some(signer) = members
             .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
-            .filter(|m| m.kind == SpaceMemberKind::Desktop && members.trusts(&m.subject.key).is_some())
+            .filter(|m| {
+                m.kind == SpaceMemberKind::Desktop && members.trusts(&m.subject.key).is_some()
+            })
         else {
             return Ok(None);
         };
         let relay = self.v1_relay_offer(&members);
-        let snapshot = self.sign_snapshot(list::compile_snapshot(&space.id, &members, relay, &signer))?;
+        let snapshot =
+            self.sign_snapshot(list::compile_snapshot(&space.id, &members, relay, &signer))?;
         list::store_snapshot(&agents.log, &snapshot, &verify)?;
         self.bump_members_watch();
         Ok(Some(snapshot))
@@ -534,7 +544,9 @@ impl Remote {
         let me = self.member_subject()?;
         let Some(signer) = members
             .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
-            .filter(|m| m.kind == SpaceMemberKind::Desktop && members.trusts(&m.subject.key).is_some())
+            .filter(|m| {
+                m.kind == SpaceMemberKind::Desktop && members.trusts(&m.subject.key).is_some()
+            })
         else {
             return Ok(None);
         };
@@ -597,10 +609,7 @@ impl Remote {
         &self,
         candidate: &SpaceSnapshot,
     ) -> Result<list::SnapshotOutcome, list::SnapshotError> {
-        let log = &self
-            .agents()
-            .map_err(list::SnapshotError::Storage)?
-            .log;
+        let log = &self.agents().map_err(list::SnapshotError::Storage)?.log;
         list::store_snapshot(log, candidate, &verify)
     }
 

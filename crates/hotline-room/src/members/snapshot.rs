@@ -64,9 +64,9 @@ impl std::fmt::Display for SnapshotError {
             Self::OtherSpace => f.write_str("This snapshot belongs to another Space."),
             Self::OtherRoot => f.write_str("These desks belong to different Spaces."),
             Self::Stale => f.write_str("This Space snapshot is older than the current state."),
-            Self::Conflict => {
-                f.write_str("Conflicting Space snapshots at the same epoch; reconcile at epoch + 1.")
-            }
+            Self::Conflict => f.write_str(
+                "Conflicting Space snapshots at the same epoch; reconcile at epoch + 1.",
+            ),
             Self::Unauthorized => {
                 f.write_str("Only an active desktop member can sign a Space snapshot.")
             }
@@ -386,7 +386,8 @@ mod tests {
 
     const KEY_A: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     const KEY_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBg";
-    const SIG_OK: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const SIG_OK: &str =
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     const HEX_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const HEX_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -473,7 +474,7 @@ mod tests {
             verify_snapshot(Some(&e1), &outsider, "space-1", HEX_A, &|_, _, _| true).unwrap_err(),
             SnapshotError::Unauthorized
         );
-        let mut e2_server = e1.clone();
+        let mut e2_server = e1;
         e2_server.members.push(SnapshotMember {
             id: "srv".into(),
             key: KEY_B.into(),
@@ -487,8 +488,14 @@ mod tests {
         by_server.signer = "srv".into();
         by_server.signer_key = KEY_B.into();
         assert_eq!(
-            verify_snapshot(Some(&e2_server), &by_server, "space-1", HEX_A, &|_, _, _| true)
-                .unwrap_err(),
+            verify_snapshot(
+                Some(&e2_server),
+                &by_server,
+                "space-1",
+                HEX_A,
+                &|_, _, _| true
+            )
+            .unwrap_err(),
             SnapshotError::Unauthorized
         );
     }

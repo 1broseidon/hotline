@@ -16,7 +16,7 @@
 //! "Allow cross-desk communications" switch shuts all of it in both
 //! directions while either is off (`links/comms.rs`).
 
-use super::{Room, lock, now_ms};
+use super::{Room, lock};
 use crate::contract::Persona;
 use crate::contract::{LinkReach, LinkSide, LinkedDelivery, LinkedTeammate, Profile};
 use crate::linked::{self, CallError, Known, Record};
@@ -244,7 +244,7 @@ impl Room {
         features: Vec<String>,
         comms: Option<LinkSide>,
     ) -> Result<(), String> {
-        let record = linked::confirmed_record(&self.log, desk_id)
+        let _record = linked::confirmed_record(&self.log, desk_id)
             .ok_or("This desk is not linked with that one.")?;
         let features: Vec<String> = features
             .into_iter()
@@ -294,7 +294,27 @@ impl Room {
             .ok_or("This desk is not linked with that one.")?;
         // Only what this desk may dial is kept (review R1); `dial_target`
         // holds what was kept to the same before each dial.
-        let reach = crate::remote::client::dial_back_at(reach, desk_id, self.links.loopback());
+        let incoming = crate::remote::client::dial_back_at(reach, desk_id, self.links.loopback());
+        // Preserve invitation `url`/`public` on non-Space links if a peer's
+        // reach hint omits them, so `open_link` can still fall back to a
+        // newer owner pairing when an invitation relay goes away.
+        let reach = if record.dials && record.admission.is_none() {
+            match (record.endpoints.clone(), incoming) {
+                (Some(mut kept), Some(mut next)) => {
+                    if next.url.is_none() {
+                        next.url = kept.url.take();
+                    }
+                    if next.public.is_none() {
+                        next.public = kept.public.take();
+                    }
+                    Some(next)
+                }
+                (existing, None) if existing.is_some() => existing,
+                (_, other) => other,
+            }
+        } else {
+            incoming
+        };
         // Dialled from now on; written down for the next start as often as
         // the record may be.
         let moved = self.links.set_endpoints(desk_id, reach.clone());
@@ -440,7 +460,7 @@ impl Room {
         desk_id: &str,
         delivery: LinkedDelivery,
     ) -> Result<Value, String> {
-        let record = linked::confirmed_record(&self.log, desk_id)
+        let _record = linked::confirmed_record(&self.log, desk_id)
             .ok_or("This desk is not linked with that one.")?;
         // Held after a restore of a file this desk did not make, nothing a
         // linked desk sends moves a restored item, wakes a teammate or takes
@@ -451,7 +471,7 @@ impl Room {
         }
         // This side's switch off takes nothing from that desk: an item meets
         // its `paused` code at the item's door, which an older desk reads.
-        if record.paused && !matches!(delivery, LinkedDelivery::Item(_)) {
+        if !self.space_comms_on() && !matches!(delivery, LinkedDelivery::Item(_)) {
             return Err(linked::COMMS_OFF.to_string());
         }
         match delivery {

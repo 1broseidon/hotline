@@ -22,7 +22,7 @@ pub(in crate::session) enum Shut {
 impl Room {
     /// Single Space-wide `comms` setting (from `SpaceSnapshot` if present,
     /// else v1 `members`, defaulting to `true`).
-    pub(in crate::session) fn space_comms_on(&self) -> bool {
+    pub(crate) fn space_comms_on(&self) -> bool {
         let verify = &crate::remote::members::verify;
         if let Ok(Some(snap)) = crate::members::load_snapshot(&self.log, verify) {
             return snap.comms;
@@ -50,9 +50,11 @@ impl Room {
     }
 
     /// This desk's side of the switch, as its roster tells `desk_id`: none
-    /// while held after a restore.
-    pub(crate) fn link_side(&self, _desk_id: &str) -> Option<LinkSide> {
-        if crate::backup::held(self.log.root()) {
+    /// while held after a restore or when `desk_id` is not a confirmed link.
+    pub(crate) fn link_side(&self, desk_id: &str) -> Option<LinkSide> {
+        if crate::backup::held(self.log.root())
+            || linked::confirmed_record(&self.log, desk_id).is_none()
+        {
             return None;
         }
         Some(if self.space_comms_on() {

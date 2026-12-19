@@ -158,9 +158,9 @@ impl Remote {
                     asked: false,
                     dials: !relay_only && (record.dials || self.endpoints_of(&record).is_some()),
                     takes_messages: confirmed
-                        && self
-                            .agents()
-                            .is_ok_and(|a| a.room.link_side(&record.desk_id) == Some(crate::contract::LinkSide::On)),
+                        && self.agents().is_ok_and(|a| {
+                            a.room.link_side(&record.desk_id) == Some(crate::contract::LinkSide::On)
+                        }),
                     desk_id: record.desk_id,
                     state,
                     error,
@@ -1444,14 +1444,14 @@ async fn session<S>(
     // where it is paired with it, or, for a link it made by invitation, the
     // invitation's own address — says which network they share.
     // Two members of one Space each say it: neither made their link.
-        // Confirmed links are bidirectional: advertise where we can be reached
-        // whenever the link is confirmed (not only on the initiating side).
-        let near = linked::record(log, &desk_id)
-            .filter(|record| record.unconfirmed.is_none() || record.dials || members_root.is_some())
-            .map(|record| match remote.endpoints_of(&record) {
-                Some(reach) => reach.url,
-                None => remote.pairing_of(&record).map(|desk| desk.url),
-            });
+    // Confirmed links are bidirectional: advertise where we can be reached
+    // whenever the link is confirmed (not only on the initiating side).
+    let near = linked::record(log, &desk_id)
+        .filter(|record| record.unconfirmed.is_none() || record.dials || members_root.is_some())
+        .map(|record| match remote.endpoints_of(&record) {
+            Some(reach) => reach.url,
+            None => remote.pairing_of(&record).map(|desk| desk.url),
+        });
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;
     let mut published: Option<(

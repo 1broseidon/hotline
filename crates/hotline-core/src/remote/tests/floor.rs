@@ -49,7 +49,9 @@ async fn a_053_window_does_not_open_an_older_desk_and_keeps_it() {
     let mut session = client.connect(&desk);
     tokio::time::timeout(
         ANSWER,
-        session.state.wait_for(|state| *state == client::State::Open),
+        session
+            .state
+            .wait_for(|state| *state == client::State::Open),
     )
     .await
     .unwrap()

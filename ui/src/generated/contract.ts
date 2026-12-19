@@ -809,15 +809,11 @@ silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: stri
  * Require teammate links to enter here through that relay. Omitted
  * keeps the current policy (direct first on a new desk).
  */
-linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
+linksRelayOnly?: boolean, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, kind?: PairKind, id?: string, cancel: boolean, } } | { "cmd": "remote.confirm", "params": { id: string, yes: boolean, code?: string, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
 /**
  * Match the selected key as well. An id alone must be unique.
  */
-key?: string, compromised?: boolean, dryRun?: boolean, } } | { "cmd": "spaces.set_comms", "params": { on: boolean, } } | { "cmd": "spaces.convert", "params": { 
-/**
- * The preview the person confirmed, required when applying.
- */
-expected?: string, dryRun?: boolean, } } | { "cmd": "spaces.convert_proof", "params": { deskId: string, } } | { "cmd": "spaces.tie", "params": { deskId: string, root?: string, records?: Array<SpaceMemberRecord>, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { key: string, deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
+key?: string, compromised?: boolean, dryRun?: boolean, } } | { "cmd": "spaces.set_comms", "params": { on: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { key: string, deskId: string, expected: LinkSpaces, } } | { "cmd": "desks.link_with", "params": { link: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, 
 /**
  * Only optional so a pre-0.53 desk can hear the update refusal.
  */
@@ -827,7 +823,7 @@ expected?: LinkSpaces,
  * 0.53 on, absent from any desk before. A desk on 0.53 refuses an
  * ask that says none, with words the older desk's person reads.
  */
-generation?: number, } } | { "cmd": "desks.unlink", "params": { key: string, deskId: string, } } | { "cmd": "desks.take_messages", "params": { key: string, deskId: string, on: boolean, quiet?: boolean, } } | { "cmd": "desks.answer_comms", "params": { key: string, deskId: string, allow: boolean, } } | { "cmd": "desks.rename", "params": { key: string, deskId: string, name: string, } } | { "cmd": "spaces.computers", "params": Record<symbol, never> } | { "cmd": "spaces.placement", "params": { personaId: string, } } | { "cmd": "spaces.place", "params": { root: string, personaId: string, workload?: string, pin?: HostPin, here: boolean, enabled: boolean, } } | { "cmd": "spaces.stopHosted", "params": { workload: string, } } | { "cmd": "spaces.resumeHosted", "params": { workload: string, } } | { "cmd": "spaces.tools", "params": Record<symbol, never> } | { "cmd": "spaces.shareTool", "params": { server: string, shared: boolean, } } | { "cmd": "spaces.grantTool", "params": { tool: string, teammate: DeskTeammate, } } | { "cmd": "spaces.revokeTool", "params": { grant: string, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.archive", "params": { restore?: string, archivedAt?: number, } } | { "cmd": "desks.tags", "params": { change?: DeskTagChange, } } | { "cmd": "desks.work", "params": { mode?: DeskMode, } } | { "cmd": "desks.answer", "params": { ask: string, answer: DeskAnswer, } } | { "cmd": "desks.activity", "params": { before?: DeskActivityCursor, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.ask_comms", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+generation?: number, } } | { "cmd": "desks.unlink", "params": { key: string, deskId: string, } } | { "cmd": "desks.rename", "params": { key: string, deskId: string, name: string, } } | { "cmd": "spaces.computers", "params": Record<symbol, never> } | { "cmd": "spaces.placement", "params": { personaId: string, } } | { "cmd": "spaces.place", "params": { root: string, personaId: string, workload?: string, pin?: HostPin, here: boolean, enabled: boolean, } } | { "cmd": "spaces.stopHosted", "params": { workload: string, } } | { "cmd": "spaces.resumeHosted", "params": { workload: string, } } | { "cmd": "spaces.tools", "params": Record<symbol, never> } | { "cmd": "spaces.shareTool", "params": { server: string, shared: boolean, } } | { "cmd": "desks.access", "params": Record<symbol, never> } | { "cmd": "desks.archive", "params": { restore?: string, archivedAt?: number, } } | { "cmd": "desks.tags", "params": { change?: DeskTagChange, } } | { "cmd": "desks.work", "params": { mode?: DeskMode, } } | { "cmd": "desks.answer", "params": { ask: string, answer: DeskAnswer, } } | { "cmd": "desks.activity", "params": { before?: DeskActivityCursor, } } | { "cmd": "desks.stop", "params": { operation: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, comms?: LinkSide, reach?: LinkReach, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.mcp", "params": { teammate: string, target: string, turn: string, request: unknown, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "federation.members", "params": { records: Array<SpaceMemberRecord>, reach?: { [key in string]: Array<string> }, } } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -3997,32 +3993,29 @@ export type SlashCommand = { name: string, description?: string, hint?: string, 
 export type SnapshotAnswer = "clean" | "delete" | "keep";
 
 /**
+ * One active member inside a compact signed `SpaceSnapshot` (format v2).
+ */
+export type SnapshotMember = { id: string, 
+/**
+ * Its Noise static public key, canonical unpadded base64url.
+ */
+key: string, 
+/**
+ * Its Ed25519 signing public key, base64url. Desks and servers only;
+ * absent on phones.
+ */
+signKey?: string, name?: string, kind: SpaceMemberKind, 
+/**
+ * Stable admission record id (preserved from v1 compilation).
+ */
+admission: string, };
+
+/**
  * A desk's Space. The display name is not an identity or a grant.
  */
 export type Space = { id: string, name: string, };
 
 export type SpaceComputers = { space: string, root: string, home: string | null, here: string, offering: boolean, hosts: Array<ComputeHost>, hosted: Array<HostedComputer>, };
-
-/**
- * What `spaces.convert` with `dryRun` answers.
- */
-export type SpaceConversion = { 
-/**
- * Return this as `expected` to confirm exactly these desks and grants.
- */
-preview: string, desks: Array<SpaceConvertible>, 
-/**
- * A linked desk that is in the Space's member list already, while this
- * desk has none: the Space was brought together there, so this desk
- * converts nothing and is added from that desk. `desks` is empty then.
- */
-addFrom?: string, };
-
-/**
- * A linked desk this computer also operates, which `spaces.convert` would
- * make a member of the Space.
- */
-export type SpaceConvertible = { deskId: string, name: string, kind: SpaceMemberKind, };
 
 /**
  * One desk of the Space, for `spaces.members`.
@@ -4051,15 +4044,6 @@ export type SpaceDeskState = "inSpace" | "offline" | "needsUpdate";
  * One device of the Space, for `spaces.members`.
  */
 export type SpaceDevice = { id: string, key: string, name: string, kind: SpaceMemberKind, };
-
-/**
- * What `spaces.convert_proof` answers: the Space this desk is in, as it
- * stores it, the root it has pinned for it if any, itself as its admission
- * must name it, and its signature (`sig`, under `signKey`) over the Space
- * id, its own Noise key and the Noise key its link with the asking desk
- * trusts.
- */
-export type SpaceJoinOffer = { space: string, root?: string, subject: SpaceMemberSubject, signKey: string, sig: string, };
 
 /**
  * One line of the Space's history, for `spaces.members`: a record without
@@ -4171,7 +4155,11 @@ export type SpaceMembersAnswer = {
  * Retired identities whose removal is not fully represented in the
  * bounded history. These can only take access away.
  */
-retired?: Array<SpaceRetired>, records: Array<SpaceMemberRecord>, space: Space, desks: Array<SpaceDesk>, devices: Array<SpaceDevice>, log: Array<SpaceLogEntry>, comms: boolean, };
+retired?: Array<SpaceRetired>, records: Array<SpaceMemberRecord>, 
+/**
+ * Compact signed SpaceState v2 snapshot, when available.
+ */
+snapshot?: SpaceSnapshot, space: Space, desks: Array<SpaceDesk>, devices: Array<SpaceDevice>, log: Array<SpaceLogEntry>, comms: boolean, };
 
 /**
  * A short-lived invitation from an owned desk, only carried inside a sealed reply.
@@ -4198,11 +4186,15 @@ export type SpaceRemoval = { falls: Array<SpaceMemberNamed>, keeps: Array<SpaceM
 export type SpaceRetired = { id: string, key: string, kind: SpaceMemberKind, };
 
 /**
- * What `spaces.tie` answers: the key this desk's own window operates the
- * asking desk under, when it is paired with it, so that desk can end that
- * pairing with this desk's membership.
+ * Compact signed Space state (format v2). Replaces unbounded v1 record logs
+ * for active Space state and Relay edits while v1 `records` stay projected
+ * alongside it for older Beta 5–8 phones during rolling upgrades.
  */
-export type SpaceTie = { windowKey?: string, };
+export type SpaceSnapshot = { 
+/**
+ * Format version: 2.
+ */
+v: number, space: string, root: string, epoch: number, members: Array<SnapshotMember>, relay?: SpaceRelayOffer, comms: boolean, signer: string, signerKey: string, sig: string, };
 
 /**
  * One teammate on another desk, chosen for one of this desk's servers.
@@ -5093,7 +5085,7 @@ refuse?: Array<string>, };
 /**
  * The views the core maintains. One so far.
  */
-export type ViewName = "roster" | "computerAccess" | "deskAsks" | "deskAnswers";
+export type ViewName = "roster" | "computerAccess" | "deskAsks" | "deskAnswers" | "spaceMembers";
 
 /**
  * A page's size in CSS pixels.

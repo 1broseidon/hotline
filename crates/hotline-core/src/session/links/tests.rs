@@ -33,6 +33,9 @@ fn sign_member_record(
 ) -> crate::contract::SpaceMemberRecord {
     let (pair, sign_key) = test_signer();
     ext.insert("signerKey".into(), Value::String(sign_key));
+    let mut nonce = [0u8; 16];
+    nonce[..8].copy_from_slice(&ts.to_le_bytes());
+    ext.insert("nonce".into(), Value::String(URL_SAFE_NO_PAD.encode(nonce)));
     let mut record = crate::contract::SpaceMemberRecord {
         v: 1,
         space: TEST_SPACE_ID.into(),
@@ -119,9 +122,10 @@ async fn set_space_comms(room: &Arc<Room>, on: bool) {
 /// so `in_same_space` returns `true` for that link.
 fn admit_in_space(room: &Room, peer_id: &str, peer_key: &str) {
     let verify = &crate::remote::members::verify;
-    let (root, _, _) = ensure_test_space_root(room);
+    let (root, _, self_key) = ensure_test_space_root(room);
     let mut ext = serde_json::Map::new();
-    ext.insert("root".into(), Value::String(root));
+    ext.insert("root".into(), Value::String(root.clone()));
+    ext.insert("signerAdmission".into(), Value::String(root));
     let record = sign_member_record(
         crate::contract::SpaceMemberType::Desk,
         crate::contract::SpaceMemberSubject {
@@ -135,7 +139,7 @@ fn admit_in_space(room: &Room, peer_id: &str, peer_key: &str) {
         ext,
         1_700_000_000_001,
     );
-    crate::members::merge(&room.log, &[record], verify).unwrap();
+    crate::members::merge(&room.log, &self_key, vec![record], verify).unwrap();
 }
 
 const LAPTOP: &str = "laptop-desk";

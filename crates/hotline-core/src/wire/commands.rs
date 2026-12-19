@@ -425,9 +425,6 @@ pub(crate) async fn run(
         Command::MobilePrompt { .. }
         | Command::MobileAttachment { .. }
         | Command::MobilePushRegister { .. } => Err("This command requires a paired phone.".into()),
-        Command::RemoteBecomeRelay {} => {
-            Err("Only a paired device changes its own pairing.".into())
-        }
         Command::MobilePersonaCreate {
             request_id,
             name,

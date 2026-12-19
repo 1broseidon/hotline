@@ -375,7 +375,13 @@ async fn a_prepared_selection_cannot_be_committed_by_resume_or_legacy_finish() {
     );
     assert_eq!(a.remote.home_status().unwrap().phase, HomePhase::Ready);
     let a = put_to_sleep(a, &[&id(&b)]).await.wake().await;
-    until("both desks after staging", || knows_on(&a, &id(&b), "Bob")).await;
+    until("both desks after staging", || {
+        let to = id(&b);
+        knows_on(&a, &to, "Bob")
+            && a.room.links().theirs(&to) == Some(crate::contract::LinkSide::On)
+            && a.room.links().takes(&to, linked::SPACE_HOME) == Some(true)
+    })
+    .await;
     assert!(
         command(
             &a,
@@ -434,7 +440,11 @@ async fn interrupted_retirement_then_lost_ack_resumes_once_across_two_restarts()
     assert!(crate::room::append_persona(&a.log, &old).is_err());
     let a = put_to_sleep(a, &[&id(&b)]).await.wake().await;
     until("desk resumed retirement", || {
-        knows_on(&a, &id(&b), "Bob") && !has_ada(&a)
+        let to = id(&b);
+        knows_on(&a, &to, "Bob")
+            && !has_ada(&a)
+            && a.room.links().theirs(&to) == Some(crate::contract::LinkSide::On)
+            && a.room.links().takes(&to, linked::SPACE_HOME) == Some(true)
     })
     .await;
     assert!(a.remote.cancel_home(&plan.id).await.is_err());
@@ -451,7 +461,10 @@ async fn interrupted_retirement_then_lost_ack_resumes_once_across_two_restarts()
     let job = b.room.schedule_list().remove(0);
     let b = put_to_sleep(b, &[&id(&a)]).await.wake_server().await;
     until("receiver replays its original acceptance", || {
-        knows_on(&a, &id(&b), "Ada")
+        let to = id(&b);
+        knows_on(&a, &to, "Ada")
+            && a.room.links().theirs(&to) == Some(crate::contract::LinkSide::On)
+            && a.room.links().takes(&to, linked::SPACE_HOME) == Some(true)
     })
     .await;
     command(&a, &a, resume.clone()).await.unwrap();
@@ -717,7 +730,12 @@ async fn siblings_work_while_a_released_move_waits_on_an_unreachable_destination
 
     // The destination comes back, and only this move can go on.
     let b = b.wake_server().await;
-    until("the destination is back", || knows_on(&a, &to, "Bob")).await;
+    until("the destination is back", || {
+        knows_on(&a, &to, "Bob")
+            && a.room.links().theirs(&to) == Some(crate::contract::LinkSide::On)
+            && a.room.links().takes(&to, linked::SPACE_HOME) == Some(true)
+    })
+    .await;
     // Its owner's approval was held in memory, so it is given again.
     assert_eq!(consent(&a, &b, &plan).await, "staged");
     command(&a, &a, MoveAction::Resume { transfer: plan.id })
@@ -761,7 +779,12 @@ async fn a_restart_finishes_retirement_with_comms_off_and_the_destination_away()
 
     a.remote.space_set_comms(true).unwrap();
     let b = b.wake_server().await;
-    until("the destination is back", || knows_on(&a, &to, "Bob")).await;
+    until("the destination is back", || {
+        knows_on(&a, &to, "Bob")
+            && a.room.links().theirs(&to) == Some(crate::contract::LinkSide::On)
+            && a.room.links().takes(&to, linked::SPACE_HOME) == Some(true)
+    })
+    .await;
     assert_eq!(consent(&a, &b, &plan).await, "staged");
     command(&a, &a, MoveAction::Resume { transfer: plan.id })
         .await

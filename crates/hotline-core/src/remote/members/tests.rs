@@ -421,7 +421,7 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
     // Served answer carries snapshot alongside v1 records compatibility projection.
     let answer = studio.remote.members_answer().unwrap();
     assert_eq!(answer.snapshot.as_ref(), Some(&compiled));
-    assert!(!answer.records.is_empty());
+    assert_ne!(answer.records, []);
 
     // Mini (active desktop) advances to epoch 2, then stale epoch 1 is rejected.
     mini.remote.merge_members(studio.records()).unwrap();
@@ -446,13 +446,11 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
     );
 
     // Conflicting same-epoch snapshot (different canonical id) fails closed!
-    let mut e2_conflict = compiled.clone();
+    let mut e2_conflict = compiled;
     e2_conflict.epoch = 2;
     e2_conflict.comms = false;
     e2_conflict.signer = studio.remote.status_desktop_id();
-    e2_conflict
-        .members
-        .retain(|m| m.key != server.key()); // removes server in conflict
+    e2_conflict.members.retain(|m| m.key != server.key()); // removes server in conflict
     let e2_conflict = studio.remote.sign_snapshot(e2_conflict).unwrap();
     assert_eq!(
         studio.remote.accept_snapshot(&e2_conflict).unwrap_err(),
@@ -462,7 +460,7 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
     assert_eq!(studio.remote.current_snapshot().unwrap(), e2);
 
     // Server cannot sign snapshot changes (only v1 self-leave is allowed).
-    let mut by_server = e2.clone();
+    let mut by_server = e2;
     by_server.epoch = 3;
     by_server.signer = server.remote.status_desktop_id();
     let by_server = server.remote.sign_snapshot(by_server).unwrap();
@@ -566,7 +564,10 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
             .unwrap();
     }
     let prev_rev = studio.remote.relay_choice().revision;
-    studio.remote.choose_relay(prev_rev.as_deref(), None).unwrap();
+    studio
+        .remote
+        .choose_relay(prev_rev.as_deref(), None)
+        .unwrap();
     let after_relay = studio.remote.current_snapshot().unwrap();
     assert!(after_relay.epoch > after_leave.epoch);
     assert!(after_relay.relay.is_none());

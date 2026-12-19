@@ -263,8 +263,9 @@ fn a_grant_from_before_kinds_keeps_each_052_command_and_is_refused_each_new_one(
     let before_kinds = Seat::for_device(WireRole::Owner, None);
     assert_eq!(before_kinds, Seat::Owner);
     let table = desk_only_in_052();
-    // Seven of the desk-only set were 0.52's, eight are new, including Space phone pairing.
-    assert_eq!(table.iter().filter(|(_, old)| *old).count(), 7);
+    // Five of the desk-only set remain from 0.52 (take_messages/answer_comms removed in Q1);
+    // eight are new, including Space phone pairing.
+    assert_eq!(table.iter().filter(|(_, old)| *old).count(), 5);
     assert_eq!(table.iter().filter(|(_, old)| !*old).count(), 8);
     for (command, in_052) in &table {
         let kept = *in_052 && owner_in_052(command);

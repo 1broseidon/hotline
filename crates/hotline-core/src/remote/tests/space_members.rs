@@ -169,27 +169,6 @@ fn link(a: &Harness, b: &Harness, space: &Space, dials: bool) {
     };
     linked::save(&a.desk.log, &record).unwrap();
 }
-/// Two desks of one Space the way 0.53.0-beta.3 left them: `a`'s window
-/// operates `b`, and their teammates are linked.
-async fn beta3_pair(a: &Harness, b: &Harness, space: &Space) {
-    crate::spaces::join(&b.desk.log, space).unwrap();
-    add_owner(a, b).await;
-    link(a, b, space, true);
-    link(b, a, space, false);
-}
-fn convertible(answer: &Value) -> Vec<(String, String)> {
-    answer["desks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|desk| {
-            (
-                desk["deskId"].as_str().unwrap().to_string(),
-                desk["kind"].as_str().unwrap().to_string(),
-            )
-        })
-        .collect()
-}
 async fn until(what: &str, mut holds: impl FnMut() -> bool) {
     tokio::time::timeout(ANSWER, async {
         while !holds() {
@@ -505,7 +484,6 @@ async fn the_space_comms_switch_is_a_setting_and_answers_no_first_contact_card()
     assert!(said.contains(&Some(true)) && said.contains(&Some(false)));
 }
 
-#[tokio::test]
 #[tokio::test]
 async fn a_removed_desks_member_key_and_its_older_window_key_are_refused_and_its_sockets_end() {
     let studio = Harness::new().await;

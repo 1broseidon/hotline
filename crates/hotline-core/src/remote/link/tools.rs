@@ -29,6 +29,45 @@ use crate::contract::{DeskTeammate, LocalTool, SpaceMemberKind, SpaceToolState, 
 use crate::credentials::private_read;
 use crate::mcp::McpServer;
 
+/// Canonical policy and MCP server id for a Space-shared server, binding the
+/// offer UUID to its exact host desk and admission record.
+pub(crate) fn shared_server_id(host: &str, admission: &str, id: &str) -> String {
+    format!("space:{host}:{admission}:{id}")
+}
+
+/// Whether `raw` is a canonical `space:<host>:<admission>:<uuid>` shared server id.
+pub(crate) fn is_shared_server_id(raw: &str) -> bool {
+    let mut parts = raw.splitn(4, ':');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("space"), Some(host), Some(admission), Some(id))
+            if crate::linked::valid_desk_id(host)
+                && admission.len() == 64
+                && admission.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && crate::hands::uuid(id)
+    )
+}
+
+/// Filters heard Space-shared entries against a teammate's local `mcpPolicy`
+/// before capping or starting loopback gateways. Only the canonical
+/// host+admission+id binding matches in `PolicyMode::Some`.
+fn filter_entries(
+    entries: Vec<seen::Entry>,
+    policy: &crate::contract::McpPolicy,
+) -> Vec<seen::Entry> {
+    match policy.mode {
+        crate::contract::PolicyMode::None => Vec::new(),
+        crate::contract::PolicyMode::All => entries,
+        crate::contract::PolicyMode::Some => entries
+            .into_iter()
+            .filter(|entry| {
+                let bound = shared_server_id(&entry.host, &entry.admission, &entry.id);
+                policy.server_ids.iter().any(|id| id == &bound)
+            })
+            .collect(),
+    }
+}
+
 /// Fixed sentences cross the link, never a server's own error text, which
 /// can name a command, a path or an address.
 pub(super) const DENIED: &str = "This shared server is not available to this teammate.";

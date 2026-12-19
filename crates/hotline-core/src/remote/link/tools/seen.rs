@@ -391,9 +391,25 @@ impl Remote {
             .iter()
             .map(|(persona, had)| (persona.clone(), had.clone()))
             .collect();
+        let roster: HashMap<String, crate::contract::McpPolicy> = self
+            .agents()
+            .ok()
+            .map(|a| {
+                crate::room::roster(&a.log)
+                    .into_iter()
+                    .map(|p| (p.id, p.mcp_policy))
+                    .collect()
+            })
+            .unwrap_or_default();
         let moved: Vec<String> = started
             .into_iter()
-            .filter(|(persona, had)| self.granted_here(persona) != *had)
+            .filter(|(persona, had)| {
+                let current = roster
+                    .get(persona)
+                    .map(|policy| filter_entries(self.granted_here(persona), policy))
+                    .unwrap_or_default();
+                current != *had
+            })
             .map(|(persona, _)| persona)
             .collect();
         if moved.is_empty() {
@@ -447,6 +463,7 @@ impl Remote {
                     host_name: host.name.clone(),
                     state,
                     teammates: roster.iter().cloned().collect(),
+                    policy_id: Some(shared_server_id(desk, &host.admission, &offer.id)),
                 });
             }
         }

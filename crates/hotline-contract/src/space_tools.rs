@@ -54,6 +54,10 @@ pub struct SharedTool {
     pub state: SpaceToolState,
     /// This desk's teammates the host has chosen, by id.
     pub teammates: Vec<String>,
+    /// Canonical policy id bound to `host`, `admission`, and `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub policy_id: Option<String>,
 }
 
 /// One teammate on another desk, chosen for one of this desk's servers.

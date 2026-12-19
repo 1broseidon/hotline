@@ -262,8 +262,10 @@ function ToolsPage({ persona, session, roster, onShowCollaboration }: PageProps)
 		<Body refusal={refusal}>
 			<h3 className="label">MCP servers</h3>
 			<div className="grouped">
-				<McpRows policy={persona.mcpPolicy} servers={servers} disabled={busy} onChange={(mcpPolicy) => save({ mcpPolicy })} />
-				<SharedServerRows personaId={persona.id} off={persona.mcpPolicy.mode === "none"} />
+				<McpRows personaId={persona.id} policy={persona.mcpPolicy} servers={servers} disabled={busy} onChange={(mcpPolicy) => save({ mcpPolicy })} />
+				{persona.mcpPolicy.mode !== "some" && (
+					<SharedServerRows personaId={persona.id} off={persona.mcpPolicy.mode === "none"} />
+				)}
 			</div>
 			{told?.under === "tools" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 			<h3 className="label">Skills</h3>

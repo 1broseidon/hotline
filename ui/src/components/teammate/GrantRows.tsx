@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { McpPolicy, PolicyMode, SkillEntry, SkillPolicy } from "../../generated/contract";
+import type { McpPolicy, PolicyMode, SharedTool, SkillEntry, SkillPolicy } from "../../generated/contract";
 import type { McpServer } from "../../mcp";
 import { toolStates, useSpaceTools } from "../../spaceTools";
 import { Picker } from "../../ui/Menu";
@@ -8,9 +8,16 @@ import { wire } from "../../wire";
 import { RowText } from "./rows";
 
 /** The MCP servers it is given, as Settings' Tools row says them: "all", "none", or the servers ticked by name. */
-export function mcpValue(policy: McpPolicy, servers: McpServer[]): string {
+export function mcpValue(policy: McpPolicy, servers: McpServer[], shared: SharedTool[] = []): string {
 	const picked = servers.filter((server) => policy.serverIds.includes(server.id)).map((server) => server.name);
-	return policy.mode === "all" ? "all" : policy.mode === "none" ? "none" : picked.length === 0 ? "none picked" : picked.join(", ");
+	const pickedShared = shared
+		.filter((tool) => tool.policyId !== undefined && policy.serverIds.includes(tool.policyId))
+		.map((tool) => visibleWords(tool.name));
+	const names = [...picked, ...pickedShared];
+	if (policy.mode === "all") return "all";
+	if (policy.mode === "none") return "none";
+	if (names.length > 0) return names.join(", ");
+	return policy.serverIds.some((id) => id.startsWith("space:")) ? "selected" : "none picked";
 }
 
 /** The skills it is given, in the same words as the servers'. */
@@ -31,16 +38,26 @@ const GRANT_MODES: { id: PolicyMode; name: string; detail: string }[] = [
  * lose the ticks.
  */
 export function McpRows({
+	personaId,
 	policy,
 	servers,
 	disabled,
 	onChange,
 }: {
+	personaId?: string;
 	policy: McpPolicy;
 	servers: McpServer[];
 	disabled: boolean;
 	onChange(policy: McpPolicy): void;
 }) {
+	const { view } = useSpaceTools(personaId ?? "");
+	const shared =
+		personaId !== undefined
+			? (view?.shared.filter(
+					(tool): tool is SharedTool & { policyId: string } =>
+						tool.teammates.includes(personaId) && tool.policyId !== undefined,
+				) ?? [])
+			: [];
 	const toggle = (id: string) => {
 		const serverIds = policy.serverIds.includes(id)
 			? policy.serverIds.filter((item) => item !== id)
@@ -48,8 +65,8 @@ export function McpRows({
 		onChange({ ...policy, serverIds });
 	};
 
-	// With no servers in the room there is nothing to choose among: the list says so, and how to add one.
-	if (servers.length === 0)
+	// With no local or shared servers there is nothing to choose among: the list says so, and how to add one.
+	if (servers.length === 0 && shared.length === 0)
 		return (
 			<p className="menu-empty">
 				No servers yet
@@ -71,8 +88,9 @@ export function McpRows({
 					}}
 				/>
 			</div>
-			{policy.mode === "some" &&
-				servers.map((server) => (
+			{policy.mode === "some" && (
+				<>
+					{servers.map((server) => (
 						<label key={server.id} className="group-row group-row-choice">
 							<input
 								type="checkbox"
@@ -84,6 +102,23 @@ export function McpRows({
 							<RowText title={server.name} />
 						</label>
 					))}
+					{shared.map((tool) => (
+						<label key={tool.policyId} className="group-row group-row-choice">
+							<input
+								type="checkbox"
+								className="check"
+								checked={policy.serverIds.includes(tool.policyId)}
+								disabled={disabled}
+								onChange={() => toggle(tool.policyId)}
+							/>
+							<RowText
+								title={visibleWords(tool.name)}
+								value={`${visibleWords(tool.hostName)} · ${toolStates[tool.state]}`}
+							/>
+						</label>
+					))}
+				</>
+			)}
 		</>
 	);
 }

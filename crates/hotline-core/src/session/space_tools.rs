@@ -27,20 +27,8 @@ impl Room {
             .into_iter()
             .map(|server| server.name)
             .collect();
-        let servers = remote.space_tool_servers(&view.id, lease, &local).await;
-        match view.mcp_policy.mode {
-            PolicyMode::None => Vec::new(),
-            PolicyMode::All => servers,
-            PolicyMode::Some => servers
-                .into_iter()
-                .filter(|server| {
-                    let raw = server.id.strip_prefix("space-").unwrap_or(&server.id);
-                    view.mcp_policy
-                        .server_ids
-                        .iter()
-                        .any(|id| id == &server.id || id == raw)
-                })
-                .collect(),
-        }
+        remote
+            .space_tool_servers(&view.id, &view.mcp_policy, lease, &local)
+            .await
     }
 }

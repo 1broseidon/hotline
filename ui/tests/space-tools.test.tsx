@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { DeskTeammate, SpaceTools } from "../src/generated/contract";
+import type { DeskTeammate, McpPolicy, SpaceTools } from "../src/generated/contract";
 import type { McpServer } from "../src/mcp";
 import { installDom } from "./dom";
 
@@ -9,7 +9,7 @@ const observer = { ResizeObserver: class { observe() {} unobserve() {} disconnec
 const boot = installDom(observer);
 const { createRoot } = await import("react-dom/client");
 const { ToolsSection } = await import("../src/components/settings/Tools");
-const { SharedServerRows } = await import("../src/components/teammate/GrantRows");
+const { McpRows, SharedServerRows, mcpValue } = await import("../src/components/teammate/GrantRows");
 const { wire } = await import("../src/wire");
 await boot.teardown();
 
@@ -137,4 +137,38 @@ test("a teammate's page lists what other desks share with it, off while its MCP 
 	await act(async () => root.render(<div className="grouped"><SharedServerRows personaId="cleo" off /></div>));
 	await settle();
 	expect(container.textContent).toBe("Search · Off while None");
+});
+
+test("McpRows exposes shared servers with no local servers and toggles each host policyId independently", async () => {
+	const policyA = `space:studio:${"a".repeat(64)}:${SHARED}`;
+	const policyB = `space:mini:${"b".repeat(64)}:${SHARED}`;
+	view!.shared = [
+		{ id: SHARED, name: "Search", host: "studio", hostName: "Studio", state: "ready", teammates: ["cleo"], policyId: policyA },
+		{ id: SHARED, name: "Search", host: "mini", hostName: "Mini", state: "offline", teammates: ["cleo"], policyId: policyB },
+	];
+	let latest: McpPolicy = { mode: "some", serverIds: [] };
+	await act(async () =>
+		root.render(
+			<div className="grouped">
+				<McpRows
+					personaId="cleo"
+					policy={latest}
+					servers={[]}
+					disabled={false}
+					onChange={(next) => { latest = next; }}
+				/>
+			</div>,
+		),
+	);
+	await settle();
+	expect(container.textContent).not.toContain("No servers yet");
+	expect(container.textContent).toContain("Allowed");
+	const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+	expect(boxes).toHaveLength(2);
+	expect(container.textContent).toContain("Studio · Ready");
+	expect(container.textContent).toContain("Mini · Offline");
+	await act(async () => boxes[0]!.click());
+	expect(latest.serverIds).toEqual([policyA]);
+	expect(mcpValue(latest, [], view!.shared)).toBe("Search");
+	expect(mcpValue(latest, [])).toBe("selected");
 });

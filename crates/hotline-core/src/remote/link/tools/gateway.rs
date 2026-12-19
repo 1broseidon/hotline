@@ -82,22 +82,37 @@ impl Remote {
 
     fn still_granted(&self, gate: &Gateway) -> Result<(), String> {
         gate.lease.check()?;
-        if !self.granted_here(&gate.persona).contains(&gate.entry) {
+        let policy = self
+            .agents()
+            .ok()
+            .and_then(|agents| {
+                crate::room::roster(&agents.log)
+                    .into_iter()
+                    .find(|p| p.id == gate.persona)
+                    .map(|p| p.mcp_policy)
+            })
+            .ok_or_else(|| NO_LONGER.to_string())?;
+        if !filter_entries(self.granted_here(&gate.persona), &policy).contains(&gate.entry) {
             return Err(NO_LONGER.into());
         }
         Ok(())
     }
 
     /// Doors for the servers other desks share with this teammate, open for
-    /// as long as `lease`. A name another of its servers has takes its
-    /// host's name too, so two hosts' Search read apart.
+    /// as long as `lease`. Filtered against `policy` before capping or
+    /// starting gateways. A name another of its servers has takes its host's
+    /// name too, so two hosts' Search read apart.
     pub(crate) async fn space_tool_servers(
         self: &Arc<Self>,
         persona: &str,
+        policy: &crate::contract::McpPolicy,
         lease: &CapabilityLease,
         local: &[String],
     ) -> Vec<McpServer> {
-        let entries = self.granted_here(persona);
+        if policy.mode == crate::contract::PolicyMode::None {
+            return Vec::new();
+        }
+        let entries = filter_entries(self.granted_here(persona), policy);
         self.started_with(persona, entries.clone());
         let same = |name: &str| {
             local
@@ -122,9 +137,10 @@ impl Remote {
                 persona: persona.to_owned(),
                 lease: lease.clone(),
             };
+            let id = shared_server_id(&entry.host, &entry.admission, &entry.id);
             match serve(gate).await {
                 Ok((url, token)) => servers.push(McpServer {
-                    id: format!("space-{}", entry.id),
+                    id,
                     name,
                     transport: McpTransport::Http {
                         url,

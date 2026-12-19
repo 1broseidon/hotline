@@ -3881,7 +3881,11 @@ host: string, hostName: string, state: SpaceToolState,
 /**
  * This desk's teammates the host has chosen, by id.
  */
-teammates: Array<string>, };
+teammates: Array<string>, 
+/**
+ * Canonical policy id bound to `host`, `admission`, and `id`.
+ */
+policyId?: string, };
 
 /**
  * Which side of a conversation with the user a line came from.

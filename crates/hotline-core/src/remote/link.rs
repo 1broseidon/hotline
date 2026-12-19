@@ -44,6 +44,7 @@ pub(crate) use project::ProjectChannel;
 mod space;
 mod tools;
 pub(super) use tools::Shares;
+pub(crate) use tools::is_shared_server_id;
 
 use super::backoff::Dialled;
 use super::client::{Client, OpenError};

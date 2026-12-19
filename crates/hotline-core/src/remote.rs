@@ -16,7 +16,7 @@ use link::ScreenViewer;
 mod link;
 pub(crate) use link::{
     ComputeRoute, ConsentWindow, ProjectChannel, ScreenFrame, Wanted, guard_home_restore,
-    load_home_fence,
+    is_shared_server_id, load_home_fence,
 };
 pub mod letsencrypt;
 pub mod members;

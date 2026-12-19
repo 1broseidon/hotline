@@ -137,7 +137,8 @@ impl Trial {
             .into_iter()
             .find(|s| s.name == "Search")
             .expect("Cleo's start has Search");
-        assert!(search.id.starts_with("space-"));
+        assert!(search.id.starts_with("space:"));
+        assert!(crate::remote::is_shared_server_id(&search.id));
         let McpTransport::Http {
             url,
             auth: HttpAuth::Bearer { token },
@@ -608,23 +609,167 @@ async fn space_mcp_v2_enforces_peer_capability_and_selected_local_policy() {
             .all(|server| server.name != "Search")
     );
 
-    // Selecting the shared server id (raw UUID or space-<uuid>) exposes it.
+    // Raw UUID and hostless `space-<uuid>` must NOT match in PolicyMode::Some.
     let mut cleo = crate::room::roster(&t.beastie.log)
         .into_iter()
         .find(|p| p.id == "cleo")
         .unwrap();
-    cleo.mcp_policy.server_ids = vec![shared.clone()];
+    for rejected in [shared.clone(), format!("space-{shared}")] {
+        cleo.mcp_policy.server_ids = vec![rejected];
+        crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
+        t.beastie.room.reattach("cleo").await.unwrap();
+        assert!(
+            t.cleo
+                .latest_mcps()
+                .iter()
+                .all(|server| server.name != "Search")
+        );
+    }
+
+    // Selecting the canonical host+admission+uuid `policy_id` exposes Search.
+    let policy_id = Trial::view(&t.beastie)
+        .await
+        .shared
+        .into_iter()
+        .find(|s| s.id == shared)
+        .and_then(|s| s.policy_id)
+        .expect("canonical policy_id present");
+    cleo.mcp_policy.server_ids = vec![policy_id.clone()];
     crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
     t.beastie.room.reattach("cleo").await.unwrap();
     let door = t.door().await;
     assert_eq!(said(&shout(&door, "selected").await), "SELECTED");
+    assert_eq!(t.ran(), ["selected"]);
+    assert_eq!(
+        t.cleo
+            .latest_mcps()
+            .into_iter()
+            .find(|s| s.name == "Search")
+            .unwrap()
+            .id,
+        policy_id
+    );
     door.cancel().await.unwrap();
+}
 
-    cleo.mcp_policy.server_ids = vec![format!("space-{shared}")];
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn selected_shared_id_binds_host_admission_and_filters_before_cap() {
+    let t = Trial::with(PolicyMode::Some).await;
+    let shared_uuid = t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+
+    let studio_id = id(&t.studio);
+    let powerhouse_id = id(&t.powerhouse);
+    let studio_adm = t
+        .beastie
+        .remote
+        .list()
+        .unwrap()
+        .desks
+        .into_iter()
+        .find(|d| d.subject.id == studio_id)
+        .unwrap()
+        .admission;
+    let powerhouse_adm = t
+        .beastie
+        .remote
+        .list()
+        .unwrap()
+        .desks
+        .into_iter()
+        .find(|d| d.subject.id == powerhouse_id)
+        .unwrap()
+        .admission;
+    let powerhouse_key = desk_key(&t.powerhouse);
+    let studio_policy_id = format!("space:{studio_id}:{studio_adm}:{shared_uuid}");
+    let powerhouse_policy_id = format!("space:{powerhouse_id}:{powerhouse_adm}:{shared_uuid}");
+    assert_ne!(studio_policy_id, powerhouse_policy_id);
+
+    // Inject Powerhouse into Beastie's heard catalog sharing the SAME offer UUID
+    // plus 64 filler offers sorted ahead of Studio so an unfiltered `.take(64)`
+    // cap would drop Studio's server.
+    let heard_path = t.beastie.root.path().join("space-tools-heard.json");
+    let mut heard: Value = serde_json::from_slice(&fs::read(&heard_path).unwrap()).unwrap();
+    let mut servers = vec![json!({
+        "id": shared_uuid,
+        "name": "Search",
+        "revision": 1,
+        "state": "ready",
+        "granted": [],
+    })];
+    for _ in 0..64 {
+        servers.push(json!({
+            "id": Uuid::new_v4().to_string(),
+            "name": "Filler",
+            "revision": 1,
+            "state": "ready",
+            "granted": [],
+        }));
+    }
+    let root_id = heard["root"].as_str().unwrap().to_string();
+    heard["hosts"][&powerhouse_id] = json!({
+        "key": powerhouse_key,
+        "admission": powerhouse_adm,
+        "name": "Powerhouse",
+        "revision": 1,
+        "servers": servers,
+        "tools": {},
+    });
+    crate::credentials::atomic_write(&heard_path, &serde_json::to_vec(&heard).unwrap()).unwrap();
+    assert_eq!(heard["root"], root_id);
+
+    // Zero local servers; select ONLY Studio's canonical id (plus rejected raw/hostless ids).
+    assert_eq!(
+        crate::mcp::servers(&crate::room::settings(&t.beastie.log)),
+        [] as [crate::mcp::McpServer; 0]
+    );
+    let mut cleo = crate::room::roster(&t.beastie.log)
+        .into_iter()
+        .find(|p| p.id == "cleo")
+        .unwrap();
+    cleo.mcp_policy.server_ids = vec![
+        studio_policy_id.clone(),
+        shared_uuid.clone(),
+        format!("space-{shared_uuid}"),
+    ];
     crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
-    t.beastie.room.reattach("cleo").await.unwrap();
+
+    // Save `mcpServers: []` through settings.update -> keeps only Studio's canonical id.
+    let desk = Arc::new(Desk::with_room(
+        t.beastie.log.clone(),
+        t.beastie.room.clone(),
+    ));
+    let handle: Arc<dyn crate::wire::RoomHandle> = desk.clone();
+    let parts = desk.parts();
+    let mut patch = serde_json::Map::new();
+    patch.insert("mcpServers".into(), json!([]));
+    crate::wire::commands::run(
+        crate::contract::Command::SettingsUpdate { patch },
+        &t.beastie.log,
+        &handle,
+        &parts,
+    )
+    .await
+    .unwrap();
+    let after = crate::room::roster(&t.beastie.log)
+        .into_iter()
+        .find(|p| p.id == "cleo")
+        .unwrap();
+    assert_eq!(after.mcp_policy.server_ids, vec![studio_policy_id.clone()]);
+
+    // Ensure Studio's server is selected even past the 64-server cap and Powerhouse
+    // with the exact same UUID is NOT attached.
+    t.beastie.room.start("cleo").await.unwrap();
+    let attached = t.cleo.latest_mcps();
+    assert_eq!(
+        attached.len(),
+        1,
+        "only Studio's server should attach: {attached:?}"
+    );
+    assert_eq!(attached[0].id, studio_policy_id);
+    assert_ne!(attached[0].id, powerhouse_policy_id);
     let door = t.door().await;
-    assert_eq!(said(&shout(&door, "prefixed").await), "PREFIXED");
-    assert_eq!(t.ran(), ["selected", "prefixed"]);
+    assert_eq!(said(&shout(&door, "bound").await), "BOUND");
+    assert_eq!(t.ran(), ["bound"]);
     door.cancel().await.unwrap();
 }

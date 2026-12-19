@@ -157,15 +157,16 @@ async fn removing_a_tool_source_takes_it_out_of_every_grant() {
 async fn saving_mcp_servers_keeps_selected_space_tool_ids_and_prunes_ghosts() {
     let quiet = Arc::new(Quiet::new());
     let (root, log, port) = door_with("keep-space-tools", quiet);
-    let prefixed_uuid = uuid::Uuid::new_v4().to_string();
-    let prefixed_id = format!("space-{prefixed_uuid}");
+    let offer_uuid = uuid::Uuid::new_v4().to_string();
+    let canonical_id = format!("space:studio:{}:{offer_uuid}", "a".repeat(64));
+    let legacy_prefixed_id = format!("space-{offer_uuid}");
     let raw_heard_id = uuid::Uuid::new_v4().to_string();
     let heard = json!({
         "root": "root-1",
         "hosts": {
             "studio": {
                 "key": "studio-key",
-                "admission": "studio-1",
+                "admission": "a".repeat(64),
                 "name": "Studio",
                 "revision": 1,
                 "servers": [{
@@ -199,7 +200,7 @@ async fn saving_mcp_servers_keeps_selected_space_tool_ids_and_prunes_ghosts() {
         json!({ "id": 2, "cmd": "persona.update", "params": { "id": ada_id, "patch": {
             "mcpPolicy": {
                 "mode": "some",
-                "serverIds": ["prism", "ghost", prefixed_id, raw_heard_id],
+                "serverIds": ["prism", "ghost", canonical_id, legacy_prefixed_id, raw_heard_id],
             },
         } } }),
     )
@@ -211,7 +212,7 @@ async fn saving_mcp_servers_keeps_selected_space_tool_ids_and_prunes_ghosts() {
     )
     .await;
     assert_eq!(answered(&mut socket, 3).await["ok"], true);
-    // Reload from disk to confirm the retained ids persisted.
+    // Reload from disk: only the canonical host+admission+uuid id survives.
     let reloaded = Log::open(&root);
     let policy = room::roster(&reloaded)
         .into_iter()
@@ -219,7 +220,7 @@ async fn saving_mcp_servers_keeps_selected_space_tool_ids_and_prunes_ghosts() {
         .unwrap()
         .mcp_policy;
     assert_eq!(policy.mode, crate::contract::PolicyMode::Some);
-    assert_eq!(policy.server_ids, [prefixed_id, raw_heard_id]);
+    assert_eq!(policy.server_ids, [canonical_id]);
 }
 
 /// A server that no longer exists is settled, not an error, even when a

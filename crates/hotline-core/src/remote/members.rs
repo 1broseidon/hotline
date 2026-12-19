@@ -203,11 +203,11 @@ impl Remote {
     }
 
     /// Lock-free record signing using pre-loaded identity and signing key so
-    /// callers holding `Remote.state`, `linked::RECORDS`, and `members::WRITE`
+    /// callers holding `members::WRITE`, `Remote.state`, and `linked::RECORDS`
     /// never re-lock `Remote.state`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "takes pre-loaded subject and signing key to preserve Remote.state -> RECORDS -> WRITE lock order"
+        reason = "takes pre-loaded subject and signing key to preserve WRITE -> Remote.state -> RECORDS lock order"
     )]
     pub(super) fn sign_member_with_keys(
         me: &SpaceMemberSubject,
@@ -405,7 +405,7 @@ impl Remote {
     ) -> Result<(Change, bool), String> {
         let me = self.member_subject()?;
         list::join_checked(
-            &self.agents()?.log,
+            &list::hold_admission(&self.agents()?.log),
             &me,
             root,
             records,

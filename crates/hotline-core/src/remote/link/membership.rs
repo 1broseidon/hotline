@@ -301,7 +301,7 @@ fn addresses(reach: LinkReach) -> Vec<String> {
 }
 
 impl Remote {
-    pub(in crate::remote) fn desk_noise_key(&self) -> Result<String, String> {
+    fn desk_noise_key(&self) -> Result<String, String> {
         Ok(URL_SAFE_NO_PAD.encode(self.noise_keys()?.1))
     }
 
@@ -512,7 +512,7 @@ impl Remote {
     /// never re-lock it inside `RECORDS` or `WRITE`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "takes pre-loaded saved state and keys to enforce Remote.state -> RECORDS -> WRITE lock order"
+        reason = "takes pre-loaded saved state and keys to enforce WRITE -> Remote.state -> RECORDS lock order"
     )]
     fn verify_desktop_owner_proof_locked(
         saved: &Saved,
@@ -646,7 +646,7 @@ impl Remote {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "runs lock-free against pre-loaded Remote.state and keys while holding Remote.state -> RECORDS -> WRITE"
+        reason = "runs lock-free against pre-loaded Remote.state and keys while holding WRITE -> Remote.state -> RECORDS"
     )]
     fn recheck_join_or_admit(
         &self,
@@ -766,9 +766,9 @@ impl Remote {
             self.found_members()?;
         }
         let (after, change) = {
-            // Canonical lock order: Remote.state -> linked::RECORDS -> members::WRITE.
+            let admission = list::hold_admission(&agents.log);
             let state = lock(&self.state);
-            list::admit_checked(&agents.log, &me, &verify, |before| {
+            list::admit_checked(&admission, &me, &verify, |before| {
                 self.recheck_join_or_admit(
                     &state.saved,
                     &noise_keys,
@@ -871,10 +871,10 @@ impl Remote {
         let my_desk_id = me_subject.id.clone();
         let agents = self.agents()?;
         let (mut change, snapshot_updated) = {
-            // Canonical lock order: Remote.state -> linked::RECORDS -> members::WRITE.
+            let admission = list::hold_admission(&agents.log);
             let state = lock(&self.state);
             list::join_checked(
-                &agents.log,
+                &admission,
                 &me_subject,
                 &root,
                 records,
@@ -1996,21 +1996,26 @@ mod tests {
         let peer_id_unlink = peer_id;
         let entered_t = entered.clone();
         let finished_t = finished_unlink.clone();
-        let res = list::admit_checked(&desk_a.log, &host_key, &verify, |before| {
-            entered_t.store(true, std::sync::atomic::Ordering::SeqCst);
-            let handle = std::thread::spawn(move || {
-                linked::remove(&log_unlink, &peer_id_unlink).unwrap();
-                finished_t.store(true, std::sync::atomic::Ordering::SeqCst);
-            });
-            tx.send(handle).unwrap();
-            std::thread::sleep(Duration::from_millis(40));
-            assert!(
-                !finished_unlink.load(std::sync::atomic::Ordering::SeqCst),
-                "linked::remove must wait for admit_checked"
-            );
-            assert!(before.removed.iter().any(|r| r == &peer_key));
-            Err("That desk was removed from this Space.".into())
-        });
+        let res = list::admit_checked(
+            &list::hold_admission(&desk_a.log),
+            &host_key,
+            &verify,
+            |before| {
+                entered_t.store(true, std::sync::atomic::Ordering::SeqCst);
+                let handle = std::thread::spawn(move || {
+                    linked::remove(&log_unlink, &peer_id_unlink).unwrap();
+                    finished_t.store(true, std::sync::atomic::Ordering::SeqCst);
+                });
+                tx.send(handle).unwrap();
+                std::thread::sleep(Duration::from_millis(40));
+                assert!(
+                    !finished_unlink.load(std::sync::atomic::Ordering::SeqCst),
+                    "linked::remove must wait for admit_checked"
+                );
+                assert!(before.removed.iter().any(|r| r == &peer_key));
+                Err("That desk was removed from this Space.".into())
+            },
+        );
         assert!(entered.load(std::sync::atomic::Ordering::SeqCst));
         assert!(res.is_err());
         rx.recv().unwrap().join().unwrap();
@@ -2251,6 +2256,62 @@ mod tests {
             )),
             "revoked-grant join_over must write no root, member, or snapshot: {events:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn admission_waiting_for_a_membership_writer_does_not_block_revocation() {
+        let p = setup_auto_promote_pair(true);
+        save_bound_link(&p.desk_a.log, &p.peer_id, &p.peer_key, &p.space.id);
+        p.host.found_members().unwrap();
+        let asked = Join {
+            subject: p.peer.member_subject().unwrap(),
+            proof: p.peer.join_proof(&p.space.id, &p.host_key).unwrap(),
+        };
+        let proof = (Some(p.window_pub), Some(p.proof), true);
+
+        // Owner settings and Home need Remote.state while holding this writer.
+        // Admission must not hold Remote.state while it waits for that writer.
+        let writer = list::hold_updates();
+        let (started, ready) = std::sync::mpsc::channel();
+        let (result, admitted) = std::sync::mpsc::channel();
+        let host = p.host.clone();
+        let key = p.peer_key.clone();
+        let admitting = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            result
+                .send(host.admit_joiner(
+                    asked,
+                    &p.peer_id,
+                    &key,
+                    &p.space,
+                    false,
+                    &CancellationToken::new(),
+                    Some(&proof),
+                ))
+                .unwrap();
+        });
+        ready.recv().unwrap();
+        assert!(matches!(
+            admitted.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        let (result, revoked) = std::sync::mpsc::channel();
+        let host = p.host.clone();
+        let revoking = std::thread::spawn(move || {
+            result.send(host.revoke("g-owner")).unwrap();
+        });
+        let outcome = revoked.recv_timeout(Duration::from_secs(5));
+        drop(writer);
+        outcome
+            .expect("admission blocked Remote.state while waiting for the writer")
+            .unwrap();
+        revoking.join().unwrap();
+        admitting.join().unwrap();
+        assert_eq!(
+            admitted.recv().unwrap().unwrap_err(),
+            "That desktop owner proof is no longer valid."
+        );
+        assert!(p.host.list().unwrap().trusts(&p.peer_key).is_none());
     }
 
     #[tokio::test]

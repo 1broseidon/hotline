@@ -953,18 +953,32 @@ pub fn found(log: &Log, root: &SpaceMemberRecord, verify: Verify) -> Result<Memb
     Ok(members)
 }
 
-/// Authorizes, prepares, and commits a single admission record under both the
-/// link-record lock and the membership write lock (in the canonical order
-/// `linked::RECORDS -> members::WRITE`), ensuring a concurrent removal or
-/// unlink cannot race between authorization and append.
+/// Membership writers come first. Settings, work cards and Home recheck
+/// owner authority under this lock. Admission must therefore take the same
+/// order: members::WRITE, Remote.state, linked::RECORDS, spaces::WRITE.
+/// Bind the log to the guard so neither commit can skip the outer lock.
+pub struct Admission<'a> {
+    log: &'a Log,
+    _writer: std::sync::MutexGuard<'static, ()>,
+}
+
+pub fn hold_admission(log: &Log) -> Admission<'_> {
+    Admission {
+        log,
+        _writer: hold_updates(),
+    }
+}
+
+/// Keep the link pinned from authorization through append, so a concurrent
+/// unlink cannot revoke the proof between the two.
 pub fn admit_checked(
-    log: &Log,
+    admission: &Admission<'_>,
     me: &str,
     verify: Verify,
     prepare: impl FnOnce(&Members) -> Result<Option<SpaceMemberRecord>, String>,
 ) -> Result<(Members, Change), String> {
+    let log = admission.log;
     let _links = crate::linked::records_held();
-    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let held = strict(log)?.ok_or(NOT_IN_SPACE)?;
     let root = held.root.clone().ok_or(NOT_IN_SPACE)?;
     let before = evaluate(&held.space, &root, &held.records, verify);
@@ -985,14 +999,13 @@ pub fn admit_checked(
     Ok((after, change))
 }
 
-/// Joins this desk to a Space under both `linked::RECORDS` and
-/// `members::WRITE` (canonical lock order), running `authorize` before writing
-/// anything. If an optional `snapshot` verifies cleanly against the current
+/// Joins this desk to a Space under both the admission and link locks,
+/// running `authorize` before any write. If `snapshot` verifies against the current
 /// snapshot (or the newly joined `after` members when none exists), it is
 /// appended atomically with the root pin and membership records; invalid or
 /// unchanged snapshots are skipped without failing the valid v1 join.
 pub fn join_checked(
-    log: &Log,
+    admission: &Admission<'_>,
     me: &SpaceMemberSubject,
     root: &str,
     records: Vec<SpaceMemberRecord>,
@@ -1000,8 +1013,8 @@ pub fn join_checked(
     verify: Verify,
     authorize: impl FnOnce() -> Result<(), String>,
 ) -> Result<(Change, bool), String> {
+    let log = admission.log;
     let _links = crate::linked::records_held();
-    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     authorize()?;
     let room_events = log
         .try_load_strict(&StreamId::Room)

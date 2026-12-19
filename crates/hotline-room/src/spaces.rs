@@ -175,9 +175,10 @@ pub fn unrooted_solo(log: &Log) -> Result<bool, String> {
 /// assigned at first boot. A real link still goes through the sealed
 /// exchange. Never delete records or bypass either desk's ID comparison.
 pub fn release_starter(log: &Log, id: &str) -> Result<(), String> {
+    // Same order as admission: membership writer before links and Space.
+    let _members = crate::members::hold_updates();
     let _links = crate::linked::records_held();
     let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
-    let _members = crate::members::hold_updates();
     let room = events(log)?;
     if !unused_server(&room) || read(&room)?.is_none_or(|s| s.id != id) {
         return Err("This server’s Space changed or is already in use.".into());

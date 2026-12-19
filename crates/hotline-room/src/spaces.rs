@@ -200,9 +200,10 @@ pub fn join(log: &Log, space: &Space) -> Result<(), String> {
     }
 }
 
-/// Lock in the same order as choose_space. Even an unconfirmed or malformed
+/// Take the writer first as in release_starter. Even an unconfirmed or malformed
 /// link must be removed before this desk can join a different team.
 pub fn leave(log: &Log, id: &str) -> Result<(), String> {
+    let admission = crate::members::hold_admission(log);
     let _links = crate::linked::records_held();
     let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let events = log
@@ -217,7 +218,7 @@ pub fn leave(log: &Log, id: &str) -> Result<(), String> {
     {
         return Err("Unlink all desks before leaving this Space.".into());
     }
-    crate::members::forget(log, &events, id)?;
+    crate::members::forget(&admission, &events, id)?;
     persist(log, None, "waiting")
 }
 

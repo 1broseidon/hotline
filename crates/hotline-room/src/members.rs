@@ -956,7 +956,7 @@ pub fn found(log: &Log, root: &SpaceMemberRecord, verify: Verify) -> Result<Memb
 /// Membership writers come first. Settings, work cards and Home recheck
 /// owner authority under this lock. Admission must therefore take the same
 /// order: members::WRITE, Remote.state, linked::RECORDS, spaces::WRITE.
-/// Bind the log to the guard so neither commit can skip the outer lock.
+/// Bind the log to the guard so neither joining nor leaving can skip it.
 pub struct Admission<'a> {
     log: &'a Log,
     _writer: std::sync::MutexGuard<'static, ()>,
@@ -1236,9 +1236,14 @@ fn union(
 /// that never admitted a desk but this one was nobody else's, so its pin
 /// goes too. That is the way out for a desk that founded a second root for
 /// a Space another desk had founded already: it leaves, and is added from
-/// that desk. `spaces::leave` calls this with its own guard held.
-pub(crate) fn forget(log: &Log, events: &[Value], space: &str) -> Result<(), String> {
-    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+/// that desk. `spaces::leave` holds the writer from the read through the
+/// final Space change so a newly admitted member cannot escape this fold.
+pub(crate) fn forget(
+    admission: &Admission<'_>,
+    events: &[Value],
+    space: &str,
+) -> Result<(), String> {
+    let log = admission.log;
     let ours = |event: &&Value| {
         event["kind"] == KIND && event["deleted"] != true && event["record"]["space"] == space
     };

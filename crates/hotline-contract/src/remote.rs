@@ -214,6 +214,8 @@ pub struct SpaceSnapshot {
     #[serde(default)]
     pub relay_seq: u64,
     pub comms: bool,
+    #[serde(default)]
+    pub comms_seq: u64,
     pub signer: String,
     pub signer_key: String,
     pub sig: String,

@@ -429,6 +429,7 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
     let mut e2 = compiled.clone();
     e2.epoch = 2;
     e2.comms = true;
+    e2.comms_seq += 1;
     e2.signer = mini.remote.status_desktop_id();
     let e2 = mini.remote.sign_snapshot(e2).unwrap();
     assert_eq!(
@@ -758,6 +759,7 @@ async fn concurrent_epoch_one_conflict_reconciles_fail_closed_at_epoch_two() {
     let reconciled = leader.remote.current_snapshot().unwrap();
     assert_eq!(reconciled.epoch, 2);
     assert!(!reconciled.comms);
+    assert_eq!(reconciled.comms_seq, studio_e1.comms_seq + 1);
 
     assert!(follower.remote.accept_peer_snapshot(&reconciled).unwrap());
     assert_eq!(follower.remote.current_snapshot().unwrap(), reconciled);
@@ -905,6 +907,7 @@ async fn divergent_epoch_relay_seq_fork_converges_both_orders_with_comms_off_and
         fill_v1_to_cap(&b, &space.id);
         let base_e = base_snap.epoch;
         let base_s = base_snap.relay_seq;
+        let base_c = base_snap.comms_seq;
         assert!(base_snap.comms);
 
         // Partition A from B & C:
@@ -986,6 +989,7 @@ async fn divergent_epoch_relay_seq_fork_converges_both_orders_with_comms_off_and
             base_e + 4
         );
         assert_eq!(converged.relay_seq, base_s + 1);
+        assert_eq!(converged.comms_seq, base_c + 3);
         assert_eq!(converged.relay, Some(offer));
         assert!(!converged.comms);
 
@@ -1009,4 +1013,228 @@ async fn divergent_epoch_relay_seq_fork_converges_both_orders_with_comms_off_and
             );
         }
     }
+}
+
+#[tokio::test]
+async fn comms_seq_preserves_off_across_relay_churn_restart_and_equal_seq_conflicts() {
+    for order_a_to_b_first in [true, false] {
+        let (a, space) = founded();
+        let b = desk_of(false);
+        let c = desk_of(true);
+        a.pair(&space, &b).unwrap();
+        a.pair(&space, &c).unwrap();
+        b.remote.merge_members(a.records()).unwrap();
+        c.remote.merge_members(a.records()).unwrap();
+
+        let base_snap = a.remote.ensure_snapshot().unwrap().unwrap();
+        assert!(b.remote.accept_peer_snapshot(&base_snap).unwrap());
+        fill_v1_to_cap(&a, &space.id);
+        fill_v1_to_cap(&b, &space.id);
+        let base_e = base_snap.epoch;
+        let base_s = base_snap.relay_seq;
+        let base_c = base_snap.comms_seq;
+        assert!(base_snap.comms);
+
+        // A sets comms Off once => (E+1, S, C+1, Off).
+        a.remote.set_space_comms(false).unwrap();
+        let snap_a = a.remote.current_snapshot().unwrap();
+        assert_eq!(
+            (
+                snap_a.epoch,
+                snap_a.relay_seq,
+                snap_a.comms_seq,
+                snap_a.comms
+            ),
+            (base_e + 1, base_s, base_c + 1, false)
+        );
+
+        // B selects then clears a Relay (never touching comms) => (E+2, S+2, C, On).
+        let members_b = b.remote.list().unwrap();
+        let b_admission = members_b.trusts(&b.key()).unwrap().admission.clone();
+        let c_admission = members_b.trusts(&c.key()).unwrap().admission.clone();
+        let rev0 = b.remote.relay_choice().revision;
+        let mut offer = crate::contract::SpaceRelayOffer {
+            space: space.id,
+            root: members_b.root().to_string(),
+            seq: base_s + 1,
+            previous: rev0.clone(),
+            owner: b_admission,
+            desk_id: c.remote.status_desktop_id(),
+            key: c.key(),
+            admission: c_admission,
+            base: "https://relay.example.com".into(),
+            sig: String::new(),
+        };
+        let mut bytes = b"hotline-space-relay-offer-v1\0".to_vec();
+        bytes.extend(serde_json::to_vec(&offer).unwrap());
+        offer.sig = URL_SAFE_NO_PAD.encode(c.remote.signing_key().unwrap().sign(&bytes));
+        b.remote
+            .choose_relay(rev0.as_deref(), Some(&offer))
+            .unwrap();
+        let rev1 = b.remote.relay_choice().revision;
+        b.remote.choose_relay(rev1.as_deref(), None).unwrap();
+        let snap_b = b.remote.current_snapshot().unwrap();
+        assert_eq!(
+            (
+                snap_b.epoch,
+                snap_b.relay_seq,
+                snap_b.comms_seq,
+                snap_b.comms
+            ),
+            (base_e + 2, base_s + 2, base_c, true)
+        );
+        assert_eq!(snap_b.relay, None);
+
+        // Dominated rollback stays Stale.
+        assert_eq!(
+            a.remote.accept_snapshot(&base_snap).unwrap_err(),
+            list::SnapshotError::Stale
+        );
+
+        let converged = if order_a_to_b_first {
+            assert_eq!(
+                b.remote.accept_snapshot(&snap_a).unwrap_err(),
+                list::SnapshotError::Conflict
+            );
+            assert!(b.remote.accept_peer_snapshot(&snap_a).unwrap());
+            let rec = b.remote.current_snapshot().unwrap();
+            assert!(a.remote.accept_peer_snapshot(&rec).unwrap());
+            rec
+        } else {
+            assert_eq!(
+                a.remote.accept_snapshot(&snap_b).unwrap_err(),
+                list::SnapshotError::Conflict
+            );
+            assert!(a.remote.accept_peer_snapshot(&snap_b).unwrap());
+            let rec = a.remote.current_snapshot().unwrap();
+            assert!(b.remote.accept_peer_snapshot(&rec).unwrap());
+            rec
+        };
+        assert_eq!(
+            (
+                converged.epoch,
+                converged.relay_seq,
+                converged.comms_seq,
+                converged.relay.as_ref(),
+                converged.comms
+            ),
+            (base_e + 3, base_s + 2, base_c + 1, None, false)
+        );
+        for node in [&a, &b] {
+            let re_desk =
+                Arc::new(Desk::open_with_store(node.root.path(), node.store.clone()).unwrap());
+            let re_remote = open(node.root.path(), &re_desk, node.store.clone(), false);
+            assert_eq!(re_remote.current_snapshot().unwrap(), converged);
+            assert!(!re_desk.test_room().space_comms_on());
+        }
+
+        // Explicit subsequent On at B bumps to (E+4, S+2, C+2, On) and A accepts cleanly.
+        b.remote.set_space_comms(true).unwrap();
+        let on_again = b.remote.current_snapshot().unwrap();
+        assert_eq!(
+            (
+                on_again.epoch,
+                on_again.relay_seq,
+                on_again.comms_seq,
+                on_again.comms
+            ),
+            (base_e + 4, base_s + 2, base_c + 2, true)
+        );
+        assert!(a.remote.accept_peer_snapshot(&on_again).unwrap());
+        assert_eq!(a.remote.current_snapshot().unwrap(), on_again);
+    }
+
+    // A later unrelated edit on the On branch cannot win a tied comms revision.
+    let (a, space) = founded();
+    let b = desk_of(false);
+    a.pair(&space, &b).unwrap();
+    b.remote.merge_members(a.records()).unwrap();
+    let base = a.remote.ensure_snapshot().unwrap().unwrap();
+    b.remote.accept_peer_snapshot(&base).unwrap();
+    let mut a_off = base.clone();
+    a_off.epoch = base.epoch + 1;
+    a_off.comms_seq = base.comms_seq + 1;
+    a_off.comms = false;
+    a_off.signer = a.remote.status_desktop_id();
+    let a_off = a.remote.sign_snapshot(a_off).unwrap();
+    let mut b_on = base.clone();
+    b_on.epoch = base.epoch + 2;
+    b_on.comms_seq = base.comms_seq + 1;
+    b_on.comms = true;
+    b_on.signer = b.remote.status_desktop_id();
+    let b_on = b.remote.sign_snapshot(b_on).unwrap();
+    a.remote.accept_snapshot(&a_off).unwrap();
+    assert!(a.remote.accept_peer_snapshot(&b_on).unwrap());
+    let resolved = a.remote.current_snapshot().unwrap();
+    assert_eq!(
+        (
+            resolved.epoch,
+            resolved.relay_seq,
+            resolved.comms_seq,
+            resolved.comms
+        ),
+        (base.epoch + 3, base.relay_seq, base.comms_seq + 2, false)
+    );
+}
+
+#[tokio::test]
+async fn equal_relay_seq_active_vs_clear_conflict_bumps_relay_seq() {
+    let (a, space) = founded();
+    let b = desk_of(false);
+    let c = desk_of(true);
+    a.pair(&space, &b).unwrap();
+    a.pair(&space, &c).unwrap();
+    b.remote.merge_members(a.records()).unwrap();
+    c.remote.merge_members(a.records()).unwrap();
+    let base = a.remote.ensure_snapshot().unwrap().unwrap();
+    b.remote.accept_peer_snapshot(&base).unwrap();
+
+    let members = a.remote.list().unwrap();
+    let mut offer = crate::contract::SpaceRelayOffer {
+        space: space.id,
+        root: members.root().to_string(),
+        seq: 2,
+        previous: None,
+        owner: members.trusts(&a.key()).unwrap().admission.clone(),
+        desk_id: c.remote.status_desktop_id(),
+        key: c.key(),
+        admission: members.trusts(&c.key()).unwrap().admission.clone(),
+        base: "https://relay.example.com".into(),
+        sig: String::new(),
+    };
+    let mut bytes = b"hotline-space-relay-offer-v1\0".to_vec();
+    bytes.extend(serde_json::to_vec(&offer).unwrap());
+    offer.sig = URL_SAFE_NO_PAD.encode(c.remote.signing_key().unwrap().sign(&bytes));
+
+    let mut active = base.clone();
+    active.epoch = base.epoch + 1;
+    active.relay_seq = 2;
+    active.relay = Some(offer);
+    active.signer = a.remote.status_desktop_id();
+    let active = a.remote.sign_snapshot(active).unwrap();
+
+    let mut cleared = base.clone();
+    cleared.epoch = base.epoch + 1;
+    cleared.relay_seq = 2;
+    cleared.relay = None;
+    cleared.signer = b.remote.status_desktop_id();
+    let cleared = b.remote.sign_snapshot(cleared).unwrap();
+
+    a.remote.accept_snapshot(&active).unwrap();
+    b.remote.accept_snapshot(&cleared).unwrap();
+    assert!(a.remote.accept_peer_snapshot(&cleared).unwrap());
+    let resolved = a.remote.current_snapshot().unwrap();
+    assert_eq!(
+        (resolved.epoch, resolved.relay_seq, resolved.relay.as_ref()),
+        (base.epoch + 2, 3, None)
+    );
+    assert!(b.remote.accept_peer_snapshot(&resolved).unwrap());
+
+    // A later removal must be deliverable at the resolved Relay revision.
+    a.remote.remove_member(&c.key(), false).unwrap();
+    let removed = a.remote.current_snapshot().unwrap();
+    assert_eq!(removed.relay_seq, resolved.relay_seq);
+    assert!(!removed.members.iter().any(|member| member.key == c.key()));
+    assert!(b.remote.accept_peer_snapshot(&removed).unwrap());
+    assert_eq!(b.remote.current_snapshot().unwrap(), removed);
 }

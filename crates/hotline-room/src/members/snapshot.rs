@@ -12,9 +12,9 @@
 //!   A `Server` may never sign a snapshot change; it still emits a signed v1
 //!   self-leave record which an active desktop compiles into `epoch + 1`.
 //! - Conflicting same-epoch snapshots (same `epoch`, different canonical id)
-//!   and incomparable `(epoch, relay_seq)` forks are strictly rejected
-//!   fail-closed (`SnapshotError::Conflict`): the current snapshot stays
-//!   untouched until reconciled strictly above both epochs.
+//!   and incomparable `(epoch, relay_seq, comms_seq)` forks are strictly
+//!   rejected fail-closed (`SnapshotError::Conflict`): the current snapshot
+//!   stays untouched until reconciled strictly above both epochs.
 
 use super::{
     DESKS_MAX, DEVICES_MAX, Members, Verify, base64url, id_shaped, key_shaped, now, write_canonical,
@@ -50,8 +50,8 @@ pub enum SnapshotError {
     OtherSpace,
     OtherRoot,
     Stale,
-    /// Two different snapshots share the same `epoch`. Strictly fail-closed:
-    /// keep the current snapshot and require a fresh `epoch + 1`.
+    /// The snapshots disagree at a shared revision or their counters diverge.
+    /// Keep the current snapshot until a desktop reconciles both branches.
     Conflict,
     Unauthorized,
     BadSignature,
@@ -181,20 +181,23 @@ fn active_desktop(members: &[SnapshotMember], signer: &str, signer_key: &str) ->
     })
 }
 
-/// Whether `current` and `candidate` are incomparable in `(epoch, relay_seq)`
-/// order (a same-epoch fork with different canonical ids, or one counter
-/// strictly ahead while the other is strictly behind). Dominated states are
-/// not incomparable and remain `SnapshotError::Stale`.
+/// An unrelated edit may advance the epoch on either branch. Each setting
+/// must also advance its own revision to replace the value at that revision.
 pub fn is_incomparable(current: &SpaceSnapshot, candidate: &SpaceSnapshot) -> bool {
-    if candidate.epoch == current.epoch {
-        matches!(
-            (snapshot_id(current), snapshot_id(candidate)),
-            (Some(cur_id), Some(cand_id)) if cur_id != cand_id
-        )
-    } else {
-        (candidate.epoch > current.epoch && candidate.relay_seq < current.relay_seq)
-            || (candidate.epoch < current.epoch && candidate.relay_seq > current.relay_seq)
-    }
+    let (older, newer) = match current.epoch.cmp(&candidate.epoch) {
+        std::cmp::Ordering::Less => (current, candidate),
+        std::cmp::Ordering::Greater => (candidate, current),
+        std::cmp::Ordering::Equal => {
+            return matches!(
+                (snapshot_id(current), snapshot_id(candidate)),
+                (Some(cur_id), Some(cand_id)) if cur_id != cand_id
+            );
+        }
+    };
+    newer.relay_seq < older.relay_seq
+        || newer.comms_seq < older.comms_seq
+        || (newer.relay_seq == older.relay_seq && newer.relay != older.relay)
+        || (newer.comms_seq == older.comms_seq && newer.comms != older.comms)
 }
 
 /// Verifies `candidate` against optional `current` state.
@@ -205,9 +208,10 @@ pub fn is_incomparable(current: &SpaceSnapshot, candidate: &SpaceSnapshot) -> bo
 ///   from `candidate.members`).
 /// - When `current` is `Some(cur)`: `space` and `root` must match; same epoch
 ///   with identical id is `Unchanged`, different id is `Conflict` (fail-closed);
-///   incomparable `(epoch, relay_seq)` forks are `Conflict`; dominated lower
-///   epoch is `Stale`; strictly higher epoch with non-regressing `relay_seq`
-///   must be signed by an active `Desktop` in `cur.members`.
+///   incomparable `(epoch, relay_seq, comms_seq)` forks are `Conflict`;
+///   dominated lower epoch is `Stale`; strictly higher epoch with
+///   non-regressing `relay_seq` and `comms_seq` must be signed by an active
+///   `Desktop` in `cur.members`.
 pub fn verify_snapshot(
     current: Option<&SpaceSnapshot>,
     bootstrap: &[SnapshotMember],
@@ -233,13 +237,6 @@ pub fn verify_snapshot(
         if cur.root != candidate.root {
             return Err(SnapshotError::OtherRoot);
         }
-        if candidate.epoch < cur.epoch {
-            return if candidate.relay_seq > cur.relay_seq {
-                Err(SnapshotError::Conflict)
-            } else {
-                Err(SnapshotError::Stale)
-            };
-        }
         if candidate.epoch == cur.epoch {
             let cur_id = snapshot_id(cur).ok_or(SnapshotError::Invalid)?;
             let cand_id = format!("{:x}", Sha256::digest(&bytes));
@@ -249,8 +246,11 @@ pub fn verify_snapshot(
                 Err(SnapshotError::Conflict)
             };
         }
-        if candidate.relay_seq < cur.relay_seq {
+        if is_incomparable(cur, candidate) {
             return Err(SnapshotError::Conflict);
+        }
+        if candidate.epoch < cur.epoch {
+            return Err(SnapshotError::Stale);
         }
         &cur.members
     } else {
@@ -266,10 +266,10 @@ pub fn verify_snapshot(
 }
 
 /// Checks whether an incomparable snapshot fork is authentic (same
-/// `space`/`root`, valid shape, incomparable `(epoch, relay_seq)`, signed by
-/// an active `Desktop` in `current.members`, and valid Ed25519 signature).
-/// Used solely to gate deterministic reconciliation above both counters —
-/// never weakens `verify_snapshot`.
+/// `space`/`root`, valid shape, incomparable `(epoch, relay_seq, comms_seq)`,
+/// signed by an active `Desktop` in `current.members`, and valid Ed25519
+/// signature). Used solely to gate deterministic reconciliation above all
+/// counters — never weakens `verify_snapshot`.
 pub fn verify_conflicting_snapshot(
     current: &SpaceSnapshot,
     candidate: &SpaceSnapshot,
@@ -322,6 +322,10 @@ pub fn compile_snapshot(
         .unwrap_or(1)
         .saturating_sub(1)
         .max(relay.as_ref().map_or(0, |offer| offer.seq));
+    let comms_seq = members
+        .next_seq(super::COMMS)
+        .unwrap_or(1)
+        .saturating_sub(1);
     SpaceSnapshot {
         v: SNAPSHOT_VERSION,
         space: space.to_string(),
@@ -330,6 +334,7 @@ pub fn compile_snapshot(
         members: rows,
         relay,
         relay_seq,
+        comms_seq,
         comms: members.comms,
         signer: signer.subject.id.clone(),
         signer_key: signer.subject.sign_key.clone().unwrap_or_default(),
@@ -502,6 +507,7 @@ mod tests {
                 sig: SIG_OK.into(),
             }),
             relay_seq: 1,
+            comms_seq: 0,
             comms: true,
             signer: signer.into(),
             signer_key: signer_key.into(),
@@ -552,6 +558,7 @@ mod tests {
         let mut bad_epoch = e1.clone();
         bad_epoch.epoch = 2;
         bad_epoch.comms = false;
+        bad_epoch.comms_seq += 1;
         assert_eq!(
             verify_snapshot(Some(&e1), &[], &bad_epoch, "space-1", HEX_A, &|_, _, _| {
                 false
@@ -672,11 +679,86 @@ mod tests {
             HEX_A,
             &|_, _, _| false
         ));
-        let mut wrong_epoch = valid_conflict;
-        wrong_epoch.epoch = 2;
+        // A roster edit on either fork cannot resolve incompatible setting
+        // values at the same setting revision, even at a higher epoch.
+        let mut later_off = valid_conflict;
+        later_off.epoch = 2;
+        let mut later_clear = e1.clone();
+        later_clear.epoch = 2;
+        later_clear.relay = None;
+        for fork in [&later_off, &later_clear] {
+            for (held, incoming) in [(&e1, fork), (fork, &e1)] {
+                assert_eq!(
+                    verify_snapshot(Some(held), &[], incoming, "space-1", HEX_A, &allow),
+                    Err(SnapshotError::Conflict)
+                );
+                assert!(verify_conflicting_snapshot(
+                    held, incoming, "space-1", HEX_A, &allow
+                ));
+            }
+        }
+        later_off.comms_seq += 1;
         assert!(!verify_conflicting_snapshot(
-            &e1,
-            &wrong_epoch,
+            &e1, &later_off, "space-1", HEX_A, &allow
+        ));
+
+        // Divergent (epoch, comms_seq) is incomparable in both directions,
+        // while a dominated lower-epoch snapshot remains Stale.
+        let mut comms_ahead = e1.clone();
+        comms_ahead.epoch = 1;
+        comms_ahead.comms = false;
+        comms_ahead.comms_seq = 2;
+        let mut epoch_ahead = e1.clone();
+        epoch_ahead.epoch = 2;
+        epoch_ahead.comms = true;
+        epoch_ahead.comms_seq = 1;
+        assert!(is_incomparable(&epoch_ahead, &comms_ahead));
+        assert!(is_incomparable(&comms_ahead, &epoch_ahead));
+        assert_eq!(
+            verify_snapshot(
+                Some(&epoch_ahead),
+                &[],
+                &comms_ahead,
+                "space-1",
+                HEX_A,
+                &allow
+            )
+            .unwrap_err(),
+            SnapshotError::Conflict
+        );
+        assert_eq!(
+            verify_snapshot(
+                Some(&comms_ahead),
+                &[],
+                &epoch_ahead,
+                "space-1",
+                HEX_A,
+                &allow
+            )
+            .unwrap_err(),
+            SnapshotError::Conflict
+        );
+        let mut dominated_comms = e1.clone();
+        dominated_comms.epoch = 1;
+        dominated_comms.relay = None;
+        dominated_comms.relay_seq = 1;
+        dominated_comms.comms_seq = 0;
+        assert!(!is_incomparable(&epoch_ahead, &dominated_comms));
+        assert_eq!(
+            verify_snapshot(
+                Some(&epoch_ahead),
+                &[],
+                &dominated_comms,
+                "space-1",
+                HEX_A,
+                &allow
+            )
+            .unwrap_err(),
+            SnapshotError::Stale
+        );
+        assert!(!verify_conflicting_snapshot(
+            &epoch_ahead,
+            &dominated_comms,
             "space-1",
             HEX_A,
             &allow

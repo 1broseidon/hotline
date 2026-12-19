@@ -271,6 +271,7 @@ impl Remote {
             self.update_snapshot(|snap, _| {
                 snap.relay = route.cloned();
                 snap.relay_seq = next_seq;
+                Ok(())
             })?
         } else {
             None

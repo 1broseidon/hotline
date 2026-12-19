@@ -91,6 +91,7 @@ async fn set_space_comms(room: &Arc<Room>, on: bool) {
         let mut snapshot = match current {
             Some(mut snap) => {
                 snap.epoch += 1;
+                snap.comms_seq += 1;
                 snap.comms = on;
                 snap.signer = "self-desk".into();
                 snap.signer_key = sign_key;
@@ -105,6 +106,7 @@ async fn set_space_comms(room: &Arc<Room>, on: bool) {
                 members: crate::members::snapshot_members(&members),
                 relay: None,
                 relay_seq: 0,
+                comms_seq: 1,
                 comms: on,
                 signer: "self-desk".into(),
                 signer_key: sign_key,

@@ -534,7 +534,14 @@ impl Remote {
         };
         let needs_snapshot = v1_full || self.current_snapshot().is_none_or(|snap| snap.comms != on);
         if needs_snapshot {
-            let updated = self.update_snapshot(|snap, _| snap.comms = on)?;
+            let updated = self.update_snapshot(|snap, _| {
+                snap.comms = on;
+                snap.comms_seq = snap
+                    .comms_seq
+                    .checked_add(1)
+                    .ok_or("Comms sequence overflowed.")?;
+                Ok(())
+            })?;
             if v1_full {
                 updated.ok_or("Could not update Space snapshot.")?;
             }
@@ -655,7 +662,7 @@ impl Remote {
     /// from the current snapshot (compiling `epoch: 1` first if none exists).
     pub(super) fn update_snapshot(
         &self,
-        edit: impl FnOnce(&mut SpaceSnapshot, &Members),
+        edit: impl FnOnce(&mut SpaceSnapshot, &Members) -> Result<(), String>,
     ) -> Result<Option<SpaceSnapshot>, String> {
         let Some(mut snapshot) = self.ensure_snapshot()? else {
             return Ok(None);
@@ -671,7 +678,7 @@ impl Remote {
         else {
             return Ok(None);
         };
-        edit(&mut snapshot, &members);
+        edit(&mut snapshot, &members)?;
         snapshot.epoch = snapshot
             .epoch
             .checked_add(1)
@@ -695,10 +702,11 @@ impl Remote {
         };
         let members = self.list()?;
         let rows: Vec<SnapshotMember> = list::snapshot_members(&members);
-        let comms = if comms_changed {
-            members.comms
+        let v1_comms_seq = members.next_seq(list::COMMS).unwrap_or(1).saturating_sub(1);
+        let (comms, comms_seq) = if comms_changed && v1_comms_seq > current.comms_seq {
+            (members.comms, v1_comms_seq)
         } else {
-            current.comms
+            (current.comms, current.comms_seq)
         };
         let relay = current.relay.clone().filter(|offer| {
             members.root() == offer.root
@@ -713,27 +721,36 @@ impl Remote {
                     .any(|d| d.admission == offer.owner && d.kind == SpaceMemberKind::Desktop)
         });
         let relay_cleared = current.relay.is_some() && relay.is_none();
-        if current.members == rows && current.comms == comms && current.relay == relay {
+        if current.members == rows
+            && current.comms == comms
+            && current.comms_seq == comms_seq
+            && current.relay == relay
+        {
             return Ok(Some(current));
         }
         let next_relay_seq = if relay_cleared {
-            current.relay_seq.saturating_add(1)
+            current
+                .relay_seq
+                .checked_add(1)
+                .ok_or("Relay sequence overflowed.")?
         } else {
             current.relay_seq
         };
         self.update_snapshot(|snap, _| {
             snap.members = rows;
             snap.comms = comms;
+            snap.comms_seq = comms_seq;
             snap.relay = relay;
             snap.relay_seq = next_relay_seq;
+            Ok(())
         })
     }
 
     /// Accepts a signed snapshot received from a peer (works on both Desktops
-    /// and Servers). On a Desktop, authentic same-epoch conflicts are
-    /// deterministically reconciled into `epoch + 1` (fail-closed: `comms` Off
-    /// wins, cleared or conflicting Relay clears) without weakening
-    /// `list::verify_snapshot`. Returns `true` when the stored snapshot moved.
+    /// and Servers). A desktop reconciles authentic forks above both epochs.
+    /// The latest revision of each setting wins independently. A tied revision
+    /// with conflicting values resolves to Off or a cleared Relay at a new revision.
+    /// Returns `true` when the stored snapshot moved.
     pub(super) fn accept_peer_snapshot(&self, candidate: &SpaceSnapshot) -> Result<bool, String> {
         let log = &self.agents()?.log;
         match list::store_snapshot(log, candidate, &verify) {
@@ -820,9 +837,24 @@ impl Remote {
             std::cmp::Ordering::Equal => match (&cur.relay, &candidate.relay) {
                 (Some(a), Some(b)) if a == b => (Some(a.clone()), cur.relay_seq),
                 (None, None) => (None, cur.relay_seq),
-                (None, Some(_)) | (Some(_), None) => (None, cur.relay_seq),
-                (Some(_), Some(_)) => (None, cur.relay_seq.saturating_add(1)),
+                (None, Some(_)) | (Some(_), None) | (Some(_), Some(_)) => (
+                    None,
+                    cur.relay_seq
+                        .checked_add(1)
+                        .ok_or("Relay sequence overflowed.")?,
+                ),
             },
+        };
+        let (comms, comms_seq) = match cur.comms_seq.cmp(&candidate.comms_seq) {
+            std::cmp::Ordering::Greater => (cur.comms, cur.comms_seq),
+            std::cmp::Ordering::Less => (candidate.comms, candidate.comms_seq),
+            std::cmp::Ordering::Equal if cur.comms == candidate.comms => (cur.comms, cur.comms_seq),
+            std::cmp::Ordering::Equal => (
+                false,
+                cur.comms_seq
+                    .checked_add(1)
+                    .ok_or("Comms sequence overflowed.")?,
+            ),
         };
         let epoch = cur
             .epoch
@@ -837,7 +869,8 @@ impl Remote {
             members: merged_members,
             relay,
             relay_seq,
-            comms: cur.comms && candidate.comms,
+            comms_seq,
+            comms,
             signer: me_id,
             signer_key: String::new(),
             sig: String::new(),

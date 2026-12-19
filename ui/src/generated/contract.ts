@@ -4198,7 +4198,7 @@ export type SpaceSnapshot = {
 /**
  * Format version: 2.
  */
-v: number, space: string, root: string, epoch: number, members: Array<SnapshotMember>, relay?: SpaceRelayOffer, relaySeq: number, comms: boolean, signer: string, signerKey: string, sig: string, };
+v: number, space: string, root: string, epoch: number, members: Array<SnapshotMember>, relay?: SpaceRelayOffer, relaySeq: number, comms: boolean, commsSeq: number, signer: string, signerKey: string, sig: string, };
 
 /**
  * One teammate on another desk, chosen for one of this desk's servers.

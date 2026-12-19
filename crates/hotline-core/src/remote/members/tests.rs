@@ -575,3 +575,75 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
     studio.remote.set_space_comms(false).unwrap();
     assert!(!studio.remote.current_snapshot().unwrap().comms);
 }
+
+#[test]
+fn initial_snapshot_requires_v1_desktop_authority_and_allows_late_joiner_epoch() {
+    use list::{SnapshotError, SnapshotOutcome};
+    let (studio, space) = founded();
+    let mini = desk_of(false);
+    let server = desk_of(true);
+    studio.pair(&space, &mini).unwrap();
+    studio.pair(&space, &server).unwrap();
+    let snap_id = format!("{}:{}", list::SNAPSHOT_KIND, space.id);
+    // Drop snapshots on studio so current is None, testing uninitialized acceptance.
+    studio
+        .desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "deleted": true, "ts": 0}),
+        )
+        .unwrap();
+    assert!(studio.remote.current_snapshot().is_none());
+
+    // Build a forged initial snapshot claiming server is a desktop.
+    let members = studio.remote.list().unwrap();
+    let mut forged = list::compile_snapshot(
+        &space.id,
+        &members,
+        None,
+        members
+            .desks
+            .iter()
+            .find(|d| d.subject.key == studio.key())
+            .unwrap(),
+    );
+    for m in &mut forged.members {
+        if m.key == server.key() {
+            m.kind = SpaceMemberKind::Desktop;
+        }
+    }
+    forged.signer = server.remote.status_desktop_id();
+    let forged = server.remote.sign_snapshot(forged).unwrap();
+    assert_eq!(
+        studio.remote.accept_snapshot(&forged).unwrap_err(),
+        SnapshotError::Unauthorized
+    );
+
+    // Late-joining desktop with v1 records but no snapshot accepts epoch 5 signed by studio.
+    mini.remote.merge_members(studio.records()).unwrap();
+    mini.desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "deleted": true, "ts": 0}),
+        )
+        .unwrap();
+    let mut e5 = list::compile_snapshot(
+        &space.id,
+        &members,
+        None,
+        members
+            .desks
+            .iter()
+            .find(|d| d.subject.key == studio.key())
+            .unwrap(),
+    );
+    e5.epoch = 5;
+    let e5 = studio.remote.sign_snapshot(e5).unwrap();
+    assert_eq!(
+        mini.remote.accept_snapshot(&e5).unwrap(),
+        SnapshotOutcome::Updated
+    );
+    assert_eq!(mini.remote.current_snapshot().unwrap().epoch, 5);
+}

@@ -179,14 +179,17 @@ fn active_desktop(members: &[SnapshotMember], signer: &str, signer_key: &str) ->
 
 /// Verifies `candidate` against optional `current` state.
 ///
-/// - When `current` is `None`: `candidate.epoch` must be `1`, and the signer
-///   must be an active `Desktop` in `candidate.members`.
+/// - When `current` is `None`: `candidate.epoch` must be `>= 1` (so
+///   late-joining desks can adopt an established Space snapshot), and the
+///   signer must be an active `Desktop` in `bootstrap` (never self-attested
+///   from `candidate.members`).
 /// - When `current` is `Some(cur)`: `space` and `root` must match; same epoch
 ///   with identical id is `Unchanged`, different id is `Conflict` (fail-closed);
 ///   lower epoch is `Stale`; strictly higher epoch must be signed by an active
 ///   `Desktop` in `cur.members`.
 pub fn verify_snapshot(
     current: Option<&SpaceSnapshot>,
+    bootstrap: &[SnapshotMember],
     candidate: &SpaceSnapshot,
     space: &str,
     root: &str,
@@ -223,10 +226,7 @@ pub fn verify_snapshot(
         }
         &cur.members
     } else {
-        if candidate.epoch != 1 {
-            return Err(SnapshotError::Invalid);
-        }
-        &candidate.members
+        bootstrap
     };
     if !active_desktop(authority, &candidate.signer, &candidate.signer_key) {
         return Err(SnapshotError::Unauthorized);
@@ -358,7 +358,20 @@ pub fn store_snapshot(
         .ok_or(SnapshotError::OtherSpace)?;
     let root = held.root.ok_or(SnapshotError::OtherRoot)?;
     let current = read_snapshot(&events, verify).map_err(SnapshotError::Storage)?;
-    let outcome = verify_snapshot(current.as_ref(), candidate, &space.id, &root, verify)?;
+    let bootstrap = if current.is_none() {
+        let v1 = super::evaluate(&space.id, &root, &held.records, verify);
+        snapshot_members(&v1)
+    } else {
+        Vec::new()
+    };
+    let outcome = verify_snapshot(
+        current.as_ref(),
+        &bootstrap,
+        candidate,
+        &space.id,
+        &root,
+        verify,
+    )?;
     if outcome == SnapshotOutcome::Updated {
         let event = json!({
             "id": event_id(&space.id),
@@ -439,31 +452,49 @@ mod tests {
     #[test]
     fn verify_rejects_other_root_bad_sig_non_member_and_same_epoch_conflict() {
         let allow = |key: &str, _msg: &[u8], _sig: &str| key == KEY_A;
+        let bootstrap = vec![desktop("studio", KEY_A, HEX_A)];
         let e1 = snap(1, HEX_A, "studio", KEY_A);
         assert_eq!(
-            verify_snapshot(None, &e1, "space-1", HEX_A, &allow).unwrap(),
+            verify_snapshot(None, &bootstrap, &e1, "space-1", HEX_A, &allow).unwrap(),
             SnapshotOutcome::Updated
         );
+        // Late-joining desktop can adopt an epoch > 1 snapshot signed by a bootstrap desktop.
+        let e5 = snap(5, HEX_A, "studio", KEY_A);
         assert_eq!(
-            verify_snapshot(Some(&e1), &e1, "space-1", HEX_A, &allow).unwrap(),
+            verify_snapshot(None, &bootstrap, &e5, "space-1", HEX_A, &allow).unwrap(),
+            SnapshotOutcome::Updated
+        );
+        // Initial snapshot cannot self-attest a forged signer absent from bootstrap desktops.
+        let mut forged = snap(1, HEX_A, "srv", KEY_B);
+        forged.members.push(desktop("srv", KEY_B, HEX_B));
+        assert_eq!(
+            verify_snapshot(None, &bootstrap, &forged, "space-1", HEX_A, &|_, _, _| true)
+                .unwrap_err(),
+            SnapshotError::Unauthorized
+        );
+        assert_eq!(
+            verify_snapshot(Some(&e1), &[], &e1, "space-1", HEX_A, &allow).unwrap(),
             SnapshotOutcome::Unchanged
         );
         let other_root = snap(2, HEX_B, "studio", KEY_A);
         assert_eq!(
-            verify_snapshot(Some(&e1), &other_root, "space-1", HEX_A, &allow).unwrap_err(),
+            verify_snapshot(Some(&e1), &[], &other_root, "space-1", HEX_A, &allow).unwrap_err(),
             SnapshotError::OtherRoot
         );
         let mut bad_epoch = e1.clone();
         bad_epoch.epoch = 2;
         bad_epoch.comms = false;
         assert_eq!(
-            verify_snapshot(Some(&e1), &bad_epoch, "space-1", HEX_A, &|_, _, _| false).unwrap_err(),
+            verify_snapshot(Some(&e1), &[], &bad_epoch, "space-1", HEX_A, &|_, _, _| {
+                false
+            })
+            .unwrap_err(),
             SnapshotError::BadSignature
         );
         let mut conflict = e1.clone();
         conflict.comms = false;
         assert_eq!(
-            verify_snapshot(Some(&e1), &conflict, "space-1", HEX_A, &allow).unwrap_err(),
+            verify_snapshot(Some(&e1), &[], &conflict, "space-1", HEX_A, &allow).unwrap_err(),
             SnapshotError::Conflict
         );
         let mut outsider = e1.clone();
@@ -471,7 +502,8 @@ mod tests {
         outsider.signer = "outsider".into();
         outsider.signer_key = KEY_B.into();
         assert_eq!(
-            verify_snapshot(Some(&e1), &outsider, "space-1", HEX_A, &|_, _, _| true).unwrap_err(),
+            verify_snapshot(Some(&e1), &[], &outsider, "space-1", HEX_A, &|_, _, _| true)
+                .unwrap_err(),
             SnapshotError::Unauthorized
         );
         let mut e2_server = e1;
@@ -490,6 +522,7 @@ mod tests {
         assert_eq!(
             verify_snapshot(
                 Some(&e2_server),
+                &[],
                 &by_server,
                 "space-1",
                 HEX_A,

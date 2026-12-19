@@ -2382,23 +2382,16 @@ mod tests {
                 ),
                 "iter {iter}: grant must be revoked"
             );
-            match admit_res {
-                Ok(_) => {
-                    assert!(
-                        p.host.list().unwrap().trusts(&p.peer_key).is_some(),
-                        "iter {iter}: admit succeeded cleanly before revoke"
-                    );
-                }
-                Err(_) => {
-                    assert!(
-                        p.host.list().unwrap().trusts(&p.peer_key).is_none(),
-                        "iter {iter}: failed admit must leave no membership"
-                    );
-                    assert!(
-                        p.host.current_snapshot().is_none(),
-                        "iter {iter}: failed admit must leave no snapshot"
-                    );
-                }
+            assert_eq!(
+                p.host.list().unwrap().trusts(&p.peer_key).is_some(),
+                admit_res.is_ok(),
+                "iter {iter}: only a successful admission may leave a membership"
+            );
+            if admit_res.is_err() {
+                assert!(
+                    p.host.current_snapshot().is_none(),
+                    "iter {iter}: failed admit must leave no snapshot"
+                );
             }
         }
     }
@@ -2457,7 +2450,7 @@ mod tests {
                 }
             });
             let h_claim = std::thread::spawn({
-                let host = p.host.clone();
+                let host = p.host;
                 move || {
                     start.wait();
                     let res = host.claim_v2(&claimant_pub, &claim_payload, None);

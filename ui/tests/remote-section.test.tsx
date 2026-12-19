@@ -170,10 +170,9 @@ describe("Link a phone to a Space", () => {
 		return remote;
 	}
 
-	test("a Space code uses the local QR with empty members and never asks peers", async () => {
+	test("a Space code uses the single local QR with empty members, no toggle, and never asks peers", async () => {
 		const remote = await openSpace(undefined, ["Offline", "Restricted", "Beta1", "Other", "Broken"]);
-		// At rest the group is only phones: what a code links to is said beside the code, once it is asked for.
-		for (const words of ["Link to", "Space · Studio", "Owner access:"]) expect(text()).not.toContain(words);
+		for (const words of ["Link to", "Space · Studio", "This desk only", "Phone access"]) expect(text()).not.toContain(words);
 		expect(container.querySelector('[aria-label="Pairing code"]')).toBeNull();
 		// Phones, paired desktops and Invite from this desk stand on one read of remote access.
 		expect(text()).toContain("Invite from this desk");
@@ -181,11 +180,12 @@ describe("Link a phone to a Space", () => {
 		expect(container.querySelector('[aria-label="Mobile pairing"]')?.textContent).not.toContain("Other");
 		expect(remote).toEqual([]);
 		expect(calls.some((call) => call.cmd === "spaces.pair_phone")).toBe(false);
-		await click("Link a phone");
+		await click("Add phone");
 		const callout = container.querySelector('[aria-label="Pairing code"]')!;
 		expect(callout.querySelector("img")).not.toBeNull();
-		expect(callout.textContent).toContain("Link toOne scanSpace · Studio");
-		expect(callout.textContent).toMatch(/Owner access: /);
+		expect(callout.textContent).not.toContain("Link to");
+		expect(callout.textContent).not.toContain("This desk only");
+		expect(callout.querySelector('[aria-label="Phone access"]')).toBeNull();
 		expect(remote).toEqual([]);
 		expect(calls.at(-1)).toEqual({ cmd: "spaces.pair_phone", params: { id: space.id, deskId: "local", members: [] } });
 		expect(text()).not.toContain("secret invitation");
@@ -207,7 +207,7 @@ describe("Link a phone to a Space", () => {
 			})),
 		} : fallback(call);
 		const remote = await openSpace(undefined, ["Mini"]);
-		await click("Link a phone");
+		await click("Add phone");
 		expect(remote).toEqual([]);
 		expect(calls.find((call) => call.cmd === "spaces.pair_phone")?.params).toEqual({
 			id: space.id, deskId: "local", members: [],
@@ -216,28 +216,10 @@ describe("Link a phone to a Space", () => {
 		expect(text()).toContain("every desk in Studio");
 	});
 
-	test("this desk only issues the usual local QR without asking a member", async () => {
-		const remote = await openSpace();
-		await click("Link a phone");
-		expect(container.querySelector("img")?.getAttribute("src")).toContain("root");
-		// Choosing the other answer closes the Space's code and asks for this desk's own.
-		await pick("Phone access", "This desk only");
-		expect(cancellations().map((c) => c.params["id"])).toEqual(["root"]);
-		expect(pairingCalls().at(-1)).toEqual({ cmd: "remote.pairing", params: { kind: "phone", cancel: false } });
-		expect(container.querySelector("img")?.getAttribute("src")).toContain("invitation-test");
-		expect(text()).toContain("Link toOne deskThis desk only");
-		// The choice stands for the next code.
-		await click("Cancel");
-		expect(container.querySelector('[aria-label="Pairing code"]')).toBeNull();
-		await click("Link a phone");
-		expect(pairingCalls().at(-1)).toEqual({ cmd: "remote.pairing", params: { kind: "phone", cancel: false } });
-		expect(remote).toEqual([]);
-	});
-
 	test("a host refusal never echoes private invitation URLs", async () => {
 		await openSpace();
 		respond = () => { throw new Error(`Check the desks in this Space and start pairing again. ${serverCode.url}`); };
-		await click("Link a phone");
+		await click("Add phone");
 		expect(text()).toContain("Couldn't link a phone");
 		await click("Details");
 		expect(text()).not.toContain(serverCode.url);
@@ -249,7 +231,7 @@ describe("Link a phone to a Space", () => {
 		await openSpace();
 		const reason = "Check the desks in this Space and start pairing again.";
 		respond = () => { throw new Error(reason); };
-		await click("Link a phone");
+		await click("Add phone");
 		await click("Details");
 		expect(text()).toContain(reason);
 	});
@@ -257,7 +239,7 @@ describe("Link a phone to a Space", () => {
 	for (const polled of [true, false]) {
 		test(`closing ${polled ? "after" : "before"} the first poll handles cancellation cleanly`, async () => {
 			await openSpace();
-			await click("Link a phone");
+			await click("Add phone");
 			const fallback = respond;
 			respond = (call) => call.params["id"] === "root" ? owner : fallback(call);
 			if (polled) {
@@ -283,7 +265,7 @@ describe("Connection and paired devices over the wire", () => {
 		await settle(() => (container.querySelector('[role="switch"]') as HTMLInputElement).click());
 		expect(calls.at(-1)).toEqual({ cmd: "remote.configure", params: { enabled: true, host: "all" } });
 		expect(text()).not.toContain("Test owner");
-		expect(text()).not.toContain("Link a phone");
+		expect(text()).not.toContain("Add phone");
 		// The listener and its addresses stand on the page itself, with no page under it to open first.
 		expect([...container.querySelectorAll(".set-open")].map((node) => node.textContent?.slice(0, 7))).toEqual(["Public "]);
 		expect(text()).toContain("[2001:db8::1]:8788");
@@ -297,13 +279,13 @@ describe("Connection and paired devices over the wire", () => {
 		await devices();
 		expect(calls).toEqual([{ cmd: "remote.status", params: {} }]);
 		expect(text()).toContain("Remote access is offPhones can't reach this deskTurn on");
-		expect(text()).not.toContain("Link a phone");
+		expect(text()).not.toContain("Add phone");
 		// A phone paired before it was turned off is still listed, and can still be revoked.
 		expect(text()).toContain("Test owner");
 		await click("Turn on");
 		expect(calls.at(-1)).toEqual({ cmd: "remote.configure", params: { enabled: true, host: "all" } });
 		expect(text()).not.toContain("Remote access is off");
-		expect(button("Link a phone").disabled).toBe(false);
+		expect(button("Add phone").disabled).toBe(false);
 	});
 
 	test("device roles and revoke use wire commands", async () => {
@@ -365,7 +347,7 @@ describe("Connection and paired devices over the wire", () => {
 		await devices();
 		expect(pairingCalls()).toHaveLength(0);
 		expect(container.querySelectorAll('[aria-label="Mobile pairing"] button')).toHaveLength(1);
-		await click("Link a phone");
+		await click("Add phone");
 		expect(pairingCalls()).toEqual([{ cmd: "remote.pairing", params: { kind: "phone", cancel: false } }]);
 		expect(container.querySelector("img")?.getAttribute("src")).toContain(encodeURIComponent("<svg>invitation-test</svg>"));
 		expect(text()).not.toContain("six digits");
@@ -408,7 +390,7 @@ describe("Connection and paired devices over the wire", () => {
 
 	test("sealed QR polls null, then links exactly once without offering a manual code", async () => {
 		await devices();
-		await click("Link a phone");
+		await click("Add phone");
 		expect(pairingCalls()[0]).toEqual({ cmd: "remote.pairing", params: { kind: "phone", cancel: false } });
 		expect(container.querySelector("img") !== null).toBe(true);
 		expect(text()).not.toContain("Copy address");
@@ -431,7 +413,7 @@ describe("Connection and paired devices over the wire", () => {
 
 	test("expired sealed QR disappears and never polls again", async () => {
 		await devices();
-		await click("Link a phone");
+		await click("Add phone");
 		await tick(120_000);
 		expect(text()).toContain("Code expired");
 		expect(text()).not.toContain("Copy link");
@@ -448,7 +430,7 @@ describe("Connection and paired devices over the wire", () => {
 			const fallback = respond;
 			respond = (call) => call.params["id"] && !call.params["cancel"] ? pending.promise : fallback(call);
 			await devices();
-			await click("Link a phone");
+			await click("Add phone");
 			await tick();
 			if (action === "disable") {
 				respond = (call) => call.cmd === "remote.status" ? { ...enabled, enabled: false } : call.params["id"] && !call.params["cancel"] ? pending.promise : fallback(call);
@@ -456,7 +438,7 @@ describe("Connection and paired devices over the wire", () => {
 				expect(container.querySelector("img")).toBeNull();
 				expect(text()).toContain("Remote access is off");
 			}
-			if (action === "replace") await click("Link a phone");
+			if (action === "replace") await click("Add phone");
 			if (action === "unmount") await unmount();
 			expect(cancellations()).toEqual([{ cmd: "remote.pairing", params: { id: "invitation-test", cancel: true } }]);
 			await settle(() => pending.resolve(owner));
@@ -472,7 +454,7 @@ describe("Connection and paired devices over the wire", () => {
 		const fallback = respond;
 		respond = (call) => call.params["id"] && !call.params["cancel"] ? pending.promise : fallback(call);
 		await devices();
-		await click("Link a phone");
+		await click("Add phone");
 		await tick();
 		await tick();
 		await tick();
@@ -487,7 +469,7 @@ describe("Connection and paired devices over the wire", () => {
 		const fallback = respond;
 		respond = (call) => call.cmd === "remote.pairing" && !call.params["id"] ? pending.promise : fallback(call);
 		await devices();
-		await click("Link a phone");
+		await click("Add phone");
 		await unmount();
 		await settle(() => pending.resolve(sealed()));
 		expect(cancellations()).toEqual([{ cmd: "remote.pairing", params: { id: "invitation-test", cancel: true } }]);
@@ -500,10 +482,10 @@ describe("Connection and paired devices over the wire", () => {
 		const fallback = respond;
 		respond = (call) => call.params["id"] && !call.params["cancel"] ? oldPoll.promise : fallback(call);
 		await devices();
-		await click("Link a phone");
+		await click("Add phone");
 		await tick();
 		respond = (call) => call.cmd === "remote.pairing" && !call.params["id"] ? replacement.promise : fallback(call);
-		await click("Link a phone");
+		await click("Add phone");
 		expect(container.querySelector("img") === null).toBe(true);
 		expect(cancellations()).toHaveLength(1);
 		await settle(() => oldPoll.reject(new Error("stale poll failure")));
@@ -577,15 +559,15 @@ describe("Connection and paired devices over the wire", () => {
 	test("wire failures are visible and a failed action releases the controls", async () => {
 		await devices();
 		respond = () => { throw new Error("test wire refused"); };
-		await click("Link a phone");
+		await click("Add phone");
 		// Our words, with the desk's own behind Details.
 		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't link a phone");
 		await click("Details");
 		expect(text()).toContain("test wire refused");
-		expect(button("Link a phone").disabled).toBe(false);
+		expect(button("Add phone").disabled).toBe(false);
 		expect(container.querySelector("img") === null).toBe(true);
 		respond = ({ cmd }) => cmd === "remote.pairing" ? sealed() : enabled;
-		await click("Link a phone");
+		await click("Add phone");
 		expect(text()).not.toContain("test wire refused");
 		expect(container.querySelector("img")).not.toBeNull();
 	});

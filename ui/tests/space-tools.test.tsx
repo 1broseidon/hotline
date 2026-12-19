@@ -32,14 +32,8 @@ function desk(cmd: string, params: Record<string, unknown>) {
 	const tool = view.local[0]!;
 	if (cmd === "spaces.shareTool") {
 		tool.id = params["shared"] ? SHARED : null;
-		if (!params["shared"]) tool.grants = [];
+		tool.grants = [];
 	}
-	if (cmd === "spaces.grantTool") {
-		const grant = { id: "grant", deskId: cleo.deskId, personaId: cleo.personaId, name: cleo.name, deskName: cleo.deskName, live: true };
-		tool.grants = [grant];
-		return grant;
-	}
-	if (cmd === "spaces.revokeTool") tool.grants = [];
 	return cmd === "spaces.tools" ? structuredClone(view) : null;
 }
 
@@ -76,33 +70,25 @@ function row(name: string): HTMLElement | undefined {
 	return [...container.querySelectorAll<HTMLElement>('section[aria-label="Shared in dfam"] .set-row, section[aria-label="From other desks"] .set-row')].find((one) => one.querySelector(".set-row-name")?.textContent === name);
 }
 
-async function press(label: string) {
-	const button = [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || (b.getAttribute("role") === "menuitem" && b.textContent?.includes(label)));
-	if (!button) throw new Error(`Missing ${label} in ${document.body.textContent}`);
-	await act(async () => button.click());
-	await settle();
-}
-
 const share = () => container.querySelector<HTMLInputElement>('input[aria-label="Share Linear with dfam"]')!;
 
-test("sharing shows a server to the Space and chooses nobody; each teammate is added and removed by name", async () => {
+test("single Share with Space toggle shares via spaces.shareTool with no per-teammate grant picker", async () => {
 	await show();
 	expect(container.textContent).toContain("Shared in dfam");
 	expect(share().checked).toBe(false);
+	expect(container.textContent).not.toContain("Choose teammates");
 	expect(container.textContent).not.toContain("Add teammate");
 	await act(async () => share().click());
 	await settle();
 	expect(sent).toEqual([{ cmd: "spaces.shareTool", params: { server: "linear", shared: true } }]);
 	expect(share().checked).toBe(true);
-	expect(container.textContent).toContain("Choose teammates");
-	await press("Add a teammate to Linear");
-	await press("Cleo");
-	expect(sent.at(-1)).toEqual({ cmd: "spaces.grantTool", params: { tool: SHARED, teammate: cleo } });
-	expect(container.textContent).toContain("For Cleo");
-	expect(row("Cleo")?.dataset["kid"]).toBe("true");
-	await press("Stop sharing Linear with Cleo");
-	expect(sent.at(-1)).toEqual({ cmd: "spaces.revokeTool", params: { grant: "grant" } });
-	expect(row("Cleo")).toBeUndefined();
+	expect(row("Linear")?.querySelector(".set-row-detail")?.textContent).toBe("Shared with Space");
+	expect(container.querySelector('button[aria-label*="Add a teammate"]')).toBeNull();
+	expect(container.textContent).not.toContain("Choose teammates");
+	await act(async () => share().click());
+	await settle();
+	expect(sent.at(-1)).toEqual({ cmd: "spaces.shareTool", params: { server: "linear", shared: false } });
+	expect(share().checked).toBe(false);
 });
 
 test("a refusal is said under the group, and a server signed out here says so on its row", async () => {
@@ -126,7 +112,7 @@ test("other desks' servers name their desk and say one state, and who here they 
 	await show();
 	const rows = [...container.querySelectorAll<HTMLElement>('section[aria-label="From other desks"] .set-row')];
 	expect(rows.map((one) => [one.querySelector(".set-row-name")?.textContent, one.querySelector(".set-tag")?.textContent, one.querySelector(".set-row-detail")?.textContent])).toEqual([
-		["Search", "Studio", "For Cleo and Ada"],
+		["Search", "Studio", "Governed by MCP policy"],
 		["Search", "Mini", "Offline"],
 		["Figma", "Mini", "Needs update"],
 	]);

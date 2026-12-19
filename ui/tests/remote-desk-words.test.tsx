@@ -105,11 +105,11 @@ describe("Settings › Connection on a desk elsewhere", () => {
 		expect(container.textContent).not.toMatch(/the server/i);
 	});
 
-	test("a desktop app's points to its own Devices page, with no command it does not have", async () => {
+	test("a desktop app's points to its own Space & Devices page, with no command it does not have", async () => {
 		onGrizzly("desktop");
 		await draw(<Settings section="remote" />);
 		expect(groupTitle()).toBe("On grizzly");
-		expect(rows()).toEqual([["Settings › Devices", "Pair or revoke phones"]]);
+		expect(rows()).toEqual([["Settings › Space & Devices", "Pair or revoke phones"]]);
 		expect(container.textContent).not.toContain("hotline pair");
 	});
 

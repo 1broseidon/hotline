@@ -39,6 +39,7 @@ let shell: Call[];
 let relays: (typeof muskox)[];
 let chosen: string | null;
 let linksRelayOnly: boolean;
+let spaceRoute: boolean | undefined;
 /** A command the desktop's core refuses, as one that is away does, and how many more times. */
 let refuse: string | null;
 let refusals: number;
@@ -54,7 +55,7 @@ function remoteDesk(id: string, extra: Partial<Desk> = {}): Desk {
 }
 function statusNow() {
 	const relay = chosen === null ? null : { deskId: chosen, linksRelayOnly, name: chosen === "muskox" ? "Muskox" : "Grizzly", url: `https://relay.example/${chosen}`, error: null };
-	return { ...status, relay };
+	return { ...status, relay, ...(spaceRoute === undefined ? {} : { spaceRoute }) };
 }
 
 beforeEach(async () => {
@@ -68,6 +69,7 @@ beforeEach(async () => {
 	relays = [];
 	chosen = null;
 	linksRelayOnly = false;
+	spaceRoute = undefined;
 	refuse = null;
 	refusals = Number.POSITIVE_INFINITY;
 	(dom as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
@@ -75,14 +77,6 @@ beforeEach(async () => {
 			shell.push({ cmd, params: args });
 			if (cmd === "desk_pair_link") { relays = [...relays, muskox]; return { deskId: muskox.deskId }; }
 			if (cmd === "relay_forget") { relays = relays.filter((one) => one.deskId !== args["deskId"]); return null; }
-			// The shell says so by sending the list again.
-			if (cmd === "desk_decline_relay") { replaceDesks([local, remoteDesk(String(args["deskId"]), { relayDeclined: true })]); return null; }
-			if (cmd === "desk_move_to_relay") {
-				const moved = { ...muskox, deskId: String(args["deskId"]), name: "Grizzly" };
-				relays = [...relays, moved];
-				replaceDesks([local]);
-				return moved;
-			}
 			throw new Error(`Unexpected shell command ${cmd}`);
 		},
 	};
@@ -134,9 +128,7 @@ async function openMenu(label: string) {
 	await settle(() => (container.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement).click());
 	return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
 }
-function offer() { return container.querySelector('[aria-label="Relay only"]'); }
-
-/** The server's bridge opens: its hello says what it runs, the window's hello is taken, and the roster answers. */
+/** The server's bridge opens: its hello says what it runs, and the window's hello is taken. */
 async function helloFromServer(serves: string[] | undefined) {
 	const socket = FakeSocket.all.at(-1)!;
 	await settle(() => socket.onopen?.());
@@ -146,12 +138,6 @@ async function helloFromServer(serves: string[] | undefined) {
 		socket.say({ id: hello["id"], ok: true, result: { capabilities: ["threads2"] } });
 	});
 	return socket;
-}
-async function serverSays(serves: string[] | undefined, roster: unknown[]) {
-	const socket = await helloFromServer(serves);
-	const sub = socket.sent.find((frame) => (frame["sub"] as { view?: string } | undefined)?.view === "roster")!;
-	await settle(() => socket.say({ sub: sub["id"], snapshot: roster }));
-	return { socket, sub: sub["id"] as number };
 }
 
 describe("the relay fallback", () => {
@@ -174,7 +160,7 @@ describe("the relay fallback", () => {
 		chosen = "grizzly";
 		refuse = "remote.relay";
 		await mount(<RelayFallback inviting />);
-		expect(text()).toContain("Settings › Devices › Link teammates only");
+		expect(text()).toContain("Settings › Space & Devices › Link teammates only");
 		const items = await openMenu("Relay to this computer");
 		await settle(() => items.find((item) => item.textContent?.includes("Muskox"))!.click());
 		expect(chosen).toBe("grizzly");
@@ -248,7 +234,7 @@ describe("the Relay picker", () => {
 		});
 		await click("Pair");
 		expect(shell).toEqual([]);
-		expect(text()).toContain("Use a relay link here. Add a desk in Settings › Devices.");
+		expect(text()).toContain("Use a relay link here. Add a desk in Settings › Space & Devices.");
 	});
 
 	test("Add a relay pairs from the relay link and stands in on it", async () => {
@@ -321,79 +307,16 @@ describe("the Relay picker", () => {
 		expect(chosen).toBeNull();
 		expect(text()).not.toContain("Muskox");
 	});
-});
-
-describe("the offer to keep a server only as a relay", () => {
-	test("shows for the chosen desk that runs a relay and has no teammates here, and moving it keeps it as the relay", async () => {
+	test("classic Relay fallback and Pair a relay are hidden when a Space Relay is active", async () => {
 		replaceDesks([local, remoteDesk("grizzly")]);
-		chosen = "grizzly";
+		relays = [muskox];
+		spaceRoute = false;
 		await mount();
-		expect(offer()).toBeNull();
-		await serverSays(["agents", "relay"], []);
-		expect(offer()?.textContent).toContain("Use Grizzly as relay?Its desk access ends");
-		await click("Use as relay");
-		expect(shell).toEqual([{ cmd: "desk_move_to_relay", params: { deskId: "grizzly" } }]);
-		expect(offer()).toBeNull();
-
-		const items = await openMenu("Relay");
-		// Grizzly still runs agents, so it is labelled by this desktop's grant, not as a relay only.
-		expect(items.map((item) => item.textContent)).toEqual(["None", "GrizzlyRelay"]);
-	});
-
-	test("a server moved to a relay whose list then fails to come back is read again, so it is listed", async () => {
-		replaceDesks([local, remoteDesk("grizzly")]);
-		chosen = "grizzly";
-		await mount();
-		await serverSays(["agents", "relay"], []);
-		refuse = "remote.relays";
-		refusals = 1;
-		await click("Use as relay");
-		expect(shell).toEqual([{ cmd: "desk_move_to_relay", params: { deskId: "grizzly" } }]);
-		expect(container.querySelector(".refusal-message")?.textContent).toBe("Couldn't move to relay");
-
-		const items = await openMenu("Relay");
-		expect(items.map((item) => item.textContent)).toEqual(["None", "GrizzlyRelay"]);
-	});
-
-	test("declining is remembered and the offer does not come back", async () => {
-		replaceDesks([local, remoteDesk("grizzly")]);
-		chosen = "grizzly";
-		await mount();
-		await serverSays(["agents", "relay"], []);
-		await click("Keep as desk");
-		expect(shell).toEqual([{ cmd: "desk_decline_relay", params: { deskId: "grizzly" } }]);
-		expect(offer()).toBeNull();
-		const sockets = FakeSocket.all.length;
-		await settle(() => root!.render(null));
-		await mount();
-		// A declined desk is not even asked again.
-		expect(FakeSocket.all.length).toBe(sockets);
-		expect(offer()).toBeNull();
-	});
-
-	for (const [why, serves, roster, choose] of [
-		["the server does not run a relay", ["agents"], [], true],
-		["the server says nothing of what it runs", undefined, [], true],
-		["this desktop has teammates there", ["agents", "relay"], [{ persona: { id: "p1" }, session: { models: [], slashCommands: [] } }], true],
-		["the desk is not the chosen relay", ["agents", "relay"], [], false],
-	] as const) {
-		test(`never shows when ${why}`, async () => {
-			replaceDesks([local, remoteDesk("grizzly")]);
-			chosen = choose ? "grizzly" : null;
-			await mount();
-			if (choose) await serverSays(serves as string[] | undefined, [...roster]);
-			expect(offer()).toBeNull();
-			expect(shell).toEqual([]);
-		});
-	}
-
-	test("a teammate made there takes the offer away", async () => {
-		replaceDesks([local, remoteDesk("grizzly")]);
-		chosen = "grizzly";
-		await mount();
-		const { socket, sub } = await serverSays(["agents", "relay"], []);
-		expect(offer()).not.toBeNull();
-		await settle(() => socket.say({ sub, event: { persona: { id: "p1" }, session: { models: [], slashCommands: [] } } }));
-		expect(offer()).toBeNull();
+		expect(text()).toContain("Space Relay");
+		expect(text()).toContain("Managed in Space & Devices");
+		expect(container.querySelector('[aria-label="Relay"]')).toBeNull();
+		expect(text()).not.toContain("Relay through");
+		expect(text()).not.toContain("Pair a relay");
+		expect(text()).not.toContain("Use as relay");
 	});
 });

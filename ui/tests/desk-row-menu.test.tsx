@@ -286,7 +286,7 @@ test("a temporary status error neither suggests pairing again nor lets the desk 
 });
 
 
-test("Finish setup targets the linked desk, without touching the teammate grant", async () => {
+test("Add desk targets the linked desk, without touching the teammate grant", async () => {
 	links = [link({ deskId: "beastie-id", name: "Beastie", state: "connected" })];
 	const routes: unknown[] = [];
 	const { container, root, act } = await settings("open", true, null, (route) => routes.push(route));
@@ -294,7 +294,7 @@ test("Finish setup targets the linked desk, without touching the teammate grant"
 	expect(container.textContent).toContain("3 desks");
 	expect(container.textContent).toContain("Linked · Pair to chat");
 	expect(container.textContent!.indexOf("Beastie")).toBeLessThan(container.textContent!.indexOf("Other desks"));
-	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Finish setup")!.click());
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Add desk" && !one.classList.contains("set-add"))!.click());
 	expect(routes).toEqual([{ deskId: "beastie-id", name: "Beastie" }]);
 	expect(asked.some(({ cmd }) => cmd === "desks.unlink" || cmd === "desks.link")).toBe(false);
 	await act(async () => root.unmount());

@@ -359,16 +359,16 @@ describe("the rail", () => {
 		const opened: string[] = [];
 		replaceDesks([LOCAL]);
 		await draw(<SettingsRail section="about" onSection={(one) => opened.push(one)} onBack={() => {}} />);
-		// What is the Space's stands first, then what this desk keeps, then the app.
-		expect(items().map((one) => one.textContent)).toEqual(["Devices", "Computers", "Tools", "Connection", "General", "Providers", "Voice", "Skills", "Secrets", "Inbound", "Updates", "Backup", "About"]);
+		// What is the Space's stands first (3 consolidated surfaces), then what this desk keeps, then the app.
+		expect(items().map((one) => one.textContent)).toEqual(["Space & Devices", "Connection", "Tools", "General", "Providers", "Voice", "Computers", "Skills", "Secrets", "Inbound", "Updates", "Backup", "About"]);
 		expect(items().every((one) => one.querySelector("svg") !== null)).toBe(true);
 		// A desk in no Space yet says only Space; no page or group is called Remote or Room.
 		expect([...container.querySelectorAll(".set-rail-label")].map((one) => one.textContent)).toEqual(["Space", "This desk", "App"]);
-		expect(container.textContent).not.toMatch(/Remote|Room|Desks/);
+		expect(container.textContent).not.toMatch(/Remote|Room/);
 		expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("About");
-		// The ids are the ones links, hotkeys and the menu open: Devices is `desks`, Computers `computer`, Connection `remote`.
-		for (const index of [0, 1, 2, 3]) await act(async () => items()[index]!.click());
-		expect(opened).toEqual(["desks", "computer", "tools", "remote"]);
+		// The ids are the ones links, hotkeys and the menu open: Space & Devices is `desks`, Connection `remote`, Tools `tools`.
+		for (const index of [0, 1, 2]) await act(async () => items()[index]!.click());
+		expect(opened).toEqual(["desks", "remote", "tools"]);
 	});
 
 	test("up and down walk the pages", async () => {
@@ -377,7 +377,7 @@ describe("the rail", () => {
 		await draw(<SettingsRail section="general" onSection={(one) => opened.push(one)} onBack={() => {}} />);
 		items()[0]!.focus();
 		await act(async () => items()[0]!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
-		expect(opened).toEqual(["computer"]);
+		expect(opened).toEqual(["remote"]);
 	});
 });
 

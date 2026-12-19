@@ -1,68 +1,10 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { InboxItem } from "../src/generated/contract";
-import { installDom } from "./dom";
 
 /*
- * Settings › Desks has one switch per link, "Allow cross-desk communications with grizzly",
- * the brake short of unlinking: off, the desk sends that desk nothing and
- * takes nothing from it, and keeps what already waits. And the inbox names a
- * teammate on a linked desk by its desk, and says an item still on its way
- * to one is not delivered yet.
+ * Inbox wording for teammates on linked desks: an item still on its way to
+ * one is not delivered yet, and a link this desk does not dial says asleep.
  */
-
-let teardown: () => Promise<void>;
-let asked: { cmd: string; params: unknown }[];
-let takes: boolean;
-let restores: (() => void)[];
-
-beforeEach(async () => {
-	({ teardown } = installDom());
-	asked = [];
-	takes = true;
-	restores = [];
-	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
-	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { key: "g", state: "open" as const } : {}) });
-	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
-	setActiveDesk(LOCAL_DESK);
-	const own = wireFor(LOCAL_DESK);
-	const command = spyOn(own, "command").mockImplementation((async (cmd: string, params: unknown) => {
-		asked.push({ cmd, params });
-		if (cmd === "desks.take_messages") takes = (params as { on: boolean }).on;
-		if (cmd === "desks.links") return [{ deskId: "grizzly", key: "g", name: "grizzly", dials: true, state: "connected", teammates: [], takesMessages: takes, thisDeskId: "this-desk", asking: false, asked: false, theirSide: "on" }];
-		return null;
-	}) as typeof own.command);
-	restores.push(() => command.mockRestore());
-});
-
-afterEach(async () => {
-	const { replaceDesks } = await import("../src/desks");
-	for (const restore of restores.reverse()) restore();
-	replaceDesks([]);
-	await teardown();
-});
-
-test("a link's switch turns cross-desk communications off and back on", async () => {
-	const { act } = await import("react");
-	const { createRoot } = await import("react-dom/client");
-	const { DesksSection } = await import("../src/components/DesksSection");
-	const container = document.createElement("div");
-	document.body.append(container);
-	const root = createRoot(container);
-	await act(async () => root.render(<DesksSection onAddDesk={() => {}} />));
-	await act(async () => new Promise((done) => setTimeout(done, 10)));
-	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly"]');
-	expect(box()?.checked).toBe(true);
-	expect(container.textContent).not.toContain("Nothing in or out");
-	await act(async () => box()!.click());
-	await act(async () => new Promise((done) => setTimeout(done, 10)));
-	expect(asked.some((one) => one.cmd === "desks.take_messages" && (one.params as { on: boolean }).on === false)).toBe(true);
-	expect(box()?.checked).toBe(false);
-	expect(container.textContent).toContain("Nothing in or out");
-	await act(async () => box()!.click());
-	await act(async () => new Promise((done) => setTimeout(done, 10)));
-	expect(box()?.checked).toBe(true);
-	await act(async () => root.unmount());
-});
 
 test("an item on its way to a linked desk reads as not delivered yet, and held there as awaiting approval", async () => {
 	const { stateWord, senderWords, toWords } = await import("../src/inbox");

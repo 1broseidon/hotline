@@ -101,31 +101,31 @@ describe("Add a desk", () => {
 		await act(async () => root!.render(<App />));
 		await settle();
 		await press(container.querySelector('button[aria-label="Settings"]'));
-		await press(byWords(".set-rail-item", "Devices"));
-		expect(title()).toBe("Devices");
+		await press(byWords(".set-rail-item", "Space & Devices"));
+		expect(title()).toBe("Space & Devices");
 
-		await press(byWords(".set-add", "Add a desk"));
+		await press(byWords(".set-add", "Add desk"));
 		expect(title()).toBe("Add a desk");
 		expect(settingsRail()).not.toBeNull();
 		expect(teamRail()).toBeNull();
-		expect(current()).toBe("Devices");
-		expect(container.querySelector(".set-back")?.textContent).toBe("Devices");
+		expect(current()).toBe("Space & Devices");
+		expect(container.querySelector(".set-back")?.textContent).toBe("Space & Devices");
 
 		await press(container.querySelector(".set-back"));
-		expect(title()).toBe("Devices");
+		expect(title()).toBe("Space & Devices");
 		expect(settingsRail()).not.toBeNull();
 
 		// Cancel is the same way back; another section leaves the page behind.
-		await press(byWords(".set-add", "Add a desk"));
+		await press(byWords(".set-add", "Add desk"));
 		await press(byWords("button", "Cancel"));
-		expect(title()).toBe("Devices");
-		await press(byWords(".set-add", "Add a desk"));
+		expect(title()).toBe("Space & Devices");
+		await press(byWords(".set-add", "Add desk"));
 		await press(byWords(".set-rail-item", "Connection"));
-		await press(byWords(".set-rail-item", "Devices"));
-		expect(title()).toBe("Devices");
+		await press(byWords(".set-rail-item", "Space & Devices"));
+		expect(title()).toBe("Space & Devices");
 	});
 
-	test("from the welcome opens Settings › Devices with Add a desk showing, and back from settings is the welcome", async () => {
+	test("from the welcome opens Settings › Space & Devices with Add a desk showing, and back from settings is the welcome", async () => {
 		setUp = false;
 		await act(async () => root!.render(<App />));
 		await settle();
@@ -133,9 +133,9 @@ describe("Add a desk", () => {
 		await press(byWords("button", "Connect"));
 		expect(title()).toBe("Add a desk");
 		expect(settingsRail()).not.toBeNull();
-		expect(current()).toBe("Devices");
+		expect(current()).toBe("Space & Devices");
 		await press(container.querySelector(".set-back"));
-		expect(title()).toBe("Devices");
+		expect(title()).toBe("Space & Devices");
 		await press(container.querySelector('button[aria-label="Back to the team"]'));
 		expect(container.textContent).toContain("Welcome to Hotline");
 	});

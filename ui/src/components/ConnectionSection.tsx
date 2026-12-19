@@ -279,7 +279,7 @@ export function ConnectionSection({ scope, onBack }: { scope?: Scope; onBack?: (
 					))}
 				</Group>
 			)}
-			<Group title="Relay" count={status?.spaceRoute === undefined && relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
+			<Group title="Relay servers" count={status?.spaceRoute === undefined && relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
 				{status?.spaceRoute !== undefined ? (
 					<>
 						<Row title="Space Relay" detail={relay ? `Via ${relay.name} · managed in Space & Devices` : "Managed in Space & Devices"} />

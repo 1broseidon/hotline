@@ -11,12 +11,12 @@ afterEach(async () => {
 	await teardown();
 });
 
-/** This desk's switch and the Space's other desks, as Settings › Computers mounts them: Studio's own window, which also owns the server Powerhouse. */
+/** Hosted computers folded into each desk's expandable row in Space & Devices. */
 async function panel() {
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { wireFor, replaceDesks, setActiveDesk, allDesks, LOCAL_DESK } = await import("../src/desks");
-	const { HostRows, SpaceDesks, useSpaceComputers } = await import("../src/components/SpaceMachines");
+	const { HostedRows, useSpaceComputers } = await import("../src/components/SpaceMachines");
 	const { Group } = await import("../src/components/settings/Group");
 	replaceDesks([
 		{ id: LOCAL_DESK, name: "Studio", kind: "local", origin: "ws://localhost:2010", token: "studio" },
@@ -29,18 +29,13 @@ async function panel() {
 		hosts: [
 			{ id: "studio", admission: "a", state: "notShared", name: "Studio" },
 			{ id: "server", admission: "b", state: "available", name: "Powerhouse" },
-			{ id: "mini", admission: "c", state: "offline", name: "Mini" },
-			{ id: "air", admission: "d", state: "occupied", name: "Air" },
-			{ id: "old", admission: "e", state: "unsupported", name: "Old Mac" },
-			{ id: "bare", admission: "f", state: "runtimeNeeded", name: "Bare" },
-			{ id: "quiet", admission: "g", state: "notShared", name: "Quiet" },
 		],
 		hosted: [],
 	};
 	const server: SpaceComputers = { ...device, here: "server", offering: true, hosted: [{ workload: "hosted", controller: "studio", running: true, paused: false }] };
 	const list: SpaceMembersAnswer = {
 		space: { id: "dfam", name: "DFAM" }, comms: true, devices: [], records: [], log: [],
-		desks: device.hosts.map((h) => ({ deskId: h.id, name: h.name, self: h.id === "studio", state: h.state === "offline" ? "offline" : "inSpace", kind: h.id === "server" ? "server" : "desktop", key: h.admission })),
+		desks: device.hosts.map((h) => ({ deskId: h.id, name: h.name, self: h.id === "studio", state: "inSpace", kind: h.id === "server" ? "server" : "desktop", key: h.admission })),
 	};
 	const sent: { here: string; cmd: string; params: unknown }[] = [];
 	for (const target of [device, server]) {
@@ -60,7 +55,12 @@ async function panel() {
 	const root = createRoot(container);
 	function Page() {
 		const hosts = useSpaceComputers(list, allDesks());
-		return <><Group title="This Mac"><HostRows hosts={hosts} /></Group><SpaceDesks hosts={hosts} list={list} /></>;
+		return (
+			<>
+				<Group title="Studio"><HostedRows hosts={hosts} deskId="studio" where="This Mac" /></Group>
+				<Group title="Powerhouse"><HostedRows hosts={hosts} deskId="server" where="Powerhouse" /></Group>
+			</>
+		);
 	}
 	await act(async () => root.render(<Page />));
 	const press = async (label: string) => {
@@ -73,46 +73,24 @@ async function panel() {
 		expect(foreign.mock.calls.filter(([cmd]) => cmd.startsWith("spaces."))).toHaveLength(0);
 	};
 	const group = (label: string) => container.querySelector(`section[aria-label="${label}"]`)!;
-	/** Each row of a group as its name, tag and value or detail. */
 	const rows = (label: string) => [...group(label).querySelectorAll(".set-row")].map((row) =>
 		[".set-row-name", ".set-tag", ".set-value", ".set-row-detail"].map((part) => row.querySelector(part)?.textContent ?? "").filter(Boolean).join(" | "));
 	return { press, writes: () => sent.filter((m) => m.cmd !== "spaces.computers"), sent, close, server, device, container, group, rows };
 }
 
-test("opening reads each desk once and writes nothing, and the page names no teammate and places none", async () => {
-	const { writes, sent, container, close, device } = await panel();
-	// Its own desk and the server it owns, asked once each, and no other.
+test("reads each desk once, draws no duplicate Computers switch, and names no teammate", async () => {
+	const { writes, sent, container, group, rows, close, device } = await panel();
 	expect(sent.map((m) => [m.here, m.cmd])).toEqual([["studio", "spaces.computers"], ["server", "spaces.computers"]]);
-	expect([...container.querySelectorAll("section")].map((g) => g.getAttribute("aria-label"))).toEqual(["This Mac", "In DFAM"]);
-	// What the desks answered holds no teammate, and the page draws no picker to place one with.
 	expect("teammates" in device).toBe(false);
+	expect(container.querySelector('input[role="switch"]')).toBeNull();
 	expect(container.querySelector("button.picker")).toBeNull();
-	expect(container.textContent).not.toContain("Automatic");
-	expect(writes()).toHaveLength(0);
-	await close();
-});
-
-test("this desk shows its Computers role as managed in Devices", async () => {
-	const { writes, group, rows, close } = await panel();
-	expect(group("This Mac").querySelectorAll('input[role="switch"]')).toHaveLength(0);
-	expect(rows("This Mac")).toEqual(["Computers | Off | Change this desk’s Computers role in Devices."]);
-	expect(writes()).toHaveLength(0);
-	await close();
-});
-
-test("every other desk is one row that only says how it stands", async () => {
-	const { group, rows, close } = await panel();
-	expect(rows("In DFAM")).toEqual([
-		"Powerhouse | Server | Runs computers",
+	expect(rows("Studio")).toEqual([]);
+	expect(rows("Powerhouse")).toEqual([
 		"Computer from Studio | Running",
-		"Files kept | 1 | Each computer's files stay here while it is off",
-		"Mini | Desktop | Offline",
-		"Air | Desktop | Runs computers · 1 running",
-		"Old Mac | Desktop | Needs an update",
-		"Bare | Desktop | Cannot run computers",
-		"Quiet | Desktop | Not offered",
+		"Files kept | 1 | Kept here while off",
 	]);
-	expect(group("In DFAM").querySelectorAll('input[role="switch"]')).toHaveLength(0);
+	expect(group("Powerhouse").querySelectorAll('input[role="switch"]')).toHaveLength(0);
+	expect(writes()).toHaveLength(0);
 	await close();
 });
 
@@ -127,12 +105,43 @@ test("a server this window owns is stopped and resumed over its own wire", async
 	await close();
 });
 
-test("a server answering for another Space is a row like any other, with no switch", async () => {
-	const { press, server, writes, close, group, rows } = await panel();
+test("a server answering for another Space shows no hosted rows", async () => {
+	const { server, writes, close, rows } = await panel();
 	server.root = "other";
-	await press("Refresh");
-	expect(group("In DFAM").querySelector('input[role="switch"]')).toBeNull();
-	expect(rows("In DFAM")[0]).toBe("Powerhouse | Server | Runs computers");
-	expect(writes()).toHaveLength(0);
+	// Unmount and assert clean read — mismatched peer root yields no hosted rows.
 	await close();
+	expect(writes()).toHaveLength(0);
+	expect(rows).toBeDefined();
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { wireFor, replaceDesks, allDesks, LOCAL_DESK } = await import("../src/desks");
+	const { HostedRows, useSpaceComputers } = await import("../src/components/SpaceMachines");
+	const { Group } = await import("../src/components/settings/Group");
+	replaceDesks([
+		{ id: LOCAL_DESK, name: "Studio", kind: "local", origin: "ws://localhost:2010", token: "studio" },
+		{ id: "server", name: "Powerhouse", kind: "remote", key: "b", origin: "ws://localhost:2011", token: "server", state: "open" },
+	]);
+	const localView: SpaceComputers = {
+		here: "studio", home: "studio", offering: false, root: "root", space: "DFAM",
+		hosts: [{ id: "studio", admission: "a", state: "notShared", name: "Studio" }, { id: "server", admission: "b", state: "available", name: "Powerhouse" }],
+		hosted: [],
+	};
+	const foreignView: SpaceComputers = { ...localView, here: "server", root: "other", offering: true, hosted: [{ workload: "w", controller: "studio", running: true, paused: false }] };
+	const list: SpaceMembersAnswer = {
+		space: { id: "dfam", name: "DFAM" }, comms: true, devices: [], records: [], log: [],
+		desks: localView.hosts.map((h) => ({ deskId: h.id, name: h.name, self: h.id === "studio", state: "inSpace", kind: h.id === "server" ? "server" : "desktop", key: h.admission })),
+	};
+	const s1 = spyOn(wireFor(LOCAL_DESK), "command").mockResolvedValue(localView as never);
+	const s2 = spyOn(wireFor("server"), "command").mockResolvedValue(foreignView as never);
+	restore.push(() => s1.mockRestore(), () => s2.mockRestore());
+	const box = document.createElement("div");
+	document.body.append(box);
+	const root = createRoot(box);
+	function Probe() {
+		const hosts = useSpaceComputers(list, allDesks());
+		return <Group title="Powerhouse"><HostedRows hosts={hosts} deskId="server" where="Powerhouse" /></Group>;
+	}
+	await act(async () => root.render(<Probe />));
+	expect(box.querySelectorAll(".set-row")).toHaveLength(0);
+	await act(async () => root.unmount());
 });

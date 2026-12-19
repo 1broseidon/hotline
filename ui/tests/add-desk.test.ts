@@ -140,7 +140,7 @@ async function pairFrom(desks: Desk[], link: string) {
 async function linkFrom() {
 	await mount([local]);
 	await fill(teammateLink);
-	expect(container.textContent).toContain("Finish setup");
+	expect(container.textContent).toContain("Space & Devices");
 	expect(container.textContent).toContain("joins the other desk’s Space");
 	await click("Link teammates only");
 	expect(shell).toEqual([]);
@@ -163,7 +163,7 @@ describe("Add a desk", () => {
 		const words = container.textContent ?? "";
 		expect(words).not.toMatch(/window|Open a desk here|Link desks|joins the other desk’s Space/);
 		expect(words).toContain("On a server: hotline pair --desktop --link");
-		expect(words).toContain("Settings › Devices › Pair a desktop");
+		expect(words).toContain("Settings › Space & Devices › Pair a desktop");
 		expect(words).toContain("Works once, for two minutes");
 		expect(container.querySelector("#desk-link")).not.toBeNull();
 		await click("Pair over SSH");
@@ -171,10 +171,10 @@ describe("Add a desk", () => {
 		expect(container.querySelector("#desk-ssh")).not.toBeNull();
 	});
 
-	test("Finish setup limits a desktop invitation to the selected desk and never links teammates again", async () => {
+	test("re-pairing limits a desktop invitation to the selected desk and never links teammates again", async () => {
 		paired = { id: "grizzly", relay: false, code: "482913" };
 		await mount([local], finish);
-		expect(container.querySelector("h2")?.textContent).toBe("Finish setup for Grizzly");
+		expect(container.querySelector("h2")?.textContent).toBe("Add Grizzly");
 		await fill(teammateLink);
 		expect(said()).toContain("Use a desktop invitation from Grizzly");
 		expect(container.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled).toBe(true);

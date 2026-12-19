@@ -9,7 +9,7 @@ const DISKS: usize = 8;
 impl Remote {
     /// Turning an offer off never depends on the Space still being valid:
     /// capacity can always be withdrawn.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn offer_space(
         self: &Arc<Self>,
         root: &str,

@@ -27,6 +27,7 @@ pub(super) async fn pair() -> (Linked, Linked, HostPin, HostPin, String) {
     (home, host, me, p, view.root)
 }
 
+#[cfg(unix)]
 pub(super) async fn owner_command(
     desk: &Linked,
     cmd: &str,

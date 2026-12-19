@@ -576,8 +576,8 @@ async fn snapshot_v2_compiles_v1_enforces_authority_epoch_conflicts_and_relay_pa
     assert!(!studio.remote.current_snapshot().unwrap().comms);
 }
 
-#[test]
-fn initial_snapshot_requires_v1_desktop_authority_and_allows_late_joiner_epoch() {
+#[tokio::test]
+async fn initial_snapshot_requires_v1_desktop_authority_and_allows_late_joiner_epoch() {
     use list::{SnapshotError, SnapshotOutcome};
     let (studio, space) = founded();
     let mini = desk_of(false);

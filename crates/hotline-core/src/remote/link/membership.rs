@@ -301,7 +301,7 @@ fn addresses(reach: LinkReach) -> Vec<String> {
 }
 
 impl Remote {
-    fn desk_noise_key(&self) -> Result<String, String> {
+    pub(in crate::remote) fn desk_noise_key(&self) -> Result<String, String> {
         Ok(URL_SAFE_NO_PAD.encode(self.noise_keys()?.1))
     }
 
@@ -507,6 +507,57 @@ impl Remote {
         })
     }
 
+    /// Lock-free core of [`Self::verify_desktop_owner_proof`]: reads
+    /// `saved.grants` directly so callers already holding `Remote.state`
+    /// never re-lock it inside `RECORDS` or `WRITE`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "takes pre-loaded saved state and keys to enforce Remote.state -> RECORDS -> WRITE lock order"
+    )]
+    fn verify_desktop_owner_proof_locked(
+        saved: &Saved,
+        noise_keys: &([u8; 32], [u8; 32]),
+        my_desk_id: &str,
+        desk_id: &str,
+        key: &str,
+        space_id: &str,
+        window: Option<&str>,
+        proof: Option<&str>,
+    ) -> bool {
+        let (Some(window), Some(proof)) = (window, proof) else {
+            return false;
+        };
+        let granted = saved.grants.iter().any(|grant| {
+            grant.device.public_key.as_deref() == Some(window)
+                && grant.device.role == DeviceRole::Owner
+                && grant.device.kind == Some(PairKind::Desktop)
+                && grant.member.as_deref().is_none_or(|member| member == key)
+        });
+        if !granted {
+            return false;
+        }
+        let Ok(window_pub) = client::decode_key(window) else {
+            return false;
+        };
+        let (private, public) = *noise_keys;
+        let Some(shared) = client::x25519_shared(&private, &window_pub) else {
+            return false;
+        };
+        let my_key = URL_SAFE_NO_PAD.encode(public);
+        let expected =
+            client::promote_proof_digest(&shared, space_id, key, &my_key, desk_id, my_desk_id);
+        let expected_bytes = expected.as_bytes();
+        let proof_bytes = proof.as_bytes();
+        if expected_bytes.len() != proof_bytes.len() {
+            return false;
+        }
+        let mut diff = 0u8;
+        for (a, b) in expected_bytes.iter().zip(proof_bytes.iter()) {
+            diff |= a ^ b;
+        }
+        diff == 0
+    }
+
     /// Verifies that `window` is a typed `PairKind::Desktop` owner grant on
     /// this desk (untied or tied to `key`) and that `proof` matches the
     /// domain-separated X25519 shared secret derived with this desk's static
@@ -520,45 +571,20 @@ impl Remote {
         window: Option<&str>,
         proof: Option<&str>,
     ) -> bool {
-        let (Some(window), Some(proof)) = (window, proof) else {
+        let Ok(noise_keys) = self.noise_keys() else {
             return false;
         };
-        let granted = lock(&self.state).saved.grants.iter().any(|grant| {
-            grant.device.public_key.as_deref() == Some(window)
-                && grant.device.role == DeviceRole::Owner
-                && grant.device.kind == Some(PairKind::Desktop)
-                && grant.member.as_deref().is_none_or(|member| member == key)
-        });
-        if !granted {
-            return false;
-        }
-        let (Ok((private, public)), Ok(window_pub)) =
-            (self.noise_keys(), client::decode_key(window))
-        else {
-            return false;
-        };
-        let Some(shared) = client::x25519_shared(&private, &window_pub) else {
-            return false;
-        };
-        let my_key = URL_SAFE_NO_PAD.encode(public);
-        let expected = client::promote_proof_digest(
-            &shared,
-            space_id,
-            key,
-            &my_key,
+        let state = lock(&self.state);
+        Self::verify_desktop_owner_proof_locked(
+            &state.saved,
+            &noise_keys,
+            &state.saved.desktop_id,
             desk_id,
-            &self.status_desktop_id(),
-        );
-        let expected_bytes = expected.as_bytes();
-        let proof_bytes = proof.as_bytes();
-        if expected_bytes.len() != proof_bytes.len() {
-            return false;
-        }
-        let mut diff = 0u8;
-        for (a, b) in expected_bytes.iter().zip(proof_bytes.iter()) {
-            diff |= a ^ b;
-        }
-        diff == 0
+            key,
+            space_id,
+            window,
+            proof,
+        )
     }
 
     /// Signs the desk of this link in, on its own proof, and hands it the
@@ -618,8 +644,15 @@ impl Remote {
         Ok(Some(root))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "runs lock-free against pre-loaded Remote.state and keys while holding Remote.state -> RECORDS -> WRITE"
+    )]
     fn recheck_join_or_admit(
         &self,
+        saved: &Saved,
+        noise_keys: &([u8; 32], [u8; 32]),
+        my_desk_id: &str,
         desk_id: &str,
         key: &str,
         space: &Space,
@@ -641,7 +674,10 @@ impl Remote {
                 return Err("That link is not confirmed for auto-promotion.".into());
             }
             let still_proven = match auto_promote_proof {
-                Some((window, proof, true)) => self.verify_desktop_owner_proof(
+                Some((window, proof, true)) => Self::verify_desktop_owner_proof_locked(
+                    saved,
+                    noise_keys,
+                    my_desk_id,
                     desk_id,
                     key,
                     &space.id,
@@ -685,10 +721,15 @@ impl Remote {
         auto_promote_proof: Option<&(Option<String>, Option<String>, bool)>,
     ) -> Result<(String, Vec<SpaceMemberRecord>, Change), String> {
         let Join { mut subject, proof } = asked;
-        let me = self.desk_noise_key()?;
         if self.served.is_some() {
             return Err("A server adds no desk to a Space.".into());
         }
+        self.keep_desk_id()?;
+        let noise_keys = self.noise_keys()?;
+        let signing_key = self.signing_key()?;
+        let me_subject = self.member_subject()?;
+        let my_desk_id = me_subject.id.clone();
+        let me = URL_SAFE_NO_PAD.encode(noise_keys.1);
         if subject.key != key
             || subject.id != desk_id
             || subject.sign_key.as_deref() != Some(proof.sign_key.as_str())
@@ -700,46 +741,78 @@ impl Remote {
         {
             return Err("That desk did not prove its keys.".into());
         }
-        self.recheck_join_or_admit(desk_id, key, space, pairing, ended, auto_promote_proof)?;
+        {
+            let state = lock(&self.state);
+            self.recheck_join_or_admit(
+                &state.saved,
+                &noise_keys,
+                &my_desk_id,
+                desk_id,
+                key,
+                space,
+                pairing,
+                ended,
+                auto_promote_proof,
+            )?;
+        }
         // A record names no address, and a name is plain text.
         subject.reach = None;
         subject.name = subject
             .name
             .map(|name| linked::plain(&name, 48))
             .filter(|name| !name.is_empty());
-        self.found_members()?;
-        let (after, change) = list::admit_checked(&self.agents()?.log, &me, &verify, |before| {
-            self.recheck_join_or_admit(desk_id, key, space, pairing, ended, auto_promote_proof)?;
-            if !pairing
-                && (before.removed.iter().any(|removed| removed == key)
-                    || !before.removals_of(key).is_empty())
-            {
-                return Err("That desk was removed from this Space.".into());
-            }
-            // Asked again after a channel that died mid-way: the admission it
-            // was given then stands, and no second one is signed.
-            let admitted = before.trusts(key).is_some_and(|member| {
-                member.subject.id == subject.id
-                    && member.subject.sign_key == subject.sign_key
-                    && Some(member.kind) == subject.kind
-            });
-            if admitted {
-                return Ok(None);
-            }
-            let record_type = if subject.kind == Some(SpaceMemberKind::Phone) {
-                SpaceMemberType::Device
-            } else {
-                SpaceMemberType::Desk
-            };
-            Ok(Some(self.sign_member_in(
-                &space.id,
-                before,
-                record_type,
-                subject,
-                serde_json::Map::new(),
-                pairing,
-            )?))
-        })?;
+        let agents = self.agents()?;
+        if list::members(&agents.log, &verify)?.is_none() {
+            self.found_members()?;
+        }
+        let (after, change) = {
+            // Canonical lock order: Remote.state -> linked::RECORDS -> members::WRITE.
+            let state = lock(&self.state);
+            list::admit_checked(&agents.log, &me, &verify, |before| {
+                self.recheck_join_or_admit(
+                    &state.saved,
+                    &noise_keys,
+                    &my_desk_id,
+                    desk_id,
+                    key,
+                    space,
+                    pairing,
+                    ended,
+                    auto_promote_proof,
+                )?;
+                if !pairing
+                    && (before.removed.iter().any(|removed| removed == key)
+                        || !before.removals_of(key).is_empty())
+                {
+                    return Err("That desk was removed from this Space.".into());
+                }
+                // Asked again after a channel that died mid-way: the admission it
+                // was given then stands, and no second one is signed.
+                let admitted = before.trusts(key).is_some_and(|member| {
+                    member.subject.id == subject.id
+                        && member.subject.sign_key == subject.sign_key
+                        && Some(member.kind) == subject.kind
+                });
+                if admitted {
+                    return Ok(None);
+                }
+                let record_type = if subject.kind == Some(SpaceMemberKind::Phone) {
+                    SpaceMemberType::Device
+                } else {
+                    SpaceMemberType::Desk
+                };
+                Ok(Some(Self::sign_member_with_keys(
+                    &me_subject,
+                    &signing_key,
+                    &space.id,
+                    before,
+                    record_type,
+                    subject,
+                    serde_json::Map::new(),
+                    pairing,
+                )?))
+            })?
+        };
         if change.stored {
             let _ = self.sync_snapshot_from_members(false);
         }
@@ -792,11 +865,37 @@ impl Remote {
                 break (root, snapshot);
             }
         };
-        let (mut change, snapshot_updated) =
-            self.join_members_checked(&root, records, snapshot.as_ref(), || {
-                self.recheck_join_or_admit(desk_id, key, space, pairing, ended, auto_promote_proof)
+        self.keep_desk_id()?;
+        let noise_keys = self.noise_keys()?;
+        let me_subject = self.member_subject()?;
+        let my_desk_id = me_subject.id.clone();
+        let agents = self.agents()?;
+        let (mut change, snapshot_updated) = {
+            // Canonical lock order: Remote.state -> linked::RECORDS -> members::WRITE.
+            let state = lock(&self.state);
+            list::join_checked(
+                &agents.log,
+                &me_subject,
+                &root,
+                records,
+                snapshot.as_ref(),
+                &verify,
+                || {
+                    self.recheck_join_or_admit(
+                        &state.saved,
+                        &noise_keys,
+                        &my_desk_id,
+                        desk_id,
+                        key,
+                        space,
+                        pairing,
+                        ended,
+                        auto_promote_proof,
+                    )
                     .map_err(|_| linked::RELINK.to_string())
-            })?;
+                },
+            )?
+        };
         if snapshot_updated {
             change.settings = true;
             change.stored = true;
@@ -1919,5 +2018,413 @@ mod tests {
         assert!(host.list().unwrap().trusts(&peer_key).is_none());
         assert_eq!(host.list().unwrap().records(), records_before);
         assert_eq!(host.current_snapshot(), snap_before);
+    }
+
+    struct AutoPromotePair {
+        _dir_a: tempfile::TempDir,
+        _dir_b: tempfile::TempDir,
+        desk_a: Arc<crate::desk::Desk>,
+        desk_b: Arc<crate::desk::Desk>,
+        host: Arc<Remote>,
+        peer: Arc<Remote>,
+        space: Space,
+        host_id: String,
+        peer_id: String,
+        host_key: String,
+        peer_key: String,
+        window_pub: String,
+        proof: String,
+    }
+
+    fn setup_auto_promote_pair(owner_on_host: bool) -> AutoPromotePair {
+        let store_a = Arc::new(crate::credentials::MemoryStore::default());
+        let store_b = Arc::new(crate::credentials::MemoryStore::default());
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let desk_a =
+            Arc::new(crate::desk::Desk::open_with_store(dir_a.path(), store_a.clone()).unwrap());
+        let desk_b =
+            Arc::new(crate::desk::Desk::open_with_store(dir_b.path(), store_b.clone()).unwrap());
+        let host = Remote::open_with_store(
+            dir_a.path(),
+            crate::wire::Agents {
+                log: desk_a.log.clone(),
+                room: desk_a.clone(),
+                parts: desk_a.parts(),
+            },
+            store_a.clone(),
+        )
+        .unwrap();
+        let peer = Remote::open_with_store(
+            dir_b.path(),
+            crate::wire::Agents {
+                log: desk_b.log.clone(),
+                room: desk_b.clone(),
+                parts: desk_b.parts(),
+            },
+            store_b.clone(),
+        )
+        .unwrap();
+        let space = crate::spaces::ensure(&desk_a.log).unwrap();
+        crate::spaces::join(&desk_b.log, &space).unwrap();
+        let host_id = host.status_desktop_id();
+        let peer_id = peer.status_desktop_id();
+        let host_key = host.desk_noise_key().unwrap();
+        let peer_key = peer.desk_noise_key().unwrap();
+
+        let (window_priv, window_pub_raw) = sealed::keypair().unwrap();
+        let window_pub = URL_SAFE_NO_PAD.encode(window_pub_raw);
+        let (grantor_store, grantor_dir, grantee, target_id, target_key, self_id, self_key) =
+            if owner_on_host {
+                (
+                    store_b,
+                    dir_b.path(),
+                    &host,
+                    &host_id,
+                    &host_key,
+                    &peer_id,
+                    &peer_key,
+                )
+            } else {
+                (
+                    store_a,
+                    dir_a.path(),
+                    &peer,
+                    &peer_id,
+                    &peer_key,
+                    &host_id,
+                    &host_key,
+                )
+            };
+        grantor_store
+            .set(
+                &format!("remote-client-{}", crate::remote::hash(target_key)),
+                &serde_json::to_vec(&json!({
+                    "private": window_priv,
+                    "desk": client::decode_key(target_key).unwrap(),
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        fs::write(
+            grantor_dir.join("desks.json"),
+            serde_json::to_vec(&vec![client::PairedDesk {
+                desk_id: target_id.clone(),
+                name: "Target".into(),
+                url: "https://target.example".into(),
+                desk_key: target_key.clone(),
+                relay: None,
+                public: None,
+                relay_declined: false,
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+        let (got_window, proof) = Client::new(grantor_store)
+            .window_promote_proof(target_key, &space.id, self_key, self_id, target_id)
+            .unwrap();
+        assert_eq!(got_window, window_pub);
+        lock(&grantee.state).saved.grants.push(Grant {
+            device: RemoteDevice {
+                id: "g-owner".into(),
+                name: "Window".into(),
+                paired_at: 1,
+                role: DeviceRole::Owner,
+                kind: Some(PairKind::Desktop),
+                public_key: Some(window_pub.clone()),
+                current: None,
+            },
+            push: None,
+            space_phone_root: None,
+            member: None,
+            work_proof: None,
+        });
+        assert!(grantee.verify_desktop_owner_proof(
+            self_id,
+            self_key,
+            &space.id,
+            Some(&window_pub),
+            Some(&proof),
+        ));
+        AutoPromotePair {
+            _dir_a: dir_a,
+            _dir_b: dir_b,
+            desk_a,
+            desk_b,
+            host,
+            peer,
+            space,
+            host_id,
+            peer_id,
+            host_key,
+            peer_key,
+            window_pub,
+            proof,
+        }
+    }
+
+    fn save_bound_link(log: &crate::log::Log, desk_id: &str, key: &str, space_id: &str) {
+        linked::save(
+            log,
+            &Record {
+                desk_id: desk_id.into(),
+                name: "Peer".into(),
+                dials: false,
+                key: Some(key.into()),
+                space: Some(linked::SpaceBinding::Bound {
+                    id: space_id.into(),
+                    key: key.into(),
+                }),
+                endpoints: None,
+                teammates: Vec::new(),
+                called: None,
+                whole: false,
+                unconfirmed: None,
+                found: false,
+                found_claim: None,
+                admission: None,
+            },
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn join_over_refuses_commit_on_grant_revocation_only_mid_flight() {
+        let p = setup_auto_promote_pair(false);
+        save_bound_link(&p.desk_b.log, &p.host_id, &p.host_key, &p.space.id);
+        let members = p.host.found_members().unwrap();
+        p.host
+            .admit_member(p.peer.member_subject().unwrap())
+            .unwrap();
+        let snap = p.host.ensure_snapshot().unwrap().unwrap();
+        let records = p.host.list().unwrap().records();
+        let root = members.root().to_string();
+
+        let (mut client_ch, mut server_ch) = channel_pair().await;
+        let ended = CancellationToken::new();
+        let proof_arg = (Some(p.window_pub), Some(p.proof), true);
+        let join_task = tokio::spawn({
+            let peer = p.peer.clone();
+            let host_id = p.host_id.clone();
+            let host_key = p.host_key.clone();
+            let space = p.space.clone();
+            let ended = ended.clone();
+            async move {
+                peer.join_over(
+                    &mut client_ch,
+                    &host_id,
+                    &host_key,
+                    &space,
+                    false,
+                    &ended,
+                    Some(&proof_arg),
+                )
+                .await
+            }
+        });
+
+        let asked = read(&mut server_ch, FRAME_MAX).await.unwrap();
+        assert!(asked.get("join").is_some());
+        // Revoke ONLY the typed Desktop owner grant while `admitted` is pending.
+        // Keep `ended` uncancelled and the `Bound` link record intact.
+        p.peer.revoke("g-owner").unwrap();
+        send(
+            &mut server_ch,
+            json!({"admitted": {"root": root, "records": records, "more": false, "snapshot": snap}}),
+        )
+        .await
+        .unwrap();
+
+        let err = join_task.await.unwrap().unwrap_err();
+        assert_eq!(err, linked::RELINK);
+        assert!(!ended.is_cancelled());
+        assert!(
+            linked::record(&p.desk_b.log, &p.host_id)
+                .unwrap()
+                .confirmed_in(Some(&p.space))
+        );
+        let events = p.desk_b.log.load(&crate::log::StreamId::Room);
+        assert!(
+            !events.iter().any(|e| matches!(
+                e["kind"].as_str(),
+                Some(list::ROOT_KIND | list::KIND | list::SNAPSHOT_KIND)
+            )),
+            "revoked-grant join_over must write no root, member, or snapshot: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn admit_joiner_and_revoke_serialize_with_independent_barriers() {
+        for iter in 0..25 {
+            let p = setup_auto_promote_pair(true);
+            save_bound_link(&p.desk_a.log, &p.peer_id, &p.peer_key, &p.space.id);
+            p.host.found_members().unwrap();
+            let asked = Join {
+                subject: p.peer.member_subject().unwrap(),
+                proof: p.peer.join_proof(&p.space.id, &p.host_key).unwrap(),
+            };
+            let proof_arg = (Some(p.window_pub.clone()), Some(p.proof.clone()), true);
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let done = Arc::new(std::sync::Barrier::new(2));
+            let (tx_admit, rx_admit) = std::sync::mpsc::channel();
+            let (tx_revoke, rx_revoke) = std::sync::mpsc::channel();
+
+            let h_admit = std::thread::spawn({
+                let host = p.host.clone();
+                let peer_id = p.peer_id.clone();
+                let peer_key = p.peer_key.clone();
+                let space = p.space.clone();
+                let start = start.clone();
+                let done = done.clone();
+                move || {
+                    let ended = CancellationToken::new();
+                    start.wait();
+                    let res = host.admit_joiner(
+                        asked,
+                        &peer_id,
+                        &peer_key,
+                        &space,
+                        false,
+                        &ended,
+                        Some(&proof_arg),
+                    );
+                    done.wait();
+                    tx_admit.send(res).unwrap();
+                }
+            });
+            let h_revoke = std::thread::spawn({
+                let host = p.host.clone();
+                move || {
+                    start.wait();
+                    let res = host.revoke("g-owner");
+                    done.wait();
+                    tx_revoke.send(res).unwrap();
+                }
+            });
+
+            let admit_res = rx_admit
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("iter {iter}: admit_joiner deadlocked with revoke"));
+            let revoke_res = rx_revoke
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("iter {iter}: revoke deadlocked with admit_joiner"));
+            h_admit.join().unwrap();
+            h_revoke.join().unwrap();
+            assert!(revoke_res.is_ok(), "iter {iter}: revoke failed");
+            assert!(
+                !p.host.verify_desktop_owner_proof(
+                    &p.peer_id,
+                    &p.peer_key,
+                    &p.space.id,
+                    Some(&p.window_pub),
+                    Some(&p.proof),
+                ),
+                "iter {iter}: grant must be revoked"
+            );
+            match admit_res {
+                Ok(_) => {
+                    assert!(
+                        p.host.list().unwrap().trusts(&p.peer_key).is_some(),
+                        "iter {iter}: admit succeeded cleanly before revoke"
+                    );
+                }
+                Err(_) => {
+                    assert!(
+                        p.host.list().unwrap().trusts(&p.peer_key).is_none(),
+                        "iter {iter}: failed admit must leave no membership"
+                    );
+                    assert!(
+                        p.host.current_snapshot().is_none(),
+                        "iter {iter}: failed admit must leave no snapshot"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn admit_joiner_and_claim_link_never_deadlock_with_independent_barriers() {
+        for iter in 0..25 {
+            let p = setup_auto_promote_pair(true);
+            save_bound_link(&p.desk_a.log, &p.peer_id, &p.peer_key, &p.space.id);
+            p.host.found_members().unwrap();
+            lock(&p.host.state).endpoints = vec!["https://127.0.0.1:4455".into()];
+            let invite = p
+                .host
+                .pairing_as(DeviceRole::Owner, Some(PairKind::Desk))
+                .unwrap();
+            let claimant = desk_id_for_claim_test(iter);
+            let (_, claimant_pub) = sealed::keypair().unwrap();
+            let claim_payload = serde_json::to_vec(&json!({
+                "secret": invite.payload.secret,
+                "name": "Claimant",
+                "purpose": "link",
+                "deskId": claimant,
+            }))
+            .unwrap();
+            let asked = Join {
+                subject: p.peer.member_subject().unwrap(),
+                proof: p.peer.join_proof(&p.space.id, &p.host_key).unwrap(),
+            };
+            let proof_arg = (Some(p.window_pub.clone()), Some(p.proof.clone()), true);
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let done = Arc::new(std::sync::Barrier::new(2));
+            let (tx_admit, rx_admit) = std::sync::mpsc::channel();
+            let (tx_claim, rx_claim) = std::sync::mpsc::channel();
+
+            let h_admit = std::thread::spawn({
+                let host = p.host.clone();
+                let peer_id = p.peer_id.clone();
+                let peer_key = p.peer_key.clone();
+                let space = p.space.clone();
+                let start = start.clone();
+                let done = done.clone();
+                move || {
+                    let ended = CancellationToken::new();
+                    start.wait();
+                    let res = host.admit_joiner(
+                        asked,
+                        &peer_id,
+                        &peer_key,
+                        &space,
+                        false,
+                        &ended,
+                        Some(&proof_arg),
+                    );
+                    done.wait();
+                    tx_admit.send(res).unwrap();
+                }
+            });
+            let h_claim = std::thread::spawn({
+                let host = p.host.clone();
+                move || {
+                    start.wait();
+                    let res = host.claim_v2(&claimant_pub, &claim_payload, None);
+                    done.wait();
+                    tx_claim.send(res).unwrap();
+                }
+            });
+
+            let admit_res = rx_admit
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("iter {iter}: admit_joiner deadlocked with claim_link"));
+            let claim_res = rx_claim
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("iter {iter}: claim_link deadlocked with admit_joiner"));
+            h_admit.join().unwrap();
+            h_claim.join().unwrap();
+            assert!(
+                admit_res.is_ok(),
+                "iter {iter}: admit failed: {admit_res:?}"
+            );
+            assert!(
+                matches!(claim_res, Ok(v2::Claimed::Linked(_))),
+                "iter {iter}: claim failed or refused"
+            );
+        }
+    }
+
+    fn desk_id_for_claim_test(iter: usize) -> String {
+        format!("00000000-0000-4000-8000-{iter:012}")
     }
 }

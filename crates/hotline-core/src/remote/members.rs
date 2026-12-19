@@ -169,12 +169,10 @@ impl Remote {
         self.save(&state.saved)
     }
 
-    pub(in crate::remote) fn signed(
-        &self,
+    fn signed_with_key(
+        signing_key: &Ed25519KeyPair,
         mut record: SpaceMemberRecord,
     ) -> Result<SpaceMemberRecord, String> {
-        self.keep_desk_id()?;
-        let key = self.signing_key()?;
         let mut nonce = [0u8; 16];
         SystemRandom::new()
             .fill(&mut nonce)
@@ -184,23 +182,36 @@ impl Remote {
             .insert("nonce".into(), URL_SAFE_NO_PAD.encode(nonce).into());
         record.ext.insert(
             "signerKey".into(),
-            URL_SAFE_NO_PAD.encode(key.public_key()).into(),
+            URL_SAFE_NO_PAD.encode(signing_key.public_key()).into(),
         );
         let bytes = list::signed_bytes(&record).ok_or("This record cannot be signed.")?;
-        record.sig = URL_SAFE_NO_PAD.encode(key.sign(&bytes));
+        record.sig = URL_SAFE_NO_PAD.encode(signing_key.sign(&bytes));
         Ok(record)
+    }
+
+    pub(in crate::remote) fn signed(
+        &self,
+        record: SpaceMemberRecord,
+    ) -> Result<SpaceMemberRecord, String> {
+        self.keep_desk_id()?;
+        let key = self.signing_key()?;
+        Self::signed_with_key(&key, record)
     }
 
     pub(super) fn list(&self) -> Result<Members, String> {
         list::members(&self.agents()?.log, &verify)?.ok_or_else(|| NOT_IN_SPACE.into())
     }
 
-    /// Signs one record against the already-loaded `members` snapshot without
-    /// re-reading from disk. When `allow_readmission` is `false` (automatic
-    /// promotion), any existing removal for the subject fails closed instead
-    /// of emitting `ext.after`.
-    pub(super) fn sign_member_in(
-        &self,
+    /// Lock-free record signing using pre-loaded identity and signing key so
+    /// callers holding `Remote.state`, `linked::RECORDS`, and `members::WRITE`
+    /// never re-lock `Remote.state`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "takes pre-loaded subject and signing key to preserve Remote.state -> RECORDS -> WRITE lock order"
+    )]
+    pub(super) fn sign_member_with_keys(
+        me: &SpaceMemberSubject,
+        signing_key: &Ed25519KeyPair,
         space_id: &str,
         members: &Members,
         record_type: SpaceMemberType,
@@ -208,7 +219,6 @@ impl Remote {
         mut ext: Map<String, Value>,
         allow_readmission: bool,
     ) -> Result<SpaceMemberRecord, String> {
-        let me = self.member_subject()?;
         let signer = members
             .signs_as(&me.key, me.sign_key.as_deref().unwrap_or_default())
             .ok_or(NOT_IN_SPACE)?;
@@ -234,18 +244,49 @@ impl Remote {
         };
         ext.insert("root".into(), members.root().into());
         ext.insert("signerAdmission".into(), signer.admission.into());
-        self.signed(SpaceMemberRecord {
-            v: 1,
-            space: space_id.to_string(),
+        Self::signed_with_key(
+            signing_key,
+            SpaceMemberRecord {
+                v: 1,
+                space: space_id.to_string(),
+                record_type,
+                subject,
+                // As its admission names this desk, which is what a reader checks.
+                signer: signer.subject.id,
+                seq,
+                ts: now(),
+                ext,
+                sig: String::new(),
+            },
+        )
+    }
+
+    /// Signs one record against the already-loaded `members` snapshot without
+    /// re-reading from disk. When `allow_readmission` is `false` (automatic
+    /// promotion), any existing removal for the subject fails closed instead
+    /// of emitting `ext.after`.
+    pub(super) fn sign_member_in(
+        &self,
+        space_id: &str,
+        members: &Members,
+        record_type: SpaceMemberType,
+        subject: SpaceMemberSubject,
+        ext: Map<String, Value>,
+        allow_readmission: bool,
+    ) -> Result<SpaceMemberRecord, String> {
+        self.keep_desk_id()?;
+        let me = self.member_subject()?;
+        let signing_key = self.signing_key()?;
+        Self::sign_member_with_keys(
+            &me,
+            &signing_key,
+            space_id,
+            members,
             record_type,
             subject,
-            // As its admission names this desk, which is what a reader checks.
-            signer: signer.subject.id,
-            seq,
-            ts: now(),
             ext,
-            sig: String::new(),
-        })
+            allow_readmission,
+        )
     }
 
     /// Signs one record of this desk's Space's list, under this desk's own
@@ -354,6 +395,7 @@ impl Remote {
         list::join(&self.agents()?.log, &me, root, records, &verify)
     }
 
+    #[cfg(test)]
     pub(super) fn join_members_checked(
         &self,
         root: &str,

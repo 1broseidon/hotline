@@ -920,12 +920,22 @@ impl Remote {
     /// The only phones that can answer a work card, for availability and
     /// for delivery. Ordinary notices retain their own registration rules.
     pub(in crate::remote) fn work_phones(&self) -> Vec<String> {
-        let _updates = crate::members::hold_updates();
-        let Some((_, members, _)) = self.membership() else {
+        let Ok(me) = self.desk_noise_key() else {
             return Vec::new();
         };
+        let Ok(agents) = self.agents() else {
+            return Vec::new();
+        };
+        // Canonical lock order: Remote.state -> members::WRITE.
         let s = lock(&self.state);
         if !s.saved.enabled {
+            return Vec::new();
+        }
+        let _updates = crate::members::hold_updates();
+        let Ok(Some(members)) = crate::members::members(&agents.log, &members::verify) else {
+            return Vec::new();
+        };
+        if members.trusts(&me).is_none() {
             return Vec::new();
         }
         let eligible = |key: &str| {

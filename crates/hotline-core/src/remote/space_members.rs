@@ -660,17 +660,34 @@ impl Remote {
     /// another member. A member that names a key that is not its own gains
     /// nothing: that pairing ends when the member is itself removed.
     pub(super) fn tie_window(&self, member: &str, window: &str) -> Result<(), String> {
-        let _updates = list::hold_updates();
-        let Some(proof) = self.work_binding(member) else {
+        let Ok(me) = self.desk_noise_key() else {
             return Ok(());
         };
-        if self
-            .member(member)
-            .is_none_or(|there| there.kind != SpaceMemberKind::Desktop)
-        {
+        let Ok(agents) = self.agents() else {
+            return Ok(());
+        };
+        // Canonical lock order: Remote.state -> members::WRITE.
+        let mut s = lock(&self.state);
+        let _updates = list::hold_updates();
+        let Ok(Some(members)) = list::members(&agents.log, &verify) else {
+            return Ok(());
+        };
+        let Some(local) = members.trusts(&me) else {
+            return Ok(());
+        };
+        let Some(there) = members.trusts(member) else {
+            return Ok(());
+        };
+        if there.kind != SpaceMemberKind::Desktop {
             return Ok(());
         }
-        let mut s = lock(&self.state);
+        let proof = WorkOwner {
+            key: member.into(),
+            root: members.root().into(),
+            local: local.admission.clone(),
+            target: me,
+            admission: there.admission.clone(),
+        };
         let mut saved = s.saved.clone();
         let Some(grant) = saved.grants.iter_mut().find(|grant| {
             grant.device.public_key.as_deref() == Some(window)

@@ -745,15 +745,15 @@ async fn concurrent_epoch_one_conflict_reconciles_fail_closed_at_epoch_two() {
         list::SnapshotError::Conflict
     );
 
-    // Deterministic reconciler elects min(studio.id, mini.id) and produces epoch 2
-    // with fail-closed `comms: false`.
+    // Deterministic reconciler elects min(studio.id, mini.id). When the leader
+    // is offline, the follower reconciles immediately fail-closed (`comms: false`)
+    // instead of stalling behind a partitioned leader.
     let (leader, follower, leader_cand, follower_cand) =
         if studio.remote.status_desktop_id() < mini.remote.status_desktop_id() {
             (&studio, &mini, &mini_e1, &studio_e1)
         } else {
             (&mini, &studio, &studio_e1, &mini_e1)
         };
-    assert!(!follower.remote.accept_peer_snapshot(follower_cand).unwrap());
     assert!(leader.remote.accept_peer_snapshot(leader_cand).unwrap());
     let reconciled = leader.remote.current_snapshot().unwrap();
     assert_eq!(reconciled.epoch, 2);
@@ -761,6 +761,22 @@ async fn concurrent_epoch_one_conflict_reconciles_fail_closed_at_epoch_two() {
 
     assert!(follower.remote.accept_peer_snapshot(&reconciled).unwrap());
     assert_eq!(follower.remote.current_snapshot().unwrap(), reconciled);
+
+    // Offline follower facing an authentic conflict also reconciles fail-closed
+    // without waiting for an unreachable leader.
+    follower
+        .desk
+        .log
+        .append(
+            &crate::log::StreamId::Room,
+            &json!({"id": snap_id, "kind": list::SNAPSHOT_KIND, "snapshot": leader_cand, "ts": 2}),
+        )
+        .unwrap();
+    assert!(!follower.remote.accept_peer_snapshot(leader_cand).unwrap());
+    assert!(follower.remote.accept_peer_snapshot(follower_cand).unwrap());
+    let offline_reconciled = follower.remote.current_snapshot().unwrap();
+    assert_eq!(offline_reconciled.epoch, 2);
+    assert!(!offline_reconciled.comms);
 }
 
 #[tokio::test]
@@ -869,4 +885,128 @@ async fn migrate_legacy_comms_propagates_failure() {
     studio.remote.sign_identity.write(b"not-json").unwrap();
     let err = studio.remote.migrate_legacy_comms();
     assert!(err.is_err(), "expected migrate_legacy_comms to return Err");
+}
+
+#[tokio::test]
+async fn divergent_epoch_relay_seq_fork_converges_both_orders_with_comms_off_and_restart() {
+    for order_a_to_b_first in [true, false] {
+        let (a, space) = founded();
+        let b = desk_of(false);
+        let c = desk_of(true);
+        a.pair(&space, &b).unwrap();
+        a.pair(&space, &c).unwrap();
+        b.remote.merge_members(a.records()).unwrap();
+        c.remote.merge_members(a.records()).unwrap();
+
+        let base_snap = a.remote.ensure_snapshot().unwrap().unwrap();
+        assert!(b.remote.accept_peer_snapshot(&base_snap).unwrap());
+        assert!(c.remote.accept_peer_snapshot(&base_snap).unwrap());
+        fill_v1_to_cap(&a, &space.id);
+        fill_v1_to_cap(&b, &space.id);
+        let base_e = base_snap.epoch;
+        let base_s = base_snap.relay_seq;
+        assert!(base_snap.comms);
+
+        // Partition A from B & C:
+        // A toggles comms Off -> On -> Off => (E+3, S, Off).
+        a.remote.set_space_comms(false).unwrap();
+        a.remote.set_space_comms(true).unwrap();
+        a.remote.set_space_comms(false).unwrap();
+        let snap_a = a.remote.current_snapshot().unwrap();
+        assert_eq!(snap_a.epoch, base_e + 3);
+        assert_eq!(snap_a.relay_seq, base_s);
+        assert!(!snap_a.comms);
+
+        // B selects Relay => (E+1, S+1, On) and syncs to C.
+        let members_b = b.remote.list().unwrap();
+        let b_admission = members_b.trusts(&b.key()).unwrap().admission.clone();
+        let c_admission = members_b.trusts(&c.key()).unwrap().admission.clone();
+        let rev0 = b.remote.relay_choice().revision;
+        let mut offer = crate::contract::SpaceRelayOffer {
+            space: space.id,
+            root: members_b.root().to_string(),
+            seq: base_s + 1,
+            previous: rev0.clone(),
+            owner: b_admission,
+            desk_id: c.remote.status_desktop_id(),
+            key: c.key(),
+            admission: c_admission,
+            base: "https://relay.example.com".into(),
+            sig: String::new(),
+        };
+        let mut bytes = b"hotline-space-relay-offer-v1\0".to_vec();
+        bytes.extend(serde_json::to_vec(&offer).unwrap());
+        offer.sig = URL_SAFE_NO_PAD.encode(c.remote.signing_key().unwrap().sign(&bytes));
+        b.remote
+            .choose_relay(rev0.as_deref(), Some(&offer))
+            .unwrap();
+        let snap_b = b.remote.current_snapshot().unwrap();
+        assert_eq!(snap_b.epoch, base_e + 1);
+        assert_eq!(snap_b.relay_seq, base_s + 1);
+        assert_eq!(snap_b.relay.as_ref(), Some(&offer));
+        assert!(snap_b.comms);
+        assert!(c.remote.accept_peer_snapshot(&snap_b).unwrap());
+        assert!(c.desk.test_room().space_comms_on());
+
+        // Dominated rollback must stay Stale and never trigger reconciliation.
+        assert_eq!(
+            a.remote.accept_snapshot(&base_snap).unwrap_err(),
+            list::SnapshotError::Stale
+        );
+        assert!(!a.remote.accept_peer_snapshot(&base_snap).unwrap());
+        assert_eq!(a.remote.current_snapshot().unwrap(), snap_a);
+
+        // Deliver the fork in the chosen order; verify strict verify_snapshot reports Conflict.
+        let converged = if order_a_to_b_first {
+            assert_eq!(
+                b.remote.accept_snapshot(&snap_a).unwrap_err(),
+                list::SnapshotError::Conflict
+            );
+            assert!(b.remote.accept_peer_snapshot(&snap_a).unwrap());
+            let rec = b.remote.current_snapshot().unwrap();
+            assert!(a.remote.accept_peer_snapshot(&rec).unwrap());
+            assert!(c.remote.accept_peer_snapshot(&rec).unwrap());
+            rec
+        } else {
+            assert_eq!(
+                a.remote.accept_snapshot(&snap_b).unwrap_err(),
+                list::SnapshotError::Conflict
+            );
+            assert!(a.remote.accept_peer_snapshot(&snap_b).unwrap());
+            let rec = a.remote.current_snapshot().unwrap();
+            assert!(b.remote.accept_peer_snapshot(&rec).unwrap());
+            assert!(c.remote.accept_peer_snapshot(&rec).unwrap());
+            rec
+        };
+
+        assert!(
+            converged.epoch >= base_e + 4,
+            "order_a_to_b_first={order_a_to_b_first}: epoch {} < {}",
+            converged.epoch,
+            base_e + 4
+        );
+        assert_eq!(converged.relay_seq, base_s + 1);
+        assert_eq!(converged.relay, Some(offer));
+        assert!(!converged.comms);
+
+        for node in [&a, &b, &c] {
+            assert_eq!(node.remote.current_snapshot().unwrap(), converged);
+            assert!(
+                !node.desk.test_room().space_comms_on(),
+                "order_a_to_b_first={order_a_to_b_first}: comms must be refused"
+            );
+        }
+
+        // Simulated restart: reopen logs & Remote from disk on all 3 nodes.
+        for (node, server) in [(&a, false), (&b, false), (&c, true)] {
+            let re_desk =
+                Arc::new(Desk::open_with_store(node.root.path(), node.store.clone()).unwrap());
+            let re_remote = open(node.root.path(), &re_desk, node.store.clone(), server);
+            assert_eq!(re_remote.current_snapshot().unwrap(), converged);
+            assert!(
+                !re_desk.test_room().space_comms_on(),
+                "order_a_to_b_first={order_a_to_b_first}: comms must stay refused after restart"
+            );
+        }
+    }
 }

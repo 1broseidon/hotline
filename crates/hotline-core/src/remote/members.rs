@@ -745,7 +745,11 @@ impl Remote {
             lowest
         };
         let me_id = self.status_desktop_id();
-        if me_id != leader {
+        let leader_online = leader == me_id
+            || self
+                .link_registry()
+                .is_ok_and(|links| links.live_generation(leader).is_some());
+        if me_id != leader && leader_online {
             return Ok(false);
         }
         let v1_rows = list::snapshot_members(&members);
@@ -780,6 +784,7 @@ impl Remote {
         };
         let epoch = cur
             .epoch
+            .max(candidate.epoch)
             .checked_add(1)
             .ok_or("Space snapshot epoch overflowed.")?;
         let signed = self.sign_snapshot(SpaceSnapshot {

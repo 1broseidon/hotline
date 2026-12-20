@@ -5648,6 +5648,12 @@ that it is not ready (`backends.list` already hides the reason from it).
   session then restarts on the new agent at once, which ends the old agent's
   process, so a run whose agent ignores the cancel cannot hold the teammate.
   Nothing asks to confirm.
+- Until the restart, the session still up is the old agent's
+  (`SessionInfo.backendId` says which). The roster draws the teammate with
+  the agent its record names, that agent's models and settings, never the
+  old one's; a model the record's agent does not list is refused, and a
+  model picked meanwhile is kept for the new agent's start, never sent to
+  the old agent's session.
 - The new agent's saved session is withdrawn before it starts, so a teammate
   that goes A→B→A starts fresh on A, seeded from the chapter like any new
   session, and never reopens a stale session of A or reports it Restored.
@@ -5658,6 +5664,7 @@ that it is not ready (`backends.list` already hides the reason from it).
 | --- | --- |
 | An idle teammate moves at once; the agent's old session is withdrawn; nothing is cut short | `wire/tests/models.rs` `session_set_backend_moves_an_idle_teammate_and_withdraws_the_agents_old_session` |
 | A busy teammate's run is stopped as Stop stops it, said in one line, and it moves at once; a line said after goes to the new agent; Stop pressed meanwhile reaches the live run | `session/tests/switching.rs` `picking_another_agent_mid_turn_stops_the_run_and_moves_at_once`, `a_line_said_right_after_a_switch_mid_turn_is_answered_by_the_new_agent`, `stop_while_a_switch_is_on_its_way_stops_the_run_that_is_live`; `wire/tests/models.rs` `session_set_backend_moves_a_busy_teammate_at_once` |
+| A session still on the old agent offers the new agent's models, and an old agent's model is never sent to the new one | `wire/tests/models.rs` `a_session_still_on_the_old_agent_offers_the_new_agents_models`; `session/tests/switching.rs` `a_live_session_says_which_agent_it_runs_on` |
 | An agent not ready, or not there, is refused and nothing changes | `wire/tests/models.rs` `session_set_backend_refuses_an_agent_that_is_not_ready_or_not_there` |
 | A companion phone cannot move a teammate to another agent, and its hello does not offer it; the desk and the owner can | `wire/tests/seats.rs` `a_companion_may_not_move_a_teammate_to_another_agent`; `remote/tests/phone.rs` `the_owner_hello_says_what_kind_of_desk_and_which_version` |
 

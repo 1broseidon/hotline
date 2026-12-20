@@ -502,11 +502,29 @@ fn roster_entry(
 /// when no session reported them. A session that is up says its own, each
 /// other model with the levels the agent offers for it. Hotline Agent's
 /// choices are the desk's, which the window reads from the room.
+///
+/// A session still up on the agent the teammate is moving from is drawn as
+/// at rest on the agent its record names: its models, modes, settings and
+/// commands are the old agent's, and a model picked from them would be sent
+/// to the new one. Its state stays, so Stop still reaches the run.
 pub(super) fn offered(
     room: &Arc<dyn RoomHandle>,
     persona: &Persona,
     mut info: SessionInfo,
 ) -> SessionInfo {
+    if on_another_agent(persona, &info) {
+        info = SessionInfo {
+            state: info.state,
+            backend_id: info.backend_id,
+            error: info.error,
+            awaiting_subagents: info.awaiting_subagents,
+            quiet_inbox: info.quiet_inbox,
+            processes: info.processes,
+            browser: info.browser,
+            agent_switch: info.agent_switch,
+            ..crate::session::idle_info(&info.persona_id)
+        };
+    }
     if persona.backend_id == crate::driver::HOTLINE_BACKEND_ID {
         return info;
     }
@@ -571,6 +589,15 @@ pub(super) fn offered(
         info.current_model_id.as_deref(),
     );
     info
+}
+
+/// Whether the live session runs on another agent than the teammate's
+/// record names: a move to another agent is on its way.
+pub(super) fn on_another_agent(persona: &Persona, info: &SessionInfo) -> bool {
+    use crate::driver::acp::registry::canonical;
+    info.backend_id
+        .as_deref()
+        .is_some_and(|live| canonical(live) != canonical(&persona.backend_id))
 }
 
 /// The teammate's session as [`offered`] draws it, read afresh: what a

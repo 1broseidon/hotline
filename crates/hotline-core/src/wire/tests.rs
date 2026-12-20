@@ -41,6 +41,7 @@ fn idle(persona_id: &str) -> SessionInfo {
     SessionInfo {
         persona_id: persona_id.to_string(),
         state: SessionState::Idle,
+        backend_id: None,
         session_id: None,
         agent_name: None,
         agent_version: None,

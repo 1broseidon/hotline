@@ -17,6 +17,11 @@ use super::*;
 pub struct SessionInfo {
     pub persona_id: String,
     pub state: SessionState,
+    /// The agent the live session runs on; absent while none is up. While
+    /// a move to another agent is on its way the record already names the
+    /// new one, and this one's models, modes and settings are not its.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

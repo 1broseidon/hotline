@@ -367,10 +367,7 @@ async fn every_pair_of_agents_stops_the_run_and_moves_at_once() {
             assert_eq!(settled(&room).await, None, "{from} to {to}");
             until("up on the new agent", || {
                 room.info("ada").state == SessionState::Ready
-                    && agents
-                        .views()
-                        .last()
-                        .is_some_and(|view| view.backend_id == to)
+                    && room.info("ada").backend_id.as_deref() == Some(to)
             })
             .await;
             assert_eq!(
@@ -438,6 +435,26 @@ async fn stop_while_a_switch_is_on_its_way_stops_the_run_that_is_live() {
         "{:?}",
         notices(&room)
     );
+}
+
+/// While a switch is on its way the session still up is the old agent's:
+/// it says which agent that is, so nothing draws its models, modes or
+/// settings as the new agent's (`wire/roster.rs` `offered`).
+#[tokio::test]
+async fn a_live_session_says_which_agent_it_runs_on() {
+    let (room, _agents, _gate) = mid_turn("switch-says-agent").await;
+    assert_eq!(room.info("ada").backend_id.as_deref(), Some("hotline"));
+    let held = room.start_gate("ada").lock_owned().await;
+    let token = begin(&room, "codex-acp");
+    room.agent_switch_soon("ada", token).await.unwrap();
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+    assert_eq!(room.info("ada").backend_id.as_deref(), Some("hotline"));
+    drop(held);
+    settled(&room).await;
+    until("up on the new agent", || {
+        room.info("ada").backend_id.as_deref() == Some("codex-acp")
+    })
+    .await;
 }
 
 /// The review's edge: a record that cannot be put back is not said to have

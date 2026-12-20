@@ -3748,7 +3748,13 @@ export type SessionConfigCategory = "effort" | "fast" | "context";
 /**
  * Capabilities and options a live session reported, used to drive the UI.
  */
-export type SessionInfo = { personaId: string, state: SessionState, sessionId?: string, agentName?: string, agentVersion?: string, 
+export type SessionInfo = { personaId: string, state: SessionState, 
+/**
+ * The agent the live session runs on; absent while none is up. While
+ * a move to another agent is on its way the record already names the
+ * new one, and this one's models, modes and settings are not its.
+ */
+backendId?: string, sessionId?: string, agentName?: string, agentVersion?: string, 
 /**
  * Whether Hotline's transcript is showing history the agent no longer
  * remembers.

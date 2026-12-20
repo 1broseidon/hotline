@@ -255,6 +255,7 @@ impl Room {
                 },
             );
         }
+        info.backend_id = Some(persona.backend_id.clone());
         info.agent_name = Some(reported.agent_name);
         info.agent_version = reported.agent_version;
         info.session_id.clone_from(&reported.session_id);

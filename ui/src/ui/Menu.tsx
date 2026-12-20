@@ -1,4 +1,5 @@
 import {
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -9,12 +10,15 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon, ChevronDownIcon, UpDownIcon } from "../icons";
+import { motionMs } from "../motion";
 
 /**
  * The window's one popover: a pull-down's list, the overflow menu, a form's
  * choice. It hangs under its anchor, flips above when the window is short,
  * and is driven by the keyboard the way a native menu is — arrows, Home and
  * End, Enter, Escape, and typing a letter to jump. Click-away closes it.
+ * It grows from the corner nearest its key and shrinks back there, faster,
+ * as it closes (design.md, Motion: menus grow from their key).
  */
 
 export type MenuEntry =
@@ -35,12 +39,50 @@ export type MenuEntry =
 	| { kind: "heading"; text: string; icon?: ReactNode; detail?: string; card?: boolean }
 	| { kind: "rule" };
 
+/**
+ * The corner a menu grows from: the one nearest the key that opened it.
+ * Below its key it grows from its top edge and above it from its bottom,
+ * on whichever side the key's middle is nearer.
+ */
+export function menuOrigin(key: { top: number; left: number; width: number }, menu: { top: number; left: number; width: number }): string {
+	const middle = key.left + key.width / 2;
+	const side = Math.abs(middle - menu.left) <= Math.abs(menu.left + menu.width - middle) ? "left" : "right";
+	return `${menu.top < key.top ? "bottom" : "top"} ${side}`;
+}
+
+/**
+ * A menu's three states: shut, open, and closing, which keeps it on screen
+ * for the `--dur-press` it takes to shrink away. With no time to take
+ * (reduced motion, or no stylesheet) it shuts at once.
+ */
+function useMenuOpen() {
+	const [state, setState] = useState<"shut" | "open" | "closing">("shut");
+	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(timer.current), []);
+	const setOpen = useCallback((open: boolean) => {
+		clearTimeout(timer.current);
+		if (open) {
+			setState("open");
+			return;
+		}
+		const leave = motionMs("--dur-press");
+		if (leave <= 0) {
+			setState("shut");
+			return;
+		}
+		setState((was) => (was === "shut" ? "shut" : "closing"));
+		timer.current = setTimeout(() => setState((was) => (was === "closing" ? "shut" : was)), leave);
+	}, []);
+	return { open: state === "open", shown: state !== "shut", closing: state === "closing", setOpen };
+}
+
 function Menu({
 	anchor,
 	entries,
 	align = "start",
 	highlightChecked = false,
 	fit = false,
+	closing = false,
 	onClose,
 }: {
 	anchor: HTMLElement;
@@ -50,6 +92,8 @@ function Menu({
 	fit?: boolean;
 	/** Open on the checked item, the way a pull-down does; a menu of actions opens on nothing. */
 	highlightChecked?: boolean;
+	/** On its way out: shrinking toward its key, no longer taking the pointer. */
+	closing?: boolean;
 	onClose(): void;
 }) {
 	const root = useRef<HTMLDivElement>(null);
@@ -73,7 +117,8 @@ function Menu({
 			const top = above ? Math.max(8, at.top - 4 - height) : at.bottom + 4;
 			let left = align === "end" ? at.right - width : at.left;
 			left = Math.min(Math.max(8, left), window.innerWidth - width - 8);
-			if (top !== style.top || left !== style.left) setStyle({ ...style, top, left });
+			const transformOrigin = menuOrigin(at, { top, left, width });
+			if (top !== style.top || left !== style.left || transformOrigin !== style.transformOrigin) setStyle({ ...style, top, left, transformOrigin });
 			return;
 		}
 		const height = el.offsetHeight;
@@ -91,7 +136,7 @@ function Menu({
 		const width = Math.max(el.offsetWidth, fit ? at.width : 0);
 		let left = align === "end" ? at.right - width : at.left;
 		left = Math.min(Math.max(8, left), window.innerWidth - width - 8);
-		setStyle({ top, left, width, maxHeight });
+		setStyle({ top, left, width, maxHeight, transformOrigin: menuOrigin(at, { top, left, width }) });
 	});
 
 	// Focus once the menu is placed: it opens hidden until it is measured,
@@ -107,6 +152,18 @@ function Menu({
 	 * the anchor every time the list behind the menu moved, and the menu's keys stopped working. */
 	const close = useRef(onClose);
 	close.current = onClose;
+	/* Focus goes back to the key as the menu starts to leave, not when it is gone: by then a
+	 * press elsewhere may have put it somewhere the person chose. */
+	const returned = useRef(false);
+	useLayoutEffect(() => {
+		if (!closing) {
+			returned.current = false;
+			return;
+		}
+		if (returned.current) return;
+		returned.current = true;
+		anchor.focus({ preventScroll: true });
+	}, [closing, anchor]);
 	useEffect(() => {
 		const onClose = () => close.current();
 		const away = (event: MouseEvent) => {
@@ -122,7 +179,7 @@ function Menu({
 			document.removeEventListener("mousedown", away, true);
 			window.removeEventListener("resize", resize);
 			window.removeEventListener("blur", resize);
-			anchor.focus({ preventScroll: true });
+			if (!returned.current) anchor.focus({ preventScroll: true });
 		};
 	}, [anchor]);
 
@@ -195,6 +252,7 @@ function Menu({
 			role="menu"
 			tabIndex={-1}
 			className="menu"
+			data-closing={closing || undefined}
 			style={style}
 			onKeyDown={onKey}
 			onMouseLeave={() => setActive(-1)}
@@ -276,7 +334,7 @@ export function Picker({
 	onChange(id: string): void;
 }) {
 	const button = useRef<HTMLButtonElement>(null);
-	const [open, setOpen] = useState(false);
+	const { open, shown, closing, setOpen } = useMenuOpen();
 	const current = choices.find((one) => one.id === value);
 	const text = current?.name ?? (value !== "" ? value : placeholder);
 
@@ -312,15 +370,15 @@ export function Picker({
 				// The tooltip names the choice while the menu is shut; open, it
 				// would sit over the menu's first item and hide it.
 				title={open ? undefined : (current?.name ?? text)}
-				onClick={() => setOpen((was) => !was)}
+				onClick={() => setOpen(!open)}
 			>
 				<span className="picker-label" style={current === undefined && value === "" ? { color: "var(--ink-3)" } : undefined}>
 					{text}
 				</span>
 				{updown ? <UpDownIcon className="picker-chevron" /> : <ChevronDownIcon className="picker-chevron" />}
 			</button>
-			{open && button.current && (
-				<Menu anchor={button.current} entries={entries} highlightChecked onClose={() => setOpen(false)} />
+			{shown && button.current && (
+				<Menu anchor={button.current} entries={entries} highlightChecked closing={closing} onClose={() => setOpen(false)} />
 			)}
 		</>
 	);
@@ -352,7 +410,7 @@ export function MenuButton({
 	children: ReactNode;
 }) {
 	const button = useRef<HTMLButtonElement>(null);
-	const [open, setOpen] = useState(false);
+	const { open, shown, closing, setOpen } = useMenuOpen();
 	useEffect(() => {
 		onOpenChange?.(open);
 	}, [open, onOpenChange]);
@@ -367,12 +425,12 @@ export function MenuButton({
 				aria-haspopup="menu"
 				aria-expanded={open}
 				aria-pressed={pressed}
-				onClick={() => setOpen((was) => !was)}
+				onClick={() => setOpen(!open)}
 			>
 				{children}
 			</button>
-			{open && button.current && (
-				<Menu anchor={button.current} entries={entries} align={align} fit={fit} onClose={() => setOpen(false)} />
+			{shown && button.current && (
+				<Menu anchor={button.current} entries={entries} align={align} fit={fit} closing={closing} onClose={() => setOpen(false)} />
 			)}
 		</>
 	);

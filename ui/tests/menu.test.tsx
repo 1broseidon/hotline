@@ -55,3 +55,43 @@ describe("a dropdown's tooltip", () => {
 		expect(trigger.hasAttribute("title")).toBe(false);
 	});
 });
+
+describe("a menu grows from its key (design.md, Motion: menus grow from their key)", () => {
+	test("from the corner nearest the key: the top edge below it, the bottom edge above it, on the side of the key's middle", async () => {
+		const { menuOrigin } = await import("../src/ui/Menu");
+		// A pull-down under its key, on the key's left edge.
+		expect(menuOrigin({ top: 100, left: 40, width: 120 }, { top: 132, left: 40, width: 200 })).toBe("top left");
+		// The overflow key at a band's right end, its menu hanging right-aligned under it.
+		expect(menuOrigin({ top: 10, left: 572, width: 28 }, { top: 42, left: 400, width: 200 })).toBe("top right");
+		// The composer's model chip near the window's foot: the menu stands above it, from its bottom.
+		expect(menuOrigin({ top: 700, left: 16, width: 90 }, { top: 560, left: 16, width: 220 })).toBe("bottom left");
+		expect(menuOrigin({ top: 700, left: 500, width: 28 }, { top: 560, left: 328, width: 200 })).toBe("bottom right");
+	});
+
+	test("the menu is placed with that origin, and closing keeps it for the time it takes to shrink, giving focus back to its key at once", async () => {
+		document.documentElement.style.setProperty("--dur-press", "30ms");
+		const { MenuButton } = await import("../src/ui/Menu");
+		await act(async () => {
+			root.render(
+				<MenuButton entries={[{ kind: "item", id: "rename", text: "Rename", onSelect: () => {} }]} className="control" label="More">
+					…
+				</MenuButton>,
+			);
+		});
+		const key = container.querySelector<HTMLButtonElement>('[aria-label="More"]')!;
+		// A key at the window's foot, so the menu stands above it.
+		const foot = window.innerHeight;
+		key.getBoundingClientRect = () => ({ left: 40, right: 68, top: foot - 32, bottom: foot - 4, width: 28, height: 28, x: 40, y: foot - 32 }) as DOMRect;
+		await act(async () => key.click());
+		const menu = document.querySelector<HTMLElement>(".menu")!;
+		expect(menu.style.transformOrigin).toBe("bottom left");
+		expect(menu.hasAttribute("data-closing")).toBe(false);
+		await act(async () => key.click());
+		expect(key.getAttribute("aria-expanded")).toBe("false");
+		expect(document.querySelector(".menu")?.hasAttribute("data-closing")).toBe(true);
+		expect(document.activeElement).toBe(key);
+		await act(async () => new Promise((done) => setTimeout(done, 60)));
+		expect(document.querySelector(".menu")).toBeNull();
+		document.documentElement.style.removeProperty("--dur-press");
+	});
+});

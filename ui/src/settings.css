@@ -434,11 +434,13 @@
 	.set-row-detail[data-tone="warn"] {
 		color: var(--warn-ink);
 	}
-	/* Numbers in a detail line are the instrument face. */
+	/* Numbers, dates and versions speak the page's one voice: the sans,
+	 * with figures of one width so a column of them lines up. Only what
+	 * is typed as code (a secret's name, a model's id, a pairing code)
+	 * keeps the instrument face. */
 	.set-row-detail .set-mono,
 	.set-mono {
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
+		font-family: inherit;
 		letter-spacing: 0;
 		font-variant-numeric: tabular-nums;
 	}
@@ -469,8 +471,7 @@
 		color: var(--ink-2);
 	}
 	.set-value[data-mono] {
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
 	}
 	.set-value[data-tone="quiet"] {
 		color: var(--ink-3);
@@ -926,7 +927,6 @@
 		padding: 0 calc(6px - var(--hairline));
 		border: var(--hairline) solid var(--line-strong);
 		border-radius: var(--radius-control);
-		font-family: var(--font-mono);
 		font-size: var(--text-md);
 		font-variant-numeric: tabular-nums;
 		text-align: center;
@@ -967,10 +967,9 @@
 		border: var(--hairline) solid var(--line-strong);
 		border-radius: var(--radius-chip);
 		background: var(--well);
-		font-family: var(--font-mono);
 		font-size: var(--text-sm);
 		line-height: 1;
-		letter-spacing: 0.04em;
+		font-variant-numeric: tabular-nums;
 		color: var(--ink);
 	}
 	.set-keycap[data-off] {
@@ -1681,11 +1680,12 @@
 }
 
 @layer components {
+	/* The app's own head on About: its mark on the text edge, as every row's words are. */
 	.set-about {
 		display: flex;
 		align-items: center;
 		gap: 16px;
-		padding: 0 0 8px;
+		padding: 0 var(--set-pad) 8px;
 	}
 	.set-about + .set-group {
 		margin-top: 28px;

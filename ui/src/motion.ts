@@ -1,8 +1,8 @@
 /**
  * The motion tokens (tokens.css) as numbers, for the few transitions whose
- * end a script has to wait for: a held key acting, a menu leaving. The
- * stylesheet is the one place the times are written; this reads them, so a
- * script and the CSS it waits on cannot disagree.
+ * end a script has to wait for: a held key acting, a menu or a key leaving.
+ * The stylesheet is the one place the times are written; this reads them, so
+ * a script and the CSS it waits on cannot disagree.
  */
 
 /** Whether the person asked the system for less motion. */

@@ -2854,56 +2854,86 @@
 		background: var(--fill-hover);
 		color: var(--ink);
 	}
-	/* The send key is a thing that arrives with the first character, not a
-	 * thing that waits greyed out for it. It is not rendered while the field
-	 * is empty, so it holds no space beside the mic. */
-	.composer-send {
+	/* The keys right of the field stand in two places (Composer.tsx KeyPlace;
+	 * design.md, Motion: keys change in place): the inner one Stop, Dictate
+	 * or closed, the outer one Send, Call or closed. A key never travels
+	 * between them. A change of key crosses the fill and the glyph on the one
+	 * element; a place that opens grows from nothing to a key and its gap, the
+	 * key growing in from half, and the field gives up that width, all in the
+	 * same 130ms, and a place that closes does the same backwards. The key
+	 * stands where it will rest from the first frame, against the place
+	 * outside it, so only the field moves. A closed place costs nothing: no
+	 * width, and its gap taken back. */
+	.composer-place {
+		display: flex;
+		width: 0;
+		height: 28px;
+		flex-shrink: 0;
+		justify-content: flex-end;
+		margin-left: -2px;
+		transition: width var(--dur-open) var(--ease-out);
+	}
+	.composer-place[data-open] {
+		width: 30px;
+	}
+	.composer-place > .composer-key {
 		position: relative;
-		background: var(--accent);
-		color: var(--on-accent);
-		animation: composer-send-arrive var(--dur-press) var(--ease-out);
 		transition:
 			background-color var(--dur-open) var(--ease-out),
 			color var(--dur-open) var(--ease-out),
 			opacity var(--dur-press) var(--ease-out),
 			transform var(--dur-press) var(--ease-out);
 	}
-	/* While a run goes the send key is its Stop key (design.md, Motion: Send
-	 * becomes Stop): the raised plane, the arrow shrinking away as the square
-	 * arrives, and back the same way when the run ends. No progress of its
-	 * own: the teammate's mark shows the work. */
-	.composer-send > .send-glyph {
+	.composer-place[data-open][data-arrives] > .composer-key {
+		animation: key-grow var(--dur-open) var(--ease-out);
+	}
+	.composer-place:not([data-open]) > .composer-key {
+		opacity: 0;
+		transform: scale(0.5);
+		transition-duration: var(--dur-open);
+	}
+	.composer-place .key-glyph {
 		position: absolute;
 		inset: 0;
-		margin: auto;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		opacity: 0;
+		transform: scale(0.5);
 		transition:
 			opacity var(--dur-open) var(--ease-out),
 			transform var(--dur-open) var(--ease-out);
 	}
-	.composer-send > .send-square {
-		opacity: 0;
-		transform: scale(0.5);
-	}
-	.composer-send[data-run] {
-		background: var(--raised);
-		color: var(--ink);
-	}
-	.composer-send[data-run]:hover {
-		background: var(--pressed);
-	}
-	.composer-send[data-run] > .send-arrow {
-		opacity: 0;
-		transform: scale(0.5);
-	}
-	.composer-send[data-run] > .send-square {
+	.composer-key[data-key="send"] > .key-arrow,
+	.composer-key[data-key="call"] > .key-voice,
+	.composer-key[data-key="hangup"] > .key-voice,
+	.composer-key[data-key="stop"] > .key-stop,
+	.composer-key[data-key="dictate"] > .key-mic,
+	.composer-key[data-key="dictating"] > .key-meter {
 		opacity: 1;
 		transform: none;
 	}
-	@keyframes composer-send-arrive {
+	/* The meter is drawn only while it listens, so it grows in as the mic leaves. */
+	.composer-place .key-meter {
+		animation: key-grow var(--dur-open) var(--ease-out);
+	}
+	@keyframes key-grow {
 		from {
 			opacity: 0;
-			transform: scale(0.6);
+			transform: scale(0.5);
 		}
+	}
+	.composer-send {
+		background: var(--accent);
+		color: var(--on-accent);
+	}
+	/* Stop is the quiet raised plane: the teammate's mark shows the work, so the key shows none. */
+	.composer-stop {
+		background: var(--raised);
+		color: var(--ink);
+	}
+	.composer-stop:hover {
+		background: var(--pressed);
 	}
 	.composer-send:hover {
 		background: var(--accent-hover);
@@ -2916,13 +2946,12 @@
 		background: var(--fill-hover);
 		color: var(--ink);
 	}
-	/* The call key is a soundwave in a solid ink circle (Composer.tsx
-	 * CallKey), Send's size so the pill never changes height: it outweighs
-	 * the mic beside it without the accent, which is Send's at rest. On a
+	/* The call key is a soundwave in a solid ink circle (Composer.tsx, the
+	 * outer key place), Send's size so the pill never changes height: it
+	 * outweighs the mic beside it without the accent, which is Send's at rest. On a
 	 * call it holds steady in the accent, the call's on-state (dim while
 	 * held), and pointing at it shows the red hang-up it then is. */
 	.composer-call {
-		position: relative;
 		background: var(--ink);
 		color: var(--canvas);
 	}
@@ -8262,7 +8291,9 @@
 	.search-panel,
 	.row-lit,
 	.avatar-ring,
-	.avatar-shut {
+	.avatar-shut,
+	.composer-place > .composer-key,
+	.composer-place .key-meter {
 		animation: none;
 	}
 	.voice-meter[data-state="finishing"] .voice-meter-bar {

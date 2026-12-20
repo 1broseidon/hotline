@@ -23,12 +23,13 @@ import {
 	useDictationAvailable,
 } from "../voice/dictation";
 import { useDeskModelOffer } from "../voice/desk";
+import { motionMs } from "../motion";
 import { setHearOnThisMac } from "../voice/hearing";
 
 /** The field stops growing here, and scrolls from then on. */
 const MAX_HEIGHT = 220;
 
-/** How long the send key stands as Stop on a send alone, waiting for the session to say it works. */
+/** How long Stop stands on a send alone, waiting for the session to say it works. */
 const STARTS_WITHIN_MS = 2000;
 
 /** A session that is started on the way, before what was typed is said. */
@@ -45,9 +46,9 @@ export function isDown(state: SessionState): boolean {
  * asks the person to know the difference. An empty field offers voice:
  * dictation where this Mac or the desk hears speech itself, the words
  * landing in the field to be read and sent by hand, and a call elsewhere. Words or files
- * replace it with Send. While the teammate works, the send key is its Stop
- * key (useRunKey); words typed then make it Send again, so a correction
- * never needs an interruption first. Attach is the
+ * replace it with Send. The keys stand in two places (KeyPlace): the inner
+ * one is Stop while the teammate works, so a correction typed then never
+ * needs an interruption first. Attach is the
  * plus at the left end. A reply being composed is a one-line quote at the
  * head of the pill, and chips there are files picked, dropped or pasted,
  * never a path typed or pasted into it as words. Escape gives up a dictation
@@ -187,8 +188,10 @@ export function Composer({
 	// A call to someone else (the desk, another teammate) holds the line: the key waits, disabled.
 	const call = !hasDraft && onCall !== undefined && !hangUp;
 	const lineBusy = callLive && !hangUp ? `On a call with ${live?.target?.name ?? "the desk"}` : undefined;
-	// The send key is Stop while a run goes and nothing is typed; words typed make it Send again.
-	const stopping = run.running && !hasDraft;
+	// The two places right of the field (design.md, Motion: keys change in
+	// place), both read from this one render, so a send changes them together.
+	const inner = usePlace<InnerKey>(dictating ? "dictating" : run.running ? "stop" : mic ? "dictate" : null);
+	const outer = usePlace<OuterKey>(hangUp ? "hangup" : call ? "call" : hasDraft && !dictating ? "send" : null);
 	useEffect(() => { onDraftChange?.(hasContent); }, [hasContent, onDraftChange]);
 
 	// What was heard stays in the field when a call takes the microphone,
@@ -493,73 +496,74 @@ export function Composer({
 							</p>
 						)}
 					</div>
-					{dictating ? (
+					<KeyPlace place={inner}>
 						<button
 							type="button"
-							className="composer-key composer-send composer-dictating"
-							title={heard.phase === "starting" ? "Stop (Esc)" : withKeys("Stop dictating", dictateKeys)}
-							aria-label={heard.phase === "starting" ? "Stop" : "Stop dictating"}
-							data-shown="true"
-							disabled={heard.phase === "finishing"}
-							onPointerDown={pressKey}
-							// A pointer acted on the way down; this is the keyboard's Enter or Space.
+							className={`composer-key ${inner.shown === "stop" ? "composer-stop" : inner.shown === "dictate" ? "composer-mic" : "composer-dictating"}`}
+							data-key={inner.shown}
+							inert={inner.leaving}
+							title={
+								inner.shown === "stop"
+									? "Interrupt (Esc)"
+									: inner.shown === "dictate"
+										? withKeys("Dictate", dictateKeys)
+										: heard.phase === "starting"
+											? "Stop (Esc)"
+											: withKeys("Stop dictating", dictateKeys)
+							}
+							aria-label={inner.shown === "stop" ? "Interrupt" : inner.shown === "dictate" ? "Dictate" : heard.phase === "starting" ? "Stop" : "Stop dictating"}
+							disabled={inner.shown === "dictating" && heard.phase === "finishing"}
+							// Dictation starts and stops on the way down; a pointer's click after it does nothing more.
+							onPointerDown={inner.shown === "stop" ? undefined : pressKey}
 							onClick={(event) => {
-								if (event.detail === 0) dictation.toggle();
+								if (inner.shown === "stop") {
+									run.stop();
+									onCancel();
+								} else if (event.detail === 0) dictation.toggle();
 							}}
 						>
-							<VoiceMeter
-								source={dictation.watchLevel}
-								state={heard.phase === "listening" ? "listening" : heard.phase === "finishing" ? "finishing" : "waiting"}
-							/>
-							<StopIcon className="composer-dictating-stop" />
-						</button>
-					) : (
-						mic && (
-							<button
-								type="button"
-								className="composer-key composer-mic"
-								title={withKeys("Dictate", dictateKeys)}
-								aria-label="Dictate"
-								onPointerDown={pressKey}
-								// A pointer acted on the way down; this is the keyboard's Enter or Space.
-								onClick={(event) => {
-									if (event.detail === 0) dictation.toggle();
-								}}
-							>
+							<span className="key-glyph key-stop">
+								<StopKeyIcon />
+							</span>
+							<span className="key-glyph key-mic">
 								<MicIcon />
-							</button>
-						)
-					)}
-					{(hangUp || call) && (
-						<CallKey
-							name={name}
-							onCall={hangUp}
-							busy={lineBusy}
-							held={callSnapshot.phase === "held"}
-							onPress={hangUp ? onHangUp : onCall}
-						/>
-					)}
-					{(stopping || (hasDraft && !dictating && !hangUp)) && (
+							</span>
+							{inner.shown === "dictating" && (
+								<span className="key-glyph key-meter">
+									<VoiceMeter
+										source={dictation.watchLevel}
+										state={heard.phase === "listening" ? "listening" : heard.phase === "finishing" ? "finishing" : "waiting"}
+									/>
+									<StopIcon className="composer-dictating-stop" />
+								</span>
+							)}
+						</button>
+					</KeyPlace>
+					<KeyPlace place={outer}>
+						{/* The call key is a soundwave in a solid ink circle, the way voice apps
+						    mark talking as against dictating. On a call to this teammate it holds
+						    steady in the accent, dim while held; pointing at it then shows the red
+						    hang-up it is. */}
 						<button
 							type="button"
-							className="composer-key composer-send"
-							data-run={stopping || undefined}
-							title={stopping ? "Interrupt (Esc)" : "Send (Enter)"}
-							aria-label={stopping ? "Interrupt" : "Send"}
-							disabled={!stopping && !hasContent}
-							onClick={
-								stopping
-									? () => {
-											run.stop();
-											onCancel();
-										}
-									: submit
-							}
+							className={`composer-key ${outer.shown === "send" ? "composer-send" : "composer-call"}`}
+							data-key={outer.shown}
+							data-call={outer.shown === "hangup" ? (callSnapshot.phase === "held" ? "held" : "live") : undefined}
+							inert={outer.leaving}
+							disabled={!outer.leaving && (outer.shown === "send" ? !hasContent : outer.shown === "call" && lineBusy !== undefined)}
+							title={outer.shown === "send" ? "Send (Enter)" : outer.shown === "hangup" ? `End the call with ${name}` : (lineBusy ?? `Call ${name}`)}
+							aria-label={outer.shown === "send" ? "Send" : outer.shown === "hangup" ? "End the call" : `Call ${name}`}
+							onClick={outer.shown === "send" ? submit : outer.shown === "hangup" ? onHangUp : onCall}
 						>
-							<ArrowUpIcon className="send-glyph send-arrow" />
-							<StopKeyIcon className="send-glyph send-square" />
+							<span className="key-glyph key-arrow">
+								<ArrowUpIcon />
+							</span>
+							<span className="key-glyph key-voice">
+								<VoiceIcon />
+							</span>
+							{outer.shown === "hangup" && <HangUpIcon className="composer-call-end" />}
 						</button>
-					)}
+					</KeyPlace>
 				</div>
 			</div>
 		</div>
@@ -567,11 +571,11 @@ export function Composer({
 }
 
 /**
- * The send key's run (design.md, Motion: Send becomes Stop). It is Stop
- * from the moment a message is sent until the session says the run is
- * over; a refused Stop leaves it Stop, since the run goes on. The key shows
- * no progress of its own: the teammate's mark shows the work. Another
- * conversation in the same composer starts with none of this.
+ * Whether a run goes, as far as the Stop key is concerned. It is from the
+ * moment a message is sent, so Stop opens on the same frame as the send,
+ * until the session says the run is over; a refused Stop leaves it going,
+ * since the run goes on. Another conversation in the same composer starts
+ * with none of this.
  */
 function useRunKey(working: boolean, personaId: string) {
 	const [sent, setSent] = useState(false);
@@ -605,41 +609,46 @@ function useRunKey(working: boolean, personaId: string) {
 	};
 }
 
-/** The call key's bars: where each sits, its height at rest, and how far the voice moves it. */
+type InnerKey = "stop" | "dictate" | "dictating";
+type OuterKey = "send" | "call" | "hangup";
+
 /**
- * The call key is a soundwave in a solid ink circle, the way voice apps mark
- * talking as against dictating. On a call to this teammate it holds steady
- * in the accent, the call's own on-state, dim while held; the voice moves on
- * the call card instead. Pointing at it then shows the red hang-up it is.
+ * What a key place holds: the key it is now, or, for the 130ms its place
+ * takes to close, the key it was, so that key shrinks away with its place
+ * instead of vanishing from it. A place that has been closed opens with its
+ * key growing in; one that stands open from the first paint does not.
  */
-function CallKey({
-	name,
-	onCall,
-	busy,
-	held,
-	onPress,
-}: {
-	name: string;
-	/** A call to this teammate is on. */
-	onCall: boolean;
-	/** Why the key waits: a call to someone else holds the line. */
-	busy: string | undefined;
-	held: boolean;
-	onPress: (() => void) | undefined;
-}) {
+function usePlace<K extends string>(kind: K | null): { kind: K | null; shown: K | null; leaving: boolean; arrives: boolean } {
+	const [last, setLast] = useState(kind);
+	const [wasClosed, setWasClosed] = useState(kind === null);
+	if (kind !== null && kind !== last) setLast(kind);
+	if (kind === null && !wasClosed) setWasClosed(true);
+	useEffect(() => {
+		if (kind !== null || last === null) return;
+		// Under reduced motion the place closes at once, and so does its key.
+		const closing = motionMs("--dur-open");
+		if (closing === 0) {
+			setLast(null);
+			return;
+		}
+		const wait = setTimeout(() => setLast(null), closing);
+		return () => clearTimeout(wait);
+	}, [kind, last]);
+	return { kind, shown: kind ?? last, leaving: kind === null && last !== null, arrives: wasClosed };
+}
+
+/**
+ * One of the composer's two places right of the field (design.md, Motion:
+ * keys change in place). A key never travels between them: a change of key
+ * is the fill and the glyph crossing on the one element, and a place that
+ * opens or closes takes its width from the field, or gives it back, in the
+ * same 130ms.
+ */
+function KeyPlace({ place, children }: { place: { kind: string | null; shown: string | null; arrives: boolean }; children: ReactNode }) {
 	return (
-		<button
-			type="button"
-			className="composer-key composer-call"
-			data-call={onCall ? (held ? "held" : "live") : undefined}
-			disabled={busy !== undefined}
-			title={onCall ? `End the call with ${name}` : (busy ?? `Call ${name}`)}
-			aria-label={onCall ? "End the call" : `Call ${name}`}
-			onClick={onPress}
-		>
-			<VoiceIcon />
-			{onCall && <HangUpIcon className="composer-call-end" />}
-		</button>
+		<span className="composer-place" data-open={place.kind !== null || undefined} data-arrives={place.arrives || undefined}>
+			{place.shown !== null && children}
+		</span>
 	);
 }
 

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useState } from "react";
 import type { GrantPlace, Persona, SecretGrant, SecretService, SecretUse, SharedSecret, SharedSecretKind, UsedWith, VariableUse } from "../generated/contract";
 import { Picker } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
@@ -341,27 +341,27 @@ export function SecretsSection({
 	const opened = stored?.find((one) => one.name === open);
 
 	if (adding !== null) {
+		const kindRow = (
+			<FormRow label="Kind">
+				<Segmented
+					value={adding === "login" ? "login" : "variable"}
+					choices={[
+						{ id: "variable", name: "Variable", title: "Environment variable" },
+						{ id: "login", name: "Login", title: "Username and password" },
+					]}
+					label="Kind of secret"
+					disabled={busy}
+					onChange={(kind) => setAdding(kind as SharedSecretKind)}
+				/>
+			</FormRow>
+		);
 		return (
 			<SettingsPage title="Add a secret" back={back} scope={where}>
-				<Group title="Secret">
-					<FormRow label="Kind">
-						<Segmented
-							value={adding === "login" ? "login" : "variable"}
-							choices={[
-								{ id: "variable", name: "Variable", title: "Environment variable" },
-								{ id: "login", name: "Login", title: "Username and password" },
-							]}
-							label="Kind of secret"
-							disabled={busy}
-							onChange={(kind) => setAdding(kind as SharedSecretKind)}
-						/>
-					</FormRow>
-					{adding === "login" ? (
-						<LoginForm key="login" busy={busy} onStore={storeLogin} onCancel={close} />
-					) : (
-						<VariableForm key="variable" services={services} busy={busy} onStore={storeVariable} onCancel={close} />
-					)}
-				</Group>
+				{adding === "login" ? (
+					<LoginForm key="login" title="Secret" lead={kindRow} busy={busy} onStore={storeLogin} onCancel={close} />
+				) : (
+					<VariableForm key="variable" title="Secret" lead={kindRow} services={services} busy={busy} onStore={storeVariable} onCancel={close} />
+				)}
 				{refusal !== null && <Refusal {...refusal} />}
 			</SettingsPage>
 		);
@@ -372,13 +372,11 @@ export function SecretsSection({
 		if (editing === opened.name && opened.kind !== "passkey") {
 			return (
 				<SettingsPage title="Replace" back={toSecret} scope={where}>
-					<Group title={opened.kind === "login" ? "Login" : "Value"}>
-						{opened.kind === "login" ? (
-							<LoginForm name={opened.name} usage={opened.use} sites={opened.sites ?? []} username={opened.username ?? ""} busy={busy} onStore={storeLogin} onCancel={close} />
-						) : (
-							<VariableForm name={opened.name} services={services} busy={busy} onStore={storeVariable} onCancel={close} />
-						)}
-					</Group>
+					{opened.kind === "login" ? (
+						<LoginForm title="Login" name={opened.name} usage={opened.use} sites={opened.sites ?? []} username={opened.username ?? ""} busy={busy} onStore={storeLogin} onCancel={close} />
+					) : (
+						<VariableForm title="Value" name={opened.name} services={services} busy={busy} onStore={storeVariable} onCancel={close} />
+					)}
 					{refusal !== null && <Refusal {...refusal} />}
 				</SettingsPage>
 			);
@@ -386,9 +384,7 @@ export function SecretsSection({
 		if (using === opened.name) {
 			return (
 				<SettingsPage title="Used with" back={toSecret} scope={where}>
-					<Group title="Service">
-						<UsedWithForm secret={opened} services={services} busy={busy} onSave={(usedWith) => void changeUsedWith(opened.name, usedWith)} onCancel={close} />
-					</Group>
+					<UsedWithForm title="Service" secret={opened} services={services} busy={busy} onSave={(usedWith) => void changeUsedWith(opened.name, usedWith)} onCancel={close} />
 					{refusal !== null && <Refusal {...refusal} />}
 				</SettingsPage>
 			);
@@ -534,12 +530,16 @@ function SecretFoot({ note, busy, ready, label, onCancel, onSubmit }: { note: st
 
 /** A variable: a name, unless replacing, and a value that is typed once and never read back. */
 function VariableForm({
+	title,
+	lead,
 	name: fixed,
 	services,
 	busy,
 	onStore,
 	onCancel,
 }: {
+	title: string;
+	lead?: ReactNode;
 	name?: string;
 	services: readonly SecretService[];
 	busy: boolean;
@@ -565,54 +565,57 @@ function VariableForm({
 
 	return (
 		<>
-			{fixed === undefined && (
-				<FormRow label="Name" htmlFor="secret-name">
+			<Group title={title}>
+				{lead}
+				{fixed === undefined && (
+					<FormRow label="Name" htmlFor="secret-name">
+						<input
+							id="secret-name"
+							className="field font-mono text-sm"
+							placeholder="MY_SERVICE_KEY"
+							autoComplete="off"
+							// biome-ignore lint/a11y/noAutofocus: the form opens on a press of Add a secret, and the name comes first.
+							autoFocus
+							spellCheck={false}
+							value={name}
+							onChange={(event) => setName(event.target.value.toUpperCase())}
+						/>
+					</FormRow>
+				)}
+				<FormRow wide label={fixed === undefined ? "Value" : `New value`} htmlFor="secret-value">
 					<input
-						id="secret-name"
-						className="field font-mono text-sm"
-						placeholder="MY_SERVICE_KEY"
-						autoComplete="off"
-						// biome-ignore lint/a11y/noAutofocus: the form opens on a press of Add a secret, and the name comes first.
-						autoFocus
+						id="secret-value"
+						type="password"
+						className="field text-sm"
+						autoComplete="new-password"
+						// biome-ignore lint/a11y/noAutofocus: on a press of Replace the name is fixed, so the new value is the field to type in.
+						autoFocus={fixed !== undefined}
 						spellCheck={false}
-						value={name}
-						onChange={(event) => setName(event.target.value.toUpperCase())}
+						placeholder="At least eight characters"
+						value={value}
+						onChange={(event) => typed(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key !== "Enter") return;
+							event.preventDefault();
+							submit();
+						}}
 					/>
 				</FormRow>
-			)}
-			<FormRow wide label={fixed === undefined ? "Value" : `New value`} htmlFor="secret-value">
-				<input
-					id="secret-value"
-					type="password"
-					className="field text-sm"
-					autoComplete="new-password"
-					// biome-ignore lint/a11y/noAutofocus: on a press of Replace the name is fixed, so the new value is the field to type in.
-					autoFocus={fixed !== undefined}
-					spellCheck={false}
-					placeholder="At least eight characters"
-					value={value}
-					onChange={(event) => typed(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key !== "Enter") return;
-						event.preventDefault();
-						submit();
-					}}
-				/>
-			</FormRow>
-			{fixed === undefined && (
-				<UsedWithRow
-					services={services}
-					choice={choice}
-					host={host}
-					suggested={!picked}
-					busy={busy}
-					onChoice={(next) => {
-						setPicked(true);
-						setChoice(next);
-					}}
-					onHost={setHost}
-				/>
-			)}
+				{fixed === undefined && (
+					<UsedWithRow
+						services={services}
+						choice={choice}
+						host={host}
+						suggested={!picked}
+						busy={busy}
+						onChoice={(next) => {
+							setPicked(true);
+							setChoice(next);
+						}}
+						onHost={setHost}
+					/>
+				)}
+			</Group>
 			<SecretFoot note="Not shown again" busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
 		</>
 	);
@@ -620,12 +623,14 @@ function VariableForm({
 
 /** A stored key's "Used with", changed without its value typed again. */
 function UsedWithForm({
+	title,
 	secret,
 	services,
 	busy,
 	onSave,
 	onCancel,
 }: {
+	title: string;
 	secret: SharedSecret;
 	services: readonly SecretService[];
 	busy: boolean;
@@ -639,7 +644,9 @@ function UsedWithForm({
 	const ready = choice !== "other" || host.trim() !== "";
 	return (
 		<>
-			<UsedWithRow services={services} choice={choice} host={host} suggested={false} busy={busy} onChoice={setChoice} onHost={setHost} />
+			<Group title={title}>
+				<UsedWithRow services={services} choice={choice} host={host} suggested={false} busy={busy} onChoice={setChoice} onHost={setHost} />
+			</Group>
 			<SecretFoot
 				note={choice === "none" || choice === "other" ? READABLE : "Programs see a stand-in"}
 				busy={busy}
@@ -658,6 +665,8 @@ function UsedWithForm({
  * and asks for everything else again, since the password is never read back.
  */
 function LoginForm({
+	title,
+	lead,
 	name: fixed,
 	sites: knownSites,
 	username: knownUsername,
@@ -666,6 +675,8 @@ function LoginForm({
 	onStore,
 	onCancel,
 }: {
+	title: string;
+	lead?: ReactNode;
 	name?: string;
 	sites?: string[];
 	username?: string;
@@ -692,74 +703,77 @@ function LoginForm({
 
 	return (
 		<>
-			{fixed === undefined && (
-				<FormRow label="Name" htmlFor="login-name">
-					<input
-						id="login-name"
-						className="field font-mono text-sm"
-						placeholder="MY_SITE_LOGIN"
-						autoComplete="off"
-						// biome-ignore lint/a11y/noAutofocus: the form opens when Login is picked under Add a secret, and the name comes first.
-						autoFocus
+			<Group title={title}>
+				{lead}
+				{fixed === undefined && (
+					<FormRow label="Name" htmlFor="login-name">
+						<input
+							id="login-name"
+							className="field font-mono text-sm"
+							placeholder="MY_SITE_LOGIN"
+							autoComplete="off"
+							// biome-ignore lint/a11y/noAutofocus: the form opens when Login is picked under Add a secret, and the name comes first.
+							autoFocus
+							spellCheck={false}
+							value={name}
+							onChange={(event) => setName(event.target.value.toUpperCase())}
+						/>
+					</FormRow>
+				)}
+				<FormRow wide label="Sites" htmlFor="login-sites">
+					<textarea
+						id="login-sites"
+						className="field min-h-16 w-full font-mono text-sm"
+						rows={2}
+						placeholder={"https://github.com\nhttps://gist.github.com"}
 						spellCheck={false}
-						value={name}
-						onChange={(event) => setName(event.target.value.toUpperCase())}
+						value={sites}
+						onChange={(event) => setSites(event.target.value)}
 					/>
 				</FormRow>
-			)}
-			<FormRow wide label="Sites" htmlFor="login-sites">
-				<textarea
-					id="login-sites"
-					className="field min-h-16 w-full font-mono text-sm"
-					rows={2}
-					placeholder={"https://github.com\nhttps://gist.github.com"}
-					spellCheck={false}
-					value={sites}
-					onChange={(event) => setSites(event.target.value)}
-				/>
-			</FormRow>
-			<FormRow label="Username" htmlFor="login-username">
-				<input
-					id="login-username"
-					className="field text-sm"
-					autoComplete="off"
-					spellCheck={false}
-					value={username}
-					onChange={(event) => setUsername(event.target.value)}
-				/>
-			</FormRow>
-			<FormRow label="Password" htmlFor="login-password">
-				<input
-					id="login-password"
-					type="password"
-					className="field text-sm"
-					autoComplete="new-password"
-					spellCheck={false}
-					value={password}
-					onChange={(event) => setPassword(event.target.value)}
-				/>
-			</FormRow>
-			<FormRow label="2-step code" htmlFor="login-totp">
-				<input
-					id="login-totp"
-					type="password"
-					aria-label="Code seed"
-					className="field font-mono text-sm"
-					autoComplete="off"
-					spellCheck={false}
-					placeholder="Optional · from the QR code"
-					value={totp}
-					onChange={(event) => setTotp(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key !== "Enter") return;
-						event.preventDefault();
-						submit();
-					}}
-				/>
-			</FormRow>
-			<FormRow label="When used">
-				<Segmented label="Login use" value={use} choices={[{ id: "auto", name: "Automatic" }, { id: "ask", name: "Ask me" }]} disabled={busy} onChange={(value) => setUse(value as SecretUse)} />
-			</FormRow>
+				<FormRow label="Username" htmlFor="login-username">
+					<input
+						id="login-username"
+						className="field text-sm"
+						autoComplete="off"
+						spellCheck={false}
+						value={username}
+						onChange={(event) => setUsername(event.target.value)}
+					/>
+				</FormRow>
+				<FormRow label="Password" htmlFor="login-password">
+					<input
+						id="login-password"
+						type="password"
+						className="field text-sm"
+						autoComplete="new-password"
+						spellCheck={false}
+						value={password}
+						onChange={(event) => setPassword(event.target.value)}
+					/>
+				</FormRow>
+				<FormRow label="2-step code" htmlFor="login-totp">
+					<input
+						id="login-totp"
+						type="password"
+						aria-label="Code seed"
+						className="field font-mono text-sm"
+						autoComplete="off"
+						spellCheck={false}
+						placeholder="Optional · from the QR code"
+						value={totp}
+						onChange={(event) => setTotp(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key !== "Enter") return;
+							event.preventDefault();
+							submit();
+						}}
+					/>
+				</FormRow>
+				<FormRow label="When used">
+					<Segmented label="Login use" value={use} choices={[{ id: "auto", name: "Automatic" }, { id: "ask", name: "Ask me" }]} disabled={busy} onChange={(value) => setUse(value as SecretUse)} />
+				</FormRow>
+			</Group>
 			<SecretFoot note="Typed only on these sites" busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
 		</>
 	);

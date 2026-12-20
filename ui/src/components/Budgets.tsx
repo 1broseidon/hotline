@@ -112,6 +112,7 @@ export function BudgetPage({
 							<Value mono>{`${usd(line.dayUsd)} today · ${usd(line.monthUsd)} this month`}</Value>
 						</Row>
 					))}
+				<Footnote>Counts per-use keys only</Footnote>
 			</Group>
 			<Group title="Limits">
 				<Row title="Daily limit" detail="Dollars a day">
@@ -122,7 +123,6 @@ export function BudgetPage({
 				</Row>
 				<Footnote>{spending.unavailable === undefined ? "Empty is no limit · 0 is off" : "Some spending unread · totals low"}</Footnote>
 			</Group>
-			<Footnote>Counts per-use keys only</Footnote>
 			{refusal !== null && <Refusal {...refusal} />}
 		</SettingsPage>
 	);

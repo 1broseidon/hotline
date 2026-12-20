@@ -1055,12 +1055,14 @@
 	.set-group:has(> .set-rows > .refusal:last-child) + .set-form-foot {
 		margin-top: 20px;
 	}
+	/* Under the panel, its words on the rows' text edge and its keys on their right edge. */
 	.set-form-foot {
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
 		gap: 8px;
 		margin-top: 16px;
+		padding-inline: var(--set-pad);
 	}
 	.set-form-note {
 		min-width: 0;
@@ -1847,6 +1849,7 @@
 	}
 	.access-question {
 		padding: 16px;
+		--set-pad: 0px;
 		font-size: var(--text-sm);
 		overflow-wrap: anywhere;
 	}

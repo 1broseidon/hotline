@@ -66,6 +66,9 @@ pub(crate) struct Scripted {
     gate: Option<Arc<Semaphore>>,
     /// What a cancel produces, in place of the rest of the script.
     on_cancel: Vec<Update>,
+    /// An agent that hears a cancel and goes on, as one that does not
+    /// answer it does: only ending its process ends the turn.
+    deaf: bool,
     /// The turn in flight's stop, made new by each prompt as a real driver's
     /// is: a cancel with no turn running is not carried into the next one.
     cancelled: Mutex<Arc<Notify>>,
@@ -169,6 +172,7 @@ impl Scripted {
             asked: Arc::new(Mutex::new(0)),
             gate: None,
             on_cancel: Vec::new(),
+            deaf: false,
             cancelled: Mutex::new(Arc::new(Notify::new())),
             prompts: Arc::new(Mutex::new(Vec::new())),
             attachments: Arc::new(Mutex::new(Vec::new())),
@@ -265,6 +269,12 @@ impl Scripted {
     /// What a cancel produces, in place of the rest of the script.
     pub(super) fn on_cancel(mut self, updates: Vec<Update>) -> Self {
         self.on_cancel = updates;
+        self
+    }
+
+    /// An agent that does not answer a cancel ([`Self::deaf`]).
+    pub(super) fn ignoring_cancel(mut self) -> Self {
+        self.deaf = true;
         self
     }
 
@@ -481,7 +491,9 @@ impl Driver for Scripted {
         // A permit, not a wake: the test cancels between updates, and a wake
         // nobody is waiting for yet is a wake that never happened.
         *lock(&self.cancels) += 1;
-        lock(&self.cancelled).notify_one();
+        if !self.deaf {
+            lock(&self.cancelled).notify_one();
+        }
     }
 
     async fn set_model(&self, model_id: &str) -> Result<DriverInfo, String> {

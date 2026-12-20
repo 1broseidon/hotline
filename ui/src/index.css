@@ -6019,7 +6019,7 @@
 		flex: none;
 		color: var(--ink-3);
 	}
-	/* A switch on its way (Starting, After this turn), between the two quiet inks. */
+	/* A switch on its way (Starting), between the two quiet inks. */
 	:is(.menu-pane, .wz-rows) .menu-row-under[data-tone="moving"] {
 		color: color-mix(in oklab, var(--ink-2) 50%, var(--ink-3));
 	}

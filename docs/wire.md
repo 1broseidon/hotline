@@ -1447,7 +1447,10 @@ rows whose place moved are sent again when that setting changes. `lead` is `true
 absent on every other row, so a client that predates it reads the row as
 before; the rows that lost and gained it are sent again when `teamLead`
 changes. `session` is a `SessionInfo` (`state` is `idle`, `starting`,
-`ready`, `thinking`, `error`, or `stopped`). While a turn is `thinking`,
+`ready`, `thinking`, `error`, or `stopped`; `backendId`, the agent a live
+session runs on, absent while none is up). A session still up on the agent
+a teammate is moving from is drawn at rest on the agent its record names:
+that agent's models, modes and settings, its `state` kept. While a turn is `thinking`,
 `awaitingSubagents: true` says it is open only for subagents it started and
 reads as done: the reply is in the conversation and the composer takes a line
 as it does between turns, with the mark at rest beside what the teammate last

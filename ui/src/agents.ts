@@ -63,9 +63,9 @@ export type SwitchFailure = {
 
 /**
  * A switch of agent the teammate is part-way through, or the last one that
- * did not land. `waiting`: it waits for the turn in progress to end.
+ * did not land. A run in progress is stopped first, so none waits.
  */
-export type Switching = { backendId: string; waiting: boolean; failed?: SwitchFailure | undefined };
+export type Switching = { backendId: string; failed?: SwitchFailure | undefined };
 
 /** The key at the right of a row that needs something first. */
 export type RowKey = "sign-in" | "set-up" | "connect" | "try-again";
@@ -77,7 +77,7 @@ type RowState =
 	/** A model picked switches to it; signed in just now with an API key, it says so (`withKey`), since the key is billed. */
 	| { kind: "ready"; withKey?: boolean }
 	/** The teammate is moving to it: the model picked beats. */
-	| { kind: "starting"; waiting: boolean }
+	| { kind: "starting" }
 	/** It wants its own sign-in first. */
 	| { kind: "sign-in" }
 	/** Its first look is under way: nothing to press until it says. */
@@ -146,7 +146,7 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null, sign
 			const { words, key } = failureWords(switching.failed);
 			return { kind: "failed", words, key, said: switching.failed.said };
 		}
-		return { kind: "starting", waiting: switching.waiting };
+		return { kind: "starting" };
 	}
 	// One agent is in use: the one being moved to, while a switch is on its way.
 	if (agent.id === inUse && (switching === null || switching.failed !== undefined)) return { kind: "in-use" };

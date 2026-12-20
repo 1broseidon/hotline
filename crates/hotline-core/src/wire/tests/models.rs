@@ -440,12 +440,12 @@ async fn a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it
     );
 }
 
-/// A teammate mid-turn keeps its turn: the record changes now, and the
-/// switch is handed to the room marked as waiting for the turn. The room
-/// lands it when the turn ends, or before the next line
-/// (`session::tests::switching`); nothing here polls for the turn's end.
+/// A teammate mid-turn moves at once: the record changes now and the
+/// switch is handed to the room straight away, which stops the run as the
+/// person's Stop does before it restarts the teammate
+/// (`session::tests::switching`). Nothing waits for the turn to end.
 #[tokio::test]
-async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
+async fn session_set_backend_moves_a_busy_teammate_at_once() {
     let quiet = Arc::new(Quiet::new());
     let (_root, log, port) = door_with("set-backend-busy", quiet.clone());
     let mut socket = desk(port).await;
@@ -458,11 +458,73 @@ async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
     let moved = set_backend(&mut socket, 2, &id, "codex").await;
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(room::roster(&log)[0].backend_id, "codex");
-    assert_eq!(quiet.switches(), vec![("codex".to_string(), true)]);
-    assert!(
-        quiet.reattached().is_empty(),
-        "a turn in progress is not restarted"
-    );
+    assert_eq!(quiet.reattached(), vec![id.clone()]);
+}
+
+/// Between the record moving and the restart, the session still up is the
+/// old agent's. The teammate is drawn with the agent its record names: that
+/// agent's models, never the old one's, its state kept so Stop still shows.
+/// A model of the old agent is refused, and a model of the new one is kept
+/// for its start rather than sent to the old agent's session.
+#[tokio::test]
+async fn a_session_still_on_the_old_agent_offers_the_new_agents_models() {
+    let quiet = Arc::new(Quiet::new().offering("claude-acp", claude_offer()));
+    let (_root, log, port) = door_with("switch-old-models", quiet.clone());
+    let mut socket = desk(port).await;
+    let bob = create_on(&mut socket, 1, "Bob", "claude-acp").await;
+    let id = bob["id"].as_str().unwrap().to_string();
+    let choice = |id: &str| ConfigChoice {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: None,
+        group: None,
+        account: None,
+        efforts: None,
+        default_effort: None,
+        fast: None,
+        speeds: None,
+    };
+    let mut live = idle(&id);
+    live.state = SessionState::Thinking;
+    live.backend_id = Some("antigravity-acp".to_string());
+    live.session_id = Some("agy-1".to_string());
+    live.models = vec![choice("gemini-3.8-pro"), choice("gemini-3.8-flash")];
+    live.current_model_id = Some("gemini-3.8-pro".to_string());
+    quiet.set_info(live);
+
+    ask(&mut socket, json!({ "id": 2, "sub": { "view": "roster" } })).await;
+    let snapshot = heard_where(&mut socket, |frame| frame["snapshot"].is_array()).await;
+    let row = snapshot["snapshot"][0]["session"].clone();
+    assert_eq!(row["state"], "thinking", "Stop still shows: {row}");
+    let models: Vec<&str> = row["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(models, ["opus", "sonnet"], "{row}");
+    assert_eq!(row["currentModelId"], "opus");
+
+    let old = command(
+        &mut socket,
+        3,
+        "session.set_model",
+        json!({ "personaId": id, "modelId": "gemini-3.8-pro" }),
+    )
+    .await;
+    assert_eq!(old["ok"], false, "{old}");
+    assert_eq!(room::roster(&log)[0].model_id, None);
+
+    let new = command(
+        &mut socket,
+        4,
+        "session.set_model",
+        json!({ "personaId": id, "modelId": "sonnet" }),
+    )
+    .await;
+    assert_eq!(new["ok"], true, "{new}");
+    assert_eq!(room::roster(&log)[0].model_id.as_deref(), Some("sonnet"));
+    assert!(quiet.calls().is_empty(), "{:?}", quiet.calls());
 }
 
 /// Moving a teammate to another agent suspends the person's Always for a

@@ -726,3 +726,76 @@ async fn a_start_barred_from_always_approve_clears_it_and_says_so_once() {
         .count();
     assert_eq!(blocked, 1);
 }
+
+/// Stop on an agent that does not answer its cancel: within the grace the
+/// turn is still the agent's to end; past it Hotline ends the agent, says
+/// so in one line, and the teammate is up again in the same conversation,
+/// answering the next line. Any agent: the room does it, not the driver.
+#[tokio::test]
+async fn stop_on_an_agent_that_does_not_stop_ends_it_and_the_teammate_answers_straight_after() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::turns(vec![reply("first"), reply("second")])
+            .gated(gate.clone())
+            .ignoring_cancel(),
+    );
+    let room = room("force-stop", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "first", None, None).await.unwrap();
+    until("the turn is going", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    let started = agents.views().len();
+    room.interrupt("ada").unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        room.info("ada").state,
+        SessionState::Thinking,
+        "in the grace"
+    );
+    assert_eq!(agents.views().len(), started);
+    until("ended and up again", || {
+        room.info("ada").state == SessionState::Ready && agents.views().len() == started + 1
+    })
+    .await;
+    assert_eq!(
+        notices(&room),
+        vec!["Hotline Agent didn't stop, so Hotline ended it.".to_string()]
+    );
+    gate.add_permits(64);
+    room.prompt("ada", "second", None, None).await.unwrap();
+    until("the next line is answered", || {
+        agents.prompts_on().len() == 2
+    })
+    .await;
+    assert_eq!(room.info("ada").state, SessionState::Ready);
+}
+
+/// An agent that ends its turn within the grace is left be: no line, no
+/// restart, even with a next turn already running when the grace is over.
+#[tokio::test]
+async fn a_turn_that_stops_in_time_is_not_ended_by_hotline() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents =
+        Fake::new(Scripted::turns(vec![reply("first"), reply("second")]).gated(gate.clone()));
+    let room = room("stops-in-time", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "first", None, None).await.unwrap();
+    until("the turn is going", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    let started = agents.views().len();
+    room.interrupt("ada").unwrap();
+    until("stopped", || room.info("ada").state == SessionState::Ready).await;
+    room.prompt("ada", "second", None, None).await.unwrap();
+    until("the next turn is going", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(room.info("ada").state, SessionState::Thinking);
+    assert_eq!(agents.views().len(), started);
+    assert!(notices(&room).is_empty(), "{:?}", notices(&room));
+}

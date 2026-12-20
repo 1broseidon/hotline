@@ -2,6 +2,10 @@
 //! deliveries, nudges and retries, and how driver updates become tape events.
 
 use super::exchanges::Cut;
+
+/// How long an agent has to end a turn the person stopped before Hotline
+/// ends the agent itself.
+const STOP_GRACE: Duration = Duration::from_secs(5);
 use super::*;
 use crate::wire::commands::PromptClient;
 
@@ -749,6 +753,7 @@ impl Room {
         let session = self.session(persona_id)?;
         *lock(&session.cut) = Some(Cut::Stop);
         self.cut_turn(&session, Cut::Stop);
+        self.end_unless_it_stops(session);
         Ok(())
     }
 
@@ -761,7 +766,59 @@ impl Room {
         let session = self.session(persona_id)?;
         *lock(&session.cut) = Some(Cut::Interrupt);
         self.cut_turn(&session, Cut::Interrupt);
+        self.end_unless_it_stops(session);
         Ok(())
+    }
+
+    /// A turn the person stopped whose agent has not ended it within
+    /// [`STOP_GRACE`] is ended by Hotline, whatever the agent: an agent that
+    /// does not answer its cancel would otherwise hold the teammate until
+    /// its run was done. The session is swapped out as a chapter's rebuild
+    /// swaps it, which ends the agent's process and leaves the teammate's
+    /// threads and requests standing, and the teammate is started again in
+    /// the same conversation, usable at once. The turn's own end takes the
+    /// cut, so a turn that ended in time, and any turn after it, is left be.
+    fn end_unless_it_stops(&self, session: Arc<Session>) {
+        if !lock(&session.turns).running {
+            return;
+        }
+        let Some(room) = lock(&self.me).upgrade() else {
+            return;
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(STOP_GRACE).await;
+            let Ok(_working) = room.working() else {
+                return;
+            };
+            let persona_id = session.persona_id.clone();
+            let gate = room.start_gate(&persona_id);
+            let _held = gate.lock().await;
+            let still_going = {
+                let turns = lock(&session.turns);
+                turns.running && lock(&session.cut).is_some()
+            };
+            if !still_going {
+                return;
+            }
+            let Some((capability, Some(_))) =
+                room.swap_out_unless_claimed(&persona_id, false, false, Some(&session))
+            else {
+                return;
+            };
+            let name = super::switch::agent_name(room.log.root(), &session.backend_id);
+            room.write(
+                &persona_id,
+                &TranscriptEvent::Notice {
+                    id: new_id(),
+                    ts: now_ms(),
+                    level: NoticeLevel::Info,
+                    text: format!("{name} didn't stop, so Hotline ended it."),
+                },
+            );
+            if let Err(error) = room.start_again(&persona_id, capability).await {
+                eprintln!("{persona_id} did not start again after a stop: {error}");
+            }
+        });
     }
 
     /// Stops the turn in flight and drops whatever was waiting behind it, a

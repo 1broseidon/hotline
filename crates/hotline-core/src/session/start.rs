@@ -903,7 +903,7 @@ impl Room {
     /// Starts the main session again on `capability`. A start that fails (a
     /// key gone, a harness missing) leaves the teammate stopped, and the band
     /// has to say why, because nobody pressed Start to be handed the error.
-    async fn start_again(
+    pub(super) async fn start_again(
         self: &Arc<Self>,
         persona_id: &str,
         capability: CapabilityLease,

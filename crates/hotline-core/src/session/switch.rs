@@ -51,7 +51,7 @@ fn failure_kind(text: &str) -> String {
 }
 
 /// An agent as the conversation names it.
-fn agent_name(root: &std::path::Path, backend_id: &str) -> String {
+pub(super) fn agent_name(root: &std::path::Path, backend_id: &str) -> String {
     if backend_id == crate::driver::HOTLINE_BACKEND_ID {
         return "Hotline Agent".to_string();
     }

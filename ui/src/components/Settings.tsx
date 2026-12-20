@@ -299,7 +299,7 @@ function RailSwitch({
 	const line = here ? lineFor(here) : "";
 	return (
 		<div className="set-rail-head">
-			<MenuButton entries={entries} align="start" className="set-whose" label={`Space and desk: ${spaceName}, ${line}`} title="Switch Space or desk">
+			<MenuButton entries={entries} align="start" fit className="set-whose" label={`Space and desk: ${spaceName}, ${line}`} title="Switch Space or desk">
 				<b className="set-whose-tile" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
 				<span className="set-whose-words">
 					<span className="set-whose-space">{spaceName}</span>

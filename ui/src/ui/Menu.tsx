@@ -40,11 +40,14 @@ function Menu({
 	entries,
 	align = "start",
 	highlightChecked = false,
+	fit = false,
 	onClose,
 }: {
 	anchor: HTMLElement;
 	entries: MenuEntry[];
 	align?: "start" | "end";
+	/** As wide as the key it hangs from at least, its edges on the key's: a pull-down standing for a whole header. */
+	fit?: boolean;
 	/** Open on the checked item, the way a pull-down does; a menu of actions opens on nothing. */
 	highlightChecked?: boolean;
 	onClose(): void;
@@ -85,7 +88,7 @@ function Menu({
 		// a width read before the cap is one the menu will not keep. Read it
 		// with the bar in place, then pin it, so no later layout can move it.
 		el.style.maxHeight = `${maxHeight}px`;
-		const width = el.offsetWidth;
+		const width = Math.max(el.offsetWidth, fit ? at.width : 0);
 		let left = align === "end" ? at.right - width : at.left;
 		left = Math.min(Math.max(8, left), window.innerWidth - width - 8);
 		setStyle({ top, left, width, maxHeight });
@@ -332,10 +335,13 @@ export function MenuButton({
 	title,
 	pressed,
 	onOpenChange,
+	fit = false,
 	children,
 }: {
 	entries: MenuEntry[];
 	align?: "start" | "end";
+	/** The menu is as wide as the key at least (Menu's `fit`). */
+	fit?: boolean;
 	className: string;
 	label: string;
 	title?: string;
@@ -366,7 +372,7 @@ export function MenuButton({
 				{children}
 			</button>
 			{open && button.current && (
-				<Menu anchor={button.current} entries={entries} align={align} onClose={() => setOpen(false)} />
+				<Menu anchor={button.current} entries={entries} align={align} fit={fit} onClose={() => setOpen(false)} />
 			)}
 		</>
 	);

@@ -956,8 +956,9 @@
 		background: var(--danger-soft);
 	}
 	/* The row's fill is the press; the key adds no wash of its own over it, and says what it did at full ink. */
-	.hold[data-hold="holding"],
-	.hold[data-hold="done"] {
+	.hold.hold[data-hold="holding"]:not(:disabled),
+	.hold.hold[data-hold="done"] {
+		border-color: transparent;
 		background: transparent;
 	}
 	.hold[data-hold="done"]:disabled {

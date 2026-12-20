@@ -425,6 +425,55 @@ pose is a function of the phase and the time in it; the idle blink is
 the one motion that is not caused. Reduced motion removes every
 transition and animation, and holds the mark still.
 
+### The five transitions (owner, 2026-12-20)
+
+Beyond a hover fill, a control moves in exactly these five ways, on the
+desk and the phone alike, and in no others. Each one shows what the
+control is doing, so none of them is decoration. Adding a sixth means
+changing this spec first. The approved mock, which runs in any browser,
+is `docs/design/transitions.html`.
+
+1. **Send becomes Stop.** While a run is going, the composer's send key is
+   its Stop key. In 130ms its fill goes from the accent to the raised
+   plane, the arrow shrinks to half and fades as the square arrives, and a
+   2px accent arc runs round the key on a hairline track, one turn every
+   1100ms. A press stops the run at once and the key is Send again. When
+   the run ends by itself, the arc closes to a full ring in 220ms and the
+   key goes back to Send. No other key shows progress: work in a row shows
+   as its teammate's mark. With reduced motion the ring stands full and
+   still.
+2. **Hold to confirm.** A red way out (Leave Space, Remove a phone or a
+   desk, Clear all data, and any bare red verb at a page's foot) is held,
+   not confirmed in a dialog. Pressing it fills the row with danger at
+   24% from its leading edge, evenly over 1200ms, and the label crosses to
+   "Keep holding" in 130ms. Letting go early drains the fill back in 220ms
+   and nothing happens. When it fills, it acts at once, the phone gives
+   one light haptic, and the label says what happened ("Left Space"). The
+   label has no ellipsis, since nothing follows it. A screen reader, or
+   Enter or Space on the keyboard, gets the system dialog instead,
+   because holding is hard there. Reduced motion keeps the fill, since
+   the fill is how you see the time, and drains it at once.
+3. **The pill glides.** A segmented control's chosen segment is one pill.
+   On a press it slides to the new choice and takes that choice's width
+   in 220ms, and the words cross from ink-3 to ink in 130ms. On first
+   paint, a resize or a font load it is placed without moving.
+4. **Menus grow from their key.** A menu or popover opens from the corner
+   nearest the key that opened it. Below its key it grows from its top
+   edge on the key's side, and above its key from its bottom edge. It
+   goes from 94% scale and nothing to full in 130ms, and closes back the
+   same way in 90ms, so it leaves faster than it came. A full sheet keeps
+   its own slide, and the phone's native menus already do this.
+5. **The switch squashes.** Pressing a switch stretches its knob along
+   the track by about a third, toward the middle, in 90ms. Letting go
+   slides it across in 220ms and it goes back to round in 90ms. It never
+   bounces. The phone's system switch already does this; keep it.
+
+Five were left out on purpose: a magnetic button (it shows off, and a
+phone has no pointer to pull it), velocity tilt (motion nobody asked
+for), a liquid heart (Hotline has nothing to like), a skeleton hand-off
+(local data arrives too fast, so it only flashes) and an expanding search
+(no search key to open from).
+
 ## Microinteractions stance
 
 - Silent success. The tape is the confirmation; there are no toasts inside
@@ -442,8 +491,9 @@ transition and animation, and holds the mark still.
 - Primary: accent fill, on-accent ink, 26px, radius 6. One per screen.
 - Key: pop plane, top-light, one hairline. Hover goes to pressed.
 - Quiet: text, hover fill only. Icon buttons are 26px squares.
-- Destructive: danger ink, no fill, and a system dialog before anything
-  goes.
+- Destructive: danger ink, no fill, and held to confirm before anything
+  goes (Motion, the five transitions). The system dialog is only for a
+  screen reader and the keyboard.
 - Speech: bubbles on two sides, the way a messages app draws a 1:1.
   Theirs on the left in the raised plane, yours on the right in the slate
   wash — told apart by side and weight, never hue, and never a tail. A run
@@ -575,8 +625,8 @@ transition and animation, and holds the mark still.
   what a grant means is the docs' job, not a sentence under every row. A
   chevron opens in place, set in from its row; what attached at the last
   start is the Tools list's last row, with the failures always out. Schedules and threads take the same shape. Nothing sits
-  beside a text field, and the destructive key is the footer, asking
-  through the system dialog.
+  beside a text field, and the destructive key is the footer, held to
+  confirm.
 
 ## What every screen MUST share
 
@@ -609,6 +659,14 @@ there is one, and never in the row.
   or a shadow other than the float.
 
 ## Log
+
+- 2026-12-20 The five transitions (feat/transitions): Motion now names
+  the only five ways a control moves (Send becomes Stop, hold to confirm,
+  the pill glides, menus grow from their key, the switch squashes), the
+  same on the desk and the phone. A red way out is held, not confirmed in
+  a dialog, so its bare red verb loses the ellipsis the 2026-12-19
+  polish gave it ("Remove", "Sign out"). The approved mock, which runs
+  in any browser, is `docs/design/transitions.html`.
 
 - 2026-12-19 Settings, every page (feat/space-settings-minimal, later the
   same day): the polish above carried to General, Providers, Voice, Tools,

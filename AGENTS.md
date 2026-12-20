@@ -83,6 +83,16 @@ bare PATH, a shuffled test order) before a release pull request. Every
   `docs/` holds only what is; a doc that drifts from the code is a bug. The
   decision record is `docs/design.md` and the board (`.brainfile/`, gitignored).
 
+## Motion
+
+A control moves in exactly five ways, on the desk and the phone alike:
+Send becomes Stop, hold to confirm (every red way out), the pill glides,
+menus grow from their key, and the switch squashes. Each has its timing
+in `ui/design.md` under Motion, and `docs/design/transitions.html` is the
+approved mock. Use the house curve and its three durations (90, 130 and
+220ms) with no overshoot. Any other motion on a control is a change to
+the design spec first, not a local flourish.
+
 ## Code standards
 
 The specific ones (module and test layout, file budgets, errors and panics,

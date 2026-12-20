@@ -1,0 +1,705 @@
+<!-- Folio · slug: hotline-transitions · kind: explainer · bundle: single-file · host: local · deps: IBM Plex (Google Fonts) -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1114">
+<title>Five transitions · Hotline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Hotline's tokens, dark, copied from ui/src/tokens.css. */
+:root {
+	color-scheme: dark;
+	--well: oklch(12% 0.006 250);
+	--canvas: oklch(16% 0.006 250);
+	--raised: oklch(20% 0.007 250);
+	--pop: oklch(24% 0.008 250);
+	--pressed: oklch(28% 0.008 250);
+	--top-light: inset 0 1px 0 oklch(100% 0 0 / 0.04);
+	--ink: oklch(95% 0.004 250);
+	--ink-2: oklch(78% 0.006 250);
+	--ink-3: oklch(62% 0.008 250);
+	--ink-4: oklch(46% 0.008 250);
+	--fill-hover: oklch(100% 0 0 / 0.05);
+	--line: oklch(100% 0 0 / 0.09);
+	--line-strong: oklch(100% 0 0 / 0.16);
+	--knob: oklch(95% 0.004 250);
+	--accent: oklch(78.7% 0.128 163);
+	--on-accent: oklch(24% 0.044 165);
+	--accent-soft: oklch(78.7% 0.128 163 / 0.16);
+	--said-me: oklch(78.7% 0.128 163);
+	--said-me-ink: oklch(24% 0.044 165);
+	--said-them: oklch(22% 0.008 250);
+	--danger: oklch(72% 0.17 25);
+	--danger-soft: oklch(72% 0.17 25 / 0.14);
+	--danger-fill: oklch(72% 0.17 25 / 0.24);
+	--shadow-float:
+		0 0 0 1px oklch(100% 0 0 / 0.08),
+		0 1px 2px oklch(0% 0 0 / 0.3),
+		0 12px 32px -8px oklch(0% 0 0 / 0.55);
+	--radius-group: 14px;
+	--radius-chip: 4px;
+	--radius-control: 6px;
+	--radius-card: 8px;
+	--radius-bubble: 12px;
+	--key: 28px;
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--font-sans: "IBM Plex Sans", -apple-system, system-ui, sans-serif;
+	--font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+	/* The house's three durations, times the slow-motion switch. */
+	--slow: 1;
+	--dur-press: calc(90ms * var(--slow));
+	--dur-open: calc(130ms * var(--slow));
+	--dur-move: calc(220ms * var(--slow));
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; }
+body {
+	background: var(--canvas);
+	color: var(--ink);
+	font: 400 14px/22px var(--font-sans);
+	-webkit-font-smoothing: antialiased;
+	-webkit-tap-highlight-color: transparent;
+	text-rendering: optimizeLegibility;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
+button:focus { outline: none; }
+
+.page {
+	max-width: 440px;
+	margin: 0 auto;
+	padding: max(40px, env(safe-area-inset-top)) 20px max(48px, env(safe-area-inset-bottom));
+}
+
+/* ------------------------------------------------------------- header */
+.head { margin-bottom: 36px; }
+.eyebrow {
+	font: 500 11px/14px var(--font-mono);
+	letter-spacing: 0.04em;
+	color: var(--ink-4);
+	margin: 0 0 12px;
+}
+h1 {
+	font-size: 20px;
+	line-height: 26px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	margin: 0 0 8px;
+}
+.lede { color: var(--ink-3); font-size: 13px; line-height: 20px; margin: 0; max-width: 36ch; }
+.slow-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: 20px;
+	padding: 12px 16px;
+	border-radius: var(--radius-group);
+	background: var(--raised);
+	box-shadow: var(--top-light), 0 0 0 1px var(--line);
+	font-size: 13px;
+	line-height: 18px;
+}
+.slow-row small { display: block; color: var(--ink-4); font-size: 12px; line-height: 16px; margin-top: 2px; }
+
+/* ------------------------------------------------------------ section */
+section { margin-top: 40px; }
+.s-head { display: grid; grid-template-columns: 28px 1fr; column-gap: 4px; margin-bottom: 12px; }
+.s-num { font: 500 11px/20px var(--font-mono); color: var(--ink-4); }
+.s-title { font-size: 15px; line-height: 20px; font-weight: 600; margin: 0; }
+.s-where { grid-column: 2; color: var(--ink-3); font-size: 13px; line-height: 18px; margin: 4px 0 0; }
+.stage {
+	position: relative;
+	border-radius: var(--radius-group);
+	background: var(--well);
+	box-shadow: inset 0 0 0 1px var(--line);
+	padding: 16px;
+	overflow: hidden;
+}
+.hint {
+	margin: 10px 0 0 32px;
+	color: var(--ink-4);
+	font-size: 12px;
+	line-height: 16px;
+}
+
+/* ===================================================== 1 send to stop */
+.convo {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 152px;
+	justify-content: flex-end;
+	padding-bottom: 64px;
+}
+.bubble {
+	max-width: 78%;
+	padding: 8px 12px;
+	border-radius: var(--radius-bubble);
+	font-size: 13px;
+	line-height: 18px;
+	animation: rise var(--dur-move) var(--ease-out) both;
+}
+.bubble.me { align-self: flex-end; background: var(--said-me); color: var(--said-me-ink); }
+.bubble.them { align-self: flex-start; background: var(--said-them); color: var(--ink); }
+.note {
+	align-self: center;
+	color: var(--ink-4);
+	font-size: 12px;
+	line-height: 16px;
+	animation: rise var(--dur-move) var(--ease-out) both;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+.composer {
+	position: absolute;
+	left: 12px; right: 12px; bottom: 12px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 44px;
+	padding: 0 8px 0 14px;
+	border-radius: var(--radius-bubble);
+	background: var(--pop);
+	box-shadow: var(--top-light), var(--shadow-float);
+}
+.composer .field { flex: 1; min-width: 0; font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color var(--dur-open) var(--ease-out); }
+.composer .field.empty { color: var(--ink-4); }
+
+.send {
+	position: relative;
+	width: var(--key);
+	height: var(--key);
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: var(--accent);
+	color: var(--on-accent);
+	transition: background-color var(--dur-open) var(--ease-out), color var(--dur-open) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+.send:active { transform: scale(0.94); }
+.send .glyph {
+	position: absolute; inset: 0;
+	display: grid; place-items: center;
+	transition: opacity var(--dur-open) var(--ease-out), transform var(--dur-open) var(--ease-out);
+}
+.send .g-stop { opacity: 0; transform: scale(0.5); }
+.send.running { background: var(--raised); color: var(--ink); }
+.send.running .g-send { opacity: 0; transform: scale(0.5) translateY(-4px); }
+.send.running .g-stop { opacity: 1; transform: none; }
+.send .ring {
+	position: absolute;
+	inset: -3px;
+	width: calc(100% + 6px);
+	height: calc(100% + 6px);
+	opacity: 0;
+	transition: opacity var(--dur-open) var(--ease-out);
+	pointer-events: none;
+}
+.send .ring circle { fill: none; stroke-width: 2; stroke-linecap: round; }
+.send .ring .track { stroke: var(--line); }
+.send .ring .arc {
+	stroke: var(--accent);
+	stroke-dasharray: 24 100;
+	transform-origin: 50% 50%;
+	transform: rotate(-90deg);
+	transition: stroke-dasharray var(--dur-move) var(--ease-out);
+}
+.send.running .ring { opacity: 1; }
+.send.running .ring .arc { animation: spin calc(1100ms * var(--slow)) linear infinite; }
+.send.finishing .ring .arc { stroke-dasharray: 100 100; animation-play-state: paused; }
+@keyframes spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+
+/* ================================================== 2 hold to confirm */
+.group {
+	border-radius: var(--radius-group);
+	background: var(--raised);
+	box-shadow: var(--top-light), 0 0 0 1px var(--line);
+	overflow: hidden;
+}
+.row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 44px;
+	padding: 0 16px;
+	font-size: 13px;
+	line-height: 18px;
+}
+.row + .row { box-shadow: inset 0 1px 0 var(--line); }
+.row .val { color: var(--ink-3); }
+.group + .group { margin-top: 16px; }
+
+.leave {
+	position: relative;
+	display: block;
+	width: 100%;
+	height: 44px;
+	color: var(--danger);
+	font-size: 13px;
+	font-weight: 500;
+	text-align: center;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	touch-action: none;
+	overflow: hidden;
+}
+.leave .fill {
+	position: absolute; inset: 0;
+	background: var(--danger-fill);
+	transform: scaleX(0);
+	transform-origin: left center;
+	transition: transform var(--dur-move) var(--ease-out);
+}
+.leave.holding .fill { transform: scaleX(1); transition: transform calc(1200ms * var(--slow)) linear; }
+.leave.done .fill { transform: scaleX(1); transition: none; background: var(--danger-soft); }
+.leave .label { position: relative; display: block; transition: opacity var(--dur-open) var(--ease-out); }
+
+/* ===================================================== 3 pill glide */
+.seg-stack { display: grid; gap: 16px; }
+.seg-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--ink-2); }
+.segmented {
+	position: relative;
+	display: inline-flex;
+	height: var(--key);
+	padding: 2px;
+	border-radius: var(--radius-control);
+	background: var(--canvas);
+	box-shadow: inset 0 0 0 1px var(--line);
+}
+.segment {
+	position: relative;
+	z-index: 1;
+	display: inline-flex;
+	align-items: center;
+	padding: 0 12px;
+	border-radius: var(--radius-chip);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ink-3);
+	transition: color var(--dur-open) var(--ease-out);
+}
+.segment[aria-pressed="true"] { color: var(--ink); }
+.pill {
+	position: absolute;
+	top: 2px; bottom: 2px; left: 0;
+	border-radius: var(--radius-chip);
+	background: var(--pop);
+	box-shadow: var(--top-light), 0 0 0 1px var(--line);
+	transition: transform var(--dur-move) var(--ease-out), width var(--dur-move) var(--ease-out);
+}
+.pill.instant { transition: none; }
+
+/* ================================================ 4 origin aware menu */
+.menu-stage { height: 280px; padding: 0; }
+.bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	height: 48px;
+	padding: 0 10px 0 16px;
+	box-shadow: inset 0 -1px 0 var(--line);
+	font-size: 13px;
+	font-weight: 600;
+}
+.ikey, .chip {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: var(--key);
+	border-radius: var(--radius-control);
+	color: var(--ink-2);
+	transition: background-color var(--dur-press) var(--ease-out);
+}
+.ikey { width: var(--key); }
+.ikey:active, .ikey[aria-expanded="true"], .chip:active, .chip[aria-expanded="true"] { background: var(--fill-hover); color: var(--ink); }
+.chip { gap: 4px; padding: 0 8px; font-size: 12px; font-weight: 500; }
+.menu-stage .composer { padding: 0 8px; }
+.menu-stage .composer .field { padding-left: 4px; }
+
+.menu {
+	position: absolute;
+	z-index: 5;
+	min-width: 176px;
+	padding: 4px;
+	border-radius: var(--radius-card);
+	background: var(--pop);
+	box-shadow: var(--top-light), var(--shadow-float);
+	opacity: 0;
+	transform: scale(0.94);
+	pointer-events: none;
+	transition: opacity var(--dur-press) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+.menu.open {
+	opacity: 1;
+	transform: none;
+	pointer-events: auto;
+	transition: opacity var(--dur-open) var(--ease-out), transform var(--dur-open) var(--ease-out);
+}
+.menu.from-top-right { top: 44px; right: 10px; transform-origin: top right; }
+.menu.from-bottom-left { bottom: 60px; left: 12px; transform-origin: bottom left; }
+.item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: 100%;
+	height: 32px;
+	padding: 0 10px;
+	border-radius: var(--radius-chip);
+	font-size: 13px;
+	color: var(--ink);
+	text-align: left;
+}
+.item:active { background: var(--fill-hover); }
+.item .tick { color: var(--accent); }
+.item.dim { color: var(--ink-3); }
+.sep { height: 1px; margin: 4px 6px; background: var(--line); }
+
+/* ==================================================== 5 toggle squash */
+.switch {
+	--w: 16px;
+	position: relative;
+	flex-shrink: 0;
+	width: 32px;
+	height: 20px;
+	border-radius: 10px;
+	background: var(--line-strong);
+	transition: background-color var(--dur-open) var(--ease-out);
+	touch-action: manipulation;
+}
+.switch .knob {
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: var(--w);
+	height: 16px;
+	border-radius: 8px;
+	background: var(--knob);
+	transition: left var(--dur-move) var(--ease-out), width var(--dur-press) var(--ease-out);
+}
+.switch.squash { --w: 21px; }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"] .knob { left: calc(100% - 2px - var(--w)); background: var(--on-accent); }
+
+/* --------------------------------------------------------------- foot */
+.skipped {
+	margin-top: 48px;
+	padding-top: 20px;
+	box-shadow: inset 0 1px 0 var(--line);
+}
+.skipped h2 { font-size: 13px; line-height: 18px; font-weight: 600; margin: 0 0 8px; color: var(--ink-2); }
+.skipped ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.skipped li { font-size: 12px; line-height: 18px; color: var(--ink-4); }
+.skipped li b { font-weight: 500; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) {
+	:root { --dur-press: 0ms; --dur-open: 0ms; --dur-move: 0ms; }
+	.bubble, .note { animation: none; }
+}
+</style>
+</head>
+<body>
+<main class="page">
+
+	<header class="head">
+		<p class="eyebrow">HOTLINE · DESK AND PHONE</p>
+		<h1>Five transitions worth having</h1>
+		<p class="lede">Every one uses the house curve and its three speeds: 90, 130 and 220 ms, with no overshoot. Tap or hold each one.</p>
+		<div class="slow-row">
+			<span>Slow motion<small>Four times slower, to see the detail</small></span>
+			<button class="switch" role="switch" aria-checked="false" id="slow"><span class="knob"></span></button>
+		</div>
+	</header>
+
+	<!-- 1 -->
+	<section>
+		<div class="s-head">
+			<span class="s-num">01</span>
+			<h2 class="s-title">Send turns into Stop</h2>
+			<p class="s-where">The composer's send key, desk and phone. A ring runs while the agent works, and one press stops it.</p>
+		</div>
+		<div class="stage">
+			<div class="convo" id="convo">
+				<div class="bubble them">Settings is back from Elvis with an 8.</div>
+			</div>
+			<div class="composer">
+				<span class="field" id="field">Tidy the Phones page too</span>
+				<button class="send" id="send" aria-label="Send">
+					<svg class="ring" viewBox="0 0 34 34" aria-hidden="true">
+						<circle class="track" cx="17" cy="17" r="15.9" pathLength="100"/>
+						<circle class="arc" cx="17" cy="17" r="15.9" pathLength="100"/>
+					</svg>
+					<span class="glyph g-send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5V2.5M3 6.5 7 2.5l4 4"/></svg></span>
+					<span class="glyph g-stop"><svg width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="currentColor"/></svg></span>
+				</button>
+			</div>
+		</div>
+		<p class="hint">Send, then press Stop, or let it finish. The ring closes when the work is done.</p>
+	</section>
+
+	<!-- 2 -->
+	<section>
+		<div class="s-head">
+			<span class="s-num">02</span>
+			<h2 class="s-title">Hold to leave</h2>
+			<p class="s-where">Leave Space, and removing a phone. Holding replaces the confirm dialog for the one red action.</p>
+		</div>
+		<div class="stage">
+			<div class="group">
+				<div class="row"><span>Space</span><span class="val">Home</span></div>
+				<div class="row"><span>Desks</span><span class="val">3</span></div>
+				<div class="row"><span>Phones</span><span class="val">2</span></div>
+			</div>
+			<div class="group">
+				<button class="leave" id="leave"><span class="fill"></span><span class="label" id="leaveLabel">Leave Space</span></button>
+			</div>
+		</div>
+		<p class="hint">Hold for just over a second. Let go early and the fill drains back.</p>
+	</section>
+
+	<!-- 3 -->
+	<section>
+		<div class="s-head">
+			<span class="s-num">03</span>
+			<h2 class="s-title">The pill glides</h2>
+			<p class="s-where">Every segmented control: theme, the inbox's Open and Closed, the permission setting, the agent picker.</p>
+		</div>
+		<div class="stage">
+			<div class="seg-stack">
+				<div class="seg-row"><span>Theme</span>
+					<div class="segmented" data-seg>
+						<span class="pill"></span>
+						<button class="segment" aria-pressed="true">Dark</button>
+						<button class="segment" aria-pressed="false">Light</button>
+						<button class="segment" aria-pressed="false">System</button>
+					</div>
+				</div>
+				<div class="seg-row"><span>Agent</span>
+					<div class="segmented" data-seg>
+						<span class="pill"></span>
+						<button class="segment" aria-pressed="true">Claude</button>
+						<button class="segment" aria-pressed="false">Codex</button>
+						<button class="segment" aria-pressed="false">Antigravity</button>
+					</div>
+				</div>
+			</div>
+		</div>
+		<p class="hint">The pill moves and changes width to fit each word.</p>
+	</section>
+
+	<!-- 4 -->
+	<section>
+		<div class="s-head">
+			<span class="s-num">04</span>
+			<h2 class="s-title">Menus grow from their key</h2>
+			<p class="s-where">The overflow menu opens down from its top-right corner. The model picker opens up from the composer.</p>
+		</div>
+		<div class="stage menu-stage" id="menuStage">
+			<div class="bar">
+				<span>The Dude</span>
+				<button class="ikey" data-menu="m-more" aria-expanded="false" aria-label="More">
+					<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><circle cx="2.5" cy="7" r="1.3"/><circle cx="7" cy="7" r="1.3"/><circle cx="11.5" cy="7" r="1.3"/></svg>
+				</button>
+			</div>
+			<div class="menu from-top-right" id="m-more" role="menu">
+				<button class="item">New chapter</button>
+				<button class="item">Threads</button>
+				<button class="item">Settings</button>
+				<div class="sep"></div>
+				<button class="item dim">Mute for an hour</button>
+			</div>
+			<div class="menu from-bottom-left" id="m-model" role="menu">
+				<button class="item">Opus 5.5 <span class="tick">✓</span></button>
+				<button class="item">Sonnet 5.5</button>
+				<button class="item">Haiku 5.5</button>
+			</div>
+			<div class="composer">
+				<button class="chip" data-menu="m-model" aria-expanded="false">Opus 5.5
+					<svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 5 4 2.5 6.5 5"/></svg>
+				</button>
+				<span class="field empty">Say something</span>
+			</div>
+		</div>
+		<p class="hint">Opening takes 130 ms and closing 90 ms, so a menu leaves faster than it arrives.</p>
+	</section>
+
+	<!-- 5 -->
+	<section>
+		<div class="s-head">
+			<span class="s-num">05</span>
+			<h2 class="s-title">The switch squashes</h2>
+			<p class="s-where">Settings toggles. The knob stretches under your finger, then slides across when you let go.</p>
+		</div>
+		<div class="stage">
+			<div class="group">
+				<div class="row"><span>Open at login</span><button class="switch" role="switch" aria-checked="true"><span class="knob"></span></button></div>
+				<div class="row"><span>Read replies aloud</span><button class="switch" role="switch" aria-checked="false"><span class="knob"></span></button></div>
+				<div class="row"><span>Show helpers in the chat</span><button class="switch" role="switch" aria-checked="false"><span class="knob"></span></button></div>
+			</div>
+		</div>
+		<p class="hint">Press and hold to see the stretch. It's five pixels and never bounces.</p>
+	</section>
+
+	<footer class="skipped">
+		<h2>Left out</h2>
+		<ul>
+			<li><b>Magnetic button.</b> It's for showing off, and a phone has no pointer to pull it.</li>
+			<li><b>Velocity tilt.</b> Motion we didn't ask for. The house rule is that nothing moves unless you move it.</li>
+			<li><b>Liquid heart.</b> Hotline has nothing to like.</li>
+			<li><b>Skeleton handoff.</b> Local data loads too fast, so it would only flash.</li>
+			<li><b>Search expand.</b> No search key it could open from, yet.</li>
+		</ul>
+	</footer>
+</main>
+
+<script>
+const slow = () => Number(getComputedStyle(document.documentElement).getPropertyValue('--slow')) || 1;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms * slow()));
+
+/* ----------------------------------------------------- switches (05 + slow) */
+document.querySelectorAll('.switch').forEach((sw) => {
+	const press = () => sw.classList.add('squash');
+	const release = () => sw.classList.remove('squash');
+	sw.addEventListener('pointerdown', press);
+	sw.addEventListener('pointerleave', release);
+	sw.addEventListener('pointercancel', release);
+	sw.addEventListener('click', () => {
+		const on = sw.getAttribute('aria-checked') !== 'true';
+		sw.setAttribute('aria-checked', String(on));
+		/* Slide while still stretched, then let the knob settle back to round. */
+		setTimeout(release, 90 * slow());
+		if (sw.id === 'slow') {
+			document.documentElement.style.setProperty('--slow', on ? '4' : '1');
+			placeAll(true);
+		}
+	});
+});
+
+/* ------------------------------------------------------------ 01 send/stop */
+const send = document.getElementById('send');
+const field = document.getElementById('field');
+const convo = document.getElementById('convo');
+const asks = ['Tidy the Phones page too', 'Check light mode on the phone', 'Run the Rust tests'];
+let ask = 0, run = null;
+
+function add(cls, text) {
+	const el = document.createElement('div');
+	el.className = cls;
+	el.textContent = text;
+	convo.append(el);
+	while (convo.children.length > 3) convo.firstElementChild.remove();
+}
+function idle() {
+	send.classList.remove('running', 'finishing');
+	send.setAttribute('aria-label', 'Send');
+	field.textContent = asks[ask % asks.length];
+	field.classList.remove('empty');
+	run = null;
+}
+send.addEventListener('click', async () => {
+	if (run) {
+		run.stopped = true;
+		add('note', 'Stopped');
+		idle();
+		return;
+	}
+	const me = { stopped: false };
+	run = me;
+	add('bubble me', field.textContent);
+	ask++;
+	field.textContent = 'Say something';
+	field.classList.add('empty');
+	send.classList.add('running');
+	send.setAttribute('aria-label', 'Stop');
+	await wait(3600);
+	if (me.stopped) return;
+	send.classList.add('finishing');
+	await wait(320);
+	if (me.stopped) return;
+	add('bubble them', 'Done.');
+	idle();
+});
+
+/* -------------------------------------------------------------- 02 hold */
+const leave = document.getElementById('leave');
+const leaveLabel = document.getElementById('leaveLabel');
+let holdTimer = null;
+function setLabel(text) {
+	if (leaveLabel.textContent === text) return;
+	leaveLabel.style.opacity = 0;
+	setTimeout(() => { leaveLabel.textContent = text; leaveLabel.style.opacity = 1; }, 90);
+}
+function startHold(e) {
+	if (leave.classList.contains('done')) return;
+	e.preventDefault();
+	leave.setPointerCapture?.(e.pointerId);
+	leave.classList.add('holding');
+	setLabel('Keep holding');
+	holdTimer = setTimeout(() => {
+		holdTimer = null;
+		leave.classList.remove('holding');
+		leave.classList.add('done');
+		navigator.vibrate?.(12);
+		setLabel('Left Space');
+		setTimeout(() => {
+			leave.classList.remove('done');
+			setLabel('Leave Space');
+		}, 1800);
+	}, 1200 * slow());
+}
+function endHold() {
+	if (!holdTimer) return;
+	clearTimeout(holdTimer);
+	holdTimer = null;
+	leave.classList.remove('holding');
+	setLabel('Leave Space');
+}
+leave.addEventListener('pointerdown', startHold);
+leave.addEventListener('pointerup', endHold);
+leave.addEventListener('pointercancel', endHold);
+leave.addEventListener('contextmenu', (e) => e.preventDefault());
+
+/* --------------------------------------------------------------- 03 pill */
+function place(seg, instant) {
+	const pill = seg.querySelector('.pill');
+	const on = seg.querySelector('[aria-pressed="true"]');
+	if (instant) pill.classList.add('instant');
+	pill.style.width = on.offsetWidth + 'px';
+	pill.style.transform = `translateX(${on.offsetLeft}px)`;
+	if (instant) requestAnimationFrame(() => requestAnimationFrame(() => pill.classList.remove('instant')));
+}
+function placeAll(instant) { document.querySelectorAll('[data-seg]').forEach((s) => place(s, instant)); }
+document.querySelectorAll('[data-seg]').forEach((seg) => {
+	seg.querySelectorAll('.segment').forEach((b) => b.addEventListener('click', () => {
+		seg.querySelectorAll('.segment').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+		place(seg, false);
+	}));
+});
+document.fonts?.ready.then(() => placeAll(true));
+addEventListener('resize', () => placeAll(true));
+placeAll(true);
+
+/* --------------------------------------------------------------- 04 menus */
+const stage = document.getElementById('menuStage');
+function closeMenus(except) {
+	stage.querySelectorAll('.menu.open').forEach((m) => { if (m.id !== except) m.classList.remove('open'); });
+	stage.querySelectorAll('[data-menu]').forEach((k) => { if (k.dataset.menu !== except) k.setAttribute('aria-expanded', 'false'); });
+}
+stage.querySelectorAll('[data-menu]').forEach((key) => key.addEventListener('click', (e) => {
+	e.stopPropagation();
+	const menu = document.getElementById(key.dataset.menu);
+	const opening = !menu.classList.contains('open');
+	closeMenus(key.dataset.menu);
+	menu.classList.toggle('open', opening);
+	key.setAttribute('aria-expanded', String(opening));
+}));
+stage.querySelectorAll('.item').forEach((i) => i.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); }));
+document.addEventListener('click', () => closeMenus());
+</script>
+</body>
+</html>

@@ -150,11 +150,9 @@ export function SettingsRail({
 					const label = group.label;
 					return (
 					<section key={group.label} className="set-rail-group" aria-label={label}>
-						<div className="set-rail-heading">
-							<p className="set-rail-label">{label}</p>
-							{label === "This desk" && desks.length > 1 && here && onDesk &&
-								<DeskSwitcher desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />}
-						</div>
+						<p className="set-rail-label">{label}</p>
+						{label === "This desk" && desks.length > 1 && here && onDesk &&
+							<DeskSwitcher desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />}
 						{group.items.map((one) => (
 							<button
 								key={one.id}
@@ -166,8 +164,7 @@ export function SettingsRail({
 							>
 								{one.id === "desks" ? <>
 									<b className="space-initial" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
-									<span>{spaceName}</span>
-									<small className="space-count">{total} · {phones}</small>
+								<span>{spaceName}</span>
 								</> : <><one.glyph /><span>{one.title}</span></>}
 							</button>
 						))}
@@ -267,7 +264,7 @@ function DeskSwitcher({
 	});
 	if (onAddDesk !== undefined) entries.push({ kind: "rule" }, { kind: "item", id: "add-desk", text: "Add a desk…", onSelect: onAddDesk });
 	return (
-		<MenuButton entries={entries} align="start" className="desk-switch" label={`Whose settings: ${name}`} title="Switch desk">
+		<MenuButton entries={entries} align="start" className="desk-switch set-rail-desk" label={`Whose settings: ${name}`} title="Switch desk">
 			<span className="desk-dot" data-state={deskState(here)} aria-hidden="true" />
 			<span className="desk-switch-name">{name}</span>
 			<ChevronDownIcon className="desk-switch-chevron" />

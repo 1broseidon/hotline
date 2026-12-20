@@ -1632,9 +1632,9 @@
 }
 
 @layer components {
-	/* The update ready: its row, what is new in it, and the way to all of it, framed as one. */
+	/* The update ready: its row and what is new in it, framed as one; the notes open from the row below. */
 	.set-update {
-		padding-bottom: 4px;
+		padding-bottom: 8px;
 	}
 	.set-notes {
 		margin: 0 0 0;
@@ -1665,20 +1665,6 @@
 		box-sizing: border-box;
 		border: 1.5px solid var(--ink-3);
 		border-radius: 50%;
-	}
-	.set-update-foot {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		margin-top: 4px;
-		padding: 8px var(--set-pad) 8px calc(var(--set-pad) + 22px);
-		border-top: var(--hairline) solid var(--set-hair);
-	}
-	.set-update-count {
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
-		color: var(--ink-3);
 	}
 }
 
@@ -1751,7 +1737,7 @@
 
 @layer components {
 	/* What a backup holds, in the restore's callout: two columns of counts in
-	 * the instrument face, each its number and its noun; a zero a step quieter. */
+	 * the sans with tabular figures, each its number and its noun; a zero a step quieter. */
 	.set-counts {
 		display: grid;
 		grid-template-columns: 1fr 1fr;

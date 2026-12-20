@@ -168,10 +168,6 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 									))}
 								</ul>
 							)}
-							<div className="set-update-foot">
-								<span className="set-update-count">{notes.length > 0 ? `What's new · ${notes.length}` : "What's new"}</span>
-								<TextKey onClick={() => void openLink(notesUrl)}>Release notes ↗</TextKey>
-							</div>
 						</section>
 					)}
 					<Row title={`Hotline ${current}`} detail={available && phase !== "checking" && !status?.disabledReason ? "Installed now" : state} />
@@ -186,7 +182,7 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 							/>
 						</Row>
 					)}
-					{!available && <OpenRow external title="Release notes" detail="Every version, on GitHub" onOpen={() => void openLink(RELEASES)} />}
+					<OpenRow external title="Release notes" detail={available ? `What's new in ${available.version}` : "Every version, on GitHub"} onOpen={() => void openLink(notesUrl)} />
 					{problem && <Refusal {...problem} />}
 				</Group>
 			</section>

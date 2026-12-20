@@ -506,9 +506,10 @@ export function FormFoot({ note, children }: { note?: ReactNode; children: React
 
 /**
  * The way out at a page's foot (remove a server, sign out of an account):
- * its own last group, a few words on what it does and one red verb on the
- * rows' right edge. Pressed, it becomes the question in place, then Cancel
- * and the danger button.
+ * its own last group, one row named for what it does ("Remove Linear")
+ * over a few words on what follows, and one red verb with … on the rows'
+ * right edge, as a desk's page has. Pressed, it becomes the question in
+ * place, then Cancel and the danger button.
  */
 export function RemoveFoot({
 	label,
@@ -531,14 +532,11 @@ export function RemoveFoot({
 			{asking ? (
 				<ConfirmRow question={question} detail={detail} act={label} busy={busy} onCancel={() => setAsking(false)} onAct={onRemove} />
 			) : (
-				<div className="set-row">
-					<span className="set-row-text">{note !== undefined && <span className="set-row-detail" data-whole="">{note}</span>}</span>
-					<span className="set-end">
-						<TextKey danger disabled={busy} onClick={() => setAsking(true)}>
-							{label}
-						</TextKey>
-					</span>
-				</div>
+				<Row title={question.replace(/\?$/, "")} detail={note} whole>
+					<TextKey danger disabled={busy} onClick={() => setAsking(true)}>
+						{`${label}…`}
+					</TextKey>
+				</Row>
 			)}
 		</Group>
 	);

@@ -818,16 +818,15 @@
 	/* ----------------------------------------------------------- switch
 	 * The window's switch, a size up, its knob white in both states. */
 	.set-pane .switch {
+		--knob-size: 14px;
+		--knob-press: 19px;
+		--knob-inset: 2px;
 		width: 32px;
 		height: 18px;
 		border-radius: 9px;
 		background: var(--set-switch-off);
 	}
 	.set-pane .switch::after {
-		top: 2px;
-		left: 2px;
-		width: 14px;
-		height: 14px;
 		background: var(--knob);
 		box-shadow: 0 1px 2px oklch(0% 0 0 / 0.3);
 	}
@@ -836,7 +835,6 @@
 	}
 	.set-pane .switch:checked::after {
 		background: var(--knob);
-		transform: translateX(14px);
 	}
 	/* The third look: on here, waiting on something else, so not the accent. */
 	.set-pane .switch[data-pending]:checked {

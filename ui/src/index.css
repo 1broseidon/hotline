@@ -851,8 +851,18 @@
 		opacity: 0.5;
 	}
 
-	/* A checkbox drawn as a switch; a span with data-on draws one inside a menu row. */
+	/* A checkbox drawn as a switch; a span with data-on draws one inside a menu row.
+	 * The knob is placed by its left edge and its width, never a transform, so
+	 * pressing can stretch it toward the middle by about a third (--knob-press)
+	 * while its outer side stays put: in 90ms, then across in 220ms and round
+	 * again in 90ms (design.md, Motion: the switch squashes). No overshoot.
+	 * Every size and inset is a whole pixel at 1x and a half one at 2x, so the
+	 * knob stands on device pixels at rest at either. */
 	.switch {
+		--knob-size: 13px;
+		--knob-press: 17px;
+		--knob-inset: 1.5px;
+		--knob-w: var(--knob-size);
 		appearance: none;
 		position: relative;
 		display: inline-block;
@@ -867,14 +877,27 @@
 	.switch::after {
 		content: "";
 		position: absolute;
-		top: 1.5px;
-		left: 1.5px;
-		width: 13px;
-		height: 13px;
-		border-radius: 50%;
+		top: var(--knob-inset);
+		left: var(--knob-inset);
+		width: var(--knob-w);
+		height: var(--knob-size);
+		border-radius: calc(var(--knob-size) / 2);
 		background: var(--knob);
 		box-shadow: var(--knob-shadow);
-		transition: transform var(--dur-open) var(--ease-out);
+		transition:
+			left var(--dur-move) var(--ease-out),
+			width var(--dur-press) var(--ease-out),
+			background-color var(--dur-open) var(--ease-out);
+	}
+	.switch:active:not(:disabled) {
+		--knob-w: var(--knob-press);
+	}
+	/* Pressed, the left edge moves with the width, so an on knob grows from its right side. */
+	.switch:active:not(:disabled)::after {
+		transition:
+			left var(--dur-press) var(--ease-out),
+			width var(--dur-press) var(--ease-out),
+			background-color var(--dur-open) var(--ease-out);
 	}
 	.switch:checked,
 	.switch[data-on="true"] {
@@ -882,16 +905,15 @@
 	}
 	.switch:checked::after,
 	.switch[data-on="true"]::after {
+		left: calc(100% - var(--knob-inset) - var(--knob-w));
 		background: var(--on-accent);
-		transform: translateX(10px);
 	}
 	/* On a 1x screen a knob of 13 at 1.5 snaps a pixel to one side of its track; 12 at 2 is centred. */
 	@media not (min-resolution: 2dppx) {
-		.switch::after {
-			top: 2px;
-			left: 2px;
-			width: 12px;
-			height: 12px;
+		.switch {
+			--knob-size: 12px;
+			--knob-press: 16px;
+			--knob-inset: 2px;
 		}
 	}
 	.switch:disabled {
@@ -8123,6 +8145,10 @@
 	.send-ring circle {
 		animation: none;
 		stroke-dashoffset: 0;
+	}
+	/* A pressed switch keeps its round knob. */
+	.switch:active:not(:disabled) {
+		--knob-w: var(--knob-size);
 	}
 	.row-lit {
 		background-color: var(--accent-soft);

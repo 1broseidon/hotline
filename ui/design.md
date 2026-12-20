@@ -610,6 +610,30 @@ there is one, and never in the row.
 
 ## Log
 
+- 2026-12-19 Settings, every page (feat/space-settings-minimal, later the
+  same day): the polish above carried to General, Providers, Voice, Tools,
+  Computers, Skills, Secrets, Inbound, Updates, Backup, About and every
+  page under them. The rail opens on one key for whose settings these
+  are: the Space's initial tile and name over the desk with its state dot
+  and kind ("Mac Studio · This Mac"), one up-down chevron, on the icons'
+  left edge. It opens one menu: Spaces (a check on the current one), then
+  that Space's desks with dot and kind; a desk picked is the desk the
+  per-desk pages edit. No eyebrow labels in the rail; its parts stand
+  apart by 16px of air. A group never counts its rows; a fact about them
+  ("1 ready", "1 on") is the label's quiet aside. Adding is the group's
+  one key on its label's line ("Add provider", "Add server", "Add a
+  secret", "Add folder"), never a + row. A group's closing note stands
+  under the panel on the text edge, not in it, and a form's Cancel and
+  primary key stand there too, on the rows' right edge. Numbers, dates,
+  versions and keycaps are the sans with tabular figures; mono is kept
+  for identifiers a person would type (a secret's name, a command, a
+  URL). Every way out is the page's last group: a row titled for what it
+  does ("Remove the Exa key", "Sign out of Anthropic") over what follows,
+  and the bare red verb with an ellipsis ("Remove…", "Sign out…"). A
+  choice of one is radio rows in the gutter, the Agent page included. A
+  page with no way back keeps the back line's place, so titles stand at
+  one height. Shots: settings-polish/after-all and switcher.
+
 - 2026-12-19 Settings polish (feat/space-settings-minimal): it amends
   Settings v2 below. Every page is a 680px column, centred, in one sans
   voice with tabular numerals; the mono state line, mono labels and rules

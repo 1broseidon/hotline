@@ -377,7 +377,7 @@ function WebSearchPage({ provider, web, back, where }: { provider: WebSearchProv
 					if (changed) void save();
 				}}
 			>
-				<Group title={takesUrl ? "Instance" : "Key"} action={provider.hasKey ? <TextKey danger disabled={busy} onClick={() => void apply(() => wire.command("websearch.set_key", { provider: provider.provider }))}>Remove key</TextKey> : undefined}>
+				<Group title={takesUrl ? "Instance" : "Key"}>
 					{takesUrl && (
 						<FormRow wide label="URL" htmlFor={`${provider.provider}-url`}>
 							<input
@@ -413,6 +413,16 @@ function WebSearchPage({ provider, web, back, where }: { provider: WebSearchProv
 				</FormFoot>
 			</form>
 			{refusal !== null && <Refusal message={refusal} />}
+			{provider.hasKey && (
+				<RemoveFoot
+					label="Remove"
+					question={`Remove the ${provider.name} key?`}
+					detail="Search uses no key after this"
+					note="Gone from the keychain"
+					busy={busy}
+					onRemove={() => void apply(() => wire.command("websearch.set_key", { provider: provider.provider }))}
+				/>
+			)}
 		</SettingsPage>
 	);
 }
@@ -441,7 +451,7 @@ function ServerPage({
 			{server.type === "http" && server.auth.mode === "oauth" && <McpOAuthControls server={server} />}
 			{server.type === "http" && holdsToken(server.auth) && <McpTokenControls server={server} />}
 			{refusal !== null && <Refusal message={refusal} />}
-			<RemoveFoot label="Remove server" question={`Remove ${server.name}?`} detail="Teammates lose its tools" note="Gone at next start" busy={writing} onRemove={onRemove} />
+			<RemoveFoot label="Remove" question={`Remove ${server.name}?`} detail="Teammates lose its tools" note="Gone at next start" busy={writing} onRemove={onRemove} />
 		</SettingsPage>
 	);
 }

@@ -678,7 +678,7 @@ function ProviderPage({
 			{credential.revoked && notice !== null && <Footnote>{notice}</Footnote>}
 			{refusal !== null && <Refusal {...refusal} />}
 			<RemoveFoot
-				label={oauth ? "Sign out" : custom ? "Remove" : local ? "Disconnect" : "Remove key"}
+				label={oauth ? "Sign out" : custom ? "Remove" : local ? "Disconnect" : "Remove"}
 				question={oauth ? `Sign out of ${name}?` : `Remove ${name}?`}
 				detail="Its teammates lose these models"
 				note={oauth ? "Ends this sign-in" : "Removes it from this desk"}

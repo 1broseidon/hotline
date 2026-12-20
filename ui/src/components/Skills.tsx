@@ -282,7 +282,7 @@ function SkillPage({
 			</Group>
 			{refusal !== null && <Refusal {...refusal} />}
 			{entry.source === "gateway" && (
-				<RemoveFoot label="Remove skill" question={`Remove ${entry.name}?`} detail="Teammates lose it" note="Gone at next start" busy={busy} onRemove={onRemove} />
+				<RemoveFoot label="Remove" question={`Remove ${entry.name}?`} detail="Teammates lose it" note="Gone at next start" busy={busy} onRemove={onRemove} />
 			)}
 		</SettingsPage>
 	);

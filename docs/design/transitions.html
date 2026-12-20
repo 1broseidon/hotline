@@ -190,28 +190,6 @@ section { margin-top: 40px; }
 .send.running { background: var(--raised); color: var(--ink); }
 .send.running .g-send { opacity: 0; transform: scale(0.5) translateY(-4px); }
 .send.running .g-stop { opacity: 1; transform: none; }
-.send .ring {
-	position: absolute;
-	inset: -3px;
-	width: calc(100% + 6px);
-	height: calc(100% + 6px);
-	opacity: 0;
-	transition: opacity var(--dur-open) var(--ease-out);
-	pointer-events: none;
-}
-.send .ring circle { fill: none; stroke-width: 2; stroke-linecap: round; }
-.send .ring .track { stroke: var(--line); }
-.send .ring .arc {
-	stroke: var(--accent);
-	stroke-dasharray: 24 100;
-	transform-origin: 50% 50%;
-	transform: rotate(-90deg);
-	transition: stroke-dasharray var(--dur-move) var(--ease-out);
-}
-.send.running .ring { opacity: 1; }
-.send.running .ring .arc { animation: spin calc(1100ms * var(--slow)) linear infinite; }
-.send.finishing .ring .arc { stroke-dasharray: 100 100; animation-play-state: paused; }
-@keyframes spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
 
 /* ================================================== 2 hold to confirm */
 .group {
@@ -421,7 +399,7 @@ section { margin-top: 40px; }
 		<div class="s-head">
 			<span class="s-num">01</span>
 			<h2 class="s-title">Send turns into Stop</h2>
-			<p class="s-where">The composer's send key, desk and phone. A ring runs while the agent works, and one press stops it.</p>
+			<p class="s-where">The composer's send key, desk and phone. It is Stop while the agent works, and one press stops it. The teammate's mark shows the work, so the key shows none.</p>
 		</div>
 		<div class="stage">
 			<div class="convo" id="convo">
@@ -430,16 +408,12 @@ section { margin-top: 40px; }
 			<div class="composer">
 				<span class="field" id="field">Tidy the Phones page too</span>
 				<button class="send" id="send" aria-label="Send">
-					<svg class="ring" viewBox="0 0 34 34" aria-hidden="true">
-						<circle class="track" cx="17" cy="17" r="15.9" pathLength="100"/>
-						<circle class="arc" cx="17" cy="17" r="15.9" pathLength="100"/>
-					</svg>
 					<span class="glyph g-send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5V2.5M3 6.5 7 2.5l4 4"/></svg></span>
 					<span class="glyph g-stop"><svg width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="currentColor"/></svg></span>
 				</button>
 			</div>
 		</div>
-		<p class="hint">Send, then press Stop, or let it finish. The ring closes when the work is done.</p>
+		<p class="hint">Send, then press Stop, or let it finish. The square gives way to the arrow when the work is done.</p>
 	</section>
 
 	<!-- 2 -->
@@ -595,7 +569,7 @@ function add(cls, text) {
 	while (convo.children.length > 3) convo.firstElementChild.remove();
 }
 function idle() {
-	send.classList.remove('running', 'finishing');
+	send.classList.remove('running');
 	send.setAttribute('aria-label', 'Send');
 	field.textContent = asks[ask % asks.length];
 	field.classList.remove('empty');
@@ -617,9 +591,6 @@ send.addEventListener('click', async () => {
 	send.classList.add('running');
 	send.setAttribute('aria-label', 'Stop');
 	await wait(3600);
-	if (me.stopped) return;
-	send.classList.add('finishing');
-	await wait(320);
 	if (me.stopped) return;
 	add('bubble them', 'Done.');
 	idle();

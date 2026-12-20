@@ -18,6 +18,7 @@ import { Band } from "../ui/Band";
 import { onTablistKey } from "../ui/Menu";
 import { PageBack } from "../ui/PaneClose";
 import { Scroll } from "../ui/Scroll";
+import { SegmentPill } from "../ui/Segmented";
 import { wire, type RosterEntry } from "../wire";
 import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
@@ -518,6 +519,7 @@ function FilesPage({
 			<SpineHead className="spine-head-list">
 				<div className="list-span">
 					<div className="segmented" role="tablist" aria-label="Show" onKeyDown={onTablistKey}>
+						<SegmentPill />
 						{(["files", "links"] as const).map((one) => (
 							<button key={one} type="button" role="tab" className="segment" aria-selected={tab === one} onClick={() => onPage({ kind: "files", tab: one })}>
 								{one === "files" ? "Files" : "Links"}

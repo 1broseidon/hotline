@@ -6,6 +6,7 @@ import { ArrowLeftIcon, ChevronRightIcon, CheckIcon, FastIcon, PlusIcon } from "
 import { Band } from "../ui/Band";
 import { harnessMark, Mark, modelMark, providerMark } from "../ui/Mark";
 import { Scroll } from "../ui/Scroll";
+import { SegmentPill } from "../ui/Segmented";
 import { accountName, plainModel } from "../accounts";
 
 /** One account of Hotline Agent and the models it serves, or a harness's own list. */
@@ -594,6 +595,7 @@ function Sizes({ label, hint, value, choices, onChoose }: { label: string; hint?
 			<span className="model-page-check">{label === "Speed" && <FastIcon />}</span>
 			<span className="model-page-name">{label}</span>
 			<span className="segmented">
+				<SegmentPill />
 				{choices.map((one) => (
 					// biome-ignore lint/a11y/useSemanticElements: a segment of the row's sizes, drawn as the window's segmented controls are.
 					<button key={one.id} type="button" role="radio" aria-checked={one.id === value} className="segment" onClick={() => onChoose(one.id)}>

@@ -875,21 +875,17 @@
 	.set-pane .segmented {
 		flex-shrink: 0;
 	}
-	.set-pane .segment {
-		color: var(--ink-3);
-	}
 	.set-pane .segment:hover:not(:disabled) {
 		color: var(--ink);
 	}
 	/* The chosen one stands up off the well: the pop plane, a firmer ring, full ink. */
-	.set-pane .segment[aria-pressed="true"] {
-		background: var(--pop);
+	.set-pane .segment-pill {
 		box-shadow:
 			var(--top-light),
 			0 0 0 var(--hairline) var(--line-strong);
-		color: var(--ink);
 	}
-	.set-pane .segment:disabled {
+	.set-pane .segment:disabled,
+	.set-pane .segmented:has(.segment:disabled) > .segment-pill {
 		opacity: 0.45;
 	}
 	/* The accent's keys, a size down: a row of colours among rows of words. */

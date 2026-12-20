@@ -7,6 +7,7 @@ import { onTablistKey } from "../ui/Menu";
 import { Band } from "../ui/Band";
 import { PageBack } from "../ui/PaneClose";
 import { Scroll } from "../ui/Scroll";
+import { SegmentPill } from "../ui/Segmented";
 import { SectionRule, SpineHead } from "./thread/Spine";
 
 /*
@@ -145,6 +146,7 @@ export function InboxList({
 				{!searching && (
 					<div className="list-span">
 						<div className="segmented" role="tablist" aria-label="Show" onKeyDown={onTablistKey}>
+							<SegmentPill />
 							{TABS.map((one) => (
 								<button key={one.tab} type="button" role="tab" className="segment" aria-selected={tab === one.tab} onClick={() => onTab(one.tab)}>
 									{one.word}

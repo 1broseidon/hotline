@@ -920,8 +920,14 @@
 		opacity: 0.5;
 	}
 
-	/* --------------------------------------------------------- segmented */
+	/* --------------------------------------------------------- segmented
+	 * The chosen segment is one pill (ui/Segmented.tsx SegmentPill) under
+	 * the words: on a press it slides to the new choice and takes its width
+	 * in 220ms while the words cross from ink-3 to ink in 130ms (design.md,
+	 * Motion: the pill glides). It is placed without moving on first paint,
+	 * a resize or a font load (data-still). */
 	.segmented {
+		position: relative;
 		display: inline-flex;
 		height: var(--key);
 		/* The ring is a border; the padding gives its width back, so the segments stand where they did. */
@@ -929,15 +935,18 @@
 		border: var(--hairline) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--well);
+		isolation: isolate;
 	}
 	.segment {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		padding: 0 10px;
 		border-radius: var(--radius-chip);
 		font-size: var(--text-sm);
 		font-weight: 500;
-		color: var(--ink-2);
+		color: var(--ink-3);
+		transition: color var(--dur-open) var(--ease-out);
 	}
 	/* A tab says it is selected; one of a row of choices (a model's speeds,
 	 * its context sizes) says it is checked. Either is the pressed segment:
@@ -946,11 +955,28 @@
 	.segment[aria-selected="true"],
 	.segment[aria-checked="true"],
 	.segment[aria-pressed="true"] {
-		background: var(--pop);
 		color: var(--ink);
+	}
+	.segment-pill {
+		position: absolute;
+		top: 0;
+		left: 0;
+		z-index: -1;
+		border-radius: var(--radius-chip);
+		background: var(--pop);
 		box-shadow:
 			var(--top-light),
 			0 0 0 var(--hairline) var(--line);
+		pointer-events: none;
+		transition:
+			transform var(--dur-move) var(--ease-out),
+			width var(--dur-move) var(--ease-out);
+	}
+	.segment-pill[data-still] {
+		transition: none;
+	}
+	.segment-pill[hidden] {
+		display: none;
 	}
 
 	/* A day a schedule runs on, one of a week of toggles: off is a well like

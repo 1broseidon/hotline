@@ -6,6 +6,7 @@ import { calendarWords, DAY_NAMES, timeOfDay } from "../jobRuns";
 import { inboxWork, itemsOf, senderWords, useInbox } from "../inbox";
 import { durationText, firstLine, nextText } from "../room";
 import { onTablistKey, Picker } from "../ui/Menu";
+import { SegmentPill } from "../ui/Segmented";
 import { type Commands, wire } from "../wire";
 import { RowText } from "./teammate/rows";
 import { InboxRows } from "./transcript/InboxLines";
@@ -299,6 +300,7 @@ function AddJob({ personaId, onDone }: { personaId: string; onDone(): void }) {
 	return (
 		<div className="mt-3 flex flex-col gap-3 px-2">
 			<div className="segmented self-start" role="tablist" aria-label="When" onKeyDown={onTablistKey}>
+				<SegmentPill />
 				{WHENS.map((choice) => (
 					<button
 						key={choice.id}

@@ -7,6 +7,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "../icons";
 import { type ListFilter, type ListItem, type Span, filterOf, filtered, grouped, listItems, markOf, rememberFilter, searched, spans, uncounted, watchFilters } from "../threadList";
 import { MenuButton, onTablistKey } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
+import { SegmentPill } from "../ui/Segmented";
 import { wire, type RosterEntry } from "../wire";
 import { NeedsYouRow } from "./NeedsYouRow";
 import { SectionRule, SpineHead } from "./thread/Spine";
@@ -193,6 +194,7 @@ export function ThreadList({
 				{spans(filter) && (
 					<div className="list-span">
 						<div className="segmented" role="tablist" aria-label="Live or ended" onKeyDown={onTablistKey}>
+							<SegmentPill />
 							{SPANS.map((one) => (
 								<button key={one.span} type="button" role="tab" className="segment" aria-selected={span === one.span} onClick={() => setSpan(one.span)}>
 									{one.word}

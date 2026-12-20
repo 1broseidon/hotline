@@ -435,13 +435,11 @@ is `docs/design/transitions.html`.
 
 1. **Send becomes Stop.** While a run is going, the composer's send key is
    its Stop key. In 130ms its fill goes from the accent to the raised
-   plane, the arrow shrinks to half and fades as the square arrives, and a
-   2px accent arc runs round the key on a hairline track, one turn every
-   1100ms. A press stops the run at once and the key is Send again. When
-   the run ends by itself, the arc closes to a full ring in 220ms and the
-   key goes back to Send. No other key shows progress: work in a row shows
-   as its teammate's mark. With reduced motion the ring stands full and
-   still.
+   plane, and the arrow shrinks to half and fades as the square arrives.
+   When the run ends, the square gives way to the arrow the same way. The
+   key shows no progress of its own: no ring, no spinner. The teammate's
+   mark is what shows the work (owner, 2026-12-20: a ring beside the mark
+   is noise).
 2. **Hold to confirm.** A red way out (Leave Space, Remove a phone or a
    desk, Clear all data, and any bare red verb at a page's foot) is held,
    not confirmed in a dialog. Pressing it fills the row with danger at
@@ -663,7 +661,8 @@ there is one, and never in the row.
 - 2026-12-20 The five transitions (feat/transitions): Motion now names
   the only five ways a control moves (Send becomes Stop, hold to confirm,
   the pill glides, menus grow from their key, the switch squashes), the
-  same on the desk and the phone. A red way out is held, not confirmed in
+  same on the desk and the phone. The Stop key carries no ring: the
+  teammate's mark already shows the work. A red way out is held, not confirmed in
   a dialog, so its bare red verb loses the ellipsis the 2026-12-19
   polish gave it ("Remove", "Sign out"). The approved mock, which runs
   in any browser, is `docs/design/transitions.html`.

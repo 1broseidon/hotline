@@ -967,6 +967,7 @@
 		border: var(--hairline) solid var(--line-strong);
 		border-radius: var(--radius-chip);
 		background: var(--well);
+		font-family: inherit;
 		font-size: var(--text-sm);
 		line-height: 1;
 		font-variant-numeric: tabular-nums;
@@ -1759,9 +1760,8 @@
 	.set-count {
 		display: flex;
 		align-items: baseline;
-		gap: 10px;
+		gap: 6px;
 		padding: 3px 0;
-		font-family: var(--font-mono);
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
 		font-variant-numeric: tabular-nums;

@@ -650,33 +650,6 @@
 		display: none;
 	}
 
-	/* ----------------------------------------------------------- adding */
-	/* The + hangs in the lead column when the panel has one (glyphs, marks);
-	 * in a panel without, it leads its words on the panel's one text edge. */
-	.set-add {
-		gap: 8px;
-		color: var(--ink-2);
-	}
-	.set-add-mark {
-		flex-shrink: 0;
-		color: var(--ink-3);
-	}
-	.set-rows:has(> .set-row > :is(.set-glyph, .set-face, .radio, .set-device)) .set-add-mark {
-		position: absolute;
-		top: calc(50% - 8px);
-		left: var(--set-pad);
-	}
-	.set-add-words {
-		font-size: var(--text-read);
-		line-height: 20px;
-	}
-	.set-add:not(:disabled):hover,
-	.set-add:not(:disabled):hover > .set-add-mark {
-		color: var(--ink);
-	}
-	.set-add:disabled {
-		opacity: 0.45;
-	}
 	.set-empty {
 		margin-top: 0;
 		margin-bottom: 0;
@@ -700,6 +673,21 @@
 	}
 	.set-column > .refusal {
 		margin-top: 12px;
+	}
+	/* A group's closing note stands under its panel, on the label's edge,
+	 * 8 below the panel: what the rows mean, never a row of its own. */
+	.set-group-foot {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		margin-top: 8px;
+		padding-inline: var(--set-pad);
+	}
+	.set-group-foot > .set-foot {
+		margin: 0;
+	}
+	.set-group:has(> .set-rows:empty) > .set-group-foot {
+		margin-top: 0;
 	}
 	/* In a panel, closing words and a refusal stand on the rows' words and edges. */
 	.set-rows > .set-foot {
@@ -1128,24 +1116,100 @@
 	}
 
 	/* ------------------------------------------------------------ the rail
-	 * Settings' rail: the pages in small labelled groups, each with its 16px
-	 * glyph in a 20px slot; the Space's own row leads with its initial in the
-	 * same slot, and This desk's picker under its label keeps it too, so
-	 * every mark and every word in the rail stands on one of two edges. */
+	 * Settings' rail: one key at its head for whose settings these are, then
+	 * the pages in three quiet groups, each with its 16px glyph in a 20px
+	 * slot. The head's tile and every glyph slot stand on one left edge. */
+	.set-rail-head {
+		padding: 0 8px 12px;
+	}
+	.set-switch {
+		display: flex;
+		width: 100%;
+		min-height: 48px;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 6px 6px 10px;
+		border-radius: var(--radius-control);
+		text-align: left;
+		color: var(--ink);
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.set-switch:hover {
+		background: var(--fill-hover);
+	}
+	.set-switch[aria-expanded="true"],
+	.set-switch:active {
+		background: var(--fill-active);
+	}
+	/* From the keyboard: the key's wash and a ring in the accent, so the
+	 * rail's one menu is found by Tab as plainly as by the pointer. */
+	:root:not([data-input="pointer"]) .set-switch:focus-visible {
+		outline: 2px solid color-mix(in oklab, var(--accent) 70%, transparent);
+		outline-offset: 0;
+		background: var(--fill-hover);
+	}
+	/* The Space's tile: its initial, its left edge on the glyphs' below. */
+	.set-switch-tile {
+		display: grid;
+		width: 28px;
+		height: 28px;
+		flex-shrink: 0;
+		place-items: center;
+		border-radius: 8px;
+		background: color-mix(in oklab, var(--accent) 16%, transparent);
+		font-size: var(--text-md);
+		line-height: 1;
+		font-weight: 600;
+		color: var(--accent-ink);
+	}
+	.set-switch-words {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		flex-direction: column;
+	}
+	.set-switch-space {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.set-switch-desk {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.set-switch-desk > .desk-dot {
+		width: 6px;
+		height: 6px;
+		flex-shrink: 0;
+	}
+	.set-switch-desk > .desk-switch-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.set-switch-chevron {
+		width: 14px;
+		height: 14px;
+		flex-shrink: 0;
+		color: var(--ink-3);
+	}
 	.set-rail-list {
 		display: flex;
 		flex-direction: column;
 	}
-	.set-rail-label {
-		margin: 0;
-		padding: 12px 8px 6px;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		font-weight: 500;
-		color: var(--ink-3);
-	}
+	/* Groups part by air alone: what is the Space's, this desk's, the app's. */
 	.set-rail-group + .set-rail-group {
-		margin-top: 8px;
+		margin-top: 16px;
 	}
 	.set-rail-item {
 		display: flex;
@@ -1194,62 +1258,19 @@
 	.set-rail-item:hover > svg {
 		color: var(--ink);
 	}
-	/* The Space's own row: its initial in the glyph slot, its name. */
-	.set-rail-item:has(.space-initial) {
-		height: 32px;
-	}
+	/* A Space's initial in the switcher's menu, in the menu's icon place. */
 	.space-initial {
 		display: grid;
-		width: 20px;
-		height: 20px;
+		width: 18px;
+		height: 18px;
 		flex-shrink: 0;
 		place-items: center;
-		border-radius: var(--radius-control);
+		border-radius: 5px;
 		background: color-mix(in oklab, var(--accent) 14%, transparent);
 		font-size: var(--text-xs);
 		line-height: 1;
 		font-weight: 600;
 		color: var(--accent-ink);
-	}
-	/* Whose settings these are: a picker under This desk, its state in the glyph slot. */
-	.set-rail .set-rail-desk.desk-switch {
-		display: flex;
-		width: 100%;
-		height: 28px;
-		align-items: center;
-		gap: 10px;
-		margin: 0 0 4px;
-		padding: 0 calc(8px - var(--hairline));
-		border: var(--hairline) solid var(--line);
-		border-radius: var(--radius-control);
-		background: var(--fill-hover);
-		font-size: var(--text-md);
-		line-height: var(--text-md--line-height);
-		font-weight: 500;
-		color: var(--ink);
-	}
-	.set-rail .set-rail-desk.desk-switch:hover,
-	.set-rail .set-rail-desk.desk-switch[aria-expanded="true"] {
-		border-color: var(--line-strong);
-		background: var(--fill-active);
-	}
-	.set-rail .set-rail-desk .desk-dot {
-		width: 8px;
-		height: 8px;
-		flex-shrink: 0;
-		margin: 0 6px;
-	}
-	.set-rail .set-rail-desk .desk-switch-name {
-		min-width: 0;
-		flex: 1;
-		overflow: hidden;
-		text-align: left;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.set-rail .set-rail-desk .desk-switch-chevron {
-		flex-shrink: 0;
-		color: var(--ink-3);
 	}
 	.space-add-options[inert] { opacity: 0.6; }
 	.set-callout > .set-foot {

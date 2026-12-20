@@ -89,16 +89,17 @@ describe("the page", () => {
 });
 
 describe("the group", () => {
-	test("its label sits over its panel, and beside it at most one thing: a differing scope or a group key, never a count", async () => {
+	test("its label sits over its panel, and beside it at most one thing: a differing scope, a fact or a group key, never a count", async () => {
 		await draw(
 			<SettingsPage title="General" scope="s223265">
-				<Group title="You" where="s223265" count={2}>
+				<Group title="You" where="s223265" aside="2 ready">
 					<Rows.Row title="Your name" />
+					<Rows.Footnote>Kept for every teammate</Rows.Footnote>
 				</Group>
 				<Group title="Appearance" where="this Mac">
 					<Rows.Row title="Theme" />
 				</Group>
-				<Group title="Your skills" count={3} action={<Rows.TextKey>Make all available</Rows.TextKey>}>
+				<Group title="Your skills" action={<Rows.TextKey>Make all available</Rows.TextKey>}>
 					<Rows.Row title="brainfile" />
 				</Group>
 			</SettingsPage>,
@@ -107,7 +108,11 @@ describe("the group", () => {
 		expect(you!.querySelector("h3.set-group-label .set-group-title")?.textContent).toBe("You");
 		// Kept where the page says: the label says nothing of it.
 		expect(you!.querySelector(".set-where")).toBeNull();
-		expect(you!.querySelector(".set-group-count")?.textContent).toBe("2");
+		expect(you!.querySelector(".set-group-aside")?.textContent).toBe("2 ready");
+		expect(container.querySelector(".set-group-count")).toBeNull();
+		// A plain closing note stands under the panel, not in it.
+		expect(you!.querySelector(".set-rows .set-foot")).toBeNull();
+		expect(you!.querySelector(":scope > .set-group-foot > .set-foot")?.textContent).toBe("Kept for every teammate");
 		expect(look!.querySelector(".set-where")?.textContent).toBe(", kept on this Mac");
 		expect(skills!.querySelector(".set-group-head .set-key")?.textContent).toBe("Make all available");
 		// Rows sit in one inset panel under the label.
@@ -207,16 +212,18 @@ describe("the row and its controls", () => {
 		]);
 	});
 
-	test("adding is one row with + in the gutter, and it can wait", async () => {
+	test("adding is the group's one key on its label's line, on the rows' right edge", async () => {
 		let added = 0;
-		await draw(<Rows.AddRow label="Add server" onAdd={() => added++} />);
-		const add = container.querySelector<HTMLButtonElement>("button.set-row.set-add")!;
+		await draw(
+			<Group title="MCP servers" action={<Rows.TextKey onClick={() => added++}>Add server</Rows.TextKey>}>
+				<Rows.Row title="Linear" />
+			</Group>,
+		);
+		const add = container.querySelector<HTMLButtonElement>(".set-group-head > button.set-key")!;
 		expect(add.textContent).toBe("Add server");
-		expect(add.querySelector("svg.set-add-mark")).not.toBeNull();
+		expect(container.querySelector(".set-add")).toBeNull();
 		await act(async () => add.click());
 		expect(added).toBe(1);
-		await draw(<Rows.AddRow label="Add server" disabled onAdd={() => added++} />);
-		expect(container.querySelector<HTMLButtonElement>("button.set-add")!.disabled).toBe(true);
 	});
 
 	test("a row's … is a real menu of its actions", async () => {
@@ -358,15 +365,16 @@ describe("one way to write a date, a time, a size and a host", () => {
 describe("the rail", () => {
 	const items = () => [...container.querySelectorAll<HTMLButtonElement>(".set-rail-item")];
 
-	test("every page in small labelled groups, each with its glyph; About is one of them", async () => {
+	test("every page in three quiet groups, each with its glyph; About is one of them", async () => {
 		const opened: string[] = [];
 		replaceDesks([LOCAL]);
 		await draw(<SettingsRail section="about" onSection={(one) => opened.push(one)} onBack={() => {}} />);
 		// What is the Space's stands first (3 consolidated surfaces), then what this desk keeps, then the app.
 		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Updates", "Backup", "About"]);
-		expect(items().every((one) => one.querySelector("svg, .space-initial") !== null)).toBe(true);
-		// A desk in no Space yet says only Space; no page or group is called Remote or Room.
-		expect([...container.querySelectorAll(".set-rail-label")].map((one) => one.textContent)).toEqual(["Space", "This desk", "App"]);
+		expect(items().every((one) => one.querySelector("svg") !== null)).toBe(true);
+		// The groups are named for a screen reader and part by air on screen; no page or group is called Remote or Room.
+		expect(container.querySelector(".set-rail-label")).toBeNull();
+		expect([...container.querySelectorAll(".set-rail-group")].map((one) => one.getAttribute("aria-label"))).toEqual(["Space", "This desk", "App"]);
 		expect(container.textContent).not.toMatch(/Remote|Room/);
 		expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("About");
 		// The ids are the ones links, hotkeys and the menu open: Space is `desks`, Connection `remote`, Tools `tools`.
@@ -391,17 +399,21 @@ describe("the desk switcher", () => {
 	async function mount(section: "general" | "remote" = "general") {
 		await draw(<SettingsRail section={section} onSection={() => {}} onBack={() => {}} onDesk={(id) => opened.push(id)} onAddDesk={() => added++} />);
 	}
-	const items = () => [...document.body.querySelectorAll<HTMLButtonElement>('.menu [role="menuitem"]')];
+	/** The menu's desk rows and Add a desk: the Spaces lead it, each by its initial. */
+	const items = () => [...document.body.querySelectorAll<HTMLButtonElement>('.menu [role="menuitem"]')].filter((item) => item.querySelector(".space-initial") === null);
 
 	beforeEach(() => {
 		opened = [];
 		added = 0;
 	});
 
-	test("one desk shows no switcher", async () => {
+	test("one key at the rail's head: no eyebrow labels, and with one desk it still names this desk and offers Add a desk", async () => {
 		replaceDesks([LOCAL]);
 		await mount();
-		expect(container.querySelector(".desk-switch")).toBeNull();
+		expect(container.querySelectorAll(".set-switch")).toHaveLength(1);
+		expect(container.querySelector(".set-switch-desk")?.textContent).toBe("This Mac");
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-switch")!.click());
+		expect(items().map((item) => item.querySelector(".menu-item-text")?.textContent)).toContain("Add a desk…");
 	});
 
 	test("one quiet line with the short name opens each desk in this Space, its state, its version or why not, and Add a desk", async () => {
@@ -414,11 +426,10 @@ describe("the desk switcher", () => {
 		setActiveDesk(SERVER.id);
 		await mount();
 		// The rail's first group goes by the Space the open desk is in, and is named so for a screen reader.
-		expect(container.querySelector(".set-rail-item span")?.textContent).toBe("Personal");
-		expect(container.querySelector(".set-rail-group")?.getAttribute("aria-label")).toBe("Space");
-		const line = container.querySelector<HTMLButtonElement>(".desk-switch")!;
-		expect(line.textContent).toBe("s223265");
-		expect(line.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("open");
+		const line = container.querySelector<HTMLButtonElement>(".set-switch")!;
+		expect(line.querySelector(".set-switch-space")?.textContent).toBe("Personal");
+		expect(line.querySelector(".set-switch-desk")?.textContent).toBe("s223265");
+		expect(line.querySelector(".set-switch-desk .desk-dot")?.getAttribute("data-state")).toBe("open");
 		await act(async () => line.click());
 		const rows = items().map((item) => ({
 			name: item.querySelector(".menu-item-text")?.textContent,
@@ -447,7 +458,7 @@ describe("the desk switcher", () => {
 		replaceDesks([LOCAL, SERVER, WAITING, GONE]);
 		setActiveDesk(SERVER.id);
 		await mount();
-		await act(async () => container.querySelector<HTMLButtonElement>(".desk-switch")!.click());
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-switch")!.click());
 		const row = items().find((item) => item.querySelector(".menu-item-text")?.textContent === "beastie")!;
 		expect(row.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("notAdmitted");
 		expect(row.querySelector(".menu-shortcut")?.textContent).toBe("waiting");
@@ -458,11 +469,11 @@ describe("the desk switcher", () => {
 		await inOneSpace();
 		setActiveDesk(SERVER.id);
 		await mount("general");
-		const general = container.querySelector(".desk-switch")?.textContent;
+		const general = container.querySelector(".set-switch-desk")?.textContent;
 		await mount("remote");
-		expect(container.querySelector(".desk-switch")?.textContent).toBe(general);
+		expect(container.querySelector(".set-switch-desk")?.textContent).toBe(general);
 		setActiveDesk(LOCAL.id);
 		await mount("remote");
-		expect(container.querySelector(".desk-switch")?.textContent).toBe("This Mac");
+		expect(container.querySelector(".set-switch-desk")?.textContent).toBe("This Mac");
 	});
 });

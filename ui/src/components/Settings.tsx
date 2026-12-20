@@ -5,7 +5,6 @@ import { chordKeys } from "../chords";
 import {
 	ArrowLeftIcon,
 	BackupIcon,
-	ChevronDownIcon,
 	ComputerIcon,
 	DesksIcon,
 	InboxIcon,
@@ -16,6 +15,7 @@ import {
 	SkillsIcon,
 	SparkleIcon,
 	ToolsIcon,
+	UpDownIcon,
 	UpdatesIcon,
 	VoiceIcon,
 } from "../icons";
@@ -33,9 +33,9 @@ import { useRemoteAccess } from "./remoteAccess";
 import { DesksSection } from "./DesksSection";
 import { AddDesk } from "./AddDesk";
 import { type Desk, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
-import { useActiveSpace, useSpaceDesks, useSpaceMembers } from "../spaces";
+import { switchSpace, useActiveSpace, useSpaceDesks, useSpaceMembers, useSpaces } from "../spaces";
 import { deskTagName, shortDeskName, useLinkNames } from "../deskLinks";
-import { useRemoteKind } from "../deskWords";
+import { remoteKind, useRemoteKind } from "../deskWords";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
 import { Row } from "./settings/Rows";
@@ -144,15 +144,11 @@ export function SettingsRail({
 	};
 	return (
 		<nav aria-label="Settings" className="rail settings-rail set-rail flex flex-col" style={width !== undefined ? { width } : undefined}>
+			<RailSwitch spaceName={spaceName} desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows walk the buttons inside; each is its own key. */}
 			<div ref={list} className="set-rail-list min-h-0 flex-1 overflow-y-auto px-2 pb-2" onKeyDown={walk}>
-				{RAIL.map((group) => {
-					const label = group.label;
-					return (
-					<section key={group.label} className="set-rail-group" aria-label={label}>
-						<p className="set-rail-label">{label}</p>
-						{label === "This desk" && desks.length > 1 && here && onDesk &&
-							<DeskSwitcher desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />}
+				{RAIL.map((group) => (
+					<section key={group.label} className="set-rail-group" aria-label={group.label}>
 						{group.items.map((one) => (
 							<button
 								key={one.id}
@@ -162,15 +158,12 @@ export function SettingsRail({
 								aria-current={(section === "remote" ? "desks" : section) === one.id ? "true" : undefined}
 								onClick={() => onSection(one.id)}
 							>
-								{one.id === "desks" ? <>
-									<b className="space-initial" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
-								<span>{spaceName}</span>
-								</> : <><one.glyph /><span>{one.title}</span></>}
+								<one.glyph />
+								<span>{one.title}</span>
 							</button>
 						))}
 					</section>
-					);
-				})}
+				))}
 			</div>
 			<SettingsDock section={section} onSection={onSection} onBack={onBack} />
 		</nav>
@@ -225,50 +218,101 @@ function deskAside(desk: Desk, version: string | undefined): string | undefined 
 	return version;
 }
 
+/** A desk's kind as the switcher says it under its name: this computer's word, or what the desk said it is. */
+function kindWord(desk: Desk): string | undefined {
+	if (desk.kind === "local") return ComputerWord();
+	const kind = remoteKind(desk.id);
+	return kind === "server" ? "Server" : kind === "desktop" ? "Desktop" : undefined;
+}
+
 /**
- * Whose settings these are, at the head of the settings rail: one quiet
- * line, the desk's state and its short name, the name the rail and the
- * cards call it (`deskTagName`), never its host name. It opens the menu of
- * every desk in the window, each with its state and its version when the
- * window knows it, and Add a desk at its foot.
+ * Whose settings these are, at the head of the settings rail: one key, the
+ * Space by its initial and name, and under it the desk whose pages these
+ * are with its state dot and kind. It opens one menu: the Spaces, the one
+ * open checked, then this Space's desks, each with its state, kind and its
+ * version or why it has none, and Add a desk at the foot. Choosing a desk
+ * moves the per-desk pages to it; choosing a Space moves the window there.
+ * Each desk goes by its short name (`deskTagName`), never its host name.
  */
-function DeskSwitcher({
+function RailSwitch({
+	spaceName,
 	desks,
 	here,
 	onDesk,
 	onAddDesk,
 }: {
+	spaceName: string;
 	desks: readonly Desk[];
-	here: Desk;
-	onDesk(deskId: string): void;
+	here: Desk | null;
+	onDesk: ((deskId: string) => void) | undefined;
 	onAddDesk: (() => void) | undefined;
 }) {
+	const spaces = useSpaces();
+	const active = useActiveSpace();
 	const names = useLinkNames();
 	const versions = useDeskVersions(desks);
-	const localName = useSpaceMembers()?.desks.find(desk => desk.self)?.name;
-	const labelFor = (desk: Desk) => desk.kind === "local" && localName ? shortDeskName(localName) : deskWord(desk, names);
-	const name = labelFor(here);
-	const entries: MenuEntry[] = desks.map((desk) => {
+	const localName = useSpaceMembers()?.desks.find((desk) => desk.self)?.name;
+	const labelFor = (desk: Desk) => (desk.kind === "local" && localName ? shortDeskName(localName) : deskWord(desk, names));
+	const lineFor = (desk: Desk) => {
+		const name = labelFor(desk);
+		const kind = kindWord(desk);
+		return kind === undefined || kind === name ? name : `${name} · ${kind}`;
+	};
+	const entries: MenuEntry[] = [];
+	if (spaces.length > 0) {
+		entries.push({ kind: "heading", text: "Spaces" });
+		for (const space of spaces) {
+			const count = space.deskIds.length;
+			entries.push({
+				kind: "item",
+				id: `space:${space.id}`,
+				text: space.name,
+				detail: `${count} ${count === 1 ? "desk" : "desks"}`,
+				icon: <b className="space-initial" aria-hidden="true">{Array.from(space.name)[0]?.toUpperCase()}</b>,
+				checked: space === active,
+				onSelect: () => {
+					if (space !== active) switchSpace(space.id);
+				},
+			});
+		}
+		entries.push({ kind: "rule" });
+	}
+	entries.push({ kind: "heading", text: `Desks in ${spaceName}` });
+	for (const desk of desks) {
 		const aside = deskAside(desk, versions[desk.id]);
-		return {
+		const kind = kindWord(desk);
+		entries.push({
 			kind: "item",
 			id: desk.id,
 			text: labelFor(desk),
+			...(kind === undefined || kind === labelFor(desk) ? {} : { detail: kind }),
 			icon: <span className="desk-dot" data-state={deskState(desk)} aria-hidden="true" />,
 			...(aside === undefined ? {} : { shortcut: aside }),
-			checked: desk.id === here.id,
+			checked: desk.id === here?.id,
+			disabled: onDesk === undefined && desk.id !== here?.id,
 			onSelect: () => {
-				if (desk.id !== here.id) onDesk(desk.id);
+				if (desk.id !== here?.id) onDesk?.(desk.id);
 			},
-		};
-	});
+		});
+	}
 	if (onAddDesk !== undefined) entries.push({ kind: "rule" }, { kind: "item", id: "add-desk", text: "Add a desk…", onSelect: onAddDesk });
+	const line = here ? lineFor(here) : "";
 	return (
-		<MenuButton entries={entries} align="start" className="desk-switch set-rail-desk" label={`Whose settings: ${name}`} title="Switch desk">
-			<span className="desk-dot" data-state={deskState(here)} aria-hidden="true" />
-			<span className="desk-switch-name">{name}</span>
-			<ChevronDownIcon className="desk-switch-chevron" />
-		</MenuButton>
+		<div className="set-rail-head">
+			<MenuButton entries={entries} align="start" className="set-switch" label={`Space and desk: ${spaceName}, ${line}`} title="Switch Space or desk">
+				<b className="set-switch-tile" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
+				<span className="set-switch-words">
+					<span className="set-switch-space">{spaceName}</span>
+					{here && (
+						<span className="set-switch-desk">
+							<span className="desk-dot" data-state={deskState(here)} aria-hidden="true" />
+							<span className="desk-switch-name">{line}</span>
+						</span>
+					)}
+				</span>
+				<UpDownIcon className="set-switch-chevron" />
+			</MenuButton>
+		</div>
 	);
 }
 

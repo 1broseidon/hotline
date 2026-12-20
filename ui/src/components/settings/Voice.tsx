@@ -79,7 +79,7 @@ export function VoiceSection({ onBack, scope }: { onBack?: (() => void) | undefi
 			onBack={onBack}
 		>
 			{capabilities !== null && <CallSettings options={capabilities} voice={voice} onChanged={() => void reloadCapabilities()} onWords={() => setOpen("words")} />}
-			<Group title="Voice models" count={desk.models === null ? undefined : installed.length}>
+			<Group title="Voice models">
 				{installed.map((model) => (
 					<OpenRow
 						key={model.id}

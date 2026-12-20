@@ -8,7 +8,7 @@ import { CookieSourcesGroup, CookiesInUse } from "./settings/CookieSettings";
 import { count, hostOf, shortDate } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
-import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, OpenRow, PrimaryButton, RemoveFoot, Row, TextKey, Value } from "./settings/Rows";
+import { EmptyRow, Footnote, FormFoot, FormRow, OpenRow, PrimaryButton, RemoveFoot, Row, TextKey, Value } from "./settings/Rows";
 
 /** What the desk asks of a value, said here before the desk has to. */
 const MIN_VALUE_CHARS = 8;
@@ -479,7 +479,7 @@ export function SecretsSection({
 			docs="setup/sign-ins/#logins-and-passkeys"
 			onBack={onBack}
 		>
-			<Group title="Stored" count={stored?.length}>
+			<Group title="Stored" action={<TextKey disabled={busy} onClick={() => { close(); setAdding("variable"); }}>Add a secret</TextKey>}>
 				{stored === null ? (
 					<EmptyRow>Reading the keychain…</EmptyRow>
 				) : stored.length === 0 ? (
@@ -509,14 +509,6 @@ export function SecretsSection({
 						);
 					})
 				)}
-				<AddRow
-					label="Add a secret"
-					disabled={busy}
-					onAdd={() => {
-						close();
-						setAdding("variable");
-					}}
-				/>
 				<Footnote>Allowed per teammate</Footnote>
 			</Group>
 			<CookieSourcesGroup />

@@ -21,7 +21,7 @@ export function ShortcutsSection() {
 				const rows = CHORDS.filter((chord) => chord.group === group.id && offered(chord)).map(withCurrentKeys);
 				if (rows.length === 0) return null;
 				return (
-					<Group key={group.id} title={group.title} count={rows.length}>
+					<Group key={group.id} title={group.title}>
 						{rows.map((chord) => (
 							<Row key={chord.id} title={chord.label}>
 								{chord.keys === "" ? <Keycap off>Off</Keycap> : <Keys keys={chord.keys} />}

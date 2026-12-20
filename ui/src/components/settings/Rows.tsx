@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import { ChevronRightIcon, ComputerIcon, DesksIcon, MobileIcon, MoreIcon, PlusIcon } from "../../icons";
+import { ChevronRightIcon, ComputerIcon, DesksIcon, MobileIcon, MoreIcon } from "../../icons";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Group } from "./Group";
 
@@ -373,18 +373,6 @@ export function ConfirmRow({
 				</DangerButton>
 			</span>
 		</div>
-	);
-}
-
-/** The one way to add to a list: + in the gutter, the words on the text edge, at the list's end. */
-export function AddRow({ label, disabled = false, onAdd }: { label: string; disabled?: boolean; onAdd(): void }) {
-	return (
-		<button type="button" className="set-row set-add" disabled={disabled} onClick={onAdd}>
-			<PlusIcon className="set-add-mark" />
-			<span className="set-row-text">
-				<span className="set-add-words">{label}</span>
-			</span>
-		</button>
 	);
 }
 

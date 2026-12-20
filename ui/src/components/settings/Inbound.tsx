@@ -125,7 +125,7 @@ export function InboundSection({ team, scope, onBack }: { team: readonly Teammat
 			docs="use/teammates-together/#inbound-sources"
 			onBack={onBack}
 		>
-			<Group title="Sources" count={sources?.length}>
+			<Group title="Sources">
 				{sources === null ? (
 					<EmptyRow>{refusal === null ? "Reading…" : "Not available"}</EmptyRow>
 				) : sources.length === 0 ? (

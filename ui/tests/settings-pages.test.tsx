@@ -161,18 +161,18 @@ async function eachScreen(check: (name: string) => void) {
 	}
 	const subs: [string, string, string, string?][] = [
 		["providers", "account", ".set-open", "Anthropic"],
-		["providers", "add", ".set-add", "Add provider"],
+		["providers", "add", ".set-group-head .set-key", "Add provider"],
 		["providers", "budget", ".set-open", "Chat budget"],
 		["tools", "server", ".set-open", "Linear"],
-		["tools", "add", ".set-add", "Add server"],
+		["tools", "add", ".set-group-head .set-key", "Add server"],
 		["tools", "search", 'button[aria-label="Exa settings"]'],
 		["skills", "skill", ".set-open", "pdf"],
 		["secrets", "secret", ".set-open", "LINEAR_LOGIN"],
 		["inbound", "source", 'button[aria-label="hotline repo details"]'],
-		["secrets", "add", ".set-add", "Add a secret"],
+		["secrets", "add", ".set-group-head .set-key", "Add a secret"],
 		["computer", "runtime", ".set-open", "Runtime"],
 		["remote", "public address", ".set-open", "Public address"],
-		["remote", "relay", ".set-add", "Pair a relay"],
+		["remote", "relay", ".set-group-head .set-key", "Pair a relay"],
 		["general", "agent", ".set-open", "Agent"],
 		["voice", "models", ".set-open", "model"],
 	];
@@ -356,7 +356,7 @@ describe("adding and editing open a page, never a form mid-page", () => {
 		] as const) {
 			await draw(null);
 			await draw(<Settings section={section} />);
-			await press(".set-add", label);
+			await press(".set-group-head .set-key", label);
 			expect(container.querySelector("h2.set-title")?.textContent).toBe(title);
 			expect(container.querySelector(".set-back")).not.toBeNull();
 			await press(".set-back");

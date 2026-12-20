@@ -74,7 +74,7 @@ export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } =
 			<Group title="Links">
 				<OpenRow external title="Hotline on GitHub" detail="Source, releases, issues" onOpen={() => void openLink("https://github.com/1broseidon/hotline")} />
 			</Group>
-			<Group title="Credits" count={CREDITS.length}>
+			<Group title="Credits">
 				{CREDITS.map((credit) => (
 					<OpenRow
 						key={credit.name}

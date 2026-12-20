@@ -6,7 +6,7 @@ import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { wire } from "../wire";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
-import { AddRow, EmptyRow, Footnote, Glyph, MoreKey, OpenRow, RemoveFoot, Row, SplitRow, Switch, TextKey } from "./settings/Rows";
+import { EmptyRow, Footnote, Glyph, MoreKey, OpenRow, RemoveFoot, Row, SplitRow, Switch, TextKey } from "./settings/Rows";
 
 /** Where the person's own skills are read from when the room does not say. */
 const STANDARD_FOLDER = "~/.agents/skills";
@@ -157,7 +157,6 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 			</Group>
 			<Group
 				title="Your skills"
-				count={home.length}
 				action={
 					offerable ? (
 						<TextKey disabled={busy} onClick={() => void offerAll()}>
@@ -181,14 +180,13 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 				)}
 				<Footnote>Allowed per teammate</Footnote>
 			</Group>
-			<Group title="From other folders" count={gateway.length}>
+			<Group title="From other folders" action={<TextKey disabled={busy} onClick={() => void add()}>Add folder</TextKey>}>
 				{gateway.map((entry) => (
 					<SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />
 				))}
-				<AddRow label="Add a skill folder" disabled={busy} onAdd={() => void add()} />
 				<Footnote>Copied in · offered to all</Footnote>
 			</Group>
-			<Group title="Built in" count={builtins.length}>
+			<Group title="Built in">
 				{builtins.map((entry) => (
 					<SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />
 				))}

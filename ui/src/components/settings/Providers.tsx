@@ -15,7 +15,7 @@ import { tagsFor } from "../../useFor";
 import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
 import { type Back, SettingsPage } from "./Page";
-import { AddRow, ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SwitchRow, TextKey, Value } from "./Rows";
+import { ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SwitchRow, TextKey, Value } from "./Rows";
 
 function byName(a: { name: string }, b: { name: string }) {
 	return a.name.localeCompare(b.name);
@@ -223,7 +223,7 @@ export function ProvidersSection({
 			scope={where}
 			onBack={onBack}
 		>
-			<Group title="Accounts" count={held === null ? undefined : connected.length}>
+			<Group title="Accounts" action={<TextKey onClick={() => setChoosing(true)}>Add provider</TextKey>}>
 				{held === null ? (
 					<EmptyRow>Reading…</EmptyRow>
 				) : connected.length === 0 ? (
@@ -253,7 +253,6 @@ export function ProvidersSection({
 						);
 					})
 				)}
-				<AddRow label="Add provider" onAdd={() => setChoosing(true)} />
 			</Group>
 			{capabilities !== null && (
 				<Group title="Use and spending">
@@ -641,7 +640,10 @@ function ProviderPage({
 				)}
 			</Group>
 			{!credential.revoked && (
-				<Group title="Models" count={shownCount} action={tools.length > 0 ? <MoreKey label="Model list" entries={tools} /> : undefined}>
+				<Group title="Models" aside={shownCount} action={(!custom || tools.length > 0) && <>
+					{!custom && <TextKey disabled={busy || catalog === null} onClick={() => setAdding(true)}>Add model ID</TextKey>}
+					{tools.length > 0 && <MoreKey label="Model list" entries={tools} />}
+				</>}>
 					<Row
 						title={catalog === null ? (refusal ? "Model list unavailable" : "Reading…") : catalog.length === 0 && providerId === "ollama" ? "No models yet" : "Model picker"}
 						detail={some ? "Only models switched on below" : "Every model it offers"}
@@ -670,7 +672,6 @@ function ProviderPage({
 						</div>
 					)}
 					{some ? visible.map((model) => modelRow(model, true)) : manual.map((model) => modelRow(model, false))}
-					{!custom && <AddRow label="Add model ID" disabled={busy || catalog === null} onAdd={() => setAdding(true)} />}
 					{notice !== null && <Footnote tone="accent">{notice}</Footnote>}
 				</Group>
 			)}

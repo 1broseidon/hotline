@@ -165,7 +165,7 @@ test("the Space is drawn from its member list: a row a desk, in one of three sta
 	const { root, act, group, caret, inside, unfold } = await desksPage();
 	const space = group("Desks & servers")!;
 	// No count on the label: the rows are the count. Each row is a device's mark, its name and one signal.
-	expect(space.querySelector(".set-group-count")).toBeNull();
+	expect(space.querySelector(".set-group-aside")).toBeNull();
 	const signal = (name: string) => {
 		const row = rowOf(space, name)!;
 		return [row.querySelector(".set-device .set-glyph")?.getAttribute("data-state"), row.querySelector(".set-row-detail")?.textContent ?? ""];

@@ -54,7 +54,7 @@ export function CookieSourcesGroup() {
 	};
 	if (sources?.off === true || (remote && kind !== "desktop" && sources === null)) return null;
 	return (
-		<Group title="Cookie sources" count={sources === null ? undefined : `${sources.sources.filter((one) => one.on).length} on`}>
+		<Group title="Cookie sources" aside={sources === null ? undefined : `${sources.sources.filter((one) => one.on).length} on`}>
 			{sources === null ? (
 				<EmptyRow>{error === null ? "Looking for browsers…" : "Couldn't look for browsers"}</EmptyRow>
 			) : sources.sources.length === 0 ? (
@@ -108,7 +108,7 @@ export function CookiesInUse({
 	}, [revision]);
 	if (holders.length === 0) return null;
 	return (
-		<Group title="Holding your cookies" count={holders.length}>
+		<Group title="Holding your cookies">
 			{holders.map((holder) => (
 				<OpenRow
 					key={holder.teammate}

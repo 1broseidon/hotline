@@ -9,7 +9,7 @@ import { useRemoteAccess } from "./remoteAccess";
 import { ComputerWord, hostOf } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
-import { AddRow, ConfirmRow, Footnote, FormRow, FormFoot, Glyph, OpenRow, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
+import { ConfirmRow, Footnote, FormRow, FormFoot, Glyph, OpenRow, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
 
 /** Six digits as both computers show them: 482 913. */
 export function spacedCode(code: string): string {
@@ -274,14 +274,15 @@ export function ConnectionSection({ scope, onBack, panel, back }: { panel?: "add
 				{status && <OpenRow title="Public address" detail="For a tunnel or proxy" value={status.publicUrl ? hostOf(status.publicUrl) : "None"} onOpen={() => setPage("public")} />}
 			</Group>
 			{status?.enabled && status.endpoints.length > 0 && (
-				<Group title="Addresses" count={status.endpoints.length}>
+				<Group title="Addresses">
 					{status.endpoints.map((endpoint) => (
 						<AddressRow key={endpoint} address={hostOf(endpoint)} />
 					))}
 				</Group>
 			)}
 			</>}
-			{panel !== "addresses" && <Group title="Relay servers" count={status?.spaceRoute === undefined && relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
+			{panel !== "addresses" && <Group title="Relay servers" aside={status?.spaceRoute === undefined && relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}
+				action={status?.spaceRoute === undefined ? <TextKey disabled={busy} onClick={() => setPage("relay")}>Pair a relay</TextKey> : undefined}>
 				{status?.spaceRoute !== undefined ? (
 					<>
 						<Row title="Space Relay" detail={relay ? `Via ${relay.name} · managed in Space` : "Managed in Space"} />
@@ -341,7 +342,6 @@ export function ConnectionSection({ scope, onBack, panel, back }: { panel?: "add
 								</Row>
 							),
 						)}
-						<AddRow label="Pair a relay" disabled={busy} onAdd={() => setPage("relay")} />
 					</>
 				)}
 				{relay?.error && status?.enabled && <Footnote tone="danger">{`${relay.name}: ${relay.error}`}</Footnote>}

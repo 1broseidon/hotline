@@ -250,7 +250,7 @@ describe("a provider's page, with the desk away", () => {
 	test("a second account the desk would not name is connected, keeps the provider's name, and its page says so", async () => {
 		refusing = new Set(["credential.rename"]);
 		await draw(<ProvidersSection enabledModels={{}} />);
-		await press(container.querySelector(".set-add"));
+		await press(container.querySelector(".set-group-head .set-key"));
 		await press(openRow("Anthropic"));
 		await type(field("#key-secret"), "sk-test", false);
 		await press([...container.querySelectorAll("button")].find((one) => one.textContent === "Save key"));

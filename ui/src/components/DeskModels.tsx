@@ -105,7 +105,7 @@ export function DeskModels({
 
 	return (
 		<>
-			<Group title="Installed" count={installed.length}>
+			<Group title="Installed">
 				{installed.length === 0 ? (
 					<EmptyRow>Nothing installed yet</EmptyRow>
 				) : (
@@ -148,7 +148,7 @@ export function DeskModels({
 				)}
 			</Group>
 			{offered.length > 0 && (
-				<Group title="Available" count={offered.length}>
+				<Group title="Available">
 					{offered.map((model) => {
 						const moving = model.state === "downloading" || model.state === "unpacking";
 						return (

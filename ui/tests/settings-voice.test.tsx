@@ -121,7 +121,7 @@ test("Voice holds every call setting in today's order as one group, then the des
 	expect(container.querySelectorAll(".grouped").length).toBe(0);
 	expect(allModels().querySelector(".set-slot")).not.toBeNull();
 	const group = [...container.querySelectorAll(".set-group")].find((node) => node.querySelector(".set-group-title")?.textContent === "Voice models")!;
-	expect(group.querySelector(".set-group-count")?.textContent).toBe("2");
+	expect(group.querySelector(".set-group-count")).toBeNull();
 	expect(container.textContent).not.toContain("Models on the desk");
 });
 

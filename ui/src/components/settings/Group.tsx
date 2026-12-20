@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { Children, isValidElement, type ReactNode } from "react";
+import { Footnote } from "./Rows";
 import { usePageScope } from "./scope";
 
 /**
@@ -11,15 +12,16 @@ export type Scope = { computer: string; desk: string } | undefined;
 
 /**
  * A settings group: its label over a panel of rows (settings.css). The
- * label's line says, a step quieter after it, a list's count, where the
- * group is kept when that differs from the page, or a fact (`aside`); at
- * its right it holds one small key for the whole group (`action`).
- * `removal` is a page's way out, its own last group, drawn the same on
- * every page.
+ * label's line says, a step quieter after it, where the group is kept when
+ * that differs from the page, or a fact (`aside`, "2 ready"); never a
+ * count, which the rows are. At its right it holds the group's keys
+ * (`action`: "Add desk", "Add server"). Plain notes that close the group
+ * (`Footnote` without a tone, last among its children) stand under the
+ * panel, not in it. `removal` is a page's way out, its own last group,
+ * drawn the same on every page.
  */
 export function Group({
 	title,
-	count,
 	where,
 	aside,
 	action,
@@ -29,11 +31,9 @@ export function Group({
 }: {
 	/** The group's label; none for a sub-page's one list, whose title the page already says. */
 	title?: string | undefined;
-	/** How many the list holds, quiet after the label. */
-	count?: number | string | undefined;
 	/** Where this group is kept; said only when it is not where the page is. */
 	where?: string | undefined;
-	/** A fact after the label (a time checked). */
+	/** A fact after the label (a time checked, "2 ready"). */
 	aside?: ReactNode;
 	/** One key for the whole group ("Add desk", "Add phone"). */
 	action?: ReactNode;
@@ -46,13 +46,19 @@ export function Group({
 	const page = usePageScope();
 	const differs = where !== undefined && where !== page;
 	const fact = aside !== undefined && aside !== null && aside !== false;
+	const all = Children.toArray(children);
+	let cut = all.length;
+	while (cut > 0) {
+		const last = all[cut - 1];
+		if (!isValidElement<{ tone?: unknown }>(last) || last.type !== Footnote || last.props.tone !== undefined) break;
+		cut--;
+	}
 	return (
 		<section className={removal ? "set-group set-removal" : "set-group"} aria-label={label ?? title}>
 			{(title !== undefined || action !== undefined) && (
 				<div className="set-group-head">
 					<h3 className="set-group-label">
 						{title !== undefined && <span className="set-group-title">{title}</span>}
-						{count !== undefined && <span className="set-group-aside set-group-count">{count}</span>}
 						{differs && (
 							<span className="set-group-aside set-where" title={`Kept on ${where}`}>
 								<span className="sr-only">, kept on </span>
@@ -64,7 +70,8 @@ export function Group({
 					{action}
 				</div>
 			)}
-			<div className="set-rows">{children}</div>
+			<div className="set-rows">{all.slice(0, cut)}</div>
+			{cut < all.length && <div className="set-group-foot">{all.slice(cut)}</div>}
 		</section>
 	);
 }

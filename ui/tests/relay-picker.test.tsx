@@ -243,7 +243,7 @@ describe("the Relay picker", () => {
 
 		expect(container.querySelector('[aria-label="Relay"]')).toBeNull();
 		// Pairing one is a page under Connection; done, it comes back to Connection.
-		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-add")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
+		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-group-head .set-key")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
 		expect(text()).toContain("hotline pair --relay --link");
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
 		await settle(() => {
@@ -260,7 +260,7 @@ describe("the Relay picker", () => {
 		replaceDesks([local]);
 		await mount();
 
-		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-add")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
+		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-group-head .set-key")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
 		await settle(() => {
 			Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(input, relayLink);

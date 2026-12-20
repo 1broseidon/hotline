@@ -36,7 +36,6 @@ export function SpaceToolsGroups({ servers }: { servers: McpServer[] }) {
 			setBusy(false);
 		}
 	};
-	const sharedCount = view.local.filter((tool) => tool.id).length;
 	const local = (tool: LocalTool) => {
 		const name = visibleWords(tool.name);
 		const shareId = tool.id;
@@ -67,13 +66,13 @@ export function SpaceToolsGroups({ servers }: { servers: McpServer[] }) {
 	};
 	return (
 		<>
-			<Group title={`Shared in ${space}`} count={sharedCount || undefined}>
+			<Group title={`Shared in ${space}`}>
 				{problem && <Footnote tone="danger">{problem}</Footnote>}
 				{view.local.length === 0 ? <EmptyRow>No servers to share</EmptyRow> : view.local.map(local)}
 				<Footnote>Shared servers run on this desk, with its sign-ins. Each teammate’s MCP policy decides access</Footnote>
 			</Group>
 			{view.shared.length > 0 && (
-				<Group title="From other desks" count={view.shared.length}>
+				<Group title="From other desks">
 					{view.shared.map(other)}
 				</Group>
 			)}

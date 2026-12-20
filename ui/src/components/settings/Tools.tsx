@@ -16,7 +16,7 @@ import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
 import { SpaceToolsGroups } from "./SpaceTools";
 import { type Back, SettingsPage } from "./Page";
-import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SplitRow, Switch, SwitchRow, TextKey } from "./Rows";
+import { EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SplitRow, Switch, SwitchRow, TextKey } from "./Rows";
 
 type AuthMode = "none" | "oauth" | "bearer" | "header";
 
@@ -219,7 +219,7 @@ export function ToolsSection({
 			docs="setup/tools/#web-search"
 			onBack={onBack}
 		>
-			<Group title="MCP servers" count={servers.length}>
+			<Group title="MCP servers" action={<TextKey onClick={() => setAdding(true)}>Add server</TextKey>}>
 				{servers.length === 0 ? (
 					<EmptyRow>No servers yet</EmptyRow>
 				) : (
@@ -234,7 +234,6 @@ export function ToolsSection({
 						/>
 					))
 				)}
-				<AddRow label="Add server" onAdd={() => setAdding(true)} />
 				<Footnote>Allowed per teammate</Footnote>
 				{added !== null && <Footnote tone="accent">{added}</Footnote>}
 			</Group>
@@ -292,7 +291,7 @@ function useWebSearch(): WebSearch {
 function WebSearchGroup({ web, onOpen }: { web: WebSearch; onOpen(provider: string): void }) {
 	const { providers, busy, refusal, apply } = web;
 	return (
-		<Group title="Web search" count={providers === null ? undefined : `${providers.filter((one) => one.enabled).length} on`}>
+		<Group title="Web search" aside={providers === null ? undefined : `${providers.filter((one) => one.enabled).length} on`}>
 			{providers === null ? (
 				<EmptyRow>{refusal === null ? "Reading…" : "Not available"}</EmptyRow>
 			) : (

@@ -222,7 +222,7 @@ export function ComputerSection({
 	if (choosing) {
 		return (
 			<SettingsPage title="Runtime" back={{ label: "Computers", onBack: () => setChoosing(false) }} meta={meta} scope={where} docs="setup/computer/">
-				<Group title="Runtimes" count={reports === undefined ? undefined : `${ready.length} ready`}>
+				<Group title="Runtimes" aside={reports === undefined ? undefined : `${ready.length} ready`}>
 					{reports === undefined ? (
 						<EmptyRow>Looking for a container runtime…</EmptyRow>
 					) : (

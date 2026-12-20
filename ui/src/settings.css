@@ -64,6 +64,11 @@
 		margin-bottom: var(--set-gap);
 		padding-inline: var(--set-pad);
 	}
+	/* A page with no way back keeps the back line's place, so every title
+	 * stands at the same height and a sub-page's title never jumps. */
+	.set-head:not(:has(> .set-back)) {
+		padding-top: 30px;
+	}
 	.set-back {
 		display: inline-flex;
 		height: 24px;

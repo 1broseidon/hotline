@@ -24,9 +24,13 @@ import {
 } from "../voice/dictation";
 import { useDeskModelOffer } from "../voice/desk";
 import { setHearOnThisMac } from "../voice/hearing";
+import { motionMs } from "../motion";
 
 /** The field stops growing here, and scrolls from then on. */
 const MAX_HEIGHT = 220;
+
+/** How long the send key stands as Stop on a send alone, waiting for the session to say it works. */
+const STARTS_WITHIN_MS = 2000;
 
 /** A session that is started on the way, before what was typed is said. */
 export function isDown(state: SessionState): boolean {
@@ -42,8 +46,9 @@ export function isDown(state: SessionState): boolean {
  * asks the person to know the difference. An empty field offers voice:
  * dictation where this Mac or the desk hears speech itself, the words
  * landing in the field to be read and sent by hand, and a call elsewhere. Words or files
- * replace it with Send. Stop stays separate while the teammate is
- * working, so a correction never needs an interruption first. Attach is the
+ * replace it with Send. While the teammate works, the send key is its Stop
+ * key (useRunKey); words typed then make it Send again, so a correction
+ * never needs an interruption first. Attach is the
  * plus at the left end. A reply being composed is a one-line quote at the
  * head of the pill, and chips there are files picked, dropped or pasted,
  * never a path typed or pasted into it as words. Escape gives up a dictation
@@ -122,6 +127,7 @@ export function Composer({
 	const [pasteFailed, setPasteFailed] = useState<string | null>(null);
 	const area = useRef<HTMLTextAreaElement>(null);
 	const working = isWorking({ state });
+	const run = useRunKey(working, personaId);
 	const shell = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (focused) area.current?.focus();
@@ -182,6 +188,9 @@ export function Composer({
 	// A call to someone else (the desk, another teammate) holds the line: the key waits, disabled.
 	const call = !hasDraft && onCall !== undefined && !hangUp;
 	const lineBusy = callLive && !hangUp ? `On a call with ${live?.target?.name ?? "the desk"}` : undefined;
+	// The send key is Stop while a run goes and nothing is typed; words typed make it Send again.
+	const stopping = run.running && !hasDraft;
+	const ended = run.ended && !hasDraft;
 	useEffect(() => { onDraftChange?.(hasContent); }, [hasContent, onDraftChange]);
 
 	// What was heard stays in the field when a call takes the microphone,
@@ -325,6 +334,7 @@ export function Composer({
 		setText("");
 		const sending = attachments;
 		setAttachments([]);
+		run.sent();
 		onSend(trimmed, sending);
 	};
 	submitNow.current = submit;
@@ -485,11 +495,6 @@ export function Composer({
 							</p>
 						)}
 					</div>
-					{working && (
-						<button type="button" className="composer-key composer-stop" title="Interrupt (Esc)" aria-label="Interrupt" onClick={onCancel}>
-							<StopKeyIcon />
-						</button>
-					)}
 					{dictating ? (
 						<button
 							type="button"
@@ -527,7 +532,7 @@ export function Composer({
 							</button>
 						)
 					)}
-					{hangUp || call ? (
+					{(hangUp || call) && (
 						<CallKey
 							name={name}
 							onCall={hangUp}
@@ -535,21 +540,31 @@ export function Composer({
 							held={callSnapshot.phase === "held"}
 							onPress={hangUp ? onHangUp : onCall}
 						/>
-					) : (
-						hasDraft &&
-						!dictating && (
-							<button
-								type="button"
-								className="composer-key composer-send"
-								title="Send (Enter)"
-								aria-label="Send"
-								data-shown="true"
-								disabled={!hasContent}
-								onClick={submit}
-							>
-								<ArrowUpIcon />
-							</button>
-						)
+					)}
+					{(stopping || ended || (hasDraft && !dictating && !hangUp)) && (
+						<button
+							type="button"
+							className="composer-key composer-send"
+							data-run={stopping ? "on" : ended ? "done" : undefined}
+							title={stopping ? "Interrupt (Esc)" : "Send (Enter)"}
+							aria-label={stopping ? "Interrupt" : "Send"}
+							disabled={!stopping && !ended && !hasContent}
+							onClick={
+								stopping
+									? () => {
+											run.stop();
+											onCancel();
+										}
+									: submit
+							}
+						>
+							<ArrowUpIcon className="send-glyph send-arrow" />
+							<StopKeyIcon className="send-glyph send-square" />
+							<svg className="stop-ring" viewBox="0 0 34 34" aria-hidden="true">
+								<circle className="stop-ring-track" cx="17" cy="17" r="15.9" pathLength="100" />
+								<circle className="stop-ring-arc" cx="17" cy="17" r="15.9" pathLength="100" />
+							</svg>
+						</button>
 					)}
 				</div>
 			</div>
@@ -557,6 +572,62 @@ export function Composer({
 	);
 }
 
+/**
+ * The send key's run (design.md, Motion: Send becomes Stop). It is Stop
+ * from the moment a message is sent until the session says the run is
+ * over; a refused Stop leaves it Stop, since the run goes on. A run that
+ * ends by itself closes the key's ring for `--dur-move` first (`ended`);
+ * one that Stop ended goes straight back to Send. Another conversation in
+ * the same composer starts with none of this.
+ */
+function useRunKey(working: boolean, personaId: string) {
+	const [sent, setSent] = useState(false);
+	const [stopped, setStopped] = useState(false);
+	const [ended, setEnded] = useState(false);
+	const before = useRef({ working, personaId });
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a run's edges are what move it; Stop pressed is read at the edge, not watched.
+	useEffect(() => {
+		const was = before.current;
+		before.current = { working, personaId };
+		if (was.personaId !== personaId) {
+			setSent(false);
+			setStopped(false);
+			setEnded(false);
+			return;
+		}
+		if (working) {
+			setSent(false);
+			setEnded(false);
+			return;
+		}
+		if (!was.working) return;
+		setStopped(false);
+		if (stopped) return;
+		const close = motionMs("--dur-move");
+		if (close <= 0) return;
+		setEnded(true);
+		const rest = setTimeout(() => setEnded(false), close);
+		return () => clearTimeout(rest);
+	}, [working, personaId]);
+	// A send the session never took up (refused, or queued behind nothing) stops standing as Stop.
+	useEffect(() => {
+		if (!sent) return;
+		const wait = setTimeout(() => setSent(false), STARTS_WITHIN_MS);
+		return () => clearTimeout(wait);
+	}, [sent]);
+	return {
+		running: working || (sent && !stopped),
+		ended: ended && !stopped,
+		sent: () => {
+			setStopped(false);
+			setSent(true);
+		},
+		stop: () => {
+			setSent(false);
+			setStopped(true);
+		},
+	};
+}
 
 /** The call key's bars: where each sits, its height at rest, and how far the voice moves it. */
 /**

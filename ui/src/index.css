@@ -2857,9 +2857,93 @@
 	 * thing that waits greyed out for it. It is not rendered while the field
 	 * is empty, so it holds no space beside the mic. */
 	.composer-send {
+		position: relative;
 		background: var(--accent);
 		color: var(--on-accent);
 		animation: composer-send-arrive var(--dur-press) var(--ease-out);
+		transition:
+			background-color var(--dur-open) var(--ease-out),
+			color var(--dur-open) var(--ease-out),
+			opacity var(--dur-press) var(--ease-out),
+			transform var(--dur-press) var(--ease-out);
+	}
+	/* While a run goes the send key is its Stop key (design.md, Motion: Send
+	 * becomes Stop): the raised plane, the arrow shrinking away as the square
+	 * arrives, and a 2px accent arc turning on a hairline track just outside
+	 * the key. A run that ends by itself closes the arc to a full ring
+	 * (data-run="done") before the key goes back to Send. The ring stands
+	 * 3px out, so the key takes 4px more air from the key before it. */
+	.composer-send > .send-glyph {
+		position: absolute;
+		inset: 0;
+		margin: auto;
+		transition:
+			opacity var(--dur-open) var(--ease-out),
+			transform var(--dur-open) var(--ease-out);
+	}
+	.composer-send > .send-square {
+		opacity: 0;
+		transform: scale(0.5);
+	}
+	.composer-send[data-run] {
+		margin-left: 4px;
+		background: var(--raised);
+		color: var(--ink);
+	}
+	.composer-send[data-run]:hover {
+		background: var(--pressed);
+	}
+	.composer-send[data-run] > .send-arrow {
+		opacity: 0;
+		transform: scale(0.5);
+	}
+	.composer-send[data-run] > .send-square {
+		opacity: 1;
+		transform: none;
+	}
+	.stop-ring {
+		position: absolute;
+		inset: -3px;
+		width: calc(100% + 6px);
+		height: calc(100% + 6px);
+		overflow: visible;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--dur-open) var(--ease-out);
+	}
+	.stop-ring circle {
+		fill: none;
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	.stop-ring-track {
+		stroke: var(--line);
+	}
+	.stop-ring-arc {
+		stroke: var(--accent);
+		stroke-dasharray: 24 100;
+		transform-origin: 50% 50%;
+		transform: rotate(-90deg);
+		transition: stroke-dasharray var(--dur-move) var(--ease-out);
+	}
+	.composer-send[data-run] > .stop-ring {
+		opacity: 1;
+	}
+	.composer-send[data-run="on"] .stop-ring-arc {
+		animation: stop-ring-turn var(--dur-turn) linear infinite;
+	}
+	/* The same animation, held where it is, so the arc closes from where it stood. */
+	.composer-send[data-run="done"] .stop-ring-arc {
+		stroke-dasharray: 100 100;
+		animation: stop-ring-turn var(--dur-turn) linear infinite paused;
+	}
+	@keyframes stop-ring-turn {
+		from {
+			transform: rotate(-90deg);
+		}
+		to {
+			transform: rotate(270deg);
+		}
 	}
 	@keyframes composer-send-arrive {
 		from {
@@ -3013,13 +3097,6 @@
 			opacity: 1;
 			transform: scaleY(0.6);
 		}
-	}
-	.composer-stop {
-		background: var(--fill-active);
-		color: var(--ink);
-	}
-	.composer-stop:hover {
-		background: var(--line-strong);
 	}
 	.composer-key:active {
 		transform: scale(0.94);
@@ -8253,6 +8330,11 @@
 	}
 	.hold-words[data-crossed] {
 		animation: none;
+	}
+	/* The Stop key's ring stands full and still. */
+	.stop-ring-arc {
+		animation: none;
+		stroke-dasharray: 100 100;
 	}
 	.row-lit {
 		background-color: var(--accent-soft);

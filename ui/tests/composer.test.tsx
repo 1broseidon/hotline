@@ -55,3 +55,37 @@ describe("the composer's right edge without a call key", () => {
 		expect(keys()).not.toContain("Interrupt");
 	});
 });
+
+describe("Send becomes Stop (design.md, Motion)", () => {
+	async function composer(props: { state: "ready" | "thinking"; onCancel?: () => void }) {
+		const { Composer } = await import("../src/components/Composer");
+		await act(async () => root.render(<Composer personaId="ada" name="Ada" replyQuote={null} onSend={() => {}} onCancel={() => {}} onClearReply={() => {}} {...props} />));
+	}
+	const key = () => container.querySelector<HTMLButtonElement>("button.composer-send");
+	const wait = (ms: number) => act(async () => new Promise((done) => setTimeout(done, ms)));
+
+	test("while a run goes the last key is the send key as Stop, its ring running; a run that ends by itself closes the ring, then the key goes", async () => {
+		document.documentElement.style.setProperty("--dur-move", "30ms");
+		await composer({ state: "thinking" });
+		expect(container.querySelectorAll("button.composer-key")[container.querySelectorAll("button.composer-key").length - 1]).toBe(key()!);
+		expect(key()!.getAttribute("aria-label")).toBe("Interrupt");
+		expect(key()!.getAttribute("data-run")).toBe("on");
+		expect(key()!.querySelectorAll(".stop-ring circle").length).toBe(2);
+		await composer({ state: "ready" });
+		expect(key()?.getAttribute("data-run")).toBe("done");
+		await wait(60);
+		expect(key()).toBeNull();
+		document.documentElement.style.removeProperty("--dur-move");
+	});
+
+	test("Stop pressed stops the run, and the run's end then shows no ring closing", async () => {
+		document.documentElement.style.setProperty("--dur-move", "30ms");
+		let stopped = 0;
+		await composer({ state: "thinking", onCancel: () => stopped++ });
+		await act(async () => key()!.click());
+		expect(stopped).toBe(1);
+		await composer({ state: "ready", onCancel: () => stopped++ });
+		expect(key()).toBeNull();
+		document.documentElement.style.removeProperty("--dur-move");
+	});
+});

@@ -127,7 +127,7 @@ section { margin-top: 40px; }
 	line-height: 16px;
 }
 
-/* ===================================================== 1 send to stop */
+/* ============================================ 1 keys change in place */
 .convo {
 	display: flex;
 	flex-direction: column;
@@ -167,29 +167,61 @@ section { margin-top: 40px; }
 	background: var(--pop);
 	box-shadow: var(--top-light), var(--shadow-float);
 }
-.composer .field { flex: 1; min-width: 0; font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color var(--dur-open) var(--ease-out); }
+.composer .field {
+	flex: 1;
+	min-width: 0;
+	line-height: 44px;
+	font-size: 13px;
+	color: var(--ink);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: text;
+	transition: color var(--dur-open) var(--ease-out);
+}
 .composer .field.empty { color: var(--ink-4); }
 
-.send {
+/* Two places right of the field. A key never travels between them: a
+   change of key crosses fill and glyph where it stands, and a place that
+   opens or closes takes its width from the field, or gives it back. */
+.place {
+	display: flex;
+	justify-content: flex-end;
+	width: 0;
+	margin-left: -8px;
+	flex-shrink: 0;
+	transition: width var(--dur-open) var(--ease-out);
+}
+.place.open { width: calc(var(--key) + 8px); }
+.key {
 	position: relative;
 	width: var(--key);
 	height: var(--key);
 	flex-shrink: 0;
 	border-radius: 50%;
-	background: var(--accent);
-	color: var(--on-accent);
-	transition: background-color var(--dur-open) var(--ease-out), color var(--dur-open) var(--ease-out), transform var(--dur-press) var(--ease-out);
+	transition:
+		background-color var(--dur-open) var(--ease-out),
+		color var(--dur-open) var(--ease-out),
+		opacity var(--dur-open) var(--ease-out),
+		transform var(--dur-open) var(--ease-out);
 }
-.send:active { transform: scale(0.94); }
-.send .glyph {
+.key:active { transform: scale(0.94); }
+.place:not(.open) .key { opacity: 0; transform: scale(0.5); pointer-events: none; }
+.key .glyph {
 	position: absolute; inset: 0;
 	display: grid; place-items: center;
+	opacity: 0;
+	transform: scale(0.5);
 	transition: opacity var(--dur-open) var(--ease-out), transform var(--dur-open) var(--ease-out);
 }
-.send .g-stop { opacity: 0; transform: scale(0.5); }
-.send.running { background: var(--raised); color: var(--ink); }
-.send.running .g-send { opacity: 0; transform: scale(0.5) translateY(-4px); }
-.send.running .g-stop { opacity: 1; transform: none; }
+.key[data-key="dictate"] { background: transparent; color: var(--ink-2); }
+.key[data-key="stop"] { background: var(--raised); color: var(--ink); }
+.key[data-key="call"] { background: var(--ink); color: var(--canvas); }
+.key[data-key="send"] { background: var(--accent); color: var(--on-accent); }
+.key[data-key="dictate"] .g-mic,
+.key[data-key="stop"] .g-stop,
+.key[data-key="call"] .g-call,
+.key[data-key="send"] .g-send { opacity: 1; transform: none; }
 
 /* ================================================== 2 hold to confirm */
 .group {
@@ -398,8 +430,8 @@ section { margin-top: 40px; }
 	<section>
 		<div class="s-head">
 			<span class="s-num">01</span>
-			<h2 class="s-title">Send turns into Stop</h2>
-			<p class="s-where">The composer's send key, desk and phone. It is Stop while the agent works, and one press stops it. The teammate's mark shows the work, so the key shows none.</p>
+			<h2 class="s-title">Keys change in place</h2>
+			<p class="s-where">The composer, desk and phone. Two keys stand right of the field. The inner one is Stop while the agent works, Dictate when nothing is typed, and gone while you type. The outer one is Send when there are words and Call when the field is empty. Every change happens at once, in its own place.</p>
 		</div>
 		<div class="stage">
 			<div class="convo" id="convo">
@@ -407,13 +439,21 @@ section { margin-top: 40px; }
 			</div>
 			<div class="composer">
 				<span class="field" id="field">Tidy the Phones page too</span>
-				<button class="send" id="send" aria-label="Send">
-					<span class="glyph g-send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5V2.5M3 6.5 7 2.5l4 4"/></svg></span>
-					<span class="glyph g-stop"><svg width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="currentColor"/></svg></span>
-				</button>
+				<span class="place" id="innerPlace">
+					<button class="key" id="innerKey" data-key="dictate" aria-label="Dictate">
+						<span class="glyph g-mic"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25"/></svg></span>
+						<span class="glyph g-stop"><svg width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="currentColor"/></svg></span>
+					</button>
+				</span>
+				<span class="place open" id="outerPlace">
+					<button class="key" id="outerKey" data-key="send" aria-label="Send">
+						<span class="glyph g-call"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 6v4M5.25 3.5v9M8 5v6M10.75 2.5v11M13.5 6v4"/></svg></span>
+						<span class="glyph g-send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5V2.5M3 6.5 7 2.5l4 4"/></svg></span>
+					</button>
+				</span>
 			</div>
 		</div>
-		<p class="hint">Send, then press Stop, or let it finish. The square gives way to the arrow when the work is done.</p>
+		<p class="hint">Send, then press Stop, or let it finish. Tap the field to type again, even while it works.</p>
 	</section>
 
 	<!-- 2 -->
@@ -554,12 +594,14 @@ document.querySelectorAll('.switch').forEach((sw) => {
 	});
 });
 
-/* ------------------------------------------------------------ 01 send/stop */
-const send = document.getElementById('send');
+/* ---------------------------------------------------- 01 keys in place */
 const field = document.getElementById('field');
 const convo = document.getElementById('convo');
+const innerPlace = document.getElementById('innerPlace');
+const innerKey = document.getElementById('innerKey');
+const outerKey = document.getElementById('outerKey');
 const asks = ['Tidy the Phones page too', 'Check light mode on the phone', 'Run the Rust tests'];
-let ask = 0, run = null;
+let ask = 0, words = asks[0], run = null;
 
 function add(cls, text) {
 	const el = document.createElement('div');
@@ -568,33 +610,46 @@ function add(cls, text) {
 	convo.append(el);
 	while (convo.children.length > 3) convo.firstElementChild.remove();
 }
-function idle() {
-	send.classList.remove('running');
-	send.setAttribute('aria-label', 'Send');
-	field.textContent = asks[ask % asks.length];
-	field.classList.remove('empty');
-	run = null;
-}
-send.addEventListener('click', async () => {
-	if (run) {
-		run.stopped = true;
-		add('note', 'Stopped');
-		idle();
-		return;
+/* One state, both places, the same frame. */
+function draw() {
+	field.textContent = words || 'Message';
+	field.classList.toggle('empty', !words);
+	const inner = run ? 'stop' : words ? null : 'dictate';
+	innerPlace.classList.toggle('open', inner !== null);
+	if (inner) {
+		innerKey.dataset.key = inner;
+		innerKey.setAttribute('aria-label', inner === 'stop' ? 'Stop' : 'Dictate');
 	}
+	outerKey.dataset.key = words ? 'send' : 'call';
+	outerKey.setAttribute('aria-label', words ? 'Send' : 'Call');
+}
+field.addEventListener('click', () => {
+	if (words) return;
+	words = asks[ask % asks.length];
+	draw();
+});
+innerKey.addEventListener('click', () => {
+	if (!run) return;
+	run.stopped = true;
+	run = null;
+	add('note', 'Stopped');
+	draw();
+});
+outerKey.addEventListener('click', async () => {
+	if (!words) return;
+	add('bubble me', words);
+	ask++;
+	words = '';
 	const me = { stopped: false };
 	run = me;
-	add('bubble me', field.textContent);
-	ask++;
-	field.textContent = 'Say something';
-	field.classList.add('empty');
-	send.classList.add('running');
-	send.setAttribute('aria-label', 'Stop');
+	draw();
 	await wait(3600);
 	if (me.stopped) return;
 	add('bubble them', 'Done.');
-	idle();
+	run = null;
+	draw();
 });
+draw();
 
 /* -------------------------------------------------------------- 02 hold */
 const leave = document.getElementById('leave');

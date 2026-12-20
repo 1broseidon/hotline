@@ -96,15 +96,17 @@ async function devices(seats: Record<string, Seat> = {}) {
 		await act(async () => button.click());
 		await settle();
 	};
-	const picker = (name: string) => container.querySelector<HTMLButtonElement>(`[aria-label^='Teammates on other desks can work here: ${name}']`);
-	/** Opens a desk's picker and takes the choice named `choice`; answers the choices it listed. */
+	const picker = (name: string) => container.querySelector<HTMLElement>(`[role="radiogroup"][aria-label^='Teammates on other desks can work here: ${name}']`);
+	/** The name of the radio row a desk's picker has chosen. */
+	const chosen = (within: ParentNode | null) => within?.querySelector("input:checked")?.closest("label")?.querySelector(".set-row-name")?.textContent;
+	/** Takes the radio row named `choice` in a desk's picker; answers the choices it listed. */
 	const pick = async (name: string, choice: string) => {
-		const items = [...picker(name)!.querySelectorAll("button")];
-		const item = items.find((one) => one.textContent?.includes(choice));
+		const items = [...picker(name)!.querySelectorAll("label")];
+		const item = items.find((one) => one.querySelector(".set-row-name")?.textContent === choice)?.querySelector("input");
 		if (!item) throw new Error(`No choice ${choice} in ${document.body.textContent}`);
 		await act(async () => item.click());
 		await settle();
-		return items.map((one) => one.textContent ?? "");
+		return items.map((one) => one.querySelector(".set-row-name")?.textContent ?? "");
 	};
 	const rows = () => [...container.querySelectorAll<HTMLElement>(".set-row")].map((one) => ({
 		name: one.querySelector(".set-row-name")?.textContent ?? "",
@@ -121,13 +123,13 @@ async function devices(seats: Record<string, Seat> = {}) {
 		await act(async () => button.click());
 		await settle();
 	};
-	return { container, render, connection, pause, act, row, press, pressIn, pick, picker, rows, sent, modes, activity, close, sheet, LOCAL_DESK, DeskActivityRow, DeskActivitySheet };
+	return { container, render, connection, pause, act, row, press, pressIn, pick, picker, chosen, rows, sent, modes, activity, close, sheet, LOCAL_DESK, DeskActivityRow, DeskActivitySheet };
 }
 
 test("each desk of the Space has the row and picker, read and changed on that desk itself, naming it", async () => {
-	const { render, row, pick, picker, sent, close, LOCAL_DESK, press, container } = await devices();
+	const { render, row, pick, picker, chosen, sent, close, LOCAL_DESK, press, container } = await devices();
 	await render(<>{row(LOCAL_DESK, "studio", "this Mac", "desktop")}{row("powerhouse", "powerhouse", "Powerhouse", "server")}{row("beastie", "beastie", "Beastie", "desktop")}</>);
-	expect([...container.querySelectorAll('[aria-pressed="true"]')].map((one) => one.textContent)).toEqual(["Ask me", "Ask me", "Don’t allow"]);
+	expect([...container.querySelectorAll('[role="radiogroup"]')].map((one) => chosen(one))).toEqual(["Ask me", "Ask me", "Don’t allow"]);
 	// Each row read its own desk.
 	expect(sent.map((one) => [one.desk, one.cmd])).toEqual([[LOCAL_DESK, "desks.work"], ["powerhouse", "desks.work"], ["beastie", "desks.work"]]);
 	sent.length = 0;
@@ -140,16 +142,16 @@ test("each desk of the Space has the row and picker, read and changed on that de
 	expect(document.activeElement?.textContent).toBe("Cancel");
 	await press("Cancel");
 	expect(sent).toEqual([]);
-	expect(picker("Powerhouse")?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Ask me");
+	expect(chosen(picker("Powerhouse"))).toBe("Ask me");
 	await pick("Powerhouse", "Allow automatically");
 	await press("Always allow");
 	expect(sent.filter((one) => one.params && (one.params as { mode?: string }).mode !== undefined)).toEqual([{ desk: "powerhouse", cmd: "desks.work", params: { mode: "always" } }]);
-	expect(picker("Powerhouse")?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Allow automatically");
+	expect(chosen(picker("Powerhouse"))).toBe("Allow automatically");
 	expect(container.textContent).toContain("Teammates can work here without asking.");
-	expect(picker("this Mac")?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Ask me");
+	expect(chosen(picker("this Mac"))).toBe("Ask me");
 	expect(document.querySelector("[role=dialog], [role=alertdialog]")).toBeNull();
-	// No list of teammates, no folders, no form.
-	expect(document.querySelector("input")).toBeNull();
+	// No list of teammates, no folders, no form: the three radio rows are the only inputs.
+	expect(document.querySelector('input:not([type="radio"])')).toBeNull();
 	await close();
 });
 

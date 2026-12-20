@@ -4,10 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
 import type { DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../generated/contract";
 import type { Connection, Wire } from "../wire";
-import { Segmented } from "../ui/Segmented";
 import { clockTime, shortDate } from "./settings/format";
 import { ReadSheet, SheetEntry } from "./settings/ReadSheet";
-import { EmptyRow, Footnote, OpenRow, Row, TextKey, Value } from "./settings/Rows";
+import { EmptyRow, Footnote, OpenRow, Row, RowText, TextKey, Value } from "./settings/Rows";
 
 const verbs: Record<string, string> = { shell: "Ran a command", read: "Read a file", ls: "Listed files", grep: "Searched files", glob: "Found files", write: "Wrote a file", edit: "Edited a file" };
 const asks: Record<string, string> = { read: "Read", ls: "List", grep: "Search", glob: "Find in", write: "Write", edit: "Edit" };
@@ -107,10 +106,18 @@ function useReach(on: string | null): { state: Connection | "absent"; can: boole
 	return reach;
 }
 
+/** The three answers to who can work on a desk, each with what it lets happen. */
+const WORK_CHOICES: readonly { id: DeskMode; name: string; says: string }[] = [
+	{ id: "ask", name: "Ask me", says: "You get an approval card before a teammate opens files, edits them or runs a command." },
+	{ id: "always", name: "Allow automatically", says: "Teammates can work here without asking." },
+	{ id: "never", name: "Don’t allow", says: "Teammates on other desks can’t work here." },
+];
+
 /**
  * Settings › Devices, under a desk of the Space: whether teammates on other
- * desks may work on that desk. One row and one picker (Always allow, Ask
- * every time, Never allow), read from and changed on the desk itself over
+ * desks may work on that desk. Three radio rows (Ask me, Allow
+ * automatically, Don’t allow), each with what it lets happen under its
+ * name, read from and changed on the desk itself over
  * this window's seat there, which is the person's own: its own window for
  * this computer, an owner's seat for any other desk of the Space. The desk
  * keeps and enforces its own setting; this row only asks it. The line
@@ -206,17 +213,21 @@ export function DeskWorkRow({ deskId, on, name, kind, state, open = true, onNote
 		if (confirming && data.scope) {
 			return <WorkConsent desk={name} scope={data.scope} cancel={() => setConfirming(false)} confirm={() => void choose("always")} />;
 		}
+		const pick = (id: DeskMode) => {
+			if (id === data.mode) return;
+			if (id !== "always") void choose(id);
+			else if (data.scope) setConfirming(true);
+			else setProblem("Update this desk before allowing automatic access.");
+		};
 		return (
-			<div className="space-work">
-				<Segmented value={data.mode} label={`${title}: ${name}`} disabled={busy}
-					choices={[{ id: "ask", name: "Ask me" }, { id: "always", name: "Allow automatically" }, { id: "never", name: "Don’t allow" }]}
-					onChange={(id) => {
-						if (id === data.mode) return;
-						if (id !== "always") void choose(id);
-						else if (data.scope) setConfirming(true);
-						else setProblem("Update this desk before allowing automatic access.");
-					}} />
-				<Footnote tone={problem ? "danger" : undefined}>{problem || (data.mode === "always" ? "Teammates can work here without asking." : data.mode === "ask" ? "You get an approval card before a teammate opens files, edits them or runs a command." : "Teammates on other desks can’t work here.")}</Footnote>
+			<div role="radiogroup" aria-label={`${title}: ${name}`} className="contents">
+				{WORK_CHOICES.map((one) => (
+					<label key={one.id} className="set-row set-choice set-radio-row" data-disabled={busy || undefined}>
+						<input type="radio" className="radio" name={`desk-work-${deskId}`} checked={data.mode === one.id} disabled={busy} onChange={() => pick(one.id)} />
+						<RowText title={one.name} detail={one.says} whole />
+					</label>
+				))}
+				{problem && <Footnote tone="danger">{problem}</Footnote>}
 			</div>
 		);
 	}

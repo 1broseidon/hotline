@@ -702,10 +702,9 @@ impl RoomHandle for Desk {
         persona_id: &str,
         previous: &crate::contract::Persona,
         backend_id: &str,
-        waiting: bool,
     ) -> u64 {
         self.room
-            .agent_switch_begin(persona_id, previous, backend_id, waiting)
+            .agent_switch_begin(persona_id, previous, backend_id)
     }
 
     async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {

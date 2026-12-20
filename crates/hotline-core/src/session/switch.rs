@@ -1,7 +1,9 @@
 //! Moving a teammate to another agent (`session.set_backend`), once its
-//! record names the new one: the teammate brought up on it, and, when it does
-//! not start, put back on the agent, model and effort it ran on before, with
-//! one quiet line on its conversation (owner's answer 1, 2026-12-08).
+//! record names the new one: a run in progress stopped as the person's Stop
+//! stops it, said in one line (owner's decision, 2026-12-19), the teammate
+//! brought up on the new agent, and, when it does not start, put back on the
+//! agent, model and effort it ran on before, with one quiet line on its
+//! conversation (owner's answer 1, 2026-12-08).
 //!
 //! The record is written first, by the wire, so a desk that restarts mid-switch
 //! starts the teammate on the new agent and a failure there is the error card
@@ -20,7 +22,6 @@ pub(super) enum Switch {
         token: u64,
         previous: Box<Persona>,
         target: String,
-        waiting: bool,
     },
     /// It did not land, and why: until the next switch, or one that lands.
     Failed {
@@ -49,6 +50,15 @@ fn failure_kind(text: &str) -> String {
     })
 }
 
+/// An agent as the conversation names it.
+fn agent_name(root: &std::path::Path, backend_id: &str) -> String {
+    if backend_id == crate::driver::HOTLINE_BACKEND_ID {
+        return "Hotline Agent".to_string();
+    }
+    crate::driver::acp::registry::name_of(root, backend_id)
+        .unwrap_or_else(|| backend_id.to_string())
+}
+
 /// The words a failure's notice opens with ("Agent did not start: ..."),
 /// without the diagnosis after them.
 fn first_words(text: &str) -> String {
@@ -59,13 +69,7 @@ impl Room {
     /// A switch begun: the record already names `target`. A switch that
     /// replaces one still on its way keeps the agent the teammate last ran
     /// on to go back to, never the one it was only moving to.
-    pub fn agent_switch_begin(
-        &self,
-        persona_id: &str,
-        previous: &Persona,
-        target: &str,
-        waiting: bool,
-    ) -> u64 {
+    pub fn agent_switch_begin(&self, persona_id: &str, previous: &Persona, target: &str) -> u64 {
         let token = self
             .switch_tokens
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -82,7 +86,6 @@ impl Room {
                     token,
                     previous,
                     target: target.to_string(),
-                    waiting,
                 },
             );
         }
@@ -113,17 +116,13 @@ impl Room {
     /// The switch as the teammate's session info says it.
     pub(super) fn agent_switch_view(&self, persona_id: &str) -> Option<AgentSwitch> {
         match lock(&self.agent_switches).get(persona_id)? {
-            Switch::Pending {
-                target, waiting, ..
-            } => Some(AgentSwitch {
+            Switch::Pending { target, .. } => Some(AgentSwitch {
                 backend_id: target.clone(),
-                waiting: *waiting,
                 failure: None,
                 said: None,
             }),
             Switch::Failed { target, kind, said } => Some(AgentSwitch {
                 backend_id: target.clone(),
-                waiting: false,
                 failure: Some(kind.clone()),
                 said: Some(said.clone()),
             }),
@@ -137,7 +136,7 @@ impl Room {
     pub(super) fn switch_probing(&self, persona_id: &str, backend_id: &str) -> bool {
         matches!(
             lock(&self.agent_switches).get(persona_id),
-            Some(Switch::Pending { previous, target, waiting: false, .. })
+            Some(Switch::Pending { previous, target, .. })
                 if target == backend_id && previous.backend_id != *target
         )
     }
@@ -184,38 +183,24 @@ impl Room {
     }
 
     /// The switch itself, behind the start gate. A later switch supersedes
-    /// this one and does its own work. Otherwise the teammate comes up on
-    /// its new agent (restarted when running, started when not, so a failure
-    /// is found while the person watches); one that does not start puts the
-    /// record back as it was, says so on the row and in one quiet line, and
-    /// brings the teammate up on the agent it ran on, whose saved session was
-    /// never withdrawn. When that agent does not start either, the teammate
-    /// stays on it with its error card, as any failed start.
+    /// this one and does its own work. Otherwise a run in progress is
+    /// stopped first ([`Self::stop_for_switch`]), and the teammate comes up
+    /// on its new agent (restarted when running, started when not, so a
+    /// failure is found while the person watches); one that does not start
+    /// puts the record back as it was, says so on the row and in one quiet
+    /// line, and brings the teammate up on the agent it ran on, whose saved
+    /// session was never withdrawn. When that agent does not start either,
+    /// the teammate stays on it with its error card, as any failed start.
     pub(super) async fn agent_switch_held(self: &Arc<Self>, persona_id: &str, token: u64) {
-        // Read before the switches are locked: the teammate's info reads them.
-        let mid_turn = self.mid_turn(persona_id);
-        let (previous, target) = {
-            let mut switches = lock(&self.agent_switches);
-            match switches.get_mut(persona_id) {
-                Some(Switch::Pending {
-                    token: current,
-                    previous,
-                    target,
-                    waiting,
-                }) if *current == token => {
-                    // Its turn is still going: the turn's end lands it
-                    // ([`Self::agent_switch_when_idle`]), or the next line
-                    // said first ([`Self::switch_before_line`]).
-                    if *waiting && mid_turn {
-                        return;
-                    }
-                    *waiting = false;
-                    ((**previous).clone(), target.clone())
-                }
-                _ => return,
-            }
+        let (previous, target) = match lock(&self.agent_switches).get(persona_id) {
+            Some(Switch::Pending {
+                token: current,
+                previous,
+                target,
+            }) if *current == token => ((**previous).clone(), target.clone()),
+            _ => return,
         };
-        self.tell_switch(persona_id);
+        self.stop_for_switch(persona_id, &target);
         let failure = match self.switch_start(persona_id).await {
             Err(error) => Some((failure_kind(&error), error)),
             Ok(()) => lock(&self.sessions)
@@ -267,8 +252,7 @@ impl Room {
             },
         );
         self.tell_switch(persona_id);
-        let name =
-            crate::driver::acp::registry::name_of(self.log.root(), &target).unwrap_or(target);
+        let name = agent_name(self.log.root(), &target);
         self.write(
             persona_id,
             &TranscriptEvent::Notice {
@@ -294,8 +278,7 @@ impl Room {
         // agent's own settings barred was started without it, and a launch
         // mode that asks first skips nothing.
         if self.launched_mode(persona_id).is_some() {
-            let name = crate::driver::acp::registry::name_of(self.log.root(), &previous.backend_id)
-                .unwrap_or_else(|| previous.backend_id.clone());
+            let name = agent_name(self.log.root(), &previous.backend_id);
             self.write(
                 persona_id,
                 &TranscriptEvent::Notice {
@@ -367,71 +350,36 @@ impl Room {
         Ok(())
     }
 
-    /// The token of a switch waiting for the teammate's turn to end.
-    fn waiting_switch(&self, persona_id: &str) -> Option<u64> {
-        match lock(&self.agent_switches).get(persona_id) {
-            Some(Switch::Pending {
-                token,
-                waiting: true,
-                ..
-            }) => Some(*token),
-            _ => None,
-        }
-    }
-
-    /// A turn has ended ([`super::dm`]'s rest): a switch that waited for it
-    /// lands now, behind the start gate.
-    pub(super) fn agent_switch_when_idle(self: &Arc<Self>, persona_id: &str) {
-        if self.waiting_switch(persona_id).is_none() {
-            return;
-        }
-        let Ok(working) = self.working() else {
+    /// A run in progress when the person picks another agent is stopped
+    /// the way their Stop stops it ([`Self::cancel`]), and the conversation
+    /// says so in one line naming the agent that was running, which the
+    /// live session knows whatever the record names now. The restart that
+    /// follows ends that agent's process, so a run its agent does not
+    /// answer the cancel for cannot hold the teammate.
+    fn stop_for_switch(&self, persona_id: &str, target: &str) {
+        let Some(session) = lock(&self.sessions).get(persona_id).cloned() else {
             return;
         };
-        let room = self.clone();
-        let persona_id = persona_id.to_string();
-        tokio::spawn(async move {
-            let _working = working;
-            let gate = room.start_gate(&persona_id);
-            let _held = gate.lock().await;
-            send_trace::holding(&persona_id, "switch agent after a turn");
-            if let Some(token) = room.waiting_switch(&persona_id) {
-                room.agent_switch_held(&persona_id, token).await;
-            }
-        });
-    }
-
-    /// A line about to be said, behind the start gate
-    /// ([`Self::in_this_chapter`]): a switch waiting for the turn lands
-    /// first, so the line goes to the agent the person moved the teammate
-    /// to. While that turn is still going the gate is let go, the line waits
-    /// for the turn to end, and the gate is taken again; then the switch
-    /// lands, here or by the turn's end, before the line goes anywhere.
-    pub(super) async fn switch_before_line(
-        self: &Arc<Self>,
-        persona_id: &str,
-        mut held: tokio::sync::OwnedMutexGuard<()>,
-    ) -> tokio::sync::OwnedMutexGuard<()> {
-        loop {
-            let Some(token) = self.waiting_switch(persona_id) else {
-                return held;
-            };
-            if !self.mid_turn(persona_id) {
-                self.agent_switch_held(persona_id, token).await;
-                return held;
-            }
-            // Listening before the gate goes, so the turn's end is not missed.
-            let mut told = self.info_changes.subscribe();
-            drop(held);
-            send_trace::step("wait for a switch");
-            while self.mid_turn(persona_id) && self.waiting_switch(persona_id).is_some() {
-                match told.recv().await {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-            held = self.start_gate(persona_id).lock_owned().await;
+        if !lock(&session.turns).running {
+            return;
         }
+        if let Err(error) = self.cancel(persona_id) {
+            eprintln!("{persona_id}'s run was not stopped for the switch: {error}");
+        }
+        let root = self.log.root();
+        self.write(
+            persona_id,
+            &TranscriptEvent::Notice {
+                id: new_id(),
+                ts: now_ms(),
+                level: NoticeLevel::Info,
+                text: format!(
+                    "Stopped {}'s run to switch to {}.",
+                    agent_name(root, &session.backend_id),
+                    agent_name(root, target)
+                ),
+            },
+        );
     }
 }
 

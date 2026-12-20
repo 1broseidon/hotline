@@ -440,12 +440,12 @@ async fn a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it
     );
 }
 
-/// A teammate mid-turn keeps its turn: the record changes now, and the
-/// switch is handed to the room marked as waiting for the turn. The room
-/// lands it when the turn ends, or before the next line
-/// (`session::tests::switching`); nothing here polls for the turn's end.
+/// A teammate mid-turn moves at once: the record changes now and the
+/// switch is handed to the room straight away, which stops the run as the
+/// person's Stop does before it restarts the teammate
+/// (`session::tests::switching`). Nothing waits for the turn to end.
 #[tokio::test]
-async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
+async fn session_set_backend_moves_a_busy_teammate_at_once() {
     let quiet = Arc::new(Quiet::new());
     let (_root, log, port) = door_with("set-backend-busy", quiet.clone());
     let mut socket = desk(port).await;
@@ -458,11 +458,7 @@ async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
     let moved = set_backend(&mut socket, 2, &id, "codex").await;
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(room::roster(&log)[0].backend_id, "codex");
-    assert_eq!(quiet.switches(), vec![("codex".to_string(), true)]);
-    assert!(
-        quiet.reattached().is_empty(),
-        "a turn in progress is not restarted"
-    );
+    assert_eq!(quiet.reattached(), vec![id.clone()]);
 }
 
 /// Moving a teammate to another agent suspends the person's Always for a

@@ -26,20 +26,17 @@ export type AgentKind = "hotline" | "acp";
 
 /**
  * A teammate's move to another agent (`session.set_backend`), as the
- * switcher shows it on that agent's row: on its way, waiting for the turn
- * in progress, or why it did not land. A start that fails puts the
- * teammate back on the agent, model and effort it ran on before, so a
- * failed switch is said here and not by moving the tick.
+ * switcher shows it on that agent's row: on its way, or why it did not
+ * land. A turn in progress is stopped first, as the person's Stop stops
+ * it. A start that fails puts the teammate back on the agent, model and
+ * effort it ran on before, so a failed switch is said here and not by
+ * moving the tick.
  */
 export type AgentSwitch = { 
 /**
  * The agent being moved to.
  */
 backendId: string, 
-/**
- * It waits for the turn in progress to end before it starts.
- */
-waiting?: boolean, 
 /**
  * Why it did not land: a failure kind of the desk's
  * (`startup`, `agent_auth`, `no_provider`, ...) or a refusal before

@@ -372,10 +372,10 @@ fn remember_on_desk(log: &Log, key: &str, level: &str) -> Result<(), String> {
 /// is said on the switcher's row through the teammate's session info. The new agent's saved session is withdrawn
 /// first: the teammate starts it fresh, seeded from the chapter like any
 /// new session, and never reopens one it left earlier (A→B→A). A turn in
-/// progress is not cut short: the switch waits for it and lands as it ends,
-/// and a line said meanwhile waits too and goes to the new agent. The
-/// person's Always for colleagues to hand it work goes: it was given for the
-/// agent it ran on.
+/// progress is stopped first, as the person's Stop stops it, and the
+/// conversation says so in one line; a line said after the answer goes to
+/// the new agent. The person's Always for colleagues to hand it work goes:
+/// it was given for the agent it ran on.
 pub(super) async fn set_backend(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
@@ -447,12 +447,7 @@ pub(super) async fn set_backend(
         room::clear_checkpoint(log, persona_id, backend_id)?;
         // The switch is on its way from here: the agent it ran on is kept to
         // go back to, should the new one not start.
-        let token = room.agent_switch_begin(
-            persona_id,
-            &previous,
-            backend_id,
-            busy(room.info(persona_id).state),
-        );
+        let token = room.agent_switch_begin(persona_id, &previous, backend_id);
         // A harness runs as the person, who could read a protected key out
         // of its computer, so the keys it was handed protected are held back
         // from now on and its running computer is stopped with them.
@@ -470,18 +465,13 @@ pub(super) async fn set_backend(
     {
         write_last_model(log, model)?;
     }
-    // The teammate comes up on its new agent, or, when that does not start,
-    // goes back to the one it ran on (`session/switch.rs`). The answer does
-    // not wait for it: an agent can take a minute to start. One in the middle
-    // of a turn is left waiting for it, and the turn's end lands it.
+    // A run in progress is stopped, and the teammate comes up on its new
+    // agent, or, when that does not start, goes back to the one it ran on
+    // (`session/switch.rs`). The answer does not wait for it: an agent can
+    // take a minute to start.
     room.agent_switch(persona_id, token).await?;
     stopped?;
     Ok(offered_info(log, room, persona_id))
-}
-
-/// A teammate in the middle of a turn, or of starting one.
-fn busy(state: SessionState) -> bool {
-    matches!(state, SessionState::Thinking | SessionState::Starting)
 }
 
 /// Write a teammate's effort first, then switch a live session if there is

@@ -118,8 +118,6 @@ struct Quiet {
     calls: Mutex<Vec<String>>,
     /// The mode each live session's process was started in, by teammate.
     launched: Mutex<HashMap<String, String>>,
-    /// Each switch of agent begun: the agent, and whether it waits for a turn.
-    switches: Mutex<Vec<(String, bool)>>,
 }
 
 impl Quiet {
@@ -135,7 +133,6 @@ impl Quiet {
             states: Mutex::new(HashMap::new()),
             info_reads: Mutex::new(Vec::new()),
             reattaches: Mutex::new(Vec::new()),
-            switches: Mutex::new(Vec::new()),
             invalidations: Mutex::new(Vec::new()),
             computer_changes: Mutex::new(Vec::new()),
             thread_cards: Mutex::default(),
@@ -188,13 +185,6 @@ impl Quiet {
             Some(mode) => launched.insert(persona_id.to_string(), mode.to_string()),
             None => launched.remove(persona_id),
         };
-    }
-
-    fn switches(&self) -> Vec<(String, bool)> {
-        self.switches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 
     fn reattached(&self) -> Vec<String> {
@@ -338,10 +328,9 @@ impl RoomHandle for CoreHandle {
         persona_id: &str,
         previous: &crate::contract::Persona,
         backend_id: &str,
-        waiting: bool,
     ) -> u64 {
         self.room
-            .agent_switch_begin(persona_id, previous, backend_id, waiting)
+            .agent_switch_begin(persona_id, previous, backend_id)
     }
 
     async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {
@@ -625,34 +614,6 @@ impl RoomHandle for CoreHandle {
 
 #[async_trait::async_trait]
 impl RoomHandle for Quiet {
-    fn agent_switch_begin(
-        &self,
-        _persona_id: &str,
-        _previous: &crate::contract::Persona,
-        backend_id: &str,
-        waiting: bool,
-    ) -> u64 {
-        let mut switches = self
-            .switches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        switches.push((backend_id.to_string(), waiting));
-        switches.len() as u64
-    }
-
-    /// The room lands a waiting switch when the turn ends
-    /// (`session::tests::switching`); this double only says it was handed one.
-    async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {
-        let waiting = self
-            .switches()
-            .get(token as usize - 1)
-            .is_some_and(|(_, waiting)| *waiting);
-        if waiting {
-            return Ok(());
-        }
-        self.reattach_soon(persona_id).await
-    }
-
     fn backend_offer(&self, backend_id: &str) -> Option<crate::contract::BackendOffer> {
         self.offers
             .lock()

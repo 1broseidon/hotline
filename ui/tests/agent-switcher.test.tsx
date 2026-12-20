@@ -293,7 +293,7 @@ test("a harness that lists no models offers its own, which switches with no mode
 	expect(core().asked("session.set_backend")).toEqual([{ personaId: "mack", backendId: "codex-acp" }]);
 });
 
-test("picked, the model's tick beats while it starts and the dot moves there at once; a busy teammate's waits for the turn", async () => {
+test("picked, the model's tick beats while it starts and the dot moves there at once, a busy teammate's too, with nothing to confirm", async () => {
 	backendAnswer = { kind: "hold" };
 	await showPage();
 	await look("Codex");
@@ -319,7 +319,10 @@ test("picked, the model's tick beats while it starts and the dot moves there at 
 	await showPage(entry("claude-acp", "thinking"));
 	await look("Codex");
 	await act(async () => model("GPT-5.5").click());
-	expect(line()).toBe("After this turn");
+	// The desk stops the run and says so in the chat; the page only says it is starting.
+	expect(line()).toBe("Starting");
+	expect(core().asked("session.set_backend").at(-1)).toEqual({ personaId: "mack", backendId: "codex-acp", modelId: "gpt-5.5" });
+	expect(document.querySelector("[role=dialog], [role=alertdialog]")).toBeNull();
 });
 
 test("a switch that lands leaves the page where it is: the agent looked at is now the one in use", async () => {
@@ -389,7 +392,7 @@ test("a refused switch says why in the state line, with the key that helps, and 
 	expect(selected()).toBe("Codex");
 });
 
-test("the desk's word on a switch is the page's: on its way, waiting for a turn, or why it did not land with the teammate back where it was", async () => {
+test("the desk's word on a switch is the page's: on its way, or why it did not land with the teammate back where it was", async () => {
 	// On its way: the record already names Codex, and the desk says it is starting.
 	const moving = entry("codex-acp");
 	moving.session = { ...moving.session, agentSwitch: { backendId: "codex-acp" } };
@@ -397,10 +400,6 @@ test("the desk's word on a switch is the page's: on its way, waiting for a turn,
 	expect(selected()).toBe("Codex");
 	expect(dotOn()).toEqual(["Codex"]);
 	expect(line()).toBe("Starting");
-
-	moving.session = { ...moving.session, agentSwitch: { backendId: "codex-acp", waiting: true } };
-	await showPage(moving);
-	expect(line()).toBe("After this turn");
 
 	// It did not start: the desk put the teammate back on Claude Code, and Codex says why.
 	const back = entry("claude-acp");

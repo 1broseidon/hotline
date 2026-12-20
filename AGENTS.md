@@ -86,7 +86,7 @@ bare PATH, a shuffled test order) before a release pull request. Every
 ## Motion
 
 A control moves in exactly five ways, on the desk and the phone alike:
-Send becomes Stop, hold to confirm (every red way out), the pill glides,
+keys change in place, hold to confirm (every red way out), the pill glides,
 menus grow from their key, and the switch squashes. Each has its timing
 in `ui/design.md` under Motion, and `docs/design/transitions.html` is the
 approved mock. Use the house curve and its three durations (90, 130 and

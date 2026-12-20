@@ -1,19 +1,20 @@
 import { type ReactNode, useState } from "react";
-import { ChevronRightIcon, MoreIcon, PlusIcon } from "../../icons";
+import { ChevronRightIcon, ComputerIcon, DesksIcon, MobileIcon, MoreIcon, PlusIcon } from "../../icons";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
+import { Group } from "./Group";
 
 /*
  * Settings' one row and its one family of controls (settings.css). Every
- * page draws with these, so every page has the same anatomy:
+ * page draws with these, so every page has the same anatomy, in a group's
+ * panel:
  *
- *   [gutter: state glyph] title · mono tag         value / one control [slot]
- *                         detail, one line, never wrapped
+ *   [lead: a mark] title · tag                      value / one control [›]
+ *                  detail, one line, never wrapped
  *
- * Exactly two right edges: words (a value, a text key) end 22px short of
- * the column, leaving a 16px slot for ›, ↕ or ↗; a boxed control (a switch,
- * a segmented control, a button, a keycap, a field) ends on the column. A
- * row holds at most one control at rest; what else it can do is on its
- * page, or behind a real "…" menu of those same actions.
+ * One right edge: a value, a key, a switch and the chevron's stroke all end
+ * on the panel's inner edge. A row holds at most one control at rest; what
+ * else it can do is on its page, or behind a real "…" menu of those same
+ * actions. Taking the thing away is the page's last group (RemoveFoot).
  */
 
 /** A state, as the pane's marks draw it: on (the accent), off (a ring), warn (amber), broken (a red cross). */
@@ -21,9 +22,25 @@ export type GlyphState = "on" | "off" | "warn" | "broken";
 
 const GLYPH_WORDS: Record<GlyphState, string> = { on: "On", off: "Off", warn: "Needs attention", broken: "Broken" };
 
-/** A state glyph, hung in the gutter left of a row's words. */
+/** A state glyph, in the lead column left of a row's words. */
 export function Glyph({ state, label }: { state: GlyphState; label?: string | undefined }) {
 	return <span className="set-glyph" data-state={state} role="img" aria-label={label ?? GLYPH_WORDS[state]} />;
+}
+
+/** What a device is, as its mark draws it. */
+export type DeviceKind = "desktop" | "server" | "phone";
+
+const DEVICE_GLYPHS = { desktop: ComputerIcon, server: DesksIcon, phone: MobileIcon };
+
+/** A desktop, a server or a phone: its glyph on a small tile, its state a dot on the tile's corner. */
+export function DeviceMark({ kind, state, label }: { kind: DeviceKind; state: GlyphState; label?: string | undefined }) {
+	const Drawn = DEVICE_GLYPHS[kind];
+	return (
+		<span className="set-device">
+			<Drawn />
+			<span className="set-glyph" data-state={state} role="img" aria-label={label ?? GLYPH_WORDS[state]} />
+		</span>
+	);
 }
 
 /** A detail line's words for its tooltip, when they are words. */
@@ -501,8 +518,9 @@ export function FormFoot({ note, children }: { note?: ReactNode; children: React
 
 /**
  * The way out at a page's foot (remove a server, sign out of an account):
- * a quiet destructive key and a few words on what it does. Pressed, it
- * becomes the question in place, then Cancel and the danger button.
+ * its own last group, a few words on what it does and one red verb on the
+ * rows' right edge. Pressed, it becomes the question in place, then Cancel
+ * and the danger button.
  */
 export function RemoveFoot({
 	label,
@@ -521,18 +539,20 @@ export function RemoveFoot({
 }) {
 	const [asking, setAsking] = useState(false);
 	return (
-		<div className="set-page-foot">
+		<Group removal label={label}>
 			{asking ? (
 				<ConfirmRow question={question} detail={detail} act={label} busy={busy} onCancel={() => setAsking(false)} onAct={onRemove} />
 			) : (
-				<div className="set-page-foot-row">
-					<TextKey danger disabled={busy} onClick={() => setAsking(true)}>
-						{label}
-					</TextKey>
-					{note !== undefined && <span className="set-foot">{note}</span>}
+				<div className="set-row">
+					<span className="set-row-text">{note !== undefined && <span className="set-row-detail" data-whole="">{note}</span>}</span>
+					<span className="set-end">
+						<TextKey danger disabled={busy} onClick={() => setAsking(true)}>
+							{label}
+						</TextKey>
+					</span>
 				</div>
 			)}
-		</div>
+		</Group>
 	);
 }
 

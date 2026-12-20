@@ -274,7 +274,7 @@ describe("the scope is said once per page", () => {
 		expect(container.querySelector(".set-scope")?.textContent).toBe("Kept on s223265");
 		const tagged = [...container.querySelectorAll("section.set-group")]
 			.filter((group) => group.querySelector(".set-where") !== null)
-			.map((group) => [group.querySelector(".spine-rule-title")?.textContent, group.querySelector(".set-where")?.textContent?.replace(", kept on ", "")]);
+			.map((group) => [group.querySelector(".set-group-title")?.textContent, group.querySelector(".set-where")?.textContent?.replace(", kept on ", "")]);
 		expect(tagged).toEqual([
 			["Appearance", "this Mac"],
 			["Shortcuts", "this Mac"],
@@ -286,7 +286,7 @@ describe("the scope is said once per page", () => {
 		setActiveDesk(SERVER.id);
 		await draw(<Settings section="updates" />);
 		expect(container.querySelector(".set-scope")?.textContent).toBe("Kept on this Mac");
-		const agents = [...container.querySelectorAll("section.set-group")].find((group) => group.querySelector(".spine-rule-title")?.textContent === "Agents")!;
+		const agents = [...container.querySelectorAll("section.set-group")].find((group) => group.querySelector(".set-group-title")?.textContent === "Agents")!;
 		expect(agents.querySelector(".set-where")?.textContent).toBe(", kept on s223265");
 	});
 
@@ -406,7 +406,7 @@ describe("state that needs the person stands first, on the warn glyph", () => {
 	test("a phone that needs re-pairing leads its list", async () => {
 		replaceDesks([LOCAL]);
 		await draw(<Settings section="desks" />);
-		const phones = [...container.querySelectorAll("section.set-group")].find((group) => group.querySelector(".spine-rule-title")?.textContent === "Phones")!;
+		const phones = [...container.querySelectorAll("section.set-group")].find((group) => group.querySelector(".set-group-title")?.textContent === "Phones")!;
 		const first = phones.querySelector(".set-row")!;
 		expect(first.querySelector(".set-row-name")?.textContent).toBe("iPad");
 		expect(first.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");

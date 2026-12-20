@@ -93,7 +93,7 @@ async function draw(node: React.ReactNode) {
 }
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const heading = () => container.querySelector("h2")?.textContent;
-const groupTitles = () => [...container.querySelectorAll(".set-group > h3 .spine-rule-title")].map((node) => node.textContent);
+const groupTitles = () => [...container.querySelectorAll(".set-group h3 .set-group-title")].map((node) => node.textContent);
 /** Each row's title, without the mono tag beside it. */
 const rows = () => [...container.querySelectorAll(".set-row-name")].map((node) => node.textContent);
 const button = (name: string) =>
@@ -120,8 +120,8 @@ test("Voice holds every call setting in today's order as one group, then the des
 	// No cards: each installed model is a row that opens the models page, and the group counts them.
 	expect(container.querySelectorAll(".grouped").length).toBe(0);
 	expect(allModels().querySelector(".set-slot")).not.toBeNull();
-	const group = [...container.querySelectorAll(".set-group")].find((node) => node.querySelector(".spine-rule-title")?.textContent === "Voice models")!;
-	expect(group.querySelector(".spine-rule-count")?.textContent).toBe("2");
+	const group = [...container.querySelectorAll(".set-group")].find((node) => node.querySelector(".set-group-title")?.textContent === "Voice models")!;
+	expect(group.querySelector(".set-group-count")?.textContent).toBe("2");
 	expect(container.textContent).not.toContain("Models on the desk");
 });
 
@@ -169,7 +169,7 @@ test("download, cancel and remove work from the models page, and the row follows
 	expect(asked.filter((one) => one.cmd.startsWith("voice.model_")).at(-1)).toEqual({ cmd: "voice.model_remove", params: { modelId: "phonon-31m-en" } });
 	// What is installed changed, so what can speak is asked again; the removed voice is offered again, still as Speech.
 	expect(asked.filter((one) => one.cmd === "capabilities.options").length).toBe(before + 1);
-	const available = [...container.querySelectorAll("section.set-group")].find((node) => node.querySelector(".spine-rule-title")?.textContent === "Available")!;
+	const available = [...container.querySelectorAll("section.set-group")].find((node) => node.querySelector(".set-group-title")?.textContent === "Available")!;
 	expect(available.textContent).toContain("Phononspeech");
 	await act(async () => container.querySelector<HTMLButtonElement>(".set-back")!.click());
 	expect(rows()).toContain("Parakeet");

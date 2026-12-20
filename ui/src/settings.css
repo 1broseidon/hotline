@@ -1,34 +1,37 @@
 /* ---------------------------------------------------------------------------
  * Settings (components/settings/Page.tsx, Group.tsx, Rows.tsx): one page
- * anatomy and one control family for every page and sub-page, in the right
- * pane's vocabulary (pane-spine.css): titles at medium weight over dim
- * one-line details, state glyphs hung in a gutter left of the words, mono
- * tabular for every number, id, version, size and time, and a mono line of
- * live state under the page's title.
+ * anatomy and one control family for every page and sub-page, in one type
+ * voice, the sans, with tabular figures for every number.
  *
- * The column is 560px of words with a 24px gutter hung outside it on the
- * left. Exactly two right edges: words (a value, a text key) end 22px short
- * of the column, leaving a 16px slot (and its 6px gap) for ›, ↕ or ↗; a
- * boxed control (a switch, a segmented control, a button, a keycap, a
- * number's box) ends on the column. A row's hover fill reaches 8px past
- * both sides. One-line rows are 44 tall, two-line rows 56; a hairline
- * parts the rows of a group. Groups stand 36 apart, their rule 28 tall and
- * 4 over the first row.
+ * A 680px column centred in the pane on a whole pixel. A page is a head (a
+ * small way back, the title, one quiet status line) and groups. A group is
+ * its label (12/16, medium, ink-3, sentence case) on a 24px line that can
+ * carry one small key at its right, 8 over its panel: a raised surface with
+ * the group radius, a hairline ring and the top-light, holding rows. Groups
+ * stand 32 apart.
+ *
+ * A row is 16 in from the panel's sides and at least 56 tall (60 with its
+ * detail line); a hairline parts it from the row above, set in to where its
+ * words start. A row's leading mark (a state, a device, a radio) stands in
+ * a lead column inside the panel; every row of that panel keeps its words
+ * on the same edge. Everything at a row's right (a value, a chevron, a
+ * switch, a key) ends on one edge, the panel's inner right.
  *
  * Every value here is a token of tokens.css or made from them; the one
  * literal is the switch knob's shadow, which the dark palette names none for.
  * ------------------------------------------------------------------------- */
 @layer components {
 	.set-pane {
-		--set-words: 560px;
-		/* Words end this far short of the column; the slot and its gap fill it. */
-		--set-edge: 22px;
+		--set-words: 680px;
+		/* A panel's inner padding: a row's words and its right edge stand this far in. */
+		--set-pad: 16px;
+		/* The lead column a panel's marks stand in; none until a row has a mark. */
+		--set-lead: 0px;
+		/* A mark's centre, from the panel's inner left edge. */
+		--set-mark-cx: calc(var(--set-pad) + 4px);
 		--set-slot: 16px;
-		/* A row's fill reaches past the column on both sides. */
-		--set-over: 8px;
-		/* A glyph's centre, left of the column's text edge. */
-		--set-mark-x: -14px;
-		--set-mark: 7px;
+		--set-mark: 8px;
+		--set-gap: 32px;
 		--set-hair: var(--line);
 		--set-switch-off: var(--line-strong);
 		/* On and not live yet: a neutral track, never the accent, which says ok. */
@@ -45,50 +48,52 @@
 	/* ---------------------------------------------------------- the column */
 	.set-column {
 		width: 100%;
-		max-width: calc(var(--set-words) + 96px);
+		max-width: calc(var(--set-words) + 80px);
 		margin: 0 auto;
 		/* Centred on a whole pixel: an odd leftover put every edge in the column on a half
 		 * pixel, and a 1x screen then draws a control's ring a pixel off its fill. */
-		margin-left: round(down, calc((100% - min(100%, var(--set-words) + 96px)) / 2), 1px);
-		padding: 8px clamp(32px, 7%, 48px) 64px;
+		margin-left: round(down, calc((100% - min(100%, var(--set-words) + 80px)) / 2), 1px);
+		padding: 8px clamp(20px, 5%, 40px) 64px;
 	}
 
 	/* ------------------------------------------------------------ the head
-	 * A sub-page's way back, the title, the scope and Docs on its baseline,
-	 * the live state under it. 28 to the first group. */
+	 * A sub-page's way back, the title (renamed in place where it can be),
+	 * the scope and Docs on its baseline, one quiet status line under it.
+	 * Its words stand on the rows' words, its keys on their right edge. */
 	.set-head {
-		margin-bottom: 28px;
+		margin-bottom: var(--set-gap);
+		padding-inline: var(--set-pad);
 	}
 	.set-back {
-		position: relative;
 		display: inline-flex;
-		height: 20px;
+		height: 24px;
 		align-items: center;
-		margin: 0 0 8px calc(-1 * 24px);
-		padding: 0 6px 0 24px;
+		gap: 6px;
+		margin: 0 0 6px -6px;
+		padding: 0 6px;
 		border-radius: var(--radius-control);
 		font-size: var(--text-md);
 		line-height: var(--text-md--line-height);
 		font-weight: 500;
-		color: var(--ink-2);
-		transition: color var(--dur-press) var(--ease-out);
+		color: var(--ink-3);
+		transition:
+			color var(--dur-press) var(--ease-out),
+			background-color var(--dur-press) var(--ease-out);
 	}
-	/* The arrow hangs in the gutter, where the glyphs do, as the pane's item view has it. */
 	.set-back > svg {
-		position: absolute;
-		left: calc(24px + var(--set-mark-x) - 7px);
 		width: 14px;
 		height: 14px;
-		color: var(--ink-3);
+		flex-shrink: 0;
 	}
-	.set-back:hover,
-	.set-back:hover > svg {
+	.set-back:hover {
+		background: var(--fill-hover);
 		color: var(--ink);
 	}
 	.set-title-row {
 		display: flex;
 		min-width: 0;
-		align-items: baseline;
+		min-height: 28px;
+		align-items: center;
 		gap: 16px;
 	}
 	.set-title {
@@ -104,17 +109,74 @@
 		letter-spacing: -0.01em;
 		color: var(--ink);
 	}
+	/* The key and the field stand 6px proud of the text edge: the title
+	 * lets them show, and the name inside the key ellipsizes itself. */
+	.set-title:has(> .set-title-edit, > .set-title-field) {
+		overflow: visible;
+	}
+	/* A title that is renamed in place: the name is the key, a quiet pencil
+	 * after it says so at rest; under the pointer the key's wash and full ink. */
+	.set-title-edit {
+		display: inline-flex;
+		max-width: 100%;
+		align-items: center;
+		gap: 8px;
+		margin: 0 0 0 -6px;
+		padding: 1px 6px;
+		border-radius: var(--radius-control);
+		font: inherit;
+		letter-spacing: inherit;
+		color: inherit;
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.set-title-edit > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.set-title-edit > svg {
+		flex-shrink: 0;
+		color: var(--ink-4);
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	.set-title-edit:hover {
+		background: var(--fill-hover);
+	}
+	.set-title-edit:hover > svg {
+		color: var(--ink-2);
+	}
+	:root:not([data-input="pointer"]) .set-title-edit:focus-visible {
+		background: var(--fill-hover);
+	}
+	/* Being renamed: the same words in a field of the same size, sunk as every field is. */
+	.set-title-field {
+		width: min(100%, 360px);
+		height: 28px;
+		margin: 0 0 0 -7px;
+		padding: 0 calc(6px - var(--hairline));
+		border: var(--hairline) solid var(--ink-4);
+		border-radius: var(--radius-control);
+		background: var(--well);
+		font-size: var(--text-xl);
+		line-height: var(--text-xl--line-height);
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--ink);
+	}
+	.set-title-field:focus {
+		outline: none;
+		border-color: var(--ink-3);
+	}
 	.set-head-aside {
 		display: flex;
 		flex-shrink: 0;
-		align-items: baseline;
+		align-items: center;
 		gap: 16px;
 	}
 	.set-scope {
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		line-height: var(--text-xs--line-height);
-		letter-spacing: 0.04em;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
 	.set-docs {
@@ -127,69 +189,129 @@
 		color: var(--ink);
 	}
 	.set-meta {
-		margin: 4px 0 0;
+		margin: 2px 0 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		line-height: 16px;
-		letter-spacing: 0.04em;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
 		font-variant-numeric: tabular-nums;
 		color: var(--ink-3);
 	}
-	/* A word of the meta line that is live (an update ready) or waits on the person. */
-	.set-meta [data-tone="accent"] {
-		color: var(--accent-ink);
+	/* A word of the status line that is live, or waits on the person: a mark before it, the words quiet. */
+	.set-meta [data-tone]::before {
+		content: "";
+		display: inline-block;
+		box-sizing: border-box;
+		width: 6px;
+		height: 6px;
+		margin: 0 6px 1px 0;
+		border-radius: 50%;
+		background: var(--ink-4);
+		vertical-align: middle;
+	}
+	.set-meta [data-tone="accent"]::before {
+		background: var(--accent);
 	}
 	.set-meta [data-tone="warn"] {
 		color: var(--warn-ink);
 	}
+	.set-meta [data-tone="warn"]::before {
+		background: var(--warn);
+	}
 	.set-meta [data-tone="danger"] {
 		color: var(--danger);
 	}
+	.set-meta [data-tone="danger"]::before {
+		background: var(--danger);
+	}
+	.set-meta [data-tone="off"]::before {
+		border: 1.5px solid var(--ink-3);
+		background: transparent;
+	}
 
-	/* ---------------------------------------------------------- the groups */
+	/* ---------------------------------------------------------- the groups
+	 * Its label on a 24px line, a key at the line's right on the rows' right
+	 * edge, 8 over the panel. 32 between groups, and from the head. */
 	.set-group + .set-group,
 	.set-group + .set-block,
 	.set-block + .set-group,
 	* + .set-group,
 	.set-column > section + section,
 	.set-column > form + :is(section, form),
-	.set-column > section + form {
-		margin-top: 32px;
+	.set-column > section + form,
+	.set-column > :not(.set-head) + div:has(> .set-group) {
+		margin-top: var(--set-gap);
 	}
 	.set-head + * {
 		margin-top: 0;
 	}
-	.set-where + .set-rule-aside::before {
-		content: "· ";
+	.set-group-head {
+		display: flex;
+		min-height: 24px;
+		align-items: center;
+		gap: 12px;
+		margin: 0 0 8px;
+		padding-inline: var(--set-pad);
 	}
-	.set-pane .set-rule {
-		height: 28px;
-		margin: 0 0 4px;
-		padding: 0;
-		gap: 10px;
+	.set-group-label {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		align-items: baseline;
+		gap: 6px;
+		margin: 0;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-weight: 500;
+		color: var(--ink-3);
 	}
-	.set-pane .set-rule .spine-rule-line {
-		background: var(--line);
+	.set-group-label > span:first-child {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-	.set-rule-aside {
+	/* What else the label says (a count, where it is kept, a time): a step quieter, after a dot. */
+	.set-group-aside {
 		flex-shrink: 0;
 		font-weight: 400;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+		color: var(--ink-4);
 	}
-	.set-pane .set-rule .spine-rule-count {
-		font-weight: 400;
+	.set-group-aside::before {
+		content: "·";
+		margin-right: 6px;
 	}
-	/* One key for the whole group, at the rule's end, on the column's edge. */
-	.set-rule .set-key {
+	.set-group-head > .set-key,
+	.set-group-head > * > .set-key {
 		height: 24px;
 		padding: 0 calc(8px - var(--hairline));
-		font-family: var(--font-sans);
 		font-size: var(--text-sm);
-		letter-spacing: 0;
+	}
+
+	/* ---------------------------------------------------------- the panel
+	 * A group's rows on one raised surface. Its marks take a lead column the
+	 * whole panel keeps, so every row's words start on one edge. */
+	.set-pane .set-rows {
+		position: relative;
+		border: var(--hairline) solid var(--line);
+		border-radius: var(--radius-group);
+		background: var(--raised);
+		box-shadow: var(--top-light);
+		overflow: hidden;
+	}
+	.set-pane .set-rows:empty {
+		display: none;
+	}
+	.set-rows:has(> .set-row > :is(.set-glyph, .set-face, .radio)),
+	.set-rows:has(> * > .set-row > :is(.set-glyph, .set-face, .radio)) {
+		--set-lead: 22px;
+	}
+	.set-rows:has(> .set-row > .set-device),
+	.set-rows:has(> * > .set-row > .set-device) {
+		--set-lead: 40px;
 	}
 
 	/* ------------------------------------------------------------- a row */
@@ -197,31 +319,30 @@
 		position: relative;
 		display: flex;
 		box-sizing: border-box;
-		width: calc(100% + 2 * var(--set-over));
-		min-height: 44px;
+		width: 100%;
+		min-height: 56px;
 		align-items: center;
 		gap: 16px;
-		margin: 0 calc(-1 * var(--set-over));
-		padding: 8px var(--set-over);
-		border-radius: var(--radius-control);
+		margin: 0;
+		padding: 10px var(--set-pad) 10px calc(var(--set-pad) + var(--set-lead));
 		text-align: left;
 		color: var(--ink);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.set-row:has(> .set-row-text > .set-row-detail) {
-		min-height: 56px;
-	}
-	/* The hairline between rows, on the words' edges, not under the fill's bleed;
-	 * a row with what belongs to it (a refusal, a note) is one unit. */
+	/* The hairline between rows, set in to where the words start; a row with
+	 * what belongs to it (a refusal, a note) is one unit. */
 	.set-row + .set-row::before,
 	.set-disclosed + .set-row::before,
 	.set-entry-more + .set-row::before,
-	.set-unit + .set-unit > .set-row:first-child::before {
+	.set-unit + .set-unit > .set-row:first-child::before,
+	.set-rows > :not(.set-row) + .set-row::before,
+	.set-rows > .set-row + :is(.set-callout, .set-foot, .set-block, .set-list)::before,
+	.set-rows > .set-callout + :is(.set-callout, .set-foot)::before {
 		content: "";
 		position: absolute;
 		top: 0;
-		right: var(--set-over);
-		left: var(--set-over);
+		right: 0;
+		left: calc(var(--set-pad) + var(--set-lead));
 		height: var(--hairline);
 		background: var(--set-hair);
 		transition: opacity var(--dur-press) var(--ease-out);
@@ -267,7 +388,7 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-md);
 	}
-	/* Kind or scope after the title, in mono: never a box. */
+	/* Kind or scope after the title, quiet: never a box. */
 	.desk-tags {
 		display: flex;
 		flex-wrap: wrap;
@@ -275,11 +396,9 @@
 	}
 	.set-tag {
 		flex-shrink: 0;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		line-height: var(--text-xs--line-height);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
 		font-weight: 400;
-		letter-spacing: 0.04em;
 		color: var(--ink-3);
 	}
 	.set-row-detail {
@@ -290,6 +409,7 @@
 		white-space: nowrap;
 		font-size: var(--text-md);
 		line-height: var(--text-md--line-height);
+		font-variant-numeric: tabular-nums;
 		color: var(--ink-3);
 	}
 	/* A detail that says what a choice risks is read whole: a second line where a row's would be cut. */
@@ -301,7 +421,7 @@
 	}
 	/* What a teammate ran, opened under its row: the card's own well, set in to the row's words. */
 	.set-ran {
-		padding: 0 0 12px 20px;
+		padding: 0 var(--set-pad) 12px calc(var(--set-pad) + var(--set-lead) + 20px);
 	}
 	.set-row-detail[data-tone="danger"] {
 		color: var(--danger);
@@ -318,7 +438,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	/* The right end: a value or one control, never heavier than the title. */
+	/* The right end: a value or one control, never heavier than the title, all on one edge. */
 	.set-end {
 		display: flex;
 		min-width: 0;
@@ -337,16 +457,15 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		margin-right: var(--set-edge);
 		font-size: var(--text-md);
 		line-height: var(--text-md--line-height);
 		font-weight: 400;
+		font-variant-numeric: tabular-nums;
 		color: var(--ink-2);
 	}
 	.set-value[data-mono] {
 		font-family: var(--font-mono);
 		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
 	}
 	.set-value[data-tone="quiet"] {
 		color: var(--ink-3);
@@ -357,10 +476,7 @@
 	.set-value[data-tone="danger"] {
 		color: var(--danger);
 	}
-	.set-value-slotted,
-	.set-value:has(+ .set-slot) {
-		margin-right: 0;
-	}
+	/* The chevron's stroke, not its box, stands on the edge a switch or a key ends on. */
 	.set-slot {
 		display: inline-flex;
 		width: var(--set-slot);
@@ -368,10 +484,12 @@
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: center;
+		margin-right: -5px;
 		color: var(--ink-3);
 		transition: color var(--dur-press) var(--ease-out);
 	}
 	.set-slot-text {
+		margin-right: -2px;
 		font-size: var(--text-md);
 		line-height: 1;
 	}
@@ -380,13 +498,12 @@
 	}
 
 	/* ------------------------------------------------- the state glyphs
-	 * Hung in the gutter, centred 14px left of the words, on the title's
-	 * line: the pane's marks. On is the accent, off a ring, warn amber,
-	 * broken a red cross. */
+	 * In the panel's lead column, on the title's line: on is the accent,
+	 * off a ring, warn amber, broken a red cross. */
 	.set-glyph {
 		position: absolute;
 		top: calc(50% - var(--set-mark) / 2);
-		left: calc(var(--set-over) + var(--set-mark-x) - var(--set-mark) / 2);
+		left: var(--set-pad);
 		display: block;
 		box-sizing: border-box;
 		width: var(--set-mark);
@@ -395,7 +512,7 @@
 		background: var(--accent);
 	}
 	.set-row:has(> .set-row-text > .set-row-detail) > .set-glyph {
-		top: calc(8px + 10px - var(--set-mark) / 2);
+		top: calc(10px + 10px - var(--set-mark) / 2);
 	}
 	.set-glyph[data-state="off"] {
 		border: 1.5px solid var(--ink-3);
@@ -414,7 +531,7 @@
 		position: absolute;
 		top: 50%;
 		left: -1px;
-		width: 9px;
+		width: 10px;
 		height: 1.5px;
 		border-radius: 1px;
 		background: var(--danger);
@@ -423,26 +540,73 @@
 	.set-glyph[data-state="broken"]::after {
 		transform: translateY(-50%) rotate(-45deg);
 	}
-	/* A face where a glyph stands (who holds cookies): the gutter's size. */
+	/* A face where a glyph stands (who holds cookies): the lead column's size. */
 	.set-row > .set-face {
 		position: absolute;
 		top: calc(50% - 8px);
-		left: calc(var(--set-over) + var(--set-mark-x) - 8px);
+		left: var(--set-pad);
 	}
 	.set-row:has(> .set-row-text > .set-row-detail) > .set-face {
-		top: 10px;
+		top: 12px;
+	}
+
+	/* ----------------------------------------------------- a device's mark
+	 * A desktop, a server or a phone: its glyph on a small tile, its state a
+	 * dot on the tile's corner, cut out of the panel. */
+	.set-device {
+		position: absolute;
+		top: calc(50% - 14px);
+		left: var(--set-pad);
+		display: grid;
+		width: 28px;
+		height: 28px;
+		place-items: center;
+		border-radius: var(--radius-control);
+		box-sizing: border-box;
+		border: var(--hairline) solid var(--line);
+		background: var(--fill-hover);
+		color: var(--ink-2);
+	}
+	.set-device > .set-glyph {
+		top: auto;
+		right: -3px;
+		bottom: -3px;
+		left: auto;
+		width: 10px;
+		height: 10px;
+		border: 2px solid var(--raised);
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.set-device > .set-glyph[data-state="off"] {
+		border: 2px solid var(--raised);
+		background: var(--ink-4);
+	}
+	.set-device > .set-glyph[data-state="warn"] {
+		background: var(--warn);
+	}
+	.set-device > .set-glyph[data-state="broken"] {
+		border-radius: 50%;
+		background: var(--danger);
+	}
+	.set-device > .set-glyph[data-state="broken"]::before,
+	.set-device > .set-glyph[data-state="broken"]::after {
+		display: none;
+	}
+	:is(button, label).set-row:not(:disabled):hover > .set-device > .set-glyph {
+		border-color: color-mix(in oklab, var(--raised), var(--ink) 5%);
 	}
 
 	/* A row that belongs to the one above: set in 20, on a tree line from its parent's glyph. */
 	.set-row[data-kid] {
-		padding-left: calc(var(--set-over) + 20px);
+		padding-left: calc(var(--set-pad) + var(--set-lead) + 20px);
 	}
 	.set-row[data-kid]::after {
 		content: "";
 		position: absolute;
 		top: -22px;
-		left: calc(var(--set-over) + var(--set-mark-x) - 0.5px);
-		width: calc(20px - var(--set-mark-x) - 6px);
+		left: calc(var(--set-mark-cx) - 0.5px);
+		width: calc(var(--set-lead) + 20px - (var(--set-mark-cx) - var(--set-pad)) - 6px);
 		height: calc(22px + 50%);
 		box-sizing: border-box;
 		border-bottom: 1px solid var(--line-strong);
@@ -450,24 +614,52 @@
 		border-bottom-left-radius: 6px;
 		pointer-events: none;
 	}
+	/* With nothing in the lead column there is no parent's mark to hang from: the kid is only set in. */
+	.set-rows:not(:has(> .set-row > :is(.set-glyph, .set-device, .set-face))) > .set-row[data-kid]::after {
+		display: none;
+	}
+	.set-rows:not(:has(> .set-row > :is(.set-glyph, .set-device, .set-face))) > .set-row[data-kid] {
+		padding-left: calc(var(--set-pad) + var(--set-lead));
+	}
 	.set-row + .set-row[data-kid]::before {
 		display: none;
+	}
+	.set-rows:not(:has(> .set-row > :is(.set-glyph, .set-device, .set-face))) > .set-row + .set-row[data-kid]::before {
+		display: block;
 	}
 	/* What takes something away, last under its row, parted from the rest by the hairline, on the kid's words. */
 	.set-row + .set-row.set-parted[data-kid]::before {
 		display: block;
-		left: calc(var(--set-over) + 20px);
+		left: calc(var(--set-pad) + var(--set-lead) + 20px);
+	}
+
+	/* A disclosure inside a panel ("More options"): its key on the text
+	 * edge, under the row it belongs to; what it opens is rows of the panel. */
+	.set-rows > details > summary.set-key {
+		display: inline-flex;
+		margin: 0 0 12px calc(var(--set-pad) + var(--set-lead));
+		list-style: none;
+		cursor: default;
+	}
+	.set-rows > details > summary::-webkit-details-marker {
+		display: none;
 	}
 
 	/* ----------------------------------------------------------- adding */
+	/* The + hangs in the lead column when the panel has one (glyphs, marks);
+	 * in a panel without, it leads its words on the panel's one text edge. */
 	.set-add {
+		gap: 8px;
 		color: var(--ink-2);
 	}
 	.set-add-mark {
+		flex-shrink: 0;
+		color: var(--ink-3);
+	}
+	.set-rows:has(> .set-row > :is(.set-glyph, .set-face, .radio, .set-device)) .set-add-mark {
 		position: absolute;
 		top: calc(50% - 8px);
-		left: calc(var(--set-over) + var(--set-mark-x) - 8px);
-		color: var(--ink-3);
+		left: var(--set-pad);
 	}
 	.set-add-words {
 		font-size: var(--text-read);
@@ -501,9 +693,25 @@
 	.set-foot[data-tone="accent"] {
 		color: var(--accent-ink);
 	}
-	.set-rows > .refusal,
 	.set-column > .refusal {
 		margin-top: 12px;
+	}
+	/* In a panel, closing words and a refusal stand on the rows' words and edges. */
+	.set-rows > .set-foot {
+		position: relative;
+		margin: 0;
+		padding: 10px var(--set-pad) 12px calc(var(--set-pad) + var(--set-lead));
+	}
+	.set-rows > .set-row + .set-foot,
+	.set-rows > .set-callout + .set-foot {
+		padding-top: 12px;
+	}
+	.set-rows > .refusal {
+		margin: 12px var(--set-pad);
+	}
+	.set-rows > .set-empty {
+		display: flex;
+		align-items: center;
 	}
 
 	/* ------------------------------------------------------------- keys
@@ -545,6 +753,15 @@
 	}
 	.set-key-danger:hover:not(:disabled) {
 		background: var(--danger-soft);
+		color: var(--danger);
+	}
+	/* A page's way out, its own last group: one red verb, its words on the
+	 * rows' right edge, a soft wash under the pointer. The same everywhere. */
+	.set-removal .set-key-danger {
+		margin-right: -8px;
+		padding: 0 8px;
+		border-color: transparent;
+		background: transparent;
 		color: var(--danger);
 	}
 	/* The page's one primary, at the column's right edge. Disabled it greys: never a dim accent. */
@@ -665,6 +882,20 @@
 	}
 	.set-pane .segmented {
 		flex-shrink: 0;
+	}
+	.set-pane .segment {
+		color: var(--ink-3);
+	}
+	.set-pane .segment:hover:not(:disabled) {
+		color: var(--ink);
+	}
+	/* The chosen one stands up off the well: the pop plane, a firmer ring, full ink. */
+	.set-pane .segment[aria-pressed="true"] {
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			0 0 0 var(--hairline) var(--line-strong);
+		color: var(--ink);
 	}
 	.set-pane .segment:disabled {
 		opacity: 0.45;
@@ -863,6 +1094,10 @@
 	.set-block {
 		padding: 12px 0;
 	}
+	.set-rows > .set-block {
+		position: relative;
+		padding: 12px var(--set-pad) 12px calc(var(--set-pad) + var(--set-lead));
+	}
 	.set-prose {
 		margin: 0;
 		font-size: var(--text-read);
@@ -872,9 +1107,9 @@
 	/* Progress under a row's words: a hairline track and the share that has landed. */
 	.set-progress {
 		position: absolute;
-		right: var(--set-over);
+		right: var(--set-pad);
 		bottom: 6px;
-		left: var(--set-over);
+		left: calc(var(--set-pad) + var(--set-lead));
 		height: 2px;
 		overflow: hidden;
 		border-radius: 1px;
@@ -888,21 +1123,20 @@
 	}
 
 	/* ------------------------------------------------------------ the rail
-	 * Settings' rail: the desk it is for at its head, then the pages in
-	 * small labelled groups, each with its 16px glyph; the selected one is
-	 * filled. Glyphs are the rail's: rows carry state glyphs only. */
+	 * Settings' rail: the pages in small labelled groups, each with its 16px
+	 * glyph in a 20px slot; the Space's own row leads with its initial in the
+	 * same slot, and This desk's picker under its label keeps it too, so
+	 * every mark and every word in the rail stands on one of two edges. */
 	.set-rail-list {
 		display: flex;
 		flex-direction: column;
 	}
 	.set-rail-label {
 		margin: 0;
-		padding: 12px 8px 4px;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		line-height: 16px;
-		font-weight: 400;
-		letter-spacing: 0.04em;
+		padding: 12px 8px 6px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-weight: 500;
 		color: var(--ink-3);
 	}
 	.set-rail-group + .set-rail-group {
@@ -930,6 +1164,7 @@
 	}
 	.set-rail-item > svg {
 		flex-shrink: 0;
+		margin: 0 2px;
 		color: var(--ink-3);
 		transition: color var(--dur-press) var(--ease-out);
 	}
@@ -954,63 +1189,70 @@
 	.set-rail-item:hover > svg {
 		color: var(--ink);
 	}
-	.set-rail-heading {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 12px 8px 6px;
-		gap: 6px;
+	/* The Space's own row: its initial in the glyph slot, its name. */
+	.set-rail-item:has(.space-initial) {
+		height: 32px;
 	}
-	.set-rail-heading .set-rail-label { padding: 0; flex-shrink: 0; }
-	.set-rail-heading .desk-switch {
-		width: auto;
-		min-width: 0;
-		height: 22px;
-		margin: 0;
-		padding: 0 5px;
-		background: var(--fill-hover);
-		border: var(--hairline) solid var(--line);
-		border-radius: 5px;
-		font-size: var(--text-xs);
-	}
-	.set-rail-item:has(.space-initial) { height: 36px; }
 	.space-initial {
 		display: grid;
-		place-items: center;
 		width: 20px;
 		height: 20px;
 		flex-shrink: 0;
-		border-radius: 6px;
-		color: var(--accent-ink);
+		place-items: center;
+		border-radius: var(--radius-control);
 		background: color-mix(in oklab, var(--accent) 14%, transparent);
 		font-size: var(--text-xs);
+		line-height: 1;
+		font-weight: 600;
+		color: var(--accent-ink);
 	}
-	.space-count {
-		margin-left: auto;
-		flex-shrink: 0;
-		font: var(--text-xs) var(--font-mono);
-		color: var(--ink-3);
-	}
-	.space-work .segmented { display: flex; width: 100%; }
-	.space-work .segment { flex: 1; justify-content: center; text-align: center; white-space: normal; height: auto; min-height: 32px; }
-	.space-action .set-key, .set-title-row > .set-end .set-key {
-		background: var(--fill-hover);
+	/* Whose settings these are: a picker under This desk, its state in the glyph slot. */
+	.set-rail .set-rail-desk.desk-switch {
+		display: flex;
+		width: 100%;
+		height: 28px;
+		align-items: center;
+		gap: 10px;
+		margin: 0 0 4px;
+		padding: 0 calc(8px - var(--hairline));
 		border: var(--hairline) solid var(--line);
+		border-radius: var(--radius-control);
+		background: var(--fill-hover);
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		font-weight: 500;
 		color: var(--ink);
 	}
-	.set-group:is([aria-label="Phones"], [aria-label="Activity & removal"]) .set-key-danger:not(:hover) {
-		background: transparent;
-		border-color: transparent;
-		color: var(--danger);
+	.set-rail .set-rail-desk.desk-switch:hover,
+	.set-rail .set-rail-desk.desk-switch[aria-expanded="true"] {
+		border-color: var(--line-strong);
+		background: var(--fill-active);
 	}
-	.space-add-options > .set-group:has(> .set-rule) { margin-top: 36px; }
+	.set-rail .set-rail-desk .desk-dot {
+		width: 8px;
+		height: 8px;
+		flex-shrink: 0;
+		margin: 0 6px;
+	}
+	.set-rail .set-rail-desk .desk-switch-name {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-align: left;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.set-rail .set-rail-desk .desk-switch-chevron {
+		flex-shrink: 0;
+		color: var(--ink-3);
+	}
 	.space-add-options[inert] { opacity: 0.6; }
-	.set-callout > .set-foot:last-child { padding-bottom: 12px; }
-	.space-footer { border-top: 1px solid var(--set-hair); padding-top: 10px; }
-	.set-rail .desk-switch .desk-dot {
-		width: 6px;
-		height: 6px;
-		margin: 0 5px;
+	.set-callout > .set-foot {
+		margin: 0;
+		padding: 0 var(--set-pad) 12px calc(var(--set-pad) + var(--set-lead));
+	}
+	.set-callout > .set-pairing + .set-foot {
+		padding-left: var(--set-pad);
 	}
 
 	/* --------------------------------------------------------- narrow
@@ -1033,34 +1275,27 @@
 
 	/* -------------------------------------------------- shared markup
 	 * Lists other panes draw too (the agent picker, connecting a provider)
-	 * keep their markup and stand here in the page's rows: no cards, the
-	 * labels as rules, a choice's radio hung in the gutter. */
+	 * keep their markup and stand here as the page's panels: the label over
+	 * the surface, a choice's radio in the lead column. */
 	.set-pane .grouped {
-		border-radius: 0;
-		background: none;
-		box-shadow: none;
-		overflow: visible;
+		border: var(--hairline) solid var(--line);
+		border-radius: var(--radius-group);
+		background: var(--raised);
+		box-shadow: var(--top-light);
+		overflow: hidden;
 	}
 	.set-pane :is(.group-title, h3.group-title) {
 		display: flex;
-		height: 28px;
+		min-height: 24px;
 		align-items: center;
-		gap: 10px;
-		margin: 36px 0 4px;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		line-height: var(--text-xs--line-height);
+		margin: var(--set-gap) 0 8px;
+		padding-inline: var(--set-pad);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
 		font-weight: 500;
-		letter-spacing: 0.04em;
+		letter-spacing: 0;
 		text-transform: none;
 		color: var(--ink-3);
-	}
-	.set-pane :is(.group-title, h3.group-title)::after {
-		content: "";
-		height: var(--hairline);
-		min-width: 12px;
-		flex: 1;
-		background: var(--line);
 	}
 	.set-pane .set-column > :first-child:is(.group-title),
 	.set-pane .set-head + * > :first-child:is(.grouped) {
@@ -1070,28 +1305,28 @@
 	.set-pane .set-rows > .group-row {
 		position: relative;
 		box-sizing: border-box;
-		width: calc(100% + 2 * var(--set-over));
-		min-height: 44px;
+		width: 100%;
+		min-height: 56px;
 		gap: 16px;
-		margin: 0 calc(-1 * var(--set-over));
-		padding: 8px var(--set-over);
-		border-radius: var(--radius-control);
+		margin: 0;
+		padding: 10px var(--set-pad) 10px calc(var(--set-pad) + var(--set-lead));
+		border-radius: 0;
 		border-top: 0;
+	}
+	.set-pane .grouped:has(> .group-row > .radio:first-child) {
+		--set-lead: 22px;
 	}
 	.set-pane .grouped > .group-row + .group-row::before {
 		content: "";
 		position: absolute;
 		top: 0;
-		right: var(--set-over);
-		left: var(--set-over);
+		right: 0;
+		left: calc(var(--set-pad) + var(--set-lead));
 		height: var(--hairline);
 		background: var(--set-hair);
 	}
 	.set-pane .group-row-choice:hover:not([data-off="true"]) {
 		background: var(--fill-hover);
-	}
-	.set-pane .group-row:has(.group-row-detail) {
-		min-height: 56px;
 	}
 	.set-pane .group-row .group-row-title {
 		font-size: var(--text-read);
@@ -1108,8 +1343,8 @@
 	}
 	.set-pane .group-row > .radio:first-child {
 		position: absolute;
-		top: 21px;
-		left: calc(var(--set-over) + var(--set-mark-x) - 7px);
+		top: 13px;
+		left: var(--set-pad);
 	}
 	.set-pane .group-row[data-off="true"] {
 		color: var(--ink-3);
@@ -1119,6 +1354,7 @@
 	}
 	.set-pane .group-hint {
 		margin: 8px 0 0;
+		padding-inline: var(--set-pad);
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
@@ -1129,9 +1365,7 @@
 		border: 0;
 		background: none;
 		box-shadow: none;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		letter-spacing: 0.04em;
+		font-size: var(--text-sm);
 		color: var(--ink-3);
 	}
 	.set-pane .provider-chip + .provider-chip::before {
@@ -1145,17 +1379,18 @@
 	 * decision now: a taking-away asked in place, an update ready. */
 	.set-callout {
 		position: relative;
-		/* Wide enough on the left to hold the gutter's glyphs inside it. */
-		margin: 4px calc(-1 * var(--set-over)) 4px -28px;
-		padding: 0 var(--set-over) 0 28px;
-		border-radius: var(--radius-card);
+		border: var(--hairline) solid var(--line);
+		border-radius: var(--radius-group);
 		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
+		box-shadow: var(--top-light);
+		overflow: hidden;
 	}
-	.set-callout > .set-row {
-		margin: 0 calc(-1 * var(--set-over));
+	/* In a panel it is a part of the panel, a shade forward, never a card in a card. */
+	.set-rows .set-callout {
+		border: 0;
+		border-radius: 0;
+		background: var(--fill-hover);
+		box-shadow: none;
 	}
 	.move-prompt {
 		display: block;
@@ -1190,13 +1425,7 @@
 		display: none;
 	}
 	.set-row.set-confirm {
-		margin-top: 2px;
-		margin-bottom: 2px;
-		border-radius: var(--radius-card);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
+		background: var(--fill-hover);
 	}
 	.set-row.set-confirm::before,
 	.set-row.set-confirm + .set-row::before {
@@ -1223,23 +1452,7 @@
 	.set-row[data-dim] .set-row-title {
 		color: var(--ink-3);
 	}
-	/* The way out at the page's foot: a quiet destructive key and its few words. */
-	.set-page-foot {
-		margin-top: 36px;
-		padding-top: 16px;
-		border-top: var(--hairline) solid var(--line);
-	}
-	.set-page-foot-row {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-	}
-	.set-page-foot-row > .set-foot {
-		margin: 0;
-	}
-	.set-page-foot > .set-confirm {
-		margin-top: 0;
-	}
+	/* The way out at the page's foot is the removal group (.set-removal), drawn as every group is. */
 }
 
 @layer components {
@@ -1323,10 +1536,10 @@
 	.set-radio-row > .radio {
 		position: absolute;
 		top: calc(50% - 7px);
-		left: calc(var(--set-over) + var(--set-mark-x) - 7px);
+		left: var(--set-pad);
 	}
 	.set-radio-row:has(> .set-row-text > .set-row-detail) > .radio {
-		top: 11px;
+		top: 13px;
 	}
 	.set-why {
 		display: flex;
@@ -1361,7 +1574,7 @@
 	 * rows' text edge, and the last note keeps the box's own foot. */
 	.set-callout > .set-pairing {
 		margin-bottom: 0;
-		padding-inline: 0;
+		padding: var(--set-pad);
 	}
 	.set-callout > .set-pairing ~ .set-foot:last-child {
 		padding-bottom: 16px;
@@ -1379,6 +1592,15 @@
 	.set-pairing-words > p {
 		margin: 0;
 	}
+	/* Beside the code the words are a short paragraph: they wrap, never clip. */
+	.set-pairing-words {
+		flex: 1;
+	}
+	.set-pairing-words > .set-row-detail {
+		overflow: visible;
+		white-space: normal;
+		text-overflow: clip;
+	}
 }
 
 @layer components {
@@ -1388,7 +1610,7 @@
 	}
 	.set-notes {
 		margin: 0 0 0;
-		padding: 0;
+		padding: 0 var(--set-pad) 0 calc(var(--set-pad) + 22px);
 		list-style: none;
 	}
 	.set-note {
@@ -1409,7 +1631,7 @@
 		content: "";
 		position: absolute;
 		top: calc(50% - 3px);
-		left: calc(var(--set-mark-x) - 3px);
+		left: calc(var(--set-mark-cx) - var(--set-pad) - 22px - 3px);
 		width: 6px;
 		height: 6px;
 		box-sizing: border-box;
@@ -1422,13 +1644,12 @@
 		justify-content: space-between;
 		gap: 12px;
 		margin-top: 4px;
-		padding: 8px 0 6px;
+		padding: 8px var(--set-pad) 8px calc(var(--set-pad) + 22px);
 		border-top: var(--hairline) solid var(--set-hair);
 	}
 	.set-update-count {
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		letter-spacing: 0.04em;
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
 		color: var(--ink-3);
 	}
 }
@@ -1507,7 +1728,7 @@
 		grid-template-columns: 1fr 1fr;
 		column-gap: 24px;
 		margin: -4px 0 0;
-		padding: 0 0 12px;
+		padding: 0 var(--set-pad) 12px calc(var(--set-pad) + var(--set-lead));
 	}
 	.set-count {
 		display: flex;
@@ -1539,8 +1760,8 @@
 		content: "";
 		position: absolute;
 		top: 0;
-		right: var(--set-over);
-		left: var(--set-over);
+		right: 0;
+		left: calc(var(--set-pad) + var(--set-lead));
 		height: var(--hairline);
 		background: var(--set-hair);
 	}
@@ -1550,7 +1771,7 @@
 	/* A row's list opened under it: one mono line each, quiet. */
 	.set-list {
 		margin: 0;
-		padding: 0 0 12px;
+		padding: 0 var(--set-pad) 12px calc(var(--set-pad) + var(--set-lead));
 		list-style: none;
 	}
 	.set-list > li {

@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { SectionRule } from "../thread/Spine";
 import { usePageScope } from "./scope";
 
 /**
@@ -11,11 +10,12 @@ import { usePageScope } from "./scope";
 export type Scope = { computer: string; desk: string } | undefined;
 
 /**
- * A settings group: its name in the instrument face on a hairline that runs
- * to the right edge, as the menu pane's sections are (`SectionRule`), and
- * its rows under it, hairlines between them. The rule's end holds one
- * thing: a list's count, where the group is kept when that differs from the
- * page, a fact (`aside`), or one group key (`action`).
+ * A settings group: its label over a panel of rows (settings.css). The
+ * label's line says, a step quieter after it, a list's count, where the
+ * group is kept when that differs from the page, or a fact (`aside`); at
+ * its right it holds one small key for the whole group (`action`).
+ * `removal` is a page's way out, its own last group, drawn the same on
+ * every page.
  */
 export function Group({
 	title,
@@ -24,48 +24,45 @@ export function Group({
 	aside,
 	action,
 	label,
+	removal = false,
 	children,
 }: {
-	/** The group's label on its rule; none for a sub-page's one list, whose title the page already says. */
+	/** The group's label; none for a sub-page's one list, whose title the page already says. */
 	title?: string | undefined;
-	/** How many the list holds, in tabular mono. */
+	/** How many the list holds, quiet after the label. */
 	count?: number | string | undefined;
 	/** Where this group is kept; said only when it is not where the page is. */
 	where?: string | undefined;
-	/** A fact at the rule's end, in the rule's mono (a time checked). */
+	/** A fact after the label (a time checked). */
 	aside?: ReactNode;
-	/** One key for the whole group ("Make all available", "Link a phone"). */
+	/** One key for the whole group ("Add desk", "Add phone"). */
 	action?: ReactNode;
 	/** The group's region name, when its title is not what a screen reader should hear. */
 	label?: string | undefined;
+	/** The page's way out: one red verb on the rows' right edge. */
+	removal?: boolean;
 	children?: ReactNode;
 }) {
 	const page = usePageScope();
 	const differs = where !== undefined && where !== page;
+	const fact = aside !== undefined && aside !== null && aside !== false;
 	return (
-		<section className="set-group" aria-label={label ?? title}>
-			{title !== undefined && (
-			<SectionRule
-				level={3}
-				className="set-rule"
-				title={title}
-				count={action === undefined ? count : undefined}
-				aside={
-					differs || aside !== undefined || action !== undefined ? (
-						<>
-							{differs && (
-								<span className="set-rule-aside set-where" title={`Kept on ${where}`}>
-									<span className="sr-only">, kept on </span>
-									{where}
-								</span>
-							)}
-							{aside !== undefined && aside !== null && <span className="set-rule-aside">{aside}</span>}
-							{action !== undefined && count !== undefined && <span className="spine-rule-count">{count}</span>}
-							{action}
-						</>
-					) : undefined
-				}
-			/>
+		<section className={removal ? "set-group set-removal" : "set-group"} aria-label={label ?? title}>
+			{(title !== undefined || action !== undefined) && (
+				<div className="set-group-head">
+					<h3 className="set-group-label">
+						{title !== undefined && <span className="set-group-title">{title}</span>}
+						{count !== undefined && <span className="set-group-aside set-group-count">{count}</span>}
+						{differs && (
+							<span className="set-group-aside set-where" title={`Kept on ${where}`}>
+								<span className="sr-only">, kept on </span>
+								{where}
+							</span>
+						)}
+						{fact && <span className="set-group-aside">{aside}</span>}
+					</h3>
+					{action}
+				</div>
 			)}
 			<div className="set-rows">{children}</div>
 		</section>

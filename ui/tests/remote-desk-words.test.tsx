@@ -67,7 +67,7 @@ function rows(): [string, string][] {
 }
 
 function groupTitle(): string | null | undefined {
-	return container.querySelector(".spine-rule-title")?.textContent;
+	return container.querySelector(".set-group-title")?.textContent;
 }
 
 function onGrizzly(said: RemoteKind | null) {

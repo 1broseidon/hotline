@@ -89,7 +89,7 @@ describe("the page", () => {
 });
 
 describe("the group", () => {
-	test("its label on a rule, and at the rule's end one thing: a count, a differing scope, or a group key", async () => {
+	test("its label sits over its panel, and beside it at most one thing: a differing scope or a group key, never a count", async () => {
 		await draw(
 			<SettingsPage title="General" scope="s223265">
 				<Group title="You" where="s223265" count={2}>
@@ -104,12 +104,14 @@ describe("the group", () => {
 			</SettingsPage>,
 		);
 		const [you, look, skills] = [...container.querySelectorAll("section.set-group")];
-		expect(you!.querySelector("h3 .spine-rule-title")?.textContent).toBe("You");
-		// Kept where the page says: the rule says nothing of it.
+		expect(you!.querySelector("h3.set-group-label .set-group-title")?.textContent).toBe("You");
+		// Kept where the page says: the label says nothing of it.
 		expect(you!.querySelector(".set-where")).toBeNull();
-		expect(you!.querySelector(".spine-rule-count")?.textContent).toBe("2");
+		expect(you!.querySelector(".set-group-count")?.textContent).toBe("2");
 		expect(look!.querySelector(".set-where")?.textContent).toBe(", kept on this Mac");
-		expect(skills!.querySelector("h3 .set-key")?.textContent).toBe("Make all available");
+		expect(skills!.querySelector(".set-group-head .set-key")?.textContent).toBe("Make all available");
+		// Rows sit in one inset panel under the label.
+		expect([...container.querySelectorAll("section.set-group > .set-rows")]).toHaveLength(3);
 	});
 });
 
@@ -160,7 +162,7 @@ describe("the row and its controls", () => {
 		expect(turned).toEqual([false]);
 	});
 
-	test("a text key reads as a key at rest; a destructive one is the same key until the pointer is on it", async () => {
+	test("a text key reads as a key at rest; a destructive one is the same key until the pointer is on it, and red text in the removal group", async () => {
 		await draw(
 			<Rows.Row title="Remove server">
 				<Rows.TextKey danger>Remove</Rows.TextKey>
@@ -172,7 +174,8 @@ describe("the row and its controls", () => {
 		// A surface at rest, so a key never reads as a value; red only under the pointer.
 		expect(css.slice(css.indexOf("	.set-key {"), css.indexOf("}", css.indexOf("	.set-key {")))).toContain("background: var(--fill-hover)");
 		expect(css).toContain(".set-key-danger:hover:not(:disabled)");
-		expect(css).not.toMatch(/\.set-key-danger\s*\{/);
+		// Only the removal group's one action is red at rest.
+		expect(css.match(/[^\n]*\.set-key-danger\s*\{/g)?.map((one) => one.trim())).toEqual([".set-removal .set-key-danger {"]);
 	});
 
 	test("the one primary greys when it cannot act, rather than dimming the accent", async () => {
@@ -258,7 +261,7 @@ describe("the row and its controls", () => {
 		const done: string[] = [];
 		await draw(<Rows.RemoveFoot label="Remove server" question="Remove Linear?" note="Gone at next start" onRemove={() => done.push("remove")} />);
 		expect(container.querySelector(".set-confirm")).toBeNull();
-		await act(async () => container.querySelector<HTMLButtonElement>(".set-page-foot .set-key-danger")!.click());
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-removal .set-key-danger")!.click());
 		const ask = container.querySelector(".set-row.set-confirm")!;
 		expect(ask.querySelector(".set-row-name")?.textContent).toBe("Remove Linear?");
 		expect([...ask.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Cancel", "Remove server"]);
@@ -266,7 +269,7 @@ describe("the row and its controls", () => {
 		await act(async () => ask.querySelector<HTMLButtonElement>(".set-key")!.click());
 		expect(container.querySelector(".set-confirm")).toBeNull();
 		expect(done).toEqual([]);
-		await act(async () => container.querySelector<HTMLButtonElement>(".set-page-foot .set-key-danger")!.click());
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-removal .set-key-danger")!.click());
 		await act(async () => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
 		expect(done).toEqual(["remove"]);
 		// While it is under way, Cancel can wait.

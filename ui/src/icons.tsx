@@ -504,3 +504,18 @@ export const MoreIcon = ({ className }: IconProps) => (
 		<path d="M3.75 8h.01M8 8h.01M12.25 8h.01" />
 	</Icon>
 );
+
+/* A phone as a device in a list (Settings › Space), not a call: the handset is PhoneIcon. */
+export const MobileIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<rect x="4.25" y="1.75" width="7.5" height="12.5" rx="1.75" />
+		<path d="M7 11.75h2" />
+	</Icon>
+);
+
+/* Rename: a pencil, beside a name that can be changed in place. */
+export const PencilIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M10.5 3.25l2.25 2.25M3 13l.6-2.85 7.4-7.4a1.06 1.06 0 0 1 1.5 0l.75.75a1.06 1.06 0 0 1 0 1.5l-7.4 7.4z" />
+	</Icon>
+);

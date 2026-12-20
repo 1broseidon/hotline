@@ -125,7 +125,7 @@ describe("Settings › Backup", () => {
 		await settle();
 		expect(container.querySelector(".set-pane .set-head h2.set-title")?.textContent).toBe("Backup");
 		expect(container.textContent).not.toMatch(/toad|earlier edition|previous edition/i);
-		expect([...container.querySelectorAll("section.set-group .spine-rule-title")].map((one) => one.textContent)).toEqual(["Back up", "Restore"]);
+		expect([...container.querySelectorAll("section.set-group .set-group-title")].map((one) => one.textContent)).toEqual(["Back up", "Restore"]);
 		expect(container.querySelector(".set-docs")?.textContent).toBe("Docs ↗");
 	});
 
@@ -266,7 +266,7 @@ describe("Settings › Backup", () => {
 		await mount(true);
 		const commands = [...container.querySelectorAll("[data-testid='backup-elsewhere'], .set-row")].map((one) => one.querySelector(".set-row-name")?.textContent).filter(Boolean);
 		expect(commands).toEqual(["hotline backup <file>", "hotline restore <file>"]);
-		expect(container.querySelector(".spine-rule-title")?.textContent).toBe("Run on s223265");
+		expect(container.querySelector(".set-group-title")?.textContent).toBe("Run on s223265");
 		expect(container.querySelector(".set-meta")?.textContent).toBe("Made on s223265");
 		expect([...container.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Docs ↗", "Copy", "Copy"]);
 		expect(container.querySelector('button[aria-label="Copy hotline backup <file>"]')).not.toBeNull();

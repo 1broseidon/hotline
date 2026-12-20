@@ -437,7 +437,7 @@ describe("the key and the pane", () => {
 		const verb = (words: string) => [...container.querySelectorAll<HTMLButtonElement>(".menu-verbs > button")].find((one) => one.textContent === words)!;
 		await act(async () => verb("New chapter").click());
 		expect(sentCommands).toContain("chapter.start_fresh");
-		expect(verb("Remove teammate…").hasAttribute("data-danger")).toBe(true);
+		expect(verb("Remove teammate").hasAttribute("data-danger")).toBe(true);
 		expect(verb("Pin to top")).toBeDefined();
 	});
 

@@ -3,6 +3,7 @@ import type { RemoteDevice, SpaceDevice } from "../generated/contract";
 import { writeClipboard } from "../native";
 import { type PhoneCode, startPhone } from "../phonePairing";
 import type { Space } from "../spaces";
+import { HoldButton } from "../ui/HoldButton";
 import { Refusal } from "../ui/Refusal";
 import type { RemoteAccess } from "./remoteAccess";
 import { shortDate } from "./settings/format";
@@ -25,7 +26,10 @@ export type SpacePhones = {
 	phones: readonly SpaceDevice[];
 	/** The removal being asked in this phone's place, when it is the one being asked. */
 	asking(phone: SpaceDevice): ReactNode;
+	/** Asks, in the phone's place: the keyboard's way to remove it. */
 	onRemove(phone: SpaceDevice): void;
+	/** Removes it now: the way out held to the end. */
+	remove(phone: SpaceDevice): void;
 };
 
 /**
@@ -250,6 +254,11 @@ export function PhoneDetail({ id, remote, members, back, onBack }: { id: string;
 	const name = device?.name ?? member?.name ?? "";
 	const presence = presenceOf(device, status);
 	const removal = member && members?.asking(member);
+	const revoke = (one: RemoteDevice) =>
+		void run("Couldn't revoke the phone", async () => {
+			if (!wire) return;
+			setStatus(await wire.command("remote.revoke", { deviceId: one.id }));
+		});
 	return (
 		<SettingsPage title={name} back={{ label: back, onBack }}
 			meta={<>Phone · <span data-tone={presence === "Connected" ? "accent" : "off"}>{presence}</span></>}>
@@ -270,18 +279,19 @@ export function PhoneDetail({ id, remote, members, back, onBack }: { id: string;
 						onCancel={() => setRevoking(false)}
 						onAct={() => {
 							setRevoking(false);
-							void run("Couldn't revoke the phone", async () => {
-								if (!wire) return;
-								setStatus(await wire.command("remote.revoke", { deviceId: device.id }));
-							});
+							revoke(device);
 						}}
 					/>
 				) : (
 					<Row title={`Remove ${name}`} detail={member && members ? `It can no longer open any desk in ${members.space}.` : "It can no longer reach this desk."} whole>
 						{member && members ? (
-							<TextKey danger label={`Remove ${name} from ${members.space}`} onClick={() => members.onRemove(member)}>Remove…</TextKey>
+							<HoldButton done="Removed" label={`Remove ${name} from ${members.space}`} onHeld={() => members.remove(member)} onAsk={() => members.onRemove(member)}>
+								Remove
+							</HoldButton>
 						) : (
-							<TextKey danger disabled={busy || !device} onClick={() => setRevoking(true)}>Remove…</TextKey>
+							<HoldButton done="Removed" disabled={busy || !device} onHeld={() => device && revoke(device)} onAsk={() => setRevoking(true)}>
+								Remove
+							</HoldButton>
 						)}
 					</Row>
 				)}
@@ -326,9 +336,14 @@ export function PairedDesktops({ remote }: { remote: RemoteAccess }) {
 					/>
 				) : (
 					<Row key={device.id} title={device.name} detail={<>Paired <span className="set-mono">{shortDate(Number(device.pairedAt))}</span></>}>
-						<TextKey danger disabled={busy} onClick={() => setRevoking(device.id)}>
+						<HoldButton
+							done="Revoked"
+							disabled={busy}
+							onHeld={() => void run("Couldn't revoke the desktop", async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); })}
+							onAsk={() => setRevoking(device.id)}
+						>
 							Revoke
-						</TextKey>
+						</HoldButton>
 					</Row>
 				),
 			)}

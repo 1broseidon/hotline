@@ -888,6 +888,10 @@
 	.set-pane .segmented:has(.segment:disabled) > .segment-pill {
 		opacity: 0.45;
 	}
+	/* A held way out fills its row under the row's words (ui/HoldButton.tsx). */
+	.set-row:has(> .set-end > .hold) {
+		isolation: isolate;
+	}
 	/* The accent's keys, a size down: a row of colours among rows of words. */
 	.set-pane .swatch {
 		width: 24px;

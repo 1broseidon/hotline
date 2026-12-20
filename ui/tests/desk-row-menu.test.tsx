@@ -200,7 +200,7 @@ test("leaving a Space needs confirmation and sends the local ID, not the name sh
 	const button = (text: string) => [...container.querySelectorAll("button")].find((one) => one.textContent === text)!;
 	await act(async () => container.querySelector<HTMLButtonElement>('section[aria-label="Advanced"] button')!.click());
 	const ask = async () => {
-		await act(async () => button("Leave…").click());
+		await act(async () => button("Leave").click());
 		expect(container.textContent).toContain("Leave Personal?");
 	};
 	await ask();

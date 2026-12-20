@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { ChevronRightIcon, ComputerIcon, DesksIcon, MobileIcon, MoreIcon } from "../../icons";
+import { HoldButton } from "../../ui/HoldButton";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Group } from "./Group";
 
@@ -504,12 +505,16 @@ export function FormFoot({ note, children }: { note?: ReactNode; children: React
 	);
 }
 
+/** What a way out's bare verb says once it is held. */
+const DONE: Record<string, string> = { Remove: "Removed", "Sign out": "Signed out", Disconnect: "Disconnected" };
+
 /**
  * The way out at a page's foot (remove a server, sign out of an account):
  * its own last group, one row named for what it does ("Remove Linear")
- * over a few words on what follows, and one red verb with … on the rows'
- * right edge, as a desk's page has. Pressed, it becomes the question in
- * place, then Cancel and the danger button.
+ * over a few words on what follows, and one bare red verb on the rows'
+ * right edge, as a desk's page has. It is held to act (HoldButton); from
+ * the keyboard it becomes the question in place, then Cancel and the
+ * danger button.
  */
 export function RemoveFoot({
 	label,
@@ -519,6 +524,7 @@ export function RemoveFoot({
 	busy = false,
 	onRemove,
 }: {
+	/** The bare verb: Remove, Sign out, Disconnect. */
 	label: string;
 	question: string;
 	detail?: ReactNode;
@@ -533,9 +539,9 @@ export function RemoveFoot({
 				<ConfirmRow question={question} detail={detail} act={label} busy={busy} onCancel={() => setAsking(false)} onAct={onRemove} />
 			) : (
 				<Row title={question.replace(/\?$/, "")} detail={note} whole>
-					<TextKey danger disabled={busy} onClick={() => setAsking(true)}>
-						{`${label}…`}
-					</TextKey>
+					<HoldButton done={DONE[label] ?? label} disabled={busy} onHeld={onRemove} onAsk={() => setAsking(true)}>
+						{label}
+					</HoldButton>
 				</Row>
 			)}
 		</Group>

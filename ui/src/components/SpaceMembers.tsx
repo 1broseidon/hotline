@@ -6,6 +6,7 @@ import { activeDeskId, type Desk } from "../desks";
 import { matchesLink, renameDesk, shortDeskName } from "../deskLinks";
 import type { DeskLink, SpaceLogEntry, SpaceMemberKind } from "../generated/contract";
 import { memberKind, removedWith, removeFromSpace, setSpaceComms, type SpaceList, type SpaceRemovalRead, memberSeat } from "../spaces";
+import { HoldButton } from "../ui/HoldButton";
 import { Refusal } from "../ui/Refusal";
 import { DeskActiveOps, DeskActivityRow, DeskWorkRow, useDeskWorkSeats } from "./ComputerAccess";
 import { HostedRows, useSpaceComputers } from "./SpaceMachines";
@@ -71,8 +72,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [changes, setChanges] = useState(false);
 	const [earlier, setEarlier] = useState(false);
-	/** The desk asked how it leaves: from the Space, or as lost or compromised. */
-	const [choosing, setChoosing] = useState<string | null>(null);
 	/* Teammates on other desks can work on a desk only where there is another desk. */
 	const working = list.desks.length > 1;
 	const across = list.desks.length > 1 || list.records.some((record) => record.type === "desk" && record.subject.key !== self?.key);
@@ -111,7 +110,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 	const back = () => {
 		setSelected(null);
 		setAsking(null);
-		setChoosing(null);
 		setRefusal(null);
 		wanted.current = null;
 	};
@@ -122,7 +120,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 		try {
 			await action();
 			setAsking(null);
-			setChoosing(null);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -142,7 +139,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 
 	const askRemoval = (next: Asking) => {
 		setRefusal(null);
-		setChoosing(null);
 		setRead(null);
 		setAsking(next);
 		wanted.current = next;
@@ -215,26 +211,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 		);
 	};
 
-	/**
-	 * How a desk leaves, asked first where both ways are open: from the
-	 * Space, or as lost or compromised. Each goes on to its own confirmation.
-	 */
-	const leaving = (desk: ListedDesk, name: string): ReactNode => {
-		const ask = (lost: boolean) => askRemoval({ id: desk.deskId, key: desk.key, name, lost, phone: false });
-		return (
-			<section key={desk.key} className="set-callout" aria-label={`Remove ${name}`}>
-				<div className="set-row set-ask">
-					<RowText title={`Remove ${name}?`} detail="Choose how it leaves." />
-					<span className="set-end">
-						<TextKey onClick={() => setChoosing(null)}>Cancel</TextKey>
-					</span>
-				</div>
-				<OpenRow title="Remove normally" detail="It leaves every desk and phone. Add it again to bring it back." onOpen={() => ask(false)} />
-				<OpenRow title="This device was lost or stolen" detail="Also removes what it added, and whatever those added" onOpen={() => ask(true)} />
-			</section>
-		);
-	};
-
 	const stateOf = (desk: ListedDesk) => {
 		const seat = seatOf(desk);
 		const target = desks.find((one) => one.id === seat);
@@ -296,11 +272,17 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 				<DeskActiveOps on={id} name={own} /><DeskActivityRow on={id} name={own} />
 			</Group>}
 			{refusal && <Refusal message={refusal} />}
+			{/* Two ways out: removed from the Space, held; or as lost or stolen, which first lists what goes with it. */}
 			{!desk.self && <Group removal label={`Remove ${name}`}>
-				{asking?.key === desk.key && asking.id === desk.deskId ? removal(asking) : choosing === desk.key ? leaving(desk, name) :
-					<Row title={`Remove ${name}`} detail={`Disconnect it from ${space}, or mark it as lost or stolen.`} whole>
-						<TextKey danger label={`Remove ${name} from ${space}`} onClick={() => { setRefusal(null); setChoosing(desk.key); }}>Remove…</TextKey>
-					</Row>}
+				{asking?.key === desk.key && asking.id === desk.deskId ? removal(asking) : <>
+					<Row title={`Remove ${name}`} detail="It leaves every desk and phone. Add it again to bring it back." whole>
+						<HoldButton done="Removed" disabled={busy} label={`Remove ${name} from ${space}`}
+							onHeld={() => void run(() => removeFromSpace(desk.deskId, desk.key, false))}
+							onAsk={() => askRemoval({ id: desk.deskId, key: desk.key, name, lost: false, phone: false })}>Remove</HoldButton>
+					</Row>
+					<OpenRow title="This device was lost or stolen" detail="Also removes what it added, and whatever those added"
+						onOpen={() => askRemoval({ id: desk.deskId, key: desk.key, name, lost: true, phone: false })} />
+				</>}
 			</Group>}
 		</SettingsPage>;
 	}
@@ -349,6 +331,7 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 				phones: list.devices,
 				asking: (phone) => (asking?.key === phone.key && asking.id === phone.id ? removal(asking) : null),
 				onRemove: (phone) => askRemoval({ id: phone.id, key: phone.key, name: phone.name, lost: false, phone: true }),
+				remove: (phone) => void run(() => removeFromSpace(phone.id, phone.key, false)),
 	});
 }
 

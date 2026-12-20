@@ -147,11 +147,12 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 		return container.querySelector<HTMLElement>(".set-column")!;
 	};
 	const inside = async (name: string) => [...(await unfold(name)).querySelectorAll(".set-row-name, .set-title-row button")].map((one) => one.textContent);
-	/** Remove…, in a desk's open row, then one of the two ways it leaves. */
+	/** One of a desk's two ways out, from its open page: Remove as the keyboard presses it, or the lost or stolen row. */
 	const leave = async (name: string, lost: boolean) => {
-		await press((await unfold(name)).querySelector(`button[aria-label="Remove ${name} from DFAM"]`));
-		const choice = group(`Remove ${name}`)!;
-		await press([...choice.querySelectorAll("button")].find((one) => one.querySelector(".set-row-name")?.textContent === (lost ? "This device was lost or stolen" : "Remove normally")));
+		const page = await unfold(name);
+		await press(lost
+			? [...group(`Remove ${name}`)!.querySelectorAll("button")].find((one) => one.querySelector(".set-row-name")?.textContent === "This device was lost or stolen")
+			: page.querySelector(`button[aria-label="Remove ${name} from DFAM"]`));
 	};
 	return { container, root, act, settle, group, button, press, menu, sent, caret, unfold, inside, leave };
 }
@@ -536,7 +537,7 @@ test("a phone of the Space is listed with the phones and removed from all of it"
 test("this desk leaves a Space with a member list from Space options, linked or not", async () => {
 	const { container, root, button, press, sent, act } = await desksPage();
 	await press(container.querySelector('section[aria-label="Advanced"] button'));
-	await press(button("Leave…"));
+	await press(button("Leave"));
 	expect(container.textContent).toContain("Leave DFAM?");
 	expect(sent("spaces.leave")).toEqual([]);
 	await press(button("Leave"));
@@ -729,7 +730,7 @@ test("a phone paired with this desk and in the Space is one row, with a single R
 	for (const row of rows) expect(row.tagName).toBe("BUTTON");
 	await press(rowOf(phones, "Pixel"));
 	expect(group("Remove Pixel")!.querySelector('button[aria-label^="Remove Pixel from"]')).toBeNull();
-	expect(button("Remove…", group("Remove Pixel")!)).toBeDefined();
+	expect(button("Remove", group("Remove Pixel")!)).toBeDefined();
 	await press(container.querySelector(".set-back"));
 	await press(rowOf(group("Phones"), "George's iPhone"));
 	await press(group("Remove George's iPhone")!.querySelector('button[aria-label="Remove George\'s iPhone from DFAM"]'));
@@ -864,17 +865,35 @@ test("roles that could not be read are said on the closed row, and in their plac
 	await devices.act(async () => devices.root.unmount());
 });
 
-test("removing a desk asks first which way it leaves, and Cancel there removes nothing", async () => {
+test("a desk has two ways out, Remove, held, and a row for a lost or stolen one; from the keyboard Remove asks first, and Cancel removes nothing", async () => {
 	const { root, group, press, button, unfold, sent, act } = await desksPage();
-	await press((await unfold("Powerhouse")).querySelector('button[aria-label="Remove Powerhouse from DFAM"]'));
-	const choice = group("Remove Powerhouse")!;
-	expect([...choice.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Remove Powerhouse?", "Remove normally", "This device was lost or stolen"]);
-	expect(sent("spaces.remove")).toEqual([]);
-	await press(button("Cancel", choice));
-	// The removal group folds back to its one red action.
-	expect(group("Remove Powerhouse")!.textContent).not.toContain("Remove normally");
+	await unfold("Powerhouse");
+	const out = group("Remove Powerhouse")!;
+	expect([...out.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Remove Powerhouse", "This device was lost or stolen"]);
+	await press(out.querySelector('button[aria-label="Remove Powerhouse from DFAM"]'));
+	expect(group("Remove Powerhouse")!.textContent).toContain("Remove Powerhouse from DFAM?");
+	// Asking only reads what would go with it.
+	const removed = () => sent("spaces.remove").filter((one) => !(one as { dryRun?: boolean }).dryRun);
+	expect(removed()).toEqual([]);
+	await press(button("Cancel", group("Remove Powerhouse")!));
+	// The removal group folds back to its two ways out.
 	expect(group("Remove Powerhouse")!.querySelector('button[aria-label="Remove Powerhouse from DFAM"]')).not.toBeNull();
-	expect(sent("spaces.remove")).toEqual([]);
+	expect(removed()).toEqual([]);
+	await act(async () => root.unmount());
+});
+
+test("held to the end, a desk's Remove takes it out of the Space at once, with no question", async () => {
+	const { root, group, unfold, sent, act } = await desksPage();
+	document.documentElement.style.setProperty("--dur-hold", "20ms");
+	await unfold("Powerhouse");
+	const key = group("Remove Powerhouse")!.querySelector<HTMLButtonElement>('button[aria-label="Remove Powerhouse from DFAM"]')!;
+	await act(async () => {
+		key.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 1 }) as never);
+	});
+	expect(key.textContent).toBe("Keep holding");
+	await act(async () => new Promise((done) => setTimeout(done, 60)));
+	expect(sent("spaces.remove")).toEqual([{ key: KEYS.powerhouse, id: "powerhouse" }]);
+	document.documentElement.style.removeProperty("--dur-hold");
 	await act(async () => root.unmount());
 });
 

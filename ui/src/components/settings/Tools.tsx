@@ -4,6 +4,7 @@ import { openLink } from "../../native";
 import { envToLines, linesToEnv } from "../../envLines";
 import type { McpHttpAuth, McpServer } from "../../mcp";
 import type { McpOAuthStatus } from "../../wire";
+import { HoldButton } from "../../ui/HoldButton";
 import { Refusal } from "../../ui/Refusal";
 import { Segmented } from "../../ui/Segmented";
 import { wire } from "../../wire";
@@ -696,9 +697,10 @@ function McpTokenControls({ server }: { server: Extract<McpServer, { type: "http
 				title={saved === true ? "Token saved" : saved === false ? "No token saved" : "Reading…"}
 				detail={saved === true ? "Sent on every request" : "Not connected"}
 			>
-				<TextKey danger disabled={busy || saved !== true} onClick={() => void forget()}>
+				{/* Nothing asked it before the hold either, so the keyboard's press forgets at once too. */}
+				<HoldButton done="Forgotten" disabled={busy || saved !== true} onHeld={() => void forget()} onAsk={() => void forget()}>
 					Forget
-				</TextKey>
+				</HoldButton>
 			</Row>
 			{refusal !== null && <Refusal message={refusal} />}
 		</Group>

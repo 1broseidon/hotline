@@ -12,6 +12,7 @@ import { type NewServer, grantWords, RenameRow, SpaceMembers } from "./SpaceMemb
 import { PairedDesktops, PhoneDetail, phoneRows, Phones, type SpacePhones } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
+import { HoldButton } from "../ui/HoldButton";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
 import { ComputerWord, count } from "./settings/format";
@@ -279,12 +280,14 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		{members.map((desk) => <Fragment key={JSON.stringify([desk.id, desk.key])}>{rowsOf(desk)}</Fragment>)}
 		{linked.map((link) => <Fragment key={JSON.stringify(["link", link.deskId, link.key])}>{elsewhereRows(link)}</Fragment>)}
 	</>;
+	const leaveSpace = (spaceId: string) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.leave", { id: spaceId }); });
 	const leave = grouped && leaves && (confirming?.action === "leave" && confirming.spaceId === home.id ? (
 		<ConfirmRow question={`Leave ${home.name}?`} detail="This desk keeps its teammates and chat history. Other desks stay in the Space."
 			act="Leave" busy={linking === LOCAL_DESK} holdCancel={false} onCancel={() => setConfirming(null)}
-			onAct={() => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.leave", { id: confirming.spaceId }); })} />
+			onAct={() => leaveSpace(confirming.spaceId)} />
 	) : <Row title={`Leave ${home.name}`} detail="Keeps this desk’s teammates and chats and disconnects the other desks." whole>
-		<TextKey danger onClick={() => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id })}>Leave…</TextKey>
+		<HoldButton done="Left" disabled={linking === LOCAL_DESK} onHeld={() => leaveSpace(home.id)}
+			onAsk={() => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id })}>Leave</HoldButton>
 	</Row>);
 	/* Adding a desk to a Space with a member list is one question, asked at the head of the Space: the
 	 * desk's kind and what that kind is granted, since the kind is the grant. A refresh must never

@@ -133,7 +133,7 @@ async function pick(label: string, item: string) {
 async function back() { await settle(() => container.querySelector<HTMLButtonElement>(".set-back")!.click()); }
 /** A taking-away is asked again in place: the row's key, then the danger button. */
 async function revoke(nth = 0) {
-	await settle(() => [...container.querySelectorAll<HTMLButtonElement>("button")].filter((node) => ["Revoke", "Remove", "Remove…"].includes(node.textContent ?? ""))[nth]!.click());
+	await settle(() => [...container.querySelectorAll<HTMLButtonElement>("button")].filter((node) => ["Revoke", "Remove"].includes(node.textContent ?? ""))[nth]!.click());
 	await settle(() => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
 }
 /** A phone is taken away on its own page: its row opens it. */

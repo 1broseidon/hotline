@@ -133,6 +133,8 @@
 	/* Hanging up: a red deep enough to carry a white glyph. */
 	--hang-up: oklch(60% 0.2 27);
 	--danger-soft: oklch(72% 0.17 25 / 0.14);
+	/* A red way out being held: the danger at a quarter, deeper than the hover's wash so it reads as the press. */
+	--danger-fill: oklch(72% 0.17 25 / 0.24);
 
 	/* A teammate's face: seven hues at one lightness and one chroma, so no
 	 * teammate is louder than another. Red is absent on purpose. */
@@ -180,6 +182,11 @@
 	--dur-open: 130ms;
 	--dur-move: 220ms;
 	--dur-breath: 1800ms;
+	/* The five transitions' own times (design.md, Motion). A red way out is
+	 * held this long, evenly, so the fill is the time left to let go. */
+	--dur-hold: 1200ms;
+	/* A held key says what it did ("Removed") this long, if it is still there. */
+	--dur-said: 1800ms;
 }
 
 /* Light re-values every name. The ladder inverts: the well is the darkest
@@ -257,6 +264,7 @@
 	--danger: oklch(52% 0.19 27);
 	--hang-up: oklch(57% 0.21 27);
 	--danger-soft: oklch(55% 0.19 27 / 0.1);
+	--danger-fill: oklch(55% 0.19 27 / 0.24);
 
 	--face-l: 76%;
 	--face-c: 0.10;

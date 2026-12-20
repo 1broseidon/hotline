@@ -12,6 +12,7 @@ import { Swatches } from "../ui/Swatches";
 import { MAX_PINS } from "../pins";
 import { voiceLabel } from "../useFor";
 import { Avatar } from "../ui/Avatar";
+import { HoldButton } from "../ui/HoldButton";
 import { Picker } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
@@ -202,9 +203,10 @@ export function Teammate({
 		}
 	};
 
-	const remove = async () => {
+	/* Held to the end it removes at once; the keyboard's press asks in the system dialog first. */
+	const remove = async (asked: boolean) => {
 		if (busy) return;
-		if (!(await confirmRemove(persona.name))) return;
+		if (!asked && !(await confirmRemove(persona.name))) return;
 		setBusy(true);
 		setRefusal(null);
 		try {
@@ -366,9 +368,9 @@ export function Teammate({
 					>
 						Archive
 					</button>
-					<button type="button" className="control" data-danger disabled={busy} onClick={() => void remove()}>
-						Remove teammate…
-					</button>
+					<HoldButton className="control" self done="Removed" disabled={busy} onHeld={() => void remove(true)} onAsk={() => void remove(false)}>
+						Remove teammate
+					</HoldButton>
 				</div>
 
 				{refusal !== null && (

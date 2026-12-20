@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { PairedRelay, RemoteStatus } from "../generated/contract";
 import { allDesks, LOCAL_DESK, useConnectedRemotes, useDesks, wireFor } from "../desks";
 import { forgetRelay, pairDeskByLink, writeClipboard } from "../native";
+import { HoldButton } from "../ui/HoldButton";
 import { Picker } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { LinkRoute, relayDesks } from "./RelayFallback";
@@ -299,9 +300,9 @@ export function ConnectionSection({ scope, onBack, panel, back }: { panel?: "add
 								<ConfirmRow key={one.deskId} question={`Forget ${one.name}?`} act="Forget" busy={busy} holdCancel={false} onCancel={() => setAsking(null)} onAct={() => { setAsking(null); void forget(one.deskId); }} />
 							) : (
 								<Row key={one.deskId} title={one.name} detail="Relay only">
-									<TextKey danger disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onClick={() => setAsking(one.deskId)}>
+									<HoldButton done="Forgotten" disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onHeld={() => void forget(one.deskId)} onAsk={() => setAsking(one.deskId)}>
 										Forget
-									</TextKey>
+									</HoldButton>
 								</Row>
 							),
 						)}
@@ -336,9 +337,9 @@ export function ConnectionSection({ scope, onBack, panel, back }: { panel?: "add
 								<ConfirmRow key={one.deskId} question={`Forget ${one.name}?`} act="Forget" busy={busy} holdCancel={false} onCancel={() => setAsking(null)} onAct={() => { setAsking(null); void forget(one.deskId); }} />
 							) : (
 								<Row key={one.deskId} title={one.name} detail="Relay only">
-									<TextKey danger disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onClick={() => setAsking(one.deskId)}>
+									<HoldButton done="Forgotten" disabled={busy || (relay?.deskId === one.deskId && relay.linksRelayOnly)} onHeld={() => void forget(one.deskId)} onAsk={() => setAsking(one.deskId)}>
 										Forget
-									</TextKey>
+									</HoldButton>
 								</Row>
 							),
 						)}

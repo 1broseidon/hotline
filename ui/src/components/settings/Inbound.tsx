@@ -79,7 +79,6 @@ export function InboundSection({ team, scope, onBack }: { team: readonly Teammat
 			>
 				<Group title="Source">
 					<SwitchRow
-						glyph={<Glyph state={opened.muted === true ? "off" : "on"} label={opened.muted === true ? "Muted" : "Heard"} />}
 						title="Hear it"
 						detail={opened.muted === true ? "Muted · nothing reaches them" : "Notes reach its teammates"}
 						label={`Hear ${opened.name}`}
@@ -105,7 +104,7 @@ export function InboundSection({ team, scope, onBack }: { team: readonly Teammat
 				</Group>
 				{refusal !== null && <Refusal {...refusal} />}
 				<RemoveFoot
-					label="Remove source"
+					label="Remove"
 					question={`Remove ${opened.name}?`}
 					detail="Its notes stop arriving"
 					note="Teammates can propose it again"

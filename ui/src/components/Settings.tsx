@@ -458,7 +458,6 @@ export function Settings({
 					onLinkPreviews={(on) => general("Couldn't change link previews", { linkPreviews: on ? null : false })}
 					onBackend={(id) => general("Couldn't change the agent", { defaultBackendId: id })}
 					onDefaultModel={(id) => general("Couldn't change the model", { defaultModelId: id })}
-					onProviders={onSection === undefined ? undefined : () => onSection("providers")}
 					scope={scope}
 					onBack={onBack}
 					refusal={refusalOn("general")}

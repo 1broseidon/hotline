@@ -1387,18 +1387,6 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
-	/* Names in a line, never boxes. */
-	.set-pane .provider-chip {
-		padding: 0;
-		border: 0;
-		background: none;
-		box-shadow: none;
-		font-size: var(--text-sm);
-		color: var(--ink-3);
-	}
-	.set-pane .provider-chip + .provider-chip::before {
-		content: "· ";
-	}
 }
 
 @layer components {

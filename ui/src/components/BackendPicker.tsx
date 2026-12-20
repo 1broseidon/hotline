@@ -1,7 +1,9 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { BackendChoice } from "../generated/contract";
 import { wire } from "../wire";
 import { ChevronDownIcon, ChevronRightIcon } from "../icons";
+import { Group } from "./settings/Group";
+import { Footnote, RowText, Value } from "./settings/Rows";
 
 /** Hotline Agent's stored backend id. The picker puts this row first even if
  *  the caller hands the array in another order. */
@@ -21,27 +23,21 @@ const FEATURED = new Set(["claude-acp", "codex-acp", "grok-build"]);
  * the sentence that names what is missing when this machine cannot start
  * it. Everything else sits behind a disclosure, the startable ones first.
  *
- * New teammate and Settings › General share this component so the two
- * lists cannot drift.
+ * Settings › General › Agent draws it, as two groups of radio rows.
  */
 export function BackendPicker({
 	backends,
 	selected,
 	name,
-	labelledBy,
+	label,
 	onSelect,
-	onProviders,
-	oneLine = false,
 }: {
-	/** On a settings page every detail is one line, cut, its whole words its tooltip. */
-	oneLine?: boolean;
 	backends: BackendChoice[];
 	selected: string;
 	name: string;
-	labelledBy: string;
+	/** What the choice is, said to a screen reader for both groups. */
+	label: string;
 	onSelect(id: string): void;
-	/** Opens Settings › Providers; without it the words are plain text. */
-	onProviders?: (() => void) | undefined;
 }) {
 	const connected = useConnectedProviders();
 	const { ready, more } = arrange(backends);
@@ -82,8 +78,7 @@ export function BackendPicker({
 		<Choice
 			key={backend.id}
 			backend={backend}
-			detail={backend.id === HOTLINE_AGENT ? <HotlineAgentDetail connected={connected} onProviders={onProviders} oneLine={oneLine} /> : (backend.unavailable ?? backend.description)}
-			oneLine={oneLine}
+			{...(backend.id === HOTLINE_AGENT ? hotlineAgentDetail(connected) : { detail: backend.unavailable ?? backend.description })}
 			off={backend.unavailable !== undefined}
 			name={name}
 			selected={selected}
@@ -94,34 +89,35 @@ export function BackendPicker({
 	const builtIn = ready.filter((one) => one.id === HOTLINE_AGENT);
 	const external = ready.filter((one) => one.id !== HOTLINE_AGENT);
 
-	// Two lists, not one: Hotline Agent is the agent and any model, the rest
+	// Two groups, not one: Hotline Agent is the agent and any model, the rest
 	// are someone else's agent with its own login. In one list the two read
-	// as the same kind of choice.
+	// as the same kind of choice. One radio group holds both, so the arrows
+	// walk from one to the other.
 	return (
-		<div role="radiogroup" aria-labelledby={labelledBy} className="flex flex-col" onKeyDown={onKey}>
-			{builtIn.length > 0 && <div className="grouped">{builtIn.map(choice)}</div>}
+		<div role="radiogroup" aria-label={label} onKeyDown={onKey}>
+			{builtIn.length > 0 && <Group title="Built in">{builtIn.map(choice)}</Group>}
 			{(external.length > 0 || more.length > 0) && (
-				<>
-					<p className="group-title mt-4">Agents you already use</p>
-					<div className="grouped">
-						{external.map(choice)}
-						{more.length > 0 && (
-							<button
-								type="button"
-								data-picker-row=""
-								tabIndex={stop === "" ? 0 : -1}
-								className="group-row group-row-choice w-full text-left"
-								aria-expanded={open}
-								onClick={() => setOpen((was) => !was)}
-							>
-								{open ? <ChevronDownIcon className="shrink-0 text-ink-3" /> : <ChevronRightIcon className="shrink-0 text-ink-3" />}
-								<span className="text-sm text-ink-3">More agents ({more.length})</span>
-							</button>
-						)}
-						{open && more.map(choice)}
-					</div>
-					<p className="group-hint">Own sign-in, models and tools</p>
-				</>
+				<Group title="Agents you already use">
+					{external.map(choice)}
+					{more.length > 0 && (
+						<button
+							type="button"
+							data-picker-row=""
+							tabIndex={stop === "" ? 0 : -1}
+							className="set-row set-open"
+							aria-expanded={open}
+							onClick={() => setOpen((was) => !was)}
+						>
+							<RowText title="More agents" detail={open ? undefined : more.map((one) => one.name).join(", ")} />
+							<span className="set-end">
+								<Value>{more.length}</Value>
+								{open ? <ChevronDownIcon className="set-slot" /> : <ChevronRightIcon className="set-slot" />}
+							</span>
+						</button>
+					)}
+					{open && more.map(choice)}
+					<Footnote>Own sign-in, models and tools</Footnote>
+				</Group>
 			)}
 		</div>
 	);
@@ -138,8 +134,8 @@ function arrange(backends: BackendChoice[]): { ready: BackendChoice[]; more: Bac
 }
 
 /**
- * The names of the providers connected now, live ones only, for the chips
- * under Hotline Agent: it runs on these, and nothing else in the list does.
+ * The names of the providers connected now, live ones only, said under
+ * Hotline Agent: it runs on these, and nothing else in the list does.
  */
 function useConnectedProviders(): string[] | null {
 	const [names, setNames] = useState<string[] | null>(null);
@@ -163,49 +159,26 @@ function useConnectedProviders(): string[] | null {
 	return names;
 }
 
-function HotlineAgentDetail({ connected, onProviders, oneLine }: { connected: string[] | null; onProviders: (() => void) | undefined; oneLine: boolean }) {
-	return (
-		<>
-			<span className="group-row-detail" style={oneLine ? undefined : { whiteSpace: "normal" }}>
-				Any model from{" "}
-				{onProviders === undefined ? (
-					"Providers"
-				) : (
-					<button type="button" className="text-accent-ink hover:underline" onClick={onProviders}>
-						Providers
-					</button>
-				)}
-			</span>
-			{connected !== null && (
-				<span className="mt-1.5 flex flex-wrap gap-1">
-					{connected.length === 0 ? (
-						<span className="text-sm text-warn">None connected yet</span>
-					) : (
-						connected.map((one) => (
-							<span key={one} className="provider-chip">
-								{one}
-							</span>
-						))
-					)}
-				</span>
-			)}
-		</>
-	);
+/** What Hotline Agent runs on: the providers connected now, or a word that none are. */
+function hotlineAgentDetail(connected: string[] | null): { detail: string; tone?: "warn" } {
+	if (connected === null) return { detail: "Any model from your providers" };
+	if (connected.length === 0) return { detail: "No provider connected yet", tone: "warn" };
+	return { detail: `Any model from ${connected.join(", ")}` };
 }
 
 function Choice({
 	backend,
 	detail,
+	tone,
 	off,
 	name,
 	selected,
 	tabIndex,
 	onSelect,
-	oneLine,
 }: {
 	backend: BackendChoice;
-	detail: ReactNode;
-	oneLine: boolean;
+	detail: string;
+	tone?: "warn" | undefined;
 	off: boolean;
 	name: string;
 	selected: string;
@@ -213,7 +186,7 @@ function Choice({
 	onSelect(id: string): void;
 }) {
 	return (
-		<label className="group-row group-row-choice" data-off={off ? "true" : undefined}>
+		<label className="set-row set-choice set-radio-row" data-dim={off || undefined}>
 			<input
 				type="radio"
 				className="radio"
@@ -229,16 +202,7 @@ function Choice({
 					onSelect(backend.id);
 				}}
 			/>
-			<span className="group-row-text">
-				<span className="group-row-title">{backend.name}</span>
-				{typeof detail === "string" ? (
-					<span className="group-row-detail" style={oneLine ? undefined : { whiteSpace: "normal" }} title={oneLine ? detail : undefined}>
-						{detail}
-					</span>
-				) : (
-					detail
-				)}
-			</span>
+			<RowText title={backend.name} detail={detail} tone={tone} />
 		</label>
 	);
 }

@@ -66,7 +66,6 @@ test("Settings offers when a quiet teammate is archived: never, unless a time is
 			onLinkPreviews={() => {}}
 			onBackend={() => {}}
 			onDefaultModel={() => {}}
-			onProviders={undefined}
 		/>
 	);
 	const picker = () => container.querySelector<HTMLButtonElement>("[aria-label^='Archive a teammate after']");

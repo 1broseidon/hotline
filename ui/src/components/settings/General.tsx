@@ -49,7 +49,6 @@ export function GeneralSection({
 	onLinkPreviews,
 	onBackend,
 	onDefaultModel,
-	onProviders,
 	scope,
 	onBack,
 	refusal,
@@ -74,7 +73,6 @@ export function GeneralSection({
 	onLinkPreviews(on: boolean): void;
 	onBackend(id: string): void;
 	onDefaultModel(id: string | null): void;
-	onProviders: (() => void) | undefined;
 	/** Where each group is kept, said only with more than one desk in the window. */
 	scope?: Scope;
 	onBack?: (() => void) | undefined;
@@ -152,21 +150,13 @@ export function GeneralSection({
 	if (choosing) {
 		return (
 			<SettingsPage title="Agent" back={{ label: "General", onBack: () => setChoosing(false) }} meta={agentName} scope={scope?.desk}>
-				<Group title="Built in" label="Agent for new teammates">
-					{backends.length > 0 ? (
-						<BackendPicker
-							oneLine
-							backends={backends}
-							selected={defaultBackendId}
-							name="setting-backend"
-							labelledBy="setting-backend"
-							onSelect={onBackend}
-							onProviders={onProviders}
-						/>
-					) : (
+				{backends.length > 0 ? (
+					<BackendPicker backends={backends} selected={defaultBackendId} name="setting-backend" label="Agent for new teammates" onSelect={onBackend} />
+				) : (
+					<Group title="Built in">
 						<EmptyRow>Reading agents…</EmptyRow>
-					)}
-				</Group>
+					</Group>
+				)}
 				{refusal}
 			</SettingsPage>
 		);

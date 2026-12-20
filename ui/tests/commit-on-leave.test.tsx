@@ -57,7 +57,6 @@ async function mount(personName: string) {
 				onLinkPreviews={() => {}}
 				onBackend={() => {}}
 				onDefaultModel={() => {}}
-				onProviders={undefined}
 			/>,
 		);
 	});

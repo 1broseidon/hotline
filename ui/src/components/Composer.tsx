@@ -24,7 +24,6 @@ import {
 } from "../voice/dictation";
 import { useDeskModelOffer } from "../voice/desk";
 import { setHearOnThisMac } from "../voice/hearing";
-import { motionMs } from "../motion";
 
 /** The field stops growing here, and scrolls from then on. */
 const MAX_HEIGHT = 220;
@@ -190,7 +189,6 @@ export function Composer({
 	const lineBusy = callLive && !hangUp ? `On a call with ${live?.target?.name ?? "the desk"}` : undefined;
 	// The send key is Stop while a run goes and nothing is typed; words typed make it Send again.
 	const stopping = run.running && !hasDraft;
-	const ended = run.ended && !hasDraft;
 	useEffect(() => { onDraftChange?.(hasContent); }, [hasContent, onDraftChange]);
 
 	// What was heard stays in the field when a call takes the microphone,
@@ -541,14 +539,14 @@ export function Composer({
 							onPress={hangUp ? onHangUp : onCall}
 						/>
 					)}
-					{(stopping || ended || (hasDraft && !dictating && !hangUp)) && (
+					{(stopping || (hasDraft && !dictating && !hangUp)) && (
 						<button
 							type="button"
 							className="composer-key composer-send"
-							data-run={stopping ? "on" : ended ? "done" : undefined}
+							data-run={stopping || undefined}
 							title={stopping ? "Interrupt (Esc)" : "Send (Enter)"}
 							aria-label={stopping ? "Interrupt" : "Send"}
-							disabled={!stopping && !ended && !hasContent}
+							disabled={!stopping && !hasContent}
 							onClick={
 								stopping
 									? () => {
@@ -560,10 +558,6 @@ export function Composer({
 						>
 							<ArrowUpIcon className="send-glyph send-arrow" />
 							<StopKeyIcon className="send-glyph send-square" />
-							<svg className="stop-ring" viewBox="0 0 34 34" aria-hidden="true">
-								<circle className="stop-ring-track" cx="17" cy="17" r="15.9" pathLength="100" />
-								<circle className="stop-ring-arc" cx="17" cy="17" r="15.9" pathLength="100" />
-							</svg>
 						</button>
 					)}
 				</div>
@@ -575,49 +569,31 @@ export function Composer({
 /**
  * The send key's run (design.md, Motion: Send becomes Stop). It is Stop
  * from the moment a message is sent until the session says the run is
- * over; a refused Stop leaves it Stop, since the run goes on. A run that
- * ends by itself closes the key's ring for `--dur-move` first (`ended`);
- * one that Stop ended goes straight back to Send. Another conversation in
- * the same composer starts with none of this.
+ * over; a refused Stop leaves it Stop, since the run goes on. The key shows
+ * no progress of its own: the teammate's mark shows the work. Another
+ * conversation in the same composer starts with none of this.
  */
 function useRunKey(working: boolean, personaId: string) {
 	const [sent, setSent] = useState(false);
 	const [stopped, setStopped] = useState(false);
-	const [ended, setEnded] = useState(false);
-	const before = useRef({ working, personaId });
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a run's edges are what move it; Stop pressed is read at the edge, not watched.
-	useEffect(() => {
-		const was = before.current;
-		before.current = { working, personaId };
-		if (was.personaId !== personaId) {
-			setSent(false);
-			setStopped(false);
-			setEnded(false);
-			return;
-		}
-		if (working) {
-			setSent(false);
-			setEnded(false);
-			return;
-		}
-		if (!was.working) return;
+	const [sentFor, setSentFor] = useState(personaId);
+	if (sentFor !== personaId) {
+		setSentFor(personaId);
+		setSent(false);
 		setStopped(false);
-		if (stopped) return;
-		const close = motionMs("--dur-move");
-		if (close <= 0) return;
-		setEnded(true);
-		const rest = setTimeout(() => setEnded(false), close);
-		return () => clearTimeout(rest);
-	}, [working, personaId]);
-	// A send the session never took up (refused, or queued behind nothing) stops standing as Stop.
+	}
+	// The session took the run up, or a send it never took up (refused, or queued behind nothing) stops standing as Stop.
 	useEffect(() => {
 		if (!sent) return;
+		if (working) {
+			setSent(false);
+			return;
+		}
 		const wait = setTimeout(() => setSent(false), STARTS_WITHIN_MS);
 		return () => clearTimeout(wait);
-	}, [sent]);
+	}, [sent, working]);
 	return {
 		running: working || (sent && !stopped),
-		ended: ended && !stopped,
 		sent: () => {
 			setStopped(false);
 			setSent(true);

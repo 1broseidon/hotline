@@ -187,8 +187,6 @@
 	--dur-hold: 1200ms;
 	/* A held key says what it did ("Removed") this long, if it is still there. */
 	--dur-said: 1800ms;
-	/* One turn of the Stop key's arc while a run goes: slower than a spinner, so it reads as work, not waiting. */
-	--dur-turn: 1100ms;
 }
 
 /* Light re-values every name. The ladder inverts: the well is the darkest

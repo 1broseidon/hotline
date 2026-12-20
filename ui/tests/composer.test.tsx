@@ -57,35 +57,59 @@ describe("the composer's right edge without a call key", () => {
 });
 
 describe("Send becomes Stop (design.md, Motion)", () => {
-	async function composer(props: { state: "ready" | "thinking"; onCancel?: () => void }) {
+	async function composer(props: { state: "ready" | "thinking"; onCancel?: () => void; onSend?: () => void }) {
 		const { Composer } = await import("../src/components/Composer");
 		await act(async () => root.render(<Composer personaId="ada" name="Ada" replyQuote={null} onSend={() => {}} onCancel={() => {}} onClearReply={() => {}} {...props} />));
 	}
 	const key = () => container.querySelector<HTMLButtonElement>("button.composer-send");
-	const wait = (ms: number) => act(async () => new Promise((done) => setTimeout(done, ms)));
+	const type = async (words: string) => {
+		const field = container.querySelector("textarea")!;
+		const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!;
+		await act(async () => {
+			set.call(field, words);
+			field.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+		});
+	};
 
-	test("while a run goes the last key is the send key as Stop, its ring running; a run that ends by itself closes the ring, then the key goes", async () => {
-		document.documentElement.style.setProperty("--dur-move", "30ms");
+	test("while a run goes the last key is the send key as Stop, the square over the arrow and no ring of its own; when the run ends with nothing typed it goes", async () => {
 		await composer({ state: "thinking" });
-		expect(container.querySelectorAll("button.composer-key")[container.querySelectorAll("button.composer-key").length - 1]).toBe(key()!);
+		const keys = container.querySelectorAll("button.composer-key");
+		expect(keys[keys.length - 1]).toBe(key()!);
 		expect(key()!.getAttribute("aria-label")).toBe("Interrupt");
-		expect(key()!.getAttribute("data-run")).toBe("on");
-		expect(key()!.querySelectorAll(".stop-ring circle").length).toBe(2);
+		expect(key()!.hasAttribute("data-run")).toBe(true);
+		expect([...key()!.querySelectorAll(".send-glyph")].map((one) => one.getAttribute("class"))).toEqual(["send-glyph send-arrow", "send-glyph send-square"]);
+		expect(key()!.querySelector("circle")).toBeNull();
 		await composer({ state: "ready" });
-		expect(key()?.getAttribute("data-run")).toBe("done");
-		await wait(60);
 		expect(key()).toBeNull();
-		document.documentElement.style.removeProperty("--dur-move");
 	});
 
-	test("Stop pressed stops the run, and the run's end then shows no ring closing", async () => {
-		document.documentElement.style.setProperty("--dur-move", "30ms");
+	test("one key morphs both ways: the Send pressed becomes Stop, and words typed during the run make the same key Send again", async () => {
+		let sent = 0;
+		await composer({ state: "ready", onSend: () => sent++ });
+		await type("Tidy the Phones page too");
+		const send = key()!;
+		expect(send.hasAttribute("data-run")).toBe(false);
+		await act(async () => send.click());
+		expect(sent).toBe(1);
+		// Stop at once, before the session says the run started, and the same element, so its fill and glyphs cross.
+		expect(key()).toBe(send);
+		expect(send.hasAttribute("data-run")).toBe(true);
+		await composer({ state: "thinking", onSend: () => sent++ });
+		expect(key()).toBe(send);
+		await type("and the Desks page");
+		expect(key()).toBe(send);
+		expect(send.hasAttribute("data-run")).toBe(false);
+		expect(send.getAttribute("aria-label")).toBe("Send");
+		// Drafts outlive the composer: put this one away for the next test.
+		await type("");
+	});
+
+	test("Stop pressed stops the run", async () => {
 		let stopped = 0;
 		await composer({ state: "thinking", onCancel: () => stopped++ });
 		await act(async () => key()!.click());
 		expect(stopped).toBe(1);
 		await composer({ state: "ready", onCancel: () => stopped++ });
 		expect(key()).toBeNull();
-		document.documentElement.style.removeProperty("--dur-move");
 	});
 });

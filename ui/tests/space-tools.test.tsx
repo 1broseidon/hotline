@@ -76,13 +76,14 @@ test("single Share with Space toggle shares via spaces.shareTool with no per-tea
 	await show();
 	expect(container.textContent).toContain("Shared in dfam");
 	expect(share().checked).toBe(false);
+	expect(row("Linear")?.querySelector(".set-row-detail")?.textContent).toBe("This desk only");
 	expect(container.textContent).not.toContain("Choose teammates");
 	expect(container.textContent).not.toContain("Add teammate");
 	await act(async () => share().click());
 	await settle();
 	expect(sent).toEqual([{ cmd: "spaces.shareTool", params: { server: "linear", shared: true } }]);
 	expect(share().checked).toBe(true);
-	expect(row("Linear")?.querySelector(".set-row-detail")?.textContent).toBe("Share with dfam");
+	expect(row("Linear")?.querySelector(".set-row-detail")?.textContent).toBe("Shared in dfam");
 	expect(container.querySelector('button[aria-label*="Add a teammate"]')).toBeNull();
 	expect(container.textContent).not.toContain("Choose teammates");
 	await act(async () => share().click());

@@ -40,7 +40,7 @@ export function SpaceToolsGroups({ servers }: { servers: McpServer[] }) {
 		const name = visibleWords(tool.name);
 		const shareId = tool.id;
 		const signIn = shareId && tool.state !== "ready";
-		const detail = signIn ? `${toolStates[tool.state]} on this desk` : `Share with ${space}`;
+		const detail = signIn ? `${toolStates[tool.state]} on this desk` : shareId ? `Shared in ${space}` : "This desk only";
 		return (
 			<Fragment key={tool.server}>
 				<SwitchRow

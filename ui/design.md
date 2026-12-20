@@ -610,6 +610,28 @@ there is one, and never in the row.
 
 ## Log
 
+- 2026-12-19 Settings polish (feat/space-settings-minimal): it amends
+  Settings v2 below. Every page is a 680px column, centred, in one sans
+  voice with tabular numerals; the mono state line, mono labels and rules
+  are gone. A group is a sentence-case label in ink-3 at 12/16 over one
+  inset panel (raised, hairline, the 14px radius), rows at least 56 tall,
+  dividers inset to the text edge. One right edge: chevrons, values,
+  switches, keys and the removal's verb all end 16px inside the panel.
+  A group's one key ("Add desk", "Add phone") is a small secondary key at
+  that edge, and groups carry no count. A device row leads with its kind
+  (computer, server, phone) in a 28px tile with the state dot on its
+  corner, and says one thing under its name. A page that names something
+  you can rename takes the name as its title, renamed in place (a quiet
+  pencil after it at rest); the Space page has no Name group. A detail
+  page's head is the back link, the title, one quiet status line and Open
+  desk as its only action. Taking something away is the page's own last
+  group with one red text verb on the right edge; a phone's removal moved
+  to the phone's own page. Who can work on a desk is three radio rows
+  (the segmented control was tried beside it, settings-polish/after/03c).
+  The rail's Space card, This desk picker and section icons share one
+  left edge; the "4 · 1" count is gone. 32 between groups, 8 from a label
+  to its panel. Tokens: settings.css, made only of tokens.css.
+
 - 2026-12-17 Drafts and cards (feat/cards, from the mock-up George approved
   that day, mocks/cards/cards.html): two fence languages drawn on the
   message's sheet, `draft` and `card`, read in `messageObjects.ts`. The

@@ -7,7 +7,8 @@ import { Refusal } from "../ui/Refusal";
 import type { RemoteAccess } from "./remoteAccess";
 import { shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
-import { ConfirmRow, EmptyRow, Footnote, Glyph, Row, TextKey, Value } from "./settings/Rows";
+import { SettingsPage } from "./settings/Page";
+import { ConfirmRow, DeviceMark, EmptyRow, Footnote, OpenRow, Row, TextKey, Value } from "./settings/Rows";
 
 // Match whole, fixed host messages only. A refusal can quote a private invitation URL.
 const SPACE_REFUSALS = [
@@ -39,6 +40,17 @@ function samePhone(paired: RemoteDevice, member: SpaceDevice): boolean {
 
 type PhoneRow = { paired?: RemoteDevice | undefined; member?: SpaceDevice | undefined };
 
+/** A phone row's key: the pairing's, or the member's. */
+function phoneKey({ paired, member }: PhoneRow): string {
+	return paired ? JSON.stringify(["paired", paired.id, paired.publicKey]) : `member:${member?.key}`;
+}
+
+/** Where a phone stands, as this desk can tell: connected now, paired and waiting, or offline. */
+function presenceOf(device: RemoteDevice | undefined, status: RemoteAccess["status"]): "Connected" | "Paired" | "Offline" {
+	if (device?.publicKey && status?.enabled && status.connectedDeviceIds?.includes(device.id)) return "Connected";
+	return device?.publicKey && status?.enabled && !status.error && !status.connectedDeviceIds ? "Paired" : "Offline";
+}
+
 /** The phones as the page lists them: each once, the ones paired with this desk first. */
 export function phoneRows(devices: readonly RemoteDevice[], inSpace: readonly SpaceDevice[]): PhoneRow[] {
 	const paired = devices.filter((device) => device.kind !== "desktop").sort((a, b) => Number(!b.publicKey) - Number(!a.publicKey));
@@ -55,7 +67,7 @@ export function phoneRows(devices: readonly RemoteDevice[], inSpace: readonly Sp
  * connections if necessary. A code
  * that is showing when remote access goes off is cancelled at once.
  */
-export function Phones({ remote, space, members }: { remote: RemoteAccess; space?: Space | undefined; members?: SpacePhones | undefined }) {
+export function Phones({ remote, space, members, onOpen }: { remote: RemoteAccess; space?: Space | undefined; members?: SpacePhones | undefined; onOpen(key: string): void }) {
 	const { wire, status, setStatus, busy, run, clock, setClock, revision, pending } = remote;
 	const phone = useRef<ReturnType<typeof startPhone> | null>(null);
 	const [issued, setIssued] = useState<PhoneCode | null>(null);
@@ -64,7 +76,6 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 	const [linked, setLinked] = useState(false);
 	/** A code is being asked for: its place is held open while the desk prepares it. */
 	const [opening, setOpening] = useState(false);
-	const [revoking, setRevoking] = useState<string | null>(null);
 	const mounted = useRef(false);
 	const clearPhone = () => {
 		void phone.current?.cancel();
@@ -114,53 +125,25 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 
 	const inSpace = members?.phones ?? [];
 	const rows = phoneRows(status?.devices ?? [], inSpace);
-	const phoneRow = ({ paired: device, member }: PhoneRow): ReactNode => {
+	/* One signal a row, and the way to its page, where it is taken away. */
+	const phoneRow = (row: PhoneRow): ReactNode => {
+		const { paired: device, member } = row;
 		const name = device?.name ?? member?.name ?? "";
-		const key = device ? JSON.stringify(["paired", device.id, device.publicKey]) : `member:${member?.key}`;
-		const removal = member && members?.asking(member);
-		if (removal) return removal;
-		if (device && revoking === device.id)
-			return (
-				<ConfirmRow
-					key={key}
-					question={`Remove ${device.name}?`}
-					detail="It can't reach this desk"
-					act="Remove"
-					busy={busy}
-					holdCancel={false}
-					onCancel={() => setRevoking(null)}
-					onAct={() => {
-						setRevoking(null);
-						void run("Couldn't revoke the phone", async () => {
-							if (!wire) return;
-							setStatus(await wire.command("remote.revoke", { deviceId: device.id }));
-							clearPhone();
-						});
-					}}
-				/>
-			);
-		const connected = device?.publicKey && status?.enabled && status.connectedDeviceIds?.includes(device.id);
-		const presence = connected ? "Connected" : device?.publicKey && status?.enabled && !status.error && !status.connectedDeviceIds ? "Paired" : "Offline";
-		const revoke = device && (() => setRevoking(device.id));
-		const remove = member && members && (() => members.onRemove(member));
+		const presence = presenceOf(device, status);
 		return (
-			<Row
-				key={key}
-				glyph={<Glyph state={connected ? "on" : device && !device.publicKey ? "warn" : "off"} label={presence} />}
+			<OpenRow
+				key={phoneKey(row)}
+				glyph={<DeviceMark kind="phone" state={presence === "Connected" ? "on" : device && !device.publicKey ? "warn" : "off"} label={presence} />}
 				title={name}
-				detail={device ? (device.publicKey ? `${presence} · Added ${shortDate(Number(device.pairedAt))}` : "Needs re-pair · link it again") : "Not linked to this desk"}
+				label={`Settings for ${name}`}
+				detail={device ? (device.publicKey ? presence : "Needs re-pair · link it again") : "Not linked to this desk"}
 				tone={device && !device.publicKey ? "warn" : undefined}
-			>
-				{remove ? (
-					<TextKey danger label={`Remove ${name} from ${members?.space}`} onClick={remove}>Remove</TextKey>
-				) : revoke && (
-					<TextKey danger disabled={busy} onClick={revoke}>Remove</TextKey>
-				)}
-			</Row>
+				onOpen={() => onOpen(phoneKey(row))}
+			/>
 		);
 	};
 	if (rows.length === 0 && !status && !remote.problem) return null;
-	if (!wire) return rows.length === 0 ? null : <Group title="Phones" count={rows.length}>{rows.map((row) => phoneRow(row))}</Group>;
+	if (!wire) return rows.length === 0 ? null : <Group title="Phones">{rows.map((row) => phoneRow(row))}</Group>;
 
 	const expiresAt = pairing ? Number(pairing.expiresAt) : 0;
 	const expired = pairing !== null && expiresAt <= clock;
@@ -201,13 +184,12 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 		<section aria-label="Mobile pairing">
 			<Group
 				title="Phones"
-				count={rows.length}
 				action={
 					space && showing ? (
 						<TextKey disabled={busy} onClick={clearPhone}>Cancel</TextKey>
 					) : status ? (
-						<TextKey label="Add phone" disabled={busy} onClick={() => void beginPairing()}>
-							+ Add phone
+						<TextKey disabled={busy} onClick={() => void beginPairing()}>
+							Add phone
 						</TextKey>
 					) : undefined
 				}
@@ -246,6 +228,65 @@ export function Phones({ remote, space, members }: { remote: RemoteAccess; space
 				{remote.problem && <Refusal {...remote.problem} />}
 			</Group>
 		</section>
+	);
+}
+
+/**
+ * A phone's own page: where it stands and when it was added, and the one
+ * way it leaves, as its own last group. A phone in the Space leaves the
+ * Space; one paired only with this desk stops reaching it. When it is gone
+ * the page goes back to the list.
+ */
+export function PhoneDetail({ id, remote, members, back, onBack }: { id: string; remote: RemoteAccess; members?: SpacePhones | undefined; back: string; onBack(): void }) {
+	const { wire, status, setStatus, busy, run } = remote;
+	const [revoking, setRevoking] = useState(false);
+	const row = phoneRows(status?.devices ?? [], members?.phones ?? []).find((one) => phoneKey(one) === id);
+	const gone = row === undefined && status !== null;
+	useEffect(() => {
+		if (gone) onBack();
+	}, [gone, onBack]);
+	if (row === undefined) return null;
+	const { paired: device, member } = row;
+	const name = device?.name ?? member?.name ?? "";
+	const presence = presenceOf(device, status);
+	const removal = member && members?.asking(member);
+	return (
+		<SettingsPage title={name} back={{ label: back, onBack }}
+			meta={<>Phone · <span data-tone={presence === "Connected" ? "accent" : "off"}>{presence}</span></>}>
+			<Group label="About this phone">
+				{device && <Row title="Added"><Value>{shortDate(Number(device.pairedAt))}</Value></Row>}
+				{device && !device.publicKey && <Row title="Needs re-pair" detail="Link it again" tone="warn" />}
+				<Row title="Can open"><Value>{member && members ? `Every desk in ${members.space}` : "This desk"}</Value></Row>
+			</Group>
+			{remote.problem && <Refusal {...remote.problem} />}
+			<Group removal label={`Remove ${name}`}>
+				{removal ? removal : device && !member && revoking ? (
+					<ConfirmRow
+						question={`Remove ${device.name}?`}
+						detail="It can't reach this desk"
+						act="Remove"
+						busy={busy}
+						holdCancel={false}
+						onCancel={() => setRevoking(false)}
+						onAct={() => {
+							setRevoking(false);
+							void run("Couldn't revoke the phone", async () => {
+								if (!wire) return;
+								setStatus(await wire.command("remote.revoke", { deviceId: device.id }));
+							});
+						}}
+					/>
+				) : (
+					<Row title={`Remove ${name}`} detail={member && members ? `It can no longer open any desk in ${members.space}.` : "It can no longer reach this desk."} whole>
+						{member && members ? (
+							<TextKey danger label={`Remove ${name} from ${members.space}`} onClick={() => members.onRemove(member)}>Remove…</TextKey>
+						) : (
+							<TextKey danger disabled={busy || !device} onClick={() => setRevoking(true)}>Remove…</TextKey>
+						)}
+					</Row>
+				)}
+			</Group>
+		</SettingsPage>
 	);
 }
 

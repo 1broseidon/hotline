@@ -9,7 +9,7 @@ import { type Calm, deskCalmKey, useCalmAll } from "../calm";
 import { linkDesk, linkWords, matchesLink, OUTDATED, renameDesk, shortDeskName, unlinkDesk, useDeskLinks } from "../deskLinks";
 import { memberSeat, memberKind, refreshSpaces, useSpaceMembers, useSpaces, type Space } from "../spaces";
 import { type NewServer, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
-import { PairedDesktops, phoneRows, Phones, type SpacePhones } from "./Phones";
+import { PairedDesktops, PhoneDetail, phoneRows, Phones, type SpacePhones } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
@@ -17,7 +17,7 @@ import type { MenuEntry } from "../ui/Menu";
 import { ComputerWord, count } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
-import { OpenRow, SwitchRow, ConfirmRow, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, TextKey, Value } from "./settings/Rows";
+import { DeviceMark, OpenRow, SwitchRow, ConfirmRow, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, TextKey, Value } from "./settings/Rows";
 
 function linkSpaces(home?: Space, peer?: Space): LinkSpaces | null {
 	if (!home || !peer || home.unverified || peer.unverified) return null;
@@ -96,7 +96,8 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 	const [linking, setLinking] = useState<string | null>(null);
 	const [renaming, setRenaming] = useState<DeskLink | null>(null);
 	const editing = (link: DeskLink) => renaming?.deskId === link.deskId && renaming.key === link.key;
-	const [editingSpace, setEditingSpace] = useState(false);
+	/** The phone whose page is open, by its row's key (Phones.tsx). */
+	const [phone, setPhone] = useState<string | null>(null);
 	// Who is paired is this computer's to say, whichever desk is open.
 	const remote = useRemoteAccess(desks.some((desk) => desk.id === LOCAL_DESK));
 	/* Each desk and link read calmly (calm.ts): a blip changes no word, no dot and no place in
@@ -116,7 +117,6 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		try {
 			await action();
 			refreshSpaces();
-			setEditingSpace(false);
 			setConfirming(null);
 			setRenaming(null);
 		} catch (error) {
@@ -211,7 +211,7 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		return (
 			<Fragment key={desk.id}>
 				<Row
-					glyph={<Glyph state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
+					glyph={<DeviceMark kind={desk.kind === "local" ? "desktop" : (remoteKind(desk.id) ?? "desktop")} state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
 					title={name}
 					detail={shown(desk) === "outdated" ? `Update Hotline on ${name}` : [link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), needsPairing ? "Pair again to link teammates" : undefined, space && !space.ungrouped && space.id !== home?.id ? space.name : undefined, link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
 						.filter(Boolean)
@@ -248,7 +248,7 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		) : (
 			<Row
 				key={link.deskId}
-				glyph={<Glyph state="warn" label="Teammates only" />}
+				glyph={<DeviceMark kind="desktop" state="warn" label="Teammates only" />}
 				title={link.name}
 				detail={link.state === "outdated" || spaceProblem(link) ? linkState(link, linkCalm(link)) : `${linkState(link, linkCalm(link))} · Pair to chat`}
 				tip={[link.ownName, linkWords(link), "Teammates only"].filter(Boolean).join(" · ")}
@@ -272,7 +272,6 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 	const other = ordered.filter((desk) => (list ? !isMember(desk.id) : !here.includes(desk)));
 	const linkedHere = list ? [] : elsewhere.filter((link) => !grouped || (link.key && link.state !== "outdated" && !spaceProblem(link)));
 	const remaining = elsewhere.filter((link) => (list ? !isMemberLink(link) : !linkedHere.includes(link)));
-	const editSpace = () => { setConfirming(null); setEditingSpace(true); };
 	// A Space with a member list is left by this desk's own signed removal, links and all; one without is left once its links are gone.
 	const leaves = list !== null || !links.length;
 	// Keep the row key through a reconnect so an open menu stays usable.
@@ -284,17 +283,9 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		<ConfirmRow question={`Leave ${home.name}?`} detail="This desk keeps its teammates and chat history. Other desks stay in the Space."
 			act="Leave" busy={linking === LOCAL_DESK} holdCancel={false} onCancel={() => setConfirming(null)}
 			onAct={() => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.leave", { id: confirming.spaceId }); })} />
-	) : <Row title={`Leave ${home.name}`} detail="Keeps this desk’s teammates and chats and disconnects the other desks.">
+	) : <Row title={`Leave ${home.name}`} detail="Keeps this desk’s teammates and chats and disconnects the other desks." whole>
 		<TextKey danger onClick={() => setConfirming({ deskId: LOCAL_DESK, action: "leave", spaceId: home.id })}>Leave…</TextKey>
 	</Row>);
-	const spaceRows = <>
-		{grouped && (editingSpace ? (
-			<RenameRow key={home.id} space initial={home.ungrouped ? "" : home.name} busy={linking === LOCAL_DESK}
-				onCancel={() => { setEditingSpace(false); setRefusal(null); }}
-				onSave={(name) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.rename", { name }); })} />
-		) : <Row title={home.name}><span className="space-action"><TextKey onClick={editSpace}>Rename</TextKey></span></Row>)}
-		{editingSpace && refusal !== null && <Refusal message={refusal} />}
-	</>;
 	/* Adding a desk to a Space with a member list is one question, asked at the head of the Space: the
 	 * desk's kind and what that kind is granted, since the kind is the grant. A refresh must never
 	 * retarget it, even to an identically named Space. */
@@ -330,12 +321,12 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 			</section>
 		);
 	};
-	const phones = (members?: SpacePhones) => <Phones key={grouped ? home.id : ""} remote={remote} space={grouped ? home : undefined} members={members} />;
-	const add = <span className="space-action"><TextKey label="Add desk" onClick={() => onAddDesk()}>+ Add</TextKey></span>;
-	const otherDesks = other.length + remaining.length > 0 && <Group title="Other desks" count={other.length + remaining.length}>
+	const phones = (members?: SpacePhones) => <Phones key={grouped ? home.id : ""} remote={remote} space={grouped ? home : undefined} members={members} onOpen={setPhone} />;
+	const add = <TextKey onClick={() => onAddDesk()}>Add desk</TextKey>;
+	const otherDesks = other.length + remaining.length > 0 && <Group title="Other desks">
 		{renderList(other, remaining)}
 	</Group>;
-	const problem = !editingSpace && refusal !== null && <Refusal message={refusal} />;
+	const problem = refusal !== null && <Refusal message={refusal} />;
 	const back = () => {
 		setConfirming(null);
 		setAdvanced(false);
@@ -343,12 +334,15 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 	};
 	const advancedPage = (sharing?: ReactNode, history?: ReactNode) => <Advanced
 		name={grouped ? home.name : "Space"} remote={remote} onBack={back} sharing={sharing}
-		history={<>{history}{leave}{problem}</>} />;
+		history={history} leave={leave || undefined} problem={problem} />;
 	if (showAdvanced && !list) return advancedPage();
-	const main = (rows: ReactNode, members?: SpacePhones) => (
-		<SettingsPage title="Space" meta={meta} onBack={onBack}>
-			{grouped && <Group title="Name">{spaceRows}</Group>}
-			<Group title="Desks & servers" count={list?.desks.length ?? here.length + linkedHere.length} action={add}>
+	const main = (rows: ReactNode, members?: SpacePhones) => phone !== null ? (
+		<PhoneDetail key={phone} id={phone} remote={remote} members={members} onBack={() => setPhone(null)} back={grouped ? home.name : "Space"} />
+	) : (
+		<SettingsPage title={grouped ? home.name : "Space"} meta={meta} onBack={onBack}
+			rename={grouped ? { label: "Space name", maxLength: 48, busy: linking === LOCAL_DESK,
+				onRename: (name) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.rename", { name }); }) } : undefined}>
+			<Group title="Desks & servers" action={add}>
 				{addAsk()}
 				{rows}
 				{added && <Footnote tone="accent">{added}</Footnote>}
@@ -356,7 +350,7 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 			{phones(members)}
 			{otherDesks}
 			{problem}
-			<section className="space-footer"><OpenRow title="Advanced" detail="Network, cross-desk sharing, history" onOpen={() => setAdvanced(true)} /></section>
+			<Group label="Advanced"><OpenRow title="Advanced" detail="Network, cross-desk sharing, history" onOpen={() => setAdvanced(true)} /></Group>
 		</SettingsPage>
 	);
 	return list ? <SpaceMembers key={list.space.id} list={list} desks={desks} links={links} main={main}
@@ -364,8 +358,8 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		: main(renderList(here, linkedHere));
 }
 
-function Advanced({ name, remote, onBack, sharing, history }: {
-	name: string; remote: ReturnType<typeof useRemoteAccess>; onBack(): void; sharing?: ReactNode; history: ReactNode;
+function Advanced({ name, remote, onBack, sharing, history, leave, problem }: {
+	name: string; remote: ReturnType<typeof useRemoteAccess>; onBack(): void; sharing?: ReactNode; history?: ReactNode; leave?: ReactNode; problem?: ReactNode;
 }) {
 	const [panel, setPanel] = useState<"addresses" | "relay" | null>(null);
 	const { status, wire, run, busy, setStatus } = remote;
@@ -383,7 +377,9 @@ function Advanced({ name, remote, onBack, sharing, history }: {
 			<PairedDesktops remote={remote} />
 			{remote.problem && <Refusal {...remote.problem} />}
 		</Group>}
-		<Group title="History & Space">{history}</Group>
+		{history && <Group title="History">{history}</Group>}
+		{problem}
+		{leave && <Group removal label={`Leave ${name}`}>{leave}</Group>}
 	</SettingsPage>;
 }
 

@@ -162,20 +162,21 @@ const WORK = "Teammates on other desks can work here";
 const rowOf = (within: ParentNode | null, name: string) => [...(within?.querySelectorAll<HTMLElement>(".set-row") ?? [])].find((row) => row.querySelector(".set-row-name")?.textContent === name);
 
 test("the Space is drawn from its member list: a row a desk, in one of three states, this computer marked, and nothing said of links", async () => {
-	const { root, act, group, caret, inside } = await desksPage();
+	const { root, act, group, caret, inside, unfold } = await desksPage();
 	const space = group("Desks & servers")!;
-	expect(space.querySelector(".spine-rule-count")?.textContent).toBe("4");
+	// No count on the label: the rows are the count. Each row is a device's mark, its name and one signal.
+	expect(space.querySelector(".set-group-count")).toBeNull();
 	const signal = (name: string) => {
 		const row = rowOf(space, name)!;
-		return [row.querySelector(".set-glyph")?.getAttribute("data-state"), row.querySelector(".set-tag")?.textContent ?? "", row.querySelector(".set-row-detail")?.textContent ?? ""];
+		return [row.querySelector(".set-device .set-glyph")?.getAttribute("data-state"), row.querySelector(".set-row-detail")?.textContent ?? ""];
 	};
 	// What needs the person stands first (with its inline Update desk banner); then this computer.
 	expect([...space.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Mac Studio", "Powerhouse", "Beastie", "Mini"]);
-	expect(signal("Mac Studio")).toEqual(["on", "This browser", "Online"]);
-	expect(signal("Powerhouse")).toEqual(["on", "Server", "Always on"]);
+	expect(signal("Mac Studio")).toEqual(["on", "This browser"]);
+	expect(signal("Powerhouse")).toEqual(["on", "Server · Always on"]);
 	// Offline, and this window has no address for it: said in one reason.
-	expect(signal("Beastie")).toEqual(["off", "Desktop", "Offline"]);
-	expect(signal("Mini")).toEqual(["warn", "Desktop", "Update Hotline on Mini"]);
+	expect(signal("Beastie")).toEqual(["off", "Offline"]);
+	expect(signal("Mini")).toEqual(["warn", "Update Hotline on Mini"]);
 	expect(rowOf(space, "Mini")!.querySelector(".set-row-detail")?.getAttribute("data-tone")).toBe("warn");
 	for (const words of HALF_STATES) expect(space.textContent).not.toContain(words);
 	// A desk row has no menu: its chevron is its one control, and what the menu held is under it, the taking away last.
@@ -184,7 +185,8 @@ test("the Space is drawn from its member list: a row a desk, in one of three sta
 	expect(await inside("Powerhouse")).toContain("Open desk");
 	expect(await inside("Powerhouse")).toContain("Remove Powerhouse");
 	expect(await inside("Beastie")).not.toContain("Open desk");
-	expect(await inside("Beastie")).toContain("Rename");
+	// A linked desk's name is renamed in place, on its title.
+	expect((await unfold("Beastie")).querySelector('.set-title button[aria-label="Rename Beastie"]')).not.toBeNull();
 	expect(await inside("Mac Studio")).not.toContain("Remove Mac Studio");
 	await act(async () => root.unmount());
 });
@@ -281,7 +283,8 @@ test("a member that names itself local has no seat here: this computer's own rol
 			restores.push(() => can.mockRestore(), () => open.mockRestore());
 		});
 		const desks = page.group("Desks & servers")!;
-		const labels = (name: string) => rowOf(page.group("Desks & servers"), name)?.querySelector(".set-row-detail")?.textContent;
+		// One signal on the line; what else the desk does is the line's tooltip.
+		const labels = (name: string) => rowOf(page.group("Desks & servers"), name)?.querySelector(".set-row-detail")?.getAttribute("title") ?? "";
 		// This computer's roles are on its own row and nowhere else.
 		expect(labels("Mac Studio")).toContain("Runs virtual computers");
 		expect(labels("Lookalike")).not.toContain("Runs virtual computers");
@@ -337,7 +340,7 @@ test("a desk paired here under a member's id with another key is another compute
 	};
 	await show(PAIRED, "Paired box");
 	const desks = page.group("Desks & servers")!;
-	const labels = (name: string) => rowOf(page.group("Desks & servers"), name)?.querySelector(".set-row-detail")?.textContent;
+	const labels = (name: string) => rowOf(page.group("Desks & servers"), name)?.querySelector(".set-row-detail")?.getAttribute("title") ?? "";
 	// The member is listed and removable by its key, and nothing of it is read or changed through the paired desk.
 	expect(labels("Powerhouse")).not.toContain("Runs virtual computers");
 	const member = await page.unfold("Powerhouse");
@@ -518,7 +521,10 @@ test("a phone of the Space is listed with the phones and removed from all of it"
 	const { root, group, press, button, sent, act } = await desksPage();
 	const phones = group("Phones")!;
 	expect([...phones.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["George's iPhone"]);
-	await press(phones.querySelector('button[aria-label="Remove George\'s iPhone from DFAM"]'));
+	// The list holds no taking away: the phone's page does, as its last group.
+	expect(phones.querySelector(".set-key-danger")).toBeNull();
+	await press(phones.querySelector('button[aria-label="Settings for George\'s iPhone"]'));
+	await press(group("Remove George's iPhone")!.querySelector('button[aria-label="Remove George\'s iPhone from DFAM"]'));
 	expect(sent("spaces.remove")).toEqual([]);
 	expect(group("Remove George's iPhone")!.textContent).toContain("Remove George's iPhone from DFAM?");
 	await press(button("Remove", group("Remove George's iPhone")!));
@@ -529,7 +535,7 @@ test("a phone of the Space is listed with the phones and removed from all of it"
 
 test("this desk leaves a Space with a member list from Space options, linked or not", async () => {
 	const { container, root, button, press, sent, act } = await desksPage();
-	await press(container.querySelector(".space-footer button"));
+	await press(container.querySelector('section[aria-label="Advanced"] button'));
 	await press(button("Leave…"));
 	expect(container.textContent).toContain("Leave DFAM?");
 	expect(sent("spaces.leave")).toEqual([]);
@@ -540,7 +546,7 @@ test("this desk leaves a Space with a member list from Space options, linked or 
 
 test("one switch turns cross-desk communications on or off for the whole Space", async () => {
 	const { container, root, press, sent, act } = await desksPage();
-	await press(container.querySelector(".space-footer button"));
+	await press(container.querySelector('section[aria-label="Advanced"] button'));
 	const all = () => [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
 	expect(all().map((one) => one.getAttribute("aria-label"))).toEqual(["Teammates message across desks", "Allow phone & desk connections"]);
 	expect(all()[0]!.checked).toBe(true);
@@ -556,12 +562,12 @@ test("one switch turns cross-desk communications on or off for the whole Space",
 
 test("Recent changes opens in a sheet on who did what to whom, with the key under it, newest first", async () => {
 	const { root, group, press, button, act } = await desksPage();
-	await press(document.querySelector(".space-footer button"));
-	const all = group("History & Space")!;
+	await press(document.querySelector('section[aria-label="Advanced"] button'));
+	const all = group("History")!;
 	const sheet = () => document.querySelector<HTMLElement>('[role="dialog"]');
 	const lines = () => [...(sheet()?.querySelectorAll(".set-entry") ?? [])].map((row) => [row.querySelector(".set-entry-first")?.textContent, row.querySelector(".set-entry-second")?.textContent]);
 	// Nothing unfolds on the page: the row says the latest, and Show opens the list beside it.
-	expect(all.querySelectorAll(".set-row")).toHaveLength(2);
+	expect(all.querySelectorAll(".set-row")).toHaveLength(1);
 	expect(rowOf(all, "Recent Space changes")!.querySelector(".set-row-detail")?.textContent).toStartWith("Beastie added Mini · ");
 	await press(rowOf(all, "Recent Space changes"));
 	expect(sheet()!.getAttribute("aria-label")).toBe("Recent changes");
@@ -573,7 +579,7 @@ test("Recent changes opens in a sheet on who did what to whom, with the key unde
 		["Mac Studio added Powerhouse", "p0WrH8se"],
 		["Mac Studio created DFAM", "Zk3uQ1c9"],
 	]);
-	expect(all.querySelectorAll(".set-row")).toHaveLength(2);
+	expect(all.querySelectorAll(".set-row")).toHaveLength(1);
 	await press(button("Done", sheet()!));
 	expect(sheet()).toBeNull();
 	await act(async () => root.unmount());
@@ -620,9 +626,10 @@ test("a laptop and phone with no other desks need no placement or folder control
 	alone();
 	const devices = await desksPage();
 	expect(devices.group("Desks & servers")).not.toBeNull();
-	expect(devices.group("Name")).not.toBeNull();
+	// The Space's name is the page's title, renamed in place.
+	expect(devices.container.querySelector('.set-title button[aria-label="Rename DFAM"]')).not.toBeNull();
 	expect(devices.group("Phones")).not.toBeNull();
-	expect(devices.button("+ Add")).toBeDefined();
+	expect(devices.button("Add desk")).toBeDefined();
 	await devices.act(async () => devices.root.unmount());
 	for (const restore of restores.splice(0).reverse()) restore();
 	alone();
@@ -709,18 +716,23 @@ test("a phone paired with this desk and in the Space is one row, with a single R
 		expect(row.querySelector(".set-glyph")).not.toBeNull();
 		expect(row.querySelector(".set-row-detail")?.textContent).toBeTruthy();
 	}
-	expect(rowOf(phones, "Pixel")!.textContent).toContain("Connected · Added");
-	expect(rowOf(phones, "George's iPhone")!.textContent).toContain("Offline · Added");
+	expect(rowOf(phones, "Pixel")!.querySelector(".set-row-detail")?.textContent).toBe("Connected");
+	expect(rowOf(phones, "George's iPhone")!.querySelector(".set-row-detail")?.textContent).toBe("Offline");
 	// In the Space but not paired here: the quiet ring, and the row says so.
 	expect(rowOf(phones, "iPad mini")!.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("off");
 	expect(rowOf(phones, "iPad mini")!.querySelector(".set-row-detail")?.textContent).toBe("Not linked to this desk");
-	expect(phones.querySelector(".spine-rule-count")?.textContent).toBe("4");
+	expect(phones.querySelector(".set-group-count")).toBeNull();
 	// The page's state line counts its desks (the Space's four and one not in it), then its phones.
 	expect(container.querySelector(".set-meta")?.textContent).toBe("3 desktops · 1 server · 4 phones");
-	// Paired here only: revoked here. In the Space and paired here: one menu with both.
-	expect(button("Remove", rowOf(phones, "Pixel")!)).toBeDefined();
-	expect(rowOf(phones, "George's iPhone")!.querySelectorAll("button")).toHaveLength(1);
-	await press(phones.querySelector('button[aria-label="Remove George\'s iPhone from DFAM"]'));
+	// Each row is one key to the phone's page, where it is taken away: paired here only, revoked here;
+	// in the Space and paired here, removed from the Space.
+	for (const row of rows) expect(row.tagName).toBe("BUTTON");
+	await press(rowOf(phones, "Pixel"));
+	expect(group("Remove Pixel")!.querySelector('button[aria-label^="Remove Pixel from"]')).toBeNull();
+	expect(button("Remove…", group("Remove Pixel")!)).toBeDefined();
+	await press(container.querySelector(".set-back"));
+	await press(rowOf(group("Phones"), "George's iPhone"));
+	await press(group("Remove George's iPhone")!.querySelector('button[aria-label="Remove George\'s iPhone from DFAM"]'));
 	expect(group("Remove George's iPhone")!.textContent).toContain("Remove George's iPhone from DFAM?");
 	await press(button("Remove", group("Remove George's iPhone")!));
 	expect(sent("spaces.remove")).toEqual([{ key: KEYS.phone, id: "iphone" }]);
@@ -819,7 +831,8 @@ test("a desk's roles are the quiet line under it, and its chevron opens them, cl
 	const devices = await desksPage(() => {}, undefined, "devices", powerhouse(["deskTags", "deskWork"], async () => ({ teammates: true, computers: true, relayId: null, relayCapable: false })));
 	const desks = devices.group("Desks & servers")!;
 	const row = rowOf(desks, "Powerhouse")!;
-	expect(row.querySelector(".set-row-detail")?.textContent).toBe("Always on · Runs virtual computers");
+	expect(row.querySelector(".set-row-detail")?.textContent).toBe("Server · Always on");
+	expect(row.querySelector(".set-row-detail")?.getAttribute("title")).toBe("Server · Always on · Runs virtual computers");
 	const panel = await devices.unfold("Powerhouse");
 	expect(panel.querySelector(".set-title")?.textContent).toBe("Powerhouse");
 	expect([...panel.querySelectorAll("input[role=switch]")].map((one) => one.getAttribute("aria-label"))).toEqual(["Teammates on Powerhouse", "Computers on Powerhouse"]);
@@ -833,7 +846,7 @@ test("a closed desk that needs the person says so on its row in a few words, and
 	const devices = await desksPage(() => {}, undefined, "devices", powerhouse([], async () => null));
 	const desks = devices.group("Desks & servers")!;
 	const detail = () => rowOf(desks, "Powerhouse")!.querySelector(".set-row-detail");
-	expect(detail()?.textContent).toBe("Always on");
+	expect(detail()?.textContent).toBe("Server · Always on");
 	const panel = await devices.unfold("Powerhouse");
 	expect(panel.textContent).toContain("It needs a Hotline update before teammates on other desks can work there.");
 	await devices.act(async () => devices.root.unmount());
@@ -858,7 +871,9 @@ test("removing a desk asks first which way it leaves, and Cancel there removes n
 	expect([...choice.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Remove Powerhouse?", "Remove normally", "This device was lost or stolen"]);
 	expect(sent("spaces.remove")).toEqual([]);
 	await press(button("Cancel", choice));
-	expect(group("Remove Powerhouse")).toBeNull();
+	// The removal group folds back to its one red action.
+	expect(group("Remove Powerhouse")!.textContent).not.toContain("Remove normally");
+	expect(group("Remove Powerhouse")!.querySelector('button[aria-label="Remove Powerhouse from DFAM"]')).not.toBeNull();
 	expect(sent("spaces.remove")).toEqual([]);
 	await act(async () => root.unmount());
 });

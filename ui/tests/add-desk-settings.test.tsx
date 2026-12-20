@@ -104,7 +104,7 @@ describe("Add a desk", () => {
 		await press(container.querySelector(".set-rail-item"));
 		expect(title()).toBe("Space");
 
-		await press(container.querySelector('button[aria-label="Add desk"]'));
+		await press(byWords(".set-group-head button", "Add desk"));
 		expect(title()).toBe("Add a computer or server");
 		expect(settingsRail()).not.toBeNull();
 		expect(teamRail()).toBeNull();
@@ -116,10 +116,10 @@ describe("Add a desk", () => {
 		expect(settingsRail()).not.toBeNull();
 
 		// Cancel is the same way back; another section leaves the page behind.
-		await press(container.querySelector('button[aria-label="Add desk"]'));
+		await press(byWords(".set-group-head button", "Add desk"));
 		await press(container.querySelector(".set-back"));
 		expect(title()).toBe("Space");
-		await press(container.querySelector('button[aria-label="Add desk"]'));
+		await press(byWords(".set-group-head button", "Add desk"));
 		await press(byWords(".set-rail-item", "Tools"));
 		await press(container.querySelector(".set-rail-item"));
 		expect(title()).toBe("Space");

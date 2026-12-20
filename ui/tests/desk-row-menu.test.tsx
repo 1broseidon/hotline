@@ -181,9 +181,12 @@ test("two Spaces called Personal stay separate; management can forget but not me
 	links = [];
 	const { container, root, act } = await settings("open", true);
 	expect(container.textContent).toContain("Other desks");
-	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Rename")!.click());
-	expect(container.querySelector('input[aria-label="Space name"]')).not.toBeNull();
-	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Cancel")!.click());
+	// The Space is renamed on its title; Escape puts the name back.
+	await act(async () => container.querySelector<HTMLButtonElement>(".set-title-edit")!.click());
+	const field = container.querySelector<HTMLInputElement>('input[aria-label="Space name"]');
+	expect(field).not.toBeNull();
+	await act(async () => { field!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event); });
+	expect(container.querySelector('input[aria-label="Space name"]')).toBeNull();
 	await act(async () => more(container)!.click());
 	await act(async () => new Promise((done) => setTimeout(done, 20)));
 	expect(items().map((one) => one.textContent)).toContain("Forget…");
@@ -195,7 +198,7 @@ test("leaving a Space needs confirmation and sends the local ID, not the name sh
 	links = [];
 	const { container, root, act } = await settings("open", true);
 	const button = (text: string) => [...container.querySelectorAll("button")].find((one) => one.textContent === text)!;
-	await act(async () => container.querySelector<HTMLButtonElement>(".space-footer button")!.click());
+	await act(async () => container.querySelector<HTMLButtonElement>('section[aria-label="Advanced"] button')!.click());
 	const ask = async () => {
 		await act(async () => button("Leave…").click());
 		expect(container.textContent).toContain("Leave Personal?");
@@ -291,7 +294,7 @@ test("Add desk targets the linked desk, without touching the teammate grant", as
 	expect(container.textContent).toContain("3 desktops");
 	expect(container.textContent).toContain("Linked · Pair to chat");
 	expect(container.textContent!.indexOf("Beastie")).toBeLessThan(container.textContent!.indexOf("Other desks"));
-	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Add desk" && !one.classList.contains("set-add"))!.click());
+	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Add desk" && !one.closest(".set-group-head"))!.click());
 	expect(routes).toEqual([{ deskId: "beastie-id", name: "Beastie" }]);
 	expect(asked.some(({ cmd }) => cmd === "desks.unlink" || cmd === "desks.link")).toBe(false);
 	await act(async () => root.unmount());

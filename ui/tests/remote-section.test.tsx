@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Window } from "happy-dom";
-import { act } from "react";
+import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import { installDom } from "./dom";
 
@@ -9,7 +9,7 @@ import { installDom } from "./dom";
 const boot = installDom();
 const { createRoot } = await import("react-dom/client");
 const { ConnectionSection } = await import("../src/components/ConnectionSection");
-const { PairedDesktops, Phones } = await import("../src/components/Phones");
+const { PairedDesktops, PhoneDetail, Phones } = await import("../src/components/Phones");
 const { useRemoteAccess } = await import("../src/components/remoteAccess");
 const { replaceDesks, wireFor, setActiveDesk } = await import("../src/desks");
 const { Settings } = await import("../src/components/Settings");
@@ -100,10 +100,12 @@ afterEach(async () => {
 });
 /** Settings › Space › Advanced: the switch, the listener and its addresses, the relays. */
 async function mount() { await act(async () => { root!.render(<ConnectionSection />); }); }
-/** The phones and paired desktops of Settings › Devices, on the one reading of remote access they share. */
+/** The phones and paired desktops of Settings › Devices, on the one reading of remote access they share; a phone's row opens its page. */
 function PairedHere() {
 	const remote = useRemoteAccess();
-	return <><PairedDesktops remote={remote} /><Phones remote={remote} /></>;
+	const [phone, setPhone] = useState<string | null>(null);
+	if (phone !== null) return <PhoneDetail id={phone} remote={remote} back="Space" onBack={() => setPhone(null)} />;
+	return <><PairedDesktops remote={remote} /><Phones remote={remote} onOpen={setPhone} /></>;
 }
 async function devices() { await act(async () => { root!.render(<PairedHere />); }); }
 async function unmount() { await act(async () => { root?.unmount(); root = null; }); }
@@ -131,8 +133,12 @@ async function pick(label: string, item: string) {
 async function back() { await settle(() => container.querySelector<HTMLButtonElement>(".set-back")!.click()); }
 /** A taking-away is asked again in place: the row's key, then the danger button. */
 async function revoke(nth = 0) {
-	await settle(() => [...container.querySelectorAll<HTMLButtonElement>("button")].filter((node) => node.textContent === "Revoke" || node.textContent === "Remove")[nth]!.click());
+	await settle(() => [...container.querySelectorAll<HTMLButtonElement>("button")].filter((node) => ["Revoke", "Remove", "Remove…"].includes(node.textContent ?? ""))[nth]!.click());
 	await settle(() => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
+}
+/** A phone is taken away on its own page: its row opens it. */
+async function openPhone(name: string) {
+	await settle(() => container.querySelector<HTMLButtonElement>(`button[aria-label="Settings for ${name}"]`)!.click());
 }
 function pairingCalls() { return calls.filter(({ cmd }) => cmd === "remote.pairing"); }
 function polls() { return pairingCalls().filter(({ params }) => params["id"] && !params["cancel"]); }
@@ -293,6 +299,7 @@ describe("Connection and paired devices over the wire", () => {
 		// Each phone's role is the mono tag after its name.
 		expect(container.querySelectorAll(".set-tag")).toHaveLength(0);
 		expect(text()).toContain("Paired");
+		await openPhone("Test owner");
 		await revoke();
 		expect(calls.at(-1)).toEqual({ cmd: "remote.revoke", params: { deviceId: owner.id } });
 		expect(text()).not.toContain("Test owner");
@@ -362,7 +369,8 @@ describe("Connection and paired devices over the wire", () => {
 		await devices();
 		// A desktop is no phone: it is counted on its own folded row, and listed once that is opened.
 		expect(text()).toContain("Paired desktopsDesktops that can open this desk1Show");
-		expect(text()).toContain("Phones0");
+		// No count beside Phones: the rows are the count.
+		expect(text()).toContain("PhonesAdd phoneNo phones yet");
 		expect(text()).not.toContain("Studio");
 		await click("Show");
 		expect(text()).toContain("StudioPaired");
@@ -382,6 +390,7 @@ describe("Connection and paired devices over the wire", () => {
 		respond = ({ cmd }) => cmd === "remote.status" ? { ...enabled, devices: [oldPhone] } : enabled;
 		await devices();
 		expect(text()).toContain("Old phoneNeeds re-pair");
+		await openPhone("Old phone");
 		await revoke();
 		expect(calls.at(-1)).toEqual({ cmd: "remote.revoke", params: { deviceId: oldPhone.id } });
 		expect(text()).not.toContain("Old phone");

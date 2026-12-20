@@ -13,7 +13,7 @@ import { openOnDesk } from "../useNavigation";
 import { clockTime, computerWord, ComputerWord, count, shortDate } from "./settings/format";
 import { Group } from "./settings/Group";
 import { ReadSheet, SheetEntry } from "./settings/ReadSheet";
-import { DangerButton, Glyph, OpenRow, PrimaryButton, Row, RowText, SwitchRow, TextKey } from "./settings/Rows";
+import { DangerButton, DeviceMark, OpenRow, PrimaryButton, Row, RowText, SwitchRow, TextKey } from "./settings/Rows";
 import { SettingsPage } from "./settings/Page";
 import { cachedRoster, useBackgroundRosters } from "../deskWatch";
 
@@ -67,7 +67,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 	const [asking, setAsking] = useState<Asking | null>(null);
 	const [read, setRead] = useState<SpaceRemovalRead | null>(null);
 	const wanted = useRef<Asking | null>(null);
-	const [renaming, setRenaming] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [changes, setChanges] = useState(false);
@@ -111,7 +110,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 	}, [newServer, list, desks, tags]);
 	const back = () => {
 		setSelected(null);
-		setRenaming(null);
 		setAsking(null);
 		setChoosing(null);
 		setRefusal(null);
@@ -125,7 +123,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 			await action();
 			setAsking(null);
 			setChoosing(null);
-			setRenaming(null);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -145,7 +142,6 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 
 	const askRemoval = (next: Asking) => {
 		setRefusal(null);
-		setRenaming(null);
 		setChoosing(null);
 		setRead(null);
 		setAsking(next);
@@ -255,13 +251,15 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 		const offline = state === "offline";
 		const serving = tags.relay === desk.deskId && tags.status?.registered;
 		const error = id && tags.errors[id];
+		/* One signal a row: what it is and the one thing worth knowing about it, else what needs the person. */
 		const summary = [
+			desk.self ? ComputerWord() : kind ? KIND[kind] : "",
 			kind === "server" ? "Always on" : team ? count(team.length, "teammate") : data?.teammates ? "Hosts teammates" : "",
-			serving ? "Keeps your phone connected away from home" : data?.computers ? "Runs virtual computers" : "",
 		].filter(Boolean).join(" · ");
+		const tip = [summary, serving ? "Keeps your phone connected away from home" : data?.computers ? "Runs virtual computers" : ""].filter(Boolean).join(" · ");
 		return <Fragment key={identityOf(desk)}>
-			<OpenRow title={name} tag={desk.self ? ComputerWord() : kind && KIND[kind]}
-				glyph={<Glyph state={outdated ? "warn" : offline ? "off" : "on"} label={outdated ? "Needs update" : offline ? "Offline" : "Online"} />}
+			<OpenRow title={name} tip={tip || undefined}
+				glyph={<DeviceMark kind={kind ?? "desktop"} state={outdated ? "warn" : offline ? "off" : "on"} label={outdated ? "Needs update" : offline ? "Offline" : "Online"} />}
 				detail={outdated ? `Update Hotline on ${name}` : offline ? "Offline" : error ? "Couldn’t read its roles" : summary || "Online"}
 				label={`Settings for ${name}`} tone={outdated ? "warn" : error && !offline ? "danger" : undefined} onOpen={() => setSelected(identityOf(desk))} />
 			{id && <PendingMove source={id} list={list} />}
@@ -281,12 +279,9 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 		const activity = working && id !== null && workSeats.has(id);
 		const opens = id !== null && openable(desk) && !desk.self && id !== activeDeskId();
 		return <SettingsPage key={selected} title={name} back={{ label: space, onBack: back }}
-			meta={<>{kind && KIND[kind]} · <span data-tone={live ? "accent" : state === "needsUpdate" ? "warn" : undefined}>{label}</span></>}
-			actions={<>
-				{link && renaming !== desk.key && <TextKey label={`Rename ${name}`} onClick={() => setRenaming(desk.key)}>Rename</TextKey>}
-				{opens && <TextKey label={`Open ${name}`} onClick={() => openOnDesk(id, {})}>Open desk</TextKey>}
-			</>}>
-			{renaming === desk.key && link && <RenameRow initial={link.name} busy={busy} onSave={(next) => void run(() => renameDesk(desk.deskId, desk.key, next))} onCancel={() => setRenaming(null)} />}
+			rename={link ? { label: `Name for ${name}`, maxLength: 40, empty: true, busy, onRename: (next) => void run(() => renameDesk(desk.deskId, desk.key, next)) } : undefined}
+			meta={<>{kind && <>{KIND[kind]} · </>}<span data-tone={live ? "accent" : state === "needsUpdate" ? "warn" : "off"}>{label}</span></>}
+			actions={opens && <TextKey label={`Open ${name}`} onClick={() => openOnDesk(id, {})}>Open desk</TextKey>}>
 			{!live && <section className="set-callout"><Row title={state === "offline" ? `${name} is offline` : `Update Hotline on ${name}`}
 				detail={state === "offline" ? "Settings will be available when it reconnects." : "Install the latest version to manage this desk."} tone="warn" /></section>}
 			{(id && (tags.values[id] || tags.errors[id] || tags.relay === desk.deskId) || across && hosts.snapshot?.local.view.hosted.length) ?
@@ -297,14 +292,16 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 			{working && kind !== "phone" && <Group title="When teammates from other desks work here">
 				<DeskWorkRow key={selected} deskId={identityOf(desk)} on={openable(desk) ? id : null} name={own} kind={kind} state={state} />
 			</Group>}
-			{(activity || !desk.self) && <Group title={desk.self ? "Activity" : "Activity & removal"}>
-				{activity && <><DeskActiveOps on={id} name={own} /><DeskActivityRow on={id} name={own} /></>}
-				{!desk.self && (asking?.key === desk.key && asking.id === desk.deskId ? removal(asking) : choosing === desk.key ? leaving(desk, name) :
-					<Row title={`Remove ${name}`} detail={`Disconnect it from ${space}, or mark it as lost or stolen.`}>
-						<TextKey danger label={`Remove ${name} from ${space}`} onClick={() => { setRefusal(null); setChoosing(desk.key); }}>Remove…</TextKey>
-					</Row>)}
+			{activity && <Group title="Activity">
+				<DeskActiveOps on={id} name={own} /><DeskActivityRow on={id} name={own} />
 			</Group>}
 			{refusal && <Refusal message={refusal} />}
+			{!desk.self && <Group removal label={`Remove ${name}`}>
+				{asking?.key === desk.key && asking.id === desk.deskId ? removal(asking) : choosing === desk.key ? leaving(desk, name) :
+					<Row title={`Remove ${name}`} detail={`Disconnect it from ${space}, or mark it as lost or stolen.`} whole>
+						<TextKey danger label={`Remove ${name} from ${space}`} onClick={() => { setRefusal(null); setChoosing(desk.key); }}>Remove…</TextKey>
+					</Row>}
+			</Group>}
 		</SettingsPage>;
 	}
 	const newest = [...list.log].sort((a, b) => b.ts - a.ts);
@@ -360,7 +357,7 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
  * everywhere. Saved empty, it goes by its own name again. Enter saves, Esc
  * keeps the name it had.
  */
-export function RenameRow({ initial, space = false, busy, onSave, onCancel }: { initial: string; space?: boolean; busy: boolean; onSave(name: string): void; onCancel(): void }) {
+export function RenameRow({ initial, busy, onSave, onCancel }: { initial: string; busy: boolean; onSave(name: string): void; onCancel(): void }) {
 	const [name, setName] = useState(initial);
 	return (
 		<form
@@ -372,8 +369,8 @@ export function RenameRow({ initial, space = false, busy, onSave, onCancel }: { 
 		>
 			<input
 				className="field min-w-0 flex-1"
-				aria-label={space ? "Space name" : `Name for ${initial}`}
-				maxLength={space ? 48 : 40}
+				aria-label={`Name for ${initial}`}
+				maxLength={40}
 				autoComplete="off"
 				spellCheck={false}
 				// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Rename, which wants a name typed next.
@@ -386,7 +383,7 @@ export function RenameRow({ initial, space = false, busy, onSave, onCancel }: { 
 			/>
 			<span className="set-end">
 				<TextKey onClick={onCancel}>Cancel</TextKey>
-				<PrimaryButton type="submit" disabled={busy || (space && !name.trim())}>
+				<PrimaryButton type="submit" disabled={busy}>
 					Save
 				</PrimaryButton>
 			</span>

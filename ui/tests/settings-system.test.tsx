@@ -410,9 +410,9 @@ describe("the desk switcher", () => {
 	test("one key at the rail's head: no eyebrow labels, and with one desk it still names this desk and offers Add a desk", async () => {
 		replaceDesks([LOCAL]);
 		await mount();
-		expect(container.querySelectorAll(".set-switch")).toHaveLength(1);
-		expect(container.querySelector(".set-switch-desk")?.textContent).toBe("This Mac");
-		await act(async () => container.querySelector<HTMLButtonElement>(".set-switch")!.click());
+		expect(container.querySelectorAll(".set-whose")).toHaveLength(1);
+		expect(container.querySelector(".set-whose-desk")?.textContent).toBe("This Mac");
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-whose")!.click());
 		expect(items().map((item) => item.querySelector(".menu-item-text")?.textContent)).toContain("Add a desk…");
 	});
 
@@ -426,10 +426,10 @@ describe("the desk switcher", () => {
 		setActiveDesk(SERVER.id);
 		await mount();
 		// The rail's first group goes by the Space the open desk is in, and is named so for a screen reader.
-		const line = container.querySelector<HTMLButtonElement>(".set-switch")!;
-		expect(line.querySelector(".set-switch-space")?.textContent).toBe("Personal");
-		expect(line.querySelector(".set-switch-desk")?.textContent).toBe("s223265");
-		expect(line.querySelector(".set-switch-desk .desk-dot")?.getAttribute("data-state")).toBe("open");
+		const line = container.querySelector<HTMLButtonElement>(".set-whose")!;
+		expect(line.querySelector(".set-whose-space")?.textContent).toBe("Personal");
+		expect(line.querySelector(".set-whose-desk")?.textContent).toBe("s223265");
+		expect(line.querySelector(".set-whose-desk .desk-dot")?.getAttribute("data-state")).toBe("open");
 		await act(async () => line.click());
 		const rows = items().map((item) => ({
 			name: item.querySelector(".menu-item-text")?.textContent,
@@ -458,7 +458,7 @@ describe("the desk switcher", () => {
 		replaceDesks([LOCAL, SERVER, WAITING, GONE]);
 		setActiveDesk(SERVER.id);
 		await mount();
-		await act(async () => container.querySelector<HTMLButtonElement>(".set-switch")!.click());
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-whose")!.click());
 		const row = items().find((item) => item.querySelector(".menu-item-text")?.textContent === "beastie")!;
 		expect(row.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("notAdmitted");
 		expect(row.querySelector(".menu-shortcut")?.textContent).toBe("waiting");
@@ -469,11 +469,11 @@ describe("the desk switcher", () => {
 		await inOneSpace();
 		setActiveDesk(SERVER.id);
 		await mount("general");
-		const general = container.querySelector(".set-switch-desk")?.textContent;
+		const general = container.querySelector(".set-whose-desk")?.textContent;
 		await mount("remote");
-		expect(container.querySelector(".set-switch-desk")?.textContent).toBe(general);
+		expect(container.querySelector(".set-whose-desk")?.textContent).toBe(general);
 		setActiveDesk(LOCAL.id);
 		await mount("remote");
-		expect(container.querySelector(".set-switch-desk")?.textContent).toBe("This Mac");
+		expect(container.querySelector(".set-whose-desk")?.textContent).toBe("This Mac");
 	});
 });

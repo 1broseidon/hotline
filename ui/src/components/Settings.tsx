@@ -299,18 +299,18 @@ function RailSwitch({
 	const line = here ? lineFor(here) : "";
 	return (
 		<div className="set-rail-head">
-			<MenuButton entries={entries} align="start" className="set-switch" label={`Space and desk: ${spaceName}, ${line}`} title="Switch Space or desk">
-				<b className="set-switch-tile" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
-				<span className="set-switch-words">
-					<span className="set-switch-space">{spaceName}</span>
+			<MenuButton entries={entries} align="start" className="set-whose" label={`Space and desk: ${spaceName}, ${line}`} title="Switch Space or desk">
+				<b className="set-whose-tile" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
+				<span className="set-whose-words">
+					<span className="set-whose-space">{spaceName}</span>
 					{here && (
-						<span className="set-switch-desk">
+						<span className="set-whose-desk">
 							<span className="desk-dot" data-state={deskState(here)} aria-hidden="true" />
 							<span className="desk-switch-name">{line}</span>
 						</span>
 					)}
 				</span>
-				<UpDownIcon className="set-switch-chevron" />
+				<UpDownIcon className="set-whose-chevron" />
 			</MenuButton>
 		</div>
 	);

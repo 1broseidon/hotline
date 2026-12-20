@@ -1121,7 +1121,7 @@
 	.set-rail-head {
 		padding: 0 8px 12px;
 	}
-	.set-switch {
+	.set-whose {
 		display: flex;
 		width: 100%;
 		min-height: 48px;
@@ -1133,22 +1133,22 @@
 		color: var(--ink);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.set-switch:hover {
+	.set-whose:hover {
 		background: var(--fill-hover);
 	}
-	.set-switch[aria-expanded="true"],
-	.set-switch:active {
+	.set-whose[aria-expanded="true"],
+	.set-whose:active {
 		background: var(--fill-active);
 	}
 	/* From the keyboard: the key's wash and a ring in the accent, so the
 	 * rail's one menu is found by Tab as plainly as by the pointer. */
-	:root:not([data-input="pointer"]) .set-switch:focus-visible {
+	:root:not([data-input="pointer"]) .set-whose:focus-visible {
 		outline: 2px solid color-mix(in oklab, var(--accent) 70%, transparent);
 		outline-offset: 0;
 		background: var(--fill-hover);
 	}
 	/* The Space's tile: its initial, its left edge on the glyphs' below. */
-	.set-switch-tile {
+	.set-whose-tile {
 		display: grid;
 		width: 28px;
 		height: 28px;
@@ -1161,13 +1161,13 @@
 		font-weight: 600;
 		color: var(--accent-ink);
 	}
-	.set-switch-words {
+	.set-whose-words {
 		display: flex;
 		min-width: 0;
 		flex: 1;
 		flex-direction: column;
 	}
-	.set-switch-space {
+	.set-whose-space {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -1176,7 +1176,7 @@
 		font-weight: 600;
 		color: var(--ink);
 	}
-	.set-switch-desk {
+	.set-whose-desk {
 		display: flex;
 		min-width: 0;
 		align-items: center;
@@ -1185,18 +1185,18 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
-	.set-switch-desk > .desk-dot {
+	.set-whose-desk > .desk-dot {
 		width: 6px;
 		height: 6px;
 		flex-shrink: 0;
 	}
-	.set-switch-desk > .desk-switch-name {
+	.set-whose-desk > .desk-switch-name {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.set-switch-chevron {
+	.set-whose-chevron {
 		width: 14px;
 		height: 14px;
 		flex-shrink: 0;

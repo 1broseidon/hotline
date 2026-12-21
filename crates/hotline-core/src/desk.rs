@@ -348,6 +348,12 @@ impl Desk {
     ) -> io::Result<Desk> {
         install_crypto_provider();
         let log = Log::open(root);
+        // A restored desk in a Space reads the Space's values before
+        // anything else reads the room: a backup carries the room's copy of
+        // them, never the member list they come from.
+        if let Err(error) = crate::remote::space_settings::rebuild_room_copy(&log) {
+            eprintln!("[space] this desk's copy of its Space's settings was not rebuilt: {error}");
+        }
         log.migrate_backend_id()?;
         log.migrate_grok_build()?;
         // A desk from before the lead, with one teammate, gets that one as

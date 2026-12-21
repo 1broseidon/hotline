@@ -122,7 +122,15 @@ impl World {
                 subject: subject.clone(),
                 signer: signer.subject.id.clone(),
                 seq,
-                ts: 2,
+                // A Space setting's counter never runs past the time it was
+                // signed at; every other record keeps the old fixed stamp.
+                ts: if record_type == SpaceMemberType::Setting
+                    && SpaceSetting::named(&subject.id).is_some()
+                {
+                    SIGNED_AT
+                } else {
+                    2
+                },
                 ext,
                 sig: String::new(),
             },
@@ -860,6 +868,30 @@ fn a_full_space_admits_no_more_and_a_full_list_still_takes_a_removal() {
     let members = members(&log, &verify).unwrap().unwrap();
     assert_eq!(names(&members.devices), [] as [&str; 0]);
     assert_eq!(members.records().len(), RECORDS_MAX + 1);
+
+    // A2/A4: the settings the Space keeps have room of their own, so a
+    // list full of admissions and settings still takes a change of name.
+    let name = SpaceMemberSubject {
+        id: SpaceSetting::PersonName.key().into(),
+        key: String::new(),
+        sign_key: None,
+        name: None,
+        reach: None,
+        kind: None,
+    };
+    let (_, renamed) = world.sign(
+        &world.founder,
+        SpaceMemberType::Setting,
+        &name,
+        1,
+        json!({"value": "Sam"}),
+    );
+    let change = merge(&log, me, vec![renamed], &verify).unwrap();
+    assert!(change.stored && !change.full, "{change:?}");
+    assert_eq!(
+        super::members(&log, &verify).unwrap().unwrap().settings[&SpaceSetting::PersonName],
+        Some(json!("Sam"))
+    );
 }
 
 /// Security review of the diff, B3: a desktop member signs a full quota of
@@ -972,4 +1004,590 @@ fn leaving_a_list_only_this_desk_was_ever_in_drops_its_root() {
     .unwrap();
     assert_eq!(names(&change.desks), ["mini", "studio"]);
     assert_eq!(members(&log, &verify).unwrap().unwrap().root(), world.root);
+}
+
+impl World {
+    /// `signer`'s change to the Space setting `setting`: `value`, or the
+    /// setting cleared.
+    fn set(
+        &self,
+        signer: &Desk,
+        setting: SpaceSetting,
+        seq: u64,
+        value: Option<Value>,
+    ) -> (String, SpaceMemberRecord) {
+        let subject = SpaceMemberSubject {
+            id: setting.key().into(),
+            key: String::new(),
+            sign_key: None,
+            name: None,
+            reach: None,
+            kind: None,
+        };
+        let ext = value.map_or_else(|| json!({}), |value| json!({ "value": value }));
+        self.sign(signer, SpaceMemberType::Setting, &subject, seq, ext)
+    }
+}
+
+/// When the tests' Space setting records say they were signed, in
+/// milliseconds: in the past, and far above any counter they carry.
+const SIGNED_AT: i64 = 1_700_000_000_000;
+
+fn held(members: &Members, setting: SpaceSetting) -> Option<Option<Value>> {
+    members.settings.get(&setting).cloned()
+}
+
+/// B1, B6, B7: every order the changes arrive in reaches one value for each
+/// setting. Two desks that changed one setting apart settle on one of their
+/// values, never a default; two that changed different settings apart keep
+/// both; a clear is a change like any other.
+#[test]
+fn space_settings_reach_one_value_in_every_order_and_a_tie_picks_a_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("studio"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (_, studio_name) = world.set(
+        &world.founder,
+        SpaceSetting::PersonName,
+        1,
+        Some(json!("Sam")),
+    );
+    let (_, mini_name) = world.set(&mini, SpaceSetting::PersonName, 1, Some(json!("Samantha")));
+    let (_, mini_accent) = world.set(&mini, SpaceSetting::Accent, 1, Some(json!("teal")));
+    let (_, studio_hours) = world.set(
+        &world.founder,
+        SpaceSetting::ChapterIdleHours,
+        1,
+        Some(json!(4)),
+    );
+    let (_, mini_clears) = world.set(&mini, SpaceSetting::ChapterIdleHours, 2, None);
+    let records = [
+        mini_in,
+        studio_name,
+        mini_name,
+        mini_accent,
+        studio_hours,
+        mini_clears,
+    ];
+
+    let mut seen = BTreeSet::new();
+    let mut values = BTreeSet::new();
+    for (round, order) in permutations(&[0, 1, 2, 3, 4, 5])
+        .into_iter()
+        .enumerate()
+        .step_by(7)
+    {
+        let log = desk_log(dir.path(), &format!("desk-{round}"), &space);
+        found(&log, &root, &verify).unwrap();
+        loop {
+            let mut stored = false;
+            for index in &order {
+                let change = merge(
+                    &log,
+                    world.founder.key(),
+                    vec![records[*index].clone()],
+                    &verify,
+                )
+                .unwrap();
+                stored |= change.stored;
+            }
+            if !stored {
+                break;
+            }
+        }
+        let members = members(&log, &verify).unwrap().unwrap();
+        let name = held(&members, SpaceSetting::PersonName).unwrap().unwrap();
+        assert!(name == json!("Sam") || name == json!("Samantha"), "{name}");
+        assert_eq!(
+            held(&members, SpaceSetting::Accent),
+            Some(Some(json!("teal")))
+        );
+        assert_eq!(held(&members, SpaceSetting::ChapterIdleHours), Some(None));
+        assert_eq!(held(&members, SpaceSetting::InboxKeepDays), None);
+        values.insert(name.to_string());
+        seen.insert(digest(&log).unwrap());
+        let mut ordered = vec![root.clone()];
+        ordered.extend(order.iter().map(|index| records[*index].clone()));
+        assert_eq!(world.evaluate(&ordered), members, "{order:?}");
+    }
+    assert_eq!(seen.len(), 1, "every desk holds the same records");
+    assert_eq!(values.len(), 1, "the tie went the same way on every desk");
+}
+
+/// B11: a setting changed again and again keeps one record a desk, so the
+/// list does not grow with changes, and the replaced record leaves the
+/// stream; a desk that hears only the last change holds what one that
+/// heard every change does.
+#[test]
+fn a_desks_later_change_replaces_its_earlier_record_and_the_list_does_not_grow() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("studio"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let every = desk_log(dir.path(), "every", &space);
+    let last = desk_log(dir.path(), "last", &space);
+    found(&every, &root, &verify).unwrap();
+    found(&last, &root, &verify).unwrap();
+    let mut newest = None;
+    for seq in 1..=20 {
+        let accent = ACCENT_NAMES[usize::try_from(seq).unwrap() % ACCENT_NAMES.len()];
+        let (_, change) = world.set(
+            &world.founder,
+            SpaceSetting::Accent,
+            seq,
+            Some(json!(accent)),
+        );
+        merge(&every, world.founder.key(), vec![change.clone()], &verify).unwrap();
+        newest = Some(change);
+    }
+    merge(&last, world.founder.key(), vec![newest.unwrap()], &verify).unwrap();
+    let members = members(&every, &verify).unwrap().unwrap();
+    assert_eq!(members.records().len(), 2, "the root and the newest change");
+    assert_eq!(members.next_seq(SpaceSetting::Accent.key()), Some(21));
+    assert_eq!(digest(&every), digest(&last));
+    // An older change sent again is not taken back.
+    let (_, stale) = world.set(&world.founder, SpaceSetting::Accent, 3, Some(json!("rose")));
+    let change = merge(&every, world.founder.key(), vec![stale], &verify).unwrap();
+    assert!(!change.stored);
+    assert_eq!(digest(&every), digest(&last));
+    // A change is not history of who is in the Space.
+    assert!(
+        members
+            .log()
+            .iter()
+            .all(|entry| entry.record_type != SpaceMemberType::Setting)
+    );
+}
+const ACCENT_NAMES: [&str; 6] = crate::room::ACCENTS;
+
+/// A desk removed keeps the values it set while its removal keeps what it
+/// signed: nothing it signs afterwards, at any counter, sets a value or
+/// takes the kept one out, whichever a desk heard first, the removal or the
+/// later change. A desk removed as compromised takes its values with it,
+/// and the Space falls back to the newest value a desk still in it set.
+#[test]
+fn a_removed_desks_settings_stand_while_kept_and_a_compromised_desks_fall_back() {
+    let (world, root) = World::new(SPACE);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (_, first) = world.set(
+        &world.founder,
+        SpaceSetting::InboxKeepDays,
+        1,
+        Some(json!(90)),
+    );
+    let (mini_set_id, mini_set) =
+        world.set(&mini, SpaceSetting::InboxKeepDays, 2, Some(json!(365)));
+    let base = vec![root, mini_in, first, mini_set];
+    assert_eq!(
+        held(&world.evaluate(&base), SpaceSetting::InboxKeepDays),
+        Some(Some(json!(365)))
+    );
+    let (_, kept) = world.remove(&world.founder, &mini, &[mini_set_id]);
+    let mut removed = base;
+    removed.push(kept);
+    assert_eq!(
+        held(&world.evaluate(&removed), SpaceSetting::InboxKeepDays),
+        Some(Some(json!(365)))
+    );
+    for seq in [3, 9_000] {
+        let (_, after) = world.set(&mini, SpaceSetting::InboxKeepDays, seq, Some(json!(1)));
+        let (_, cleared) = world.set(&mini, SpaceSetting::InboxKeepDays, seq + 1, None);
+        let mut later = removed.clone();
+        later.extend([after, cleared]);
+        let members = world.evaluate(&later);
+        assert_eq!(
+            held(&members, SpaceSetting::InboxKeepDays),
+            Some(Some(json!(365))),
+            "a removed desk neither sets a value nor takes out the kept one ({seq})"
+        );
+    }
+
+    // On real desks, heard in either order, the same records and value: the
+    // desk that heard the later change first lets the kept record go, and
+    // takes it back with the remover's list, whose removal names it.
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("studio"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (_, studio_set) = world.set(
+        &world.founder,
+        SpaceSetting::InboxKeepDays,
+        1,
+        Some(json!(90)),
+    );
+    let (mini_set_id, mini_set) =
+        world.set(&mini, SpaceSetting::InboxKeepDays, 2, Some(json!(365)));
+    let (_, kept) = world.remove(&world.founder, &mini, &[mini_set_id]);
+    let (_, after) = world.set(&mini, SpaceSetting::InboxKeepDays, 3, Some(json!(1)));
+    // What the remover sends: everything it holds, the kept record among it.
+    let remover = vec![mini_in.clone(), studio_set.clone(), mini_set.clone(), kept];
+    let mut digests = BTreeSet::new();
+    for name in ["removal-first", "change-first", "one-batch"] {
+        let log = desk_log(dir.path(), name, &space);
+        found(&log, &root, &verify).unwrap();
+        let me = world.founder.key();
+        match name {
+            "removal-first" => {
+                merge(&log, me, remover.clone(), &verify).unwrap();
+                merge(&log, me, vec![after.clone()], &verify).unwrap();
+            }
+            "change-first" => {
+                for record in [&mini_in, &studio_set, &mini_set, &after] {
+                    merge(&log, me, vec![record.clone()], &verify).unwrap();
+                }
+                let list = super::members(&log, &verify).unwrap().unwrap();
+                assert_eq!(
+                    held(&list, SpaceSetting::InboxKeepDays),
+                    Some(Some(json!(1))),
+                    "before the removal, mini's later change stands"
+                );
+                merge(&log, me, remover.clone(), &verify).unwrap();
+            }
+            _ => {
+                let mut all = remover.clone();
+                all.push(after.clone());
+                merge(&log, me, all, &verify).unwrap();
+            }
+        }
+        let members = super::members(&log, &verify).unwrap().unwrap();
+        assert_eq!(
+            held(&members, SpaceSetting::InboxKeepDays),
+            Some(Some(json!(365))),
+            "{name}"
+        );
+        digests.insert(digest(&log).unwrap());
+    }
+    assert_eq!(digests.len(), 1, "every order holds the same records");
+
+    let (world, root) = World::new(SPACE);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (_, first) = world.set(
+        &world.founder,
+        SpaceSetting::PersonName,
+        1,
+        Some(json!("Sam")),
+    );
+    let (_, mini_set) = world.set(&mini, SpaceSetting::PersonName, 2, Some(json!("Al")));
+    let base = vec![root, mini_in, first, mini_set];
+    let (_, compromised) = world.remove(&world.founder, &mini, &[]);
+    let mut gone = base;
+    gone.push(compromised);
+    assert_eq!(
+        held(&world.evaluate(&gone), SpaceSetting::PersonName),
+        Some(Some(json!("Sam")))
+    );
+}
+
+/// A Space setting's record is its value as the setting's own check writes
+/// it, and nothing else; the Space's name is never cleared; and a server
+/// signs only the four settings that are a server's to change (A1).
+#[test]
+fn a_space_settings_record_holds_one_checked_value_and_its_signer_is_by_kind() {
+    let (world, root) = World::new(SPACE);
+    let (server, server_in) = world.admit(&world.founder, "srv", Server);
+    let only =
+        |record: SpaceMemberRecord| world.evaluate(&[root.clone(), server_in.clone(), record]);
+    let refused = |members: Members| members.records().len() == 2;
+    for (setting, value) in [
+        (SpaceSetting::Accent, json!("purple")),
+        (SpaceSetting::PersonName, json!(" Sam ")),
+        (SpaceSetting::ChapterIdleHours, json!(337)),
+        (SpaceSetting::InboxKeepDays, json!("off")),
+        (SpaceSetting::Name, json!("Two  spaces")),
+        (SpaceSetting::Name, json!("")),
+    ] {
+        let (_, record) = world.set(&world.founder, setting, 1, Some(value.clone()));
+        assert!(refused(only(record)), "{setting:?} {value}");
+    }
+    let (_, unnamed) = world.set(&world.founder, SpaceSetting::Name, 1, None);
+    assert!(refused(only(unnamed)), "the Space's name is never cleared");
+    let (_, zero) = world.set(&world.founder, SpaceSetting::Accent, 0, Some(json!("teal")));
+    assert!(refused(only(zero)), "a change counts from one");
+    let mut extra = world
+        .set(&world.founder, SpaceSetting::Accent, 1, Some(json!("teal")))
+        .1;
+    extra.ext.insert("on".into(), true.into());
+    let (_, extra) = signed(extra, world.founder.subject.sign_key.as_deref().unwrap());
+    assert!(refused(only(extra)), "nothing rides along");
+
+    for (setting, value) in [
+        (SpaceSetting::Name, json!("Home")),
+        (SpaceSetting::PersonName, json!("Sam")),
+        (SpaceSetting::Accent, json!("teal")),
+        (SpaceSetting::ChapterIdleHours, json!(4)),
+    ] {
+        assert!(setting.server_signs());
+        let (_, by_server) = world.set(&server, setting, 1, Some(value.clone()));
+        let members = only(by_server);
+        assert_eq!(held(&members, setting), Some(Some(value)), "{setting:?}");
+    }
+    // The three that are a desktop's: a server's record of one, its value
+    // or its clearing, is no record at all.
+    for setting in [
+        SpaceSetting::InboxKeepDays,
+        SpaceSetting::ArchiveAfterDays,
+        SpaceSetting::QuietTurnsPerHour,
+    ] {
+        assert!(!setting.server_signs());
+        let value = crate::room::normalize_setting(setting.key(), &json!(1)).unwrap();
+        let (_, set) = world.set(&server, setting, 1, Some(value));
+        assert!(refused(only(set)), "{setting:?}");
+        let (_, cleared) = world.set(&server, setting, 1, None);
+        assert!(refused(only(cleared)), "{setting:?} cleared");
+    }
+    // Nor does one win a fold against a desktop's, however high it counts.
+    let (_, desktop) = world.set(
+        &world.founder,
+        SpaceSetting::QuietTurnsPerHour,
+        1,
+        Some(json!(20)),
+    );
+    let (_, server_high) = world.set(
+        &server,
+        SpaceSetting::QuietTurnsPerHour,
+        9,
+        Some(json!(1000)),
+    );
+    let members = world.evaluate(&[root.clone(), server_in.clone(), desktop, server_high]);
+    assert_eq!(
+        held(&members, SpaceSetting::QuietTurnsPerHour),
+        Some(Some(json!(20)))
+    );
+    assert_eq!(members.records().len(), 3);
+    // A server still signs no other setting.
+    let off = world.comms(&server, 1, false);
+    assert!(refused(only(off)));
+}
+
+/// A4, Shield item 4: a Space setting's counter is bounded by time, never
+/// by what the desk it is handed to happens to hold, so catching up is
+/// taking the newest record. A desk that was on for every change, one that
+/// was off and hears only the compacted newest, one that joins late, and
+/// one that hears the changes split or in one batch all take the same
+/// winner and hold the same records. A counter past the time its record
+/// says it was signed is no record, one ahead of this desk's clock waits
+/// for a later sync, and no counter can pass the largest a reader holds.
+#[test]
+fn a_space_setting_counter_is_bounded_by_time_and_every_desk_catches_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("studio"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (gone, gone_in) = world.admit(&world.founder, "gone", Desktop);
+    let me = world.founder.key();
+    let accent = |desk: &Desk, seq: u64, value: &str| {
+        world
+            .set(desk, SpaceSetting::Accent, seq, Some(json!(value)))
+            .1
+    };
+    // Counters that leap: one desk counts one past what it holds, another
+    // far past it, as a member trying to leave a value nobody outranks
+    // would, but never past the time it signed at.
+    let changes = vec![
+        accent(&world.founder, 1, "teal"),
+        accent(&mini, 2, "rose"),
+        accent(&world.founder, 1_000_000, "iris"),
+        accent(&mini, 1_000_000_000_000, "teal"),
+        accent(&gone, 1_500_000_000_000, "rose"),
+    ];
+    let (_, removal) = world.remove(&world.founder, &gone, &[]);
+    let admissions = vec![mini_in, gone_in];
+    let mut digests = BTreeSet::new();
+    let mut winners = BTreeSet::new();
+    for name in ["on", "off", "late", "one-batch", "removal-first"] {
+        let log = desk_log(dir.path(), name, &space);
+        found(&log, &root, &verify).unwrap();
+        match name {
+            // On for every change, one sync each.
+            "on" => {
+                merge(&log, me, admissions.clone(), &verify).unwrap();
+                for change in &changes {
+                    merge(&log, me, vec![change.clone()], &verify).unwrap();
+                }
+                merge(&log, me, vec![removal.clone()], &verify).unwrap();
+            }
+            // Off from the first change: it hears only what an on desk
+            // still holds, the compacted newest.
+            "off" => {
+                merge(&log, me, admissions.clone(), &verify).unwrap();
+                merge(&log, me, vec![changes[0].clone()], &verify).unwrap();
+                let on = desk_log(dir.path(), "on", &space);
+                let held = super::members(&on, &verify).unwrap().unwrap();
+                merge(&log, me, held.records(), &verify).unwrap();
+            }
+            // Joins after it all, from the same compacted list.
+            "late" => {
+                let on = desk_log(dir.path(), "on", &space);
+                let held = super::members(&on, &verify).unwrap().unwrap();
+                merge(&log, me, held.records(), &verify).unwrap();
+            }
+            "one-batch" => {
+                let mut all = admissions.clone();
+                all.extend(changes.iter().cloned());
+                all.push(removal.clone());
+                merge(&log, me, all, &verify).unwrap();
+            }
+            _ => {
+                let mut first = admissions.clone();
+                first.push(removal.clone());
+                merge(&log, me, first, &verify).unwrap();
+                for change in changes.iter().rev() {
+                    merge(&log, me, vec![change.clone()], &verify).unwrap();
+                }
+            }
+        }
+        let members = super::members(&log, &verify).unwrap().unwrap();
+        winners.insert(format!("{:?}", held(&members, SpaceSetting::Accent)));
+        assert_eq!(
+            held(&members, SpaceSetting::Accent),
+            Some(Some(json!("teal"))),
+            "{name}: mini's leap wins; the removed desk's sets nothing"
+        );
+        digests.insert(digest(&log).unwrap());
+        // The next change counts past the winner and is in time.
+        let next = members.next_seq(SpaceSetting::Accent.key()).unwrap();
+        assert_eq!(next, 1_000_000_000_001, "{name}");
+        assert!(space_seq_in_time(next, now()));
+    }
+    assert_eq!(winners.len(), 1);
+    assert_eq!(digests.len(), 1, "every desk holds the same records");
+
+    let log = desk_log(dir.path(), "clock", &space);
+    found(&log, &root, &verify).unwrap();
+    // A counter past its own signing time is no record on any desk.
+    let mut early = world
+        .set(&world.founder, SpaceSetting::Accent, 1, Some(json!("teal")))
+        .1;
+    early.seq = u64::try_from(SIGNED_AT).unwrap() + 1;
+    let (_, early) = signed(early, world.founder.subject.sign_key.as_deref().unwrap());
+    let change = merge(&log, me, vec![early], &verify).unwrap();
+    assert!(!change.stored, "{change:?}");
+    // One signed ahead of this desk's clock waits: refused now, and taken
+    // by a later sync once the clock has reached it (not modelled here:
+    // it is the same record, judged by the same rule).
+    let ahead = now() + i64::try_from(SPACE_SETTING_AHEAD_MS).unwrap() + 60_000;
+    let mut future = world
+        .set(&world.founder, SpaceSetting::Accent, 1, Some(json!("rose")))
+        .1;
+    future.ts = ahead;
+    future.seq = u64::try_from(ahead).unwrap();
+    let (_, future) = signed(future, world.founder.subject.sign_key.as_deref().unwrap());
+    let change = merge(&log, me, vec![future], &verify).unwrap();
+    assert!(!change.stored && change.dropped == 1, "{change:?}");
+    let within = now() + 1_000;
+    let mut soon = world
+        .set(&world.founder, SpaceSetting::Accent, 1, Some(json!("iris")))
+        .1;
+    soon.ts = within;
+    soon.seq = u64::try_from(within).unwrap();
+    let (_, soon) = signed(soon, world.founder.subject.sign_key.as_deref().unwrap());
+    let change = merge(&log, me, vec![soon], &verify).unwrap();
+    assert!(change.stored, "within the window is taken: {change:?}");
+    // Past the largest counter a reader holds exactly is no record.
+    let mut over = world
+        .set(&world.founder, SpaceSetting::Accent, 1, Some(json!("teal")))
+        .1;
+    over.seq = SEQ_MAX + 1;
+    over.ts = i64::MAX;
+    let (_, over) = signed(over, world.founder.subject.sign_key.as_deref().unwrap());
+    assert_eq!(world.evaluate(&[root, over]).records().len(), 1);
+}
+
+/// A4: the settings' room is the desks in the Space now, one record a
+/// setting each. A full Space fills it, a desk's newer change replaces its
+/// own, and a desk removed leaves room for the desk that takes its place,
+/// though its own records stay.
+#[test]
+fn the_settings_room_counts_the_desks_in_the_space_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Log::open(dir.path().join("studio"));
+    let space = spaces::ensure(&log).unwrap();
+    let (world, root) = World::new(&space.id);
+    found(&log, &root, &verify).unwrap();
+    let me = world.founder.key();
+    let mut desks = vec![world.founder.clone()];
+    let mut admissions = Vec::new();
+    for index in 1..DESKS_MAX {
+        let (desk, record) = world.admit(&world.founder, &format!("desk-{index}"), Desktop);
+        desks.push(desk);
+        admissions.push(record);
+    }
+    merge(&log, me, admissions, &verify).unwrap();
+    let value = |setting: SpaceSetting| match setting {
+        SpaceSetting::Name => json!("Home"),
+        SpaceSetting::PersonName => json!("Sam"),
+        SpaceSetting::Accent => json!("teal"),
+        _ => crate::room::normalize_setting(setting.key(), &json!(5)).unwrap(),
+    };
+    let every: Vec<_> = desks
+        .iter()
+        .flat_map(|desk| {
+            SpaceSetting::ALL
+                .into_iter()
+                .map(|setting| world.set(desk, setting, 1, Some(value(setting))).1)
+        })
+        .collect();
+    assert_eq!(every.len(), SPACE_SETTING_RECORDS_MAX);
+    let change = merge(&log, me, every, &verify).unwrap();
+    assert!(change.stored && !change.full, "{change:?}");
+    let (_, one_more) = world.set(&desks[1], SpaceSetting::Accent, 2, Some(json!("rose")));
+    let change = merge(&log, me, vec![one_more], &verify).unwrap();
+    assert!(
+        change.stored,
+        "a desk's newer change replaces its own: {change:?}"
+    );
+
+    let (_, gone) = world.remove(&world.founder, &desks[2], &[]);
+    let (late, late_in) = world.admit(&world.founder, "late", Desktop);
+    merge(&log, me, vec![gone, late_in], &verify).unwrap();
+    let (_, from_late) = world.set(&late, SpaceSetting::Accent, 3, Some(json!("iris")));
+    let change = merge(&log, me, vec![from_late], &verify).unwrap();
+    assert!(change.stored && !change.full, "{change:?}");
+    let members = super::members(&log, &verify).unwrap().unwrap();
+    assert_eq!(members.settings[&SpaceSetting::Accent], Some(json!("iris")));
+}
+
+/// Shield round 3, item 5: a change made for a seat of another device is
+/// judged by the list it is committed into, read under the lock it is
+/// written under, so a device the Space lets go after the seat's first
+/// check and before the commit changes nothing; with the device still
+/// held, the same change is taken.
+#[test]
+fn a_change_checked_at_commit_is_judged_by_the_list_it_is_committed_into() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("studio"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let me = world.founder.key();
+    let (phone, phone_in) = world.admit(&world.founder, "phone", Phone);
+    let phone_key = phone.subject.key.clone();
+    let holds_phone = |members: &Members| {
+        members
+            .trusts(&phone_key)
+            .map(|_| ())
+            .ok_or_else(|| "The Space let that device go.".to_string())
+    };
+    let (_, change) = world.set(&world.founder, SpaceSetting::Accent, 1, Some(json!("teal")));
+
+    let revoked = desk_log(dir.path(), "revoked", &space);
+    found(&revoked, &root, &verify).unwrap();
+    merge(&revoked, me, vec![phone_in.clone()], &verify).unwrap();
+    // The seat was checked here, while the phone was held; then the phone
+    // is let go, before the seat's change is committed.
+    assert!(holds_phone(&super::members(&revoked, &verify).unwrap().unwrap()).is_ok());
+    let (_, removal) = world.remove(&world.founder, &phone, &[]);
+    merge(&revoked, me, vec![removal], &verify).unwrap();
+    let refused = merge_if(&revoked, me, vec![change.clone()], &verify, &holds_phone);
+    assert_eq!(refused.unwrap_err(), "The Space let that device go.");
+    let members = super::members(&revoked, &verify).unwrap().unwrap();
+    assert_eq!(
+        held(&members, SpaceSetting::Accent),
+        None,
+        "nothing was signed in"
+    );
+
+    let held_log = desk_log(dir.path(), "held", &space);
+    found(&held_log, &root, &verify).unwrap();
+    merge(&held_log, me, vec![phone_in], &verify).unwrap();
+    let taken = merge_if(&held_log, me, vec![change], &verify, &holds_phone).unwrap();
+    assert!(taken.stored);
 }

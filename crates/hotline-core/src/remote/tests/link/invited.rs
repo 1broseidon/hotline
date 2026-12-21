@@ -520,7 +520,7 @@ async fn either_side_dials_and_only_the_recorded_key_is_let_in() {
         };
         assert!(matches!(
             client::Client::new(to.store.clone())
-                .link(&there, &stranger, from_id, 53)
+                .link(&there, &stranger, from_id, crate::remote::floor::GENERATION)
                 .await,
             Err(client::OpenError::Revoked)
         ));
@@ -553,7 +553,12 @@ async fn unconfirmed_link_dials_nothing_and_lists_no_teammates() {
     };
     assert!(matches!(
         client::Client::new(laptop.store.clone())
-            .link(&there, &private, &laptop.remote.status_desktop_id(), 53)
+            .link(
+                &there,
+                &private,
+                &laptop.remote.status_desktop_id(),
+                crate::remote::floor::GENERATION
+            )
             .await,
         Err(client::OpenError::Unconfirmed)
     ));
@@ -780,7 +785,14 @@ async fn relay_only_links_require_a_live_visit_from_claim_to_roster() {
     assert!(client.open(&target, None).await.is_ok());
     let (private, _) = laptop.remote.noise_keys().unwrap();
     assert!(matches!(
-        client.link(&target, &private, &kept.desk_id, 53).await,
+        client
+            .link(
+                &target,
+                &private,
+                &kept.desk_id,
+                crate::remote::floor::GENERATION
+            )
+            .await,
         Err(client::OpenError::Unreachable(_))
     ));
 }

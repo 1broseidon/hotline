@@ -113,6 +113,46 @@ async fn voice_is_owner_only_through_the_real_handler() {
         .await;
         assert_eq!(allowed["ok"], true, "{allowed}");
     }
+    // Shield round 3, item 5: a yes on a call is the yes of the seat the
+    // call took as its owner's. The desk's own start binds the desk's own
+    // writer; a start of that call from another device is refused by the
+    // owner check and binds nothing; a call no seat bound is no one's.
+    {
+        use crate::remote::space_settings::{Writer, call_writer};
+        let owned = uuid::Uuid::new_v4().to_string();
+        let started = remote_control_answer(
+            Seat::Desk,
+            &room,
+            &desk.log,
+            &desk.parts(),
+            json!({"id":7,"cmd":"voice.call_start","params":{"callId":owned,"inputMode":"text"}}),
+        )
+        .await;
+        assert_eq!(started["ok"], true, "{started}");
+        assert!(matches!(call_writer(&owned), Writer::Here));
+        let duplicate = super::remote_control_answer_from(
+            Seat::Owner,
+            "another-phone",
+            &room,
+            &desk.log,
+            &desk.parts(),
+            json!({"id":8,"cmd":"voice.call_start","params":{"callId":owned,"inputMode":"text"}}),
+        )
+        .await;
+        assert_eq!(duplicate["ok"], false, "{duplicate}");
+        assert_eq!(
+            duplicate["error"],
+            "Only the device that started this call can resume it."
+        );
+        assert!(
+            matches!(call_writer(&owned), Writer::Here),
+            "the refused start did not take the call's writer"
+        );
+        assert!(matches!(
+            call_writer("a-call-nobody-started"),
+            Writer::Seat(None)
+        ));
+    }
     for seat in [Seat::Desk, Seat::Owner] {
         let text_call = uuid::Uuid::new_v4().to_string();
         let started = remote_control_answer(seat, &room, &desk.log, &desk.parts(),

@@ -754,3 +754,49 @@ fn archiving_is_an_additive_stamp_on_a_teammate_and_two_commands() {
         assert_eq!(serde_json::from_value::<Command>(frame).unwrap(), command);
     }
 }
+
+/// A refusal's `code` is spelt on the wire as the type says, so the window
+/// reads it by type and never by the sentence beside it.
+#[test]
+fn a_refusal_code_is_spelt_as_its_type() {
+    for code in [
+        RefusalCode::Forbidden,
+        RefusalCode::UnknownTeammate,
+        RefusalCode::Unreadable,
+        RefusalCode::Rule,
+    ] {
+        assert_eq!(serde_json::to_value(code).unwrap(), code.code());
+        assert_eq!(
+            serde_json::from_value::<RefusalCode>(json!(code.code())).unwrap(),
+            code
+        );
+    }
+}
+
+/// The window and the phone read which settings a Space keeps from this one
+/// type; each key is spelt on the wire as the room and a record spell it.
+#[test]
+fn a_space_setting_is_spelt_as_its_room_key() {
+    for setting in SpaceSetting::ALL {
+        assert_eq!(serde_json::to_value(setting).unwrap(), setting.key());
+        assert_eq!(SpaceSetting::named(setting.key()), Some(setting));
+    }
+    assert_eq!(SpaceSetting::named("defaultModelId"), None);
+    // Each desk fetches link previews or not by its own choice.
+    assert_eq!(SpaceSetting::named("linkPreviews"), None);
+    // What the window is told a server may change is what a server signs.
+    let servers: Vec<SpaceSetting> = [
+        ServerSpaceSetting::Name,
+        ServerSpaceSetting::PersonName,
+        ServerSpaceSetting::Accent,
+        ServerSpaceSetting::ChapterIdleHours,
+    ]
+    .into_iter()
+    .map(|setting| serde_json::from_value(serde_json::to_value(setting).unwrap()).unwrap())
+    .collect();
+    let signed: Vec<SpaceSetting> = SpaceSetting::ALL
+        .into_iter()
+        .filter(|setting| setting.server_signs())
+        .collect();
+    assert_eq!(servers, signed);
+}

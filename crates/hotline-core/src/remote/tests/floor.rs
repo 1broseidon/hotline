@@ -22,10 +22,10 @@ async fn a_053_window_does_not_pair_with_an_older_desk() {
     assert!(h.remote.pairing_open());
 
     // A 0.53 desk's invitation says its generation, and is claimed.
-    h.remote.speak_as(53);
+    h.remote.speak_as(crate::remote::floor::GENERATION);
     let invitation = h.remote.pairing_v2(DeviceRole::Owner).unwrap();
     let payload = PairingPayload::from_link(&invitation.link).unwrap();
-    assert_eq!(payload.generation, Some(53));
+    assert_eq!(payload.generation, Some(crate::remote::floor::GENERATION));
     assert!(client::refuse_under_floor(&payload).is_ok());
     // A relay's is not a desk's, and is claimed as before.
     let relay = PairingPayload {
@@ -89,6 +89,6 @@ async fn a_053_window_opens_a_053_desk() {
     )
     .unwrap();
     assert_eq!(hello["type"], "hello");
-    assert_eq!(hello["generation"], 53);
+    assert_eq!(hello["generation"], crate::remote::floor::GENERATION);
     assert_eq!(*session.state.borrow(), client::State::Open);
 }

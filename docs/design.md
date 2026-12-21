@@ -1638,6 +1638,35 @@ A fresh desktop starts in a rooted **Personal** Space. Welcome offers
 confirmation. A desk that already left stays ungrouped, and an upgrade
 keeps the existing Space or acknowledges its own migration once.
 
+A Space keeps some settings once for every desk in it (`SpaceSetting`):
+its name, the person's name and accent, when a chapter closes, how long
+closed messages are kept, and when a teammate is paused or archived.
+Change one at any desk, and every desk of the Space has it,
+including one that was off, which catches up when it next links. Each
+change is a signed `setting` record of the member list, at a counter one
+past the highest the desk holds for that setting and never past the time
+it was signed at; the highest counter
+wins, and two changes at one counter settle on the one with the lower
+record id, on every desk alike, never on a default. Only the newest change
+each desk signed of a setting is kept, so the list does not grow with
+changes. A desk writes the Space's value into its own room as the ordinary
+`setting` event, which is what every reader reads, so the room copy is a
+cache of the Space's. A desk that joins takes the Space's values and drops
+its own for these keys; one that leaves keeps what it last had. The first
+time a desk runs with this, it offers the values it had set for settings
+its Space holds nothing for yet. Which agents and models a new teammate
+starts on stay with each desk, because a desk can only offer what it has
+installed and signed in, and so do link previews, since turning them on
+makes a desk fetch pages from the network. A desktop signs any of these
+changes; a server only the name, the person's name, the accent and when a
+chapter closes, because the other three remove things or brake unwatched
+work on every desk. A phone's owner writes them through a desk while the
+Space holds the phone; a companion and a phone paired with one desk alone
+do not. A desk's backup never carries the Space's own records, and a
+restored desk rebuilds its room copy from its Space before anything reads
+it; until the copy is the Space's, nothing removes closed messages or
+archives quiet teammates by these settings.
+
 **Settings → Space** shows the name, the desks and servers, and the phones.
 Rename edits the name in place and keeps the Space ID. Open a desk to
 review its roles, permissions for work from other desks, recent activity

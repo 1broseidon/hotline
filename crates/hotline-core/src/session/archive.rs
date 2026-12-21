@@ -157,12 +157,17 @@ impl Room {
     /// `archiveAfterDays`, when the person has set it. A desk held after a
     /// restore does nothing by itself, this included.
     pub(crate) async fn sweep_archive(self: &Arc<Self>, now: i64) {
-        let Some(days) = room::archive_after_days(&self.log) else {
-            return;
-        };
         if self.held_after_restore() {
             return;
         }
+        // Nor by a period the Space decides until this desk's copy of it is
+        // the Space's, the period read after, from that copy.
+        if !crate::remote::space_settings::copy_ready(&self.log) {
+            return;
+        }
+        let Some(days) = room::archive_after_days(&self.log) else {
+            return;
+        };
         let quiet_before = now - days * DAY_MS;
         for persona in room::roster(&self.log) {
             if self.held_for_move(&persona.id) {

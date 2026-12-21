@@ -364,7 +364,12 @@ async fn a_removed_desk_is_cut_off_on_every_desk_and_no_old_record_brings_it_bac
     let (private, _) = beastie.remote.noise_keys().unwrap();
     for desk in [&studio, &powerhouse] {
         let refused = client::Client::new(beastie.store.clone())
-            .link(&link_door(desk), &private, &beastie_id, 53)
+            .link(
+                &link_door(desk),
+                &private,
+                &beastie_id,
+                crate::remote::floor::GENERATION,
+            )
             .await;
         // Refused, and handed its own removal (it never heard of it).
         assert!(
@@ -676,7 +681,12 @@ async fn a_desk_removed_while_it_was_away_learns_of_it_from_the_first_member_it_
         sealed::DEVICE_REJECTED
     );
     let refused = client::Client::new(stranger.store.clone())
-        .link(&link_door(&studio), &private, &id(&stranger), 53)
+        .link(
+            &link_door(&studio),
+            &private,
+            &id(&stranger),
+            crate::remote::floor::GENERATION,
+        )
         .await;
     assert!(matches!(refused, Err(client::OpenError::Revoked)));
     // The removed key is handed its own removal and no other record.
@@ -819,7 +829,12 @@ async fn an_older_pairing_between_two_desks_a_third_converted_ends_with_the_remo
     // Its desk key opens no link there either.
     let (private, _) = laptop.remote.noise_keys().unwrap();
     let refused = client::Client::new(laptop.store.clone())
-        .link(&link_door(&mini), &private, &laptop_id, 53)
+        .link(
+            &link_door(&mini),
+            &private,
+            &laptop_id,
+            crate::remote::floor::GENERATION,
+        )
         .await;
     assert!(matches!(refused, Err(client::OpenError::Removed(_))));
 }
@@ -928,14 +943,19 @@ async fn a_list_from_a_desk_that_is_not_a_member_or_of_another_space_is_dropped(
             &outsider_id,
             "Outsider",
             &desk_key(&outsider),
-            Some(53),
+            Some(crate::remote::floor::GENERATION),
             Some(expected(&outsider, &studio)),
         )
         .await
         .unwrap();
     let (own, _) = outsider.remote.noise_keys().unwrap();
     let (mut channel, _) = client::Client::new(outsider.store.clone())
-        .link(&paired(&outsider), &own, &outsider_id, 53)
+        .link(
+            &paired(&outsider),
+            &own,
+            &outsider_id,
+            crate::remote::floor::GENERATION,
+        )
         .await
         .unwrap();
     spaces::agree(&mut channel, &outsider.log).await;
@@ -982,14 +1002,19 @@ async fn a_desk_from_before_lists_is_sent_none_and_links_as_it_did() {
             &old_id,
             "Old desk",
             &desk_key(&old),
-            Some(53),
+            Some(crate::remote::floor::GENERATION),
             Some(expected(&old, &studio)),
         )
         .await
         .unwrap();
     let (own, _) = old.remote.noise_keys().unwrap();
     let (mut channel, _) = client::Client::new(old.store.clone())
-        .link(&paired(&old), &own, &old_id, 53)
+        .link(
+            &paired(&old),
+            &own,
+            &old_id,
+            crate::remote::floor::GENERATION,
+        )
         .await
         .unwrap();
     // Its prelude says no `members`, and its hello no `members` feature.
@@ -1233,7 +1258,12 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
     let (private, _) = cellar.remote.noise_keys().unwrap();
     for desk in [&studio, &powerhouse, &beastie] {
         let refused = client::Client::new(cellar.store.clone())
-            .link(&link_door(desk), &private, &c, 53)
+            .link(
+                &link_door(desk),
+                &private,
+                &c,
+                crate::remote::floor::GENERATION,
+            )
             .await;
         assert!(matches!(refused, Err(client::OpenError::Removed(_))));
         let change = desk.remote.merge_members(stale.clone()).unwrap();
@@ -1256,7 +1286,12 @@ async fn a_space_linked_desk_by_desk_is_brought_together_once_then_adds_and_remo
     assert_eq!(door, sealed::DEVICE_REJECTED);
     let (private, _) = powerhouse.remote.noise_keys().unwrap();
     let refused = client::Client::new(powerhouse.store.clone())
-        .link(&link_door(&elsewhere), &private, &p, 53)
+        .link(
+            &link_door(&elsewhere),
+            &private,
+            &p,
+            crate::remote::floor::GENERATION,
+        )
         .await;
     assert!(refused.is_err(), "a member's key opened a desk outside");
     // The person cannot link the two Spaces either, even operating both.

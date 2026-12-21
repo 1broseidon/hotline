@@ -237,8 +237,25 @@ pub fn rename(log: &Log, name: &str) -> Result<Space, String> {
     set_name(log, Some(typed_name(name)?))
 }
 
+/// The Space's name as its list holds it, taken by a desk of that Space.
+/// It keeps how the desk came by its Space, so a desk still asked to
+/// confirm the Space it was upgraded into is still asked.
+pub fn adopt_name(log: &Log, id: &str, name: &str) -> Result<(), String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let room = events(log)?;
+    let Some(mut space) = read(&room)? else {
+        return Ok(());
+    };
+    if space.id != id || space.name == name {
+        return Ok(());
+    }
+    name.clone_into(&mut space.name);
+    let kept = source(&room).unwrap_or("chosen").to_string();
+    persist(log, Some(&space), &kept)
+}
+
 /// A Space's name as the person typed it, trimmed, or what to type instead.
-fn typed_name(name: &str) -> Result<&str, String> {
+pub fn typed_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() || plain(name, 48) != name {
         return Err("Use a Space name of 1 to 48 characters, with single spaces.".into());

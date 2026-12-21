@@ -129,6 +129,11 @@ pub async fn boot(
     remote
         .ensure_snapshot_for_boot()
         .map_err(|error| format!("{UNSETTLED} ({error})"))?;
+    // Not a reason to stay closed: a desk that cannot offer its settings
+    // now offers them at its next start, and keeps its own until then.
+    if let Err(error) = remote.publish_space_settings() {
+        eprintln!("[space] the settings this Space keeps did not settle at start: {error}");
+    }
     remote.restore().await;
 
     let token = token().map_err(|error| format!("no token could be made: {error}"))?;

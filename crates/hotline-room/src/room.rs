@@ -51,7 +51,7 @@ use serde_json::{Map, Value, json};
 fn defaults() -> Map<String, Value> {
     let mut settings = Map::new();
     settings.insert("defaultBackendId".into(), Value::from("hotline"));
-    settings.insert("chapterIdleHours".into(), Value::from(8));
+    settings.insert(CHAPTER_IDLE_HOURS.into(), Value::from(8));
     settings.insert(INBOX_KEEP_DAYS.into(), Value::from(DEFAULT_KEEP_DAYS));
     settings.insert(
         QUIET_TURNS_PER_HOUR.into(),
@@ -138,6 +138,17 @@ pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
                 )
             });
     }
+    if key == CHAPTER_IDLE_HOURS {
+        return value
+            .as_i64()
+            .filter(|hours| (1..=MAX_CHAPTER_IDLE_HOURS).contains(hours))
+            .map(Value::from)
+            .ok_or_else(|| {
+                format!(
+                    "A new chapter starts after a whole number of hours, from 1 to {MAX_CHAPTER_IDLE_HOURS}."
+                )
+            });
+    }
     if key == INBOX_KEEP_DAYS {
         return value
             .as_i64()
@@ -208,6 +219,12 @@ pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
         _ => Ok(value.clone()),
     }
 }
+
+/// After how many quiet hours a teammate's conversation starts a new chapter
+/// (`chapterIdleHours`): eight until the person changes it, and never more
+/// than two weeks, the same bounds the chapter rule clamps a stored value to.
+pub const CHAPTER_IDLE_HOURS: &str = "chapterIdleHours";
+pub const MAX_CHAPTER_IDLE_HOURS: i64 = 14 * 24;
 
 /// How many days a message between teammates is kept once it has closed,
 /// before Hotline removes it from the inbox (`inboxKeepDays`, the person's to
@@ -501,6 +518,18 @@ pub fn is_set(log: &Log, key: &str) -> bool {
             && !is_deleted(event)
             && event.get("id").and_then(Value::as_str) == Some(key)
     })
+}
+
+/// The value the owner set for `key`, or `None` while it stands at its
+/// default: what a Space's value for the key is compared with.
+pub fn set_value(log: &Log, key: &str) -> Option<Value> {
+    log.load(&StreamId::Room)
+        .into_iter()
+        .find(|event| {
+            is_kind(event, "setting") && event.get("id").and_then(Value::as_str) == Some(key)
+        })
+        .filter(|event| !is_deleted(event))
+        .and_then(|event| event.get("value").cloned())
 }
 
 pub fn try_settings(log: &Log) -> Result<Map<String, Value>, String> {

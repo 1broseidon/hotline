@@ -205,7 +205,11 @@ async fn grant_from_before_kinds_keeps_what_it_had_and_gets_nothing_new() {
     // Seated as an owner, its hello says what it keeps, and the generation
     // an older window reads past.
     assert_eq!(hello["type"], "hello", "{hello}");
-    assert_eq!(hello["generation"], 53, "{hello}");
+    assert_eq!(
+        hello["generation"],
+        crate::remote::floor::GENERATION,
+        "{hello}"
+    );
     let capabilities: Vec<&str> = hello["capabilities"]
         .as_array()
         .unwrap()
@@ -261,7 +265,11 @@ async fn grant_from_before_kinds_keeps_what_it_had_and_gets_nothing_new() {
     let mut socket = h.socket(&phone).await.unwrap();
     let hello = read(&mut socket).await;
     assert_eq!(hello["type"], "hello", "{hello}");
-    assert_eq!(hello["generation"], 53, "{hello}");
+    assert_eq!(
+        hello["generation"],
+        crate::remote::floor::GENERATION,
+        "{hello}"
+    );
     send(&mut socket, json!({"id": 1, "cmd": "ping", "params": {}})).await;
     assert_eq!(read(&mut socket).await["ok"], true);
 }

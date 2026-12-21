@@ -224,7 +224,7 @@ async fn an_authenticated_transport_without_a_space_cannot_open_a_roster() {
             &id,
             "Laptop",
             &desk_key(&laptop),
-            Some(53),
+            Some(crate::remote::floor::GENERATION),
             Some(expected(&laptop, &grizzly)),
         )
         .await
@@ -234,7 +234,15 @@ async fn an_authenticated_transport_without_a_space_cannot_open_a_roster() {
         json!({"id":1,"cmd":"federation.roster","params":{"teammates":[]}}),
         json!({"space":{"id":"not-a-uuid","name":"Studio"}}),
     ] {
-        let (mut channel, _) = client.link(&paired(&laptop), &own, &id, 53).await.unwrap();
+        let (mut channel, _) = client
+            .link(
+                &paired(&laptop),
+                &own,
+                &id,
+                crate::remote::floor::GENERATION,
+            )
+            .await
+            .unwrap();
         channel
             .send(Message::text(frame.to_string()))
             .await
@@ -266,13 +274,18 @@ async fn a_wrong_ack_does_not_confirm_a_peer_even_when_its_offer_matched() {
             &id,
             "Laptop",
             &desk_key(&laptop),
-            Some(53),
+            Some(crate::remote::floor::GENERATION),
             Some(expected(&laptop, &grizzly)),
         )
         .await
         .unwrap();
     let (mut channel, _) = client::Client::new(laptop.store.clone())
-        .link(&paired(&laptop), &own, &id, 53)
+        .link(
+            &paired(&laptop),
+            &own,
+            &id,
+            crate::remote::floor::GENERATION,
+        )
         .await
         .unwrap();
     channel
@@ -338,7 +351,13 @@ async fn a_pending_owner_link_rechecks_the_sealed_offer_before_adoption() {
     assert!(
         grizzly
             .remote
-            .accept_link(&id, "Laptop", &key, Some(53), None)
+            .accept_link(
+                &id,
+                "Laptop",
+                &key,
+                Some(crate::remote::floor::GENERATION),
+                None
+            )
             .await
             .is_err()
     );
@@ -348,14 +367,19 @@ async fn a_pending_owner_link_rechecks_the_sealed_offer_before_adoption() {
             &id,
             "Laptop",
             &key,
-            Some(53),
+            Some(crate::remote::floor::GENERATION),
             Some(expected(&laptop, &grizzly)),
         )
         .await
         .unwrap();
     let work = crate::spaces::rename(&laptop.log, "Work").unwrap();
     let (mut channel, _) = client::Client::new(laptop.store.clone())
-        .link(&paired(&laptop), &own, &id, 53)
+        .link(
+            &paired(&laptop),
+            &own,
+            &id,
+            crate::remote::floor::GENERATION,
+        )
         .await
         .unwrap();
     channel

@@ -435,6 +435,17 @@ impl Seat {
             }
             capabilities.push(SPACE_MEMBERS_PUSH);
         }
+        // Only where these settings are the Space's: the desk is in a
+        // Space's list now. A seat from another device keeps it only while
+        // it owns the Space (`owner_of_the_space`).
+        if matches!(self, Seat::Desk | Seat::PhoneOwner | Seat::DesktopOwner)
+            && parts
+                .remote
+                .upgrade()
+                .is_some_and(|remote| remote.keeps_space_settings())
+        {
+            capabilities.push(SPACE_SETTINGS);
+        }
         if (self.is_owner() || self == Seat::Desk)
             && let Some(voice) = &parts.voice
         {
@@ -523,6 +534,19 @@ pub(super) const DESK_DISCOVERY: &str = "deskDiscovery";
 pub(super) const SPACE_MEMBERS: &str = "spaceMembers";
 /// The capability of a seat that may subscribe to `ViewName::SpaceMembers`.
 pub(super) const SPACE_MEMBERS_PUSH: &str = "spaceMembersPush";
+/// The capability of a seat whose desk keeps `SpaceSetting`'s settings for
+/// its Space: `settings.update` and `spaces.rename` there change them for
+/// every desk of the Space. A desk that does not say it keeps them as its
+/// own.
+pub(super) const SPACE_SETTINGS: &str = "spaceSettings";
+
+/// The capabilities a seat from another device keeps only while the Space
+/// holds its device as the person's own phone or one of its desktops
+/// (`Phone::owns_work`, rechecked at each hello): what it would answer or
+/// change is the Space's, and its grant alone is not proof of that.
+pub(super) fn owner_of_the_space(capability: &str) -> bool {
+    [DESK_TAGS, DESK_WORK, DESK_ASKS, SPACE_SETTINGS].contains(&capability)
+}
 
 /// What a seat that may not set "Teammates on other desks can work here"
 /// is told.

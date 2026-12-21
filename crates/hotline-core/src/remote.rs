@@ -30,6 +30,7 @@ mod served;
 mod server;
 mod space_members;
 mod space_relay;
+pub(crate) mod space_settings;
 pub(crate) mod tags;
 mod v2;
 mod viewer_files;

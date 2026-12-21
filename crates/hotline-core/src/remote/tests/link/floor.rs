@@ -115,7 +115,7 @@ async fn a_053_desk_makes_no_link_over_the_owner_seat_with_an_older_desk_either_
     );
     // The laptop is a 0.52 desk: its ask says no generation, and grizzly
     // refuses it in words the laptop's person reads about their own desk.
-    grizzly.remote.speak_as(53);
+    grizzly.remote.speak_as(crate::remote::floor::GENERATION);
     laptop.remote.speak_as(52);
     assert_eq!(
         laptop
@@ -129,7 +129,7 @@ async fn a_053_desk_makes_no_link_over_the_owner_seat_with_an_older_desk_either_
     assert!(crate::linked::record(&laptop.log, &grizzly_id).is_none());
     assert!(crate::linked::record(&grizzly.log, &laptop_id).is_none());
     // Both on 0.53, the same seat links them.
-    laptop.remote.speak_as(53);
+    laptop.remote.speak_as(crate::remote::floor::GENERATION);
     laptop
         .remote
         .link(&grizzly_id, expected(&laptop, &grizzly))
@@ -197,7 +197,7 @@ async fn a_link_to_a_desk_gone_back_to_052_is_kept_and_comes_back_by_itself() {
 
     // Grizzly is updated and comes back on 0.53. The laptop's owner session
     // reaching it is what cuts the slow wait short, as it does for any link.
-    let grizzly = restart_as(grizzly, &[&laptop_id], 53).await;
+    let grizzly = restart_as(grizzly, &[&laptop_id], crate::remote::floor::GENERATION).await;
     super::super::backoff::reached(&grizzly_id);
     until("linked again, both ways", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
@@ -260,7 +260,7 @@ async fn an_older_desk_dialling_a_053_desk_is_refused_in_words_it_knows_and_both
     );
 
     // Updated, the laptop dials as it starts, and the link is up again.
-    let laptop = restart_as(laptop, &[&grizzly_id], 53).await;
+    let laptop = restart_as(laptop, &[&grizzly_id], crate::remote::floor::GENERATION).await;
     until("linked again, both ways", || {
         knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
     })

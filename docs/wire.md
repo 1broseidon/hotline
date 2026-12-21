@@ -79,8 +79,13 @@ answered exactly once with success, or with an error:
 A refusal a client should act on by its reason, rather than show, also
 carries a `code`: `forbidden` when the seat may not run the command or open
 the subscription, `unknown_teammate` when a schedules subscription names a
-teammate the room does not hold, and `unreadable` when the room stream could
-not be read. The sentence stays for a person; the code is for the client.
+teammate the room does not hold, `unreadable` when the room stream could
+not be read, and `rule` when `settings.update` or `spaces.rename` is refused
+by one of the Space's setting rules (a server's desktop-only key, a seat that
+does not own the Space, changes too fast, a full Space, or one this desk
+cannot change), whose sentence is the message to show as it stands. The
+sentence stays for a person; the code is for the client, and the contract
+spells the codes as `RefusalCode`.
 
 A command whose result is JSON `null` — delete, stop, prompt, cancel,
 revoke, `session.answer_permission`, `human.answer`, `schedule.cancel`,
@@ -606,7 +611,25 @@ nothing. No command or field was added for it.
 
 `settings.update` writes one event per key. JSON `null` is a tombstone
 and puts that key's default back. The result is the room's settings after
-the patch. A patch that names `mcpServers` invalidates all main and peer
+the patch. On a desk in a Space's member list, the keys the Space keeps
+(`SpaceSetting` but `name`: `personName`, `accent`, `chapterIdleHours`,
+`inboxKeepDays`, `quietTurnsPerHour`, `archiveAfterDays`) are changed for
+the whole Space: the desk signs one `setting` record of the member list a
+key, sends it on with the list, and writes the Space's value into its room
+before it answers, so the result and every reader of the room show it.
+Every other key, `linkPreviews` among them, and every key on a desk in no
+Space's list, is the room's own as before. Refusals, each for the whole
+patch, nothing signed: on a server, a patch naming `inboxKeepDays`,
+`quietTurnsPerHour` or `archiveAfterDays` (set or cleared) answers
+"Change this on a desktop." (the keys a server may change are
+`ServerSpaceSetting`); from a seat of another device that the Space does
+not hold now as the person's own phone or one of its desktops (a
+companion, a phone paired with that desk alone, a grant from before
+kinds, a device the Space let go), "Change this from a desktop of the
+Space or from your own phone."; faster than about one change a second
+after a burst of ten, "Wait a moment, then try again." Each value is
+checked first, as for a desk of its own: `chapterIdleHours` is a whole
+number of hours from 1 to 336, and anything else is refused. A patch that names `mcpServers` invalidates all main and peer
 sessions before persistence and reattaches live main sessions afterward.
 Policy updates are serialized across client sockets. One failed restart
 does not prevent the remaining teammates from applying the change.
@@ -1653,8 +1676,9 @@ phone's hello also carries `deskKind` (`"desktop"` or `"server"`),
 ADR 0006); a companion's does not. All are absent from an older desk. A
 relay-only server has no hello: it has no wire.
 
-Every seat's hello from 0.53 on carries `generation`, `53`, the desk's wire
-generation (task-606, version floor). A desk or window on 0.53 opens no
+Every seat's hello from 0.53 on carries `generation`, `54`, the desk's wire
+generation (task-606, version floor; 53 was the first 0.53 betas, before a
+Space kept its settings, and is under the floor now). A desk or window on 0.53 opens no
 desk-to-desk connection with a desk whose hello says none or less: it closes
 the socket, lists the desk as `outdated`, answers its commands "Update that
 desk first." and dials it again only on the slow schedule. A window or phone
@@ -1666,7 +1690,14 @@ every command it had in 0.52 and says no `deskInvitations`, as it is refused
 those ("Desk only, or pair again."). Where the desk keeps a member list for
 its Space, a desktop owner's and a phone owner's hello add `spaceMembers`
 (`spaces.members`) and `spaceMembersPush` (the `ViewName::SpaceMembers`
-subscription, also advertised to `Seat::Desk`); a companion's never does,
+subscription, also advertised to `Seat::Desk`), and the same seats add
+`spaceSettings` while the desk is in a Space's member list:
+`settings.update` and `spaces.rename` there change the settings the Space
+keeps (`SpaceSetting`) for every desk of the Space. A seat from another
+device has it only while the Space holds its device as the person's own
+phone or one of its desktops, checked at the hello and at `client.hello`,
+the rule `deskWork`, `deskTags` and `deskAsks` follow. A desk that does
+not say it keeps them as its own. A companion's never does,
 and a desk with no list says
 none and answers `null`. The desk's own seat asks without it. The desk seat's hello on a desktop app adds
 `deskDiscovery` (`desks.discover`, `desks.link_found`, `desks.link_settle`);
@@ -1967,8 +1998,12 @@ renewing approval on the destination if it still has a staged copy.
 A receipt conveys no authority to connect to a new address or resend work.
 
 `spaces.status {}` returns `null` for an ungrouped desk, otherwise
-`{id, name}`. A phone can read it. `spaces.rename {name}` creates or
-renames the desk's Space and returns it; the desk-only gate applies. Neither
+`{id, name}`; on a desk in a Space's member list, `name` is the Space's,
+as its list holds it. A phone can read it. `spaces.rename {name}` creates or
+renames the desk's Space and returns it; the desk-only gate applies. On a
+desk in a member list the new name is a change to the setting `name`
+(`SpaceSetting`), signed, sent on and taken by every desk of the Space,
+with `settings.update`'s refusals for a seat the Space does not hold. Neither
 command takes a caller-specified ID. Treat a missing or unsupported answer
 as an independent desk, not evidence of common membership.
 

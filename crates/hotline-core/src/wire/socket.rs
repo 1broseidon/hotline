@@ -6,7 +6,7 @@ use super::seat::{PLAIN_REASONS, PRIVATE_REASON, Seat};
 use super::subscribe::subscribe;
 use super::transport::AbortiveClose;
 use super::{Agents, RoomHandle, commands, files, threads};
-use crate::contract::Command;
+use crate::contract::{Command, RefusalCode};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -147,11 +147,7 @@ where
     if !phone.owns_work()
         && let Some(caps) = hello["capabilities"].as_array_mut()
     {
-        caps.retain(|cap| {
-            cap != super::seat::DESK_TAGS
-                && cap != super::seat::DESK_WORK
-                && cap != super::seat::DESK_ASKS
-        });
+        caps.retain(|cap| !cap.as_str().is_some_and(super::seat::owner_of_the_space));
     }
     // Which of those endpoints is public, so a phone can tell it from the
     // VPN or LAN ones without the owner-only `remote.status`.
@@ -783,8 +779,29 @@ async fn command(
     let _ = sender.send(answer.to_string());
 }
 
-/// A command frame's answer, as the frame that says it.
+/// A command frame's answer, as the frame that says it. A seat from another
+/// device runs its command as that seat (A2): whatever it would change of
+/// the Space this desk is in is checked against the seat, live, at the
+/// moment of signing, never against its grant alone.
 async fn answered(
+    id: i64,
+    frame: &Value,
+    seat: Seat,
+    desk: &Agents,
+    sender: &Outbox,
+    phone: Option<&crate::remote::Phone>,
+) -> Value {
+    use crate::remote::space_settings::{Writer, as_writer};
+    // On the heap: the handler's future is large, and the scope around it
+    // would otherwise hold a second copy on the worker's stack.
+    let work = Box::pin(answered_as(id, frame, seat, desk, sender, phone));
+    if seat == Seat::Desk {
+        return work.await;
+    }
+    as_writer(Writer::Seat(phone.cloned()), work).await
+}
+
+async fn answered_as(
     id: i64,
     frame: &Value,
     seat: Seat,
@@ -1105,6 +1122,9 @@ async fn answered(
                         std::sync::atomic::Ordering::Relaxed,
                     );
                     let mut caps = seat.capabilities_with(parts, room.as_ref());
+                    if seat != Seat::Desk && !phone.is_some_and(crate::remote::Phone::owns_work) {
+                        caps.retain(|cap| !super::seat::owner_of_the_space(cap));
+                    }
                     if seat == Seat::DesktopOwner
                         && phone.is_some_and(|owner| owner.desk_kind() == "server")
                         && crate::spaces::server_starter(log)
@@ -1246,17 +1266,46 @@ async fn answered(
                 (Command::VoiceCallStart { call_id, .. }, _) => {
                     let call_id = call_id.clone();
                     let result = commands::run(command, log, room, parts).await;
-                    if result.is_ok()
-                        && let Some(voice) = &parts.voice
-                    {
-                        let _ = voice.bind_connection(
-                            call_id,
+                    // The call is this seat's only once the call takes this
+                    // connection as its owner's: a start of a call another
+                    // device owns is refused here, and binds nothing.
+                    let result = match (result, &parts.voice) {
+                        (Ok(started), Some(voice)) => voice
+                            .bind_connection(
+                                call_id.clone(),
+                                &sender.call_owner,
+                                sender.cancel.clone(),
+                                sender.pairing_cancel.clone(),
+                            )
+                            .map(|()| started),
+                        (result, _) => result,
+                    };
+                    // A yes said on this call is this seat's yes: the desk's
+                    // own for its own seat, a seat from another device's
+                    // checked as that seat's.
+                    result.and_then(|started| {
+                        let writer = if seat == Seat::Desk {
+                            crate::remote::space_settings::Writer::Here
+                        } else {
+                            crate::remote::space_settings::Writer::Seat(phone.cloned())
+                        };
+                        crate::remote::space_settings::bind_call(
+                            &call_id,
                             &sender.call_owner,
-                            sender.cancel.clone(),
-                            sender.pairing_cancel.clone(),
-                        );
-                    }
-                    result
+                            writer,
+                        )?;
+                        Ok(started)
+                    })
+                }
+                // A Space's settings: a refusal by one of the desk's rules
+                // says so, for the window to show its sentence as it stands.
+                (Command::SettingsUpdate { .. } | Command::SpacesRename { .. }, _) => {
+                    return match commands::run(command, log, room, parts).await {
+                        Err(error) if crate::remote::space_settings::is_rule(&error) => {
+                            declined(id, Refused::because(RULE, error))
+                        }
+                        result => replied(id, result, keep_null),
+                    };
                 }
                 _ => commands::run(command, log, room, parts).await,
             };
@@ -1367,12 +1416,16 @@ const LEAN_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 pub(crate) const WRITE_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The seat may not do this, whoever asks and whatever the room holds.
-pub(super) const FORBIDDEN: &str = "forbidden";
+pub(super) const FORBIDDEN: &str = RefusalCode::Forbidden.code();
 /// The command or subscription names a teammate the room does not hold.
-pub(super) const UNKNOWN_TEAMMATE: &str = "unknown_teammate";
+pub(super) const UNKNOWN_TEAMMATE: &str = RefusalCode::UnknownTeammate.code();
 /// The room could not be read, so there is no answer to give — which is not
 /// the same as an empty one.
-pub(super) const UNREADABLE: &str = "unreadable";
+pub(super) const UNREADABLE: &str = RefusalCode::Unreadable.code();
+/// The desk refused a change to the Space's settings by one of its rules,
+/// and the sentence is the message to show
+/// ([`crate::remote::space_settings::is_rule`]).
+pub(super) const RULE: &str = RefusalCode::Rule.code();
 
 /// A refusal, and, when a client should act on why rather than show the
 /// sentence, the code that says why.

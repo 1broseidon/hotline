@@ -15,8 +15,9 @@
 //! - **A chain of signatures** ([`authorised`]). Every other record names
 //!   the root, the signer's signing key and the id of the signer's own
 //!   admission, which must itself be in the chain. Only a desktop's
-//!   admission signs for others; a server signs nothing but its own removal,
-//!   and a phone has no signing key. The chain is judged ignoring removals,
+//!   admission signs for others; a server signs nothing but its own removal
+//!   and the four Space settings that are a server's
+//!   ([`signs_space_setting`]), and a phone has no signing key. The chain is judged ignoring removals,
 //!   or removing the desk that admitted you would void your own removal.
 //! - **A removal always counts** once it is in the chain. It is never
 //!   deleted and never expires. The way back is a new admission that names
@@ -51,7 +52,7 @@ pub use snapshot::{
 use crate::{linked::plain, spaces};
 use hotline_contract::{
     SpaceLogEntry, SpaceMemberKind, SpaceMemberRecord, SpaceMemberSubject, SpaceMemberType,
-    SpaceSnapshot,
+    SpaceSetting, SpaceSnapshot,
 };
 use hotline_store::log::{Log, StreamId};
 use serde_json::{Value, json};
@@ -75,9 +76,29 @@ pub const COMMS: &str = "comms";
 pub const DESKS_MAX: usize = 16;
 pub const DEVICES_MAX: usize = 16;
 /// How many records a desk holds for its Space, removals counted apart so
-/// that a list filled with admissions and settings cannot crowd one out.
+/// that a list filled with admissions and settings cannot crowd one out,
+/// and the settings the Space keeps counted apart from both
+/// ([`SPACE_SETTING_RECORDS_MAX`]).
 pub const RECORDS_MAX: usize = 1024;
 pub const REMOVALS_MAX: usize = 1024;
+/// How many records of the settings the Space keeps a desk holds from the
+/// desks in the Space now: one for each setting and each desk that signs,
+/// the newest of that desk's changes to it, so changing a setting never
+/// grows the list. A desk holds at most [`DESKS_MAX`] desks at a time. A
+/// removed desk's newest changes stay (its removal may keep them) and are
+/// counted apart, bounded by the admissions the list holds.
+pub const SPACE_SETTING_RECORDS_MAX: usize = SpaceSetting::ALL.len() * DESKS_MAX;
+/// How far ahead of the clock of the desk it is handed to a Space
+/// setting's counter may run, in milliseconds. A record's counter is never
+/// more than the time it was signed at, in milliseconds
+/// ([`space_setting_shaped`]), which every desk judges alike, and a desk
+/// takes a record only once its counter is within this of its own clock.
+/// A desk counts one past the newest change it holds, so an honest counter
+/// is far below either bound; a member that signs counters far ahead, to
+/// leave a value nobody can outrank, climbs no faster than time does, and a
+/// desk that was off or joins late takes whatever a desk that was on took,
+/// as soon as its own clock has reached it: nothing is refused for ever.
+pub const SPACE_SETTING_AHEAD_MS: u64 = 5 * 60 * 1000;
 /// The most a record's signed bytes may be.
 pub const RECORD_BYTES_MAX: usize = 8192;
 pub const NOT_IN_SPACE: &str = "This desk is not in this Space.";
@@ -121,6 +142,9 @@ pub struct Members {
     /// Every key with a removal that no standing admission answers.
     pub removed: Vec<String>,
     pub comms: bool,
+    /// What the Space holds for each setting it keeps: a value, or `None`
+    /// for one cleared. A setting no desk has set is not here.
+    pub settings: BTreeMap<SpaceSetting, Option<Value>>,
 }
 
 /// What a merge changed.
@@ -302,16 +326,17 @@ fn shaped(record: &SpaceMemberRecord, space: &str) -> bool {
                     && record.ext.contains_key("keeps")
                     && record.seq == 0
             }
-            // The two settings there are: any other id would only be a way
-            // to fill the list with records that outlast their signer. These
-            // two do as well: every comms change and every Relay choice is a
-            // record kept for good, counted against RECORDS_MAX with the
-            // admissions.
+            // The settings there are: any other id would only be a way to
+            // fill the list with records that outlast their signer. Every
+            // comms change and every Relay choice is a record kept for good,
+            // counted against RECORDS_MAX with the admissions; a Space
+            // setting keeps only each signer's newest change (`superseded`).
             SpaceMemberType::Setting => {
                 (subject.id == COMMS
+                    || space_setting_shaped(record)
                     || (subject.id == RELAY
                         && record.seq > 0
-                        && record.seq <= 9_007_199_254_740_991
+                        && record.seq <= SEQ_MAX
                         && record
                             .ext
                             .get("prior")
@@ -329,6 +354,87 @@ fn shaped(record: &SpaceMemberRecord, space: &str) -> bool {
                     && subject.name.is_none()
             }
         }
+}
+
+/// The highest counter a record carries: the largest integer a JavaScript
+/// reader holds exactly.
+const SEQ_MAX: u64 = 9_007_199_254_740_991;
+
+/// The Space setting a record sets, if it is one.
+fn space_setting(record: &SpaceMemberRecord) -> Option<SpaceSetting> {
+    (record.record_type == SpaceMemberType::Setting)
+        .then(|| SpaceSetting::named(&record.subject.id))
+        .flatten()
+}
+
+/// A Space setting's record carries its counter and, in `ext.value`, the
+/// value exactly as the setting's own check writes it, or no value for a
+/// setting cleared. The Space's name is never cleared. Nothing else rides
+/// along, so a record stays the size of its value.
+fn space_setting_shaped(record: &SpaceMemberRecord) -> bool {
+    let Some(setting) = space_setting(record) else {
+        return false;
+    };
+    let only_known = record.ext.keys().all(|name| {
+        matches!(
+            name.as_str(),
+            "value" | "signerKey" | "nonce" | "root" | "signerAdmission"
+        )
+    });
+    let value = match record.ext.get("value") {
+        None => setting != SpaceSetting::Name,
+        Some(value) => space_value_shaped(setting, value),
+    };
+    // The counter never runs ahead of the time the record says it was
+    // signed at: read from the record alone, so every desk holding it
+    // judges it alike.
+    let in_time = u64::try_from(record.ts).is_ok_and(|ts| record.seq <= ts);
+    (1..=SEQ_MAX).contains(&record.seq) && in_time && only_known && value
+}
+
+/// Whether a Space setting's counter may be signed at `ts` (milliseconds):
+/// what [`space_setting_shaped`] holds every record to.
+pub fn space_seq_in_time(seq: u64, ts: i64) -> bool {
+    u64::try_from(ts).is_ok_and(|ts| seq <= ts)
+}
+
+/// Whether `value` is one `setting` may hold, written as its check writes it.
+pub fn space_value_shaped(setting: SpaceSetting, value: &Value) -> bool {
+    match setting {
+        SpaceSetting::Name => value
+            .as_str()
+            .is_some_and(|name| !name.is_empty() && plain(name, 48) == name),
+        _ => crate::room::normalize_setting(setting.key(), value)
+            .is_ok_and(|normalized| normalized == *value),
+    }
+}
+
+/// Which signers a Space setting's record is taken from: a desktop's
+/// admission for every setting, a server's only for those
+/// [`SpaceSetting::server_signs`] names. This is the one rule, and it is
+/// read wherever a record is judged, so a server's record of a desktop's
+/// setting is no record: refused as it arrives, never stored, never in a
+/// fold. A phone has no signing key and writes through a desk.
+pub fn signs_space_setting(kind: Option<SpaceMemberKind>, setting: SpaceSetting) -> bool {
+    match kind {
+        Some(SpaceMemberKind::Desktop) => true,
+        Some(SpaceMemberKind::Server) => setting.server_signs(),
+        Some(SpaceMemberKind::Phone) | None => false,
+    }
+}
+
+/// Whether the record `(id, record)` comes before `(other_id, other)` among
+/// records of one setting: the higher counter wins, and at the same counter
+/// the lower record id. Every desk orders the same records the same way, so
+/// two desks that changed a setting apart settle on one value and neither
+/// falls back to a default.
+fn outranks(
+    id: &str,
+    record: &SpaceMemberRecord,
+    other_id: &str,
+    other: &SpaceMemberRecord,
+) -> bool {
+    (record.seq, std::cmp::Reverse(id)) > (other.seq, std::cmp::Reverse(other_id))
 }
 
 type Shaped<'a> = BTreeMap<String, (Vec<u8>, &'a SpaceMemberRecord)>;
@@ -367,7 +473,10 @@ fn authorised(
         && signer.record_type == SpaceMemberType::Desk
         && signer.subject.id == record.signer
         && signer.subject.sign_key.as_deref() == signer_key
-        && (signer.subject.kind == Some(SpaceMemberKind::Desktop) || leaving)
+        && (signer.subject.kind == Some(SpaceMemberKind::Desktop)
+            || leaving
+            || space_setting(record)
+                .is_some_and(|setting| signs_space_setting(signer.subject.kind, setting)))
 }
 
 /// The ids of the records whose signatures lead back to the root. Adding a
@@ -521,7 +630,9 @@ pub fn evaluate(space: &str, root: &str, records: &[SpaceMemberRecord], verify: 
 }
 
 impl Members {
-    fn of(root: &str, records: BTreeMap<String, SpaceMemberRecord>) -> Self {
+    fn of(root: &str, mut records: BTreeMap<String, SpaceMemberRecord>) -> Self {
+        let superseded = superseded(&records);
+        records.retain(|id, _| !superseded.contains(id));
         let stands = standing(&records, root, None);
         let (desks, devices) = rows(&records, &stands);
         let removed = records
@@ -538,6 +649,7 @@ impl Members {
             .into_iter()
             .collect();
         let comms = comms(&records, &stands);
+        let settings = space_settings(&records, &stands);
         Self {
             root: root.to_string(),
             records,
@@ -545,6 +657,7 @@ impl Members {
             devices,
             removed,
             comms,
+            settings,
         }
     }
 
@@ -571,7 +684,13 @@ impl Members {
     /// removal names only a key, so its line takes the name an admission of
     /// that key gave; a setting's line says its value.
     pub fn log(&self) -> Vec<SpaceLogEntry> {
-        let mut records: Vec<_> = self.records.iter().collect();
+        // A Space setting's change is not history of who is in the Space,
+        // and a few of them would push that history out of the window.
+        let mut records: Vec<_> = self
+            .records
+            .iter()
+            .filter(|(_, record)| space_setting(record).is_none())
+            .collect();
         records.sort_by(|(a_id, a), (b_id, b)| b.ts.cmp(&a.ts).then_with(|| a_id.cmp(b_id)));
         let named = |key: &str| {
             self.records
@@ -731,15 +850,23 @@ impl Members {
     /// highest in the list, so it wins. `None` when a record already holds
     /// the highest there is.
     pub fn next_seq(&self, id: &str) -> Option<u64> {
+        // A Space setting counts past the changes that hold, so a removed
+        // desk's counter, which holds nothing, cannot use the counter up.
+        let upheld = SpaceSetting::named(id).map(|_| standing(&self.records, &self.root, None));
         self.records
-            .values()
-            .filter(|record| {
-                record.record_type == SpaceMemberType::Setting && record.subject.id == id
+            .iter()
+            .filter(|(record_id, record)| {
+                record.record_type == SpaceMemberType::Setting
+                    && record.subject.id == id
+                    && upheld
+                        .as_ref()
+                        .is_none_or(|stands| stands.upheld.contains(*record_id))
             })
-            .map(|record| record.seq)
+            .map(|(_, record)| record.seq)
             .max()
             .unwrap_or(0)
             .checked_add(1)
+            .filter(|seq| *seq <= SEQ_MAX)
     }
 }
 
@@ -792,6 +919,81 @@ fn comms(records: &BTreeMap<String, SpaceMemberRecord>, stands: &Standing) -> bo
         (Some(only), None) => only.ext.get("on") == Some(&Value::Bool(true)),
         _ => false,
     }
+}
+
+/// The Space setting records each signer replaced with a later one: only
+/// the newest of one admission's changes to a setting is kept, so changing
+/// a setting does not grow the list. Newest among every record in the
+/// chain, whether it holds or not, so which record is kept never depends on
+/// the order a desk heard of a removal: a desk that heard of a change
+/// before the removal of its signer keeps what a desk that heard after does.
+/// A record a removal keeps is never replaced, by anything its signer signs
+/// before or after: the removal named that very record, and a removed desk
+/// can neither set a value nor take out the one its removal kept. A removal
+/// that keeps nothing (a lost or compromised desk) leaves its records to be
+/// replaced and to hold nothing, and the Space falls back.
+fn superseded(records: &BTreeMap<String, SpaceMemberRecord>) -> BTreeSet<String> {
+    let kept: BTreeSet<&str> = records
+        .values()
+        .filter(|record| record.record_type == SpaceMemberType::Remove)
+        .flat_map(|record| listed(record, "keeps"))
+        .collect();
+    let mut newest: BTreeMap<(&str, &str), (&str, &SpaceMemberRecord)> = BTreeMap::new();
+    for (id, record) in records {
+        if space_setting(record).is_none() {
+            continue;
+        }
+        let signer = text(record, "signerAdmission").unwrap_or_default();
+        let slot = newest
+            .entry((&record.subject.id, signer))
+            .or_insert((id, record));
+        if outranks(id, record, slot.0, slot.1) {
+            *slot = (id, record);
+        }
+    }
+    records
+        .iter()
+        .filter(|(id, _)| !kept.contains(id.as_str()))
+        .filter(|(id, record)| {
+            space_setting(record).is_some_and(|_| {
+                let signer = text(record, "signerAdmission").unwrap_or_default();
+                newest
+                    .get(&(record.subject.id.as_str(), signer))
+                    .is_some_and(|(newest_id, newest)| {
+                        newest_id != &id.as_str() && outranks(newest_id, newest, id, record)
+                    })
+            })
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// Each Space setting's value: the standing record that outranks every
+/// other of that setting decides it, its `ext.value` or, with none, the
+/// setting cleared.
+fn space_settings(
+    records: &BTreeMap<String, SpaceMemberRecord>,
+    stands: &Standing,
+) -> BTreeMap<SpaceSetting, Option<Value>> {
+    let mut winners: BTreeMap<SpaceSetting, (&str, &SpaceMemberRecord)> = BTreeMap::new();
+    for (id, record) in records {
+        let Some(setting) = space_setting(record) else {
+            continue;
+        };
+        if !stands.upheld.contains(id) {
+            continue;
+        }
+        let wins = winners
+            .get(&setting)
+            .is_none_or(|(held_id, held)| outranks(id, record, held_id, held));
+        if wins {
+            winners.insert(setting, (id, record));
+        }
+    }
+    winners
+        .into_iter()
+        .map(|(setting, (_, record))| (setting, record.ext.get("value").cloned()))
+        .collect()
 }
 
 /// Whether a desk at the cap may still admit one more of this kind.
@@ -870,6 +1072,16 @@ fn strict(log: &Log) -> Result<Option<Held>, String> {
         &log.try_load_strict(&StreamId::Room)
             .map_err(|e| e.to_string())?,
     )
+}
+
+/// This desk's Space's id and its list, read together from one reading of
+/// the room, or `None` as [`members`] is.
+pub fn members_of_space(log: &Log, verify: Verify) -> Result<Option<(String, Members)>, String> {
+    Ok(log.read(&StreamId::Room, held)?.and_then(|held| {
+        let root = held.root?;
+        let members = evaluate(&held.space, &root, &held.records, verify);
+        Some((held.space, members))
+    }))
 }
 
 /// This desk's Space's list, or `None` for a desk in no Space or one that
@@ -1119,6 +1331,20 @@ pub fn merge(
     incoming: Vec<SpaceMemberRecord>,
     verify: Verify,
 ) -> Result<Change, String> {
+    merge_if(log, me, incoming, verify, &|_| Ok(()))
+}
+
+/// [`merge`], once `may` has said yes to the list the records are merged
+/// into, read under the same lock they are written under: what a change
+/// made for someone else (a seat from another device) is checked against,
+/// so the list it is judged by is the list it is committed to.
+pub fn merge_if(
+    log: &Log,
+    me: &str,
+    incoming: Vec<SpaceMemberRecord>,
+    verify: Verify,
+    may: &dyn Fn(&Members) -> Result<(), String>,
+) -> Result<Change, String> {
     let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let held = strict(log)?.ok_or(NOT_IN_SPACE)?;
     let root = held.root.clone().ok_or(NOT_IN_SPACE)?;
@@ -1126,6 +1352,7 @@ pub fn merge(
     if before.trusts(me).is_none() {
         return Err(NOT_IN_SPACE.into());
     }
+    may(&before)?;
     let (_, change, events) = union(&held, &root, &before, incoming, me, verify);
     if !events.is_empty() {
         append(log, &events)?;
@@ -1145,16 +1372,51 @@ fn union(
     verify: Verify,
 ) -> (Members, Change, Vec<Value>) {
     let offered: Vec<Option<String>> = incoming.iter().map(record_id).collect();
+    // A Space setting's counter may run only so far ahead of this desk's
+    // clock, so no member can leave a value nobody outranks. Judged by the
+    // clock, never by what this desk happens to hold, so a desk that was
+    // off or joins takes the same record a desk that was on did: one still
+    // ahead is taken when a later sync offers it again.
+    let reach = u64::try_from(now())
+        .unwrap_or(0)
+        .saturating_add(SPACE_SETTING_AHEAD_MS);
     let mut all = held.records.clone();
-    all.extend(incoming);
+    all.extend(
+        incoming
+            .into_iter()
+            .filter(|record| space_setting(record).is_none() || record.seq <= reach),
+    );
     let mut after = evaluate(&held.space, root, &all, verify);
     let is_new = |id: &String| !before.records.contains_key(id);
     let is_removal = |record: &SpaceMemberRecord| record.record_type == SpaceMemberType::Remove;
-    let count = |members: &Members, removals: bool| {
+    // What a record is counted against: removals, the settings the Space
+    // keeps, and everything else, each with its own room.
+    let quota = |record: &SpaceMemberRecord| {
+        if is_removal(record) {
+            0
+        } else if space_setting(record).is_some() {
+            1
+        } else {
+            2
+        }
+    };
+    // A Space setting counts against its room while its signer is a member:
+    // what a removed desk signed is bounded by the admissions it had, and
+    // never crowds out a change by a desk still in the Space.
+    let signer_in = |members: &Members, record: &SpaceMemberRecord| {
+        text(record, "signerAdmission").is_some_and(|admission| {
+            members
+                .records
+                .get(admission)
+                .and_then(|signer| members.trusts(&signer.subject.key))
+                .is_some_and(|member| member.admission == admission)
+        })
+    };
+    let count = |members: &Members, of: u8| {
         members
             .records
             .values()
-            .filter(|record| is_removal(record) == removals)
+            .filter(|record| quota(record) == of && (of != 1 || signer_in(members, record)))
             .count()
     };
     // A removal of someone who is a member now is never refused for room,
@@ -1170,8 +1432,9 @@ fn union(
         .filter(|(id, record)| is_removal(record) && !of_a_member(id, record))
         .count();
     let over = [
-        (true, removals > REMOVALS_MAX),
-        (false, count(&after, false) > RECORDS_MAX),
+        (0, removals > REMOVALS_MAX),
+        (1, count(&after, 1) > SPACE_SETTING_RECORDS_MAX),
+        (2, count(&after, 2) > RECORDS_MAX),
     ];
     // A previous member removal may already have put the list over
     // quota. Report full only when this merge actually refuses a record.
@@ -1183,20 +1446,28 @@ fn union(
             .records
             .iter()
             .filter(|(id, record)| {
-                !is_new(id)
-                    || of_a_member(id, record)
-                    || !over.contains(&(is_removal(record), true))
+                !is_new(id) || of_a_member(id, record) || !over.contains(&(quota(record), true))
             })
             .map(|(_, record)| record.clone())
             .collect();
         full = kept.len() < after.records.len();
         after = evaluate(&held.space, root, &kept, verify);
     }
+    // A Space setting replaced by its signer's later change leaves the
+    // stream too, so two desks holding the same changes hold the same
+    // records and their digests agree.
     let events: Vec<Value> = after
         .records
         .iter()
         .filter(|(id, _)| is_new(id))
         .map(|(id, record)| stored_event(id, record))
+        .chain(
+            before
+                .records
+                .keys()
+                .filter(|id| !after.records.contains_key(*id))
+                .map(|id| json!({"id": event_id(id), "kind": KIND, "deleted": true, "ts": now()})),
+        )
         .collect();
     let dropped = offered
         .iter()
@@ -1230,7 +1501,7 @@ fn union(
         removed_self: removed.iter().any(|key| key == me) && after.trusts(me).is_none(),
         removed,
         settings: after.comms != before.comms,
-        stored: !events.is_empty(),
+        stored: after.records.keys().any(is_new),
         dropped,
         full,
     };

@@ -53,7 +53,19 @@ impl Room {
     /// items were taken into. `at_start` also writes each stream again with
     /// each item's latest line alone, as the desk opens. Under the inbox
     /// lock, so no move of an item lands between the look and the rewrite.
+    /// [`Self::inbox_tidy`] as the clock runs it, for a test outside the
+    /// session to drive.
+    #[cfg(test)]
+    pub(crate) fn tidy_inbox_now(&self, now: i64) {
+        self.inbox_tidy(now, false);
+    }
+
     pub(in crate::session) fn inbox_tidy(&self, now: i64, at_start: bool) {
+        // Nothing is removed by a keep period the Space's settings decide
+        // until this desk's copy of them is the Space's: a restored or
+        // stale copy would remove what the Space keeps. The period is read
+        // after, from the copy that check may have just rebuilt.
+        let purge = crate::remote::space_settings::copy_ready(&self.log);
         let keep_ms = keep_days(&self.log) * DAY_MS;
         let mut removed = false;
         {
@@ -67,7 +79,8 @@ impl Room {
                 let due: HashSet<_> = kept::of(&self.log, &id)
                     .into_iter()
                     .filter(|item| {
-                        spent(item, now, keep_ms)
+                        purge
+                            && spent(item, now, keep_ms)
                             && (!on_call::is_call_result(item) || self.call_inbox_posted(item))
                     })
                     .map(|item| item.id)

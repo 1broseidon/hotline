@@ -1388,7 +1388,7 @@ When an agent writes a link in a message, the desk contacts that site to
 read the page's title, its picture and the site's icon, so the window can
 draw a card. It contacts it only over https, never a local or private
 address, and keeps what it read, so each page, picture and icon is fetched
-once. Turn it off in Settings › General › Link previews: the desk then
+once. Turn it off in Settings › Tools › Link previews: the desk then
 contacts no site for a preview, and the window draws no card, picture or
 icon.
 
@@ -4138,8 +4138,8 @@ one capability with its own authority, enforcement and limits.
   own seat or a desktop owner's (`wire/seat.rs`, the desk-only set). A
   phone, a companion, a grant from before kinds and the link seat are
   refused. No teammate tool, MCP server, schedule or inbound source reaches
-  either command. A server signs nothing but its own leaving, and a phone
-  has no signing key. Each addition follows one confirmation by the person
+  either command. A server signs nothing but its own leaving and four of
+  the settings the Space keeps (below), and a phone has no signing key. Each addition follows one confirmation by the person
   that states the kind: the pairing confirmation for a desk added by a
   link, the Bring together confirmation for desks linked before lists, the
   Space's phone code for a phone.
@@ -4250,6 +4250,167 @@ one capability with its own authority, enforcement and limits.
 - The key a record is about is the identity. A member's id and name are
   labels its signer chose; Recent changes shows the first eight characters
   of the key beside the name for that reason.
+
+## Settings a Space keeps (0.53)
+
+A Space keeps the settings `SpaceSetting` names once for every desk in it:
+its name, `personName`, `accent`, `chapterIdleHours`, `inboxKeepDays`,
+`quietTurnsPerHour` and `archiveAfterDays`. A change at one desk is a
+change at every desk of the Space, so who may make one is treated here as
+a capability of a Space member. `linkPreviews` is not among them: turning
+it on, or resetting it to its default, makes a desk fetch pages from the
+network, and that stays each desk's own choice.
+
+- **Default.** A desk in no Space's member list keeps them as its own, as
+  before. A desk in a list changes them for the Space. Nothing a teammate
+  is granted changes: no tool, MCP server, schedule or inbound source
+  writes them. The person's name a teammate proposes is still saved only
+  by the person's own card, and then for the Space.
+- **Who may sign, by key.** A desk signs a change under its own standing
+  admission. A desktop signs all seven. A server signs only `name`,
+  `personName`, `accent` and `chapterIdleHours`
+  (`SpaceSetting::server_signs`, `members::signs_space_setting`): how long
+  closed messages are kept and when a quiet teammate is archived remove
+  things on every desk, and `quietTurnsPerHour` is the brake on work
+  nobody is watching. The rule covers a value and a clear alike, the first
+  run's offer of a desk's own values, a desk's own command (refused with
+  "Change this on a desktop.", and a change naming one such key signs
+  none of them), and every record a desk is handed. A server's permitted
+  change is stored on the server and spreads from it with no desktop
+  online. Membership, snapshots, the communications switch and the Relay
+  stay a desktop's.
+- **Who may ask a desk to sign.** The desk's own window and command line,
+  and a seat from another device only while the Space holds that device
+  as the person's own phone or one of its desktops: the same check as a
+  teammate's ask to work here (`Phone::owns_work`), run against the live
+  list and the admission the seat proved when it connected, at the moment
+  of signing (`space_settings::Writer`). That covers `settings.update`,
+  `spaces.rename` and the yes to the name card, the yes said on a call by
+  the seat that started it included. A companion, a phone paired with one
+  desk alone and a grant from before kinds change nothing of the Space;
+  they are told "Change this from a desktop of the Space or from your own
+  phone.", and a name card they say yes to waits on. A seat whose device
+  the Space lets go is refused on the socket it still has open. The hello's
+  `spaceSettings` follows the same rule: the desk is in a Space's list, and
+  a seat from another device owns the Space.
+- **Where it is enforced.** On every desk that takes a record, not where
+  it was made (`hotline-room/src/members.rs` `authorised`,
+  `space_setting_shaped`): the signature leads back to the root through
+  the signer's admission, the signer's kind may sign that key, the record
+  names its Space and root, and its value is one the setting's own check
+  (`normalize_setting`, the Space name's rule) writes unchanged, a clear
+  being a record with no value. Nothing else rides in it. Records travel
+  only in `federation.members` and the join prelude, under the same member
+  checks as the rest of the list.
+- **Which value holds.** The highest counter, then the lower record id.
+  Each desk keeps only the newest change each admission signed of each
+  setting, judged among every record in the chain whether it holds or not,
+  so which record is kept does not depend on when a desk heard of a
+  removal. A record a removal keeps is never replaced, by anything its
+  signer signs before or after, so a removed desk's values hold while its
+  removal keeps them and nothing it signs afterwards sets a value or takes
+  the kept one out, whichever a desk heard first; a desk that let the kept
+  record go for a later change takes it back with the remover's list,
+  which carries it with the removal. A removal as lost or compromised
+  drops its values, and the Space falls back to the newest value a standing
+  desk set, or the default; when that leaves the Space with no name, the
+  desk that removed it signs the name it shows
+  (`space_settings::keep_space_name`), so every desk shows one.
+- **Bounds.** A record is at most 8,192 bytes, as any, and a snapshot
+  64 KiB; the tags stay `hotline-space-record-v1\0` and
+  `hotline-space-snapshot-v2\0`. Setting records have room of their own,
+  apart from the 1,024 admissions and other settings and the 1,024
+  removals: one a setting and a signing admission, so at most
+  `SPACE_SETTING_RECORDS_MAX` (7 × 16 = 112) from the desks in the Space
+  now; more are refused as the list is full. A removed desk's newest
+  changes stay, since its removal may keep them, and are counted apart:
+  at most seven for each desk admission the list holds. A counter runs from 1 to 2^53−1; a desk counts one past
+  the changes that hold, so a removed desk's counter cannot use it up, and
+  at the top the setting is refused. A counter is bounded by time, never
+  by what a desk holds: a record's counter is never more than the time it
+  says it was signed at, in milliseconds, or it is no record on any desk,
+  and a desk takes one only once its counter is within
+  `SPACE_SETTING_AHEAD_MS` (five minutes) of its own clock, judging one
+  still ahead again at a later sync. A member that signs far-ahead
+  counters climbs no faster than time, and a desk that was off or joins
+  late takes the compacted newest record a desk that was on took. A desk signs about
+  one change a second, ten at once ("Wait a moment, then try again."), and
+  the same value again signs nothing.
+- **Backups.** A backup carries none of the Space's own records: its
+  member list (these settings ride in it), its pinned root and its signed
+  snapshot, by kind and by id prefix, whatever kind a line at one of those
+  ids is given (`backup::DESK_KINDS`, `DESK_ID_PREFIXES`). A restore,
+  from this desk's file, another desk's or one made by an older build that
+  did carry the snapshot, keeps this desk's own, and keeps this desk's
+  record that it has offered its values (`DESK_MIGRATIONS`). A restore
+  does bring back the room's copy of these settings; the desk rebuilds it
+  from the list it holds, signatures checked, as it opens and before
+  anything else reads the room (`space_settings::rebuild_room_copy`).
+- **The room copy.** A desk writes the Space's values into its room one
+  follower at a time, the list and the Space it is for read under the lock
+  the room is written under, so overlapping followers cannot write an older
+  list over a newer one, and a list for another Space than the one the desk
+  stores writes nothing. A failed write is retried. Until the copy has been
+  written from the verified list since the desk opened, nothing removes
+  closed inbox items or archives quiet teammates by these settings
+  (`space_settings::copy_ready`): a restored or stale copy holds that work,
+  never the desk, and each later sweep tries the copy again first.
+- **Who writes.** A change made for a seat of another device is checked
+  before it is signed and again against the very list it is committed
+  into, under the lock it is written under (`members::merge_if`). A call
+  is bound to the seat that started it only once the call has taken that
+  connection as its owner's: a start of a call another device owns is
+  refused and binds nothing, the desk's own start binds the desk, and a
+  yes said on a call no seat was bound to changes nothing of the Space.
+
+| What holds | Proved by | |
+|---|---|---|
+| Every order of arrival reaches one value; two changes at one counter settle on one value everywhere, never a default; different settings changed apart are both kept; a clear travels | `hotline-room/src/members/tests.rs` `space_settings_reach_one_value_in_every_order_and_a_tie_picks_a_value`; `remote/tests/space_settings.rs` `changes_made_apart_settle_on_one_value_and_a_clear_travels` | — |
+| A change through one desk's own handler reaches a desk that was off by way of a third, every reader of the room reads it, a desk's own settings stay its own (link previews among them), a rename travels | `remote/tests/space_settings.rs` `a_change_through_any_desk_reaches_every_desk_and_every_reader` | — |
+| A desk that joins takes the Space's values and drops its own; one removed keeps what it had; a desk in no list keeps its own | `remote/tests/space_settings.rs` `a_desk_that_joins_takes_the_spaces_values_and_one_that_leaves_keeps_them` | — |
+| A value is only what its check writes, the name is never cleared, nothing rides along; a server's record of a desktop's key, set or cleared, is no record and never wins a fold | `hotline-room/src/members/tests.rs` `a_space_settings_record_holds_one_checked_value_and_its_signer_is_by_kind` | — |
+| A server signs only its four, refuses the rest by its handler and alone, offers only its four at first run, and its change persists and spreads with no desktop | `remote/tests/space_settings.rs` `a_server_signs_only_its_four_settings_and_spreads_them_with_no_desktop` | — |
+| A server's record of a desktop's key is refused where it arrives | `remote/tests/space_settings.rs` `a_servers_record_of_a_desktops_setting_is_refused_where_it_arrives` | — |
+| A removed desk's kept values stand against anything it signs later, at any counter; they fall back when compromised; the same records and value whichever it heard first, the later change or the removal, or both in one batch | `hotline-room/src/members/tests.rs` `a_removed_desks_settings_stand_while_kept_and_a_compromised_desks_fall_back` | — |
+| A compromised desk's name is signed again by the desk that removes it | `remote/tests/space_settings.rs` `a_compromised_desks_name_is_signed_again_by_the_desk_that_removes_it` | — |
+| Changes do not grow the list; setting records have room apart from the 1,024 | `hotline-room/src/members/tests.rs` `a_desks_later_change_replaces_its_earlier_record_and_the_list_does_not_grow`, `a_full_space_admits_no_more_and_a_full_list_still_takes_a_removal` | — |
+| The settings' room counts the desks in the Space now; a removed desk's records leave room for the desk that replaces it | `hotline-room/src/members/tests.rs` `the_settings_room_counts_the_desks_in_the_space_now` | — |
+| A counter is bounded by time and cannot overflow; desks that were on, off, join late, hear changes split or in one batch, or hear a removal first take the same winner and hold the same records | `hotline-room/src/members/tests.rs` `a_space_setting_counter_is_bounded_by_time_and_every_desk_catches_up` | — |
+| About one change a second, ten at once; a repeat signs nothing | `remote/tests/space_settings.rs` `changes_are_limited_to_a_burst_and_repeats_sign_nothing` | — |
+| Only a phone the Space holds (or a desktop of it) changes it, by `settings.update`, `spaces.rename` or the name card; a standalone phone, a grant from before kinds and a companion do not, the card waits, the hello says which; a phone let go is refused on its open seat | `remote/tests/space_settings.rs` `only_a_phone_the_space_holds_changes_it_and_the_name_card_is_checked_the_same` | — |
+| A yes on a call is checked as the seat that started the call | `remote/tests/space_settings.rs` `a_yes_on_a_call_from_a_seat_the_space_does_not_hold_saves_no_name` | — |
+| A call's writer is bound only after the call takes the connection as its owner's; a duplicate start from another device is refused and binds nothing; an unbound call is no one's | `wire/tests/owner_handler.rs` `voice_is_owner_only_through_the_real_handler` | — |
+| A change for a seat is judged by the list it is committed into: a device let go before the commit signs nothing in | `hotline-room/src/members/tests.rs` `a_change_checked_at_commit_is_judged_by_the_list_it_is_committed_into` | — |
+| A restore whose rebuild fails removes nothing by the file's shorter keep period; once the copy is rebuilt, only what the Space's period lets go goes | `remote/tests/space_settings.rs` `a_restore_whose_rebuild_fails_removes_nothing_until_the_copy_is_the_spaces` | — |
+| Overlapping followers leave the room at the list's newest value with no further sync | `remote/tests/space_settings.rs` `overlapping_followers_leave_the_room_at_the_lists_newest_value` | — |
+| An offline restore from an earlier epoch, and from before the Space, rolls back no snapshot, record or counter, offers nothing again, and the desk opens on the Space's current values | `remote/tests/space_settings.rs` `an_offline_restore_rolls_back_no_snapshot_counter_or_record_and_offers_nothing_again` | — |
+| A file from an older build that carried the snapshot, or lines at the Space's ids under another kind, change nothing; this desk keeps its first-offer record | `backup/tests.rs` `a_restore_keeps_this_desks_space_snapshot_and_its_first_offer_whatever_the_file_carried` | — |
+| The first run offers each desk's own values once and desks settle on one each | `remote/tests/space_settings.rs` `desks_offer_their_own_values_once_and_settle_on_one_each` | — |
+
+**Limits, stated for the person.**
+
+- Any desktop of the Space can set all seven for every desk, and any
+  server the four. The sharpest are `inboxKeepDays` and `archiveAfterDays`
+  at 1, a desktop's alone: a hostile desktop member can tidy closed
+  messages and archive quiet teammates sooner on every desk, and nothing
+  more through them.
+- Two desks that change one setting at the same moment settle on one of
+  the two values by record id, which the person cannot predict.
+- A removal keeps what its signer held: one signed without having heard
+  the removed desk's latest change keeps the earlier one, and the latest
+  change holds nothing.
+- A desk whose clock runs more than five minutes behind takes a change
+  signed on a desk whose clock is right only at a later sync, once its own
+  clock has reached the change's counter.
+- The room copy is rebuilt as a desk opens from the member list it holds.
+  If the room cannot be written then, the desk opens anyway and says so in
+  its log; closed items and quiet teammates wait for the copy, and every
+  later sweep and change tries it again.
+- A call resumed by a new subscription, rather than a new start, keeps the
+  seat its start bound: a yes said after that seat closed is refused, not
+  taken as another seat's.
+- A desk under the version floor (an earlier 0.53 beta) cannot read these
+  records and is asked to update; it does not link meanwhile.
 
 ## Remote admission behind a tunnel (BRO-163)
 

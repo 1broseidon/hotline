@@ -1360,11 +1360,23 @@ async fn remote_control_answer(
     parts: &Parts,
     frame: Value,
 ) -> Value {
+    remote_control_answer_from(seat, "desk", room, log, parts, frame).await
+}
+
+/// [`remote_control_answer`] from the device `owner`, as a call knows it.
+async fn remote_control_answer_from(
+    seat: Seat,
+    owner: &str,
+    room: &Arc<dyn RoomHandle>,
+    log: &Log,
+    parts: &Parts,
+    frame: Value,
+) -> Value {
     let (tx, mut frames) = mpsc::unbounded_channel();
     let outbox = Outbox {
         work_owner: None,
         client_desk: None,
-        call_owner: "desk".into(),
+        call_owner: owner.into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
         backend_auth: Arc::default(),

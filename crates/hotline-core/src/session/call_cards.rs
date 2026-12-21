@@ -181,22 +181,28 @@ impl Room {
                 .map(|question| question.capability.clone())
                 .ok_or("This question no longer has a live session.")?;
             capability.check()?;
-            self.answer_human(
-                &card.persona,
-                &card.request,
-                if yes {
-                    HumanAnswer::Done
-                } else {
-                    HumanAnswer::Declined
-                },
-                // The settled card in the home chat is the record. The person
-                // reads this note, and the agent's delivery carries only the
-                // note, so it must say which answer was given.
-                Some(format!(
-                    "Answered by voice on the call: {}.",
-                    if yes { "yes" } else { "no" }
-                )),
-            )?;
+            // A yes on the call is the yes of the seat that started it, and
+            // what it changes of the Space is checked as that seat's.
+            let writer = crate::remote::space_settings::call_writer(call);
+            crate::remote::space_settings::as_writer_now(writer, || {
+                self.answer_human(
+                    &card.persona,
+                    &card.request,
+                    if yes {
+                        HumanAnswer::Done
+                    } else {
+                        HumanAnswer::Declined
+                    },
+                    // The settled card in the home chat is the record. The
+                    // person reads this note, and the agent's delivery
+                    // carries only the note, so it must say which answer
+                    // was given.
+                    Some(format!(
+                        "Answered by voice on the call: {}.",
+                        if yes { "yes" } else { "no" }
+                    )),
+                )
+            })?;
             return Ok(());
         }
         if card.kind != "permission" || !self.peers.voice_approval(&card.persona, &card.request) {

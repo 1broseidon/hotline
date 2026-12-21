@@ -698,7 +698,7 @@ fn clear_stale_copies(root: &Path) {
 /// desk's `linkPreviews` and `modelsDev` settings are kept in place of the
 /// file's (which `foreign::kept` leaves out), so a file turns none of the
 /// desk's own fetching on.
-fn merge_desk_records(
+pub(super) fn merge_desk_records(
     root: &Path,
     incoming: &Path,
     outgoing: &Path,
@@ -739,7 +739,46 @@ fn merge_desk_records(
     }
     let staged = incoming.join("room.jsonl.partial");
     fs::write(&staged, merged)?;
-    fs::rename(staged, room)
+    fs::rename(staged, room)?;
+    keep_desk_migrations(root, incoming, outgoing)
+}
+
+/// The passes of [`super::DESK_MIGRATIONS`] this desk has run stay run,
+/// whatever the file's `.migrations` says: an older backup would otherwise
+/// have this desk offer its restored values to its Space again.
+fn keep_desk_migrations(root: &Path, incoming: &Path, outgoing: &Path) -> io::Result<()> {
+    let current = [root.join(".migrations"), outgoing.join(".migrations")]
+        .into_iter()
+        .find(|path| path.exists());
+    let here = match current {
+        Some(path) => fs::read_to_string(path)?,
+        None => return Ok(()),
+    };
+    let path = incoming.join(".migrations");
+    let mut text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let missing: Vec<&str> = super::DESK_MIGRATIONS
+        .iter()
+        .copied()
+        .filter(|name| here.lines().any(|line| line == *name))
+        .filter(|name| !text.lines().any(|line| line == *name))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for name in missing {
+        text.push_str(name);
+        text.push('\n');
+    }
+    let staged = incoming.join(".migrations.partial");
+    fs::write(&staged, text)?;
+    fs::rename(staged, path)
 }
 
 /// Whether anything is at `path`, a link included.

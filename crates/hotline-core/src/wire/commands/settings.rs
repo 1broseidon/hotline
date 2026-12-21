@@ -1,7 +1,7 @@
 //! The room's settings, as events on the room stream.
 
 use super::{append, now};
-use crate::contract::WebSearchProvider;
+use crate::contract::{SpaceSetting, WebSearchProvider};
 use crate::log::Log;
 use crate::room;
 use crate::wire::RoomHandle;
@@ -47,9 +47,14 @@ fn write_web_search(log: &Log, switches: &crate::websearch::Switches) -> Result<
 
 /// `settings.update`: each value normalised, tool sources sealed before they
 /// are written, and every session restarted when the tool sources change.
+/// A setting the Space keeps, on a desk in a Space, is changed for the
+/// whole Space ([`crate::remote::Remote::set_space_settings`]), which
+/// writes this desk's room copy; every other key, and every key on a desk
+/// in no Space, is this room's alone.
 pub(super) async fn apply_update(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
+    remote: Option<Arc<crate::remote::Remote>>,
     mut patch: Map<String, Value>,
 ) -> Result<Value, String> {
     // The lead has rules a setting cannot check: it names a teammate on the
@@ -63,6 +68,23 @@ pub(super) async fn apply_update(
         }
     }
     let held = room.policy_update_lock().lock_owned().await;
+    let for_the_space: Vec<(SpaceSetting, Option<Value>)> = patch
+        .iter()
+        .filter_map(|(key, value)| {
+            // The Space's name is a Space's, never a room setting: it is
+            // changed with spaces.rename.
+            let setting = SpaceSetting::named(key).filter(|s| *s != SpaceSetting::Name)?;
+            Some((setting, (!value.is_null()).then(|| value.clone())))
+        })
+        .collect();
+    if !for_the_space.is_empty()
+        && let Some(remote) = remote
+        && remote.set_space_settings(&for_the_space)?
+    {
+        patch.retain(|key, _| {
+            SpaceSetting::named(key).is_none_or(|setting| setting == SpaceSetting::Name)
+        });
+    }
     if let Some(value) = patch.get_mut("mcpServers")
         && !value.is_null()
     {

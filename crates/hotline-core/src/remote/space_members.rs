@@ -763,10 +763,27 @@ impl Phone {
         let Some(proof) = &self.work_owner else {
             return false;
         };
+        self.owns_work_as(self.remote.member(&proof.key).as_ref())
+    }
+
+    /// [`Self::owns_work`], judged by `members`, the very list a change
+    /// made for this seat is committed into, rather than by a fresh read.
+    pub(crate) fn owns_work_in(&self, members: &Members) -> bool {
+        let Some(proof) = &self.work_owner else {
+            return false;
+        };
+        self.owns_work_as(members.trusts(&proof.key))
+    }
+
+    /// Whether this seat owns work, its device being `member` in the list.
+    fn owns_work_as(&self, member: Option<&Member>) -> bool {
+        let Some(proof) = &self.work_owner else {
+            return false;
+        };
         self.role == DeviceRole::Owner
             && !self.cancel.is_cancelled()
             && self.remote.work_binding(&proof.key).as_ref() == Some(proof)
-            && self.remote.member(&proof.key).is_some_and(|m| {
+            && member.is_some_and(|m| {
                 m.admission == proof.admission
                     && matches!(
                         (self.kind, m.kind),

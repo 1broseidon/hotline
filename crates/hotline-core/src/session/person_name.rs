@@ -4,6 +4,11 @@
 use super::asking::{Approves, Question};
 use super::*;
 
+/// What a seat that may not change the Space is told when it says yes to
+/// a name card on a desk in a Space.
+pub(crate) const NAME_AS_OWNER: &str =
+    "Answer this from a desktop of the Space or from your own phone.";
+
 impl Room {
     pub(crate) fn ask_person_name(
         &self,
@@ -50,12 +55,30 @@ impl Room {
             return Err("This card cannot save a name.".into());
         };
         if status == HumanActionStatus::Done {
-            self.log
-                .append(
-                    &StreamId::Room,
-                    &json!({"kind":"setting", "id":"personName", "value":name}),
-                )
-                .map_err(|error| error.to_string())?;
+            // A name the person approves is the Space's, on every desk of
+            // it, as one set in Settings is.
+            // Approving it from another device is that device's change of
+            // the Space, rechecked as `settings.update` is (A2): a companion
+            // or a grant from before kinds may not, and the card stays.
+            let change = [(crate::contract::SpaceSetting::PersonName, Some(json!(name)))];
+            let controller = lock(&self.space_controller).upgrade();
+            let spread = match controller {
+                Some(remote) => {
+                    if remote.keeps_space_settings() && !remote.writer_owns_space() {
+                        return Err(NAME_AS_OWNER.into());
+                    }
+                    remote.set_space_settings(&change)?
+                }
+                None => false,
+            };
+            if !spread {
+                self.log
+                    .append(
+                        &StreamId::Room,
+                        &json!({"kind":"setting", "id":"personName", "value":name}),
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
         }
         Ok(())
     }

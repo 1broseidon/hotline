@@ -1076,6 +1076,11 @@ impl Remote {
             self.follow_space_comms(None);
         }
         if change.stored {
+            // The room copy of the settings the Space keeps, before the
+            // desks are nudged with what changed.
+            if let Err(error) = self.follow_space_settings() {
+                eprintln!("[space] this desk's room did not take the Space's settings: {error}");
+            }
             for record in linked::records(log) {
                 links.nudge(&record.desk_id);
             }

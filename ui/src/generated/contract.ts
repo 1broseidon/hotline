@@ -3276,6 +3276,14 @@ export type Reach = "workspace" | "machine";
 
 export type Receipt = "sent" | "read";
 
+/**
+ * Why the desk refused a command or a subscription, when a client should
+ * act on why rather than only show the sentence: `code` beside `error` in
+ * `{"id": n, "ok": false, "error": …, "code": …}`. A refusal with no code
+ * is a sentence for the person and nothing more.
+ */
+export type RefusalCode = "forbidden" | "unknown_teammate" | "unreadable" | "rule";
+
 export type RemoteDevice = { id: string, name: string, pairedAt: number, role: DeviceRole, 
 /**
  * The kind of the invitation this grant was made from: a phone or a
@@ -3766,6 +3774,14 @@ export type SecretUseAnswer = "approve" | "allow" | "deny";
 export type SecretUseStatus = "pending" | "approved" | "allowed" | "denied" | "expired";
 
 /**
+ * The settings a Space keeps that a server may change too
+ * ([`SpaceSetting::server_signs`]), for the window and the phone to tell
+ * on a server which of a Space's settings it can offer. The others are
+ * refused there with "Change this on a desktop."
+ */
+export type ServerSpaceSetting = "name" | "personName" | "accent" | "chapterIdleHours";
+
+/**
  * What the agent behind a session can be asked to do.
  */
 export type SessionCapabilities = { 
@@ -4250,6 +4266,24 @@ export type SpaceRemoval = { falls: Array<SpaceMemberNamed>, keeps: Array<SpaceM
  * A former member's identity, never an admission or a route.
  */
 export type SpaceRetired = { id: string, key: string, kind: SpaceMemberKind, };
+
+/**
+ * A setting the Space keeps once for every desk in it, rather than each
+ * desk keeping its own. Its value travels as a signed `setting` record of
+ * the member list, `subject.id` the key, and each desk writes what the
+ * Space holds into its own room as the ordinary `setting` event, so every
+ * reader of the room reads the Space's value. `name` is the Space's own
+ * name, which `spaces.rename` sets; the others are the room settings of the
+ * same key, which `settings.update` sets. Every other setting stays with
+ * its desk, `linkPreviews` among them: turning it on makes a desk fetch
+ * pages from the network, which stays each desk's own choice.
+ *
+ * Who may change one, by key ([`SpaceSetting::server_signs`]): a desktop
+ * any of them; a server only the name, the person's name, the accent and
+ * when a new chapter starts. The other three are a desktop's alone,
+ * wherever the record was signed and whoever sends it on.
+ */
+export type SpaceSetting = "name" | "personName" | "accent" | "chapterIdleHours" | "inboxKeepDays" | "quietTurnsPerHour" | "archiveAfterDays";
 
 /**
  * Compact signed Space state (format v2). Replaces unbounded v1 record logs

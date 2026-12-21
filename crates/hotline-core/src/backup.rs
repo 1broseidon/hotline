@@ -43,6 +43,14 @@ pub const NOT_ENCRYPTED: &str = "A backup is not encrypted. Conversations and te
 
 /// The two files at the top of a room a backup carries.
 const ROOT_FILES: &[&str] = &["room.jsonl", ".migrations"];
+/// The one-time passes of `.migrations` that are this desk's and not its
+/// conversations': a restore keeps this desk's record of them, so a backup
+/// from before one ran does not run it again on the Space this desk is in
+/// (`remote::space_settings`, the first offer of its values).
+const DESK_MIGRATIONS: &[&str] = &["space-settings-published"];
+/// The room-record id prefixes of the Space's own records, whatever kind an
+/// archive gives a line at one of them.
+const DESK_ID_PREFIXES: &[&str] = &["space_member:", "space_root:", "space_snapshot:"];
 /// The folders of streams, copied while the log holds still.
 const STREAM_DIRS: &[&str] = &[
     "transcripts",
@@ -80,12 +88,19 @@ const CLEARED: &[&str] = &[
 /// imported. A backup leaves them out, and a restore keeps this desk's. Every
 /// other kind of room record is carried, a kind a later build adds included,
 /// so a new kind that names something of this desk's belongs here.
+///
+/// The Space's records among them: its member list (the settings the Space
+/// keeps ride in it), the root this desk pinned and its signed snapshot. A
+/// restore that put an older one back would roll the Space back on this
+/// desk, its settings' counters included, so neither a backup nor a file
+/// from another desk carries them, and a restore keeps this desk's own.
 const DESK_KINDS: &[&str] = &[
     "credential",
     "desk_link",
     "desk_space",
     "space_member",
     "space_root",
+    "space_snapshot",
     "cookie_lend",
     "cookie_sources",
     "cookie-imports",

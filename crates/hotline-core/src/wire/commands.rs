@@ -293,7 +293,16 @@ pub(crate) async fn run(
         Command::SpacesReleaseStarter { .. } => Err("Use a paired desktop on a new server.".into()),
         Command::SpacesMove { action } => remote(parts)?.move_teammates(action, None).await,
         Command::SpacesStatus {} => Ok(json!(crate::spaces::stored(log)?)),
-        Command::SpacesRename { name } => Ok(json!(crate::spaces::rename(log, &name)?)),
+        Command::SpacesRename { name } => {
+            let name = crate::spaces::typed_name(&name)?;
+            let change = [(crate::contract::SpaceSetting::Name, Some(json!(name)))];
+            match parts.remote.upgrade() {
+                Some(remote) if remote.set_space_settings(&change)? => {
+                    Ok(json!(crate::spaces::stored(log)?))
+                }
+                _ => Ok(json!(crate::spaces::rename(log, name)?)),
+            }
+        }
         Command::SpacesLeave { id } => {
             match parts.remote.upgrade() {
                 Some(remote) => remote.space_leave(&id).await?,
@@ -536,7 +545,9 @@ pub(crate) async fn run(
             let _held = gate.lock().await;
             lead_persona(log, id.as_deref())
         }
-        Command::SettingsUpdate { patch } => settings::apply_update(log, room, patch).await,
+        Command::SettingsUpdate { patch } => {
+            settings::apply_update(log, room, parts.remote.upgrade(), patch).await
+        }
 
         Command::CredentialCreate {
             provider_id,

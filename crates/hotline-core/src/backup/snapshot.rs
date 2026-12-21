@@ -8,7 +8,7 @@
 //! skills and default workspaces are read where they are, each file once.
 
 use super::archive::{Source, check_path};
-use super::{DESK_KINDS, FILE_DIRS, ROOT_FILES, STREAM_DIRS};
+use super::{DESK_ID_PREFIXES, DESK_KINDS, FILE_DIRS, ROOT_FILES, STREAM_DIRS};
 use crate::log::Log;
 use serde_json::{Value, json};
 use std::fs;
@@ -128,6 +128,9 @@ pub(super) fn desk_record(event: &Value) -> bool {
             .any(|key| event[*key].as_str().is_some_and(|id| id.contains('/')));
     linked_grant
         || event["id"] == "desk_space"
+        || event["id"]
+            .as_str()
+            .is_some_and(|id| DESK_ID_PREFIXES.iter().any(|prefix| id.starts_with(prefix)))
         || event["kind"]
             .as_str()
             .is_some_and(|kind| DESK_KINDS.contains(&kind))

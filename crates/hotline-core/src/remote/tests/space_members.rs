@@ -9,31 +9,31 @@ use crate::contract::{Space, SpaceMemberKind, SpaceMemberRecord};
 use crate::linked::{self, Record, SpaceBinding};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-fn key(h: &Harness) -> String {
+pub(super) fn key(h: &Harness) -> String {
     URL_SAFE_NO_PAD.encode(h.remote.noise_keys().unwrap().1)
 }
-fn private(h: &Harness) -> [u8; 32] {
+pub(super) fn private(h: &Harness) -> [u8; 32] {
     h.remote.noise_keys().unwrap().0
 }
 fn id(h: &Harness) -> String {
     h.remote.status_desktop_id()
 }
-fn list(h: &Harness) -> crate::members::Members {
+pub(super) fn list(h: &Harness) -> crate::members::Members {
     crate::members::members(&h.desk.log, &crate::remote::members::verify)
         .unwrap()
         .unwrap()
 }
 /// Every record the desk holds, as it stores and sends them.
-fn records(h: &Harness) -> Vec<SpaceMemberRecord> {
+pub(super) fn records(h: &Harness) -> Vec<SpaceMemberRecord> {
     list(h).records()
 }
-fn founded(h: &Harness) -> Space {
+pub(super) fn founded(h: &Harness) -> Space {
     let space = crate::spaces::ensure(&h.desk.log).unwrap();
     h.remote.found_members().unwrap();
     space
 }
 /// `joiner` is added by `admitter`, as a pairing between them ends.
-fn admit(admitter: &Harness, joiner: &Harness) {
+pub(super) fn admit(admitter: &Harness, joiner: &Harness) {
     let space = crate::spaces::stored(&admitter.desk.log).unwrap().unwrap();
     crate::spaces::join(&joiner.desk.log, &space).unwrap();
     let subject = joiner.remote.member_subject().unwrap();
@@ -45,14 +45,14 @@ fn admit(admitter: &Harness, joiner: &Harness) {
 }
 /// `desk` hears `from`'s list, as it does over a link between members, and
 /// the sweep that follows any change runs.
-fn hears(desk: &Harness, from: &Harness) -> crate::members::Change {
+pub(super) fn hears(desk: &Harness, from: &Harness) -> crate::members::Change {
     let change = desk.remote.merge_members(records(from)).unwrap();
     desk.remote.members_changed(&change);
     desk.remote.sweep_space_grants();
     change
 }
 /// A served desk: a server, by its kind in the list.
-async fn served() -> Harness {
+pub(super) async fn served() -> Harness {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(MemoryStore::default());
     let desk = Arc::new(Desk::open_with_store(root.path(), store.clone()).unwrap());
@@ -124,20 +124,20 @@ fn at(h: &Harness) -> client::PairedDesk {
     }
 }
 /// The seat `private` is given at the desk's device door, by its hello.
-async fn seated(h: &Harness, private: &[u8; 32]) -> Option<(PhoneSocket, Value)> {
+pub(super) async fn seated(h: &Harness, private: &[u8; 32]) -> Option<(PhoneSocket, Value)> {
     let mut socket = h.socket(private).await?;
     let hello = read(&mut socket).await;
     assert_eq!(hello["type"], "hello");
     Some((socket, hello))
 }
-fn can(hello: &Value, capability: &str) -> bool {
+pub(super) fn can(hello: &Value, capability: &str) -> bool {
     hello["capabilities"]
         .as_array()
         .unwrap()
         .iter()
         .any(|c| c == capability)
 }
-async fn ask(socket: &mut PhoneSocket, id: u32, cmd: &str, params: Value) -> Value {
+pub(super) async fn ask(socket: &mut PhoneSocket, id: u32, cmd: &str, params: Value) -> Value {
     send(socket, json!({"id": id, "cmd": cmd, "params": params})).await;
     loop {
         let reply = read(socket).await;

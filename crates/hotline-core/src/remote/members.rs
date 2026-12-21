@@ -418,7 +418,24 @@ impl Remote {
     /// Adds records to the list: this desk's own, or another member's from
     /// a channel whose peer `member` named.
     pub fn merge_members(&self, incoming: Vec<SpaceMemberRecord>) -> Result<Change, String> {
-        let change = list::merge(&self.agents()?.log, &self.member_key()?, incoming, &verify)?;
+        self.merge_members_if(incoming, &|_| Ok(()))
+    }
+
+    /// [`Self::merge_members`], once `may` has said yes to the list the
+    /// records are committed into, read under the lock they are written
+    /// under: a change made for a seat is checked against that list.
+    pub(crate) fn merge_members_if(
+        &self,
+        incoming: Vec<SpaceMemberRecord>,
+        may: &dyn Fn(&list::Members) -> Result<(), String>,
+    ) -> Result<Change, String> {
+        let change = list::merge_if(
+            &self.agents()?.log,
+            &self.member_key()?,
+            incoming,
+            &verify,
+            may,
+        )?;
         if !change.removed_self
             && self.current_snapshot().is_some()
             && (!change.desks.is_empty()
@@ -442,7 +459,7 @@ impl Remote {
             return Err(list::FULL.into());
         }
         if !change.stored {
-            return Err("This desk cannot change this Space.".into());
+            return Err(super::space_settings::NOT_THIS_SPACE.into());
         }
         Ok((record, change))
     }
@@ -500,6 +517,9 @@ impl Remote {
         let out = self.apply(self.sign_member(SpaceMemberType::Remove, subject, ext)?)?;
         if !out.1.removed_self {
             let _ = self.sync_snapshot_from_members(false);
+            if compromised && let Err(error) = self.keep_space_name() {
+                eprintln!("[space] the Space's name was not signed again: {error}");
+            }
         }
         Ok(out)
     }

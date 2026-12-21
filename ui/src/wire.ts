@@ -61,6 +61,7 @@ import type {
 	Persona,
 	PersonaSaved,
 	Provider,
+	RefusalCode,
 	RemoteDevice,
 	RemoteStatus,
 	SealedPairing,
@@ -549,6 +550,22 @@ export class Dropped extends Error {
 	}
 }
 
+/**
+ * A command the desk refused. `message` is its sentence; `code`, when the
+ * desk gave one, says why, so a caller acts on the type and never matches
+ * the words. `rule`: the desk refused it by one of its rules, and the
+ * sentence is the message to show as it stands.
+ */
+export class Refused extends Error {
+	constructor(
+		message: string,
+		readonly code?: RefusalCode,
+	) {
+		super(message);
+		this.name = "Refused";
+	}
+}
+
 export class Wire {
 	private socket: WebSocket | null = null;
 	private closed = false;
@@ -802,7 +819,13 @@ export class Wire {
 		}
 		this.pending.delete(frame["id"]);
 		if (frame["ok"] === true) waiting.resolve(frame["result"] ?? null);
-		else waiting.reject(new Error(String(frame["error"] ?? "The core refused that.")));
+		else
+			waiting.reject(
+				new Refused(
+					String(frame["error"] ?? "The core refused that."),
+					typeof frame["code"] === "string" ? (frame["code"] as RefusalCode) : undefined,
+				),
+			);
 	}
 
 	/**

@@ -872,6 +872,26 @@ impl Log {
     /// looking only for `pi`, so a room moved over from Toad kept every
     /// teammate on `toad` and recorded the pass as done; this one runs on such
     /// a room once more.
+    /// Whether a one-time pass of `name` has run on this data directory:
+    /// its name is a line of `.migrations`.
+    pub fn migrated(&self, name: &str) -> bool {
+        fs::read_to_string(self.root.join(".migrations"))
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line == name)
+    }
+
+    /// Records that the one-time pass of `name` has run, durably, so the
+    /// next open skips it.
+    pub fn mark_migrated(&self, name: &str) -> io::Result<()> {
+        let mut record = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join(".migrations"))?;
+        writeln!(record, "{name}")?;
+        record.sync_all()
+    }
+
     pub fn migrate_backend_id(&self) -> io::Result<()> {
         const NAME: &str = "backend-id-hotline-2";
         let mut cache = self.lock_cache();

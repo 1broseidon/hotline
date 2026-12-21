@@ -6,6 +6,39 @@ use ts_rs::TS;
 
 use super::*;
 
+/// Why the desk refused a command or a subscription, when a client should
+/// act on why rather than only show the sentence: `code` beside `error` in
+/// `{"id": n, "ok": false, "error": …, "code": …}`. A refusal with no code
+/// is a sentence for the person and nothing more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "contract.ts")]
+pub enum RefusalCode {
+    /// The seat may not do this, whoever asks and whatever the room holds.
+    Forbidden,
+    /// The command or subscription names a teammate the room does not hold.
+    UnknownTeammate,
+    /// The room could not be read, so there is no answer to give.
+    Unreadable,
+    /// The desk refused this by one of its rules, and its sentence is the
+    /// message to show as it stands: a Space's setting a server may not
+    /// change, a change from a seat that does not own the Space, changes
+    /// too fast, a Space that is full or that this desk cannot change.
+    Rule,
+}
+
+impl RefusalCode {
+    /// The code as it goes on the wire.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Forbidden => "forbidden",
+            Self::UnknownTeammate => "unknown_teammate",
+            Self::Unreadable => "unreadable",
+            Self::Rule => "rule",
+        }
+    }
+}
+
 /// The two Space IDs as shown to the owner of the initiating desk. Null
 /// explicitly means ungrouped; omitting either side is not consent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -3273,3 +3273,85 @@ fn only_the_newest_backups_of_a_kind_are_kept_and_a_spared_one_stays() {
     }
     assert!(!old.exists());
 }
+
+/// A3: a backup from an older build carried the Space's signed snapshot.
+/// Restoring one, or any file, keeps this desk's own snapshot, member list
+/// and root, and a line at one of their ids under another kind is not
+/// taken either; a desk with none keeps none. This desk's record that it
+/// has offered its settings to its Space stays, whatever the file's
+/// `.migrations` says.
+#[test]
+fn a_restore_keeps_this_desks_space_snapshot_and_its_first_offer_whatever_the_file_carried() {
+    let snapshot = |epoch: u64| json!({"kind": "space_snapshot", "id": "space_snapshot:12345678-1234-4123-8123-123456789abc", "snapshot": {"epoch": epoch}});
+    let member = |sig: &str| json!({"kind": "space_member", "id": "space_member:abc", "record": {"sig": sig}});
+    for event in [
+        snapshot(1),
+        json!({"kind": "setting", "id": "space_snapshot:12345678-1234-4123-8123-123456789abc", "value": 1}),
+        json!({"kind": "setting", "id": "space_member:abc", "value": 1}),
+    ] {
+        assert!(snapshot::desk_record(&event), "{event}");
+        assert_eq!(snapshot::carried_room(&event.to_string()), "");
+    }
+    for (here, expected) in [(Some(snapshot(7)), Some(7)), (None, None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, incoming, outgoing) = (
+            dir.path().join("root"),
+            dir.path().join("in"),
+            dir.path().join("out"),
+        );
+        for path in [&root, &incoming, &outgoing] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let lines = |events: &[Value]| {
+            events
+                .iter()
+                .map(|event| format!("{event}\n"))
+                .collect::<String>()
+        };
+        let mut current = vec![member("here")];
+        current.extend(here);
+        fs::write(root.join("room.jsonl"), lines(&current)).unwrap();
+        fs::write(
+            root.join(".migrations"),
+            "backend-id-hotline-2\nspace-settings-published\n",
+        )
+        .unwrap();
+        fs::write(
+            incoming.join("room.jsonl"),
+            lines(&[
+                snapshot(3),
+                member("file"),
+                json!({"kind": "setting", "id": "space_snapshot:12345678-1234-4123-8123-123456789abc", "snapshot": {"epoch": 2}}),
+                json!({"kind": "setting", "id": "personName", "value": "Sam"}),
+            ]),
+        )
+        .unwrap();
+        fs::write(incoming.join(".migrations"), "backend-id-hotline-2\n").unwrap();
+        super::restore::merge_desk_records(&root, &incoming, &outgoing, false).unwrap();
+        let merged: Vec<Value> = crate::log::fold(crate::log::parse_lines(
+            &fs::read_to_string(incoming.join("room.jsonl")).unwrap(),
+        ));
+        let epochs: Vec<u64> = merged
+            .iter()
+            .filter(|event| {
+                event["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("space_snapshot:"))
+            })
+            .filter_map(|event| event["snapshot"]["epoch"].as_u64())
+            .collect();
+        assert_eq!(epochs, expected.into_iter().collect::<Vec<_>>());
+        let members: Vec<&Value> = merged
+            .iter()
+            .filter(|event| event["kind"] == "space_member")
+            .map(|event| &event["record"]["sig"])
+            .collect();
+        assert_eq!(members, [&json!("here")]);
+        assert!(merged.iter().any(|event| event["id"] == "personName"));
+        let migrations = fs::read_to_string(incoming.join(".migrations")).unwrap();
+        assert_eq!(
+            migrations.lines().collect::<Vec<_>>(),
+            ["backend-id-hotline-2", "space-settings-published"]
+        );
+    }
+}

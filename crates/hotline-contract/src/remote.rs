@@ -38,6 +38,89 @@ pub enum SpaceMemberKind {
     Phone,
 }
 
+/// A setting the Space keeps once for every desk in it, rather than each
+/// desk keeping its own. Its value travels as a signed `setting` record of
+/// the member list, `subject.id` the key, and each desk writes what the
+/// Space holds into its own room as the ordinary `setting` event, so every
+/// reader of the room reads the Space's value. `name` is the Space's own
+/// name, which `spaces.rename` sets; the others are the room settings of the
+/// same key, which `settings.update` sets. Every other setting stays with
+/// its desk, `linkPreviews` among them: turning it on makes a desk fetch
+/// pages from the network, which stays each desk's own choice.
+///
+/// Who may change one, by key ([`SpaceSetting::server_signs`]): a desktop
+/// any of them; a server only the name, the person's name, the accent and
+/// when a new chapter starts. The other three are a desktop's alone,
+/// wherever the record was signed and whoever sends it on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum SpaceSetting {
+    Name,
+    PersonName,
+    Accent,
+    ChapterIdleHours,
+    InboxKeepDays,
+    QuietTurnsPerHour,
+    ArchiveAfterDays,
+}
+
+impl SpaceSetting {
+    pub const ALL: [Self; 7] = [
+        Self::Name,
+        Self::PersonName,
+        Self::Accent,
+        Self::ChapterIdleHours,
+        Self::InboxKeepDays,
+        Self::QuietTurnsPerHour,
+        Self::ArchiveAfterDays,
+    ];
+
+    /// The key as the wire, the room and a record's `subject.id` spell it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::PersonName => "personName",
+            Self::Accent => "accent",
+            Self::ChapterIdleHours => "chapterIdleHours",
+            Self::InboxKeepDays => "inboxKeepDays",
+            Self::QuietTurnsPerHour => "quietTurnsPerHour",
+            Self::ArchiveAfterDays => "archiveAfterDays",
+        }
+    }
+
+    /// Whether a server's admission may sign a change to this setting (its
+    /// value or its clearing), on that server or as a record another desk
+    /// takes. How long closed messages are kept, when an idle teammate is
+    /// archived and how many turns pause a teammate are a desktop's: the
+    /// first two remove things on every desk, and the third is the brake on
+    /// work nobody is watching.
+    pub fn server_signs(self) -> bool {
+        matches!(
+            self,
+            Self::Name | Self::PersonName | Self::Accent | Self::ChapterIdleHours
+        )
+    }
+
+    pub fn named(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|setting| setting.key() == key)
+    }
+}
+
+/// The settings a Space keeps that a server may change too
+/// ([`SpaceSetting::server_signs`]), for the window and the phone to tell
+/// on a server which of a Space's settings it can offer. The others are
+/// refused there with "Change this on a desktop."
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum ServerSpaceSetting {
+    Name,
+    PersonName,
+    Accent,
+    ChapterIdleHours,
+}
+
 /// Who or what a Space member record is about. Only `id` and `key` are in
 /// every record; a field left out is absent on the wire, never null, so the
 /// record reads back as the bytes that were signed.

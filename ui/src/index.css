@@ -2854,45 +2854,152 @@
 		background: var(--fill-hover);
 		color: var(--ink);
 	}
-	/* The keys right of the field stand in two places (Composer.tsx KeyPlace;
-	 * design.md, Motion: keys change in place): the inner one Stop, Dictate
-	 * or closed, the outer one Send, Call or closed. A key never travels
-	 * between them. A change of key crosses the fill and the glyph on the one
-	 * element; a place that opens grows from nothing to a key and its gap, the
-	 * key growing in from half, and the field gives up that width, all in the
-	 * same 130ms, and a place that closes does the same backwards. The key
-	 * stands where it will rest from the first frame, against the place
-	 * outside it, so only the field moves. A closed place costs nothing: no
-	 * width, and its gap taken back. */
-	.composer-place {
-		display: flex;
-		width: 0;
-		height: 28px;
-		flex-shrink: 0;
-		justify-content: flex-end;
-		margin-left: -2px;
-		transition: width var(--dur-open) var(--ease-out);
-	}
-	.composer-place[data-open] {
-		width: 30px;
-	}
-	.composer-place > .composer-key {
+	/* The keys right of the field (Composer.tsx; design.md, Motion: the keys
+	 * merge and split) are one material: two discs drawn through a goo
+	 * filter, so they join like liquid as they meet and part the same way,
+	 * and over them the keys you press, unfiltered, holding the glyphs. The
+	 * edge key never moves. The side key stands one key and a gap to its
+	 * left when there are two and folds into the edge one when there is one:
+	 * it travels in 220ms while the fills and the glyphs cross in 130ms, and
+	 * the cluster's width follows in the same move, so the field gives up or
+	 * takes back the room. The gap keeps two discs at rest apart through the
+	 * blur. Travel is the translate and scale properties, so a press's
+	 * transform still shrinks a key wherever it stands. */
+	.composer-keys {
+		--key-size: 28px;
+		--key-gap: 8px;
+		/* Room round the discs for the blur to spread into. */
+		--key-goo: 12px;
 		position: relative;
+		width: var(--key-size);
+		height: var(--key-size);
+		flex-shrink: 0;
 		transition:
-			background-color var(--dur-open) var(--ease-out),
-			color var(--dur-open) var(--ease-out),
-			opacity var(--dur-press) var(--ease-out),
+			width var(--dur-move) var(--ease-out),
+			margin var(--dur-move) var(--ease-out);
+	}
+	.composer-keys[data-keys="2"] {
+		width: calc(var(--key-size) * 2 + var(--key-gap));
+	}
+	/* No keys at all: no width, and the gap before it taken back. */
+	.composer-keys[data-keys="0"] {
+		width: 0;
+		margin-left: -2px;
+	}
+	.key-goo {
+		position: absolute;
+		width: 0;
+		height: 0;
+	}
+	.key-discs {
+		position: absolute;
+		inset: calc(-1 * var(--key-goo));
+		pointer-events: none;
+		transition: opacity var(--dur-open) var(--ease-out);
+	}
+	.composer-keys[data-keys="0"] > .key-discs {
+		opacity: 0;
+	}
+	.key-disc {
+		position: absolute;
+		top: var(--key-goo);
+		right: var(--key-goo);
+		width: var(--key-size);
+		height: var(--key-size);
+		border-radius: 50%;
+		background: var(--disc);
+		transition:
+			translate var(--dur-move) var(--ease-out),
+			scale var(--dur-move) var(--ease-out),
+			transform var(--dur-press) var(--ease-out),
+			background-color var(--dur-open) var(--ease-out);
+	}
+	.composer-keys > .composer-key {
+		position: absolute;
+		top: 0;
+		right: 0;
+		transition:
+			translate var(--dur-move) var(--ease-out),
+			scale var(--dur-move) var(--ease-out),
+			opacity var(--dur-open) var(--ease-out),
 			transform var(--dur-press) var(--ease-out);
 	}
-	.composer-place[data-open][data-arrives] > .composer-key {
-		animation: key-grow var(--dur-open) var(--ease-out);
+	.disc-side,
+	.composer-keys > .key-side {
+		translate: 0 0;
+		scale: 0.6;
 	}
-	.composer-place:not([data-open]) > .composer-key {
+	.composer-keys[data-keys="2"] > .key-discs > .disc-side,
+	.composer-keys[data-keys="2"] > .key-side {
+		translate: calc(-1 * (var(--key-size) + var(--key-gap))) 0;
+		scale: 1;
+	}
+	/* Folding away, the side key's glyph fades as it travels in. */
+	.composer-keys:not([data-keys="2"]) > .key-side {
 		opacity: 0;
-		transform: scale(0.5);
-		transition-duration: var(--dur-open);
 	}
-	.composer-place .key-glyph {
+	.composer-keys[data-keys="2"] > .key-side[data-arrives] {
+		animation: key-bud var(--dur-move) var(--ease-out);
+	}
+	@keyframes key-bud {
+		from {
+			translate: 0 0;
+			scale: 0.6;
+			opacity: 0;
+		}
+	}
+	/* A press shrinks the disc with its key. */
+	.composer-keys:has(> .key-side:active:not(:disabled)) .disc-side,
+	.composer-keys:has(> .key-edge:active:not(:disabled)) .disc-edge {
+		transform: scale(0.94);
+	}
+
+	/* Each key's fill, and what pointing at it or focusing it turns it to.
+	 * The goo needs solid fills, so a soft one is mixed into the pill. */
+	.key-disc[data-key="send"] {
+		--disc: var(--accent);
+		--disc-on: var(--accent-hover);
+	}
+	.key-disc[data-key="send"][data-off] {
+		--disc: color-mix(in oklab, var(--ink) 9%, var(--pop));
+		--disc-on: var(--disc);
+	}
+	/* Call is a soundwave on a solid ink disc: it outweighs Dictate beside it
+	 * without the accent, which is Send's. On a call it holds steady in the
+	 * accent, dim while held, and pointing at it shows the red hang-up it is. */
+	.key-disc[data-key="call"] {
+		--disc: var(--ink);
+		--disc-on: var(--ink-2);
+	}
+	/* Waiting while another call holds the line: dimmed, as the dock's desk key is. */
+	.key-disc[data-key="call"][data-off] {
+		--disc: color-mix(in oklab, var(--ink) 35%, var(--pop));
+		--disc-on: var(--disc);
+	}
+	.key-disc[data-key="hangup"] {
+		--disc: var(--accent);
+	}
+	.key-disc[data-key="hangup"][data-call="held"] {
+		--disc: var(--ink-3);
+	}
+	/* Stop and Dictate are the quiet raised disc: the teammate's mark shows the work, so Stop shows none. */
+	.key-disc[data-key="stop"],
+	.key-disc[data-key="dictate"] {
+		--disc: var(--raised);
+		--disc-on: var(--pressed);
+	}
+	/* While dictating the key holds the voice meter and is the way to stop. */
+	.key-disc[data-key="dictating"] {
+		--disc: color-mix(in oklab, var(--accent) 16%, var(--pop));
+		--disc-on: var(--accent);
+	}
+	.composer-keys:has(> .key-side:is(:hover, :focus-visible):not(:disabled)) .disc-side,
+	.composer-keys:has(> .key-edge:is(:hover, :focus-visible):not(:disabled)) .disc-edge {
+		background: var(--disc-on, var(--disc));
+	}
+
+	/* The glyphs, every one drawn on each key, the one it is now showing. */
+	.composer-keys .key-glyph {
 		position: absolute;
 		inset: 0;
 		display: flex;
@@ -2913,62 +3020,41 @@
 		opacity: 1;
 		transform: none;
 	}
+	.key-arrow {
+		color: var(--on-accent);
+	}
+	.composer-key:disabled > .key-arrow {
+		color: var(--ink-3);
+	}
+	.key-voice {
+		color: var(--canvas);
+	}
+	.composer-key[data-call] > .key-voice {
+		color: var(--on-accent);
+	}
+	.key-stop {
+		color: var(--ink);
+	}
+	.key-mic {
+		color: var(--ink-2);
+	}
+	.composer-key:hover > .key-mic {
+		color: var(--ink);
+	}
 	/* The meter is drawn only while it listens, so it grows in as the mic leaves. */
-	.composer-place .key-meter {
+	.key-meter {
+		color: var(--accent-ink);
 		animation: key-grow var(--dur-open) var(--ease-out);
+	}
+	.composer-dictating:hover:not(:disabled) > .key-meter,
+	.composer-dictating:focus-visible > .key-meter {
+		color: var(--on-accent);
 	}
 	@keyframes key-grow {
 		from {
 			opacity: 0;
 			transform: scale(0.5);
 		}
-	}
-	.composer-send {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	/* Stop is the quiet raised plane: the teammate's mark shows the work, so the key shows none. */
-	.composer-stop {
-		background: var(--raised);
-		color: var(--ink);
-	}
-	.composer-stop:hover {
-		background: var(--pressed);
-	}
-	.composer-send:hover {
-		background: var(--accent-hover);
-	}
-	/* Beside the call key the mic is the quiet one: no fill until pointed at. */
-	.composer-mic {
-		color: var(--ink-2);
-	}
-	.composer-mic:hover {
-		background: var(--fill-hover);
-		color: var(--ink);
-	}
-	/* The call key is a soundwave in a solid ink circle (Composer.tsx, the
-	 * outer key place), Send's size so the pill never changes height: it
-	 * outweighs the mic beside it without the accent, which is Send's at rest. On a
-	 * call it holds steady in the accent, the call's on-state (dim while
-	 * held), and pointing at it shows the red hang-up it then is. */
-	.composer-call {
-		background: var(--ink);
-		color: var(--canvas);
-	}
-	.composer-call:hover,
-	.composer-call:focus-visible {
-		background: var(--ink-2);
-	}
-	.composer-call[data-call="live"] {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	.composer-call[data-call="held"] {
-		background: var(--ink-3);
-	}
-	/* Waiting while another call holds the line: dimmed, as the dock's desk key is. */
-	.composer-call:disabled {
-		opacity: 0.35;
 	}
 	.composer-call-end {
 		position: absolute;
@@ -2985,25 +3071,6 @@
 	.composer-call[data-call]:hover .composer-call-end,
 	.composer-call[data-call]:focus-visible .composer-call-end {
 		display: block;
-	}
-	.composer-send:disabled {
-		background: var(--fill-active);
-		color: var(--ink-3);
-	}
-	/* While dictating the key holds the voice meter, and is the way to stop:
-	 * pointing at it or focusing it shows the stop it is. */
-	.composer-dictating {
-		background: var(--accent-soft);
-		color: var(--accent-ink);
-	}
-	.composer-dictating:hover:not(:disabled),
-	.composer-dictating:focus-visible {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	.composer-dictating:disabled {
-		background: var(--accent-soft);
-		color: var(--accent-ink);
 	}
 	.composer-dictating-stop {
 		display: none;
@@ -8292,8 +8359,8 @@
 	.row-lit,
 	.avatar-ring,
 	.avatar-shut,
-	.composer-place > .composer-key,
-	.composer-place .key-meter {
+	.composer-keys > .key-side,
+	.key-meter {
 		animation: none;
 	}
 	.voice-meter[data-state="finishing"] .voice-meter-bar {

@@ -44,8 +44,6 @@ async function mount(personName: string) {
 				accent="mint"
 				onAccent={() => {}}
 				idleHours={24}
-				defaultBackendId="hotline"
-				defaultModelId={null}
 				onIdleHours={async () => true}
 				keepDays={30}
 				onKeepDays={async (days) => kept.push(days) > 0}
@@ -53,10 +51,6 @@ async function mount(personName: string) {
 				onQuietTurns={async (turns) => limits.push(turns) > 0}
 				archiveAfterDays={null}
 				onArchiveAfter={() => {}}
-				linkPreviews
-				onLinkPreviews={() => {}}
-				onBackend={() => {}}
-				onDefaultModel={() => {}}
 			/>,
 		);
 	});

@@ -291,7 +291,8 @@ test("Add desk targets the linked desk, without touching the teammate grant", as
 	const routes: unknown[] = [];
 	const { container, root, act } = await settings("open", true, null, (route) => routes.push(route));
 	expect(container.textContent).not.toContain("this window");
-	expect(container.textContent).toContain("3 desktops");
+	// The rows count the desks; the head does not count them again.
+	expect(container.querySelector(".set-meta")).toBeNull();
 	expect(container.textContent).toContain("Linked · Pair to chat");
 	expect(container.textContent!.indexOf("Beastie")).toBeLessThan(container.textContent!.indexOf("Other desks"));
 	await act(async () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Add desk" && !one.closest(".set-group-head"))!.click());

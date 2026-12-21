@@ -159,9 +159,9 @@ function roomFor(deskId: string) {
 	return one;
 }
 
-/** The active desk's room. Switching desks remounts what reads it. */
-function useRoom<T>(pick: (state: RoomState) => T): T {
-	const room = roomFor(activeDeskId() ?? "");
+/** A desk's room, the active desk's unless one is named. Switching desks remounts what reads it. */
+function useRoom<T>(pick: (state: RoomState) => T, deskId?: string): T {
+	const room = roomFor(deskId ?? activeDeskId() ?? "");
 	return useSyncExternalStore(room.subscribe, () => pick(room.snapshot()));
 }
 
@@ -223,8 +223,8 @@ function linkPreviewsOf(state: RoomState): boolean | undefined {
 	return state.readEpoch.ready || !on ? on : undefined;
 }
 
-/** The room's settings over their defaults. */
-export function useRoomSettings(): {
+/** The room's settings over their defaults: the active desk's, or the named desk's. */
+export function useRoomSettings(deskId?: string): {
 	personName: string;
 	accent: string;
 	chapterIdleHours: number;
@@ -242,7 +242,7 @@ export function useRoomSettings(): {
 	computerImage: string | null;
 	skillsHome: string | null;
 } {
-	const events = useRoom(pickSettings);
+	const events = useRoom(pickSettings, deskId);
 	const enabledModels = useMemo(() => enabledModelsSetting(events.get("enabledModels")), [events]);
 	const mcpServers = useMemo(() => listSetting(events.get("mcpServers")), [events]);
 

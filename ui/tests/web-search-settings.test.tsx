@@ -68,7 +68,7 @@ const settle = () =>
 	});
 
 async function show() {
-	await act(async () => root.render(<ToolsSection servers={[]} />));
+	await act(async () => root.render(<ToolsSection linkPreviews servers={[]} />));
 	await settle();
 }
 

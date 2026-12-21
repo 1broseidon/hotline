@@ -115,11 +115,9 @@ export function InboundSection({ team, scope, onBack }: { team: readonly Teammat
 		);
 	}
 
-	const muted = (sources ?? []).filter((one) => one.muted === true).length;
 	return (
 		<SettingsPage
 			title="Inbound"
-			meta={sources === null ? undefined : `${count(sources.length, "source")}${muted > 0 ? ` · ${muted} muted` : ""}`}
 			scope={where}
 			docs="use/teammates-together/#inbound-sources"
 			onBack={onBack}

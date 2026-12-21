@@ -14,6 +14,7 @@ import { BudgetPage, BudgetRows } from "../Budgets";
 import { tagsFor } from "../../useFor";
 import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
+import { AgentPage, type NewTeammates, NewTeammatesGroup, useAgentChoices } from "./NewTeammates";
 import { type Back, SettingsPage } from "./Page";
 import { ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SwitchRow, TextKey, Value } from "./Rows";
 
@@ -29,20 +30,38 @@ function byName(a: { name: string }, b: { name: string }) {
  * provider can hold several accounts, and choosing one asks for a key or
  * starts a sign-in on the page under it. With two or more accounts of a
  * provider each row and the model picker name the account ("Anthropic ·
- * Work"); its page renames it. Below the list, which provider makes images
- * and what paid use has cost; how calls run, and the desk's own speech
- * models, are Voice's.
+ * Work"); its page renames it. Below the list, the agent and model a new
+ * teammate starts with on this desk, which provider makes images and what
+ * paid use has cost; how calls run, and the desk's own speech models, are
+ * Voice's.
  */
 export function ProvidersSection({
 	enabledModels,
+	defaultBackendId,
+	defaultModelId,
 	onBack,
 	scope,
 }: {
 	enabledModels: Record<string, string[]>;
+	/** The agent and model a new teammate starts with on this desk. */
+	defaultBackendId: string;
+	defaultModelId: string | null;
 	onBack?: (() => void) | undefined;
 	scope?: Scope;
 }) {
 	const [refusal, setRefusal] = useState<Refused | null>(null);
+	const [choosingAgent, setChoosingAgent] = useState(false);
+	const agents = useAgentChoices();
+	const setting = (words: string, patch: Record<string, unknown>) => {
+		setRefusal(null);
+		void wire.command("settings.update", { patch }).catch((error: unknown) => setRefusal(refused(words, error)));
+	};
+	const teammates: NewTeammates = {
+		backendId: defaultBackendId,
+		modelId: defaultModelId,
+		onBackend: (id) => setting("Couldn't change the agent", { defaultBackendId: id }),
+		onModel: (id) => setting("Couldn't change the model", { defaultModelId: id }),
+	};
 	// A new account the desk would not give its own name: said on its page when it opens.
 	const [unnamed, setUnnamed] = useState<Refused | null>(null);
 	const [held, setHeld] = useState<Credential[] | null>(null);
@@ -130,6 +149,14 @@ export function ProvidersSection({
 
 	const where = scope?.desk;
 
+	if (choosingAgent) {
+		return (
+			<AgentPage teammates={teammates} backends={agents.backends} back={{ label: "Providers", onBack: () => setChoosingAgent(false) }} scope={where}>
+				{refusal !== null && <Refusal {...refusal} />}
+			</AgentPage>
+		);
+	}
+
 	if (adding !== null) {
 		const cancel = () => {
 			const from = adding.from;
@@ -163,7 +190,7 @@ export function ProvidersSection({
 
 	if (choosing) {
 		return (
-			<SettingsPage title="Add provider" back={{ label: "Providers", onBack: () => setChoosing(false) }} meta={count(addable.length, "provider")} scope={where}>
+			<SettingsPage title="Add provider" back={{ label: "Providers", onBack: () => setChoosing(false) }} scope={where}>
 				{/* Settings lists every service by name; the welcome's cards are for someone choosing their first. */}
 				<Group label="Providers">
 					{addable.map((provider) => (
@@ -213,13 +240,11 @@ export function ProvidersSection({
 		return <BudgetPage budget={shown} spending={capabilities.spending} where={where} onBack={() => setBudget(null)} onChanged={() => void reloadCapabilities()} />;
 	}
 
-	const off = connected.filter((one) => one.credential.revoked).length;
 	// Every connection, its models and its budgets are the desk's
 	// (`credential.*`, `capabilities.options`, `settings.update` on the active desk).
 	return (
 		<SettingsPage
 			title="Providers"
-			meta={held === null ? undefined : `${count(connected.length, "account")}${off > 0 ? ` · ${off} off` : ""}`}
 			scope={where}
 			onBack={onBack}
 		>
@@ -254,6 +279,7 @@ export function ProvidersSection({
 					})
 				)}
 			</Group>
+			<NewTeammatesGroup teammates={teammates} backends={agents.backends} models={agents.models} onAgent={() => setChoosingAgent(true)} />
 			{capabilities !== null && (
 				<Group title="Use and spending">
 					<UseFor options={capabilities} onChanged={() => void reloadCapabilities()} />

@@ -1,18 +1,16 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { putBackIfRefused, useCommitOnLeave } from "../../commitOnLeave";
-import type { BackendChoice, ConfigChoice } from "../../generated/contract";
-import { DEFAULT_IDLE_HOURS, DEFAULT_KEEP_DAYS, DEFAULT_QUIET_TURNS, useModelsRevision } from "../../room";
+import { LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../../desks";
+import type { SpaceSetting } from "../../generated/contract";
+import { DEFAULT_IDLE_HOURS, DEFAULT_KEEP_DAYS, DEFAULT_QUIET_TURNS } from "../../room";
+import { useActiveSpace } from "../../spaces";
 import { Picker } from "../../ui/Menu";
+import { refused, type Refused } from "../../ui/Refusal";
 import { type Accent, ACCENTS, accentOf } from "../../accent";
-import { setTheme, THEMES, useTheme } from "../../theme";
-import { Segmented } from "../../ui/Segmented";
 import { Swatches } from "../../ui/Swatches";
-import { wire } from "../../wire";
-import { BackendPicker } from "../BackendPicker";
-import { HotkeysSection } from "../HotkeysSection";
-import { Group, type Scope } from "./Group";
+import { Group } from "./Group";
 import { SettingsPage } from "./Page";
-import { EmptyRow, NumberField, OpenRow, Row, SwitchRow } from "./Rows";
+import { NumberField, Row } from "./Rows";
 
 const MIN_IDLE_HOURS = 1;
 const MAX_IDLE_HOURS = 336;
@@ -30,14 +28,92 @@ const ARCHIVE_AFTER = [
 	{ id: "90", name: "3 months" },
 ];
 
+/**
+ * What General sets, each a setting the Space keeps (`SpaceSetting`; the
+ * Space's name is set on the Space page), with the words said when a desk
+ * refuses it. Checked against the contract's list, so a key the Space
+ * gains or loses is a type error here.
+ */
+const GENERAL_KEYS = {
+	personName: "Couldn't save your name",
+	accent: "Couldn't change the accent",
+	chapterIdleHours: "Couldn't save chapter hours",
+	inboxKeepDays: "Couldn't save the days",
+	quietTurnsPerHour: "Couldn't save the pause",
+	archiveAfterDays: "Couldn't change when teammates are archived",
+} satisfies Record<Exclude<SpaceSetting, "name">, string>;
+
+export type GeneralKey = keyof typeof GENERAL_KEYS;
+
+/**
+ * The sentences a desk refuses a Space's setting with as a rule, written to
+ * be read as they are. The refusal carries no code to tell a rule from a
+ * failure, so they are matched by their words; any other reads as ours.
+ */
+const SPACE_REFUSALS: ReadonlySet<string> = new Set([
+	"Change this on a desktop.",
+	"Change this from a desktop of the Space or from your own phone.",
+	"Wait a moment, then try again.",
+	"This desk cannot change this Space.",
+	"This Space is full. Remove a desk or a device first.",
+]);
+
+/** A refusal of one of General's settings: the desk's own words when they are the Space's, otherwise ours. */
+export function generalRefused(key: GeneralKey, error: unknown): Refused {
+	const said = error instanceof Error ? error.message : String(error);
+	return SPACE_REFUSALS.has(said) ? { message: said } : refused(GENERAL_KEYS[key], error);
+}
+
+const CAN = "spaceSettings";
+
+/**
+ * The desk General reads and writes, and whether a write there changes
+ * the whole Space: this computer's desk when it is in the Space on show
+ * and its hello says it keeps the Space's settings, so the page holds
+ * still while the desk box changes; otherwise the chosen desk, Space-wide
+ * only when its own hello says so. A desk in no Space keeps them as its
+ * own. `deskId` is undefined with no desk open.
+ */
+export function useGeneralDesk(): { deskId: string | undefined; space: boolean } {
+	const here = useActiveDesk();
+	const local = useDesks().some((desk) => desk.id === LOCAL_DESK);
+	const space = useActiveSpace();
+	const localInSpace = local && space !== undefined && !space.ungrouped && space.deskIds.includes(LOCAL_DESK);
+	const ids = [...new Set([...(localInSpace ? [LOCAL_DESK] : []), ...(here ? [here.id] : [])])].join("\n");
+	// A hello's grants change only as its connection does.
+	const watch = useCallback(
+		(changed: () => void) => {
+			const stops = ids === "" ? [] : ids.split("\n").map((id) => wireFor(id).onConnection(changed));
+			return () => {
+				for (const stop of stops) stop();
+			};
+		},
+		[ids],
+	);
+	const which = useSyncExternalStore(
+		watch,
+		() => (localInSpace && wireFor(LOCAL_DESK).can(CAN) ? "local" : here !== null && wireFor(here.id).can(CAN) ? "chosen space" : "chosen"),
+	);
+	if (which === "local") return { deskId: LOCAL_DESK, space: true };
+	return { deskId: here?.id, space: which === "chosen space" };
+}
+
+/**
+ * General: you and the rules conversations follow. Where its desk keeps
+ * the Space's settings it is the Space's page, said once at its head
+ * ("Kept in" the Space), so nobody changes how long closed messages are
+ * kept without seeing it holds for every desk; otherwise it is the desk's,
+ * named as every desk's page is. New teammates are on the desk's
+ * Providers page, link previews on its Tools page; the theme and the
+ * shortcuts are this computer's, on Appearance and the dock's Keyboard
+ * shortcuts.
+ */
 export function GeneralSection({
 	personName,
 	onPersonName,
 	accent,
 	onAccent,
 	idleHours,
-	defaultBackendId,
-	defaultModelId,
 	onIdleHours,
 	keepDays,
 	onKeepDays,
@@ -45,11 +121,8 @@ export function GeneralSection({
 	onQuietTurns,
 	archiveAfterDays,
 	onArchiveAfter,
-	linkPreviews,
-	onLinkPreviews,
-	onBackend,
-	onDefaultModel,
 	scope,
+	inSpace = false,
 	onBack,
 	refusal,
 }: {
@@ -59,8 +132,6 @@ export function GeneralSection({
 	accent: string;
 	onAccent(accent: Accent): void;
 	idleHours: number;
-	defaultBackendId: string;
-	defaultModelId: string | null;
 	onIdleHours(hours: number): Promise<boolean>;
 	keepDays: number;
 	onKeepDays(days: number): Promise<boolean>;
@@ -69,17 +140,14 @@ export function GeneralSection({
 	/** Days with no activity after which the desk archives a teammate; null is never. */
 	archiveAfterDays: number | null;
 	onArchiveAfter(days: number | null): void;
-	linkPreviews: boolean;
-	onLinkPreviews(on: boolean): void;
-	onBackend(id: string): void;
-	onDefaultModel(id: string | null): void;
-	/** Where each group is kept, said only with more than one desk in the window. */
-	scope?: Scope;
+	/** Where the page's settings are kept: the Space's name, or the desk's with more than one desk in the window. */
+	scope?: string | undefined;
+	/** `scope` is the Space, and every change here reaches each of its desks. */
+	inSpace?: boolean;
 	onBack?: (() => void) | undefined;
 	/** What the desk refused of the last change, under the page. */
 	refusal?: ReactNode;
 }) {
-	const theme = useTheme();
 	// What the room holds now, for a refusal that lands after later renders.
 	const room = useRef({ personName, idleHours, keepDays, quietTurns });
 	room.current = { personName, idleHours, keepDays, quietTurns };
@@ -92,6 +160,13 @@ export function GeneralSection({
 	};
 	useCommitOnLeave(commitName);
 	const [hours, setHours] = useState(String(idleHours));
+	useEffect(() => setHours(String(idleHours)), [idleHours]);
+	const commitHours = (raw: string) => {
+		setHours(raw);
+		const next = Number(raw);
+		if (!Number.isInteger(next) || next < MIN_IDLE_HOURS || next > MAX_IDLE_HOURS) return;
+		if (next !== idleHours) putBackIfRefused(onIdleHours(next), setHours, raw, () => String(room.current.idleHours));
+	};
 	const [days, setDays] = useState(String(keepDays));
 	useEffect(() => setDays(String(keepDays)), [keepDays]);
 	const commitDays = (raw: string) => {
@@ -108,69 +183,10 @@ export function GeneralSection({
 		if (!Number.isInteger(next) || next < MIN_QUIET_TURNS || next > MAX_QUIET_TURNS) return;
 		if (next !== quietTurns) putBackIfRefused(onQuietTurns(next), setTurns, raw, () => String(room.current.quietTurns));
 	};
-	const [backends, setBackends] = useState<BackendChoice[]>([]);
-	const [models, setModels] = useState<ConfigChoice[]>([]);
 
-	useEffect(() => {
-		setHours(String(idleHours));
-	}, [idleHours]);
-
-	const modelsRevision = useModelsRevision();
-
-	useEffect(() => {
-		void wire
-			.command("backends.list", {})
-			.then(setBackends)
-			.catch(() => setBackends([]));
-	}, []);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: modelsRevision is the room saying the list changed.
-	useEffect(() => {
-		let current = true;
-		void wire
-			.command("models.list", {})
-			.then((next) => current && setModels(next))
-			.catch(() => current && setModels([]));
-		return () => {
-			current = false;
-		};
-	}, [modelsRevision]);
-
-	const commitHours = (raw: string) => {
-		setHours(raw);
-		const next = Number(raw);
-		if (!Number.isInteger(next) || next < MIN_IDLE_HOURS || next > MAX_IDLE_HOURS) return;
-		if (next !== idleHours) putBackIfRefused(onIdleHours(next), setHours, raw, () => String(room.current.idleHours));
-	};
-
-	// The agent is a list of its own, with what each needs, so it is a page under General.
-	const [choosing, setChoosing] = useState(false);
-	const agentName = backends.find((one) => one.id === defaultBackendId)?.name ?? "Hotline Agent";
-
-	if (choosing) {
-		return (
-			<SettingsPage title="Agent" back={{ label: "General", onBack: () => setChoosing(false) }} meta={agentName} scope={scope?.desk}>
-				{backends.length > 0 ? (
-					<BackendPicker backends={backends} selected={defaultBackendId} name="setting-backend" label="Agent for new teammates" onSelect={onBackend} />
-				) : (
-					<Group title="Built in">
-						<EmptyRow>Reading agents…</EmptyRow>
-					</Group>
-				)}
-				{refusal}
-			</SettingsPage>
-		);
-	}
-
-	// Checked in the code, not assumed (owner 2026-12-04): your name, the
-	// accent, new teammates and conversations are the desk's room settings
-	// (`settings.update` on the active desk); the theme and the shortcuts are
-	// this window's, in this computer's localStorage (theme.ts, hotkeys.ts,
-	// voice/dictation.ts). So the page says the desk once, and Appearance and
-	// Shortcuts say this Mac on their rules.
 	return (
-		<SettingsPage title="General" scope={scope?.desk} onBack={onBack}>
-			<Group title="You" where={scope?.desk}>
+		<SettingsPage title="General" scope={scope} inSpace={inSpace} onBack={onBack}>
+			<Group title="You">
 				<Row title="Your name" htmlFor="setting-person-name">
 					<input
 						id="setting-person-name"
@@ -190,28 +206,7 @@ export function GeneralSection({
 					<Swatches value={accentOf(accent)} choices={ACCENTS} label="Accent" attribute="data-accent" onChange={onAccent} />
 				</Row>
 			</Group>
-			<Group title="Appearance" where={scope?.computer}>
-				<Row title="Theme">
-					<Segmented value={theme} choices={THEMES} label="Theme" onChange={setTheme} />
-				</Row>
-			</Group>
-			<HotkeysSection where={scope?.computer} />
-			<Group title="New teammates" where={scope?.desk}>
-				<OpenRow title="Agent" value={agentName} label={`Agent: ${agentName}`} onOpen={() => setChoosing(true)} />
-				{(defaultBackendId === "hotline" || defaultBackendId === "") && (
-					<Row title="Model">
-						<Picker
-							updown
-							value={defaultModelId ?? ""}
-							choices={[{ id: "", name: "Last used" }, ...models]}
-							placeholder="Last used"
-							label="Default model"
-							onChange={(id) => onDefaultModel(id === "" ? null : id)}
-						/>
-					</Row>
-				)}
-			</Group>
-			<Group title="Conversations" where={scope?.desk}>
+			<Group title="Conversations">
 				<Row title="New chapter after" detail="Hours of quiet" htmlFor="setting-idle">
 					<NumberField id="setting-idle" value={hours} min={MIN_IDLE_HOURS} max={MAX_IDLE_HOURS} placeholder={String(DEFAULT_IDLE_HOURS)} onChange={commitHours} />
 				</Row>
@@ -235,8 +230,6 @@ export function GeneralSection({
 						onChange={(id) => onArchiveAfter(id === "" ? null : Number(id))}
 					/>
 				</Row>
-				{/* Off, the desk contacts no site an agent linked to: no card, picture or icon. */}
-				<SwitchRow title="Link previews" checked={linkPreviews} switchTip="Cards, pictures, icons" onChange={onLinkPreviews} />
 			</Group>
 			{refusal}
 		</SettingsPage>

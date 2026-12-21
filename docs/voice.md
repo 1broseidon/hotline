@@ -267,7 +267,7 @@ a time: starting another cancels the first, and a call that starts lets
 the dictation go, keeping its words. The empty composer offers no Dictate
 while a call is live.
 
-What happens next is Settings › General › Shortcuts › After dictating,
+What happens next is Settings › Keyboard shortcuts › After dictating,
 kept per computer in `localStorage` under `hotline.dictation.after`.
 **Don't send**, the default, sends nothing. **Send** counts down 1.5 seconds once a dictation the person
 stopped heard at least two characters besides spaces (`SendCountdown`):
@@ -313,7 +313,7 @@ Three shortcuts work while Hotline is in the background, through the
 agent; and Call the desk, both off until set. All are this computer's, kept
 in the window's `localStorage` under `hotline.hotkeys` (Call your agent as
 `conversation`, read from `call` where it was stored under that name), and set in Settings ›
-General › Shortcuts, where a row records new keys (at least one of
+Keyboard shortcuts, where a row records new keys (at least one of
 Control, Option or Command, or Ctrl or Alt elsewhere, with a key; Escape
 gives up), turns the shortcut off, and says when the system would not
 give Hotline the keys. Keys another shortcut, or one of the window's own

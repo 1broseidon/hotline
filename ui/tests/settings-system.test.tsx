@@ -8,8 +8,8 @@ import { installDom } from "./dom";
 
 /*
  * Settings' one system (settings/Page.tsx, Group.tsx, Rows.tsx,
- * settings.css): each shared control on its own, then the rail and its
- * desk switcher.
+ * settings.css): each shared control on its own, then the rail, its
+ * Space at the head and its desk key.
  */
 
 // React and the window's modules read the DOM when they first load, so they load with one in place.
@@ -365,16 +365,25 @@ describe("one way to write a date, a time, a size and a host", () => {
 describe("the rail", () => {
 	const items = () => [...container.querySelectorAll<HTMLButtonElement>(".set-rail-item")];
 
-	test("every page in three quiet groups, each with its glyph; About is one of them", async () => {
+	test("every page in three groups, each with its glyph; About is one of them", async () => {
 		const opened: string[] = [];
 		replaceDesks([LOCAL]);
 		await draw(<SettingsRail section="about" onSection={(one) => opened.push(one)} onBack={() => {}} />);
-		// What is the Space's stands first (3 consolidated surfaces), then what this desk keeps, then the app.
-		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Updates", "Backup", "About"]);
+		// What is the Space's stands first (its desks, and General, which it keeps for every desk), then what this desk keeps, then the app.
+		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Appearance", "Updates", "Backup", "About"]);
 		expect(items().every((one) => one.querySelector("svg") !== null)).toBe(true);
-		// The groups are named for a screen reader and part by air on screen; no page or group is called Remote or Room.
-		expect(container.querySelector(".set-rail-label")).toBeNull();
-		expect([...container.querySelectorAll(".set-rail-group")].map((one) => one.getAttribute("aria-label"))).toEqual(["Space", "This desk", "App"]);
+		// The Space's pages stand first, the desk's are boxed under the desk key, and this computer's are under its word.
+		const groups = [...container.querySelectorAll<HTMLElement>(".set-rail-group")];
+		const pages = (group: HTMLElement | undefined) => [...(group?.querySelectorAll(".set-rail-item > span") ?? [])].map((one) => one.textContent);
+		expect(groups.map((one) => pages(one))).toEqual([["Space", "General"], ["Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound"], ["Appearance", "Updates", "Backup", "About"]]);
+		expect(groups[1]?.classList.contains("set-desk-box")).toBe(true);
+		expect(groups[1]?.firstElementChild?.classList.contains("set-desk-key")).toBe(true);
+		// Only this computer's group carries a label, the computer's word, and the group is named by it.
+		const labels = [...container.querySelectorAll(".set-rail-label")];
+		expect(labels.map((one) => one.textContent)).toEqual(["This Mac"]);
+		expect(groups[2]?.getAttribute("aria-labelledby")).toBe(labels[0]?.id ?? "");
+		expect(groups[0]?.getAttribute("aria-label")).toBe("Space");
+		// No page or group is called Remote or Room.
 		expect(container.textContent).not.toMatch(/Remote|Room/);
 		expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("About");
 		// The ids are the ones links, hotkeys and the menu open: Space is `desks`, Connection `remote`, Tools `tools`.
@@ -392,31 +401,72 @@ describe("the rail", () => {
 	});
 });
 
-describe("the desk switcher", () => {
+describe("the Space at the rail's head", () => {
+	const OTHER = { id: "ss-other", name: "studio.local", kind: "remote" as const, origin: "ws://other", token: "t", state: "open" as const };
+
+	test("with one Space it is only the Space's tile and name, never a key, and says no desk", async () => {
+		replaceDesks([LOCAL]);
+		await draw(<SettingsRail section="general" onSection={() => {}} onBack={() => {}} onAddDesk={() => {}} />);
+		const head = container.querySelector(".set-rail-head")!;
+		expect(head.querySelector("button")).toBeNull();
+		expect(head.querySelector(".set-rail-chevron")).toBeNull();
+		expect(head.querySelector(".set-space-tile")?.textContent).toBe(head.querySelector(".set-space-name")?.textContent?.[0]?.toUpperCase());
+		expect(head.querySelector(".desk-dot")).toBeNull();
+	});
+
+	test("with more than one it is a key that opens the Spaces alone, no desks among them", async () => {
+		replaceDesks([LOCAL, OTHER]);
+		setActiveDesk(LOCAL.id);
+		await draw(<SettingsRail section="general" onSection={() => {}} onBack={() => {}} onDesk={() => {}} onAddDesk={() => {}} />);
+		const key = container.querySelector<HTMLButtonElement>(".set-rail-head button.set-space")!;
+		expect(key.querySelector(".set-rail-chevron")).not.toBeNull();
+		expect(key.getAttribute("aria-haspopup")).toBe("menu");
+		await act(async () => key.click());
+		const rows = [...document.body.querySelectorAll<HTMLButtonElement>('.menu [role="menuitem"]')];
+		expect(rows.length).toBe(2);
+		expect(rows.every((row) => row.querySelector(".space-initial") !== null)).toBe(true);
+		expect(document.body.querySelector(".menu")?.textContent).not.toContain("Add a desk");
+	});
+});
+
+describe("the desk key", () => {
 	let opened: string[];
 	let added: number;
 
 	async function mount(section: "general" | "remote" = "general") {
 		await draw(<SettingsRail section={section} onSection={() => {}} onBack={() => {}} onDesk={(id) => opened.push(id)} onAddDesk={() => added++} />);
 	}
-	/** The menu's desk rows and Add a desk: the Spaces lead it, each by its initial. */
-	const items = () => [...document.body.querySelectorAll<HTMLButtonElement>('.menu [role="menuitem"]')].filter((item) => item.querySelector(".space-initial") === null);
+	/** The menu's desk rows and Add a desk. */
+	const items = () => [...document.body.querySelectorAll<HTMLButtonElement>('.menu [role="menuitem"]')];
+	const key = () => container.querySelector<HTMLElement>(".set-desk-key")!;
 
 	beforeEach(() => {
 		opened = [];
 		added = 0;
 	});
 
-	test("one key at the rail's head: no eyebrow labels, and with one desk it still names this desk and offers Add a desk", async () => {
+	test("it heads the desk's pages, and with one desk it still names this desk and offers Add a desk", async () => {
 		replaceDesks([LOCAL]);
 		await mount();
-		expect(container.querySelectorAll(".set-whose")).toHaveLength(1);
-		expect(container.querySelector(".set-whose-desk")?.textContent).toBe("This Mac");
-		await act(async () => container.querySelector<HTMLButtonElement>(".set-whose")!.click());
+		expect(container.querySelectorAll(".set-desk-key")).toHaveLength(1);
+		expect(key().closest(".set-desk-box")?.querySelector(".set-rail-item > span")?.textContent).toBe("Providers");
+		expect(key().querySelector(".set-desk-name")?.textContent).toBe("This Mac");
+		// The kind is said only when it says more than the name.
+		expect(key().querySelector(".set-desk-kind")).toBeNull();
+		await act(async () => key().click());
 		expect(items().map((item) => item.querySelector(".menu-item-text")?.textContent)).toContain("Add a desk…");
 	});
 
-	test("one quiet line with the short name opens each desk in this Space, its state, its version or why not, and Add a desk", async () => {
+	test("with one desk and no way to add one there is nothing to choose: its name, no key, no chevron", async () => {
+		replaceDesks([LOCAL]);
+		await draw(<SettingsRail section="general" onSection={() => {}} onBack={() => {}} />);
+		expect(key().tagName).toBe("DIV");
+		expect(key().querySelector(".set-desk-name")?.textContent).toBe("This Mac");
+		expect(key().querySelector(".desk-dot")?.getAttribute("data-state")).toBe("open");
+		expect(key().querySelector(".set-rail-chevron")).toBeNull();
+	});
+
+	test("the key with the short name opens each desk in this Space, its state, its version or why not, and Add a desk", async () => {
 		spyOn(Wire.prototype, "deskVersion").mockImplementation(function (this: { endpoint: { origin: string } }) {
 			return this.endpoint.origin === SERVER.origin ? "0.51.1" : null;
 		});
@@ -425,11 +475,13 @@ describe("the desk switcher", () => {
 		replaceDesks([LOCAL, SERVER, AWAY, GONE]);
 		setActiveDesk(SERVER.id);
 		await mount();
-		// The rail's first group goes by the Space the open desk is in, and is named so for a screen reader.
-		const line = container.querySelector<HTMLButtonElement>(".set-whose")!;
-		expect(line.querySelector(".set-whose-space")?.textContent).toBe("Personal");
-		expect(line.querySelector(".set-whose-desk")?.textContent).toBe("s223265");
-		expect(line.querySelector(".set-whose-desk .desk-dot")?.getAttribute("data-state")).toBe("open");
+		// The head goes by the Space the open desk is in; the key by the desk, its dot and its kind.
+		expect(container.querySelector(".set-rail-head .set-space-name")?.textContent).toBe("Personal");
+		const line = container.querySelector<HTMLButtonElement>("button.set-desk-key")!;
+		expect(line.querySelector(".set-desk-name")?.textContent).toBe("s223265");
+		expect(line.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("open");
+		expect(line.getAttribute("aria-label")).toBe("Desk: s223265");
+		expect(line.closest(".set-desk-box")?.getAttribute("aria-label")).toBe("s223265");
 		await act(async () => line.click());
 		const rows = items().map((item) => ({
 			name: item.querySelector(".menu-item-text")?.textContent,
@@ -450,6 +502,19 @@ describe("the desk switcher", () => {
 		expect(added).toBe(1);
 	});
 
+	test("the kind stands under the name on a line of its own, so the name has the whole width", async () => {
+		spyOn(Wire.prototype, "deskKind").mockReturnValue("server");
+		replaceDesks([LOCAL, SERVER]);
+		setActiveDesk(SERVER.id);
+		await mount();
+		const words = key().querySelector(".set-desk-words")!;
+		expect([...words.children].map((one) => [one.className, one.textContent])).toEqual([
+			["set-desk-name", "s223265"],
+			["set-desk-kind", "Server"],
+		]);
+		expect(key().getAttribute("aria-label")).toBe("Desk: s223265 · Server");
+	});
+
 	test("a member desk that has not accepted this computer yet says waiting in the menu, not a version", async () => {
 		spyOn(Wire.prototype, "deskVersion").mockImplementation(() => "0.53.0");
 		const WAITING = { ...AWAY, state: "notAdmitted" as const };
@@ -458,7 +523,7 @@ describe("the desk switcher", () => {
 		replaceDesks([LOCAL, SERVER, WAITING, GONE]);
 		setActiveDesk(SERVER.id);
 		await mount();
-		await act(async () => container.querySelector<HTMLButtonElement>(".set-whose")!.click());
+		await act(async () => key().click());
 		const row = items().find((item) => item.querySelector(".menu-item-text")?.textContent === "beastie")!;
 		expect(row.querySelector(".desk-dot")?.getAttribute("data-state")).toBe("notAdmitted");
 		expect(row.querySelector(".menu-shortcut")?.textContent).toBe("waiting");
@@ -469,11 +534,11 @@ describe("the desk switcher", () => {
 		await inOneSpace();
 		setActiveDesk(SERVER.id);
 		await mount("general");
-		const general = container.querySelector(".set-whose-desk")?.textContent;
+		const general = container.querySelector(".set-desk-name")?.textContent;
 		await mount("remote");
-		expect(container.querySelector(".set-whose-desk")?.textContent).toBe(general);
+		expect(container.querySelector(".set-desk-name")?.textContent).toBe(general);
 		setActiveDesk(LOCAL.id);
 		await mount("remote");
-		expect(container.querySelector(".set-whose-desk")?.textContent).toBe("This Mac");
+		expect(container.querySelector(".set-desk-name")?.textContent).toBe("This Mac");
 	});
 });

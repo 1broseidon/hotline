@@ -9,7 +9,7 @@
  * accelerators (hotline-app) say the same.
  *
  * The rows with a `hotkey` are heard by the system, not the window, and
- * their keys are whatever the person picked in Settings › General
+ * their keys are whatever the person picked in Settings › Keyboard shortcuts
  * (hotkeys.ts), so their `keys` are read when asked for.
  */
 
@@ -74,7 +74,7 @@ export const CHORDS: readonly Chord[] = [
 ];
 
 /** A row with its keys as they are now: a system-wide one's are the person's. */
-export function withCurrentKeys(chord: Chord): Chord {
+function withCurrentKeys(chord: Chord): Chord {
 	return chord.hotkey === undefined ? chord : { ...chord, keys: hotkeyLabel(hotkeys()[chord.hotkey]) };
 }
 

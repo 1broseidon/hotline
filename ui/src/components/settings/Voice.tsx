@@ -8,7 +8,6 @@ import { installedSummary, megabytes, modelKind } from "../../voice/deskModels";
 import { wire } from "../../wire";
 import { DeskModels, useDeskModels } from "../DeskModels";
 import { CallSettings, ListenForPage } from "../UseFor";
-import { count } from "./format";
 import { Group, type Scope } from "./Group";
 import { SettingsPage } from "./Page";
 import { OpenRow } from "./Rows";
@@ -73,7 +72,7 @@ export function VoiceSection({ onBack, scope }: { onBack?: (() => void) | undefi
 	return (
 		<SettingsPage
 			title="Voice"
-			meta={kind === null ? undefined : `${KIND_WORDS[kind]}${desk.models !== null ? ` · ${count(installed.length, "voice model")}` : ""}`}
+			meta={kind === null ? undefined : KIND_WORDS[kind]}
 			scope={where}
 			docs="use/voice/#set-up-calls"
 			onBack={onBack}

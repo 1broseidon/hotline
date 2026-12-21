@@ -1,24 +1,21 @@
-import { type Chord, CHORDS, CHORD_GROUPS, withCurrentKeys } from "../chords";
-import { useHotkeys } from "../hotkeys";
-import { isDesktop } from "../native";
-import { useDictationAvailable } from "../voice/dictation";
+import { CHORDS, CHORD_GROUPS } from "../chords";
+import { HotkeysSection } from "./HotkeysSection";
 import { Group } from "./settings/Group";
-import { Footnote, Keycap, Row } from "./settings/Rows";
+import { Keycap, Row } from "./settings/Rows";
 
 /**
- * Every chord the window hears, as a section of Settings. The rows are the table the
- * keydown handler matches, so a shortcut Help forgot is not a shortcut.
- * The system-wide ones show the keys picked in Settings › General, and
- * only where this computer can do what they do.
+ * Every chord the window hears, as a section of Settings. First the keys
+ * that work from any app on this computer, which are set here
+ * (HotkeysSection); then the window's own, read only. Those rows are the
+ * table the keydown handler matches, so a shortcut Help forgot is not a
+ * shortcut.
  */
 export function ShortcutsSection() {
-	useHotkeys();
-	const dictation = useDictationAvailable();
-	const offered = (chord: Chord) => chord.hotkey === undefined || (isDesktop() && (chord.hotkey !== "dictate" || dictation));
 	return (
 		<>
-			{CHORD_GROUPS.map((group) => {
-				const rows = CHORDS.filter((chord) => chord.group === group.id && offered(chord)).map(withCurrentKeys);
+			<HotkeysSection />
+			{CHORD_GROUPS.filter((group) => group.id !== "anywhere").map((group) => {
+				const rows = CHORDS.filter((chord) => chord.group === group.id);
 				if (rows.length === 0) return null;
 				return (
 					<Group key={group.id} title={group.title}>
@@ -27,7 +24,6 @@ export function ShortcutsSection() {
 								{chord.keys === "" ? <Keycap off>Off</Keycap> : <Keys keys={chord.keys} />}
 							</Row>
 						))}
-						{group.id === "anywhere" && <Footnote>Set in General</Footnote>}
 					</Group>
 				);
 			})}

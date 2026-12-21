@@ -23,7 +23,7 @@ const FEATURED = new Set(["claude-acp", "codex-acp", "grok-build"]);
  * the sentence that names what is missing when this machine cannot start
  * it. Everything else sits behind a disclosure, the startable ones first.
  *
- * Settings › General › Agent draws it, as two groups of radio rows.
+ * Settings › Providers › New teammates › Agent draws it, as two groups of radio rows.
  */
 export function BackendPicker({
 	backends,

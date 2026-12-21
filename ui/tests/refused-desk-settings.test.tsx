@@ -152,8 +152,11 @@ describe("General, with the desk away", () => {
 		});
 	}
 
+});
+
+describe("Providers' new teammates, with the desk away", () => {
 	test("a default agent refused is said on the Agent page, which still has the agent the desk has", async () => {
-		await draw(<Settings section="general" />);
+		await draw(<Settings section="providers" />);
 		await press(openRow("Agent"));
 		// An agent of its own is folded under More agents.
 		await press([...container.querySelectorAll("button")].find((one) => one.textContent?.startsWith("More agents")));
@@ -203,7 +206,7 @@ describe("Computer, with the desk away", () => {
 
 describe("a provider's page, with the desk away", () => {
 	async function openAnthropic() {
-		await draw(<ProvidersSection enabledModels={{ anthropic: ["m1"] }} />);
+		await draw(<ProvidersSection defaultBackendId="hotline" defaultModelId={null} enabledModels={{ anthropic: ["m1"] }} />);
 		await press(openRow("Anthropic"));
 	}
 	const switchFor = (name: string) => container.querySelector<HTMLInputElement>(`input[role="switch"][aria-label="${name}"]`);
@@ -238,18 +241,19 @@ describe("a provider's page, with the desk away", () => {
 
 	test("a name refused after its page closed is said on the list, which keeps the name the desk has", async () => {
 		refusing.add("credential.rename");
-		await draw(<ProvidersSection enabledModels={{}} />);
+		await draw(<ProvidersSection defaultBackendId="hotline" defaultModelId={null} enabledModels={{}} />);
 		await press(openRow("Anthropic"));
 		await type(field('input[aria-label="Account name"]'), "Work", false);
 		await press(container.querySelector(".set-back"));
 		expect(sent.filter((one) => one.cmd === "credential.rename")).toHaveLength(1);
-		expect([...container.querySelectorAll(".set-open .set-row-name")].map((one) => one.textContent)).toEqual(["Anthropic"]);
+		// The accounts' rows; New teammates' Agent follows them.
+		expect([...container.querySelectorAll("section.set-group:first-of-type .set-open .set-row-name")].map((one) => one.textContent)).toEqual(["Anthropic"]);
 		expect(refusals()).toEqual(["Couldn't rename the account"]);
 	});
 
 	test("a second account the desk would not name is connected, keeps the provider's name, and its page says so", async () => {
 		refusing = new Set(["credential.rename"]);
-		await draw(<ProvidersSection enabledModels={{}} />);
+		await draw(<ProvidersSection defaultBackendId="hotline" defaultModelId={null} enabledModels={{}} />);
 		await press(container.querySelector(".set-group-head .set-key"));
 		await press(openRow("Anthropic"));
 		await type(field("#key-secret"), "sk-test", false);

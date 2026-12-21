@@ -6,6 +6,7 @@ import { Picker } from "../../ui/Menu";
 import { wire } from "../../wire";
 import { clockTime } from "./format";
 import { Group, type Scope } from "./Group";
+import { useOnThisComputer } from "./scope";
 import { SettingsPage } from "./Page";
 import { EmptyRow, FormRow, Glyph, OpenRow, Row, TextKey, Value } from "./Rows";
 
@@ -201,6 +202,8 @@ export function ComputerSection({
 	];
 
 	const [choosing, setChoosing] = useState(false);
+	// The image this app pins is this computer's build's; another computer's desk pins its own.
+	const pinned = useOnThisComputer() ? pinnedComputerImage() : "";
 	const ready = (reports ?? []).filter((one) => one.state === "ready");
 	const readyName = ready[0]?.runtime;
 	const chosenReport = reports?.find((one) => one.runtime === chosen);
@@ -306,7 +309,7 @@ export function ComputerSection({
 							id="setting-computer-image"
 							aria-label="Desktop image"
 							className="field font-mono text-sm"
-							placeholder={pinnedComputerImage() || "registry/name:tag"}
+							placeholder={pinned || "registry/name:tag"}
 							autoComplete="off"
 							spellCheck={false}
 							// biome-ignore lint/a11y/noAutofocus: it is only on when the field appears because Custom image was just picked.

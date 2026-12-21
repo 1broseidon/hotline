@@ -12,7 +12,7 @@ const { createRoot } = await import("react-dom/client");
 const { BackupSection } = await import("../src/components/settings/Backup");
 const { Settings, SettingsRail } = await import("../src/components/Settings");
 const { LOCAL_DESK, replaceDesks, setActiveDesk } = await import("../src/desks");
-const { Wire, wire } = await import("../src/wire");
+const { Wire } = await import("../src/wire");
 await boot.teardown();
 
 type Shell = import("../src/components/settings/Backup").BackupShell;
@@ -21,7 +21,8 @@ let dom: Window;
 let root: Root;
 let container: HTMLDivElement;
 let teardown: () => Promise<void>;
-let sent: { cmd: string; params: unknown }[];
+/** Each command the page sent, and the desk it went to (by its origin). */
+let sent: { cmd: string; params: unknown; to: string }[];
 let answers: Record<string, (params: unknown) => unknown>;
 let calls: string[];
 let shell: Shell;
@@ -59,12 +60,14 @@ beforeEach(() => {
 	sent = [];
 	calls = [];
 	answers = { "backup.status": () => ({}) };
-	spyOn(wire, "command").mockImplementation((async (cmd: string, params: unknown) => {
-		sent.push({ cmd, params });
+	// The page asks this computer's desk by its own wire, whichever desk is open, so every wire answers here.
+	replaceDesks([LOCAL]);
+	spyOn(Wire.prototype, "command").mockImplementation((async function (this: { endpoint: { origin: string } }, cmd: string, params: unknown) {
+		sent.push({ cmd, params, to: this.endpoint.origin });
 		const answer = answers[cmd];
 		if (answer === undefined) return [];
 		return answer(params);
-	}) as typeof wire.command);
+	}) as unknown as InstanceType<typeof Wire>["command"]);
 	shell = {
 		chooseDestination: async () => {
 			calls.push("save dialog");
@@ -262,7 +265,7 @@ describe("Settings › Backup", () => {
 		expect(calls).toContain("reveal /room/backups/Hotline-before-restore.hotlinebackup");
 	});
 
-	test("a desk on another computer gives the two commands to run there, each with Copy", async () => {
+	test("a browser on a served desk gives the two commands to run there, each with Copy", async () => {
 		await mount(true);
 		const commands = [...container.querySelectorAll("[data-testid='backup-elsewhere'], .set-row")].map((one) => one.querySelector(".set-row-name")?.textContent).filter(Boolean);
 		expect(commands).toEqual(["hotline backup <file>", "hotline restore <file>"]);
@@ -274,16 +277,17 @@ describe("Settings › Backup", () => {
 		expect(sent).toEqual([]);
 	});
 
-	test("Settings routes a remote desk to its commands and this computer's desk to the page, the scope said once", async () => {
-		// The desk's hello says it is a server; a desktop app's page is in remote-desk-words.test.tsx.
+	test("Settings backs up this computer's desk whichever desk the rail has chosen, the scope said once", async () => {
 		spyOn(Wire.prototype, "deskKind").mockReturnValue("server");
 		replaceDesks([LOCAL, SERVER]);
 		setActiveDesk(SERVER.id);
 		await act(async () => root.render(<Settings section="backup" />));
 		await settle();
-		expect(row("hotline backup <file>")).toBeDefined();
-		expect(container.querySelector(".set-scope")?.textContent).toBe("Kept on s223265");
-		expect(container.querySelector(".set-meta")?.textContent).toBe("Made on that computer");
+		// A server chosen in the rail: still this computer's page, asking this computer's desk.
+		expect(row("hotline backup <file>")).toBeUndefined();
+		expect(button("Back up")).toBeDefined();
+		expect(container.querySelector(".set-scope")?.textContent).toBe("Kept on this Mac");
+		expect(sent.filter((one) => one.cmd.startsWith("backup.")).map((one) => one.to)).toEqual([LOCAL.origin]);
 		await act(async () => setActiveDesk(LOCAL.id));
 		await settle();
 		expect(row("hotline backup <file>")).toBeUndefined();

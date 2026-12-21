@@ -25,6 +25,9 @@
 		--set-words: 680px;
 		/* A panel's inner padding: a row's words and its right edge stand this far in. */
 		--set-pad: 16px;
+		/* Where words outside a panel start (the title, a group's label, its
+		 * notes): on the rows' words inside it, past the panel's ring. */
+		--set-text: calc(var(--set-pad) + var(--hairline));
 		/* The lead column a panel's marks stand in; none until a row has a mark. */
 		--set-lead: 0px;
 		/* A mark's centre, from the panel's inner left edge. */
@@ -62,7 +65,7 @@
 	 * Its words stand on the rows' words, its keys on their right edge. */
 	.set-head {
 		margin-bottom: var(--set-gap);
-		padding-inline: var(--set-pad);
+		padding: 0 var(--set-pad) 0 var(--set-text);
 	}
 	/* A page with no way back keeps the back line's place, so every title
 	 * stands at the same height and a sub-page's title never jumps. */
@@ -236,8 +239,9 @@
 	}
 
 	/* ---------------------------------------------------------- the groups
-	 * Its label on a 24px line, a key at the line's right on the rows' right
-	 * edge, 8 over the panel. 32 between groups, and from the head. */
+	 * Its label on a 24px line, on the rows' words, and a key at the line's
+	 * right flush with the panel's right edge, 8 over the panel. 32 between
+	 * groups, and from the head. */
 	.set-group + .set-group,
 	.set-group + .set-block,
 	.set-block + .set-group,
@@ -257,7 +261,7 @@
 		align-items: center;
 		gap: 12px;
 		margin: 0 0 8px;
-		padding-inline: var(--set-pad);
+		padding: 0 0 0 var(--set-text);
 	}
 	.set-group-label {
 		display: flex;
@@ -682,7 +686,7 @@
 		flex-direction: column;
 		gap: 2px;
 		margin-top: 8px;
-		padding-inline: var(--set-pad);
+		padding: 0 var(--set-pad) 0 var(--set-text);
 	}
 	.set-group-foot > .set-foot {
 		margin: 0;
@@ -1116,100 +1120,158 @@
 	}
 
 	/* ------------------------------------------------------------ the rail
-	 * Settings' rail: one key at its head for whose settings these are, then
-	 * the pages in three quiet groups, each with its 16px glyph in a 20px
-	 * slot. The head's tile and every glyph slot stand on one left edge. */
+	 * Settings' rail: the Space at its head, then the pages in three groups,
+	 * each page with its 16px glyph in a 20px slot. The Space's page stands
+	 * alone; the desk's pages are boxed under the desk key that chooses
+	 * them; this computer's are under its word. The Space's tile, the desk
+	 * key's dot and every glyph slot stand on one column, and the head's and
+	 * the key's names on the pages' words. */
 	.set-rail-head {
-		padding: 0 8px 12px;
+		padding: 0 8px 8px;
 	}
-	.set-whose {
+	.set-space {
 		display: flex;
 		width: 100%;
-		min-height: 48px;
+		height: 36px;
 		align-items: center;
-		gap: 8px;
-		padding: 6px 6px 6px 10px;
+		gap: 10px;
+		padding: 0 8px;
 		border-radius: var(--radius-control);
 		text-align: left;
 		color: var(--ink);
-		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.set-whose:hover {
-		background: var(--fill-hover);
-	}
-	.set-whose[aria-expanded="true"],
-	.set-whose:active {
-		background: var(--fill-active);
-	}
-	/* From the keyboard: the key's wash and a ring in the accent, so the
-	 * rail's one menu is found by Tab as plainly as by the pointer. */
-	:root:not([data-input="pointer"]) .set-whose:focus-visible {
-		outline: 2px solid color-mix(in oklab, var(--accent) 70%, transparent);
-		outline-offset: 0;
-		background: var(--fill-hover);
-	}
-	/* The Space's tile: its initial, its left edge on the glyphs' below. */
-	.set-whose-tile {
+	/* The Space's tile: its initial, on the glyphs' 20px slot. */
+	.set-space-tile {
 		display: grid;
-		width: 28px;
-		height: 28px;
+		width: 20px;
+		height: 20px;
 		flex-shrink: 0;
 		place-items: center;
-		border-radius: 8px;
+		border-radius: var(--radius-control);
 		background: color-mix(in oklab, var(--accent) 16%, transparent);
-		font-size: var(--text-md);
+		font-size: var(--text-xs);
 		line-height: 1;
 		font-weight: 600;
 		color: var(--accent-ink);
 	}
-	.set-whose-words {
-		display: flex;
+	.set-space-name {
 		min-width: 0;
-		flex: 1;
-		flex-direction: column;
-	}
-	.set-whose-space {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-size: var(--text-md);
 		line-height: var(--text-md--line-height);
 		font-weight: 600;
-		color: var(--ink);
 	}
-	.set-whose-desk {
-		display: flex;
-		min-width: 0;
-		align-items: center;
-		gap: 6px;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-3);
+	/* The head's and the desk key's menus: the wash under the pointer, a
+	 * deeper one while open or pressed. Keyboard focus is the same wash
+	 * (index.css), never a ring. */
+	.set-rail-key {
+		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.set-whose-desk > .desk-dot {
-		width: 6px;
-		height: 6px;
-		flex-shrink: 0;
+	.set-rail-key:hover {
+		background: var(--fill-hover);
 	}
-	.set-whose-desk > .desk-switch-name {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.set-rail-key[aria-expanded="true"],
+	.set-rail-key:active {
+		background: var(--fill-active);
 	}
-	.set-whose-chevron {
+	.set-rail-chevron {
 		width: 14px;
 		height: 14px;
 		flex-shrink: 0;
+		margin-left: auto;
 		color: var(--ink-3);
 	}
 	.set-rail-list {
 		display: flex;
 		flex-direction: column;
 	}
-	/* Groups part by air alone: what is the Space's, this desk's, the app's. */
 	.set-rail-group + .set-rail-group {
 		margin-top: 16px;
+	}
+	/* A group's name over its pages, where it is not said by a key. */
+	.set-rail-label {
+		display: flex;
+		height: 24px;
+		align-items: center;
+		padding: 0 10px;
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 500;
+		color: var(--ink-3);
+	}
+	/* The desk box: the pane's plane in a hairline ring, 4 out past the
+	 * other groups on each side and 4 in, so its pages' glyphs stand where
+	 * the others' do. The ring is a border, its width taken back out of the
+	 * padding; its corner is the pages' plus that 4, so the two curves run
+	 * together. */
+	.set-desk-box {
+		margin: 0 -4px;
+		padding: calc(4px - var(--hairline));
+		border: var(--hairline) solid var(--line);
+		border-radius: calc(var(--radius-control) + 4px);
+		background: var(--canvas);
+	}
+	/* The desk key: the name on its own line with the whole width to the
+	 * chevron, the kind under it. One height whatever the name and whether
+	 * there is a kind, so nothing below it moves when the desk does: two
+	 * lines fill it, and a name alone stands in its middle. */
+	.set-desk-key {
+		display: flex;
+		width: 100%;
+		height: 44px;
+		align-items: center;
+		gap: 10px;
+		padding: 0 8px;
+		border-radius: var(--radius-control);
+		text-align: left;
+		color: var(--ink);
+	}
+	/* The desk's state dot, centred in the glyphs' 20px slot, level with the
+	 * name's line: it is the name's state, and the kind under it is not. */
+	.set-desk-dot {
+		display: grid;
+		width: 20px;
+		height: 20px;
+		flex-shrink: 0;
+		place-items: center;
+	}
+	.set-desk-key:has(.set-desk-kind) > .set-desk-dot {
+		align-self: flex-start;
+		margin-top: 4px;
+	}
+	.set-desk-dot > .desk-dot {
+		width: 6px;
+		height: 6px;
+	}
+	.set-desk-words {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		flex-direction: column;
+	}
+	.set-desk-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		font-weight: 600;
+	}
+	.set-desk-kind {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	/* The hairline under the key, set in to the rows' padding; the space
+	 * round it comes to whole pixels whatever the hairline is. */
+	.set-desk-rule {
+		margin: 4px 8px calc(5px - var(--hairline));
+		border-top: var(--hairline) solid var(--line);
 	}
 	.set-rail-item {
 		display: flex;
@@ -1258,7 +1320,7 @@
 	.set-rail-item:hover > svg {
 		color: var(--ink);
 	}
-	/* A Space's initial in the switcher's menu, in the menu's icon place. */
+	/* A Space's initial in the Spaces menu, in the menu's icon place. */
 	.space-initial {
 		display: grid;
 		width: 18px;

@@ -4,18 +4,19 @@ import { remoteKind } from "../deskWords";
 import type { DeskTarget } from "../useNavigation";
 import { ConnectionSection } from "./ConnectionSection";
 import { forgetDesk } from "../native";
+import { SettingsIcon } from "../icons";
 import { LOCAL_DESK, useDesks, wireFor, type Desk } from "../desks";
 import { type Calm, deskCalmKey, useCalmAll } from "../calm";
 import { linkDesk, linkWords, matchesLink, OUTDATED, renameDesk, shortDeskName, unlinkDesk, useDeskLinks } from "../deskLinks";
-import { memberSeat, memberKind, refreshSpaces, useSpaceMembers, useSpaces, type Space } from "../spaces";
+import { memberSeat, refreshSpaces, useSpaceMembers, useSpaces, type Space } from "../spaces";
 import { type NewServer, grantWords, RenameRow, SpaceMembers } from "./SpaceMembers";
-import { PairedDesktops, PhoneDetail, phoneRows, Phones, type SpacePhones } from "./Phones";
+import { PairedDesktops, PhoneDetail, Phones, type SpacePhones } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
 import type { DeskLink, LinkSpaces } from "../generated/contract";
 import { HoldButton } from "../ui/HoldButton";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
-import { ComputerWord, count } from "./settings/format";
+import { ComputerWord } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
 import { DeviceMark, OpenRow, SwitchRow, ConfirmRow, Footnote, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, TextKey, Value } from "./settings/Rows";
@@ -135,14 +136,10 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 	const elsewhere = links.filter((link) => !desks.some((desk) => linkOf(desk) === link));
 	// A desk that needs the person (out of reach, unpaired) stands first.
 	const ordered = [...desks].sort((a, b) => Number(needsYou(shown(b))) - Number(needsYou(shown(a))));
-	// A member is in the Space or it is not: how this window reaches it is not the page's to count.
-	const counted = desks.filter((desk) => !isMember(desk.id));
-	const total = list?.desks.length ?? counted.length + elsewhere.length;
-	const phoneTotal = phoneRows(remote.status?.devices ?? [], list?.devices ?? []).length;
-	const servers = list?.desks.filter((desk) => memberKind(list, desk) === "server").length ?? 0;
+	// The rows count the desks and phones, so the head says only what they do not: that the Space is reachable anywhere.
 	const relay = remote.status?.relay;
 	const reachable = remote.status?.enabled && relay?.url && !relay.error;
-	const meta = <>{count(total - servers, "desktop")} · {count(servers, "server")} · {count(phoneTotal, "phone")}{reachable && <> · <span data-tone="accent">Reachable anywhere</span></>}</>;
+	const meta = reachable ? <span data-tone="accent">Reachable anywhere</span> : undefined;
 	const [showAdvanced, setAdvanced] = useState(!!advanced);
 
 	const rowsOf = (desk: Desk): ReactNode => {
@@ -345,7 +342,7 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		<SettingsPage title={grouped ? home.name : "Space"} meta={meta} onBack={onBack}
 			rename={grouped ? { label: "Space name", maxLength: 48, busy: linking === LOCAL_DESK,
 				onRename: (name) => void act(LOCAL_DESK, async () => { await wireFor(LOCAL_DESK).command("spaces.rename", { name }); }) } : undefined}>
-			<Group title="Desks & servers" action={add}>
+			<Group title="Desks" action={add}>
 				{addAsk()}
 				{rows}
 				{added && <Footnote tone="accent">{added}</Footnote>}
@@ -353,7 +350,9 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 			{phones(members)}
 			{otherDesks}
 			{problem}
-			<Group label="Advanced"><OpenRow title="Advanced" detail="Network, cross-desk sharing, history" onOpen={() => setAdvanced(true)} /></Group>
+			<Group label="Advanced">
+				<OpenRow glyph={<span className="set-device" aria-hidden="true"><SettingsIcon /></span>} title="Advanced" detail="Network, cross-desk sharing, history" onOpen={() => setAdvanced(true)} />
+			</Group>
 		</SettingsPage>
 	);
 	return list ? <SpaceMembers key={list.space.id} list={list} desks={desks} links={links} main={main}

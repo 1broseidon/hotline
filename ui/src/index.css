@@ -79,7 +79,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-space, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .status-pill-key, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-space, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .status-pill-key, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-rail-key, .set-back, .set-docs):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -5939,7 +5939,7 @@
 	 * A slider row: its name on the content edge with its value at the right
 	 * content edge on the same line, the track under it between the two.
 	 * Effort's name is its section label, its levels named under the track,
-	 * the first and last flush with its ends. */
+	 * each centred on its stop. */
 	.slider-row {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
@@ -5961,13 +5961,21 @@
 	.slider-row > .menu-slider {
 		grid-column: 1 / -1;
 	}
+	/* The stops stand an equal step apart, a whole number of pixels each,
+	 * between the content edges inset by --inset (half the wider end name,
+	 * measured in ModelPicker.tsx); --lead is the first stop's x. The knob's
+	 * centre runs from 8px into the range to 8px from its end, so the range
+	 * reaches 8px past the first and last stops, and each name's centre is
+	 * its stop's x. */
 	.effort-slider {
+		--travel: round(down, calc(100% - 16px - 2 * var(--inset)), calc(var(--last) * 1px));
+		--lead: calc(8px + var(--inset) + round(down, calc((100% - 16px - 2 * var(--inset) - var(--travel)) / 2), 1px));
 		display: flex;
 		flex-direction: column;
 	}
-	.effort-slider > .menu-slider,
-	.effort-stops {
-		margin: 0 8px;
+	.effort-slider > .menu-slider {
+		width: calc(var(--travel) + 16px);
+		margin-left: calc(var(--lead) - 8px);
 	}
 	.effort-slider[data-busy] {
 		opacity: 0.55;
@@ -6006,14 +6014,34 @@
 		outline-offset: 2px;
 	}
 	.effort-stops {
-		display: flex;
-		justify-content: space-between;
-		margin-top: 4px;
+		position: relative;
+		width: var(--travel);
+		height: var(--text-sm--line-height);
+		margin: 4px 0 0 var(--lead);
 	}
 	.effort-stops button {
+		position: absolute;
+		top: 0;
+		left: calc(var(--i) / var(--last) * 100%);
+		translate: -50% 0;
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
+		white-space: nowrap;
+		text-align: center;
 		color: var(--ink-3);
+	}
+	/* A name that would run into another where the pane is narrow (namedStops). */
+	.effort-stops button[data-unnamed] {
+		visibility: hidden;
+	}
+	/* Each name as wide as it is in use, so choosing one moves no stop's centre and no end's inset. */
+	.effort-stops button::after {
+		content: attr(data-name);
+		display: block;
+		height: 0;
+		overflow: hidden;
+		visibility: hidden;
+		font-weight: 600;
 	}
 	.effort-stops button:hover {
 		color: var(--ink);
@@ -9430,37 +9458,6 @@
 	/* Settings' dock: the team's dock in the same place and material, its
 	 * three keys in equal thirds: back at the start, the version in the
 	 * middle between two hairlines, the shortcuts at the end. */
-	/* Whose settings, at the head of the settings rail: one quiet line, the
-	 * desk's state dot, its short name and a chevron; it opens the desks. */
-	.desk-switch {
-		display: flex;
-		width: 100%;
-		height: 30px;
-		align-items: center;
-		gap: 8px;
-		margin-bottom: 4px;
-		padding: 0 8px 0 10px;
-		border-radius: var(--radius-control);
-		font-size: var(--text-md);
-		color: var(--ink);
-		text-align: left;
-	}
-	.desk-switch:hover,
-	.desk-switch[aria-expanded="true"] {
-		background: var(--fill-hover);
-	}
-	.desk-switch-name {
-		min-width: 0;
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-weight: 600;
-	}
-	.desk-switch-chevron {
-		flex-shrink: 0;
-		color: var(--ink-3);
-	}
 	/* A desk's state: the accent open, amber connecting, out of reach or not
 	 * accepting this computer yet, red when it needs pairing again. */
 	.desk-dot {

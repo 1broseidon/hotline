@@ -8,6 +8,7 @@ import { installDom } from "./dom";
  * (task-608): the window names it by the name the rail calls it, never "the
  * server", and says a server's commands only to a server, a desktop app's
  * own page only to a desktop app, and neutral words while it has not said.
+ * Backup is this computer's, so a desk elsewhere changes nothing on it.
  */
 
 const observer = { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } };
@@ -122,30 +123,22 @@ describe("Settings › Space › Advanced on a desk elsewhere", () => {
 	});
 });
 
-describe("Settings › Backup on a desk elsewhere", () => {
-	test("a server's gives its two commands; a desktop app's its own Backup page; unknown, neutral words", async () => {
-		await draw(<BackupSection remote deskName="grizzly" deskKind="server" />);
+describe("Settings › Backup with a desk elsewhere chosen", () => {
+	test("a browser on a served desk gives that desk's two commands", async () => {
+		await draw(<BackupSection remote deskName="grizzly" />);
 		expect(groupTitle()).toBe("Run on grizzly");
 		expect(rows().map(([title]) => title)).toEqual(["hotline backup <file>", "hotline restore <file>"]);
-
-		await draw(<BackupSection remote deskName="grizzly" deskKind="desktop" />);
-		expect(groupTitle()).toBe("On grizzly");
-		expect(rows()).toEqual([["Settings › Backup", "Back up or restore"]]);
-		expect(container.textContent).not.toContain("hotline backup");
-
-		await draw(<BackupSection remote deskName="grizzly" deskKind={null} />);
-		expect(groupTitle()).toBe("On grizzly");
-		expect(rows()).toEqual([["Back up and restore", "Only on that desk"]]);
 	});
 
-	test("Settings hands the page what the open desk said it is", async () => {
-		onGrizzly("desktop");
-		await draw(<Settings section="backup" />);
-		expect(rows()).toEqual([["Settings › Backup", "Back up or restore"]]);
-		await draw(null);
-		onGrizzly("server");
-		await draw(<Settings section="backup" />);
-		expect(rows().map(([title]) => title)).toEqual(["hotline backup <file>", "hotline restore <file>"]);
+	test("in the desktop app it backs up this computer's desk, whatever the chosen desk said it is", async () => {
+		(window as unknown as { __hotlineDesk: unknown }).__hotlineDesk = { platform: "macos", origin: "ws://local", token: "t", version: "0.53.0" };
+		for (const said of ["desktop", "server", null] as const) {
+			onGrizzly(said);
+			await draw(<Settings section="backup" />);
+			expect(rows().map(([title]) => title)).toContain("New backup");
+			expect(container.textContent).not.toMatch(/hotline backup|Settings › Backup|Only on that desk/);
+			await draw(null);
+		}
 	});
 });
 

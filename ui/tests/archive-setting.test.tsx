@@ -53,8 +53,6 @@ test("Settings offers when a quiet teammate is archived: never, unless a time is
 			accent="mint"
 			onAccent={() => {}}
 			idleHours={8}
-			defaultBackendId="hotline"
-			defaultModelId={null}
 			onIdleHours={async () => true}
 			keepDays={30}
 			onKeepDays={async () => true}
@@ -62,10 +60,6 @@ test("Settings offers when a quiet teammate is archived: never, unless a time is
 			onQuietTurns={async () => true}
 			archiveAfterDays={archiveAfterDays}
 			onArchiveAfter={(days) => chosen.push(days)}
-			linkPreviews
-			onLinkPreviews={() => {}}
-			onBackend={() => {}}
-			onDefaultModel={() => {}}
 		/>
 	);
 	const picker = () => container.querySelector<HTMLButtonElement>("[aria-label^='Archive a teammate after']");

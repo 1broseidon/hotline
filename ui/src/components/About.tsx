@@ -1,5 +1,6 @@
 import { appVersion, dataDirectory, openLink, revealPath } from "../native";
 import { HotlineMark } from "../ui/HotlineMark";
+import { ComputerWord } from "./settings/format";
 import { Group } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
 import { OpenRow, Row, TextKey, Value } from "./settings/Rows";
@@ -41,7 +42,8 @@ function homeShort(path: string): string {
 
 /**
  * Who this window is, and where it keeps the room. The version and the
- * data directory are facts the shell injected; a browser tab has neither.
+ * data directory are facts the shell injected, so they are this computer's
+ * whichever desk the rail has chosen; a browser tab has neither.
  */
 export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } = {}) {
 	const version = appVersion();
@@ -56,7 +58,7 @@ export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } =
 				</div>
 			</div>
 			{(version !== "" || dir !== "") && (
-				<Group title="This desk">
+				<Group title={ComputerWord()}>
 					{version !== "" && (
 						<Row title="Version">
 							<Value mono>{version}</Value>

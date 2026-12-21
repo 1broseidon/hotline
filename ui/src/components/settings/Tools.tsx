@@ -13,7 +13,7 @@ import { namesSaid } from "../teammate/Always";
 import { onServer } from "../../serverFiles";
 import { activeDeskId, wireFor } from "../../desks";
 import { beginReturn, cancelReturn, waitForReturn } from "../../signinReturn";
-import { count, hostOf } from "./format";
+import { hostOf } from "./format";
 import { Group, type Scope } from "./Group";
 import { SpaceToolsGroups } from "./SpaceTools";
 import { type Back, SettingsPage } from "./Page";
@@ -130,11 +130,14 @@ function needsYou(server: McpServer): boolean {
  */
 export function ToolsSection({
 	servers,
+	linkPreviews,
 	team = [],
 	onBack,
 	scope,
 }: {
 	servers: McpServer[];
+	/** Whether the desk reads the pages agents link to, for a card, its picture and the site's icon. */
+	linkPreviews: boolean;
 	team?: readonly TeamMember[];
 	onBack?: (() => void) | undefined;
 	scope?: Scope;
@@ -209,13 +212,11 @@ export function ToolsSection({
 	}
 
 	const ordered = [...servers].sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)));
-	const searchesOn = web.providers?.filter((one) => one.enabled).length;
-	// The servers are the room's (`settings.update` on the active desk), and
-	// web search is the desk's (`websearch.*`).
+	// The servers and link previews are the room's (`settings.update` on the
+	// active desk), and web search is the desk's (`websearch.*`).
 	return (
 		<SettingsPage
 			title="Tools"
-			meta={`${count(servers.length, "server")}${searchesOn === undefined ? "" : ` · ${count(searchesOn, "search", "searches")} on`}`}
 			scope={where}
 			docs="setup/tools/#web-search"
 			onBack={onBack}
@@ -240,6 +241,18 @@ export function ToolsSection({
 			</Group>
 			<SpaceToolsGroups servers={servers} />
 			<WebSearchGroup web={web} onOpen={setSearch} />
+			{/* Off, the desk contacts no site an agent linked to: no card, picture or icon. Each desk's own (Shield), as it is the desk that reaches out. */}
+			<Group title="Links">
+				<SwitchRow
+					title="Link previews"
+					checked={linkPreviews}
+					switchTip="Cards, pictures, icons"
+					onChange={(on) => {
+						setRefusal(null);
+						wire.command("settings.update", { patch: { linkPreviews: on ? null : false } }).catch((error: unknown) => setRefusal(error instanceof Error ? error.message : String(error)));
+					}}
+				/>
+			</Group>
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>
 	);

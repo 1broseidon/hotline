@@ -34,8 +34,8 @@ one.
 
 ## Anywhere on this computer
 
-These work from any app, and are set under **Settings → General →
-Shortcuts**.
+These work from any app, and are set at the top of **Settings → Keyboard
+shortcuts**.
 
 | | |
 | --- | --- |

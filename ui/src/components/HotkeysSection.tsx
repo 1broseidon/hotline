@@ -15,13 +15,13 @@ const AFTER_CHOICES: { id: AfterDictation; name: string; title: string }[] = [
 const HOLD = platform() === "macos" ? "Add Control, Option or Command" : "Add Ctrl or Alt";
 
 /**
- * Settings › General › Shortcuts: the keys that work from any app on this
- * computer (hotkeys.ts). Each row records new keys, turns its shortcut off,
+ * Settings › Keyboard shortcuts, first: the keys that work from any app on
+ * this computer (hotkeys.ts). Each row records new keys, turns its shortcut off,
  * and says when the system would not give Hotline the keys. Dictate, and
  * what becomes of dictated words, are offered only where this Mac can
  * dictate.
  */
-export function HotkeysSection({ where }: { where?: string | undefined } = {}) {
+export function HotkeysSection() {
 	const bindings = useHotkeys();
 	const refused = useHotkeyRefusals();
 	const dictation = useDictationAvailable();
@@ -29,7 +29,7 @@ export function HotkeysSection({ where }: { where?: string | undefined } = {}) {
 	if (!isDesktop()) return null;
 	const rows = HOTKEYS.filter((hotkey) => hotkey.id !== "dictate" || dictation);
 	return (
-		<Group title="Shortcuts" where={where}>
+		<Group title="Anywhere on this computer">
 			{rows.map((hotkey) => (
 				<Fragment key={hotkey.id}>
 					<HotkeyRow

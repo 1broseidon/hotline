@@ -395,7 +395,7 @@ calls it.
 | A link ended (`unlinked`): restored items for it closed and their senders told | The person or the other desk ending a link | Yes | Not held: someone has to end a link |
 | The person answering a restored card, archiving a restored side thread, a fresh chapter, writing after a long quiet | The person | Yes | The person's act; the note is a model call with no tools |
 | The roster sent to linked desks (`remote/link.rs`, every `ROSTER_EVERY`) | A timer, while linked | Restored teammates' names, goals and whether they work | Held: none is shown (`federation_roster_entries`); the next tick after Release shows them |
-| Link previews and site icons (`link_preview`) | The window or a phone showing a restored conversation | Its URLs | Held: none is fetched or shown; after Release, https only and never a local address, and off in General if this desk had them off (`linkPreviews` is this desk's, never the file's) |
+| Link previews and site icons (`link_preview`) | The window or a phone showing a restored conversation | Its URLs | Held: none is fetched or shown; after Release, https only and never a local address, and off on Tools if this desk had them off (`linkPreviews` is this desk's, never the file's) |
 | Pushes to paired phones (`push.rs`) | A teammate posting | Only after a turn | Follows the turn |
 | models.dev, the ACP registry, plan readings, harness and app updates, relays | Timers | No: the desk's own providers, logins and settings | `modelsDev` is this desk's, never the file's: a desk that had it off keeps it off |
 

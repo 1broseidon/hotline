@@ -93,7 +93,7 @@ asking and says so once. If Grok Build is set to approve
 everything in its own settings, the teammate's chat says so once while it
 stays that way.
 
-**Settings → General → New teammates → Agent** sets which agent a
+**Settings → Providers → New teammates → Agent** sets which agent a
 new teammate starts on, and **Model** which model, when that is Hotline Agent.
 
 ## Switching agents

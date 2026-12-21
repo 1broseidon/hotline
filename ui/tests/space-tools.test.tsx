@@ -61,7 +61,7 @@ afterEach(async () => {
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 async function show() {
-	await act(async () => root.render(<ToolsSection servers={[linear]} team={[{ id: "cleo", name: "Cleo" }, { id: "ada", name: "Ada" }]} />));
+	await act(async () => root.render(<ToolsSection linkPreviews servers={[linear]} team={[{ id: "cleo", name: "Cleo" }, { id: "ada", name: "Ada" }]} />));
 	await settle();
 }
 

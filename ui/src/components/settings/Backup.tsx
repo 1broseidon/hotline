@@ -3,7 +3,7 @@ import { chooseBackupDestination, pickBackupFile, restoreBackup } from "../../ba
 import type { BackupMade, BackupStatus, BackupSummary } from "../../generated/contract";
 import { isDesktop, revealPath, writeClipboard } from "../../native";
 import { Refusal } from "../../ui/Refusal";
-import { type RemoteKind, wire } from "../../wire";
+import { LOCAL_DESK, wireFor } from "../../desks";
 import { clockTime, number, shortDate, size } from "./format";
 import { Group, type Scope } from "./Group";
 import { SettingsPage } from "./Page";
@@ -32,42 +32,41 @@ type Restoring =
 	| { step: "confirm"; path: string; summary: BackupSummary }
 	| { step: "restoring"; path: string; summary: BackupSummary };
 
+/** This computer's own desk, which the page backs up whichever desk the window has open. */
+function localDesk() {
+	return wireFor(LOCAL_DESK);
+}
+
 /** A refusal, and the group it answers. */
 type Problem = { at: "backup" | "restore"; message: string };
 
 /**
- * Settings › Backup (settings.css, the one system): one file of this desk's
- * teammates, conversations, settings and files, and a restore from one.
- * What needs the person stands first: restored teammates held, on the amber
- * glyph with Release; a restore not made, on the red cross. Restoring is
- * asked in place, in the one boxed surface. On a desk on another computer
- * the file would be that computer's, so the page says where to make it
- * there instead of keys that cannot work here: a server's two commands, or
- * a desktop app's own Backup page.
+ * Settings › Backup (settings.css, the one system): one file of this
+ * computer's desk's teammates, conversations, settings and files, and a
+ * restore from one. It is this computer's page in the rail, so it backs up
+ * this computer's desk whichever desk the rail has chosen. What needs the
+ * person stands first: restored teammates held, on the amber glyph with
+ * Release; a restore not made, on the red cross. Restoring is asked in
+ * place, in the one boxed surface. A browser has no desk of its own here,
+ * so it is given the served desk's two commands instead of keys that cannot
+ * work from it.
  */
 export function BackupSection({
 	remote,
 	deskName,
-	deskKind,
 	scope,
 	onBack,
 	shell = SHELL,
 }: {
-	/** The open desk runs on another computer, or this window is a browser. */
+	/** This window has no desk of this computer's to back up: it is a browser on a served desk. */
 	remote: boolean;
 	/** What the rail calls the open desk. */
 	deskName: string;
-	/**
-	 * What the open desk on another computer said it is, null until it says;
-	 * undefined where no desk elsewhere is open (this window is a browser on
-	 * a served desk, whose commands are the way).
-	 */
-	deskKind?: RemoteKind | null | undefined;
 	scope?: Scope;
 	onBack?: (() => void) | undefined;
 	shell?: BackupShell;
 }) {
-	if (remote) return <ElsewherePage deskName={deskName} deskKind={deskKind} scope={scope} onBack={onBack} />;
+	if (remote) return <ElsewherePage deskName={deskName} scope={scope} onBack={onBack} />;
 	return <HerePage scope={scope} onBack={onBack} shell={shell} />;
 }
 
@@ -82,7 +81,7 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 
 	useEffect(() => {
 		let current = true;
-		void wire
+		void localDesk()
 			.command("backup.status", {})
 			.then((next) => current && next !== null && typeof next === "object" && !Array.isArray(next) && setStatus(next))
 			.catch(() => {});
@@ -100,7 +99,7 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 		if (path === null) return;
 		setBackingUp(true);
 		try {
-			const next = await wire.command("backup.create", { path });
+			const next = await localDesk().command("backup.create", { path });
 			setMade(next);
 			setStatus((was) => ({ ...was, lastBackup: next }));
 		} catch (error) {
@@ -116,7 +115,7 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 		if (path === null) return;
 		setRestoring({ step: "reading", path });
 		try {
-			const summary = await wire.command("backup.inspect", { path });
+			const summary = await localDesk().command("backup.inspect", { path });
 			setRestoring({ step: "confirm", path, summary });
 		} catch (error) {
 			setRestoring(null);
@@ -128,7 +127,7 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 		setProblem(null);
 		setReleasing(true);
 		try {
-			setStatus(await wire.command("backup.release", {}));
+			setStatus(await localDesk().command("backup.release", {}));
 		} catch (error) {
 			setProblem({ at: "restore", message: message(error) });
 		} finally {
@@ -172,7 +171,7 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 		);
 
 	return (
-		<SettingsPage title="Backup" meta={meta} scope={scope?.desk} docs={DOCS} onBack={onBack}>
+		<SettingsPage title="Backup" meta={meta} scope={scope?.computer} docs={DOCS} onBack={onBack}>
 			{(held !== undefined || failed !== undefined) && (
 				<Group label="Needs you">
 					{/* What needs the person now, framed as one unit: the hold first, the failure after it. */}
@@ -359,22 +358,13 @@ function ListedRow({ glyph, title, items, more = false }: { glyph?: ReactNode; t
 }
 
 /**
- * A desk on another computer: its backups are made there. A server makes
- * them by these two commands, a desktop app on its own Backup page; until
- * the desk says which it is, the page only says they are made there.
+ * A browser on a served desk: its backups are made on the desk's computer,
+ * by these two commands.
  */
-function ElsewherePage({ deskName, deskKind, scope, onBack }: { deskName: string; deskKind: RemoteKind | null | undefined; scope?: Scope; onBack?: (() => void) | undefined }) {
+function ElsewherePage({ deskName, scope, onBack }: { deskName: string; scope?: Scope; onBack?: (() => void) | undefined }) {
 	// The head says which desk once (its scope); with one desk it names it here.
 	const where = scope !== undefined || deskName === "" ? "that computer" : deskName;
 	const there = deskName === "" ? "that computer" : deskName;
-	if (deskKind === "desktop" || deskKind === null)
-		return (
-			<SettingsPage title="Backup" meta={`Made on ${where}`} scope={scope?.desk} docs={DOCS} onBack={onBack}>
-				<Group title={`On ${there}`}>
-					{deskKind === "desktop" ? <Row title="Settings › Backup" detail="Back up or restore" /> : <Row title="Back up and restore" detail="Only on that desk" />}
-				</Group>
-			</SettingsPage>
-		);
 	return (
 		<SettingsPage title="Backup" meta={`Made on ${where}`} scope={scope?.desk} docs={DOCS} onBack={onBack}>
 			<Group title={`Run on ${there}`}>
@@ -441,7 +431,7 @@ function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** Whether the open desk's backups are made through this window: a desktop window on this computer's own desk. */
-export function backsUpHere(kind: "local" | "remote" | undefined): boolean {
-	return isDesktop() && kind !== "remote";
+/** Whether this window backs up a desk of its own: a desktop window, with this computer's desk among its desks. */
+export function backsUpHere(hasLocalDesk: boolean): boolean {
+	return isDesktop() && hasLocalDesk;
 }

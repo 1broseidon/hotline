@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { DeskSetup, DeskTarget } from "../useNavigation";
 import { appVersion, watchUpdates } from "../native";
 import { chordKeys } from "../chords";
@@ -7,6 +7,7 @@ import {
 	BackupIcon,
 	ComputerIcon,
 	DesksIcon,
+	EyeIcon,
 	InboxIcon,
 	InfoIcon,
 	KeyboardIcon,
@@ -22,7 +23,7 @@ import {
 import { useRoomSettings } from "../room";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
-import { wire } from "../wire";
+import { type Wire, wire } from "../wire";
 import { AboutSection } from "./About";
 import { SecretsSection } from "./Secrets";
 import { ShortcutsSection } from "./Shortcuts";
@@ -37,11 +38,13 @@ import { switchSpace, useActiveSpace, useSpaceDesks, useSpaceMembers, useSpaces 
 import { deskTagName, shortDeskName, useLinkNames } from "../deskLinks";
 import { remoteKind, useRemoteKind } from "../deskWords";
 import { Group, type Scope } from "./settings/Group";
+import { OnThisComputer } from "./settings/scope";
 import { SettingsPage } from "./settings/Page";
 import { Row } from "./settings/Rows";
-import { ComputerWord, computerWord } from "./settings/format";
+import { ComputerWord, computerWord, count } from "./settings/format";
 import { ComputerSection } from "./settings/Computer";
-import { GeneralSection } from "./settings/General";
+import { type GeneralKey, GeneralSection, generalRefused, useGeneralDesk } from "./settings/General";
+import { AppearanceSection } from "./settings/Appearance";
 import { BackupSection, backsUpHere } from "./settings/Backup";
 import { InboundSection } from "./settings/Inbound";
 import { ProvidersSection } from "./settings/Providers";
@@ -61,6 +64,7 @@ export type SettingsSection =
 	| "secrets"
 	| "inbound"
 	| "remote"
+	| "appearance"
 	| "updates"
 	| "backup"
 	| "shortcuts"
@@ -68,41 +72,49 @@ export type SettingsSection =
 
 type Glyph = (props: { className?: string }) => ReactNode;
 
+type RailPage = { id: SettingsSection; title: string; glyph: Glyph };
+
 // Keep the original section ids for menus and shortcuts. Remote opens Advanced.
-const RAIL: { label: string; items: { id: SettingsSection; title: string; glyph: Glyph }[] }[] = [
-	{
-		label: "Space",
-		items: [{ id: "desks", title: "Space", glyph: DesksIcon }],
-	},
-	{
-		label: "This desk",
-		items: [
-			{ id: "general", title: "General", glyph: SettingsIcon },
-			{ id: "providers", title: "Providers", glyph: SparkleIcon },
-			{ id: "voice", title: "Voice", glyph: VoiceIcon },
-			{ id: "tools", title: "Tools", glyph: ToolsIcon },
-			{ id: "computer", title: "Computers", glyph: ComputerIcon },
-			{ id: "skills", title: "Skills", glyph: SkillsIcon },
-			{ id: "secrets", title: "Secrets", glyph: LockIcon },
-			{ id: "inbound", title: "Inbound", glyph: InboxIcon },
-		],
-	},
-	{
-		label: "App",
-		items: [
-			{ id: "updates", title: "Updates", glyph: UpdatesIcon },
-			{ id: "backup", title: "Backup", glyph: BackupIcon },
-			{ id: "about", title: "About", glyph: InfoIcon },
-		],
-	},
+/**
+ * The Space's pages, under the Space at the rail's head: its desks and
+ * phones, and General, which the Space keeps once for every desk (a desk
+ * in no Space keeps it as its own, in the same place).
+ */
+const SPACE_PAGES: readonly RailPage[] = [
+	{ id: "desks", title: "Space", glyph: DesksIcon },
+	{ id: "general", title: "General", glyph: SettingsIcon },
+];
+
+/** What the desk chosen in the desk box keeps: they follow the desk key above them. */
+const DESK_PAGES: readonly RailPage[] = [
+	{ id: "providers", title: "Providers", glyph: SparkleIcon },
+	{ id: "voice", title: "Voice", glyph: VoiceIcon },
+	{ id: "tools", title: "Tools", glyph: ToolsIcon },
+	{ id: "computer", title: "Computers", glyph: ComputerIcon },
+	{ id: "skills", title: "Skills", glyph: SkillsIcon },
+	{ id: "secrets", title: "Secrets", glyph: LockIcon },
+	{ id: "inbound", title: "Inbound", glyph: InboxIcon },
 ];
 
 /**
- * The rail while settings are open: the desk whose settings these are at its
- * head, the pages in their groups, and the dock at its foot carrying the way
- * back where the team's Settings key was. It does not collapse: it is the
- * only way round settings. Settings is a place you go, not a card over the
- * room, so the room steps aside until you come back.
+ * This computer's, whichever desk the box has chosen: how the window looks,
+ * the app's updates, this computer's desk's backups, the app. Updates also
+ * lists the chosen desk's agents, in a group that names that desk.
+ */
+const COMPUTER_PAGES: readonly RailPage[] = [
+	{ id: "appearance", title: "Appearance", glyph: EyeIcon },
+	{ id: "updates", title: "Updates", glyph: UpdatesIcon },
+	{ id: "backup", title: "Backup", glyph: BackupIcon },
+	{ id: "about", title: "About", glyph: InfoIcon },
+];
+
+/**
+ * The rail while settings are open: the Space at its head, its page, then
+ * the desk box (the desk key over the pages that desk keeps), then this
+ * computer's pages under its word, and the dock at its foot carrying the
+ * way back where the team's Settings key was. It does not collapse: it is
+ * the only way round settings. Settings is a place you go, not a card over
+ * the room, so the room steps aside until you come back.
  */
 export function SettingsRail({
 	section,
@@ -130,6 +142,7 @@ export function SettingsRail({
 	const spaceName = members?.space.name ?? (space && !space.ungrouped ? space.name : "Space");
 	const phones = phoneRows(remote.status?.devices ?? [], members?.devices ?? []).length;
 	const total = members?.desks.length ?? desks.length;
+	const computerLabel = useId();
 	const list = useRef<HTMLDivElement>(null);
 	// Up and down walk the pages, as a list does; Tab leaves the rail.
 	const walk = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -142,28 +155,36 @@ export function SettingsRail({
 		next?.focus();
 		next?.click();
 	};
+	const page = (one: RailPage) => (
+		<button
+			key={one.id}
+			type="button"
+			className="set-rail-item"
+			aria-label={one.id === "desks" ? `${spaceName}, ${count(total, "desk")}, ${count(phones, "phone")}` : undefined}
+			aria-current={(section === "remote" ? "desks" : section) === one.id ? "true" : undefined}
+			onClick={() => onSection(one.id)}
+		>
+			<one.glyph />
+			<span>{one.title}</span>
+		</button>
+	);
 	return (
 		<nav aria-label="Settings" className="rail settings-rail set-rail flex flex-col" style={width !== undefined ? { width } : undefined}>
-			<RailSwitch spaceName={spaceName} desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />
+			<RailSpace spaceName={spaceName} />
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows walk the buttons inside; each is its own key. */}
 			<div ref={list} className="set-rail-list min-h-0 flex-1 overflow-y-auto px-2 pb-2" onKeyDown={walk}>
-				{RAIL.map((group) => (
-					<section key={group.label} className="set-rail-group" aria-label={group.label}>
-						{group.items.map((one) => (
-							<button
-								key={one.id}
-								type="button"
-								className="set-rail-item"
-								aria-label={one.id === "desks" ? `${spaceName}, ${total} desks, ${phones} phones` : undefined}
-								aria-current={(section === "remote" ? "desks" : section) === one.id ? "true" : undefined}
-								onClick={() => onSection(one.id)}
-							>
-								<one.glyph />
-								<span>{one.title}</span>
-							</button>
-						))}
-					</section>
-				))}
+				<section className="set-rail-group" aria-label="Space">
+					{SPACE_PAGES.map(page)}
+				</section>
+				<DeskBox spaceName={spaceName} desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk}>
+					{DESK_PAGES.map(page)}
+				</DeskBox>
+				<section className="set-rail-group" aria-labelledby={computerLabel}>
+					<h3 id={computerLabel} className="set-rail-label">
+						{ComputerWord()}
+					</h3>
+					{COMPUTER_PAGES.map(page)}
+				</section>
 			</div>
 			<SettingsDock section={section} onSection={onSection} onBack={onBack} />
 		</nav>
@@ -218,74 +239,114 @@ function deskAside(desk: Desk, version: string | undefined): string | undefined 
 	return version;
 }
 
-/** A desk's kind as the switcher says it under its name: this computer's word, or what the desk said it is. */
+/** A desk's kind as the desk key and its menu say it beside its name: this computer's word, or what the desk said it is. */
 function kindWord(desk: Desk): string | undefined {
 	if (desk.kind === "local") return ComputerWord();
 	const kind = remoteKind(desk.id);
 	return kind === "server" ? "Server" : kind === "desktop" ? "Desktop" : undefined;
 }
 
+/** A Space's initial, for its tile. */
+function initial(name: string): string | undefined {
+	return Array.from(name)[0]?.toUpperCase();
+}
+
 /**
- * Whose settings these are, at the head of the settings rail: one key, the
- * Space by its initial and name, and under it the desk whose pages these
- * are with its state dot and kind. It opens one menu: the Spaces, the one
- * open checked, then this Space's desks, each with its state, kind and its
- * version or why it has none, and Add a desk at the foot. Choosing a desk
- * moves the per-desk pages to it; choosing a Space moves the window there.
- * Each desk goes by its short name (`deskTagName`), never its host name.
+ * The Space at the head of the settings rail, by its initial and name. With
+ * more than one Space it is a key that opens them, the one open checked;
+ * choosing another moves the window there. With one it is only its name.
  */
-function RailSwitch({
+function RailSpace({ spaceName }: { spaceName: string }) {
+	const spaces = useSpaces();
+	const active = useActiveSpace();
+	const face = (
+		<>
+			<b className="set-space-tile" aria-hidden="true">
+				{initial(spaceName)}
+			</b>
+			<span className="set-space-name">{spaceName}</span>
+		</>
+	);
+	if (spaces.length < 2) {
+		return (
+			<div className="set-rail-head">
+				<div className="set-space">{face}</div>
+			</div>
+		);
+	}
+	const entries: MenuEntry[] = [{ kind: "heading", text: "Spaces" }];
+	for (const space of spaces) {
+		const count = space.deskIds.length;
+		entries.push({
+			kind: "item",
+			id: `space:${space.id}`,
+			text: space.name,
+			detail: `${count} ${count === 1 ? "desk" : "desks"}`,
+			icon: (
+				<b className="space-initial" aria-hidden="true">
+					{initial(space.name)}
+				</b>
+			),
+			checked: space === active,
+			onSelect: () => {
+				if (space !== active) switchSpace(space.id);
+			},
+		});
+	}
+	return (
+		<div className="set-rail-head">
+			<MenuButton entries={entries} align="start" fit className="set-space set-rail-key" label={`Space: ${spaceName}`} title="Switch Space">
+				{face}
+				<UpDownIcon className="set-rail-chevron" />
+			</MenuButton>
+		</div>
+	);
+}
+
+/**
+ * The desk box: the desk whose pages these are, as the key heading them,
+ * over the pages it keeps. The key is the desk's state dot, its short name
+ * and under it its kind; it opens this Space's desks, each with its state, kind and
+ * its version or why it has none, and Add a desk at the foot. Choosing a
+ * desk moves these pages to it, and nothing outside the box. With one desk
+ * and no way to add one there is nothing to choose, so the key is only its
+ * name. Each desk goes by its short name (`deskTagName`), never its host
+ * name. The key is one height whatever the name and whether it has a kind
+ * line, so the rail below it never moves when the desk does.
+ */
+function DeskBox({
 	spaceName,
 	desks,
 	here,
 	onDesk,
 	onAddDesk,
+	children,
 }: {
 	spaceName: string;
 	desks: readonly Desk[];
 	here: Desk | null;
 	onDesk: ((deskId: string) => void) | undefined;
 	onAddDesk: (() => void) | undefined;
+	children: ReactNode;
 }) {
-	const spaces = useSpaces();
-	const active = useActiveSpace();
 	const names = useLinkNames();
 	const versions = useDeskVersions(desks);
 	const localName = useSpaceMembers()?.desks.find((desk) => desk.self)?.name;
 	const labelFor = (desk: Desk) => (desk.kind === "local" && localName ? shortDeskName(localName) : deskWord(desk, names));
-	const lineFor = (desk: Desk) => {
-		const name = labelFor(desk);
+	/** The kind, when it says more than the name does. */
+	const kindFor = (desk: Desk) => {
 		const kind = kindWord(desk);
-		return kind === undefined || kind === name ? name : `${name} · ${kind}`;
+		return kind === labelFor(desk) ? undefined : kind;
 	};
-	const entries: MenuEntry[] = [];
-	if (spaces.length > 0) {
-		entries.push({ kind: "heading", text: "Spaces" });
-		for (const space of spaces) {
-			const count = space.deskIds.length;
-			entries.push({
-				kind: "item",
-				id: `space:${space.id}`,
-				text: space.name,
-				detail: `${count} ${count === 1 ? "desk" : "desks"}`,
-				icon: <b className="space-initial" aria-hidden="true">{Array.from(space.name)[0]?.toUpperCase()}</b>,
-				checked: space === active,
-				onSelect: () => {
-					if (space !== active) switchSpace(space.id);
-				},
-			});
-		}
-		entries.push({ kind: "rule" });
-	}
-	entries.push({ kind: "heading", text: `Desks in ${spaceName}` });
+	const entries: MenuEntry[] = [{ kind: "heading", text: `Desks in ${spaceName}` }];
 	for (const desk of desks) {
 		const aside = deskAside(desk, versions[desk.id]);
-		const kind = kindWord(desk);
+		const kind = kindFor(desk);
 		entries.push({
 			kind: "item",
 			id: desk.id,
 			text: labelFor(desk),
-			...(kind === undefined || kind === labelFor(desk) ? {} : { detail: kind }),
+			...(kind === undefined ? {} : { detail: kind }),
 			icon: <span className="desk-dot" data-state={deskState(desk)} aria-hidden="true" />,
 			...(aside === undefined ? {} : { shortcut: aside }),
 			checked: desk.id === here?.id,
@@ -296,23 +357,35 @@ function RailSwitch({
 		});
 	}
 	if (onAddDesk !== undefined) entries.push({ kind: "rule" }, { kind: "item", id: "add-desk", text: "Add a desk…", onSelect: onAddDesk });
-	const line = here ? lineFor(here) : "";
+	const name = here ? labelFor(here) : "";
+	const kind = here ? kindFor(here) : undefined;
+	const line = kind === undefined ? name : `${name} · ${kind}`;
+	const face = here && (
+		<>
+			<span className="set-desk-dot" aria-hidden="true">
+				<span className="desk-dot" data-state={deskState(here)} />
+			</span>
+			<span className="set-desk-words">
+				<span className="set-desk-name">{name}</span>
+				{kind !== undefined && <span className="set-desk-kind">{kind}</span>}
+			</span>
+		</>
+	);
+	const choosable = desks.length > 1 || onAddDesk !== undefined;
 	return (
-		<div className="set-rail-head">
-			<MenuButton entries={entries} align="start" fit className="set-whose" label={`Space and desk: ${spaceName}, ${line}`} title="Switch Space or desk">
-				<b className="set-whose-tile" aria-hidden="true">{Array.from(spaceName)[0]?.toUpperCase()}</b>
-				<span className="set-whose-words">
-					<span className="set-whose-space">{spaceName}</span>
-					{here && (
-						<span className="set-whose-desk">
-							<span className="desk-dot" data-state={deskState(here)} aria-hidden="true" />
-							<span className="desk-switch-name">{line}</span>
-						</span>
-					)}
-				</span>
-				<UpDownIcon className="set-whose-chevron" />
-			</MenuButton>
-		</div>
+		<section className="set-rail-group set-desk-box" aria-label={here ? line : "Desk"}>
+			{here &&
+				(choosable ? (
+					<MenuButton entries={entries} align="start" fit className="set-desk-key set-rail-key" label={`Desk: ${line}`} title="Switch desk">
+						{face}
+						<UpDownIcon className="set-rail-chevron" />
+					</MenuButton>
+				) : (
+					<div className="set-desk-key">{face}</div>
+				))}
+			{here && <div className="set-desk-rule" aria-hidden="true" />}
+			{children}
+		</section>
 	);
 }
 
@@ -381,9 +454,20 @@ function deskWord(desk: Desk, names: Readonly<Record<string, string>>): string {
  * The room's settings, as a pane in the conversation's place: one page at
  * a time, chosen in the rail, each drawn by the same page, groups and rows
  * (settings/Page.tsx, Group.tsx, Rows.tsx). What a teammate is, is not
- * here; that is the teammate's own pane.
+ * here; that is the teammate's own pane. Each page is told whether the
+ * chosen desk is this computer's, so a page about another computer's desk
+ * leaves out what this window keeps for itself (settings/scope.ts).
  */
-export function Settings({
+export function Settings(props: Parameters<typeof SettingsSection>[0]) {
+	const here = useActiveDesk();
+	return (
+		<OnThisComputer.Provider value={here?.kind !== "remote"}>
+			<SettingsSection {...props} />
+		</OnThisComputer.Provider>
+	);
+}
+
+function SettingsSection({
 	section,
 	onSection,
 	onBack,
@@ -411,6 +495,9 @@ export function Settings({
 	onOpenTeammate?: (personaId: string) => void;
 }) {
 	const settings = useRoomSettings();
+	const generalDesk = useGeneralDesk();
+	const kept = useRoomSettings(generalDesk.deskId);
+	const members = useSpaceMembers();
 	// A refusal belongs to the page whose change was refused: a name refused
 	// as General is left is said on General when it is opened again, never on
 	// Computer, and Computer's on Computer.
@@ -418,47 +505,47 @@ export function Settings({
 	const scope = useScope();
 	const here = useActiveDesk();
 	const names = useLinkNames();
-	const kind = useRemoteKind(here?.id);
+	const local = useDesks().some((desk) => desk.id === LOCAL_DESK);
 	const space = useActiveSpace();
 
 	/** Sends one change, and answers whether the desk took it, so a field can put back what the room still has. */
-	const patch = (on: SettingsSection, words: string, patch: Record<string, unknown>): Promise<boolean> => {
+	const send = (on: SettingsSection, line: Pick<Wire, "command">, patch: Record<string, unknown>, say: (error: unknown) => Refused): Promise<boolean> => {
 		setRefusal(null);
-		return wire.command("settings.update", { patch }).then(
+		return line.command("settings.update", { patch }).then(
 			() => true,
 			(error: unknown) => {
-				setRefusal({ section: on, refused: refused(words, error) });
+				setRefusal({ section: on, refused: say(error) });
 				return false;
 			},
 		);
 	};
 	const refusalOn = (on: SettingsSection) => (refusal?.section === on ? <Refusal {...refusal.refused} /> : null);
-	const general = (words: string, change: Record<string, unknown>) => patch("general", words, change);
-	const computer = (words: string, change: Record<string, unknown>) => patch("computer", words, change);
+	// General goes through its own desk (useGeneralDesk), whichever the box has chosen.
+	const generalLine = generalDesk.deskId === undefined || generalDesk.deskId === here?.id ? wire : wireFor(generalDesk.deskId);
+	const general = (key: GeneralKey, value: unknown) => send("general", generalLine, { [key]: value }, (error) => generalRefused(key, error));
+	const computer = (words: string, change: Record<string, unknown>) => send("computer", wire, change, (error) => refused(words, error));
+	// The Space on show by name; until the window has it, still the Space's.
+	const shown = space && !space.ungrouped && !space.unverified ? space : undefined;
+	const spaceName = (members && members.space.id === shown?.id ? members.space.name : shown?.name) ?? "this Space";
 
 	switch (section) {
 		case "general":
 			return (
 				<GeneralSection
-					personName={settings.personName}
-					onPersonName={(name) => general("Couldn't save your name", { personName: name })}
-					accent={settings.accent}
-					onAccent={(accent) => general("Couldn't change the accent", { accent: accent === "mint" ? null : accent })}
-					idleHours={settings.chapterIdleHours}
-					defaultBackendId={settings.defaultBackendId}
-					defaultModelId={settings.defaultModelId}
-					onIdleHours={(hours) => general("Couldn't save chapter hours", { chapterIdleHours: hours })}
-					keepDays={settings.inboxKeepDays}
-					onKeepDays={(days) => general("Couldn't save the days", { inboxKeepDays: days })}
-					quietTurns={settings.quietTurnsPerHour}
-					onQuietTurns={(turns) => general("Couldn't save the pause", { quietTurnsPerHour: turns })}
-					archiveAfterDays={settings.archiveAfterDays}
-					onArchiveAfter={(days) => void general("Couldn't change when teammates are archived", { archiveAfterDays: days })}
-					linkPreviews={settings.linkPreviews}
-					onLinkPreviews={(on) => general("Couldn't change link previews", { linkPreviews: on ? null : false })}
-					onBackend={(id) => general("Couldn't change the agent", { defaultBackendId: id })}
-					onDefaultModel={(id) => general("Couldn't change the model", { defaultModelId: id })}
-					scope={scope}
+					personName={kept.personName}
+					onPersonName={(name) => general("personName", name)}
+					accent={kept.accent}
+					onAccent={(accent) => void general("accent", accent === "mint" ? null : accent)}
+					idleHours={kept.chapterIdleHours}
+					onIdleHours={(hours) => general("chapterIdleHours", hours)}
+					keepDays={kept.inboxKeepDays}
+					onKeepDays={(days) => general("inboxKeepDays", days)}
+					quietTurns={kept.quietTurnsPerHour}
+					onQuietTurns={(turns) => general("quietTurnsPerHour", turns)}
+					archiveAfterDays={kept.archiveAfterDays}
+					onArchiveAfter={(days) => void general("archiveAfterDays", days)}
+					scope={generalDesk.space ? spaceName : scope?.desk}
+					inSpace={generalDesk.space}
 					onBack={onBack}
 					refusal={refusalOn("general")}
 				/>
@@ -470,11 +557,19 @@ export function Settings({
 				<DesksSection key="desks" review={addingDesk ? addingDesk.review : undefined} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
 			);
 		case "providers":
-			return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} scope={scope} />;
+			return (
+				<ProvidersSection
+					enabledModels={settings.enabledModels}
+					defaultBackendId={settings.defaultBackendId}
+					defaultModelId={settings.defaultModelId}
+					onBack={onBack}
+					scope={scope}
+				/>
+			);
 		case "voice":
 			return <VoiceSection onBack={onBack} scope={scope} />;
 		case "tools":
-			return <ToolsSection servers={settings.mcpServers} team={team} onBack={onBack} scope={scope} />;
+			return <ToolsSection servers={settings.mcpServers} linkPreviews={settings.linkPreviews} team={team} onBack={onBack} scope={scope} />;
 		case "skills":
 			return <SkillsSection onBack={onBack} scope={scope} />;
 		case "computer":
@@ -501,6 +596,8 @@ export function Settings({
 			}
 			return <DesksSection key="remote" advanced onMain={() => onSection?.("desks")} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />;
 		}
+		case "appearance":
+			return <AppearanceSection scope={scope} onBack={onBack} />;
 		case "updates":
 			return <UpdatesSection scope={scope} onBack={onBack} />;
 		case "shortcuts":
@@ -512,15 +609,8 @@ export function Settings({
 		case "about":
 			return <AboutSection onBack={onBack} />;
 		case "backup":
-			return (
-				<BackupSection
-					remote={!backsUpHere(here?.kind)}
-					deskName={deskTagName(here ?? undefined, names)}
-					deskKind={here?.kind === "remote" ? kind : undefined}
-					scope={scope}
-					onBack={onBack}
-				/>
-			);
+			// This computer's desk's, whichever desk the rail has chosen; a browser has none to back up.
+			return <BackupSection remote={!backsUpHere(local)} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} />;
 	}
 }
 

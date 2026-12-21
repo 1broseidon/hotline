@@ -93,7 +93,7 @@ sentence that introduced it is its caption.
 
 A link gets a card: the site, the title and two lines about the page, with
 its picture when it has one. The desk fetches them over https, never from a
-local address. **Settings → General → Conversations → Link previews** off
+local address. **Settings → Tools → Links → Link previews** off
 draws no card, picture or site icon, and the desk contacts no site a
 teammate linked to.
 

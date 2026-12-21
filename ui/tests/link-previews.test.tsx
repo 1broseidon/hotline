@@ -54,6 +54,7 @@ beforeEach(() => {
 			room?.event({ kind: "setting", id: "linkPreviews", value: value ?? true });
 			return {};
 		}
+		if (cmd === "websearch.status") return { providers: [] };
 		return [];
 	}) as typeof wire.command);
 	// A desk of its own for each test, so each starts from its own room.
@@ -148,8 +149,8 @@ test("with link previews off there is no card, picture or icon, and the desk is 
 	expect(linkAsks()).toEqual([]);
 });
 
-test("Settings › General has a Link previews switch, on by default, that turns them off and back on", async () => {
-	await draw(<Settings section="general" />);
+test("Settings › Tools has a Link previews switch, on by default, that turns them off and back on", async () => {
+	await draw(<Settings section="tools" />);
 	const toggle = () => container.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Link previews"]')!;
 	expect(toggle().checked).toBe(true);
 	expect(toggle().getAttribute("title")).toBe("Cards, pictures, icons");

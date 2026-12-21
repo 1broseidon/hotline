@@ -35,6 +35,7 @@ export function SettingsPage({
 	meta,
 	actions,
 	scope,
+	inSpace = false,
 	docs,
 	back,
 	onBack,
@@ -48,6 +49,8 @@ export function SettingsPage({
 	actions?: ReactNode;
 	/** Where the page's settings are kept (a desk's short name, or this Mac); undefined with one desk in the window. */
 	scope?: string | undefined;
+	/** The scope is a Space's name: what is set here is kept in it, for every desk. */
+	inSpace?: boolean;
 	/** The docs-site slug that explains this page ("setup/tools/#web-search"). */
 	docs?: string | undefined;
 	/** A sub-page's way back to the page it is under. */
@@ -75,8 +78,8 @@ export function SettingsPage({
 							{(scope !== undefined || docs !== undefined) && (
 								<span className="set-head-aside">
 									{scope !== undefined && (
-										<span className="set-scope" title={`Kept on ${scope}`}>
-											<span className="sr-only">Kept on </span>
+										<span className="set-scope" title={`Kept ${inSpace ? "in" : "on"} ${scope}`}>
+											<span className="sr-only">Kept {inSpace ? "in" : "on"} </span>
 											{scope}
 										</span>
 									)}

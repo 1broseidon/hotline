@@ -72,6 +72,7 @@ beforeEach(() => {
 		if (cmd === "capabilities.options") return capabilities();
 		if (cmd === "credential.list") return [credential];
 		if (cmd === "providers.list") return providers;
+		if (cmd === "backends.list" || cmd === "models.list") return [];
 		return {};
 	}) as typeof wire.command);
 	// A desk of its own for each test, so each starts from its own room.
@@ -176,10 +177,10 @@ test("download, cancel and remove work from the models page, and the row follows
 	expect(rows()).not.toContain("Phonon");
 });
 
-test("Providers keeps its accounts, Images and Budgets, and nothing about calls or the desk's models", async () => {
+test("Providers keeps its accounts, what new teammates start with, Images and Budgets, and nothing about calls or the desk's models", async () => {
 	await draw(<Settings section="providers" />);
 	expect(heading()).toBe("Providers");
-	expect(groupTitles()).toContain("Use and spending");
+	expect(groupTitles()).toEqual(["Accounts", "New teammates", "Use and spending"]);
 	expect(rows()).toContain("OpenAI");
 	expect(rows()).toContain("Image model");
 	for (const gone of ["Calls", "Transcription", "Speech", "Call assistant", "Fill the pause", "Words to listen for", "Models on the desk", "Voice models"]) {

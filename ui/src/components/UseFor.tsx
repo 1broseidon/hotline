@@ -7,6 +7,7 @@ import { Group } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
 import { FormFoot, FormRow, OpenRow, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
 import { deviceTranscription } from "../voice/transcription";
+import { useOnThisComputer } from "./settings/scope";
 import { setHearOnThisMac, setInterruptBySpeaking, useHearOnThisMac, useInterruptBySpeaking } from "../voice/hearing";
 import {
 	acknowledgeOf,
@@ -168,7 +169,7 @@ export function CallSettings({
 	const saved = listenForOf(voice);
 	// The rule says no place: the desk keeps how calls run, but
 	// Transcription on this Mac and Interrupt by speaking are this window's,
-	// and their rows say so.
+	// so they are offered only while the desk is this computer's.
 	return (
 		<Group title="Calls">
 			<Row title="Model" detail={detail} tone={kind === "live" && chosen === undefined ? "warn" : undefined}>
@@ -271,7 +272,8 @@ function detailWithPlace(line: string, place: string | undefined): string {
  * words, which only Turn by turn uses; the desk's own free models are
  * downloaded on the Voice models page. This Mac's own recognizer is offered
  * too where the window has one (macOS's speech recognition, so only ever
- * on a Mac), for calls placed from this window.
+ * on a Mac), for calls placed from this window, while the desk is this
+ * computer's.
  */
 function Transcription({
 	options,
@@ -282,7 +284,10 @@ function Transcription({
 	voice: unknown;
 	write(patch: Record<string, unknown>): Promise<boolean>;
 }) {
-	const hearsHere = useSpeechOnThisMac() !== null;
+	// This Mac's recognizer is this window's choice, so a page about another computer's desk shows only that desk's.
+	const engine = useSpeechOnThisMac();
+	const here = useOnThisComputer();
+	const hearsHere = engine !== null && here;
 	const hearHere = useHearOnThisMac() && hearsHere;
 	const job = options.stt;
 	const choices: PickerChoice[] = [...(hearsHere ? [{ id: ON_THIS_MAC, name: "On this Mac", group: "This Mac" }] : []), ...shortChoices(job)];
@@ -303,8 +308,9 @@ function Transcription({
 					if (id === ON_THIS_MAC) return setHearOnThisMac(true);
 					// This Mac's recognizer is let go only once the desk took the
 					// other choice: refused, the window still hears on this Mac.
+					// Another computer's desk leaves this Mac's choice alone.
 					void write({ voice: voicePatch(voice, "stt", pickModel(id)) }).then((saved) => {
-						if (saved) setHearOnThisMac(false);
+						if (saved && hearsHere) setHearOnThisMac(false);
 					});
 				}}
 			/>
@@ -334,16 +340,18 @@ function useSpeechOnThisMac(): string | null {
  * Talking over the teammate interrupts a Turn by turn call (voice/bargeIn.ts).
  * Offered only where it works: this Mac hears the call with its analyzer,
  * whose echo-cancelled channel it listens to. This computer's choice, on
- * until the person switches it off.
+ * until the person switches it off, and offered only while the desk is
+ * this computer's.
  */
 function InterruptBySpeaking() {
 	const engine = useSpeechOnThisMac();
 	const on = useInterruptBySpeaking();
-	if (!useHearOnThisMac() || engine !== "apple-analyzer") return null;
+	const here = useOnThisComputer();
+	const hears = useHearOnThisMac();
+	if (!here || !hears || engine !== "apple-analyzer") return null;
 	return (
 		<SwitchRow
 			title="Interrupt by speaking"
-			tag="this Mac"
 			detail="Best with headphones"
 			checked={on}
 			onChange={setInterruptBySpeaking}

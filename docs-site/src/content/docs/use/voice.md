@@ -80,7 +80,7 @@ Your words fill in as you speak. Press <kbd>Enter</kbd> to stop and
 <kbd>Esc</kbd> to cancel and put the box back the way it was. Nothing is
 sent until you send it.
 
-**Settings → General → Shortcuts** has a **Dictate** shortcut that works from
+**Settings → Keyboard shortcuts** has a **Dictate** shortcut that works from
 any app (<kbd>Ctrl</kbd> + <kbd>Option</kbd> + <kbd>H</kbd> by default),
 and **After dictating**:
 
@@ -146,7 +146,7 @@ assistant**. The same assistant also rewrites a teammate's reply for speech
 when the teammate wrote only the full version. A call to the desk is not
 kept as a thread; the work it hands out lands in each teammate's conversation.
 
-**Settings → General → Shortcuts** has **Call your agent** and **Call the
+**Settings → Keyboard shortcuts** has **Call your agent** and **Call the
 desk**, which work from any app. Both are off until you give them a key.
 Pressing either during a call hangs up.
 

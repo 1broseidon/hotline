@@ -130,14 +130,12 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 	const home = entries.filter((one) => one.source === "home").sort((a, b) => Number(b.invalid !== undefined) - Number(a.invalid !== undefined));
 	const builtins = entries.filter((one) => one.source === "builtin");
 	const gateway = entries.filter((one) => one.source === "gateway");
-	const available = entries.filter((one) => one.invalid === undefined && (one.source !== "home" || one.offered === true)).length;
-	const broken = entries.filter((one) => one.invalid !== undefined).length;
 	const offerable = home.some((one) => one.invalid === undefined && one.offered !== true);
 
 	// The list, the folder and what is offered are the desk's (`skills.*`,
 	// `settings.update` on the active desk).
 	return (
-		<SettingsPage title="Skills" meta={`${available} available${broken > 0 ? ` · ${broken} broken` : ""}`} scope={scope?.desk} onBack={onBack}>
+		<SettingsPage title="Skills" scope={scope?.desk} onBack={onBack}>
 			<Group title="Folder">
 				<Row title="Location" detail={<span className="set-mono selectable">{skillsHome ?? STANDARD_FOLDER}</span>} tip={skillsHome ?? STANDARD_FOLDER}>
 					{skillsHome !== null ? (

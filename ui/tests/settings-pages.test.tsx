@@ -142,7 +142,7 @@ async function press(selector: string, text?: string) {
 	});
 }
 
-const PAGES = ["general", "desks", "providers", "voice", "tools", "skills", "computer", "secrets", "inbound", "remote", "updates", "backup", "about", "shortcuts"] as const;
+const PAGES = ["general", "desks", "providers", "voice", "tools", "skills", "computer", "secrets", "inbound", "remote", "appearance", "updates", "backup", "about", "shortcuts"] as const;
 
 /** The controls a row shows at rest: what is only there under the pointer is not counted, nor a question asked in place. */
 function controlsAtRest(row: Element): Element[] {
@@ -173,7 +173,7 @@ async function eachScreen(check: (name: string) => void) {
 		["computer", "runtime", ".set-open", "Runtime"],
 		["remote", "public address", ".set-open", "Public address"],
 		["remote", "relay", ".set-group-head .set-key", "Pair a relay"],
-		["general", "agent", ".set-open", "Agent"],
+		["providers", "agent", ".set-open", "Agent"],
 		["voice", "models", ".set-open", "model"],
 	];
 	for (const [section, sub, selector, text] of subs) {
@@ -267,18 +267,30 @@ describe("the scope is said once per page", () => {
 		});
 	});
 
-	test("General is the desk's, with Appearance and Shortcuts this Mac's", async () => {
+	test("General is you and the conversations on every desk; the theme is on Appearance, this Mac's whichever desk is chosen", async () => {
+		const titles = () => [...container.querySelectorAll("section.set-group .set-group-title")].map((one) => one.textContent);
+		replaceDesks([LOCAL, SERVER]);
+		for (const desk of [SERVER, LOCAL]) {
+			setActiveDesk(desk.id);
+			await draw(<Settings section="general" />);
+			expect(titles(), desk.id).toEqual(["You", "Conversations"]);
+			expect(container.querySelector(".set-where"), desk.id).toBeNull();
+			expect(container.textContent, desk.id).not.toMatch(/Theme|Dictate/);
+			await draw(<Settings section="appearance" />);
+			expect(container.querySelector(".set-scope")?.textContent, desk.id).toBe("Kept on this Mac");
+			expect(container.querySelector('[aria-label="Theme"]'), desk.id).not.toBeNull();
+		}
+	});
+
+	test("the keys that work from any app are set at the top of Keyboard shortcuts, not listed again under them", async () => {
 		replaceDesks([LOCAL, SERVER]);
 		setActiveDesk(SERVER.id);
-		await draw(<Settings section="general" />);
-		expect(container.querySelector(".set-scope")?.textContent).toBe("Kept on s223265");
-		const tagged = [...container.querySelectorAll("section.set-group")]
-			.filter((group) => group.querySelector(".set-where") !== null)
-			.map((group) => [group.querySelector(".set-group-title")?.textContent, group.querySelector(".set-where")?.textContent?.replace(", kept on ", "")]);
-		expect(tagged).toEqual([
-			["Appearance", "this Mac"],
-			["Shortcuts", "this Mac"],
-		]);
+		await draw(<Settings section="shortcuts" />);
+		const titles = [...container.querySelectorAll("section.set-group .set-group-title")].map((one) => one.textContent);
+		expect(titles[0]).toBe("Anywhere on this computer");
+		expect(titles.filter((one) => one === "Anywhere on this computer")).toHaveLength(1);
+		expect(titles.slice(1)).toEqual(["Desk", "Conversation", "Panes"]);
+		expect(container.textContent).not.toContain("Set in General");
 	});
 
 	test("Updates is this Mac's, its agents the desk's", async () => {

@@ -32,7 +32,12 @@ window.addEventListener("mousedown", (event) => {
 window.addEventListener("pointerdown", () => {
 	document.documentElement.dataset["input"] = "pointer";
 }, true);
-window.addEventListener("keydown", () => {
+// A modifier alone is not the keyboard taking over: holding ⌘ or ⇧ for a
+// system shortcut (a screenshot, the app switcher) left the key the pointer
+// last used wearing its keyboard focus.
+const MODIFIERS = new Set(["Meta", "Shift", "Control", "Alt", "CapsLock", "Fn"]);
+window.addEventListener("keydown", (event) => {
+	if (MODIFIERS.has(event.key)) return;
 	document.documentElement.dataset["input"] = "keys";
 }, true);
 

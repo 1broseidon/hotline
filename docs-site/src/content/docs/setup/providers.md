@@ -120,8 +120,8 @@ the Copilot connection.
 
 ## The default model
 
-**Settings → General → New teammates → Model** is the model a new Hotline
-Agent teammate starts on. Change any teammate's model, and its reasoning
+**Settings → Providers → New teammates → Model** is the model a new
+Hotline Agent teammate starts on, on that desk. Change any teammate's model, and its reasoning
 effort, from the **Agent** row at the foot of its conversation's menu (the
 key at the top right of the conversation).
 

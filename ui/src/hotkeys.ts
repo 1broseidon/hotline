@@ -7,7 +7,7 @@ import { isDesktop, platform } from "./native";
  * system hands the keys to Hotline whichever app is in front, and the
  * window acts, coming forward first when what it does needs it. They are
  * this computer's, not the room's, so they live in localStorage, and each
- * person picks their own keys in Settings › General. Stored in the plugin's
+ * person picks their own keys in Settings › Keyboard shortcuts. Stored in the plugin's
  * own words ("Control+Alt+KeyH"); an empty string is a shortcut turned off.
  * The system reports both the press and the release, so Dictate can tell a
  * tap from a hold (voice/dictation.ts).

@@ -32,7 +32,7 @@ Local-first is about where Hotline keeps things, not where a model runs.
 - Whatever a teammate's tools, MCP servers and computer reach on the network.
 - Link previews: the desk fetches a linked page's card, picture and site
   icon over https, never from a local address. Turn them off under
-  **Settings → General → Conversations → Link previews**.
+  **Settings → Tools → Links → Link previews**.
 - What a teammate's [desk browser](/docs/setup/browser/) opens.
 - Update checks to GitHub, for Hotline and for the computer image, and the
   daily read of the [Agent Client Protocol](https://agentclientprotocol.com)

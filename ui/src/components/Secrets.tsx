@@ -5,7 +5,7 @@ import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { Segmented } from "../ui/Segmented";
 import { wire } from "../wire";
 import { CookieSourcesGroup, CookiesInUse } from "./settings/CookieSettings";
-import { count, hostOf, shortDate } from "./settings/format";
+import { hostOf, shortDate } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
 import { EmptyRow, Footnote, FormFoot, FormRow, OpenRow, PrimaryButton, RemoveFoot, Row, TextKey, Value } from "./settings/Rows";
@@ -470,7 +470,6 @@ export function SecretsSection({
 	return (
 		<SettingsPage
 			title="Secrets"
-			meta={stored === null ? undefined : `${count(stored.length, "secret")} stored`}
 			scope={where}
 			docs="setup/sign-ins/#logins-and-passkeys"
 			onBack={onBack}

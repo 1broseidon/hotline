@@ -433,19 +433,22 @@ control is doing, so none of them is decoration. Adding a sixth means
 changing this spec first. The approved mock, which runs in any browser,
 is `docs/design/transitions.html`.
 
-1. **Keys change in place.** The composer's keys stand in two places to
-   the right of the field, and a key never travels from one place to the
-   other. The outer place is Send when there are words and Call when the
-   field is empty. The inner place is Stop while a run is going, Dictate
-   when nothing is typed, and closed when you are typing with no run.
-   Every change happens in its own place, all of it at once, in 130ms.
-   On a send, Send turns into Call where it stands (the fill and the
-   glyph cross), Stop opens beside it (its place widens as the square
-   grows from half), and the field gives up that width in the same 130ms.
-   No key pops in, and none follows a beat later. Stop shows no progress
-   of its own, no ring and no spinner, because the teammate's mark shows
-   the work (owner, 2026-12-20: a ring beside the mark is noise, and keys
-   that lag behind the change take its polish away).
+1. **The keys merge and split.** The composer's keys right of the field
+   are one material, and the one at the right edge never moves. With an
+   empty field there are two: Dictate, and Call at the edge. Typing pulls
+   them together into one key, Send. A send turns that key into Stop,
+   which stands alone while the run goes, with no Dictate or Call beside
+   it. Typing during a run buds Send out at the edge, with Stop beside it.
+   When the run ends, Stop splits back into Dictate and Call. The inner
+   key travels into the outer one and back (220ms), the two join like
+   liquid as they meet, the colours and icons cross (130ms), and the field
+   gives up or takes back that width in the same move. All of it happens
+   at once, on the frame Send is pressed, without waiting for the desk.
+   Stop shows no progress of its own, no ring and no spinner, because the
+   teammate's mark shows the work. The mock is
+   `docs/design/composer-keys.html` (version A, Liquid). (Owner,
+   2026-12-20: a ring beside the mark is noise, keys that lag take the
+   change's polish away, and audio keys earn no place during a run.)
 2. **Hold to confirm.** A red way out (Leave Space, Remove a phone or a
    desk, Clear all data, and any bare red verb at a page's foot) is held,
    not confirmed in a dialog. Pressing it fills the row with danger at
@@ -665,7 +668,7 @@ there is one, and never in the row.
 ## Log
 
 - 2026-12-20 The five transitions (feat/transitions): Motion now names
-  the only five ways a control moves (keys change in place, hold to confirm,
+  the only five ways a control moves (the keys merge and split, hold to confirm,
   the pill glides, menus grow from their key, the switch squashes), the
   same on the desk and the phone. The Stop key carries no ring: the
   teammate's mark already shows the work. A red way out is held, not confirmed in

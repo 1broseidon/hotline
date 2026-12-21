@@ -1,0 +1,454 @@
+<!-- Folio · slug: composer-morph · kind: explainer · bundle: single-file · host: local · deps: IBM Plex (Google Fonts) -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1114">
+<title>Composer keys · Hotline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+	color-scheme: dark;
+	--well: oklch(12% 0.006 250);
+	--canvas: oklch(16% 0.006 250);
+	--raised: oklch(20% 0.007 250);
+	--pop: oklch(24% 0.008 250);
+	--top-light: inset 0 1px 0 oklch(100% 0 0 / 0.04);
+	--ink: oklch(95% 0.004 250);
+	--ink-2: oklch(78% 0.006 250);
+	--ink-3: oklch(62% 0.008 250);
+	--ink-4: oklch(46% 0.008 250);
+	--line: oklch(100% 0 0 / 0.09);
+	--line-strong: oklch(100% 0 0 / 0.16);
+	--accent: oklch(78.7% 0.128 163);
+	--on-accent: oklch(24% 0.044 165);
+	--said-me: oklch(78.7% 0.128 163);
+	--said-me-ink: oklch(24% 0.044 165);
+	--said-them: oklch(22% 0.008 250);
+	/* The quiet disc a key stands on inside the composer's glass: one step under it. */
+	--key-quiet: oklch(19% 0.007 250);
+	--shadow-float:
+		0 0 0 1px oklch(100% 0 0 / 0.08),
+		0 1px 2px oklch(0% 0 0 / 0.3),
+		0 12px 32px -8px oklch(0% 0 0 / 0.55);
+	--radius-group: 14px;
+	--radius-chip: 4px;
+	--radius-control: 6px;
+	--radius-bubble: 12px;
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--font-sans: "IBM Plex Sans", -apple-system, system-ui, sans-serif;
+	--font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+	--slow: 1;
+	--dur-press: calc(90ms * var(--slow));
+	--dur-open: calc(130ms * var(--slow));
+	--dur-move: calc(220ms * var(--slow));
+
+	/* The phone's key: 36 across, 8 between, so two keys stand 80 wide. */
+	--k: 36px;
+	--gap: 8px;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; }
+body {
+	background: var(--canvas);
+	color: var(--ink);
+	font: 400 14px/22px var(--font-sans);
+	-webkit-font-smoothing: antialiased;
+	-webkit-tap-highlight-color: transparent;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
+button:focus { outline: none; }
+
+.page {
+	max-width: 440px;
+	margin: 0 auto;
+	padding: max(40px, env(safe-area-inset-top)) 20px max(48px, env(safe-area-inset-bottom));
+}
+.eyebrow { font: 500 11px/14px var(--font-mono); letter-spacing: 0.04em; color: var(--ink-4); margin: 0 0 12px; }
+h1 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 8px; }
+.lede { color: var(--ink-3); font-size: 13px; line-height: 20px; margin: 0; max-width: 38ch; }
+
+/* ------------------------------------------------------------ controls */
+.controls {
+	margin-top: 24px;
+	border-radius: var(--radius-group);
+	background: var(--raised);
+	box-shadow: var(--top-light), 0 0 0 1px var(--line);
+}
+.c-row {
+	display: flex; align-items: center; justify-content: space-between; gap: 12px;
+	min-height: 48px; padding: 0 16px; font-size: 13px; line-height: 18px;
+}
+.c-row + .c-row { box-shadow: inset 0 1px 0 var(--line); }
+.c-row small { display: block; color: var(--ink-4); font-size: 12px; line-height: 16px; }
+
+.segmented {
+	position: relative; display: inline-flex; height: 28px; padding: 2px;
+	border-radius: var(--radius-control); background: var(--canvas);
+	box-shadow: inset 0 0 0 1px var(--line);
+}
+.segment {
+	position: relative; z-index: 1; display: inline-flex; align-items: center;
+	padding: 0 10px; border-radius: var(--radius-chip);
+	font-size: 12px; font-weight: 500; color: var(--ink-3);
+	transition: color var(--dur-open) var(--ease-out);
+}
+.segment[aria-pressed="true"] { color: var(--ink); }
+.pill {
+	position: absolute; top: 2px; bottom: 2px; left: 0; border-radius: var(--radius-chip);
+	background: var(--pop); box-shadow: var(--top-light), 0 0 0 1px var(--line);
+	transition: transform var(--dur-move) var(--ease-out), width var(--dur-move) var(--ease-out), opacity var(--dur-open) var(--ease-out);
+}
+.pill.instant { transition: none; }
+.segmented.auto .pill { opacity: 0; }
+
+.switch {
+	--w: 16px; position: relative; flex-shrink: 0; width: 32px; height: 20px; border-radius: 10px;
+	background: var(--line-strong); transition: background-color var(--dur-open) var(--ease-out);
+}
+.switch .knob {
+	position: absolute; top: 2px; left: 2px; width: var(--w); height: 16px; border-radius: 8px; background: var(--ink);
+	transition: left var(--dur-move) var(--ease-out), width var(--dur-press) var(--ease-out);
+}
+.switch.squash { --w: 21px; }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"] .knob { left: calc(100% - 2px - var(--w)); background: var(--on-accent); }
+
+/* ------------------------------------------------------------- variants */
+section { margin-top: 40px; }
+.s-head { display: grid; grid-template-columns: 28px 1fr; column-gap: 4px; margin-bottom: 12px; }
+.s-num { font: 500 11px/20px var(--font-mono); color: var(--ink-4); }
+.s-title { font-size: 15px; line-height: 20px; font-weight: 600; margin: 0; }
+.s-where { grid-column: 2; color: var(--ink-3); font-size: 13px; line-height: 18px; margin: 4px 0 0; }
+
+.stage {
+	position: relative;
+	border-radius: var(--radius-group);
+	background: var(--well);
+	box-shadow: inset 0 0 0 1px var(--line);
+	padding: 16px 12px 12px;
+	overflow: hidden;
+}
+.thread { display: flex; flex-direction: column; gap: 6px; height: 112px; justify-content: flex-end; padding: 0 4px 12px; overflow: hidden; }
+.bubble {
+	max-width: 78%; padding: 7px 12px; border-radius: var(--radius-bubble);
+	font-size: 13px; line-height: 18px; align-self: flex-end;
+	background: var(--said-me); color: var(--said-me-ink);
+	animation: rise var(--dur-move) var(--ease-out) both;
+}
+.bubble.them { align-self: flex-start; background: var(--said-them); color: var(--ink); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+.composer {
+	display: flex; align-items: center; gap: 4px;
+	height: 48px; padding: 0 6px 0 4px;
+	border-radius: 24px;
+	background: var(--pop);
+	box-shadow: var(--top-light), var(--shadow-float);
+}
+.plus { width: 36px; height: 36px; display: grid; place-items: center; color: var(--ink-2); flex-shrink: 0; }
+.field {
+	flex: 1; min-width: 0; font-size: 14px; color: var(--ink);
+	white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.field.empty { color: var(--ink-4); }
+.caret { display: inline-block; width: 1.5px; height: 17px; margin-left: 1px; vertical-align: -3px; background: var(--accent); }
+
+/* The keys. Two places, right-anchored: b2 (outer) never moves; b1
+ * (inner) stands one key to its left when there are two, and folds into
+ * b2 when there is one. The cluster's width follows, so the field gives
+ * up or takes back the room in the same move. */
+.cluster {
+	position: relative; flex-shrink: 0;
+	width: var(--k); height: var(--k);
+	transition: width var(--dur-move) var(--ease-out);
+}
+.cluster.two { width: calc(var(--k) * 2 + var(--gap)); }
+
+.blobs, .keys { position: absolute; inset: 0; }
+.blobs { z-index: 0; isolation: isolate; }
+.keys { z-index: 1; }
+/* The liquid variant draws its discs through the goo filter, with room
+ * round them for the blur to spread into. */
+.liquid .blobs { inset: -12px; padding: 12px; filter: url(#goo); }
+.blob, .key {
+	position: absolute; top: 0; right: 0;
+	width: var(--k); height: var(--k); border-radius: 50%;
+	transition:
+		transform var(--dur-move) var(--ease-out),
+		background-color var(--dur-open) var(--ease-out),
+		opacity var(--dur-open) var(--ease-out);
+}
+.liquid .blob { top: 12px; right: 12px; }
+.key { display: grid; place-items: center; }
+.key svg { grid-area: 1 / 1; }
+
+.b1, .k1 { transform: translateX(0) scale(0.6); }
+.cluster.two .b1, .cluster.two .k1 { transform: translateX(calc(-1 * (var(--k) + var(--gap)))) scale(1); }
+.clean .b1 { opacity: 0; }
+.clean .cluster.two .b1 { opacity: 1; }
+.k1 { opacity: 0; }
+.cluster.two .k1 { opacity: 1; }
+.b2 { z-index: 1; }
+.clean .b1 { z-index: 0; }
+
+.g {
+	opacity: 0; transform: scale(0.5);
+	transition: opacity var(--dur-open) var(--ease-out), transform var(--dur-open) var(--ease-out);
+}
+.g.on { opacity: 1; transform: none; }
+
+/* Fills by state. */
+[data-state="empty"] .b1 { background: var(--key-quiet); }
+[data-state="empty"] .b2 { background: var(--ink); }
+[data-state="typing"] .b1, [data-state="typing"] .b2 { background: var(--accent); }
+[data-state="running"] .b1, [data-state="running"] .b2 { background: var(--key-quiet); }
+[data-state="both"] .b1 { background: var(--key-quiet); }
+[data-state="both"] .b2 { background: var(--accent); }
+
+.state-line {
+	display: flex; justify-content: space-between; gap: 12px;
+	margin: 10px 4px 0 44px; color: var(--ink-4); font-size: 12px; line-height: 16px;
+}
+.state-line b { font-weight: 500; color: var(--ink-3); }
+
+.notes { margin-top: 44px; padding-top: 20px; box-shadow: inset 0 1px 0 var(--line); }
+.notes h2 { font-size: 13px; line-height: 18px; font-weight: 600; margin: 0 0 8px; color: var(--ink-2); }
+.notes ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.notes li { font-size: 12px; line-height: 18px; color: var(--ink-4); }
+.notes li b { font-weight: 500; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) {
+	:root { --dur-press: 0ms; --dur-open: 0ms; --dur-move: 0ms; }
+	.bubble { animation: none; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<defs>
+		<filter id="goo" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+			<feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/>
+			<feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10"/>
+		</filter>
+	</defs>
+</svg>
+
+<main class="page">
+	<header>
+		<p class="eyebrow">HOTLINE · PHONE COMPOSER</p>
+		<h1>One key or two</h1>
+		<p class="lede">With an empty field there are two keys: Dictate and Call. Typing merges them into Send. Sending turns that key into Stop. Typing during a run brings Send out beside Stop. When the run ends, it all splits back into Dictate and Call.</p>
+	</header>
+
+	<div class="controls">
+		<div class="c-row">
+			<span>Show</span>
+			<div class="segmented" id="seg">
+				<span class="pill"></span>
+				<button class="segment" data-to="auto" aria-pressed="true">Play</button>
+				<button class="segment" data-to="empty" aria-pressed="false">Empty</button>
+				<button class="segment" data-to="typing" aria-pressed="false">Typing</button>
+				<button class="segment" data-to="running" aria-pressed="false">Run</button>
+				<button class="segment" data-to="both" aria-pressed="false">Both</button>
+			</div>
+		</div>
+		<div class="c-row">
+			<span>Slow motion<small>Four times slower</small></span>
+			<button class="switch" role="switch" aria-checked="false" id="slow"><span class="knob"></span></button>
+		</div>
+	</div>
+
+	<section>
+		<div class="s-head">
+			<span class="s-num">A</span>
+			<h2 class="s-title">Liquid</h2>
+			<p class="s-where">The keys are one material. They pull together into one disc and bud apart again.</p>
+		</div>
+		<div class="stage liquid" data-variant></div>
+	</section>
+
+	<section>
+		<div class="s-head">
+			<span class="s-num">B</span>
+			<h2 class="s-title">Clean</h2>
+			<p class="s-where">The same moves without the liquid. The inner key slides under the outer one and fades as it goes.</p>
+		</div>
+		<div class="stage clean" data-variant></div>
+	</section>
+
+	<footer class="notes">
+		<h2>How it moves</h2>
+		<ul>
+			<li><b>The right edge never moves.</b> The outer key stays where it is; only the inner one comes and goes beside it.</li>
+			<li><b>One move, one moment.</b> The keys, their colours and the field's width all change together: 220ms for the move, 130ms for colour and icon, on the house curve.</li>
+			<li><b>Stop is quiet.</b> It's a dark disc with a square on it and no ring, because the toad already shows the work.</li>
+		</ul>
+	</footer>
+</main>
+
+<template id="stage-tpl">
+	<div class="thread"><div class="bubble them">The build is green. Ready when you are.</div></div>
+	<div class="composer">
+		<span class="plus"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 2.5v11M2.5 8h11"/></svg></span>
+		<span class="field empty">Message Mack…</span>
+		<div class="cluster two" data-state="empty">
+			<div class="blobs"><span class="blob b1"></span><span class="blob b2"></span></div>
+			<div class="keys">
+				<span class="key k1">
+					<svg class="g g-mic on" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-linecap="round"><rect x="5.5" y="1.75" width="5" height="8" rx="2.5"/><path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2"/></svg>
+					<svg class="g g-stop" width="11" height="11" viewBox="0 0 11 11"><rect width="11" height="11" rx="2.5" fill="var(--ink)"/></svg>
+				</span>
+				<span class="key k2">
+					<svg class="g g-wave on" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--canvas)" stroke-width="1.7" stroke-linecap="round"><path d="M2.5 6.5v3M5.25 4v8M8 2.5v11M10.75 4.5v7M13.5 6.5v3"/></svg>
+					<svg class="g g-send" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--on-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.75 7.25 8 3l4.25 4.25"/></svg>
+					<svg class="g g-stop" width="11" height="11" viewBox="0 0 11 11"><rect width="11" height="11" rx="2.5" fill="var(--ink)"/></svg>
+				</span>
+			</div>
+		</div>
+	</div>
+	<div class="state-line"><span class="where"><b>Empty</b> · Dictate and Call</span></div>
+</template>
+
+<script>
+const tpl = document.getElementById('stage-tpl');
+const stages = [...document.querySelectorAll('[data-variant]')].map((el) => {
+	el.append(tpl.content.cloneNode(true));
+	return {
+		el,
+		field: el.querySelector('.field'),
+		cluster: el.querySelector('.cluster'),
+		thread: el.querySelector('.thread'),
+		where: el.querySelector('.where'),
+		g: (k, name) => el.querySelector(`.${k} .g-${name}`),
+	};
+});
+
+const WORDS = {
+	empty: ['Empty', 'Dictate and Call'],
+	typing: ['Typing', 'Send'],
+	running: ['Running', 'Stop'],
+	both: ['Typing while it runs', 'Stop and Send'],
+};
+/* What each place shows in each state: [inner glyph or null, outer glyph]. */
+const KEYS = {
+	empty: ['mic', 'wave'],
+	typing: [null, 'send'],
+	running: [null, 'stop'],
+	both: ['stop', 'send'],
+};
+
+function setState(state, text) {
+	for (const s of stages) {
+		const [inner, outer] = KEYS[state];
+		s.cluster.dataset.state = state;
+		s.cluster.classList.toggle('two', inner !== null);
+		for (const n of ['mic', 'stop']) s.g('k1', n).classList.toggle('on', n === inner);
+		for (const n of ['wave', 'send', 'stop']) s.g('k2', n).classList.toggle('on', n === outer);
+		s.where.innerHTML = `<b>${WORDS[state][0]}</b> · ${WORDS[state][1]}`;
+		setField(s, text);
+	}
+}
+function setField(s, text) {
+	if (text) {
+		s.field.classList.remove('empty');
+		s.field.innerHTML = '';
+		s.field.append(document.createTextNode(text));
+		const c = document.createElement('span');
+		c.className = 'caret';
+		s.field.append(c);
+	} else {
+		s.field.classList.add('empty');
+		s.field.textContent = 'Message Mack…';
+	}
+}
+function say(text, them) {
+	for (const s of stages) {
+		const b = document.createElement('div');
+		b.className = 'bubble' + (them ? ' them' : '');
+		b.textContent = text;
+		s.thread.append(b);
+		while (s.thread.children.length > 3) s.thread.firstElementChild.remove();
+	}
+}
+
+/* ------------------------------------------------------------ the loop */
+const slow = () => Number(getComputedStyle(document.documentElement).getPropertyValue('--slow')) || 1;
+let token = 0;
+const sleep = (ms, t) => new Promise((res, rej) => setTimeout(() => (t === token ? res() : rej('stopped')), ms * slow()));
+
+async function typeOut(text, running, t) {
+	let shown = '';
+	for (const ch of text) {
+		shown += ch;
+		setState(running ? 'both' : 'typing', shown);
+		await sleep(55, t);
+	}
+}
+async function play() {
+	const t = ++token;
+	try {
+		for (;;) {
+			setState('empty', '');
+			await sleep(1500, t);
+			await typeOut('Ship the beta', false, t);
+			await sleep(700, t);
+			say('Ship the beta');
+			setState('running', '');
+			await sleep(1500, t);
+			await typeOut('and the notes too', true, t);
+			await sleep(700, t);
+			say('and the notes too');
+			setState('running', '');
+			await sleep(1700, t);
+			say('Shipped. Notes are in the release.', true);
+			setState('empty', '');
+			await sleep(2200, t);
+		}
+	} catch (_) { /* stopped */ }
+}
+
+/* ------------------------------------------------------------ controls */
+const seg = document.getElementById('seg');
+function placePill(instant) {
+	const pill = seg.querySelector('.pill');
+	const on = seg.querySelector('[aria-pressed="true"]');
+	if (instant) pill.classList.add('instant');
+	pill.style.width = on.offsetWidth + 'px';
+	pill.style.transform = `translateX(${on.offsetLeft}px)`;
+	if (instant) requestAnimationFrame(() => requestAnimationFrame(() => pill.classList.remove('instant')));
+}
+seg.querySelectorAll('.segment').forEach((b) => b.addEventListener('click', () => {
+	seg.querySelectorAll('.segment').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+	seg.classList.remove('auto');
+	placePill(false);
+	const to = b.dataset.to;
+	if (to === 'auto') { play(); return; }
+	token++;
+	const text = to === 'typing' ? 'Ship the beta' : to === 'both' ? 'and the notes too' : '';
+	setState(to, text);
+}));
+
+const sw = document.getElementById('slow');
+sw.addEventListener('pointerdown', () => sw.classList.add('squash'));
+sw.addEventListener('pointerleave', () => sw.classList.remove('squash'));
+sw.addEventListener('click', () => {
+	const on = sw.getAttribute('aria-checked') !== 'true';
+	sw.setAttribute('aria-checked', String(on));
+	setTimeout(() => sw.classList.remove('squash'), 90);
+	document.documentElement.style.setProperty('--slow', on ? '4' : '1');
+});
+
+document.fonts?.ready.then(() => placePill(true));
+addEventListener('resize', () => placePill(true));
+placePill(true);
+setState('empty', '');
+play();
+</script>
+</body>
+</html>

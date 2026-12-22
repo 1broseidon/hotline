@@ -104,7 +104,7 @@ async function mount() { await act(async () => { root!.render(<ConnectionSection
 function PairedHere() {
 	const remote = useRemoteAccess();
 	const [phone, setPhone] = useState<string | null>(null);
-	if (phone !== null) return <PhoneDetail id={phone} remote={remote} back="Space" onBack={() => setPhone(null)} />;
+	if (phone !== null) return <PhoneDetail id={phone} remote={remote} joinable={[]} back="Space" onBack={() => setPhone(null)} />;
 	return <><PairedDesktops remote={remote} /><Phones remote={remote} onOpen={setPhone} /></>;
 }
 async function devices() { await act(async () => { root!.render(<PairedHere />); }); }

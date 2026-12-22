@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { answer, bring, sameComputer, useComing } from "../coming";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { answer, bring, sameComputer, useComing, usePhoneChoice } from "../coming";
 import { shortDeskName } from "../deskLinks";
 import type { Desk } from "../desks";
 import { remoteKind } from "../deskWords";
-import type { SpaceComing as Coming } from "../generated/contract";
+import type { SpaceComing as Coming, SpacePhoneComing } from "../generated/contract";
 import { writeClipboard } from "../native";
 import { refreshSpaces } from "../spaces";
 import { Refusal } from "../ui/Refusal";
 import { visibleWords } from "./deskWords";
+import { shortDate } from "./settings/format";
 import { DeviceMark, MoreKey, PrimaryButton, Row, RowText, TextKey } from "./settings/Rows";
 import { Sheet } from "./SheetParts";
 import { OWNER_NOTICE } from "./WorkConsent";
@@ -84,8 +85,25 @@ export function ComingRows({ space, coming, desks }: { space: string; coming: re
 	</>;
 }
 
-/** The computers this one is paired with, to bring along on the first start with Spaces. */
-export function BringAlong({ computers, left, onLeft }: { computers: readonly Desk[]; left: ReadonlySet<string>; onLeft(left: ReadonlySet<string>): void }) {
+/** One computer or phone that can come along, and its tick. */
+function Along({ glyph, name, detail, checked, onCheck }: { glyph: ReactNode; name: string; detail: string; checked: boolean; onCheck(yes: boolean): void }) {
+	return <label className="set-row">
+		{glyph}
+		<RowText title={name} detail={detail} />
+		<span className="set-end">
+			<input type="checkbox" className="check" aria-label={`Add ${name}`} checked={checked} onChange={(event) => onCheck(event.target.checked)} />
+		</span>
+	</label>;
+}
+
+/** The phones paired here, to bring along. A pairing from before 0.53 may be a computer's, and then says so by asking. */
+function PhonesAlong({ phones, choice }: { phones: readonly SpacePhoneComing[]; choice: ReturnType<typeof usePhoneChoice> }) {
+	return phones.map((phone) => <Along key={phone.id} glyph={<DeviceMark kind="phone" />} name={visibleWords(phone.name)}
+		detail={`Paired ${shortDate(Number(phone.pairedAt))}${phone.sure ? "" : " · Tick this only if it’s a phone"}`} checked={choice.has(phone)} onCheck={(yes) => choice.set(phone, yes)} />);
+}
+
+/** The computers and phones paired with this one, to bring along on the first start with Spaces. */
+export function BringAlong({ computers, left, onLeft, phones, choice }: { computers: readonly Desk[]; left: ReadonlySet<string>; onLeft(left: ReadonlySet<string>): void; phones: readonly SpacePhoneComing[]; choice: ReturnType<typeof usePhoneChoice> }) {
 	const detail = (desk: Desk) => {
 		const kind = remoteKind(desk.id);
 		const what = kind === "server" ? "Server" : kind === "desktop" ? "Desktop" : undefined;
@@ -93,21 +111,16 @@ export function BringAlong({ computers, left, onLeft }: { computers: readonly De
 		return [what, when].filter(Boolean).join(" · ");
 	};
 	return <div className="set-pane wz-bring"><div className="set-rows">
-		{computers.map((desk) => {
-			const name = shortDeskName(desk.name);
-			return <label key={desk.id} className="set-row">
-				<DeviceMark kind={remoteKind(desk.id) ?? "server"} state={desk.state === "open" ? "on" : "off"} label={desk.state === "open" ? "Online" : "Offline"} />
-				<RowText title={name} detail={detail(desk)} />
-				<span className="set-end">
-					<input type="checkbox" className="check" aria-label={`Add ${name}`} checked={!left.has(desk.id)} onChange={(event) => {
-						const next = new Set(left);
-						if (event.target.checked) next.delete(desk.id);
-						else next.add(desk.id);
-						onLeft(next);
-					}} />
-				</span>
-			</label>;
-		})}
+		{computers.map((desk) => (
+			<Along key={desk.id} glyph={<DeviceMark kind={remoteKind(desk.id) ?? "server"} state={desk.state === "open" ? "on" : "off"} label={desk.state === "open" ? "Online" : "Offline"} />}
+				name={shortDeskName(desk.name)} detail={detail(desk)} checked={!left.has(desk.id)} onCheck={(yes) => {
+					const next = new Set(left);
+					if (yes) next.delete(desk.id);
+					else next.add(desk.id);
+					onLeft(next);
+				}} />
+		))}
+		<PhonesAlong phones={phones} choice={choice} />
 	</div></div>;
 }
 
@@ -117,7 +130,8 @@ export function BringAlong({ computers, left, onLeft }: { computers: readonly De
  * say yes for it, and what they had open stays as it was.
  */
 export function JoinAsk() {
-	const { asks, coming } = useComing();
+	const { asks, coming, phones } = useComing();
+	const choice = usePhoneChoice(phones);
 	const panel = useRef<HTMLDivElement>(null);
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
@@ -133,7 +147,7 @@ export function JoinAsk() {
 		setBusy(true);
 		setProblem(null);
 		try {
-			await answer(ask, yes);
+			await answer(ask, yes, yes ? choice.chosen : []);
 			refreshSpaces();
 		} catch (error) {
 			setProblem(message(error));
@@ -146,6 +160,10 @@ export function JoinAsk() {
 		<div className="wz-others-body join-ask-words">
 			<p>Your teammates and chats stay on this computer. It gets full access to the other computers in {space}, and they to it.{coming.length > 0 && ` The computers you added here won’t come along. Add them to ${space} afterwards.`}</p>
 			<p>{OWNER_NOTICE}</p>
+			{phones.length > 0 && <>
+				<p>Your phones can come along:</p>
+				<div className="set-pane wz-bring"><div className="set-rows"><PhonesAlong phones={phones} choice={choice} /></div></div>
+			</>}
 			{problem && <Refusal message={problem} />}
 		</div>
 		<div className="wz-others-foot">

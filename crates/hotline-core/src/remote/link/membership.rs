@@ -1078,6 +1078,7 @@ impl Remote {
             self.revoke_member_key(key);
         }
         self.admitted_again(change);
+        self.reseat_admitted_phones(change);
         if change.removed_self {
             self.end_space_grants();
         }
@@ -1695,6 +1696,7 @@ mod tests {
             space_phone_root: None,
             member: None,
             work_proof: None,
+            joins_space: None,
         });
         assert!(!host.verify_desktop_owner_proof(
             &peer_id,
@@ -1919,6 +1921,7 @@ mod tests {
             space_phone_root: None,
             member: None,
             work_proof: None,
+            joins_space: None,
         });
         linked::save(
             &desk_b.log,
@@ -2273,6 +2276,7 @@ mod tests {
             space_phone_root: None,
             member: None,
             work_proof: None,
+            joins_space: None,
         });
         assert!(grantee.verify_desktop_owner_proof(
             self_id,

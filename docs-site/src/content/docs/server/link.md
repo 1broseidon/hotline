@@ -21,6 +21,13 @@ is waiting for. To bring one in later, choose **Add to *Space*** on its row
 under **Other desks**. If a server says it is already in another Space, run
 `hotline space leave` on it, then add it.
 
+Your phones are on the same page. Leave them ticked, and each opens every desk
+in the Space the next time it connects. You don't delete a desk from the phone
+or scan a code again. A pairing Hotline can't tell is a phone's has no tick:
+tick it only if it is one. To add a phone later, open it in **Settings → Space** and choose **Add**.
+Update Hotline on the phone too: an older app keeps opening only the desks it
+already had.
+
 Teammates on different desks can message each other again once both desks are
 in the Space. You're asked again the first time they do.
 

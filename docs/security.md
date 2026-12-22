@@ -4324,6 +4324,53 @@ over the owner pairing it holds there (`spaces.join`).
   updating a server. A desktop's person who said no can be asked again when
   the other desktop's person chooses it again.
 
+### Bringing in phones from before Spaces (0.53)
+
+A phone paired on 0.52 joins the Space with nothing to scan. The person says
+on a desktop which of its pairings are phones (`spaces.phones`, or with the yes
+of `spaces.answer`), and that desktop signs those keys into the Space's list
+(`remote/coming_phones.rs`).
+
+- **Default:** nothing joins. A pairing from 0.52 holds a key and does not say
+  whether it is a phone's or a computer's, so it is never taken for a phone by
+  itself. One that was paired as a phone, or gave an address for
+  notifications, which only phones do, is ticked on the page the person
+  confirms; any other is not.
+- **Grant source:** the person at this desktop, by name. Each choice replaces
+  the last and is for the Space that was shown. A desk alone in its Space
+  keeps the choice on the pairing until another desk is in, because a Space
+  that holds a phone is one its desk could no longer leave for another's. When
+  that desk goes into another desktop's Space instead, the choice is made
+  again with that yes.
+- **What it grants:** what a phone that scans the Space's code gets, on every
+  desk of the Space. On a desk that holds the phone's pairing from 0.52, the
+  list is what says it is a phone (`Remote::seated_kind`): the desk ends what
+  the phone has open and seats it as a phone owner, which takes the desk-only
+  commands away. A pairing tied to a member desk is never seated by its own
+  key.
+- **Enforcement:** both commands are the desk's own seat only
+  (`wire/seat.rs`). The handler takes only an owner pairing with a key that is
+  not a desktop's, not tied to a member, and not one another desktop is asking
+  over. A key this desk revoked, or the Space removed, is neither offered nor
+  taken: it comes back by scanning the code. The signature is made while the
+  list's writer and this desk's pairings are both held, after one more look at
+  each, so a phone revoked or removed meanwhile stays out. The wish ends with
+  the pairing, and when this desk leaves its Space.
+- **Tests**, through the real listeners:
+  `a_phone_from_052_is_in_the_space_with_nothing_scanned`,
+  `a_second_desktop_brings_its_phones_with_its_yes_and_no_older_choice`,
+  `a_phone_removed_or_revoked_is_not_brought_back_by_an_older_choice`,
+  `only_the_desks_own_person_adds_a_phone_and_never_a_computer`,
+  `a_phones_wait_ends_when_the_desk_leaves_that_space` and
+  `a_pairing_tied_to_a_member_is_never_seated_by_its_own_key`.
+- **Residual risk:** a computer ticked as a phone opens every desk of the
+  Space as a phone does until it is removed, and must then be paired again. A
+  choice made on a desk alone in its Space stands until another desk joins it,
+  however long that is. The phone's page says so and takes it back; revoke a
+  lost phone's pairing. A phone whose app is
+  from before 0.53 counts as one that can answer a request to work on another
+  desk, and has no card to show for it.
+
 ## Settings a Space keeps (0.53)
 
 A Space keeps the settings `SpaceSetting` names once for every desk in it:

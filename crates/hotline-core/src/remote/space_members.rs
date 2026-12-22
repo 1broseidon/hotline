@@ -440,7 +440,7 @@ impl Remote {
 
     /// What a change this desk made to its list means here, before and
     /// after the links hear of it.
-    fn space_changed(self: &Arc<Self>, change: &Change) {
+    pub(super) fn space_changed(self: &Arc<Self>, change: &Change) {
         for key in &change.removed {
             self.revoke_member_key(key);
         }
@@ -656,6 +656,7 @@ impl Remote {
         saved.relay_grants.retain(|grant| grant.member.is_none());
         for grant in &mut saved.grants {
             grant.space_phone_root = None;
+            grant.joins_space = None;
         }
         saved.member_push.clear();
         if s.sealed_pairing

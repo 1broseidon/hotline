@@ -814,7 +814,7 @@ joinSpace?: boolean, id: string, yes: boolean, code?: string, } } | { "cmd": "de
 /**
  * Explicit approval for full Space membership on a fresh nearby link.
  */
-joinSpace?: boolean, deskId: string, key: string, claimId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.bring", "params": { id: string, desks: Array<SpaceBring>, } } | { "cmd": "spaces.join", "params": { generation: number, deskId: string, name: string, key: string, space: Space, } } | { "cmd": "spaces.answer", "params": { id: string, yes: boolean, deskId: string, key: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.leave_phone", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
+joinSpace?: boolean, deskId: string, key: string, claimId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.bring", "params": { id: string, desks: Array<SpaceBring>, } } | { "cmd": "spaces.phones", "params": { id: string, phones: Array<string>, } } | { "cmd": "spaces.join", "params": { generation: number, deskId: string, name: string, key: string, space: Space, } } | { "cmd": "spaces.answer", "params": { id: string, yes: boolean, phones: Array<string>, deskId: string, key: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.leave_phone", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
 /**
  * Match the selected key as well. An id alone must be unique.
  */
@@ -3317,7 +3317,8 @@ export type RemoteDevice = { id: string, name: string, pairedAt: number, role: D
 /**
  * The kind of the invitation this grant was made from: a phone or a
  * desktop. Absent on every grant made before kinds (0.53), and never
- * guessed: such a grant is not a desktop.
+ * guessed: such a grant is not a desktop, and is a phone's only where
+ * the desk's Space lists its key as one.
  */
 kind?: PairKind, publicKey?: string, 
 /**
@@ -4303,6 +4304,24 @@ retired?: Array<SpaceRetired>, records: Array<SpaceMemberRecord>,
  * Compact signed SpaceState v2 snapshot, when available.
  */
 snapshot?: SpaceSnapshot, space: Space, desks: Array<SpaceDesk>, devices: Array<SpaceDevice>, log: Array<SpaceLogEntry>, comms: boolean, };
+
+/**
+ * A pairing of this desk that is not in its Space, and is a phone's or may
+ * be: one made before 0.53 does not say.
+ */
+export type SpacePhoneComing = { 
+/**
+ * The pairing's device id.
+ */
+id: string, name: string, pairedAt: number, 
+/**
+ * It is a phone's: it was paired as one, or is notified as one.
+ */
+sure: boolean, 
+/**
+ * The person chose it, and it waits for the Space to hold another desk.
+ */
+coming: boolean, };
 
 /**
  * A short-lived invitation from an owned desk, only carried inside a sealed reply.

@@ -74,7 +74,7 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 	const isMember = (id: string) => list?.desks.some((desk) => memberSeat(list.desks, desk, desks) === id) ?? false;
 	const isMemberLink = (link: DeskLink) => list?.desks.some((desk) => !desk.self && matchesLink(link, desk.deskId, desk.key)) ?? false;
 	const links = useDeskLinks();
-	const { coming } = useComing();
+	const { coming, phones: joinable } = useComing();
 	const isComing = (desk: Desk) => coming.some((one) => sameComputer(one, desk));
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState<Confirmation | null>(review ? { deskId: review, action: "review" } : null);
@@ -373,7 +373,7 @@ export function DesksSection({ onAddDesk, review, onBack, advanced, onMain }: { 
 		history={history} leave={leave || undefined} problem={problem} />;
 	if (showAdvanced && !list) return advancedPage();
 	const main = (rows: ReactNode, members?: SpacePhones) => phone !== null ? (
-		<PhoneDetail key={phone} id={phone} remote={remote} members={members} onBack={() => setPhone(null)} back={grouped ? home.name : "Space"} />
+		<PhoneDetail key={phone} id={phone} remote={remote} space={grouped ? home : undefined} joinable={joinable} members={members} onBack={() => setPhone(null)} back={grouped ? home.name : "Space"} />
 	) : (
 		<SettingsPage title={grouped ? home.name : "Space"} meta={meta} onBack={onBack}
 			rename={grouped ? { label: "Space name", maxLength: 48, busy: linking === LOCAL_DESK,

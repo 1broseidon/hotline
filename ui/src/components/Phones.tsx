@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { RemoteDevice, SpaceDevice } from "../generated/contract";
+import { bringPhones } from "../coming";
+import type { RemoteDevice, SpaceDevice, SpacePhoneComing } from "../generated/contract";
 import { writeClipboard } from "../native";
 import { type PhoneCode, startPhone } from "../phonePairing";
 import type { Space } from "../spaces";
@@ -234,10 +235,11 @@ export function Phones({ remote, space, members, onOpen }: { remote: RemoteAcces
 /**
  * A phone's own page: when it was added and what it opens, and the one
  * way it leaves, as its own last group. A phone in the Space leaves the
- * Space; one paired only with this desk stops reaching it. When it is gone
- * the page goes back to the list.
+ * Space; one paired only with this desk stops reaching it, and can be added
+ * to the Space here with nothing to scan. When it is gone the page goes back
+ * to the list.
  */
-export function PhoneDetail({ id, remote, members, back, onBack }: { id: string; remote: RemoteAccess; members?: SpacePhones | undefined; back: string; onBack(): void }) {
+export function PhoneDetail({ id, remote, space, joinable, members, back, onBack }: { id: string; remote: RemoteAccess; space?: Space | undefined; joinable: readonly SpacePhoneComing[]; members?: SpacePhones | undefined; back: string; onBack(): void }) {
 	const { wire, status, setStatus, busy, run } = remote;
 	const [revoking, setRevoking] = useState(false);
 	const row = phoneRows(status?.devices ?? [], members?.phones ?? []).find((one) => phoneKey(one) === id);
@@ -249,6 +251,9 @@ export function PhoneDetail({ id, remote, members, back, onBack }: { id: string;
 	const { paired: device, member } = row;
 	const name = device?.name ?? member?.name ?? "";
 	const removal = member && members?.asking(member);
+	const joins = member || !space ? undefined : joinable.find((one) => one.id === device?.id);
+	/** Every phone that waits to join, once this one's key is pressed: the desk takes them as one choice. */
+	const waiting = joinable.filter((one) => (one === joins ? !one.coming : one.coming)).map((one) => one.id);
 	const revoke = (one: RemoteDevice) =>
 		void run("Couldn't revoke the phone", async () => {
 			if (!wire) return;
@@ -261,6 +266,11 @@ export function PhoneDetail({ id, remote, members, back, onBack }: { id: string;
 				{device && <Row title="Added"><Value>{shortDate(Number(device.pairedAt))}</Value></Row>}
 				{device && !device.publicKey && <Row title="Needs re-pair" detail="Link it again" tone="warn" />}
 				<Row title="Can open"><Value>{member && members ? `Every desk in ${members.space}` : "This desk"}</Value></Row>
+				{space && joins && (joins.coming || space.deskIds.length > 1) && (
+					<Row title={`Add to ${space.name}`} detail={joins.coming ? "Joins once another desk is in it" : joins.sure ? "It opens every desk there. Nothing to scan" : "Only if it’s a phone. It opens every desk there"}>
+						<TextKey disabled={busy} label={`${joins.coming ? "Don’t add" : "Add"} ${name} to ${space.name}`} onClick={() => void run("Couldn't change that", () => bringPhones(space.id, waiting))}>{joins.coming ? "Don’t add" : "Add"}</TextKey>
+					</Row>
+				)}
 			</Group>
 			{remote.problem && <Refusal {...remote.problem} />}
 			<Group removal label={`Remove ${name}`}>

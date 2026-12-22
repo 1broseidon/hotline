@@ -1687,7 +1687,8 @@ add `deskLinks` (the `desks.*` link controls), and the desk seat's and a
 desktop owner's add `deskInvitations` (desktop and desk invitations,
 `remote.confirm`, `desks.link_with`); an owner grant from before kinds keeps
 every command it had in 0.52 and says no `deskInvitations`, as it is refused
-those ("Desk only, or pair again."). Where the desk keeps a member list for
+those ("Desk only, or pair again."), unless the desk's Space lists its key as
+a phone's: then it is seated as a phone owner. Where the desk keeps a member list for
 its Space, a desktop owner's and a phone owner's hello add `spaceMembers`
 (`spaces.members`) and `spaceMembersPush` (the `ViewName::SpaceMembers`
 subscription, also advertised to `Seat::Desk`); a phone owner's adds

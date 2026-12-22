@@ -34,6 +34,7 @@ async fn an_unreadable_identity_is_replaced_but_a_locked_store_is_reported() {
     saved.grants.push(Grant {
         space_phone_root: None,
         work_proof: None,
+        joins_space: None,
         member: None,
         device: RemoteDevice {
             id: "phone".into(),

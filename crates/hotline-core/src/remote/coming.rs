@@ -198,7 +198,7 @@ impl Remote {
         }
     }
 
-    fn coming_done(&self, one: &Coming) -> Dialled {
+    fn coming_done(self: &Arc<Self>, one: &Coming) -> Dialled {
         if let Ok(Agents { log, .. }) = self.agents()
             && let Err(error) = coming::done(log, one)
         {
@@ -206,6 +206,9 @@ impl Remote {
                 "[space] {} was not taken off the list: {error}",
                 one.desk.desk_id
             );
+        }
+        if let Err(error) = self.admit_waiting_phones() {
+            eprintln!("[space] a phone did not join: {error}");
         }
         self.bump_members_watch();
         Dialled::Stop
@@ -544,6 +547,7 @@ impl Remote {
         desk: &DeskRef,
         id: &str,
         yes: bool,
+        phones: &[String],
     ) -> Result<Value, String> {
         let log = &self.agents()?.log;
         if yes {
@@ -554,6 +558,7 @@ impl Remote {
             // It goes into that Space, and brings nobody into its own: that
             // stops first, and is over once the yes holds.
             let own = crate::spaces::stored(log)?;
+            self.are_phones_here(phones)?;
             lock(&self.bringing).cancel();
             if let Err(error) = self.agree_to_join(&ask.from, &ask.window).await {
                 self.keep_bringing();
@@ -563,6 +568,8 @@ impl Remote {
                 coming::choose(log, &own.id, Vec::new())?;
             }
             coming::settle_asks(log)?;
+            // Its phones were said again with this yes, for that Space.
+            self.phones_come(id, phones)?;
         } else {
             coming::decline(log, &desk.desk_id, &desk.key, id)?;
         }

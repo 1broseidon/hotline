@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { SpaceAsk, SpaceComing } from "../src/generated/contract";
+import type { SpaceAsk, SpaceComing, SpacePhoneComing } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 /*
@@ -13,13 +13,13 @@ const SPACE = { id: "a34ff701-e4dd-4be2-b225-9d9f36ed5643", name: "Studio" };
 let teardown: () => Promise<void>;
 let restores: (() => void | Promise<void>)[];
 let sent: { cmd: string; params: unknown }[];
-let setup: { space: typeof SPACE; upgraded: boolean; coming: SpaceComing[]; asks: SpaceAsk[] };
+let setup: { space: typeof SPACE; upgraded: boolean; coming: SpaceComing[]; asks: SpaceAsk[]; phones: SpacePhoneComing[] };
 
 beforeEach(() => {
 	({ teardown } = installDom());
 	restores = [];
 	sent = [];
-	setup = { space: SPACE, upgraded: false, coming: [], asks: [] };
+	setup = { space: SPACE, upgraded: false, coming: [], asks: [], phones: [] };
 });
 
 afterEach(async () => {
@@ -88,8 +88,9 @@ async function open(what: "setup" | "settings" | "ask") {
 		await act(async () => (key as HTMLElement).click());
 		await settle();
 	};
+	const said = (what: string) => sent.filter((one) => one.cmd === what).map((one) => one.params);
 	const chosen = () => sent.filter((one) => one.cmd === "spaces.bring").map((one) => one.params);
-	return { act, container, row, says, press, settle, chosen };
+	return { act, container, row, says, press, settle, chosen, said };
 }
 
 const waits = (deskId: string, name: string, fields: Partial<SpaceComing>): SpaceComing => ({ deskId, name, key: `key-${deskId}`, kind: "server", state: "away", ...fields });
@@ -120,6 +121,25 @@ test("nobody ticked is nobody asked", async () => {
 	for (const tick of container.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) await act(async () => tick.click());
 	await press("Continue");
 	expect(chosen()).toEqual([]);
+	expect(container.textContent).toBe("Team list");
+});
+
+const iphone: SpacePhoneComing = { id: "iphone", name: "iPhone", pairedAt: 1764763200000, sure: true, coming: false };
+const unsure: SpacePhoneComing = { id: "old", name: "Laptop", pairedAt: 1764763200000, sure: false, coming: false };
+
+test("phones come along on the same page, and one that may be a computer waits for its tick", async () => {
+	Object.assign(setup, { upgraded: true, phones: [iphone, { ...iphone, id: "spare", name: "Spare" }, unsure] });
+	const { act, container, says, press, said, settle } = await open("setup");
+	expect(container.textContent).toContain("Your other computers and phones can join it:");
+	expect(says("iPhone")).toMatch(/^Paired [^·]+$/);
+	expect(says("Laptop")).toEndWith(" · Tick this only if it’s a phone");
+	const tick = (name: string) => container.querySelector<HTMLInputElement>(`input[aria-label="Add ${name}"]`)!;
+	expect([tick("iPhone").checked, tick("Laptop").checked]).toEqual([true, false]);
+	await act(async () => tick("Spare").click());
+	await settle();
+	await press("Continue");
+	expect(said("spaces.phones")).toEqual([{ id: SPACE.id, phones: ["iphone"] }]);
+	expect(said("spaces.bring")).toHaveLength(1);
 	expect(container.textContent).toBe("Team list");
 });
 
@@ -181,9 +201,23 @@ test("another desktop's ask is answered over what is open, for the Space it name
 	expect(document.activeElement).toBe(dialog);
 	await press("Join", dialog);
 	expect(sent.filter((one) => one.cmd === "spaces.answer").map((one) => one.params)).toEqual([
-		{ deskId: "mini", key: "key-mini", id: "b34ff701-e4dd-4be2-b225-9d9f36ed5643", yes: true },
+		{ deskId: "mini", key: "key-mini", id: "b34ff701-e4dd-4be2-b225-9d9f36ed5643", yes: true, phones: [] },
 	]);
 	expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+test("this desktop's phones come along with its yes, and stay with its no", async () => {
+	const ask = { deskId: "mini", name: "Mini", key: "key-mini", space: { id: "b34ff701-e4dd-4be2-b225-9d9f36ed5643", name: "Home" } };
+	for (const [words, phones] of [["Join", ["iphone"]], ["Don’t join", []]] as const) {
+		Object.assign(setup, { asks: [ask], phones: [iphone, unsure] });
+		sent = [];
+		const { press, said } = await open("ask");
+		const dialog = document.querySelector('[role="dialog"]')!;
+		expect(dialog.textContent).toContain("Your phones can come along:");
+		await press(words, dialog);
+		expect(said("spaces.answer")).toMatchObject([{ yes: words === "Join", phones }]);
+		for (const restore of restores.splice(0).reverse()) await restore();
+	}
 });
 
 test("a window open on a desk with no member list yet still hears of an ask", async () => {

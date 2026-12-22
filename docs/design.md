@@ -1705,6 +1705,20 @@ again over the same pairing rather than converted: it never said which Space
 it was for, so what was allowed over it is asked about again. Two Spaces that
 each hold several computers are still never merged.
 
+The same page lists the phones paired with that desktop, and the same
+**Continue** brings them in: nobody deletes a desk from a phone or scans a
+code again. A pairing from 0.52 does not say whether it is a phone's, so one
+that never gave an address for notifications is listed without its tick and
+the person says. The desktop signs the phone's key into the list, every desk
+of the Space then knows the phone by it, and the phone has the whole Space
+the next time it connects. A phone on an older app keeps opening the desks it
+had. A desktop alone in its Space holds the choice until another desk is in
+it, so that a phone never stops that desktop from joining the person's other
+one; brought into another's Space, it asks about its phones again with that
+yes. A phone left out keeps what it had, and its own page in Settings adds it
+later. One paired only with a server still scans the Space's code once, since
+a server adds nobody.
+
 A Space whose desks were linked one at a time before 0.53.0-beta.4 has no
 list until the person says so once. On a desktop that is linked with other
 desks of its Space and also paired with them as owner, Desks offers **Bring

@@ -10,6 +10,7 @@ pub mod certificate;
 mod channel;
 pub mod client;
 mod coming;
+mod coming_phones;
 pub mod floor;
 mod found;
 #[cfg(test)]
@@ -121,6 +122,10 @@ struct Grant {
     /// pairing for work. An older conversion tie alone is insufficient.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     work_proof: Option<WorkOwner>,
+    /// The Space the person said this pairing's phone comes into, until it
+    /// is in (`coming_phones.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    joins_space: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -952,7 +957,8 @@ impl Remote {
             .grants
             .iter()
             .filter(|g| {
-                g.device.kind == Some(PairKind::Phone)
+                g.device.kind != Some(PairKind::Desktop)
+                    && g.member.is_none()
                     && g.device.role == DeviceRole::Owner
                     && g.device.public_key.as_deref().is_some_and(eligible)
             })

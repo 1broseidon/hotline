@@ -107,6 +107,7 @@ async fn old_grants_do_not_consume_the_sealed_device_limit() {
             state.saved.grants.push(Grant {
                 space_phone_root: None,
                 work_proof: None,
+                joins_space: None,
                 member: None,
                 device: RemoteDevice {
                     id: format!("old-phone-{id}"),

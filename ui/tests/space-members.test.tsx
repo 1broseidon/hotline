@@ -40,6 +40,8 @@ let falls: { id: string; name: string; kind: string }[];
 let keeps: { id: string; name: string; kind: string }[];
 /** What `remote.status` answers; null is a desk that has not said. */
 let remoteStatus: RemoteStatus | null;
+/** What `spaces.setup` says of the phones paired here and in no Space. */
+let joinable: import("../src/generated/contract").SpacePhoneComing[] = [];
 /** What `spaces.computers` answers; null is a desk with nothing to say. */
 let computers: SpaceComputers | null;
 /** What this computer's own desk answers `desks.tags`. */
@@ -62,6 +64,7 @@ beforeEach(() => {
 afterEach(async () => {
 	const { replaceDesks } = await import("../src/desks");
 	for (const restore of restores.reverse()) restore();
+	joinable = [];
 	replaceDesks([]);
 	await teardown();
 });
@@ -88,6 +91,7 @@ async function desksPage(onAddDesk: (target?: { deskId: string; name: string }) 
 			return members;
 		}
 		if (cmd === "spaces.status") return DFAM;
+		if (cmd === "spaces.setup") return { space: DFAM, upgraded: false, coming: [], asks: [], phones: joinable };
 		if (cmd === "desks.links") return links;
 		if (cmd === "remote.status") return remoteStatus;
 		if (cmd === "spaces.computers") return computers;
@@ -755,6 +759,34 @@ test("a phone paired with this desk and in the Space is one row, with a single R
 	expect(group("Remove George's iPhone")!.textContent).toContain("Remove George's iPhone from DFAM?");
 	await press(button("Remove", group("Remove George's iPhone")!));
 	expect(sent("spaces.remove")).toEqual([{ key: KEYS.phone, id: "iphone" }]);
+	await act(async () => root.unmount());
+});
+
+test("a phone paired here before Spaces is added from its page, with nothing to scan", async () => {
+	remoteStatus = { enabled: true, host: "all", endpoint: null, endpoints: [], addresses: [], error: null, relay: null, publicUrl: null, devices: [
+		{ id: "old", name: "Old phone", role: "owner", pairedAt: Date.now(), publicKey: "old-key" },
+		{ id: "pixel", name: "Pixel", role: "companion", pairedAt: Date.now(), publicKey: "pixel-key" },
+	] };
+	const waits = (id: string, coming: boolean) => ({ id, name: id === "old" ? "Old phone" : id, pairedAt: Date.now(), sure: true, coming });
+	joinable = [waits("old", false), waits("other", true), waits("third", false)];
+	const { container, root, group, press, button, sent, act } = await desksPage(undefined, undefined, "devices", (wireFor) => {
+		const own = wireFor("local");
+		const can = own.can.bind(own);
+		const spies = [
+			spyOn(own, "can").mockImplementation((cap) => cap === "spaceSetup" || can(cap)),
+			spyOn(own, "onConnection").mockImplementation((watch) => { watch("open"); return () => {}; }),
+		];
+		restores.push(...spies.map((spy) => () => spy.mockRestore()));
+	});
+	await press(rowOf(group("Phones"), "Pixel"));
+	expect(group("About this phone")!.textContent).not.toContain("Add to DFAM");
+	await press(container.querySelector(".set-back"));
+	await press(rowOf(group("Phones"), "Old phone"));
+	const about = () => group("About this phone")!;
+	expect(rowOf(about(), "Add to DFAM")?.textContent).toContain("Nothing to scan");
+	await press(button("Add", about()));
+	// One already waiting keeps its place, and one that waits can be let go again.
+	expect(sent("spaces.phones")).toEqual([{ id: DFAM.id, phones: ["old", "other"] }]);
 	await act(async () => root.unmount());
 });
 

@@ -36,6 +36,7 @@ import type {
 	Space,
 	SpaceAsk,
 	SpaceComing,
+	SpacePhoneComing,
 	SpaceMembersAnswer,
 	SpaceRemoval,
 	EffortChoices,
@@ -170,8 +171,9 @@ type Results = {
 	"spaces.status": Space | null;
 	"spaces.move": HomePlan | HomeStatus | string;
 	/** This desk's Space, the computers still on their way into it, and the desktops asking this one into theirs. */
-	"spaces.setup": { space: Space | null; upgraded: boolean; coming: SpaceComing[]; asks: SpaceAsk[] };
+	"spaces.setup": { space: Space | null; upgraded: boolean; coming: SpaceComing[]; asks: SpaceAsk[]; phones: SpacePhoneComing[] };
 	"spaces.bring": null;
+	"spaces.phones": null;
 	"spaces.answer": null;
 	/** One desktop's desk to another's, never sent by a window. */
 	"spaces.join": string;

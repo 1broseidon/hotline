@@ -23,7 +23,8 @@ pub enum Seat {
     /// an owner could do in 0.52 (task-606, version floor), which is the
     /// local desk command set but for what is new in 0.53 ([`new_in_053`]):
     /// a desktop or desk invitation, its confirmation, and linking by one.
-    /// For those it is told to pair again.
+    /// For those it is told to pair again. A phone the desk's Space lists is
+    /// a [`Seat::PhoneOwner`] without a kind on its grant.
     Owner,
     /// An owner whose grant came from a phone invitation: the owner set but
     /// for the desk-only set.
@@ -97,10 +98,11 @@ impl Seat {
             Command::SpacesMove { .. } => {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
-            // Which computers come into the Space, and whether this one goes
+            // Which computers and phones come into the Space, and whether this one goes
             // into another's, is said by the person at this desk alone.
             Command::SpacesSetup { .. }
             | Command::SpacesBring { .. }
+            | Command::SpacesPhones { .. }
             | Command::SpacesAnswer { .. } => return self == Seat::Desk,
             // Asked by a desktop over the pairing it holds here. One made
             // before kinds may ask it too: it is how the computers of a

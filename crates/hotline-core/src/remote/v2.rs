@@ -773,6 +773,9 @@ impl Remote {
                 remote.refresh_endpoints();
                 remote.sweep_unconfirmed(now());
                 remote.sweep_space_grants();
+                if let Err(error) = remote.admit_waiting_phones() {
+                    eprintln!("[space] a phone did not join: {error}");
+                }
                 // Retry shutdown after a runtime outage. A stopped handle
                 // cannot be reused while waiting for the runtime.
                 let _ = remote.stop_unwanted().await;
@@ -1088,6 +1091,7 @@ impl Remote {
             space_phone_root: space_phone_root.clone(),
             work_proof: None,
             member: None,
+            joins_space: None,
         };
         // A desktop's grant waits apart until the person here says yes.
         let desktop = kind == Some(PairKind::Desktop);
@@ -1327,6 +1331,11 @@ impl Remote {
         if cancel.is_cancelled() {
             return None;
         }
+        let kind = if tied.is_none() {
+            self.seated_kind(&device)
+        } else {
+            device.kind
+        };
         // A converted pairing is not a direct Noise login as the member.
         let work_owner = match tied {
             Some(key) => {
@@ -1339,7 +1348,7 @@ impl Remote {
             remote: self.clone(),
             id: device.id,
             role: device.role,
-            kind: device.kind,
+            kind,
             member: None,
             cancel,
         })

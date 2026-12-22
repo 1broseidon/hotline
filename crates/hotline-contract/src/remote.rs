@@ -350,6 +350,22 @@ pub struct SpaceComing {
     pub version: Option<String>,
 }
 
+/// A pairing of this desk that is not in its Space, and is a phone's or may
+/// be: one made before 0.53 does not say.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpacePhoneComing {
+    /// The pairing's device id.
+    pub id: String,
+    pub name: String,
+    pub paired_at: i64,
+    /// It is a phone's: it was paired as one, or is notified as one.
+    pub sure: bool,
+    /// The person chose it, and it waits for the Space to hold another desk.
+    pub coming: bool,
+}
+
 /// A desktop asking this one to join its Space.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -456,7 +472,8 @@ pub struct RemoteDevice {
     pub role: DeviceRole,
     /// The kind of the invitation this grant was made from: a phone or a
     /// desktop. Absent on every grant made before kinds (0.53), and never
-    /// guessed: such a grant is not a desktop.
+    /// guessed: such a grant is not a desktop, and is a phone's only where
+    /// the desk's Space lists its key as one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<PairKind>,

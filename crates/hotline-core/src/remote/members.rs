@@ -382,6 +382,7 @@ impl Remote {
         let (coming, asks) = self.coming_and_asks()?;
         out["coming"] = json!(coming);
         out["asks"] = json!(asks);
+        out["phones"] = json!(self.phones_to_bring()?);
         Ok(out)
     }
 

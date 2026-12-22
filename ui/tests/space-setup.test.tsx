@@ -20,7 +20,7 @@ async function firstRun(upgraded: boolean, personal = false) {
 		if (params.name || params.ack) mutations.push(params);
 		if (params.name) space = { id, name: params.name };
 		if (params.ack === id) upgraded = false;
-		return { space, upgraded };
+		return { space, upgraded, coming: [], asks: [], phones: [] };
 	}) as typeof line.command);
 	const container = document.createElement("div");
 	document.body.append(container);

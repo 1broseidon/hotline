@@ -1,8 +1,8 @@
 import { createContext, type ReactNode, useEffect, useRef, useState } from "react";
 import { LOCAL_DESK, useDesks, wireFor } from "../desks";
 import { linkDesk } from "../deskLinks";
-import type { Space } from "../generated/contract";
-import { bring } from "../coming";
+import type { Space, SpacePhoneComing } from "../generated/contract";
+import { bring, bringPhones, usePhoneChoice } from "../coming";
 import { remoteKind } from "../deskWords";
 import { onSpaceMembersPush, refreshSpaces, useSpaces } from "../spaces";
 import { platform } from "../native";
@@ -18,7 +18,8 @@ import { visibleWords } from "./deskWords";
 
 export const JoinSpace = createContext<(() => void) | null>(null);
 
-type Setup = { space: Space | null; upgraded: boolean };
+type Setup = { space: Space | null; upgraded: boolean; phones: readonly SpacePhoneComing[] };
+const NO_PHONES: readonly SpacePhoneComing[] = [];
 type Step = "choose" | "start" | "invite" | "waiting" | { deskId: string; key?: string; id?: string };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -39,6 +40,8 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 	const [problem, setProblem] = useState<string>();
 	/** The computers the person unticked, by id: the rest come along. */
 	const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+	const phones = typeof setup === "object" ? setup.phones : NO_PHONES;
+	const choice = usePhoneChoice(phones);
 	const request = useRef(0);
 	const input = useRef<HTMLInputElement>(null);
 	const peer = typeof step === "object" ? spaces.find((s) => s.deskIds.includes(step.deskId)) : undefined;
@@ -96,7 +99,7 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 			++request.current;
 			try {
 				await line.command("spaces.leave", { id: current.id });
-				setSetup({ space: null, upgraded: false });
+				setSetup({ space: null, upgraded: false, phones: NO_PHONES });
 				showOnce.current = true;
 				setStep("invite");
 				setProblem(undefined);
@@ -127,6 +130,7 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 				setStep("waiting");
 			} else if ("ack" in params) {
 				const { ack, computers } = params;
+				if (phones.length > 0) await bringPhones(ack, choice.chosen);
 				// A computer that has not said what it is comes in as a server, which is granted less.
 				if (computers.length > 0) await bring(ack, computers.flatMap((desk) => (desk.key ? [{ deskId: desk.id, key: desk.key, kind: remoteKind(desk.id) ?? "server" }] : [])));
 				// Choosing them confirms the Space already, and it is confirmed once.
@@ -148,12 +152,13 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 			const space = setup.space;
 			const paired = desks.filter((desk) => desk.kind === "remote" && desk.paired && desk.key && desk.state !== "revoked");
 			const computers = paired.filter((desk) => !left.has(desk.id));
+			const others = [paired.length > 0 && "other computers", phones.length > 0 && "phones"].filter(Boolean).join(" and ");
 			return <>
 				<h1 className="wz-title">Your Space is ready</h1>
-				<p className="wz-lead">Hotline made a Space called <bdi>{space.name}</bdi> for this computer. Your teammates and conversations are still here.{paired.length > 0 && " Your other computers can join it:"}</p>
-				{paired.length > 0 && <BringAlong computers={paired} left={left} onLeft={setLeft} />}
+				<p className="wz-lead">Hotline made a Space called <bdi>{space.name}</bdi> for this computer. Your teammates and conversations are still here.{others && ` Your ${others} can join it${paired.length > 0 ? "" : " once another computer does"}:`}</p>
+				{others && <BringAlong computers={paired} left={left} onLeft={setLeft} phones={phones} choice={choice} />}
 				{computers.some((desk) => remoteKind(desk.id) === "desktop") && <p className="wz-lead wz-notice">{OWNER_NOTICE}</p>}
-				<div className="wz-nav wz-nav-end"><button type="button" className="control btn btn-primary wz-cta" disabled={busy} onClick={() => void submit({ ack: space.id, computers })}>{paired.length > 0 ? "Continue" : "Got it"}</button></div>
+				<div className="wz-nav wz-nav-end"><button type="button" className="control btn btn-primary wz-cta" disabled={busy} onClick={() => void submit({ ack: space.id, computers })}>{others ? "Continue" : "Got it"}</button></div>
 			</>;
 		}
 		if (step === "start") return (

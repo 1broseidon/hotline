@@ -291,9 +291,13 @@ pub(crate) async fn run(
             None => crate::spaces::setup(log, name.as_deref(), ack.as_deref()),
         },
         Command::SpacesBring { id, desks } => remote(parts)?.space_bring(&id, &desks),
-        Command::SpacesAnswer { desk, id, yes } => {
-            remote(parts)?.space_answer(&desk, &id, yes).await
-        }
+        Command::SpacesPhones { id, phones } => remote(parts)?.space_phones(&id, &phones),
+        Command::SpacesAnswer {
+            desk,
+            id,
+            yes,
+            phones,
+        } => remote(parts)?.space_answer(&desk, &id, yes, &phones).await,
         Command::SpacesJoin { .. } => Err("Ask this from a paired desktop.".into()),
         Command::SpacesReleaseStarter { .. } => Err("Use a paired desktop on a new server.".into()),
         Command::SpacesMove { action } => remote(parts)?.move_teammates(action, None).await,

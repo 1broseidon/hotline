@@ -364,6 +364,10 @@ pub enum Command {
     /// the Space an update made.
     #[serde(rename = "spaces.bring")]
     SpacesBring { id: String, desks: Vec<SpaceBring> },
+    /// Which pairings of this desk are phones that come into its Space `id`:
+    /// exactly `phones`, by device id, once the Space holds another desk.
+    #[serde(rename = "spaces.phones")]
+    SpacesPhones { id: String, phones: Vec<String> },
     /// Asked of a computer over the owner seat from before Spaces, by the
     /// desktop bringing it in.
     #[serde(rename = "spaces.join")]
@@ -373,13 +377,16 @@ pub enum Command {
         generation: u32,
     },
     /// The person's answer, on this desktop, to a desktop's ask to join its
-    /// Space.
+    /// Space. With a yes, `phones` are the pairings here that come along, as
+    /// in `spaces.phones`.
     #[serde(rename = "spaces.answer")]
     SpacesAnswer {
         #[serde(flatten)]
         desk: DeskRef,
         id: String,
         yes: bool,
+        #[serde(default)]
+        phones: Vec<String>,
     },
     #[serde(rename = "spaces.releaseStarter")]
     SpacesReleaseStarter { id: String, key: String },

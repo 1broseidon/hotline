@@ -85,15 +85,15 @@ export function Rail({
 	/** Off the team and kept whole, until it is restored. */
 	onArchive(personaId: string, name: string, deskId?: string): void;
 	onDelete(personaId: string, name: string, deskId?: string): void;
-	/** The archived teammates of the desk on screen, folded at the list's foot. */
+	/** The archived teammates of every desk listed, folded at the list's foot. */
 	archived?: ArchivedTeammate[];
 	/** The archived teammate whose conversation is on screen. */
 	archivedOpenId?: string | null;
 	/** An archived teammate picked: its conversation opens to read. */
-	onOpenArchived?(personaId: string): void;
+	onOpenArchived?(personaId: string, deskId: string): void;
 	/** From an archived row's menu. */
-	onRestoreArchived?(personaId: string, name: string): void;
-	onDeleteArchived?(personaId: string, name: string): void;
+	onRestoreArchived?(personaId: string, name: string, deskId: string): void;
+	onDeleteArchived?(personaId: string, name: string, deskId: string): void;
 	/** Pin at a slot, or unpin with null. */
 	onPin(personaId: string, slot: number | null, deskId?: string): void;
 	/** The desk's whole order of the list under the pins, after a move. */
@@ -117,7 +117,6 @@ export function Rail({
 }) {
 	const [picked, setPicked] = useState<Picked>();
 	const [tip, setTip] = useState<Tip | null>(null);
-	const [archivedUnfolded, toggleArchived, archivedPressed] = useArchivedFold(archived, archivedOpenId);
 	/* A pin moves along its desk's pins and a row along its desk's list (railDrag.ts). */
 	const list = useRef<HTMLDivElement>(null);
 	const dragOf = useRailDrag(list, () => setTip(null));
@@ -126,6 +125,9 @@ export function Rail({
 	const active = useActiveDesk();
 	const filter = useDeskFilter();
 	const here = active?.id ?? "";
+	const archivedShown = archived.filter((one) => filter === null || one.deskId === filter);
+	const archivedOpen = archivedShown.find((one) => one.deskId === here && one.persona.id === archivedOpenId) ?? null;
+	const [archivedUnfolded, toggleArchived, archivedPressed] = useArchivedFold(archivedShown.length, archivedOpen !== null);
 	/* Read calmly (calm.ts): a desk's teammates go grey only once it is away, not a second
 	 * after the window woke. Where the window's own desk stands is said once, on the
 	 * conversation's name pill (owner, 2026-12-08: "only 1 notice not 3"). */
@@ -133,15 +135,15 @@ export function Rail({
 	const { pinned, rest } = teamOrder(shownTeam(desks, here, filter, entries, elsewhere));
 	/* One list of every computer's teammates, as the phone's is (owner, 2026-12-01). A row says its
 	 * computer only when it is not the one on screen: "This computer" on every row said nothing. */
-	const deskOf = (row: TeamRow) => desks.find((desk) => desk.id === row.deskId);
+	const deskOf = (row: { deskId: string }) => desks.find((desk) => desk.id === row.deskId);
 	// A linked desk goes by the name this desk shows it by, the person's if they gave one.
-	const shownDesk = (row: TeamRow) => (desks.length > 1 && row.deskId !== here ? deskTagName(deskOf(row), linkNames) : undefined);
+	const shownDesk = (row: { deskId: string }) => (desks.length > 1 && row.deskId !== here ? deskTagName(deskOf(row), linkNames) : undefined);
 	const offline = (row: TeamRow) => {
 		const desk = deskOf(row);
 		if (desk?.kind !== "remote" || desk.state === undefined || desk.state === "open") return false;
 		return desk.state === "revoked" || desk.state === "outdated" || calms[deskCalmKey(desk)] === "away";
 	};
-	const onDesk = (row: TeamRow) => row.deskId === here;
+	const onDesk = (row: { deskId: string }) => row.deskId === here;
 	const moveToDesk = (row: TeamRow) => offline(row) || desks.length < 2 ? undefined : () => {
 		const { id, name } = row.entry.persona;
 		const all = (onDesk(row) ? entries : elsewhere[row.deskId] ?? []).map((e) => e.persona.id);
@@ -151,7 +153,7 @@ export function Rail({
 		onDesk(row) ? unreadOf(row.entry, selectedId, seen) : unreadOf(row.entry, null, seenOn(row.deskId));
 	const elsewhereId = (row: TeamRow) => (onDesk(row) ? undefined : row.deskId);
 	// A teammate of another desk has its picture there, not on the desk on screen.
-	const pictureRead = (row: TeamRow) => (onDesk(row) ? undefined : avatarReadOn(row.deskId));
+	const pictureRead = (row: { deskId: string }) => (onDesk(row) ? undefined : avatarReadOn(row.deskId));
 	/* The only teammate on a desk is its lead, and stays it. */
 	const alone = (row: TeamRow) => (onDesk(row) ? entries : (elsewhere[row.deskId] ?? [])).length === 1;
 	const key = (row: TeamRow) => `${row.deskId}/${row.entry.persona.id}`;
@@ -165,18 +167,20 @@ export function Rail({
 		setTip({ name, line, face, entry, current, left: box.left, top: box.top, width: box.width, height: box.height });
 	};
 	const archivedFold =
-		loaded && onOpenArchived !== undefined && archived.length > 0 ? (
+		loaded && onOpenArchived !== undefined && archivedShown.length > 0 ? (
 			<ArchivedFold
-				archived={archived}
-				openId={archivedOpenId}
+				archived={archivedShown}
+				open={archivedOpen}
+				deskNamed={shownDesk}
+				pictureRead={pictureRead}
 				unfolded={archivedUnfolded}
 				pressed={archivedPressed}
 				onToggle={toggleArchived}
 				compact={compact}
 				face={compact ? FACE : 28}
-				onOpen={onOpenArchived}
-				onRestore={(id, name) => onRestoreArchived?.(id, name)}
-				onDelete={(id, name) => onDeleteArchived?.(id, name)}
+				onOpen={({ persona, deskId }) => onOpenArchived(persona.id, deskId)}
+				onRestore={({ persona, deskId }) => onRestoreArchived?.(persona.id, persona.name, deskId)}
+				onDelete={({ persona, deskId }) => onDeleteArchived?.(persona.id, persona.name, deskId)}
 				onTip={showTip}
 			/>
 		) : null;

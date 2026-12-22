@@ -17,15 +17,15 @@ export type Pane = "settings" | "new-teammate" | null;
  * the teammate's Settings page is open in its menu. Set by `openOnDesk` just
  * before the window remounts on another desk, and spent by that mount.
  */
-let arriving: { deskId?: string; pane: Pane; settings: boolean; section?: SettingsSection } = { pane: null, settings: false };
+let arriving: { deskId?: string; pane: Pane; settings: boolean; section?: SettingsSection; archivedId?: string } = { pane: null, settings: false };
 
 /**
  * Opens something on another desk: a teammate picked in the rail, its pane,
- * or the new-teammate pane there. The rail lists every desk's teammates
+ * an archived one's conversation, or the new-teammate pane there. The rail lists every desk's teammates
  * (BRO-178), and the screen follows the teammate: its desk becomes the one
  * the window talks to, and nothing needs switching by hand.
  */
-export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pane; settings?: boolean; section?: SettingsSection }) {
+export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pane; settings?: boolean; section?: SettingsSection; archivedId?: string }) {
 	if (chatWindow !== null) return;
 	if (open.pane !== "settings" && !spaceDesks().some((one) => one.id === deskId)) return;
 	if (open.personaId !== undefined) {
@@ -35,7 +35,9 @@ export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pa
 			// Private mode: the desk opens on whoever it had open.
 		}
 	}
-	arriving = { deskId, pane: open.pane ?? null, settings: open.settings ?? false, ...(open.section === undefined ? {} : { section: open.section }) };
+	// An archived one is read with nobody picked.
+	if (open.archivedId !== undefined) saveSelected(null, deskId);
+	arriving = { deskId, pane: open.pane ?? null, settings: open.settings ?? false, ...(open.section === undefined ? {} : { section: open.section }), ...(open.archivedId === undefined ? {} : { archivedId: open.archivedId }) };
 	setActiveDesk(deskId);
 }
 
@@ -48,6 +50,7 @@ export function useNavigation() {
 	const deskId = activeDeskId();
 	const arrival = arriving.deskId === deskId ? arriving : undefined;
 	const [selectedId, setSelectedId] = useState<string | null>(loadSelected);
+	const [arrivedArchivedId] = useState(arrival?.archivedId ?? null);
 	/* What each teammate's screen has open: a thread, and the page open in
 	 * its menu. Like the work card below it belongs to them, so leaving a
 	 * teammate and coming back finds their screen as it was, and another
@@ -134,6 +137,8 @@ export function useNavigation() {
 	return {
 		selectedId,
 		setSelectedId,
+		/** The archived teammate this desk was opened on, picked in the rail from another. */
+		arrivedArchivedId,
 		setSpaces,
 		thread,
 		setThread,

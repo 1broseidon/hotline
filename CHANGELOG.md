@@ -29,6 +29,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - A new desk starts with its own Space and can join another.
 - Coming from 0.52, one page brings the computers you already paired into your Space. Each joins by itself: at once, when it is updated, or when it is back online. Another desktop asks on its own screen first. Settings → Space shows what each is waiting for, and its teammates stay in your team list meanwhile.
 - Your phones come along on the same page. An updated phone then opens every desk of the Space, with nothing to delete or scan again.
+- Archived teammates are one list for the whole Space, at the end of the team on desktop and phone. Each is read or restored on the computer it ran on.
 - Move chosen teammates between desks of a Space from Settings → Space & Devices, after a review of what moves. Their schedules hold until the move starts.
 - A Space can choose a desk as its Relay. The choice is signed, and each desk registers on its own sealed route.
 - A picture, video or sound a teammate sends as a file opens in the window's viewer, up to 25 MB.

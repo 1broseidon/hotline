@@ -1609,8 +1609,8 @@ and read `backends.list` to know which harness to offer; the full
 `persona.create` — reach, path and computer included — is still refused.
 It may rename a teammate or change its goal through `mobile.persona_update`,
 and remove one with `persona.delete` or archive one with `persona.archive`
-(`persona.restore` is refused: the phone lists no archived teammates to
-restore from); `persona.update`, which can reach a
+(`persona.restore` is refused: an owner's phone lists and restores the
+archived with `desks.archive`, a companion lists none); `persona.update`, which can reach a
 teammate's grants, is refused. It may set a teammate's model, and its effort
 but no other config (`session.set_config`); moving a teammate to another
 agent (`session.set_backend`) is refused, with "Change which agent a teammate
@@ -2237,6 +2237,7 @@ Hello capabilities, for those seats only:
 | cmd | params | result |
 | --- | --- | --- |
 | `desks.tags` | `{}` reads. Supply `change` with `{tag: "teammates" or "computers", enabled}` or `{tag: "relay", deskId, key}` | `DeskTags` with teammates, computers, relayId and relayCapable. Requires `deskTags` and the same authenticated owner checks as work. The existing relay choice belongs to the calling desk and needs an already paired target. |
+| `desks.archive` | `{}` lists; `{restore, archivedAt}`, both from a row, puts that one back on the team | `{id, name, archivedAt, avatar?}[]`: the teammates archived on this desk, `avatar` the hash `avatar.read` takes. Requires `deskArchive` and an owner's own connection. A client with several desks of a Space shows them as one list. A restore is refused if the teammate was archived again since, or the desk does not host teammates; its schedules come back paused. |
 | `desks.work` | `{}` reads; `{mode}`, `mode` one of `always`, `ask`, `never`, sets; `{end}`, an `allowed` row's `id`, ends that time and stops what its teammate runs | `DeskWork` `{mode, by?, at?, scope?, allowed?}`: the setting now, with the name of the window, phone or desktop that last chose it and when (ms), as this desk recorded it. `by` and `at` are absent until someone has chosen, and from an older desk. `allowed` lists the teammates allowed for a time, the first to end first, absent when there are none: `{id, deskId, personaId, name, deskName, reach, until, by}`, `until` in ms. A `mode` that changes the setting ends them all. Setting it to `always` answers every waiting card `always`, `never` answers them `deny`, and either is recorded in `deskAnswers` |
 | `desks.answer` | `{ask, answer}`, `ask` a `DeskAsk.id`, `answer` one of `deny`, `once`, `minutes15`, `hour1`, `hours8`, `day1`, `always` | `null`. `deny` refuses what waits behind the card; `once` runs the one operation shown; the four times run what waits and let that teammate work with no card, at the reach the card names, until they are over; `always` sets the setting to Always allow, which runs everything waiting. The first answer wins: an answer to a card already answered is refused with "<by> answered this already: <Deny \| Allow once \| Allow for 15 minutes \| … \| Always allow>.", one to a card that is gone with "This request is no longer waiting." `always` while the setting is not Ask every time is refused with the second |
 | `desks.activity` | `{}`, or `{before: {at, id}}` from the last row of the page before | `DeskActivity` `{rows: DeskOutcome[], more}`: Recent activity, newest first, at most 20 rows; `more` says an older page follows. Each row is `{id, name, deskName, text?, directory?, action, state, at, reach}` as in `desks.access`; only the 20 newest keep what ran (`text`); older rows keep their tool, outcome and time. `before` takes exactly `at` and `id`; anything else in it is refused |

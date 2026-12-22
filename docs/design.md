@@ -1605,8 +1605,12 @@ takes a living one, with the same cleanup. A move carries the people selected fr
 Restore an archived teammate first if you want to move it. A transfer
 started on Beta 5 can still finish with its original archived entries.
 
-What is not done yet: the phone shows no Archived list, and the window lists
-only the archived teammates of the desk on screen.
+The Archived list is the Space's: every desk's archived teammates in one
+list, the one archived last first, each naming its desk. That is only how
+they are shown. The record stays on the desk the teammate ran on, and
+opening, restoring or deleting one is asked of that desk. The window reads
+them from each desk's room stream; an owner's phone asks each desk with
+`desks.archive`.
 
 ### Spaces
 

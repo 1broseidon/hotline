@@ -193,8 +193,9 @@ impl Seat {
             // phone may `persona.delete` as the desk does, and
             // `persona.archive`, which lets go of less. `persona.restore`
             // stays with the person's own seats: it puts back a teammate's
-            // whole standing reach, and a phone's roster does not list the
-            // archived to choose one from.
+            // whole standing reach. An owner's phone restores with
+            // `desks.archive` instead, which names the archived record it
+            // listed and brings its schedules back paused.
             //
             // What stays at the desk is the standing grant rather than the
             // single answer: how far a teammate reaches, which tools and

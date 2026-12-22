@@ -114,7 +114,13 @@ impl Phone {
             crate::room::archived(&desk.log)
                 .into_iter()
                 .filter(|p| desk.log.can_restore_teammate(&p.id))
-                .map(|p| json!({"id":p.id,"name":p.name,"archivedAt":p.archived_at}))
+                .map(|p| {
+                    let mut row = json!({"id":p.id,"name":p.name,"archivedAt":p.archived_at});
+                    if let Some(avatar) = p.avatar {
+                        row["avatar"] = json!(avatar.hash);
+                    }
+                    row
+                })
                 .collect(),
         ))
     }

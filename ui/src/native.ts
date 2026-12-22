@@ -101,11 +101,12 @@ export async function writeClipboard(text: string): Promise<void> {
  * conversation can no longer be opened, but nothing is erased: the
  * conversation, the files it sent and its screen captures stay on the
  * desk's disk and in its backups, those made after included
- * (docs/security.md, backup/snapshot.rs).
+ * (docs/security.md, backup/snapshot.rs). `desk` names the one it runs on
+ * where that is not the desk on screen.
  */
-export async function confirmRemove(name: string): Promise<boolean> {
+export async function confirmRemove(name: string, desk = "this desk"): Promise<boolean> {
 	try {
-		return await ask(`Remove ${name}? You can no longer open their conversation. It stays on this desk and in its backups, with its files and screen captures: removing does not erase them.`, {
+		return await ask(`Remove ${name}? You can no longer open their conversation. It stays on ${desk} and in its backups, with its files and screen captures: removing does not erase them.`, {
 			title: "Hotline",
 			kind: "warning",
 		});

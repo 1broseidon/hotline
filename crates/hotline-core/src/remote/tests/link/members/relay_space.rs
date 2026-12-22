@@ -333,9 +333,23 @@ async fn archive_restore_is_bound_to_the_reviewed_entry_and_tag() {
     )
     .unwrap();
     let job = hub.room.schedule_create("bob", brief, true).unwrap();
+    let mut bob = crate::room::roster(&hub.log)
+        .into_iter()
+        .find(|p| p.id == "bob")
+        .unwrap();
+    bob.avatar = Some(crate::contract::Avatar {
+        hash: "f".repeat(64),
+        by: crate::contract::AvatarBy::Person,
+        updated_at: String::new(),
+        recipe: None,
+        poses: None,
+    });
+    crate::room::append_persona(&hub.log, &bob).unwrap();
     hub.room.archive("bob").await.unwrap();
     let rows = seat.desk_archive(None, None).await.unwrap();
     assert_eq!(rows[0]["id"], "bob");
+    // Its face is still drawn in the list, so its picture is named too.
+    assert_eq!(rows[0]["avatar"], json!("f".repeat(64)));
     let when = rows[0]["archivedAt"].as_i64().unwrap();
     assert!(
         seat.desk_archive(Some("bob"), Some(when - 1))

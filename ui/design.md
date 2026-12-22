@@ -126,8 +126,10 @@ place at the same width.
 Archived teammates fold away at the rail's foot: one row, "Archived · N",
 its chevron in the faces' gutter and its word on the names' edge, in the
 third ink, there only while a teammate is archived and closed until pressed.
-Open, each is a row with its face dimmed, its name and "Archived 3 weeks
-ago", and no unread mark, vital or shortcut. A press opens its conversation
+It is the Space's, as the team over it is: every desk's archived teammates in
+one list, the last archived first, a row saying its computer where a
+teammate's row would. Open, each is a row with its face dimmed, its name and
+"Archived 3 weeks ago", and no unread mark, vital or shortcut. A press opens its conversation
 to read, with one bar in the message box's shape and place: what was kept,
 and Restore, the pane's one filled key. Nothing else in the window names an
 archived teammate. In the faces-only rail the fold is the archive mark and

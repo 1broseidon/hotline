@@ -2,6 +2,7 @@ import { type MutableRefObject, type ReactNode, useEffect, useRef, useState } fr
 import { popupArchivedMenu } from "../native";
 import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, WarningIcon } from "../icons";
 import { archivedAgo, type ArchivedTeammate } from "../room";
+import type { AvatarRead } from "../avatars";
 import { glowOf } from "../bubbles";
 import { usePeople } from "../avatars";
 import { dmOf, notUpdating, useThread } from "../tape";
@@ -27,7 +28,9 @@ import { Transcript } from "./Transcript";
  */
 export function ArchivedFold({
 	archived,
-	openId,
+	open,
+	deskNamed,
+	pictureRead,
 	unfolded,
 	pressed,
 	onToggle,
@@ -39,21 +42,25 @@ export function ArchivedFold({
 	onTip,
 }: {
 	archived: ArchivedTeammate[];
-	/** The archived teammate whose conversation is on screen, if one is. */
-	openId: string | null;
+	/** The one whose conversation is on screen, if one is. */
+	open: ArchivedTeammate | null;
+	/** Its desk's name, where that is not the desk on screen, as a teammate's row says it. */
+	deskNamed(one: ArchivedTeammate): string | undefined;
+	/** How its picture is read, where it is another desk's. */
+	pictureRead(one: ArchivedTeammate): AvatarRead | undefined;
 	unfolded: boolean;
 	/** Set while a press on the fold is being answered (useArchivedFold). */
 	pressed: MutableRefObject<boolean>;
 	onToggle(): void;
 	/** From a row's menu: back on the team, without opening it. */
-	onRestore(personaId: string, name: string): void;
+	onRestore(one: ArchivedTeammate): void;
 	/** From a row's menu: removed for good, once the person has said so. */
-	onDelete(personaId: string, name: string): void;
+	onDelete(one: ArchivedTeammate): void;
 	/** Faces only: the fold is a mark, and each name waits on the rail's hover card. */
 	compact: boolean;
 	/** The face's size: a row's, or the faces-only rail's, where the hover card draws it again over the row's. */
 	face: number;
-	onOpen(personaId: string): void;
+	onOpen(one: ArchivedTeammate): void;
 	/** The rail's hover card, for a face in the faces-only rail. */
 	onTip(row: HTMLElement | null, name?: string, line?: string, face?: ReactNode): void;
 }) {
@@ -93,30 +100,33 @@ export function ArchivedFold({
 				)}
 			</button>
 			{unfolded &&
-				archived.map(({ persona, archivedAt }) => {
+				archived.map((one) => {
+					const { persona, archivedAt, deskId } = one;
+					const desk = deskNamed(one);
+					const named = desk === undefined ? persona.name : `${persona.name} · ${desk}`;
 					const line = `Archived ${archivedAgo(archivedAt)}`;
 					const face = (
 						<span className="rail-archived-face">
-							<Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} />
+							<Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} read={pictureRead(one)} />
 						</span>
 					);
 					return (
 						<button
-							key={persona.id}
+							key={`${deskId}/${persona.id}`}
 							type="button"
 							className="rail-row"
 							data-archived
-							aria-current={persona.id === openId ? "true" : undefined}
-							aria-label={`${persona.name}, archived ${archivedAgo(archivedAt)}`}
-							onClick={() => onOpen(persona.id)}
+							aria-current={one === open ? "true" : undefined}
+							aria-label={`${named}, archived ${archivedAgo(archivedAt)}`}
+							onClick={() => onOpen(one)}
 							onContextMenu={(event) => {
 								event.preventDefault();
-								void popupArchivedMenu({ onRestore: () => onRestore(persona.id, persona.name), onDelete: () => onDelete(persona.id, persona.name) });
+								void popupArchivedMenu({ onRestore: () => onRestore(one), onDelete: () => onDelete(one) });
 							}}
 							{...(compact
 								? {
-										onMouseEnter: (event) => onTip(event.currentTarget, persona.name, line, face),
-										onFocus: (event) => onTip(event.currentTarget, persona.name, line, face),
+										onMouseEnter: (event) => onTip(event.currentTarget, named, line, face),
+										onFocus: (event) => onTip(event.currentTarget, named, line, face),
 										onMouseLeave: () => onTip(null),
 										onBlur: () => onTip(null),
 									}
@@ -125,7 +135,10 @@ export function ArchivedFold({
 							{face}
 							{!compact && (
 								<span className="min-w-0 flex-1">
-									<span className="block h-[18px] truncate font-medium text-ink-2">{persona.name}</span>
+									<span className="block h-[18px] truncate font-medium text-ink-2">
+										{persona.name}
+										{desk !== undefined && <span className="rail-desk">{desk}</span>}
+									</span>
 									<span className="block h-4 truncate text-sm text-ink-3">{line}</span>
 								</span>
 							)}
@@ -140,10 +153,9 @@ export function ArchivedFold({
  * Whether the fold is open. Closed until pressed, and a row on screen is
  * never folded out of sight: it opens for the one whose conversation is open.
  */
-export function useArchivedFold(archived: ArchivedTeammate[], openId: string | null): [boolean, () => void, MutableRefObject<boolean>] {
+export function useArchivedFold(count: number, shown: boolean): [boolean, () => void, MutableRefObject<boolean>] {
 	const [unfolded, setUnfolded] = useState(false);
 	const pressed = useRef(false);
-	const shown = openId !== null && archived.some((one) => one.persona.id === openId);
 	useEffect(() => {
 		if (shown) setUnfolded(true);
 	}, [shown]);
@@ -151,7 +163,7 @@ export function useArchivedFold(archived: ArchivedTeammate[], openId: string | n
 		pressed.current = true;
 		setUnfolded((was) => !was);
 	};
-	return [unfolded && archived.length > 0, toggle, pressed];
+	return [unfolded && count > 0, toggle, pressed];
 }
 
 /**

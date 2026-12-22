@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { installDom } from "./dom";
 
@@ -22,10 +22,11 @@ mock.module("../src/native", () => ({
 	popupArchivedMenu: async (actions: ArchivedMenu) => {
 		archivedMenu = actions;
 	},
-	confirmRemove: async (name: string) => confirmed.push(name) > 0,
+	confirmRemove: async (name: string, desk?: string) => confirmed.push(desk === undefined ? name : `${name} on ${desk}`) > 0,
 }));
-const { App } = await import("../src/App");
-const { replaceDesks } = await import("../src/desks");
+const { App, DeskRoot } = await import("../src/App");
+const { activeDeskId, replaceDesks, setActiveDesk } = await import("../src/desks");
+const { refreshSpaces } = await import("../src/spaces");
 const { archivedAgo } = await import("../src/room");
 
 class NoResize {
@@ -69,11 +70,16 @@ const entry = (id: string) => ({
 /**
  * A core with teammates A and B on its roster and C archived three weeks
  * ago. Archiving takes a teammate off the roster and stamps its record on
- * the room, and restoring does the reverse, as the desk does.
+ * the room, and restoring does the reverse, as the desk does. The server, a
+ * second desk of the same Space, has D on its roster and E archived a week ago.
  */
+const SERVER = "ws://server";
+const SPACE = { id: "b7c1e2d4-5f6a-4b8c-9d0e-1f2a3b4c5d6e", name: "Home" };
 class FakeCore {
 	static readonly OPEN = 1;
 	static commands: { cmd: string; params: unknown }[] = [];
+	/** The same, with the desk each was said to. */
+	static heard: { desk: string; cmd: string; id: unknown }[] = [];
 	static subscribed: unknown[] = [];
 	readyState = 1;
 	onopen: (() => void) | null = null;
@@ -97,10 +103,11 @@ class FakeCore {
 			this.say({ id, ok: true });
 			if (target === "room") {
 				this.room = id;
-				this.say({ sub: id, snapshot: [{ kind: "persona", ...persona("c"), archivedAt: Date.now() - 22 * DAY }] });
+				const [gone, days] = this.url.startsWith(SERVER) ? ["e", 8] as const : ["c", 22] as const;
+				this.say({ sub: id, snapshot: [{ kind: "persona", ...persona(gone), archivedAt: Date.now() - days * DAY }] });
 			} else if ((target as { view?: string }).view === "roster") {
 				this.roster = id;
-				this.say({ sub: id, snapshot: [entry("a"), entry("b")] });
+				this.say({ sub: id, snapshot: this.url.startsWith(SERVER) ? [entry("d")] : [entry("a"), entry("b")] });
 			} else if ((target as { threadId?: { key?: string } }).threadId?.key === "c") {
 				// C was archived with a question still waiting.
 				this.say({ sub: id, snapshot: [{ kind: "human_action", id: "human:q1", ts: 1, actionId: "q1", reason: "Blue or green?", question: true, status: "pending" }] });
@@ -112,8 +119,11 @@ class FakeCore {
 		if (!("cmd" in frame)) return;
 		const params = frame["params"] as { id?: string };
 		FakeCore.commands.push({ cmd: frame["cmd"] as string, params });
+		FakeCore.heard.push({ desk: this.url.startsWith(SERVER) ? "server" : "local", cmd: frame["cmd"] as string, id: params.id });
 		if (frame["cmd"] === "client.hello") {
 			this.say({ id, ok: true, result: { capabilities: ["threads", "threads2"] } });
+		} else if (frame["cmd"] === "spaces.status") {
+			this.say({ id, ok: true, result: SPACE });
 		} else if (frame["cmd"] === "persona.archive" && params.id !== undefined) {
 			this.say({ sub: this.room, event: { kind: "persona", ...persona(params.id), archivedAt: Date.now() } });
 			this.say({ sub: this.roster, removed: params.id });
@@ -143,6 +153,7 @@ let teardown: () => Promise<void>;
 
 beforeEach(async () => {
 	FakeCore.commands = [];
+	FakeCore.heard = [];
 	FakeCore.subscribed = [];
 	menu = null;
 	archivedMenu = null;
@@ -315,6 +326,85 @@ test("picking a teammate puts an archived conversation away", async () => {
 	await press(row("B"));
 	expect(container.querySelector("section.conversation")?.getAttribute("aria-label")).toBe("Conversation with B");
 	expect(archivedRows()[0]?.hasAttribute("aria-current")).toBe(false);
+});
+
+describe("with another desk in the Space", () => {
+	const asked = () => FakeCore.heard.filter((one) => one.cmd.startsWith("persona."));
+	const labels = () => archivedRows().map((node) => node.getAttribute("aria-label"));
+	const open = async () => {
+		replaceDesks([
+			{ id: "local", name: "This computer", kind: "local", origin: "ws://core", token: "t" },
+			{ id: "server", key: "pin", name: "Server", kind: "remote", origin: SERVER, token: "t", state: "open" },
+		]);
+		setActiveDesk("local");
+		await act(async () => {
+			root!.render(<DeskRoot />);
+		});
+		await act(async () => refreshSpaces());
+		await settle();
+		await press(fold());
+	};
+	const menuOf = async (node: HTMLElement | undefined) => {
+		await act(async () => {
+			node!.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		});
+	};
+
+	test("the fold is the Space's: every desk's archived teammates, the last archived first, each saying its computer as a teammate does", async () => {
+		await open();
+		expect(rows()).toEqual(["A", "B", "D · Server"]);
+		expect(fold()?.getAttribute("aria-label")).toBe("Archived, 2");
+		expect(labels()).toEqual(["E · Server, archived 8 days ago", "C, archived 3 weeks ago"]);
+		// One archived there joins the same list at once.
+		await menuOf(row("D"));
+		await act(async () => {
+			menu!.onArchive();
+		});
+		await settle();
+		expect(asked()).toEqual([{ desk: "server", cmd: "persona.archive", id: "d" }]);
+		expect(labels()).toEqual(["D · Server, archived today", "E · Server, archived 8 days ago", "C, archived 3 weeks ago"]);
+	});
+
+	test("its menu restores or deletes it on the desk that keeps it, and the screen stays where it was", async () => {
+		await open();
+		await press(row("A"));
+		await menuOf(archivedRows()[0]);
+		await act(async () => {
+			archivedMenu!.onRestore();
+		});
+		await settle();
+		expect(asked()).toEqual([{ desk: "server", cmd: "persona.restore", id: "e" }]);
+		expect(rows()).toEqual(["A", "B", "D · Server", "E · Server"]);
+		expect(labels()).toEqual(["C, archived 3 weeks ago"]);
+		expect(activeDeskId()).toBe("local");
+		expect(row("A").getAttribute("aria-current")).toBe("true");
+	});
+
+	test("Delete from its menu asks first and removes it there", async () => {
+		await open();
+		await menuOf(archivedRows()[0]);
+		await act(async () => {
+			archivedMenu!.onDelete();
+		});
+		await settle();
+		expect(confirmed).toEqual(["E on Server"]);
+		expect(asked()).toEqual([{ desk: "server", cmd: "persona.delete", id: "e" }]);
+		expect(labels()).toEqual(["C, archived 3 weeks ago"]);
+	});
+
+	test("one kept on another desk opens there to read, and Restore puts it back on that desk, open", async () => {
+		await open();
+		await press(archivedRows()[0]);
+		expect(activeDeskId()).toBe("server");
+		const pane = container.querySelector<HTMLElement>("section.conversation");
+		expect(pane?.getAttribute("aria-label")).toBe("Archived conversation with E");
+		// The list is the same one, seen from there.
+		expect(labels()).toEqual(["E, archived 8 days ago", "C · This computer, archived 3 weeks ago"]);
+		expect(archivedRows()[0]?.getAttribute("aria-current")).toBe("true");
+		await press(pane?.querySelector<HTMLElement>(".restore-bar button"));
+		expect(asked()).toEqual([{ desk: "server", cmd: "persona.restore", id: "e" }]);
+		expect(row("E").getAttribute("aria-current")).toBe("true");
+	});
 });
 
 test("how long ago a teammate was archived is said in the largest unit that reads", () => {

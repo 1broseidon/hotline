@@ -119,6 +119,7 @@ export function App() {
 	const {
 		selectedId,
 		setSelectedId,
+		arrivedArchivedId,
 		setSpaces,
 		thread,
 		setThread,
@@ -507,7 +508,8 @@ export function App() {
 		async (personaId: string, name: string, deskId?: string) => {
 			// The desk is the one the teammate was on when asked about, whatever is on screen by the answer.
 			const on = deskId ?? activeDeskId();
-			if (!(await confirmRemove(name)) || !spaceDesks().some((desk) => desk.id === on)) return;
+			const there = on === activeDeskId() ? undefined : spaceDesks().find((desk) => desk.id === on);
+			if (!(await confirmRemove(name, there && deskTagName(there, linkNames))) || !spaceDesks().some((desk) => desk.id === on)) return;
 			try {
 				if (on !== activeDeskId() && on !== null) {
 					await wireFor(on).command("persona.delete", { id: personaId });
@@ -522,7 +524,7 @@ export function App() {
 				sayRefused(`Couldn't remove ${name}`)(error);
 			}
 		},
-		[setSelectedId, setSpaces, sayRefused],
+		[setSelectedId, setSpaces, sayRefused, linkNames],
 	);
 
 	/* Leaves the teammate on screen, or only `personaId` if it is the one, and whatever stood in the conversation's place. */
@@ -533,7 +535,7 @@ export function App() {
 		},
 		[setSelectedId, setPane],
 	);
-	const archive = useArchive({ roster, selectedId, conversationPlace: pane === null, select, leave, sayRefused });
+	const archive = useArchive({ roster, selectedId, arrivedId: arrivedArchivedId, conversationPlace: pane === null, select, leave, sayRefused });
 
 	/* Right-clicking chrome should not offer Reload. Fields and a live
 	 * selection keep the system's own menu. A teammate row handles its own. */
@@ -777,8 +779,8 @@ export function App() {
 				archived={archive.archived}
 				archivedOpenId={archive.openId}
 				{...(chatWindow === null ? { onOpenArchived: archive.show } : {})}
-				onRestoreArchived={(id, name) => void archive.restore(id, false).catch(sayRefused(`Couldn't restore ${name}`))}
-				onDeleteArchived={(id, name) => void removeTeammate(id, name)}
+				onRestoreArchived={(id, name, deskId) => void archive.restore(id, name, deskId)}
+				onDeleteArchived={(id, name, deskId) => void removeTeammate(id, name, deskId)}
 				onPin={(id, slot, deskId) => void pinTeammate(id, slot, deskId)}
 				onArrange={(ids, deskId) => void arrangeTeam(ids, deskId)}
 				onLead={(id, lead, deskId) => void leadTeammate(id, lead, deskId)}
@@ -873,7 +875,7 @@ export function App() {
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : archive.open !== null ? (
-					<ArchivedConversation key={archive.open.persona.id} teammate={archive.open} roster={roster} onRestore={() => archive.restore(archive.open?.persona.id ?? "")} />
+					<ArchivedConversation key={archive.open.persona.id} teammate={archive.open} roster={roster} onRestore={() => archive.reopen(archive.open?.persona.id ?? "")} />
 				) : empty ? (
 					<EmptyRoom onNew={newTeammate} />
 				) : (

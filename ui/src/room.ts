@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import type { Calendar, CalendarDay, Persona, ScheduledJob } from "./generated/contract";
 import { mcpServersFrom, type McpServer } from "./mcp";
 import { activeDeskId, wireFor } from "./desks";
@@ -49,8 +49,10 @@ type RoomItem = {
 	archivedAt?: number;
 };
 
-/** A teammate the desk keeps and no roster lists, and when it was archived. */
-export type ArchivedTeammate = { persona: Persona; archivedAt: number };
+/** A teammate its desk keeps and no roster lists, and when it was archived. */
+type ArchivedRecord = { persona: Persona; archivedAt: number };
+/** One of them as the window lists it, with the desk that keeps it. */
+export type ArchivedTeammate = ArchivedRecord & { deskId: string };
 
 /**
  * One subscription to the room for the whole window, shared by every hook
@@ -70,7 +72,7 @@ type RoomState = {
 	/** Identity of the room-wide read cache; unobserved rooms must reload. */
 	readEpoch: { ready: boolean };
 	/** The archived teammates, the one archived last first. */
-	archived: ArchivedTeammate[];
+	archived: ArchivedRecord[];
 };
 
 /** One desk's room, folded. Each desk in the window has its own. */
@@ -303,32 +305,61 @@ export function useRoomJobs(): ScheduledJob[] {
 	return useRoom(pickJobs);
 }
 
-const pickArchived = (state: RoomState) => state.archived;
 /**
- * The archived teammates of the desk on screen, the one archived last first.
- * They are records on the room stream and on no roster, so the window reads
- * them from the fold it already keeps.
+ * The archived teammates of these desks as one list, the one archived last
+ * first. They are records on each desk's room stream and on no roster, so
+ * the window reads them from the folds it keeps.
  */
-export function useArchivedTeammates(): ArchivedTeammate[] {
-	return useRoom(pickArchived);
+export function useArchivedTeammates(deskIds: string[]): ArchivedTeammate[] {
+	const rooms = deskIds.map((deskId) => ({ deskId, room: roomFor(deskId) }));
+	const held = useRef<{ rooms: typeof rooms; list: ReturnType<typeof archivedIn> } | null>(null);
+	// A desk paired again has another room under the same id.
+	const was = held.current;
+	const same = was !== null && was.rooms.length === rooms.length
+		&& rooms.every((one, index) => one.room === was.rooms[index]?.room);
+	const now = same ? was : { rooms, list: archivedIn(rooms) };
+	held.current = now;
+	const { list } = now;
+	return useSyncExternalStore(list.subscribe, list.snapshot, list.snapshot);
 }
 
-const NONE_ARCHIVED: ArchivedTeammate[] = [];
+function archivedIn(rooms: { deskId: string; room: ReturnType<typeof roomOf> }[]) {
+	let from: ArchivedRecord[][] = [];
+	let all: ArchivedTeammate[] = [];
+	return {
+		subscribe(listener: () => void) {
+			const stops = rooms.map(({ room }) => room.subscribe(listener));
+			return () => {
+				for (const stop of stops) stop();
+			};
+		},
+		snapshot() {
+			const now = rooms.map(({ room }) => room.snapshot().archived);
+			if (now.length !== from.length || now.some((one, index) => one !== from[index])) {
+				from = now;
+				all = sortArchived(rooms.flatMap(({ deskId }, index) => (now[index] ?? []).map((one) => ({ ...one, deskId }))));
+			}
+			return all;
+		},
+	};
+}
+
+const NONE_ARCHIVED: ArchivedRecord[] = [];
 
 /** A teammate's record while it is archived, or null for one on the team or removed. */
-function archivedFrom(item: RoomItem): ArchivedTeammate | null {
+function archivedFrom(item: RoomItem): ArchivedRecord | null {
 	if (item.kind !== "persona" || item.deleted || typeof item.archivedAt !== "number") return null;
 	if (typeof item.id !== "string" || item.id === "" || typeof item.name !== "string") return null;
 	return { persona: item as unknown as Persona, archivedAt: item.archivedAt };
 }
 
-function takeArchived(items: RoomItem[]): ArchivedTeammate[] {
+function takeArchived(items: RoomItem[]): ArchivedRecord[] {
 	const latest = takeKind(items, "persona");
 	const archived = [...latest.values()].flatMap((item) => archivedFrom(item) ?? []);
 	return archived.length === 0 ? NONE_ARCHIVED : sortArchived(archived);
 }
 
-function sortArchived(archived: ArchivedTeammate[]): ArchivedTeammate[] {
+function sortArchived<T extends ArchivedRecord>(archived: T[]): T[] {
 	return archived.sort((a, b) => b.archivedAt - a.archivedAt || a.persona.name.localeCompare(b.persona.name));
 }
 

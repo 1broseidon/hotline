@@ -85,6 +85,9 @@ pub struct Vault {
     /// This is separate from `mcp_refresh_guards`: rmcp acquires the latter
     /// from inside `get_access_token`, so reusing it here would deadlock.
     mcp_token_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// How many times each MCP server's sign-in was replaced or removed
+    /// while this desk runs ([`Vault::mcp_sign_in_changes`]).
+    mcp_sign_ins: Mutex<HashMap<String, u64>>,
 }
 
 impl Vault {
@@ -206,6 +209,7 @@ impl Vault {
             writer: Mutex::new(()),
             mcp_refresh_guards: Mutex::new(HashMap::new()),
             mcp_token_locks: Mutex::new(HashMap::new()),
+            mcp_sign_ins: Mutex::new(HashMap::new()),
         };
         vault.check_layout()?;
         crate::providers::rig_login::keep_logins_in(
@@ -908,6 +912,28 @@ impl Vault {
             .and_then(|record| record.secret))
     }
 
+    /// How many times the person has replaced or removed what `server_id`
+    /// signs in with. A connection made at another count was made with a
+    /// sign-in this desk no longer holds. An OAuth token refreshed by its own
+    /// connection is not a change.
+    pub(crate) fn mcp_sign_in_changes(&self, server_id: &str) -> u64 {
+        self.mcp_sign_ins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(server_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn mcp_sign_in_changed(&self, server_id: &str) {
+        *self
+            .mcp_sign_ins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(server_id.to_owned())
+            .or_default() += 1;
+    }
+
     /// Saves the token for a URL. A record bound to a different URL is
     /// replaced whole: a token minted for the old origin, and any OAuth
     /// material with it, must not follow the server to a new one.
@@ -928,7 +954,9 @@ impl Vault {
                 secret: None,
             });
         record.secret = Some(secret.to_string());
-        self.write_mcp_record(server_id, &record)
+        self.write_mcp_record(server_id, &record)?;
+        self.mcp_sign_in_changed(server_id);
+        Ok(())
     }
 
     /// Deletes all OAuth state for a server, including a saved client secret
@@ -937,7 +965,9 @@ impl Vault {
     pub(crate) fn clear_mcp_oauth(&self, server_id: &str) -> io::Result<()> {
         let _one_writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         self.check_layout()?;
-        self.files.file(self.mcp_path(server_id)).delete()
+        self.files.file(self.mcp_path(server_id)).delete()?;
+        self.mcp_sign_in_changed(server_id);
+        Ok(())
     }
 
     fn directory(&self) -> PathBuf {

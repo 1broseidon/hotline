@@ -121,7 +121,7 @@ async fn a_change_through_any_desk_reaches_every_desk_and_every_reader() {
     assert!(
         server
             .remote
-            .set_space_settings(&[(SpaceSetting::Accent, Some(json!("rose")))])
+            .set_space_settings_here(&[(SpaceSetting::Accent, Some(json!("rose")))])
             .unwrap()
     );
     hears(&studio, &server);
@@ -143,7 +143,7 @@ async fn changes_made_apart_settle_on_one_value_and_a_clear_travels() {
     let set = |h: &Harness, setting, value: Value| {
         assert!(
             h.remote
-                .set_space_settings(&[(setting, Some(value))])
+                .set_space_settings_here(&[(setting, Some(value))])
                 .unwrap()
         );
     };
@@ -177,7 +177,7 @@ async fn changes_made_apart_settle_on_one_value_and_a_clear_travels() {
     assert_eq!(crate::room::archive_after_days(&mini.desk.log), Some(60));
     assert!(
         mini.remote
-            .set_space_settings(&[(SpaceSetting::ArchiveAfterDays, None)])
+            .set_space_settings_here(&[(SpaceSetting::ArchiveAfterDays, None)])
             .unwrap()
     );
     hears(&studio, &mini);
@@ -197,7 +197,7 @@ async fn a_desk_that_joins_takes_the_spaces_values_and_one_that_leaves_keeps_the
     assert!(
         studio
             .remote
-            .set_space_settings(&[
+            .set_space_settings_here(&[
                 (SpaceSetting::Accent, Some(json!("orchid"))),
                 (SpaceSetting::PersonName, Some(json!("Sam"))),
             ])
@@ -209,7 +209,7 @@ async fn a_desk_that_joins_takes_the_spaces_values_and_one_that_leaves_keeps_the
     assert!(
         !laptop
             .remote
-            .set_space_settings(&[(SpaceSetting::Accent, Some(json!("mint")))])
+            .set_space_settings_here(&[(SpaceSetting::Accent, Some(json!("mint")))])
             .unwrap(),
         "a desk in no Space's list keeps its settings its own"
     );
@@ -246,7 +246,7 @@ async fn a_desk_that_joins_takes_the_spaces_values_and_one_that_leaves_keeps_the
     assert!(
         studio
             .remote
-            .set_space_settings(&[(SpaceSetting::Accent, Some(json!("teal")))])
+            .set_space_settings_here(&[(SpaceSetting::Accent, Some(json!("teal")))])
             .unwrap()
     );
     assert_eq!(
@@ -340,7 +340,7 @@ async fn a_server_signs_only_its_four_settings_and_spreads_them_with_no_desktop(
         ],
     ] {
         assert_eq!(
-            server.remote.set_space_settings(&change).unwrap_err(),
+            server.remote.set_space_settings_here(&change).unwrap_err(),
             "Change this on a desktop.",
             "{change:?}"
         );
@@ -403,7 +403,7 @@ async fn a_servers_record_of_a_desktops_setting_is_refused_where_it_arrives() {
     assert!(
         studio
             .remote
-            .set_space_settings(&[(SpaceSetting::QuietTurnsPerHour, Some(json!(20)))])
+            .set_space_settings_here(&[(SpaceSetting::QuietTurnsPerHour, Some(json!(20)))])
             .unwrap()
     );
     // Signed straight, past the server's own refusal.
@@ -437,6 +437,57 @@ async fn a_servers_record_of_a_desktops_setting_is_refused_where_it_arrives() {
     );
 }
 
+/// A member's counter may run minutes ahead of the clock. Until the clock
+/// passes it no desk can sign a change that outranks it, and the person is
+/// told to wait, not that their desk has no say in its Space.
+#[tokio::test]
+async fn a_change_behind_a_leapt_counter_says_to_wait_and_signs_nothing() {
+    let studio = booted(Harness::new().await).await;
+    let mini = Harness::new().await;
+    let space = founded(&studio);
+    admit(&studio, &mini);
+    hears(&mini, &studio);
+    // Signed straight, a minute ahead, past the desk's own count.
+    let mut leapt = mini
+        .remote
+        .sign_member_in(
+            &space.id,
+            &list(&mini),
+            crate::contract::SpaceMemberType::Setting,
+            crate::contract::SpaceMemberSubject {
+                id: SpaceSetting::Accent.key().into(),
+                key: String::new(),
+                sign_key: None,
+                name: None,
+                reach: None,
+                kind: None,
+            },
+            serde_json::from_value(json!({"value": "rose"})).unwrap(),
+            false,
+        )
+        .unwrap();
+    leapt.ts += 60_000;
+    leapt.seq = u64::try_from(leapt.ts).unwrap();
+    let leapt = mini.remote.signed(leapt).unwrap();
+    assert!(studio.remote.merge_members(vec![leapt]).unwrap().stored);
+    let refused = studio
+        .remote
+        .set_space_settings_here(&[(SpaceSetting::Accent, Some(json!("teal")))])
+        .unwrap_err();
+    assert_eq!(refused, crate::remote::space_settings::AHEAD);
+    assert_eq!(
+        studio.remote.space_settings().unwrap()[&SpaceSetting::Accent],
+        Some(json!("rose"))
+    );
+    // Every other setting is changed as ever.
+    assert!(
+        studio
+            .remote
+            .set_space_settings_here(&[(SpaceSetting::PersonName, Some(json!("Sam")))])
+            .unwrap()
+    );
+}
+
 /// A4: a desk signs about one change a second, ten at once, and the same
 /// value again signs nothing and costs nothing.
 #[tokio::test]
@@ -446,7 +497,7 @@ async fn changes_are_limited_to_a_burst_and_repeats_sign_nothing() {
     let set = |hours: i64| {
         studio
             .remote
-            .set_space_settings(&[(SpaceSetting::ChapterIdleHours, Some(json!(hours)))])
+            .set_space_settings_here(&[(SpaceSetting::ChapterIdleHours, Some(json!(hours)))])
     };
     for _ in 0..50 {
         assert!(
@@ -650,6 +701,47 @@ async fn only_a_phone_the_space_holds_changes_it_and_the_name_card_is_checked_th
     assert_eq!(room(&studio)["accent"], "teal");
 }
 
+/// Shield round 3, item 5: the Space lets a phone go after its change has
+/// passed the first check and before it is committed. The commit checks the
+/// phone against the very list it writes to, so nothing is signed for it.
+#[tokio::test]
+async fn a_phone_let_go_between_the_check_and_the_commit_changes_nothing() {
+    let studio = booted(Harness::new().await).await;
+    let space = founded(&studio);
+    let qr = studio
+        .remote
+        .space_phone(space.id.clone(), "local", vec![])
+        .unwrap();
+    let (private, public) = sealed::keypair().unwrap();
+    sealed_network::claim(&studio, &qr, &private).await.unwrap();
+    let (mut phone, _) = seated(&studio, &private).await.unwrap();
+    let change = |accent: &str| json!({"patch": {"accent": accent}});
+    let reply = ask(&mut phone, 1, "settings.update", change("teal")).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+
+    let (remote, key) = (studio.remote.clone(), URL_SAFE_NO_PAD.encode(public));
+    crate::remote::space_settings::BEFORE_COMMIT.set(Some(Box::new(move || {
+        remote.remove_member(&key, true).unwrap();
+    })));
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        ask(&mut phone, 2, "settings.update", change("rose")),
+    )
+    .await;
+    assert!(
+        crate::remote::space_settings::BEFORE_COMMIT
+            .take()
+            .is_none(),
+        "the removal landed inside the change"
+    );
+    assert_eq!(list(&studio).devices, []);
+    assert_eq!(
+        studio.remote.space_settings().unwrap()[&SpaceSetting::Accent],
+        Some(json!("teal"))
+    );
+    assert_eq!(room(&studio)["accent"], "teal");
+}
+
 /// A2 on a call: a yes said on a call is the yes of the seat that started
 /// it, so a call from a seat the Space does not hold cannot save a name for
 /// the Space, and the card waits on.
@@ -668,26 +760,16 @@ async fn a_yes_on_a_call_from_a_seat_the_space_does_not_hold_saves_no_name() {
         "Answer this from a desktop of the Space or from your own phone."
     );
     assert_eq!(room(&studio).get("personName"), None);
-    crate::remote::space_settings::bind_call(
-        "call-from-a-companion",
-        "a-companion",
-        Writer::Seat(None),
-    )
-    .unwrap();
-    assert!(matches!(
-        crate::remote::space_settings::call_writer("call-from-a-companion"),
-        Writer::Seat(None)
-    ));
-    // A call no seat was bound to is no one's (the wire binds the desk's
-    // own start as `Here`: `wire/tests/owner_handler.rs`).
-    assert!(matches!(
-        crate::remote::space_settings::call_writer("a-call-nobody-bound"),
-        Writer::Seat(None)
-    ));
-    // The desk's own yes saves it for the Space.
+    // Nor does a yes that does not say whose it is.
     room_
         .answer_human(&persona, &card, crate::contract::HumanAnswer::Done, None)
-        .unwrap();
+        .unwrap_err();
+    // Which seat a call's yes is: `wire/tests/owner_handler.rs`.
+    // The desk's own yes saves it for the Space.
+    as_writer_now(Writer::Here, || {
+        room_.answer_human(&persona, &card, crate::contract::HumanAnswer::Done, None)
+    })
+    .unwrap();
     assert_eq!(room(&studio)["personName"], "George");
     assert_eq!(
         studio.remote.space_settings().unwrap()[&SpaceSetting::PersonName],
@@ -717,7 +799,7 @@ async fn an_offline_restore_rolls_back_no_snapshot_counter_or_record_and_offers_
         assert!(
             studio
                 .remote
-                .set_space_settings(&[(SpaceSetting::PersonName, Some(json!(value)))])
+                .set_space_settings_here(&[(SpaceSetting::PersonName, Some(json!(value)))])
                 .unwrap()
         );
     };
@@ -822,7 +904,7 @@ async fn a_restore_whose_rebuild_fails_removes_nothing_until_the_copy_is_the_spa
         assert!(
             studio
                 .remote
-                .set_space_settings(&[(SpaceSetting::InboxKeepDays, Some(json!(days)))])
+                .set_space_settings_here(&[(SpaceSetting::InboxKeepDays, Some(json!(days)))])
                 .unwrap()
         );
     };
@@ -877,6 +959,45 @@ async fn a_restore_whose_rebuild_fails_removes_nothing_until_the_copy_is_the_spa
     assert_eq!(inbox_ids(&root, "bob"), ["kept-by-the-space"]);
 }
 
+/// Shield round 3, item 2: a change is in the list before the room follows
+/// it. A tidy that runs between the two goes by the list, so an item the
+/// Space has just said to keep for longer is not removed by the older period.
+#[tokio::test]
+async fn a_tidy_between_a_change_and_its_follow_goes_by_the_change() {
+    let studio = booted(Harness::new().await).await;
+    let mini = booted(Harness::new().await).await;
+    founded(&studio);
+    admit(&studio, &mini);
+    let keep = |days: i64| {
+        studio
+            .remote
+            .set_space_settings_here(&[(SpaceSetting::InboxKeepDays, Some(json!(days)))])
+            .unwrap();
+    };
+    keep(7);
+    hears(&mini, &studio);
+    assert_eq!(room(&mini)["inboxKeepDays"], 7);
+    let bob = crate::session::tests::persona("bob");
+    crate::session::tests::enrol(&mini.desk.log, &bob);
+    closed_item(&mini.desk.log, "bob", "kept-by-the-space", 30);
+    closed_item(&mini.desk.log, "bob", "past-both", 400);
+
+    keep(365);
+    mini.remote.merge_members(list(&studio).records()).unwrap();
+    assert_eq!(
+        room(&mini)["inboxKeepDays"],
+        7,
+        "the list has the change and the room has not followed"
+    );
+    mini.desk
+        .test_room()
+        .tidy_inbox_now(crate::session::now_ms());
+    assert_eq!(
+        inbox_ids(mini.desk.log.root(), "bob"),
+        ["kept-by-the-space"]
+    );
+}
+
 /// Shield round 3, item 2: followers that overlap, each after its own
 /// change lands, leave the room holding the list's newest value, with no
 /// further sync: each reads the list under the lock it writes under, so
@@ -896,7 +1017,7 @@ async fn overlapping_followers_leave_the_room_at_the_lists_newest_value() {
         assert!(
             studio
                 .remote
-                .set_space_settings(&[(SpaceSetting::Accent, Some(json!(accent)))])
+                .set_space_settings_here(&[(SpaceSetting::Accent, Some(json!(accent)))])
                 .unwrap()
         );
         let newest = list(&studio)
@@ -942,7 +1063,7 @@ async fn a_compromised_desks_name_is_signed_again_by_the_desk_that_removes_it() 
     let named = list(&studio).settings.contains_key(&SpaceSetting::Name);
     assert!(
         mini.remote
-            .set_space_settings(&[(SpaceSetting::Name, Some(json!("Ours")))])
+            .set_space_settings_here(&[(SpaceSetting::Name, Some(json!("Ours")))])
             .unwrap()
     );
     hears(&studio, &mini);
@@ -965,9 +1086,10 @@ async fn a_compromised_desks_name_is_signed_again_by_the_desk_that_removes_it() 
 #[test]
 fn each_rule_a_space_setting_is_refused_by_is_a_rule() {
     use crate::remote::space_settings::{
-        NOT_THIS_SPACE, SETTINGS_AT_A_DESKTOP, SPACE_OWNER_ONLY, TOO_FAST, is_rule,
+        AHEAD, NOT_THIS_SPACE, SETTINGS_AT_A_DESKTOP, SPACE_OWNER_ONLY, TOO_FAST, is_rule,
     };
     for rule in [
+        AHEAD,
         SETTINGS_AT_A_DESKTOP,
         SPACE_OWNER_ONLY,
         TOO_FAST,

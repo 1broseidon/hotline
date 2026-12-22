@@ -8,6 +8,8 @@ use std::sync::{Mutex, PoisonError};
 use uuid::Uuid;
 
 const KIND: &str = "desk_space";
+/// How a desk that ran before Spaces came by its own.
+const UPGRADE: &str = "upgrade";
 const INVALID: &str = "This Space has an invalid name or ID.";
 // Two new links may finish at once. Only the first can choose this desk's Space.
 static WRITE: Mutex<()> = Mutex::new(());
@@ -90,6 +92,11 @@ fn source(events: &[Value]) -> Option<&str> {
 
 /// Only a first install starts Personal. A desk that explicitly left or
 /// was already waiting to join must stay available for admission.
+///
+/// A server that ran before Spaces and never held one is marked `upgrade`,
+/// which lets an owner paired back then bring it into their Space, once
+/// ([`may_move`]). A desk that has held a Space keeps its record, deleted
+/// when it left, so no data folder is marked so twice.
 pub fn bootstrap(log: &Log, server: bool, installed: bool, name: &str) -> Result<(), String> {
     let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let room = events(log)?;
@@ -109,7 +116,9 @@ pub fn bootstrap(log: &Log, server: bool, installed: bool, name: &str) -> Result
     if !label.is_empty() {
         space.name = label;
     }
-    persist(log, Some(&space), if server { "server" } else { "upgrade" })
+    let never = !room.iter().any(|event| event["id"] == KIND);
+    let updated = !server || (installed && never);
+    persist(log, Some(&space), if updated { UPGRADE } else { "server" })
 }
 
 /// Starting is a compare-and-set. If a link won the race it must not be
@@ -118,7 +127,7 @@ pub fn setup(log: &Log, name: Option<&str>, ack: Option<&str>) -> Result<Value, 
     let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let room = events(log)?;
     let mut space = read(&room)?;
-    let mut upgraded = source(&room) == Some("upgrade");
+    let mut upgraded = source(&room) == Some(UPGRADE);
     match (name, ack) {
         (None, None) => (),
         (Some(name), None) if space.is_none() => {
@@ -184,6 +193,79 @@ pub fn release_starter(log: &Log, id: &str) -> Result<(), String> {
         return Err("This server’s Space changed or is already in use.".into());
     }
     persist(log, None, "waiting")
+}
+
+/// Whether nothing but this desk is in its Space, by its records alone: no
+/// other desk or device was ever admitted to it, and no link is bound to it
+/// or on its way to be. A link from before Spaces counts for nothing, as
+/// does one this desk is about to move over. In no Space, it is alone.
+fn alone(room: &[Value], space: Option<&Space>) -> bool {
+    let admitted: std::collections::BTreeSet<&str> = room
+        .iter()
+        .filter(|event| {
+            event["kind"] == crate::members::KIND
+                && event["deleted"] != true
+                && space.is_some_and(|space| event["record"]["space"] == space.id)
+                && matches!(event["record"]["type"].as_str(), Some("desk" | "device"))
+        })
+        .filter_map(|event| event["record"]["subject"]["key"].as_str())
+        .collect();
+    admitted.len() <= 1
+        && !room.iter().any(|event| {
+            event["kind"] == crate::linked::KIND
+                && event["deleted"] != true
+                && !event["space"].is_null()
+                && event["space"].get("moving").is_none()
+        })
+}
+
+/// Whether this desk may go into an owner's Space: from none, or from its
+/// own while nothing else is in it. On a server, where nobody is there to be
+/// asked, its own is only the one an update from before Spaces gave it.
+pub fn may_move(log: &Log, server: bool) -> Result<bool, String> {
+    let room = events(log)?;
+    let space = read(&room)?;
+    // `waiting` beside a Space is one a desk in none moved to and was never
+    // taken into ([`move_into`]): that ask holds it from no other owner.
+    let given = !server || space.is_none() || matches!(source(&room), Some(UPGRADE | "waiting"));
+    Ok(given && alone(&room, space.as_ref()))
+}
+
+/// Trades this desk's own Space `from` for `into`, still under what
+/// [`may_move`] asked. The records of the old one go first: a crash between
+/// leaves this desk in its own Space with no list, and still on its way.
+///
+/// Called with the link's record held, so with the members' writer first
+/// (`crate::members::Admission`).
+pub(crate) fn move_into(
+    admission: &crate::members::Admission<'_>,
+    from: Option<&str>,
+    into: &Space,
+) -> Result<(), String> {
+    validate(into)?;
+    let log = admission.log();
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let room = events(log)?;
+    let space = read(&room)?;
+    if space.as_ref().map(|space| space.id.as_str()) != from || !alone(&room, space.as_ref()) {
+        return Err("This desk’s Space changed. Check it again.".into());
+    }
+    // How this desk came by its Space is kept until it is in the other's
+    // list ([`moved`]): where that desktop never finishes, another may ask.
+    let kept = source(&room).unwrap_or("chosen").to_string();
+    if let Some(from) = from {
+        crate::members::forget(admission, &room, from)?;
+    }
+    persist(log, Some(into), &kept)
+}
+
+/// This desk is in the list of the Space it moved to: nothing moves it again.
+pub fn moved(log: &Log, space: &Space) -> Result<(), String> {
+    let _guard = WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    match stored(log)? {
+        Some(here) if here.id == space.id => save(log, &here),
+        _ => Err("This desk’s Space changed. Check it again.".into()),
+    }
 }
 
 /// Only the confirmed link exchange may adopt a peer's identity. Reconnecting

@@ -359,6 +359,28 @@ pub enum Command {
         #[ts(optional)]
         ack: Option<String>,
     },
+    /// Which computers from before Spaces come into this desk's Space `id`:
+    /// exactly `desks`, each once it is updated and reached. Also confirms
+    /// the Space an update made.
+    #[serde(rename = "spaces.bring")]
+    SpacesBring { id: String, desks: Vec<SpaceBring> },
+    /// Asked of a computer over the owner seat from before Spaces, by the
+    /// desktop bringing it in.
+    #[serde(rename = "spaces.join")]
+    SpacesJoin {
+        #[serde(flatten)]
+        from: SpaceAsk,
+        generation: u32,
+    },
+    /// The person's answer, on this desktop, to a desktop's ask to join its
+    /// Space.
+    #[serde(rename = "spaces.answer")]
+    SpacesAnswer {
+        #[serde(flatten)]
+        desk: DeskRef,
+        id: String,
+        yes: bool,
+    },
     #[serde(rename = "spaces.releaseStarter")]
     SpacesReleaseStarter { id: String, key: String },
     /// Name the Space on this desk. Naming a private desk starts a new Space.

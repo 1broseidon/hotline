@@ -686,7 +686,7 @@ describe("Inviting from Settings › Devices", () => {
 		expect(text()).toContain("Same code there? 482 913");
 		await click("Confirm");
 		expect(calls.filter(({ cmd }) => cmd === "remote.confirm")).toEqual([{ cmd: "remote.confirm", params: { id: "invitation-test", yes: true } }]);
-		expect(text()).toContain("Desktop paired");
+		expect(text()).toContain("Computer paired");
 		expect(text()).not.toContain("482 913");
 	});
 

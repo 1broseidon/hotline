@@ -223,7 +223,10 @@ function stopListSubscription() {
 function startListFallback() {
 	if (listTimer === null) {
 		void readMembers();
-		listTimer = setInterval(() => void readMembers(), LIST_EVERY_MS);
+		listTimer = setInterval(() => {
+			void readMembers();
+			for (const listener of pushListeners) listener();
+		}, LIST_EVERY_MS);
 	}
 }
 
@@ -378,7 +381,9 @@ function watchList(listener: () => void) {
 
 /**
  * Runs `listener` whenever the local desk pushes a `spaceMembers` snapshot,
- * keeping the single shared subscription alive without polling.
+ * on the single shared subscription. A desk that had no member list when this
+ * window opened does not offer that one, as one just updated from 0.52 does
+ * not: there it runs each time the list is asked for instead.
  */
 export function onSpaceMembersPush(listener: () => void): () => void {
 	pushListeners.add(listener);

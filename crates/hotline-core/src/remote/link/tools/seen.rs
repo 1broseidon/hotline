@@ -382,34 +382,36 @@ impl Remote {
             .insert(persona.to_owned(), entries);
     }
 
+    /// Whether `persona` is granted other servers now than `had`, what its
+    /// start was given.
+    fn grants_moved(&self, persona: &str, had: &[Entry]) -> bool {
+        let policy = self.agents().ok().and_then(|agents| {
+            crate::room::roster(&agents.log)
+                .into_iter()
+                .find(|p| p.id == persona)
+                .map(|p| p.mcp_policy)
+        });
+        policy
+            .map(|policy| filter_entries(self.granted_here(persona), &policy))
+            .unwrap_or_default()
+            != had
+    }
+
     /// A teammate whose start was given other servers than it is granted
     /// now is restarted, so its agent lists tools again. A host gone
-    /// offline is still granted, and restarts nobody.
-    fn restart_moved(&self) {
+    /// offline is still granted, and restarts nobody. Nor is a teammate
+    /// restarted twice: the change that moved its grants may be restarting
+    /// it already, so its turn at the start gate looks at what its newest
+    /// start was given.
+    pub(in crate::remote) fn restart_moved(self: &Arc<Self>) {
         let started: Vec<(String, Vec<Entry>)> = lock(&self.shares.seen.watch)
             .started
             .iter()
             .map(|(persona, had)| (persona.clone(), had.clone()))
             .collect();
-        let roster: HashMap<String, crate::contract::McpPolicy> = self
-            .agents()
-            .ok()
-            .map(|a| {
-                crate::room::roster(&a.log)
-                    .into_iter()
-                    .map(|p| (p.id, p.mcp_policy))
-                    .collect()
-            })
-            .unwrap_or_default();
         let moved: Vec<String> = started
             .into_iter()
-            .filter(|(persona, had)| {
-                let current = roster
-                    .get(persona)
-                    .map(|policy| filter_entries(self.granted_here(persona), policy))
-                    .unwrap_or_default();
-                current != *had
-            })
+            .filter(|(persona, had)| self.grants_moved(persona, had))
             .map(|(persona, _)| persona)
             .collect();
         if moved.is_empty() {
@@ -422,9 +424,18 @@ impl Remote {
             // Its next start says what it was given; until then nothing
             // is owed, so a failed restart is not retried every tick.
             lock(&self.shares.seen.watch).started.remove(&persona);
-            let room = room.clone();
+            let (room, remote) = (room.clone(), self.clone());
             tokio::spawn(async move {
-                if let Err(e) = room.reattach_soon(&persona).await {
+                let still = || {
+                    let had = lock(&remote.shares.seen.watch)
+                        .started
+                        .get(&persona)
+                        .cloned();
+                    // A start since says what it was given; with none, the
+                    // restart is still owed.
+                    had.is_none_or(|had| remote.grants_moved(&persona, &had))
+                };
+                if let Err(e) = room.reattach_if(&persona, still).await {
                     eprintln!("[tools] {persona} did not restart for a shared server: {e}");
                 }
             });

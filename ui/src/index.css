@@ -3308,6 +3308,11 @@
 		justify-content: space-between;
 		padding-right: 8px;
 	}
+	/* One key and nothing to go back to: on the panel's right edge. */
+	.wz-nav-end {
+		justify-content: flex-end;
+		padding-right: 0;
+	}
 	/* Back's words on the rows' text edge. */
 	.wz-nav > .btn-quiet:first-child {
 		margin-left: -2px;
@@ -3317,6 +3322,15 @@
 	}
 	.wz-nav[data-flush] > .btn-quiet:first-child {
 		margin-left: -10px;
+	}
+	/* The computers to bring along: Settings' own rows, on a page with no pane around them. */
+	.wz-bring {
+		text-align: left;
+	}
+	.wz-notice {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
 	}
 	/* A server of the person's own: the quieter way in, at the window's foot. */
 	.wz-aside {
@@ -5961,21 +5975,20 @@
 	.slider-row > .menu-slider {
 		grid-column: 1 / -1;
 	}
-	/* The stops stand an equal step apart, a whole number of pixels each,
-	 * between the content edges inset by --inset (half the wider end name,
-	 * measured in ModelPicker.tsx); --lead is the first stop's x. The knob's
-	 * centre runs from 8px into the range to 8px from its end, so the range
-	 * reaches 8px past the first and last stops, and each name's centre is
-	 * its stop's x. */
 	.effort-slider {
-		--travel: round(down, calc(100% - 16px - 2 * var(--inset)), calc(var(--last) * 1px));
-		--lead: calc(8px + var(--inset) + round(down, calc((100% - 16px - 2 * var(--inset) - var(--travel)) / 2), 1px));
 		display: flex;
 		flex-direction: column;
 	}
+	/* The names stand between the content edges. The knob's centre runs from
+	 * 8px into the range to 8px from its end, so the range reaches 8px past
+	 * the first and last names' middles, --lead and --tail in from the row's
+	 * ends, and the knob is moved by --shift from the range's own stop onto
+	 * its name's middle (measured in ModelPicker.tsx). */
 	.effort-slider > .menu-slider {
-		width: calc(var(--travel) + 16px);
-		margin-left: calc(var(--lead) - 8px);
+		margin: 0 var(--tail, 8px) 0 var(--lead, 8px);
+	}
+	.effort-slider > .menu-slider::-webkit-slider-thumb {
+		translate: var(--shift, 0) 0;
 	}
 	.effort-slider[data-busy] {
 		opacity: 0.55;
@@ -6014,27 +6027,18 @@
 		outline-offset: 2px;
 	}
 	.effort-stops {
-		position: relative;
-		width: var(--travel);
-		height: var(--text-sm--line-height);
-		margin: 4px 0 0 var(--lead);
+		display: flex;
+		justify-content: space-between;
+		margin: 4px 8px 0;
 	}
 	.effort-stops button {
-		position: absolute;
-		top: 0;
-		left: calc(var(--i) / var(--last) * 100%);
-		translate: -50% 0;
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
 		white-space: nowrap;
 		text-align: center;
 		color: var(--ink-3);
 	}
-	/* A name that would run into another where the pane is narrow (namedStops). */
-	.effort-stops button[data-unnamed] {
-		visibility: hidden;
-	}
-	/* Each name as wide as it is in use, so choosing one moves no stop's centre and no end's inset. */
+	/* Each name as wide as it is in use, so choosing one moves none of them. */
 	.effort-stops button::after {
 		content: attr(data-name);
 		display: block;
@@ -6632,6 +6636,24 @@
 	}
 	.wz-others[data-under] .wz-others-foot {
 		box-shadow: inset 0 var(--hairline) 0 var(--line);
+	}
+	/* A question, so narrower than a list, its words on the title's edge. */
+	.join-ask {
+		width: min(480px, calc(100% - 32px));
+	}
+	.join-ask-words {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 8px 8px 12px;
+	}
+	.join-ask-words > p {
+		margin: 0;
+	}
+	.join-ask-words > p + p {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
 	}
 	/* The docs link on the names' text edge, Done at the right. */
 	.wz-others-docs {

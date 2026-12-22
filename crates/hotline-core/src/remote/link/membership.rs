@@ -38,8 +38,10 @@ const LIST_FRAME_BYTES: usize = 256 * 1024;
 /// How many frames of records one channel may have merged in a minute. A
 /// whole list is a few frames, and it is sent only when it grew.
 const MERGES_A_MINUTE: usize = 12;
-/// The most records one frame, or one joining, may carry: what a list holds.
-const RECORDS_MOST: usize = list::RECORDS_MAX + list::REMOVALS_MAX;
+/// The most records one frame, or one joining, may carry: what a list has
+/// room for.
+const RECORDS_MOST: usize =
+    list::RECORDS_MAX + list::REMOVALS_MAX + list::SPACE_SETTING_RECORDS_MAX;
 /// The most addresses kept of what one member says of another.
 const ADDRESSES_MOST: usize = 4;
 /// The most of a refusal that is removal records: the whole refusal is one
@@ -135,6 +137,7 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
     pairing: bool,
     confirmed: bool,
     speaks_members_v2: bool,
+    asked_by: Option<&str>,
     ended: &CancellationToken,
 ) -> Result<Option<String>, String> {
     let mine = remote.standing(
@@ -178,6 +181,7 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let auto_promote = auto_promote_proof.is_some();
     let lower = remote.status_desktop_id().as_str() < desk_id;
+    let window = theirs.window.as_deref();
     let root = match role(&mine, &theirs, lower, auto_promote) {
         // Two roots for one Space id are two Spaces, and are never merged.
         Role::Conflict if pairing => return Err(linked::DIFFERENT_SPACES.into()),
@@ -208,14 +212,15 @@ pub(super) async fn settle<S: AsyncRead + AsyncWrite + Unpin>(
                     pairing,
                     ended,
                     auto_promote_proof.as_ref(),
+                    asked_by,
+                    window,
                 )
                 .await?
         }
     };
-    // Both are members under one root, however they came to be: the older
-    // pairing of that desk's window here is the member's from now on.
-    if let (Some(_), Some(window)) = (&root, &theirs.window) {
-        remote.tie_window(key, window)?;
+    // Both are members under one root, however they came to be.
+    if root.is_some() {
+        remote.tie_pairing(key, asked_by, window)?;
     }
     Ok(root)
 }
@@ -228,7 +233,10 @@ struct Join {
 }
 
 /// The records in an order a desk can take them a frame at a time: each
-/// after the admission its signer signed it under, cut into frames.
+/// after the admission its signer signed it under, and settings after
+/// everything else, cut into frames. A desk merges each frame as it comes,
+/// and which of a desk's changes to a setting it keeps depends on that
+/// desk's removals, so those are held first.
 fn in_frames(records: Vec<SpaceMemberRecord>) -> Vec<Vec<SpaceMemberRecord>> {
     let mut waiting: Vec<(Option<String>, SpaceMemberRecord)> = records
         .into_iter()
@@ -255,6 +263,7 @@ fn in_frames(records: Vec<SpaceMemberRecord>) -> Vec<Vec<SpaceMemberRecord>> {
         }
         waiting = later;
     }
+    ordered.sort_by_key(|record| record.record_type == SpaceMemberType::Setting);
     let mut frames = vec![Vec::new()];
     let mut size = 0;
     for record in ordered {
@@ -337,9 +346,18 @@ impl Remote {
         let Some(key) = record.key.as_deref() else {
             return record.admission.is_none();
         };
-        let Some((_, members, _)) = self.membership() else {
+        let Some((space, members, _)) = self.membership() else {
             return record.admission.is_none();
         };
+        // On its way here ([`linked::SpaceBinding::Moving`]) for longer than
+        // an ask is good for, though the list holds its desk: it was cut
+        // short before it was bound, and nothing else ends it.
+        if members.trusts(key).is_some()
+            && matches!(record.space, Some(linked::SpaceBinding::Moving { .. }))
+            && record.space_error(Some(&space)).is_some()
+        {
+            return false;
+        }
         match (members.trusts(key), record.admission.as_deref()) {
             (Some(member), Some(admission)) => {
                 member.admission == admission && member.subject.id == record.desk_id
@@ -361,14 +379,14 @@ impl Remote {
     /// door, in a dial, and when the list admits the desk again. That is
     /// how an end cut short, by a restart or a failure, is finished.
     pub(super) fn end_stale_link(self: &Arc<Self>, stale: &Record) {
-        let (Ok(Agents { room, .. }), Some(key)) = (self.agents(), stale.key.clone()) else {
+        let Ok(Agents { room, .. }) = self.agents() else {
             return;
         };
-        let (remote, room) = (self.clone(), room.clone());
+        let (remote, room, key) = (self.clone(), room.clone(), stale.key.clone());
         let (desk_id, admission) = (stale.desk_id.clone(), stale.admission.clone());
         tokio::spawn(async move {
             if let Err(error) = room
-                .unlinked_if_still(&desk_id, Some(&key), admission.as_deref())
+                .unlinked_if_still(&desk_id, key.as_deref(), admission.as_deref())
                 .await
             {
                 eprintln!(
@@ -381,11 +399,11 @@ impl Remote {
             else {
                 return;
             };
-            if let Some(desk) = members
-                .desks
-                .iter()
-                .find(|desk| desk.subject.id == desk_id && desk.subject.key != me)
-            {
+            // The same computer may have had another id before Spaces.
+            if let Some(desk) = members.desks.iter().find(|desk| {
+                desk.subject.key != me
+                    && (desk.subject.id == desk_id || key.as_ref() == Some(&desk.subject.key))
+            }) {
                 remote.link_admitted(desk, &space, &members, &links);
             }
         });
@@ -648,7 +666,7 @@ impl Remote {
         clippy::too_many_arguments,
         reason = "runs lock-free against pre-loaded Remote.state and keys while holding WRITE -> Remote.state -> RECORDS"
     )]
-    fn recheck_join_or_admit(
+    pub(in crate::remote) fn recheck_join_or_admit(
         &self,
         saved: &Saved,
         noise_keys: &([u8; 32], [u8; 32]),
@@ -667,6 +685,14 @@ impl Remote {
         let current = crate::spaces::stored(log)?;
         let record = linked::record(log, desk_id).ok_or(linked::RELINK)?;
         if record.key.as_deref() != Some(key) || current.as_ref().is_none_or(|s| s.id != space.id) {
+            return Err(linked::RELINK.into());
+        }
+        // A desk that was asked in joins only while that ask still stands:
+        // the pairing it came over may have ended since this desk moved.
+        if let Some(linked::SpaceBinding::Moving { window, .. }) = &record.space
+            && (record.space_error(current.as_ref()).is_some()
+                || !crate::remote::coming::asker_stands(saved, window, key))
+        {
             return Err(linked::RELINK.into());
         }
         if !pairing {
@@ -757,6 +783,15 @@ impl Remote {
         }
         // A record names no address, and a name is plain text.
         subject.reach = None;
+        // A kind is a grant, and here the person gave it before the desk was
+        // reached: it may turn out to be less than they were shown, never more.
+        if subject.kind == Some(SpaceMemberKind::Desktop)
+            && crate::coming::coming(&self.agents()?.log, &space.id)
+                .iter()
+                .any(|one| one.desk.key == key && one.desk.kind != SpaceMemberKind::Desktop)
+        {
+            return Err("That desk is a desktop, and was chosen as a server.".into());
+        }
         subject.name = subject
             .name
             .map(|name| linked::plain(&name, 48))
@@ -836,6 +871,8 @@ impl Remote {
         pairing: bool,
         ended: &CancellationToken,
         auto_promote_proof: Option<&(Option<String>, Option<String>, bool)>,
+        asked_by: Option<&str>,
+        window: Option<&str>,
     ) -> Result<Option<String>, String> {
         self.keep_desk_id()?;
         let ask = Join {
@@ -900,9 +937,34 @@ impl Remote {
             change.settings = true;
             change.stored = true;
         }
-        send(channel, json!({"member": true})).await?;
+        // This desk is in the list whatever becomes of the channel, so all
+        // that goes with it is done before the other desk is told: one that
+        // hung up here would keep a place no pairing ends.
         self.members_changed(&change);
+        self.tie_pairing(key, asked_by, window)?;
+        if asked_by.is_some() {
+            crate::spaces::moved(&agents.log, space)?;
+        }
+        send(channel, json!({"member": true})).await?;
         Ok(Some(root))
+    }
+
+    /// The older pairing of a member's window here is the member's from now
+    /// on. Where that desk asked this one in, it is the pairing it asked
+    /// over, whatever it names now, so removing either ends both.
+    fn tie_pairing(
+        &self,
+        key: &str,
+        asked_by: Option<&str>,
+        window: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(window) = asked_by.or(window) {
+            self.tie_window(key, window)?;
+        }
+        if let Some(window) = asked_by {
+            self.refuse_member_unless_paired(key, window)?;
+        }
+        Ok(())
     }
 
     /// Keeps a link record for a desk member of this desk's Space: bound to
@@ -918,13 +980,35 @@ impl Remote {
         }
         let records = linked::records(log);
         if let Some(record) = records.iter().find(|record| record.desk_id == *id) {
-            return if record.key.as_ref() != Some(key) {
+            // A link from before Spaces, or one this desk meant to move over
+            // and did not, opens nothing. The list's word replaces it.
+            let unbound = match &record.space {
+                None => true,
+                Some(linked::SpaceBinding::Moving { .. }) => {
+                    record.space_error(Some(space)).is_some()
+                }
+                _ => false,
+            };
+            // The desk that dialled an old link kept no key on it, and dialled
+            // the one it is paired with.
+            let same = match &record.key {
+                Some(kept) => kept == key,
+                None => relay::paired(&self.root)
+                    .iter()
+                    .any(|desk| desk.desk_id == *id && desk.desk_key == *key),
+            };
+            return if unbound && same {
+                Err(EARLIER_ADMISSION.into())
+            } else if record.key.as_ref() != Some(key) {
                 Err(linked::UNLINK_FIRST.into())
             } else if self.bound_to_admission(record) {
                 Ok(false)
             } else {
                 Err(EARLIER_ADMISSION.into())
             };
+        }
+        if !linked::from_before_spaces(log, key).is_empty() {
+            return Err(EARLIER_ADMISSION.into());
         }
         if linked::key_elsewhere(log, id, key) {
             return Err(linked::UNLINK_FIRST.into());
@@ -1088,7 +1172,7 @@ impl Remote {
     }
 
     /// Links with a desk the list admits, and dials it.
-    fn link_admitted(
+    pub(super) fn link_admitted(
         self: &Arc<Self>,
         desk: &Member,
         space: &Space,
@@ -1098,7 +1182,11 @@ impl Remote {
         let id = &desk.subject.id;
         match self.link_member(desk, space) {
             Err(error) if error == EARLIER_ADMISSION => {
-                if let Some(stale) = self.agents().ok().and_then(|a| linked::record(&a.log, id)) {
+                let stale = self.agents().ok().and_then(|Agents { log, .. }| {
+                    linked::record(log, id)
+                        .or_else(|| linked::from_before_spaces(log, &desk.subject.key).pop())
+                });
+                if let Some(stale) = stale {
                     self.end_stale_link(&stale);
                 }
             }
@@ -1431,6 +1519,34 @@ mod tests {
             confirmed: false,
             window_proof: None,
         }
+    }
+
+    /// A list too long for one frame is merged a frame at a time, and a
+    /// setting is judged by the removals held when it arrives: a removed
+    /// desk's kept change that came before its removal would give way to a
+    /// later one of that desk's, so every setting comes after all the rest.
+    #[test]
+    fn a_long_list_sends_its_settings_after_every_removal() {
+        let record = |record_type: &str, index: usize, pad: usize| -> SpaceMemberRecord {
+            serde_json::from_value(json!({
+                "v": 1, "space": "home", "type": record_type, "signer": "studio",
+                "subject": {"id": format!("{record_type}-{index}"), "key": ""},
+                "seq": index, "ts": 1, "sig": "", "ext": {"pad": "x".repeat(pad)},
+            }))
+            .unwrap()
+        };
+        let mut records = vec![record("setting", 0, 0), record("setting", 1, 0)];
+        records.extend((0..60).map(|index| record("remove", index, 7_000)));
+        records.push(record("setting", 2, 0));
+        let frames = in_frames(records);
+        assert!(frames.len() > 1, "the list spans frames");
+        let settings: Vec<bool> = frames
+            .concat()
+            .iter()
+            .map(|record| record.record_type == SpaceMemberType::Setting)
+            .collect();
+        assert_eq!(settings.len(), 63);
+        assert!(settings.is_sorted(), "{settings:?}");
     }
 
     #[test]
@@ -1851,6 +1967,8 @@ mod tests {
                     false,
                     &ended,
                     Some(&proof_arg),
+                    None,
+                    None,
                 )
                 .await
             }
@@ -2205,6 +2323,94 @@ mod tests {
         .unwrap();
     }
 
+    /// The other desk hangs up the moment this one has joined, and its
+    /// person here revokes the pairing it asked over some time later: that
+    /// still ends its place, as it does after a join that ran to its end.
+    #[tokio::test]
+    async fn a_desk_that_hangs_up_as_this_one_joins_is_still_held_to_its_pairing() {
+        let p = setup_auto_promote_pair(false);
+        // As the update from 0.52 left it: alone in a Space of its own.
+        let from = Space {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "Peer".into(),
+        };
+        p.desk_b
+            .log
+            .append(
+                &crate::log::StreamId::Room,
+                &json!({"id": "desk_space", "kind": "desk_space", "space": from, "source": "upgrade", "ts": 1}),
+            )
+            .unwrap();
+        save_bound_link(&p.desk_b.log, &p.host_id, &p.host_key, &p.space.id);
+        linked::update(&p.desk_b.log, &p.host_id, |record| {
+            record.space = Some(linked::SpaceBinding::Moving {
+                from: Some(from.id.clone()),
+                into: p.space.id.clone(),
+                window: p.window_pub.clone(),
+                asked: crate::remote::now(),
+            });
+            true
+        })
+        .unwrap();
+        let ended = CancellationToken::new();
+        p.peer
+            .move_over(
+                &p.host_id,
+                &p.host_key,
+                &p.window_pub,
+                Some(&p.space),
+                &ended,
+            )
+            .unwrap();
+        assert_eq!(
+            crate::spaces::setup(&p.desk_b.log, None, None).unwrap()["upgraded"],
+            true
+        );
+        let members = p.host.found_members().unwrap();
+        p.host
+            .admit_member(p.peer.member_subject().unwrap())
+            .unwrap();
+        let records = p.host.list().unwrap().records();
+        let snap = p.host.ensure_snapshot().unwrap().unwrap();
+
+        let (mut client_ch, mut server_ch) = channel_pair().await;
+        let hangs_up = async {
+            read(&mut server_ch, FRAME_MAX).await.unwrap();
+            let admitted = json!({"root": members.root(), "records": records, "more": false, "snapshot": snap});
+            send(&mut server_ch, json!({"admitted": admitted}))
+                .await
+                .unwrap();
+            drop(server_ch);
+        };
+        let joins = p.peer.join_over(
+            &mut client_ch,
+            &p.host_id,
+            &p.host_key,
+            &p.space,
+            true,
+            &ended,
+            None,
+            Some(&p.window_pub),
+            None,
+        );
+        let (joined, ()) = tokio::join!(joins, hangs_up);
+        assert!(joined.is_err(), "nobody was left to tell");
+        assert!(p.peer.member(&p.host_key).is_some(), "and it joined");
+        assert_eq!(
+            crate::spaces::setup(&p.desk_b.log, None, None).unwrap()["upgraded"],
+            false,
+            "its person is not asked about a Space it already moved from"
+        );
+
+        p.peer.revoke("g-owner").unwrap();
+        assert!(
+            lock(&p.peer.state)
+                .saved
+                .space_phone_revoked
+                .contains(&p.host_key)
+        );
+    }
+
     #[tokio::test]
     async fn join_over_refuses_commit_on_grant_revocation_only_mid_flight() {
         let p = setup_auto_promote_pair(false);
@@ -2235,6 +2441,8 @@ mod tests {
                     false,
                     &ended,
                     Some(&proof_arg),
+                    None,
+                    None,
                 )
                 .await
             }

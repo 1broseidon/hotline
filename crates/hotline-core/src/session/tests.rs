@@ -729,6 +729,11 @@ impl Fake {
         lock(&self.mcps).last().cloned().unwrap_or_default()
     }
 
+    /// What [`Self::latest_mcps`] answers, of every agent in order.
+    pub(crate) fn every_mcps(&self) -> Vec<Vec<crate::mcp::McpServer>> {
+        lock(&self.mcps).clone()
+    }
+
     /// Each teammate view an agent was built for, in order.
     pub(super) fn views(&self) -> Vec<Persona> {
         lock(&self.views).clone()

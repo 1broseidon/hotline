@@ -360,12 +360,14 @@ async fn serve(
                 // Said to the shell only when it moved: each saying is a new
                 // list for the window, and its Desks rows drawn again.
                 let now = *remote.state.borrow_and_update();
+                // Its version is read before the desk is said to be open, and
+                // taken whole each time: a window that closed on an old desk
+                // and opened on the updated one sees no change to report.
+                if now == State::Open {
+                    let old = *remote.outdated.borrow();
+                    outdated.send_if_modified(|shown| std::mem::replace(shown, old) != old);
+                }
                 state.send_if_modified(|shown| std::mem::replace(shown, now) != now);
-            }
-            changed = remote.outdated.changed() => {
-                if changed.is_err() { break; }
-                let now = *remote.outdated.borrow_and_update();
-                outdated.send_if_modified(|shown| std::mem::replace(shown, now) != now);
             }
             changed = remote.discovery.changed() => {
                 if changed.is_err() { break; }

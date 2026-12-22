@@ -38,6 +38,13 @@ pub struct PairedDesk {
     pub relay_declined: bool,
 }
 
+impl PairedDesk {
+    /// Whether this is the desk `desk_id` under `key`: neither alone is.
+    pub(super) fn is(&self, desk_id: &str, key: &str) -> bool {
+        self.desk_id == desk_id && self.desk_key == key
+    }
+}
+
 /// The relay server as the sealed dialer reaches it: its own address, then its
 /// public one. A relay is not reached through another relay.
 impl From<&PairedRelay> for PairedDesk {

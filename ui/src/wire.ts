@@ -34,6 +34,8 @@ import type {
 	DeskDiscovery,
 	DeskLink,
 	Space,
+	SpaceAsk,
+	SpaceComing,
 	SpaceMembersAnswer,
 	SpaceRemoval,
 	EffortChoices,
@@ -167,7 +169,12 @@ type Results = {
 	/** The desks this one is linked with (ADR 0003), and how each link is doing. */
 	"spaces.status": Space | null;
 	"spaces.move": HomePlan | HomeStatus | string;
-	"spaces.setup": { space: Space | null; upgraded: boolean };
+	/** This desk's Space, the computers still on their way into it, and the desktops asking this one into theirs. */
+	"spaces.setup": { space: Space | null; upgraded: boolean; coming: SpaceComing[]; asks: SpaceAsk[] };
+	"spaces.bring": null;
+	"spaces.answer": null;
+	/** One desktop's desk to another's, never sent by a window. */
+	"spaces.join": string;
 	"spaces.releaseStarter": null;
 	"spaces.rename": Space;
 	"spaces.leave": null;

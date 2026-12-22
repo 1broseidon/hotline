@@ -1318,6 +1318,7 @@ mod fixture;
 mod home;
 mod project;
 mod tools;
+mod upgrade;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_server_switches_only_on_review_then_joins_over_the_owner_link() {

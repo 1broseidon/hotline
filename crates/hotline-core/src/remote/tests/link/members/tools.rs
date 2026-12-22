@@ -59,16 +59,27 @@ impl Trial {
     async fn with(mcp: PolicyMode) -> Self {
         let scratch = tempfile::tempdir().unwrap();
         let calls = scratch.path().join("calls");
-        let studio = desk("ada", "Ada").await;
+        let search = json!({
+            "id": "search", "name": "Search",
+            "command": crate::test_support::echo_command(), "args": [],
+            "env": {"HOTLINE_ECHO_RECORD": calls, "HOTLINE_ECHO_SECRET": SECRET},
+        });
+        Self::of(desk("ada", "Ada").await, search, mcp, scratch).await
+    }
+
+    /// The trial with `search` as the server `studio` runs.
+    async fn of(
+        studio: Linked,
+        search: Value,
+        mcp: PolicyMode,
+        scratch: tempfile::TempDir,
+    ) -> Self {
+        let calls = scratch.path().join("calls");
         studio
             .log
             .append(
                 &StreamId::Room,
-                &json!({"kind": "setting", "id": "mcpServers", "value": [{
-                    "id": "search", "name": "Search",
-                    "command": crate::test_support::echo_command(), "args": [],
-                    "env": {"HOTLINE_ECHO_RECORD": calls, "HOTLINE_ECHO_SECRET": SECRET},
-                }]}),
+                &json!({"kind": "setting", "id": "mcpServers", "value": [search]}),
             )
             .unwrap();
         let powerhouse = server("bob", "Bob").await;
@@ -650,6 +661,232 @@ async fn space_mcp_v2_enforces_peer_capability_and_selected_local_policy() {
         policy_id
     );
     door.cancel().await.unwrap();
+}
+
+/// A change to a teammate's servers restarts it, and the look at what moved
+/// may have queued a restart for the same change behind that one. The queued
+/// one finds the teammate up to date and leaves it be, so what it has begun
+/// since is not cut off. One thread, so the look is always the second.
+#[tokio::test]
+async fn a_teammate_already_restarted_for_a_change_is_not_restarted_again() {
+    let t = Trial::with(PolicyMode::Some).await;
+    let shared = t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+    t.beastie.room.start("cleo").await.unwrap();
+    let policy_id = Trial::view(&t.beastie)
+        .await
+        .shared
+        .into_iter()
+        .find(|s| s.id == shared)
+        .and_then(|s| s.policy_id)
+        .unwrap();
+    let mut cleo = crate::room::roster(&t.beastie.log)
+        .into_iter()
+        .find(|p| p.id == "cleo")
+        .unwrap();
+    cleo.mcp_policy.server_ids = vec![policy_id];
+    crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
+    t.beastie.remote.restart_moved();
+    t.beastie.room.reattach("cleo").await.unwrap();
+    let door = t.door().await;
+    // Time for the queued restart to have its turn.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(said(&shout(&door, "once").await), "ONCE");
+    door.cancel().await.unwrap();
+}
+
+/// A side thread, a job or a call starts an agent of its own, with the
+/// grants of that moment. That says nothing of the teammate's main agent,
+/// which is still owed its restart for a change made before the thread.
+#[tokio::test]
+async fn a_side_threads_start_does_not_stand_for_the_teammates_own() {
+    let t = Trial::with(PolicyMode::Some).await;
+    let shared = t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+    t.beastie.room.start("cleo").await.unwrap();
+    let mut cleo = crate::room::roster(&t.beastie.log)
+        .into_iter()
+        .find(|p| p.id == "cleo")
+        .unwrap();
+    cleo.mcp_policy.server_ids = vec![
+        Trial::view(&t.beastie)
+            .await
+            .shared
+            .into_iter()
+            .find(|s| s.id == shared)
+            .and_then(|s| s.policy_id)
+            .unwrap(),
+    ];
+    crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
+    let has_search = |servers: &[crate::mcp::McpServer]| servers.iter().any(|s| s.name == "Search");
+    assert!(!has_search(&t.cleo.latest_mcps()));
+    t.beastie
+        .room
+        .start_side("cleo", "Look this up")
+        .await
+        .unwrap();
+    until("the side thread's agent has Search", || {
+        has_search(&t.cleo.latest_mcps())
+    })
+    .await;
+    let agents = t.cleo.every_mcps().len();
+    t.beastie.remote.restart_moved();
+    until("Cleo's own agent is started again, with Search", || {
+        let every = t.cleo.every_mcps();
+        every.len() > agents && has_search(every.last().unwrap())
+    })
+    .await;
+}
+
+/// A teammate switched to no MCP servers is restarted by that switch, and
+/// its start without any is what the next look compares: it is not
+/// restarted once more for servers an earlier start had.
+#[tokio::test]
+async fn a_teammate_switched_to_no_servers_is_restarted_once() {
+    let t = Trial::new().await;
+    t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+    t.beastie.room.start("cleo").await.unwrap();
+    let mut cleo = crate::room::roster(&t.beastie.log)
+        .into_iter()
+        .find(|p| p.id == "cleo")
+        .unwrap();
+    cleo.mcp_policy.mode = PolicyMode::None;
+    crate::room::append_persona(&t.beastie.log, &cleo).unwrap();
+    t.beastie.room.reattach("cleo").await.unwrap();
+    assert!(t.cleo.latest_mcps().iter().all(|s| s.name != "Search"));
+    let starts = t.cleo.every_mcps().len();
+    t.beastie.remote.restart_moved();
+    // Time for a restart to have its turn.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(t.cleo.every_mcps().len(), starts);
+}
+
+/// A server on the web: what it was last asked with, how many calls it ran,
+/// and two tools, one a link carries and one whose name it does not.
+#[derive(Clone, Default)]
+struct Web {
+    asked_with: Arc<Mutex<Option<String>>>,
+    ran: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl rmcp::handler::server::ServerHandler for Web {
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        rmcp::model::ServerConfig::new(
+            rmcp::model::ServerCapabilities::builder()
+                .enable_tools()
+                .build(),
+        )
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        let schema = Arc::new(json!({"type": "object"}).as_object().unwrap().clone());
+        Ok(rmcp::model::ListToolsResult::with_all_items(
+            ["notes.search", "shout"]
+                .map(|name| rmcp::model::Tool::new(name, "A tool.", schema.clone()))
+                .to_vec(),
+        ))
+    }
+
+    async fn call_tool(
+        &self,
+        _request: CallToolRequestParams,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        self.ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(
+            rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("done")])
+                .into(),
+        )
+    }
+}
+
+impl Web {
+    /// Serves on a loopback port until the test ends, and answers its address.
+    async fn listen(&self) -> String {
+        use rmcp::transport::streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+        };
+        let (web, asked_with) = (self.clone(), self.asked_with.clone());
+        let service: StreamableHttpService<Web, LocalSessionManager> = StreamableHttpService::new(
+            move || Ok(web.clone()),
+            Arc::default(),
+            StreamableHttpServerConfig::default(),
+        );
+        let router =
+            axum::Router::new()
+                .nest_service("/mcp", service)
+                .layer(axum::middleware::from_fn(
+                    move |request: axum::extract::Request, next: axum::middleware::Next| {
+                        if let Some(with) = request.headers().get("authorization") {
+                            *lock(&asked_with) = with.to_str().ok().map(str::to_owned);
+                        }
+                        next.run(request)
+                    },
+                ));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        url
+    }
+}
+
+/// A desk that shares a server on the web asks it with the token it holds
+/// now: one replaced is not used again for another desk's teammate, and one
+/// removed ends the calls. A tool a link cannot carry is left out, and the
+/// server's others are offered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shared_web_server_is_asked_with_the_token_its_desk_holds_now() {
+    let web = Web::default();
+    let url = web.listen().await;
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let log = Log::open(root.path());
+    let mut ada = persona("ada");
+    ada.name = "Ada".into();
+    enrol(&log, &ada);
+    let vault = Arc::new(
+        crate::vault::Vault::open_with_store(root.path(), log.clone(), store.clone()).unwrap(),
+    );
+    vault.set_mcp_secret("search", &url, "first").unwrap();
+    let model = Fake::new(answers("Ada"));
+    let studio = open_over(root, store, loopback(), model, log, Some(vault.clone())).await;
+    let search = json!({"id": "search", "name": "Search", "type": "http", "url": url,
+        "auth": {"mode": "bearer"}});
+    let t = Trial::of(
+        studio,
+        search,
+        PolicyMode::All,
+        tempfile::tempdir().unwrap(),
+    )
+    .await;
+    t.share_with_cleo().await;
+    Trial::until_heard(&t.beastie, Some("cleo")).await;
+    t.beastie.room.start("cleo").await.unwrap();
+    let door = t.door().await;
+    let tools = door.list_all_tools().await.unwrap();
+    assert_eq!(
+        tools.iter().map(|t| t.name.as_ref()).collect::<Vec<_>>(),
+        ["shout"]
+    );
+    assert_eq!(said(&shout(&door, "one").await), "done");
+    assert_eq!(lock(&web.asked_with).as_deref(), Some("Bearer first"));
+
+    vault.set_mcp_secret("search", &url, "second").unwrap();
+    assert_eq!(said(&shout(&door, "two").await), "done");
+    assert_eq!(lock(&web.asked_with).as_deref(), Some("Bearer second"));
+
+    vault.clear_mcp_oauth("search").unwrap();
+    let answer = shout(&door, "three").await;
+    assert_eq!(answer.is_error, Some(true), "{answer:?}");
+    let ran = web.ran.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(ran, 2, "nothing runs with a removed token");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

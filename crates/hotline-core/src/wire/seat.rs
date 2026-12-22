@@ -97,7 +97,17 @@ impl Seat {
             Command::SpacesMove { .. } => {
                 return matches!(self, Seat::Desk | Seat::DesktopOwner | Seat::PhoneOwner);
             }
-            Command::SpacesSetup { .. } => return self == Seat::Desk,
+            // Which computers come into the Space, and whether this one goes
+            // into another's, is said by the person at this desk alone.
+            Command::SpacesSetup { .. }
+            | Command::SpacesBring { .. }
+            | Command::SpacesAnswer { .. } => return self == Seat::Desk,
+            // Asked by a desktop over the pairing it holds here. One made
+            // before kinds may ask it too: it is how the computers of a
+            // person who had no Spaces come together (`remote/coming.rs`).
+            Command::SpacesJoin { .. } => {
+                return matches!(self, Seat::Owner | Seat::DesktopOwner);
+            }
             Command::SpacesReleaseStarter { .. } => return self == Seat::DesktopOwner,
             // The list is read by the desk, a member's desktop and the
             // person's phone: never a companion, nor a grant from before

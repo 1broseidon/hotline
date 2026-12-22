@@ -117,6 +117,7 @@ async fn a_hold_an_interrupt_and_a_dropped_connection_each_end_the_callers_turn(
             .bind_connection(
                 rig.id.clone(),
                 "phone",
+                Arc::new(()),
                 socket.clone(),
                 CancellationToken::new(),
             )

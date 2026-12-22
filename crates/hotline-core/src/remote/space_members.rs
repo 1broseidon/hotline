@@ -688,6 +688,29 @@ impl Remote {
         Ok(())
     }
 
+    /// Refuses the member `key` a seat here where the pairing `window` it
+    /// asked this desk in over has ended: one ended in the moment between
+    /// this desk joining and [`Self::tie_window`] was not yet tied to it, so
+    /// ending it refused only that pairing. As [`Self::revoke`] leaves it.
+    pub(super) fn refuse_member_unless_paired(
+        &self,
+        key: &str,
+        window: &str,
+    ) -> Result<(), String> {
+        let mut s = lock(&self.state);
+        if super::coming::asker_stands(&s.saved, window, key) {
+            return Ok(());
+        }
+        if let Some(cancel) = s.devices.remove(&member_device(key)) {
+            cancel.cancel();
+        }
+        let mut saved = s.saved.clone();
+        saved.space_phone_revoked.insert(key.to_string());
+        let result = self.save(&saved);
+        s.saved = saved;
+        result
+    }
+
     /// Ends every link, with the cross-desk grants, held items, rosters and
     /// dial-back addresses it kept, then this desk's membership and its
     /// records of the Space `id`. Its teammates and their history stay.

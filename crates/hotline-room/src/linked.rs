@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 mod binding;
 pub use binding::{
     DIFFERENT_SPACES, RELINK, SpaceBinding, bind, choose_space, confirmed, confirmed_record,
+    move_space,
 };
 
 /// The room stream's kind for a link. Not `link`: thread markers are.
@@ -337,6 +338,16 @@ pub fn key_elsewhere(log: &Log, desk_id: &str, key: &str) -> bool {
     records(log)
         .iter()
         .any(|record| record.desk_id != desk_id && record.key.as_deref() == Some(key))
+}
+
+/// The links from before Spaces that hold `key`, under whatever id. A 0.52
+/// desktop whose person never turned on connections kept no id, and went by a
+/// new one each start, so a server can hold several of the one computer.
+pub fn from_before_spaces(log: &Log, key: &str) -> Vec<Record> {
+    records(log)
+        .into_iter()
+        .filter(|record| record.space.is_none() && record.key.as_deref() == Some(key))
+        .collect()
 }
 
 pub fn record(log: &Log, desk_id: &str) -> Option<Record> {
@@ -1426,6 +1437,43 @@ mod tests {
             assert_eq!(budget.spend(quiet), None);
         }
         assert!(budget.spend(quiet).is_some());
+    }
+
+    /// The key tells the computer. Neither its link of a Space nor another
+    /// computer's from before Spaces is among them.
+    #[test]
+    fn links_from_before_spaces_are_found_by_key_whatever_id_they_carry() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        let bound = SpaceBinding::Bound {
+            id: "space".into(),
+            key: "ours".into(),
+        };
+        for (desk_id, key, space) in [
+            ("one", Some("ours"), None),
+            ("two", Some("ours"), None),
+            ("other", Some("theirs"), None),
+            ("dialled", None, None),
+            ("bound", Some("ours"), Some(bound)),
+        ] {
+            let mut event = json!({
+                "id": format!("{KIND}:{desk_id}"), "kind": KIND, "ts": 1,
+                "deskId": desk_id, "name": desk_id, "dials": false, "teammates": [],
+            });
+            if let Some(key) = key {
+                event["key"] = json!(key);
+            }
+            if let Some(space) = space {
+                event["space"] = json!(space);
+            }
+            log.append(&StreamId::Room, &event).unwrap();
+        }
+        assert_eq!(records(&log).len(), 5);
+        let found: Vec<String> = from_before_spaces(&log, "ours")
+            .into_iter()
+            .map(|record| record.desk_id)
+            .collect();
+        assert_eq!(found, ["one", "two"]);
     }
 
     /// task-577: a served desk goes by its host name's first label, which

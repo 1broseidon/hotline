@@ -19,7 +19,7 @@ const { createRoot } = await import("react-dom/client");
 const { Settings } = await import("../src/components/Settings");
 const { LOCAL_DESK, replaceDesks, setActiveDesk } = await import("../src/desks");
 const { refreshSpaces } = await import("../src/spaces");
-const { Wire } = await import("../src/wire");
+const { Refused, Wire } = await import("../src/wire");
 await boot.teardown();
 
 const LOCAL = { id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "ws://gs-local", token: "t" };
@@ -35,7 +35,7 @@ let rooms: Record<string, Record<string, unknown>>;
 /** The desks whose hello says they keep the Space's settings. */
 let keeping: Set<string>;
 /** What a desk says when it refuses `settings.update`, if it does. */
-let refusal: string | null;
+let refusal: Error | null;
 let sent: { origin: string; cmd: string; params: Record<string, unknown> }[];
 
 type Self = { endpoint: { origin: string } };
@@ -67,7 +67,7 @@ beforeEach(async () => {
 			{ id: "hotline", name: "Hotline Agent", kind: "hotline", available: true },
 			{ id: "claude", name: "Claude Code", kind: "acp", available: true },
 		];
-		if (cmd === "settings.update" && refusal !== null) throw new Error(refusal);
+		if (cmd === "settings.update" && refusal !== null) throw refusal;
 		return [];
 	} as unknown as InstanceType<typeof Wire>["command"]);
 	replaceDesks([LOCAL, PI]);
@@ -147,12 +147,12 @@ describe("General", () => {
 	});
 
 	test("a change the desk may not make for the Space is said in its words; any other in ours", async () => {
-		refusal = "Change this on a desktop.";
+		refusal = new Refused("Change this on a desktop.", "rule");
 		await draw(<Settings section="general" />);
 		await type(container.querySelector<HTMLInputElement>("#setting-keep-days")!, "14");
 		expect(refusals()).toEqual(["Change this on a desktop."]);
 		expect(container.querySelector<HTMLInputElement>("#setting-keep-days")!.value).toBe("30");
-		refusal = "Hotline is not connected.";
+		refusal = new Error("Hotline is not connected.");
 		await type(nameField(), "Grace");
 		expect(refusals()).toEqual(["Couldn't save your name"]);
 	});
@@ -160,7 +160,7 @@ describe("General", () => {
 	test("through a server, a rule only a desktop changes is refused in the desk's words and each row keeps what is stored", async () => {
 		keeping = new Set([PI.origin]);
 		rooms[PI.origin] = { ...rooms[PI.origin], quietTurnsPerHour: 20, archiveAfterDays: 30 };
-		refusal = "Change this on a desktop.";
+		refusal = new Refused("Change this on a desktop.", "rule");
 		await draw(<Settings section="general" />);
 		expect(kept()).toBe("Kept in Dev Space");
 		const number = (id: string) => container.querySelector<HTMLInputElement>(id)!;

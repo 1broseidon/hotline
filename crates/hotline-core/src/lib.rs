@@ -30,7 +30,7 @@ mod hands;
 pub mod imagegen;
 pub(crate) mod keyproxy;
 pub(crate) mod link_preview;
-pub(crate) use hotline_room::{linked, members, spaces};
+pub(crate) use hotline_room::{coming, linked, members, spaces};
 pub use hotline_store::log;
 pub mod mcp;
 pub mod models;

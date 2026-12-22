@@ -8,6 +8,7 @@ import { Picker } from "../../ui/Menu";
 import { refused, type Refused } from "../../ui/Refusal";
 import { type Accent, ACCENTS, accentOf } from "../../accent";
 import { Swatches } from "../../ui/Swatches";
+import { Refused as WireRefused } from "../../wire";
 import { Group } from "./Group";
 import { SettingsPage } from "./Page";
 import { NumberField, Row } from "./Rows";
@@ -45,23 +46,9 @@ const GENERAL_KEYS = {
 
 export type GeneralKey = keyof typeof GENERAL_KEYS;
 
-/**
- * The sentences a desk refuses a Space's setting with as a rule, written to
- * be read as they are. The refusal carries no code to tell a rule from a
- * failure, so they are matched by their words; any other reads as ours.
- */
-const SPACE_REFUSALS: ReadonlySet<string> = new Set([
-	"Change this on a desktop.",
-	"Change this from a desktop of the Space or from your own phone.",
-	"Wait a moment, then try again.",
-	"This desk cannot change this Space.",
-	"This Space is full. Remove a desk or a device first.",
-]);
-
-/** A refusal of one of General's settings: the desk's own words when they are the Space's, otherwise ours. */
+/** A refusal of one of General's settings: the desk's own words when it is one of its rules, written to be read as they are, otherwise ours. */
 export function generalRefused(key: GeneralKey, error: unknown): Refused {
-	const said = error instanceof Error ? error.message : String(error);
-	return SPACE_REFUSALS.has(said) ? { message: said } : refused(GENERAL_KEYS[key], error);
+	return error instanceof WireRefused && error.code === "rule" ? { message: error.message } : refused(GENERAL_KEYS[key], error);
 }
 
 const CAN = "spaceSettings";

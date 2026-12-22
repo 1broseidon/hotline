@@ -161,7 +161,7 @@ export function AddDesk({ back, scope, onOpen, finish, onLinked, showOnce }: { b
 						<TextKey disabled={busy} onClick={() => void settleFound(false)}>Cancel</TextKey>
 						<PrimaryButton type="submit" disabled={disabled}>Confirm</PrimaryButton>
 					</Row>
-					<Footnote>Confirm only your own computer. Both desktops get full access to each other and the Space.</Footnote>
+					<Footnote>Confirm only your own computer. Both computers get full access to each other and the Space.</Footnote>
 					{codeProblem && <Refusal message={codeProblem} />}
 				</form>
 			</Group>}

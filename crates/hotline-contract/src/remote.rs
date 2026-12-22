@@ -304,6 +304,79 @@ pub struct SpaceSnapshot {
     pub sig: String,
 }
 
+/// How far a computer from before Spaces is on its way into this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum SpaceComingState {
+    /// It has not answered since it was chosen, or not lately.
+    Away,
+    /// It answered, and is on a version without this Space's rules.
+    Update,
+    /// Someone at that computer has yet to say yes.
+    Asked,
+    /// It says it is a desktop, which gets more than what was chosen.
+    AsDesktop,
+    /// It said yes and is joining.
+    Joining,
+    /// It is in a Space with other computers already.
+    Elsewhere,
+    /// It cannot join as things are, for the `problem` said beside this.
+    Refused,
+}
+
+/// A computer the person chose to bring into this Space, until it is in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceComing {
+    pub desk_id: String,
+    pub name: String,
+    pub key: String,
+    /// What it comes in as, which is what it is granted.
+    pub kind: SpaceMemberKind,
+    pub state: SpaceComingState,
+    /// Why it could not join, where it was refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub problem: Option<String>,
+    /// The version it last said it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+}
+
+/// A desktop asking this one to join its Space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceAsk {
+    pub desk_id: String,
+    pub name: String,
+    pub key: String,
+    pub space: Space,
+}
+
+/// A computer to bring in, and as what: a desktop or a server. The kind is
+/// the grant, so it is the person's to say.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SpaceBring {
+    #[serde(flatten)]
+    pub desk: DeskRef,
+    pub kind: SpaceMemberKind,
+}
+
+/// A desk by its id and its key together: neither alone names one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskRef {
+    pub desk_id: String,
+    pub key: String,
+}
+
 /// What `spaces.members` answers: the summary, and beside it the signed
 /// records it was folded from, so a phone can check them itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

@@ -160,15 +160,6 @@ impl Room {
         if self.held_after_restore() {
             return;
         }
-        // Nor by a period the Space decides until this desk's copy of it is
-        // the Space's, the period read after, from that copy.
-        if !crate::remote::space_settings::copy_ready(&self.log) {
-            return;
-        }
-        let Some(days) = room::archive_after_days(&self.log) else {
-            return;
-        };
-        let quiet_before = now - days * DAY_MS;
         for persona in room::roster(&self.log) {
             if self.held_for_move(&persona.id) {
                 continue;
@@ -177,7 +168,17 @@ impl Room {
                 let gate = self.policy_update_lock();
                 let _held = gate.lock().await;
                 // Looked at under the lock the archive is written under, so a
-                // change made meanwhile is seen.
+                // change made meanwhile is seen. The period too, for each
+                // teammate, since stopping the one before's computer can take
+                // a while: nor is anyone archived by a period the Space
+                // decides until this desk's copy of it is the Space's.
+                if !crate::remote::space_settings::copy_ready(&self.log) {
+                    return;
+                }
+                let Some(days) = room::archive_after_days(&self.log) else {
+                    return;
+                };
+                let quiet_before = now - days * DAY_MS;
                 let Ok(persona) = self.persona(&persona.id) else {
                     continue;
                 };

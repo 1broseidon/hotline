@@ -18,7 +18,9 @@ use crate::contract::{SpaceMemberSubject, SpaceMemberType, SpaceSetting};
 use crate::log::{Log, StreamId};
 use crate::members::{self as list, Members};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -37,6 +39,11 @@ pub(crate) const TOO_FAST: &str = "Wait a moment, then try again.";
 /// What a desk is told when its list does not take a change it signed for
 /// the Space: it is not one of the Space's desks any more, say.
 pub(crate) const NOT_THIS_SPACE: &str = "This desk cannot change this Space.";
+/// What a desk is told while the change it would have to outrank carries a
+/// counter its own clock has not reached: a change it signed now would be a
+/// record no desk takes.
+pub(crate) const AHEAD: &str =
+    "Another desk's change is ahead of this desk's clock. Try again in a few minutes.";
 
 /// Whether `error` is one of the rules a change to the Space's settings is
 /// refused by, rather than a failure: the window shows its sentence as it
@@ -47,6 +54,7 @@ pub(crate) fn is_rule(error: &str) -> bool {
         SPACE_OWNER_ONLY,
         TOO_FAST,
         NOT_THIS_SPACE,
+        AHEAD,
         list::FULL,
     ]
     .contains(&error)
@@ -94,9 +102,15 @@ tokio::task_local! {
     static WRITER: Writer;
 }
 
+/// Who this work runs for. Work that does not say is no one's and changes
+/// nothing of the Space, so a task that loses its writer loses its authority
+/// rather than gaining the desk's.
+fn writer() -> Writer {
+    WRITER.try_with(Clone::clone).unwrap_or(Writer::Seat(None))
+}
+
 /// Runs `work` as `writer`'s: what it changes of the Space is checked
-/// against that writer. Every command a seat from another device sends
-/// runs inside one.
+/// against that writer. Every command runs inside one.
 pub(crate) async fn as_writer<F: std::future::Future>(writer: Writer, work: F) -> F::Output {
     WRITER.scope(writer, work).await
 }
@@ -106,44 +120,16 @@ pub(crate) fn as_writer_now<R>(writer: Writer, work: impl FnOnce() -> R) -> R {
     WRITER.sync_scope(writer, work)
 }
 
-// The seat that started each live call and the device that owns it, so a
-// yes said on the call is checked as that seat's. A handful at a time; the
-// oldest go first.
-static CALLS: Mutex<Vec<(String, String, Writer)>> = Mutex::new(Vec::new());
-const CALLS_KEPT: usize = 32;
-
-/// What a start of a call another device owns is told.
-const OTHER_OWNER: &str = "Only the device that started this call can resume it.";
-
-/// Remembers `writer` as the seat that started the call `id`, which the
-/// device `owner` owns, once the call has taken that device as its owner.
-/// A call another device owns keeps its own seat.
-pub(crate) fn bind_call(id: &str, owner: &str, writer: Writer) -> Result<(), String> {
-    let mut calls = lock(&CALLS);
-    if calls
-        .iter()
-        .any(|(call, held, _)| call == id && held != owner)
-    {
-        return Err(OTHER_OWNER.into());
-    }
-    calls.retain(|(call, _, writer)| {
-        call != id && !matches!(writer, Writer::Seat(Some(phone)) if phone.cancel.is_cancelled())
-    });
-    if calls.len() >= CALLS_KEPT {
-        calls.remove(0);
-    }
-    calls.push((id.to_string(), owner.to_string(), writer));
-    Ok(())
-}
-
-/// The seat that started the call `id`. A call no seat was bound to, by
-/// this desk or another, is no one's: a yes said on it changes nothing of
-/// the Space.
-pub(crate) fn call_writer(id: &str) -> Writer {
-    lock(&CALLS)
-        .iter()
-        .find(|(call, _, _)| call == id)
-        .map_or(Writer::Seat(None), |(_, _, writer)| writer.clone())
+/// The seat on the call `id` now, so a yes said on the call is checked as
+/// that seat's. It is kept on the call's own connection, so a device that
+/// comes back to its call on a new socket is checked by that socket's
+/// standing, and it goes when the call does. A call no seat is on is no
+/// one's: a yes said on it changes nothing of the Space.
+pub(crate) fn call_writer(calls: &crate::voice::Calls, id: &str) -> Writer {
+    calls
+        .seat(id)
+        .and_then(|seat| seat.downcast_ref::<Writer>().cloned())
+        .unwrap_or(Writer::Seat(None))
 }
 
 /// The name in `<data>/.migrations` of the one time a desk offers the
@@ -153,11 +139,6 @@ const PUBLISHED: &str = "space-settings-published";
 // Followers read the list and write the room one at a time, the list read
 // under this lock, so the last to write read the newest list.
 static FOLLOW: Mutex<()> = Mutex::new(());
-
-// The desks, by data folder, whose room copy of their Space's settings
-// this process has written from a verified list since the desk opened:
-// what destructive work waits for ([`copy_ready`]).
-static READY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 /// How many times a follower tries to write the room copy before it says
 /// it could not: the room is a local file, so a failure is short-lived or
@@ -180,6 +161,14 @@ pub(crate) fn fail_follows(root: &Path, failing: bool) {
     } else {
         fail.remove(root);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Run once, by the next change on this thread, between its first check
+    /// of who asks and its commit: the moment a removal can land in.
+    pub(crate) static BEFORE_COMMIT: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// One change to a Space setting: its value, or `None` to clear it.
@@ -211,7 +200,7 @@ impl Remote {
     /// the admission the seat proved when it connected. A companion, a grant
     /// from before kinds and an owner pairing alone never may.
     pub(crate) fn writer_owns_space(self: &Arc<Self>) -> bool {
-        match WRITER.try_with(Clone::clone).unwrap_or(Writer::Here) {
+        match writer() {
             Writer::Here => true,
             Writer::Seat(Some(phone)) => Arc::ptr_eq(&phone.remote, self) && phone.owns_work(),
             Writer::Seat(None) => false,
@@ -222,7 +211,7 @@ impl Remote {
     /// is committed into, so a device the Space lets go between the first
     /// check and the commit changes nothing.
     fn writer_owns_space_in(self: &Arc<Self>, members: &Members) -> bool {
-        match WRITER.try_with(Clone::clone).unwrap_or(Writer::Here) {
+        match writer() {
             Writer::Here => true,
             Writer::Seat(Some(phone)) => {
                 Arc::ptr_eq(&phone.remote, self) && phone.owns_work_in(members)
@@ -256,6 +245,12 @@ impl Remote {
                 && !list::space_value_shaped(*setting, value)
             {
                 return Err(format!("{} cannot hold that value.", setting.key()));
+            }
+            if members
+                .next_seq(setting.key())
+                .is_some_and(|seq| !list::space_seq_in_time(seq, super::now()))
+            {
+                return Err(AHEAD.into());
             }
             let mut ext = Map::new();
             if let Some(value) = value {
@@ -300,6 +295,10 @@ impl Remote {
         let records = self.sign_space_settings(&space.id, &members, changes)?;
         if !records.is_empty() {
             allow_writes(self.agents()?.log.root(), records.len())?;
+            #[cfg(test)]
+            if let Some(hook) = BEFORE_COMMIT.with(std::cell::Cell::take) {
+                hook();
+            }
             // Checked again against the list the records are committed
             // into, under the lock they are written under.
             let change = self.merge_members_if(records, &|members| {
@@ -408,6 +407,15 @@ impl Remote {
         self.follow_space_settings()
     }
 
+    /// [`Self::set_space_settings`] by the desk itself, for a test.
+    #[cfg(test)]
+    pub(crate) fn set_space_settings_here(
+        self: &Arc<Self>,
+        changes: &[SpaceChange],
+    ) -> Result<bool, String> {
+        as_writer_now(Writer::Here, || self.set_space_settings(changes))
+    }
+
     /// What the Space holds for its settings, for a test to compare desks.
     #[cfg(test)]
     pub(crate) fn space_settings(
@@ -426,23 +434,21 @@ impl Remote {
 /// whose signatures are checked here, before any sweep or migration reads
 /// the room. A backup carries the room copy but never the list
 /// (`backup::DESK_KINDS`), so a restore cannot put an older value back.
-/// Until it has been rebuilt, by this or by a later follow, nothing that
-/// deletes or archives by those settings runs ([`copy_ready`]).
+/// Should it fail, nothing that deletes or archives by those settings runs
+/// until a later follow succeeds ([`copy_ready`]).
 pub fn rebuild_room_copy(log: &Log) -> Result<(), String> {
-    lock(&READY).remove(log.root());
     follow(log)
 }
 
 /// Whether work that deletes or archives by the settings a Space keeps may
-/// run on the desk at `log`: its room copy was written from its verified
-/// list since it opened, or it keeps no copy (it is in no Space's list, or
-/// has not offered its own values yet, and its room is its own). When the
-/// copy is not ready this tries once more to write it, so a failure that has
-/// passed holds nothing up; one that lasts holds the work, never the desk.
+/// run on the desk at `log`: its room copy has just been brought level with
+/// its verified list, or it keeps no copy (it is in no Space's list, or has
+/// not offered its own values yet, and its room is its own). The list is
+/// read every time rather than remembered as followed, because a change is
+/// in the list before the room follows it, and a sweep between the two would
+/// remove by the older period. A failure that lasts holds the work, never
+/// the desk.
 pub(crate) fn copy_ready(log: &Log) -> bool {
-    if lock(&READY).contains(log.root()) || !keeps_copy(log) {
-        return true;
-    }
     match follow(log) {
         Ok(()) => true,
         Err(error) => {
@@ -454,19 +460,8 @@ pub(crate) fn copy_ready(log: &Log) -> bool {
     }
 }
 
-/// Whether the room at `log` holds a copy of a Space's settings: it has
-/// offered its own values and holds a Space and a list. A list that cannot
-/// be read counts as one, so a desk that cannot tell waits.
-fn keeps_copy(log: &Log) -> bool {
-    log.migrated(PUBLISHED)
-        && !matches!(crate::spaces::stored(log), Ok(None))
-        && !matches!(list::members(log, &super::members::verify), Ok(None))
-}
-
 /// Writes what the desk's member list holds into its room, the list and its
-/// Space read under the lock the room is written under, retried a few times;
-/// the copy is ready once it has been written, and not ready while a write
-/// fails.
+/// Space read under the lock the room is written under, retried a few times.
 fn follow(log: &Log) -> Result<(), String> {
     let _one = lock(&FOLLOW);
     let mut result = Ok(());
@@ -476,11 +471,6 @@ fn follow(log: &Log) -> Result<(), String> {
             break;
         }
     }
-    let mut ready = lock(&READY);
-    match &result {
-        Ok(()) => ready.insert(log.root().to_path_buf()),
-        Err(_) => ready.remove(log.root()),
-    };
     result
 }
 

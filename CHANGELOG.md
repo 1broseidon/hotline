@@ -27,6 +27,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - A native Antigravity teammate can be set to Always approve. It is off by default.
 - Each desk in Settings → Space & Devices is one row that opens to its roles (Teammates, Computers, Relay), its work setting, Recent activity and removal. Several rows can be open at once. Recent activity and the Space's Recent changes open in a sheet.
 - A new desk starts with its own Space and can join another.
+- Coming from 0.52, one page brings the computers you already paired into your Space. Each joins by itself: at once, when it is updated, or when it is back online. Another desktop asks on its own screen first. Settings → Space shows what each is waiting for.
 - Move chosen teammates between desks of a Space from Settings → Space & Devices, after a review of what moves. Their schedules hold until the move starts.
 - A Space can choose a desk as its Relay. The choice is signed, and each desk registers on its own sealed route.
 - A picture, video or sound a teammate sends as a file opens in the window's viewer, up to 25 MB.
@@ -41,7 +42,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 - Check Allow cross-desk communications after upgrading. One Space switch replaces individual pauses. Earlier MCP shares require sharing again on updated desks.
 - Desk invitations replace nearby discovery. Move selected teammates between desks in place of the earlier Move Home action.
-- A 0.53 desktop requires 0.53 or later to open or link another desk. Pre-Space teammate links need to be made again. A teammate-only link does not grant owner access.
+- A 0.53 desktop requires 0.53 or later to open or link another desk. Teammate links from before Spaces are made again when both desks are in your Space, and what teammates may do across them is asked about again. A teammate-only link does not grant owner access.
 - Either end can reconnect a teammate link. Add a desk now opens inside Settings → Space & Devices.
 - Space & Devices lists each desk and phone once. Connection and Tools hold network and sharing settings.
 - A screen capture is kept as a file beside its conversation and shown as a small picture that loads whole when pressed.

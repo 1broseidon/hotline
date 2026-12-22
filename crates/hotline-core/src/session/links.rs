@@ -551,7 +551,11 @@ impl Room {
         let record = linked::record(&self.log, desk_id).ok_or(linked::RELINK)?;
         if !ended.is_cancelled()
             && record.key.as_deref() == Some(key)
-            && matches!(&record.space, Some(linked::SpaceBinding::Chosen { id }) if id == &space.id)
+            && matches!(
+                &record.space,
+                Some(linked::SpaceBinding::Chosen { id } | linked::SpaceBinding::Moving { into: id, .. })
+                    if id == &space.id
+            )
         {
             if !self.close_linked_inbox(desk_id, &record.shown()) {
                 return Err("Could not close old messages from this desk.".into());

@@ -328,7 +328,13 @@ async fn idle_replacement_and_disconnect_end_only_the_named_call() {
     let (_, mut events) = calls.subscribe(&third).unwrap();
     let revoked = CancellationToken::new();
     calls
-        .bind_connection(third, "desk", revoked.clone(), revoked.clone())
+        .bind_connection(
+            third,
+            "desk",
+            Arc::new(()),
+            revoked.clone(),
+            revoked.clone(),
+        )
         .unwrap();
     revoked.cancel();
     event(&mut events, |e| {

@@ -189,6 +189,38 @@ test("a model with one effort or none has no slider", async () => {
 	expect(slider()).toBeNull();
 });
 
+// The test DOM lays nothing out, so the names' places are given here: the
+// seven of Codex's at their real widths, equal gaps between them.
+test("the knob stands over the middle of its level's name, on a whole pixel, at every level", async () => {
+	const ids = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+	const widths = [22, 24, 25, 32, 23, 27, 56];
+	const row = 348;
+	const gap = (row - widths.reduce((sum, width) => sum + width, 0)) / (widths.length - 1);
+	const places = widths.map((width, at) => ({ left: 100 + widths.slice(0, at).reduce((sum, one) => sum + one + gap, 0), width }));
+	const proto = container.ownerDocument.defaultView!.HTMLElement.prototype;
+	const real = proto.getBoundingClientRect;
+	proto.getBoundingClientRect = function (this: HTMLElement) {
+		if (this.matches(".effort-stops")) return { left: 100, width: row } as DOMRect;
+		if (this.matches(".effort-stops button")) return places[[...this.parentElement!.children].indexOf(this)] as DOMRect;
+		return real.call(this);
+	};
+	try {
+		await page({ effort: { value: "low", choices: levels(ids) } });
+		for (const [at, place] of places.entries()) {
+			await act(async () => stops()[at]!.click());
+			const px = (name: string) => Number.parseFloat(slider()!.style.getPropertyValue(name));
+			// The range's own stop, an equal share of the travel, and the shift from it.
+			const travel = row - px("--lead") - px("--tail");
+			const knob = px("--lead") + (at / (ids.length - 1)) * travel + px("--shift");
+			expect(knob).toBeCloseTo(Math.round(place.left + place.width / 2 - 100), 6);
+			// The filled part of the track ends under the knob, half a knob in from the range's edge.
+			expect(px("--lead") - 8 + px("--at")).toBeCloseTo(knob, 6);
+		}
+	} finally {
+		proto.getBoundingClientRect = real;
+	}
+});
+
 test("Escape on More models steps up to the page, before the menu hears it", async () => {
 	const many = Array.from({ length: 40 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
 	await page({ choices: many, modelId: "anthropic#work/m0" });

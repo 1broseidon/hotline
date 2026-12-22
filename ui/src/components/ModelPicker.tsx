@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChoiceAccount, ConfigChoice, CredentialKind, PlanUsage } from "../generated/contract";
 import { HOTLINE } from "../agents";
 import { planAccount } from "../plan";
@@ -553,11 +553,55 @@ function useSettles(
  * is a slider, not tabs"), each level named under its stop, the one in use
  * in the ink's full weight. The arrows step it on the keyboard. Dimmed while
  * a model switch waits on the desk's answer.
+ *
+ * The knob stands over the middle of its level's name (owner, 2026-12-21:
+ * "Center each stop over its label"). The names share the width with equal
+ * gaps, so all of them fit, and since they are not equally wide their
+ * middles are not an equal step apart, as the range's own stops are. So the
+ * middles are measured, the track runs from the first to the last, and the
+ * knob is drawn moved from the range's stop to the name's middle, on a whole
+ * pixel. Measured again as the pane's width or the font changes.
  */
 function EffortSlider({ levels, value, busy, backendId, onChoose }: { levels: ConfigChoice[]; value: string | undefined; busy: boolean; backendId: string; onChoose(value: string): void }) {
 	const at = Math.max(0, levels.findIndex((level) => level.id === value));
 	// Whole names where four fit; the tab's short ones where there are more.
 	const named = (level: ConfigChoice) => (levels.length > 4 ? tabLabel(level, backendId).label : isAuto(level) ? "Auto" : (PILL_SHORT[level.name] ?? level.name));
+	const names = levels.map(named);
+	const last = levels.length - 1;
+	const stops = useRef<HTMLDivElement>(null);
+	/** Each name's middle, from the row's left edge, and the row's width. */
+	const [laid, setLaid] = useState<{ middles: number[]; width: number } | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: other names are other buttons to measure.
+	useLayoutEffect(() => {
+		const row = stops.current;
+		if (row === null || typeof ResizeObserver === "undefined") return;
+		const measure = () => {
+			const { left, width } = row.getBoundingClientRect();
+			const middles = [...row.children].map((name) => {
+				const box = name.getBoundingClientRect();
+				return Math.round(box.left + box.width / 2 - left);
+			});
+			setLaid((was) => (was?.width === width && String(was.middles) === String(middles) ? was : { middles, width }));
+		};
+		measure();
+		const watch = new ResizeObserver(measure);
+		for (const watched of [row, ...row.children]) watch.observe(watched);
+		return () => watch.disconnect();
+	}, [names.join("\n")]);
+	const first = laid?.middles[0] ?? 0;
+	const end = laid?.middles[last] ?? 0;
+	const middle = laid?.middles[at] ?? 0;
+	const travel = end - first;
+	const track: Record<string, string> =
+		laid === null || travel <= 0
+			? { "--at": `${(at / last) * 100}%` }
+			: {
+					"--lead": `${first}px`,
+					"--tail": `${laid.width - end}px`,
+					// The track reaches half a knob, 8px, past the first and last middles.
+					"--at": `${middle - first + 8}px`,
+					"--shift": `${middle - first - (at / last) * travel}px`,
+				};
 	return (
 		<div className="effort-slider" data-busy={busy || undefined}>
 			<h3 className="menu-label">Effort</h3>
@@ -567,20 +611,20 @@ function EffortSlider({ levels, value, busy, backendId, onChoose }: { levels: Co
 				aria-label="Effort"
 				aria-valuetext={levels[at]?.name}
 				min={0}
-				max={levels.length - 1}
+				max={last}
 				step={1}
 				value={at}
 				disabled={busy}
-				style={{ "--at": `${(at / (levels.length - 1)) * 100}%` } as CSSProperties}
+				style={track as CSSProperties}
 				onChange={(event) => {
 					const level = levels[Number(event.target.value)];
 					if (level !== undefined) onChoose(level.id);
 				}}
 			/>
-			<div className="effort-stops" aria-hidden="true">
+			<div ref={stops} className="effort-stops" aria-hidden="true">
 				{levels.map((level, index) => (
-					<button key={level.id} type="button" tabIndex={-1} data-on={index === at || undefined} title={tabLabel(level, backendId).title} disabled={busy} onClick={() => onChoose(level.id)}>
-						{named(level)}
+					<button key={level.id} type="button" tabIndex={-1} data-on={index === at || undefined} data-name={names[index]} title={tabLabel(level, backendId).title} disabled={busy} onClick={() => onChoose(level.id)}>
+						{names[index]}
 					</button>
 				))}
 			</div>

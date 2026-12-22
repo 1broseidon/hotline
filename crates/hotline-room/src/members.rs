@@ -85,8 +85,8 @@ pub const REMOVALS_MAX: usize = 1024;
 /// desks in the Space now: one for each setting and each desk that signs,
 /// the newest of that desk's changes to it, so changing a setting never
 /// grows the list. A desk holds at most [`DESKS_MAX`] desks at a time. A
-/// removed desk's newest changes stay (its removal may keep them) and are
-/// counted apart, bounded by the admissions the list holds.
+/// removed desk's stay (its removal may keep them) and are counted apart: at
+/// most two a setting for each admission the list holds (`superseded`).
 pub const SPACE_SETTING_RECORDS_MAX: usize = SpaceSetting::ALL.len() * DESKS_MAX;
 /// How far ahead of the clock of the desk it is handed to a Space
 /// setting's counter may run, in milliseconds. A record's counter is never
@@ -511,6 +511,20 @@ fn chain(records: &Shaped, root: &str, verify: Verify) -> BTreeSet<String> {
 
 type Removals<'a> = BTreeMap<&'a str, Vec<(&'a str, Vec<&'a str>)>>;
 
+/// Every removal of each key, with what it keeps.
+fn removals_of_each(records: &BTreeMap<String, SpaceMemberRecord>) -> Removals<'_> {
+    let mut removals = Removals::new();
+    for (id, record) in records {
+        if record.record_type == SpaceMemberType::Remove {
+            removals
+                .entry(&record.subject.key)
+                .or_default()
+                .push((id, listed(record, "keeps")));
+        }
+    }
+    removals
+}
+
 /// What each removal of `admission`'s key keeps, for the removals the
 /// admission does not say it comes after.
 fn unanswered<'a>(removals: &'a Removals, admission: &SpaceMemberRecord) -> Vec<&'a Vec<&'a str>> {
@@ -541,17 +555,9 @@ fn standing(
     root: &str,
     pending: Option<&Pending>,
 ) -> Standing {
-    // Every removal of a key, with what it keeps. One not yet signed has no
-    // id, so no admission can claim to come after it.
-    let mut removals = Removals::new();
-    for (id, record) in records {
-        if record.record_type == SpaceMemberType::Remove {
-            removals
-                .entry(&record.subject.key)
-                .or_default()
-                .push((id, listed(record, "keeps")));
-        }
-    }
+    let mut removals = removals_of_each(records);
+    // One not yet signed has no id, so no admission can claim to come after
+    // it.
     if let Some(pending) = pending {
         let keeps = pending.keeps.iter().map(String::as_str).collect();
         removals.entry(pending.key).or_default().push(("", keeps));
@@ -927,23 +933,23 @@ fn comms(records: &BTreeMap<String, SpaceMemberRecord>, stands: &Standing) -> bo
 /// chain, whether it holds or not, so which record is kept never depends on
 /// the order a desk heard of a removal: a desk that heard of a change
 /// before the removal of its signer keeps what a desk that heard after does.
-/// A record a removal keeps is never replaced, by anything its signer signs
-/// before or after: the removal named that very record, and a removed desk
-/// can neither set a value nor take out the one its removal kept. A removal
-/// that keeps nothing (a lost or compromised desk) leaves its records to be
-/// replaced and to hold nothing, and the Space falls back.
+///
+/// Beside it stays the newest change that every removal of its signer keeps,
+/// since that is the one that holds ([`standing`]): no change its signer
+/// signs before or after replaces it, so a removed desk can set no value. An older one a removal also names
+/// would never decide anything, and one only some of the removals keep holds
+/// nothing, so neither stays: a removal, whatever it names, leaves at most
+/// two records a setting for each admission. A further removal can only
+/// narrow what is kept, and its own list carries what it does keep, so a
+/// desk that let that record go takes it back.
 fn superseded(records: &BTreeMap<String, SpaceMemberRecord>) -> BTreeSet<String> {
-    let kept: BTreeSet<&str> = records
-        .values()
-        .filter(|record| record.record_type == SpaceMemberType::Remove)
-        .flat_map(|record| listed(record, "keeps"))
-        .collect();
-    let mut newest: BTreeMap<(&str, &str), (&str, &SpaceMemberRecord)> = BTreeMap::new();
-    for (id, record) in records {
-        if space_setting(record).is_none() {
-            continue;
-        }
-        let signer = text(record, "signerAdmission").unwrap_or_default();
+    type Newest<'a> = BTreeMap<(&'a str, &'a str), (&'a str, &'a SpaceMemberRecord)>;
+    fn take<'a>(
+        newest: &mut Newest<'a>,
+        id: &'a str,
+        signer: &'a str,
+        record: &'a SpaceMemberRecord,
+    ) {
         let slot = newest
             .entry((&record.subject.id, signer))
             .or_insert((id, record));
@@ -951,20 +957,33 @@ fn superseded(records: &BTreeMap<String, SpaceMemberRecord>) -> BTreeSet<String>
             *slot = (id, record);
         }
     }
-    records
+    let removals = removals_of_each(records);
+    let mut newest = Newest::new();
+    let mut newest_kept = Newest::new();
+    let settings: Vec<(&String, &SpaceMemberRecord)> = records
         .iter()
-        .filter(|(id, _)| !kept.contains(id.as_str()))
-        .filter(|(id, record)| {
-            space_setting(record).is_some_and(|_| {
-                let signer = text(record, "signerAdmission").unwrap_or_default();
-                newest
-                    .get(&(record.subject.id.as_str(), signer))
-                    .is_some_and(|(newest_id, newest)| {
-                        newest_id != &id.as_str() && outranks(newest_id, newest, id, record)
-                    })
-            })
-        })
-        .map(|(id, _)| id.clone())
+        .filter(|(_, record)| space_setting(record).is_some())
+        .collect();
+    for (id, record) in &settings {
+        let signer = text(record, "signerAdmission").unwrap_or_default();
+        take(&mut newest, id, signer, record);
+        let removed = records
+            .get(signer)
+            .map(|admission| unanswered(&removals, admission))
+            .unwrap_or_default();
+        if !removed.is_empty() && removed.iter().all(|keeps| keeps.contains(&id.as_str())) {
+            take(&mut newest_kept, id, signer, record);
+        }
+    }
+    let stays: BTreeSet<&str> = newest
+        .values()
+        .chain(newest_kept.values())
+        .map(|(id, _)| *id)
+        .collect();
+    settings
+        .iter()
+        .filter(|(id, _)| !stays.contains(id.as_str()))
+        .map(|(id, _)| (*id).clone())
         .collect()
 }
 
@@ -1179,6 +1198,12 @@ pub fn found(log: &Log, root: &SpaceMemberRecord, verify: Verify) -> Result<Memb
 pub struct Admission<'a> {
     log: &'a Log,
     _writer: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Admission<'_> {
+    pub(crate) fn log(&self) -> &Log {
+        self.log
+    }
 }
 
 pub fn hold_admission(log: &Log) -> Admission<'_> {
@@ -1441,17 +1466,22 @@ fn union(
     let mut full = false;
     if over.iter().any(|(_, over)| *over) {
         // Leave out the new records of the kind there is no room for, then
-        // ask again: a record signed under one left out goes with it.
-        let kept: Vec<SpaceMemberRecord> = after
+        // ask again: a record signed under one left out goes with it, and a
+        // held one that a refused change would have replaced stays.
+        let kept: Vec<SpaceMemberRecord> = before
             .records
             .iter()
-            .filter(|(id, record)| {
-                !is_new(id) || of_a_member(id, record) || !over.contains(&(quota(record), true))
-            })
+            .chain(after.records.iter().filter(|(id, record)| {
+                is_new(id) && (of_a_member(id, record) || !over.contains(&(quota(record), true)))
+            }))
             .map(|(_, record)| record.clone())
             .collect();
-        full = kept.len() < after.records.len();
+        let wanted = after;
         after = evaluate(&held.space, root, &kept, verify);
+        full = wanted
+            .records
+            .keys()
+            .any(|id| !after.records.contains_key(id));
     }
     // A Space setting replaced by its signer's later change leaves the
     // stream too, so two desks holding the same changes hold the same

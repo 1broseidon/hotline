@@ -4179,6 +4179,8 @@ one capability with its own authority, enforcement and limits.
   named in a message. A link made only for teammates converts to nothing.
   The desktop compares the preview with the fresh offers before founding
   or signing. A changed identity, kind, name or set requires a new review.
+  A computer from before Spaces joins by the rule below, which is the one
+  case where a server's agreement stands in for its person's.
 - **Where records travel.** Records cross only a sealed link channel
   between two desks that each hold the other as a member under the same
   root (`federation.members`), at most 12 merges a minute a channel. A
@@ -4251,6 +4253,77 @@ one capability with its own authority, enforcement and limits.
   labels its signer chose; Recent changes shows the first eight characters
   of the key beside the name for that reason.
 
+### Bringing in computers from before Spaces (0.53)
+
+A desktop's person says once which of the computers it is already paired
+with come into its Space (`spaces.bring`). That desktop then asks each one
+over the owner pairing it holds there (`spaces.join`).
+
+- **Default:** nothing joins. An update gives each desk a Space of its own
+  and moves no desk into another's. An ask changes nothing by itself: the
+  computer that agrees writes one link record on its way (`Moving`), and
+  keeps its own Space until the asking desktop opens that link with its own
+  key and names the Space that was asked for.
+- **Grant source:** two acts. On the asking desktop, its person picks the
+  computers and what each comes in as; the kind is the grant, so a computer
+  chosen as a server that says it is a desktop waits for the person to choose
+  again, and is refused at admission if it says so only there. One that turns
+  out to be less than was chosen is let in as what it is. On the computer
+  brought in, a desktop's own person answers (`spaces.answer`), shown the name
+  this desk gave the pairing and never one the asker sends. A server has
+  nobody at it: an owner pairing made for a computer, or before pairings said what for,
+  agrees for it, once, and only while it is alone in the Space its update gave
+  it, or once someone at the server has taken it out of every Space and until
+  it starts again, which gives it one of its own. That owner already
+  administers the server, so the ask adds a Space to its reach and no power
+  over the machine; what is new is the other members of that Space, which its
+  person chose.
+- **Enforcement:** `spaces.bring` and `spaces.answer` are the desk's own seat
+  only, and `spaces.join` an owner seat not paired as a phone
+  (`wire/seat.rs`), checked again in the handler against the pairing itself. A
+  seat that comes from the member list is refused there, so a member cannot
+  use its place in one Space to move a desk to another. The ask and the
+  record on its way keep the key of the pairing they came over. The step that
+  moves the desk checks that pairing under the same lock a revocation takes
+  (`Remote::move_over`), and so does the one that takes the other's list
+  (`recheck_join_or_admit`): a pairing that ends in between joins nothing. The
+  new member is tied to that pairing alone, so revoking either ends both, and
+  one that ended before it could be tied takes the member's seat with it
+  (`refuse_member_unless_paired`). The record is good for two minutes after each
+  ask, a desk is on its way to one Space at a time, and it is bound only once
+  the list holds the desk, so a connection lost on the way is taken up where
+  it stopped. Cut short after that, for longer than an ask is good for, the
+  desk makes the link new under the list's admission when it starts or is next
+  dialled. Whether a server may move is read from its own stored records:
+  chosen by hand, shared with anyone, moved before or installed on this
+  version, it may not (`spaces::may_move`).
+- **Old links** carry nothing over. One without a Space is refused for
+  messages as before, and is ended by either side when the two are members,
+  only where the member's key is the one it was made or paired with. The key
+  is what tells the computer, not the id: a 0.52 desktop that never turned on
+  connections saved no id and went by a new one at each start, so every link
+  from before Spaces under the member's key is ended, whatever id it carries.
+  A link under another key is left for the person, and one that names a Space
+  is never ended by this.
+- **Tests**, through the real listeners:
+  `one_yes_brings_in_used_servers_and_their_old_links_work_again`,
+  `a_desktop_goes_nowhere_until_its_own_person_says_yes`,
+  `two_desktops_told_to_bring_each_other_ask_once_and_meet`,
+  `a_computer_on_an_older_version_is_waited_for_and_joins_once_updated`,
+  `a_pairing_ended_after_it_asked_moves_nothing`,
+  `a_pairing_ended_while_it_moves_joins_nothing`,
+  `a_desk_that_hangs_up_as_this_one_joins_is_still_held_to_its_pairing`,
+  `a_link_cut_short_after_joining_is_made_again`,
+  `a_computer_that_cannot_join_says_why`,
+  `a_channel_that_died_on_the_way_is_picked_up_where_it_stopped`,
+  `only_an_owners_computer_asks_and_only_a_server_alone_since_its_update_agrees`
+  and `a_computer_chosen_as_a_server_never_comes_in_as_a_desktop`.
+- **Residual risk:** whoever holds a computer's owner pairing from before
+  Spaces can take a server into a Space of theirs, once. They could already
+  read and change everything on it; revoke pairings you no longer use before
+  updating a server. A desktop's person who said no can be asked again when
+  the other desktop's person chooses it again.
+
 ## Settings a Space keeps (0.53)
 
 A Space keeps the settings `SpaceSetting` names once for every desk in it:
@@ -4306,12 +4379,15 @@ network, and that stays each desk's own choice.
   Each desk keeps only the newest change each admission signed of each
   setting, judged among every record in the chain whether it holds or not,
   so which record is kept does not depend on when a desk heard of a
-  removal. A record a removal keeps is never replaced, by anything its
-  signer signs before or after, so a removed desk's values hold while its
-  removal keeps them and nothing it signs afterwards sets a value or takes
-  the kept one out, whichever a desk heard first; a desk that let the kept
+  removal. Beside it a desk keeps the newest change that every removal of
+  its signer keeps, which is the one that holds: no change the signer signs
+  before or after replaces it, so a removed desk's values hold while its
+  removals keep them and nothing it signs afterwards sets a value,
+  whichever a desk heard first; a desk that let the kept
   record go for a later change takes it back with the remover's list,
-  which carries it with the removal. A removal as lost or compromised
+  which carries it with the removal. A list sent in more than one frame
+  sends its settings after everything else, so the removals are held first
+  (`membership.rs` `in_frames`). A removal as lost or compromised
   drops its values, and the Space falls back to the newest value a standing
   desk set, or the default; when that leaves the Space with no name, the
   desk that removed it signs the name it shows
@@ -4323,10 +4399,12 @@ network, and that stays each desk's own choice.
   removals: one a setting and a signing admission, so at most
   `SPACE_SETTING_RECORDS_MAX` (7 × 16 = 112) from the desks in the Space
   now; more are refused as the list is full. A removed desk's newest
-  changes stay, since its removal may keep them, and are counted apart:
-  at most seven for each desk admission the list holds. A counter runs from 1 to 2^53−1; a desk counts one past
-  the changes that hold, so a removed desk's counter cannot use it up, and
-  at the top the setting is refused. A counter is bounded by time, never
+  changes stay, since its removal may keep them, and are counted apart: at
+  most two a setting for each desk admission the list holds, its newest and
+  the newest every removal of it keeps, whatever a removal names. A full
+  list refuses the new change only; the one it would have replaced stays. A
+  counter runs from 1 to 2^53−1; a desk counts one past the changes that
+  hold, so a removed desk's counter cannot use it up, and at the top the setting is refused. A counter is bounded by time, never
   by what a desk holds: a record's counter is never more than the time it
   says it was signed at, in milliseconds, or it is no record on any desk,
   and a desk takes one only once its counter is within
@@ -4350,18 +4428,25 @@ network, and that stays each desk's own choice.
   follower at a time, the list and the Space it is for read under the lock
   the room is written under, so overlapping followers cannot write an older
   list over a newer one, and a list for another Space than the one the desk
-  stores writes nothing. A failed write is retried. Until the copy has been
-  written from the verified list since the desk opened, nothing removes
-  closed inbox items or archives quiet teammates by these settings
-  (`space_settings::copy_ready`): a restored or stale copy holds that work,
-  never the desk, and each later sweep tries the copy again first.
+  stores writes nothing. A failed write is retried. Before anything removes
+  closed inbox items or archives a quiet teammate by these settings, the
+  room is brought level with the verified list, every time
+  (`space_settings::copy_ready`): a change is in the list before the room
+  follows it, so nothing is remembered as already followed. A copy that
+  cannot be written holds that work, never the desk, and each later sweep
+  tries the copy again first.
 - **Who writes.** A change made for a seat of another device is checked
   before it is signed and again against the very list it is committed
-  into, under the lock it is written under (`members::merge_if`). A call
-  is bound to the seat that started it only once the call has taken that
-  connection as its owner's: a start of a call another device owns is
-  refused and binds nothing, the desk's own start binds the desk, and a
-  yes said on a call no seat was bound to changes nothing of the Space.
+  into, under the lock it is written under (`members::merge_if`). Every
+  command runs as the seat that sent it, the desk's own window included, and
+  work that does not say whose it is changes nothing through
+  `settings.update`, `spaces.rename` or the name card. The seat
+  on a call is kept on the call's own connection (`Calls::seat`), taken only
+  as the call takes that connection as its owner's, by a start or by a
+  subscription that resumes it: a start of a call another device owns is
+  refused and changes no seat, a device that comes back to its call is
+  checked by its new socket's standing, and a yes said on a call no seat is
+  on changes nothing of the Space.
 
 | What holds | Proved by | |
 |---|---|---|
@@ -4374,14 +4459,19 @@ network, and that stays each desk's own choice.
 | A removed desk's kept values stand against anything it signs later, at any counter; they fall back when compromised; the same records and value whichever it heard first, the later change or the removal, or both in one batch | `hotline-room/src/members/tests.rs` `a_removed_desks_settings_stand_while_kept_and_a_compromised_desks_fall_back` | — |
 | A compromised desk's name is signed again by the desk that removes it | `remote/tests/space_settings.rs` `a_compromised_desks_name_is_signed_again_by_the_desk_that_removes_it` | — |
 | Changes do not grow the list; setting records have room apart from the 1,024 | `hotline-room/src/members/tests.rs` `a_desks_later_change_replaces_its_earlier_record_and_the_list_does_not_grow`, `a_full_space_admits_no_more_and_a_full_list_still_takes_a_removal` | — |
+| Whatever removals name, a desk's changes to one setting are at most two records, and desks that heard them in any order hold the same ones | `hotline-room/src/members/tests.rs` `what_removals_keep_of_a_desk_is_one_change_a_setting_in_every_order` | — |
+| A list sent in frames sends its settings after its removals | `remote/link/membership.rs` `a_long_list_sends_its_settings_after_every_removal` | — |
+| A full list refuses a new change and keeps the one it would have replaced | `hotline-room/src/members/tests.rs` `a_full_settings_room_keeps_the_change_it_would_have_replaced` | — |
+| A change behind a leapt counter is refused with a sentence that says to wait | `remote/tests/space_settings.rs` `a_change_behind_a_leapt_counter_says_to_wait_and_signs_nothing` | — |
 | The settings' room counts the desks in the Space now; a removed desk's records leave room for the desk that replaces it | `hotline-room/src/members/tests.rs` `the_settings_room_counts_the_desks_in_the_space_now` | — |
 | A counter is bounded by time and cannot overflow; desks that were on, off, join late, hear changes split or in one batch, or hear a removal first take the same winner and hold the same records | `hotline-room/src/members/tests.rs` `a_space_setting_counter_is_bounded_by_time_and_every_desk_catches_up` | — |
 | About one change a second, ten at once; a repeat signs nothing | `remote/tests/space_settings.rs` `changes_are_limited_to_a_burst_and_repeats_sign_nothing` | — |
 | Only a phone the Space holds (or a desktop of it) changes it, by `settings.update`, `spaces.rename` or the name card; a standalone phone, a grant from before kinds and a companion do not, the card waits, the hello says which; a phone let go is refused on its open seat | `remote/tests/space_settings.rs` `only_a_phone_the_space_holds_changes_it_and_the_name_card_is_checked_the_same` | — |
-| A yes on a call is checked as the seat that started the call | `remote/tests/space_settings.rs` `a_yes_on_a_call_from_a_seat_the_space_does_not_hold_saves_no_name` | — |
-| A call's writer is bound only after the call takes the connection as its owner's; a duplicate start from another device is refused and binds nothing; an unbound call is no one's | `wire/tests/owner_handler.rs` `voice_is_owner_only_through_the_real_handler` | — |
-| A change for a seat is judged by the list it is committed into: a device let go before the commit signs nothing in | `hotline-room/src/members/tests.rs` `a_change_checked_at_commit_is_judged_by_the_list_it_is_committed_into` | — |
+| A yes on a call is checked as the seat on the call | `remote/tests/space_settings.rs` `a_yes_on_a_call_from_a_seat_the_space_does_not_hold_saves_no_name` | — |
+| A call's seat is the one on its connection: a duplicate start from another device is refused and changes nothing, a call nobody is on is no one's, and a call resumed on a new socket is that socket's | `wire/tests/owner_handler.rs` `voice_is_owner_only_through_the_real_handler`, `a_call_subscription_cannot_resume_another_devices_transport` | — |
+| A change for a seat is judged by the list it is committed into: a device let go before the commit signs nothing in, nor one let go between the first check and the commit, through its own open socket | `hotline-room/src/members/tests.rs` `a_change_checked_at_commit_is_judged_by_the_list_it_is_committed_into`; `remote/tests/space_settings.rs` `a_phone_let_go_between_the_check_and_the_commit_changes_nothing` | — |
 | A restore whose rebuild fails removes nothing by the file's shorter keep period; once the copy is rebuilt, only what the Space's period lets go goes | `remote/tests/space_settings.rs` `a_restore_whose_rebuild_fails_removes_nothing_until_the_copy_is_the_spaces` | — |
+| A tidy that runs after a change is in the list and before the room follows it goes by the change | `remote/tests/space_settings.rs` `a_tidy_between_a_change_and_its_follow_goes_by_the_change` | — |
 | Overlapping followers leave the room at the list's newest value with no further sync | `remote/tests/space_settings.rs` `overlapping_followers_leave_the_room_at_the_lists_newest_value` | — |
 | An offline restore from an earlier epoch, and from before the Space, rolls back no snapshot, record or counter, offers nothing again, and the desk opens on the Space's current values | `remote/tests/space_settings.rs` `an_offline_restore_rolls_back_no_snapshot_counter_or_record_and_offers_nothing_again` | — |
 | A file from an older build that carried the snapshot, or lines at the Space's ids under another kind, change nothing; this desk keeps its first-offer record | `backup/tests.rs` `a_restore_keeps_this_desks_space_snapshot_and_its_first_offer_whatever_the_file_carried` | — |
@@ -4399,16 +4489,33 @@ network, and that stays each desk's own choice.
 - A removal keeps what its signer held: one signed without having heard
   the removed desk's latest change keeps the earlier one, and the latest
   change holds nothing.
-- A desk whose clock runs more than five minutes behind takes a change
-  signed on a desk whose clock is right only at a later sync, once its own
-  clock has reached the change's counter.
+- A counter counts changes, so an honest one is nowhere near any clock. A
+  member that makes its counter leap toward the time can be answered only
+  once the answering desk's own clock passes it: five minutes at most where
+  the clocks agree. Until then that desk's change is refused with "Another
+  desk's change is ahead of this desk's clock. Try again in a few minutes."
+  A hostile member that leaps again and again holds the setting until it is
+  removed as compromised, which drops its changes at once; an ordinary
+  removal keeps the last one, so the wait applies once more. A desk whose
+  clock is further behind refuses the leapt change, and is offered it again
+  when its link next opens or the list next changes.
+- Two desks that remove a third at the same moment, each having heard a
+  different latest change of it, keep neither: that setting goes back as
+  below. So does one a removed desk disowns by signing its own removal that
+  keeps nothing, if a desk that has not heard it was removed passes that on.
+- A list too long for one frame is followed frame by frame, so a value a
+  removal keeps can read as its fallback between two of them.
+- Removing a desk as lost or compromised drops everything it set. A
+  retention period or an archive period it had made longer goes back to the
+  newest one another desk set, or the default, and the next sweep goes by
+  that. Check both after such a removal.
+- `personName` is told to every teammate, so a server of the Space, which
+  may set it, can put a short line of its own into what teammates on every
+  desk read.
 - The room copy is rebuilt as a desk opens from the member list it holds.
   If the room cannot be written then, the desk opens anyway and says so in
   its log; closed items and quiet teammates wait for the copy, and every
   later sweep and change tries it again.
-- A call resumed by a new subscription, rather than a new start, keeps the
-  seat its start bound: a yes said after that seat closed is refused, not
-  taken as another seat's.
 - A desk under the version floor (an earlier 0.53 beta) cannot read these
   records and is asked to update; it does not link meanwhile.
 
@@ -6487,33 +6594,42 @@ Threats, most serious first:
 ### Shared MCP servers
 
 - Default off. A desk shares nothing until its window turns a server on
-  in Settings → Tools, and sharing grants no one. Each teammate on
-  another desk is added by name, bound to the Space id, the root, this
-  desk's admission and that desk's key and admission. The desk's own
+  in Settings → Tools. Sharing offers the server to every desk of the
+  Space, and the teammate's own desk decides who gets it: a teammate whose
+  MCP servers are set to All gets every shared server, one set to Selected
+  only those ticked for it, one set to None (the default) none. A share is
+  bound to the Space id, the root and this desk's admission. The desk's own
   window makes these changes. A desktop owner can manage a server's
   sharing. A phone, a viewing owner and a linked desk cannot.
-- Enforcement is on the host. Every list and call checks the share and
-  the grant against the current Space, root and both admissions, a
-  current revision, communications on and the request's own live link.
-  Removing a member, a new admission, unsharing, removing the teammate
-  or removing the server from Settings closes access. A running call
-  stops when its share or grant goes or its link closes. The teammate's
-  desk then restarts the session without that server.
+- Enforcement is on both desks. On every list and call the host checks the
+  share against the current Space, root and both admissions, a current
+  revision, communications on and the request's own live link, and the
+  asking desk checks the teammate's own policy. Removing a member, a new
+  admission, unsharing or removing the server from Settings closes access
+  at the host; changing the teammate's policy closes it at its own desk. A
+  running call stops when its share goes or its link closes. The host asks
+  the server with what it signs in with now: a connection made before a
+  pasted token was replaced, or before the desk signed out, is not used
+  again (`Vault::mcp_sign_in_changes`). The teammate's
+  desk then restarts the session without that server, once: a restart
+  still waiting when a newer start was given exactly what is granted now
+  is dropped (`Room::reattach_if`), and the host's check stands meanwhile.
   A host reads tool lists only after this check. The asking desk
   accepts only a catalog and tool list in the expected shape, with
-  bounded names, descriptions and schemas.
-- What crosses the link is the shared id, name, revision, state and the
-  ids of the asking desk's granted teammates; then tool names,
-  descriptions and schemas; then a call's arguments and a bounded
+  bounded names, descriptions and schemas, and the host leaves out a tool
+  that does not fit it.
+- What crosses the link is the shared id, name, revision and state; then
+  tool names, descriptions and schemas; then a call's arguments and a bounded
   result of text and at most four images. The command, address,
   variables, headers, keys and sign-ins stay with the host. Errors from
   the server are replaced with fixed sentences, because its own words
   can name its command or address. The journals hold ids, desk and
   teammate ids, the tool name and outcome, not arguments or results.
-- Residual risk. A granted teammate's agent can do anything the server's
-  tools allow with the host's account, without asking for each call.
-  Add only teammates whose desk, runtime and provider you trust with
-  that account. Results enter the teammate's conversation and its
+- Residual risk. A teammate that gets the server can do anything its
+  tools allow with the host's account, without asking for each call, and
+  the host does not choose which: it trusts every desk of the Space to
+  hold its own teammates to their policy. Share only a server whose account
+  you trust every desk of the Space with. Results enter the teammate's conversation and its
   provider. Tool descriptions and results are untrusted text. The host
   trusts the linked desk to name its own teammate, as it does for
   project tools. A lost reply leaves the call's outcome unknown; check
@@ -6522,6 +6638,11 @@ Threats, most serious first:
   link with the `hotline-mcp-echo` fixture:
   `a_chosen_teammate_calls_a_shared_server_and_nobody_else_gets_through`,
   `revoking_or_unsharing_restarts_the_teammate_without_it_and_closes_the_door`,
+  `a_teammate_already_restarted_for_a_change_is_not_restarted_again`,
+  `a_teammate_switched_to_no_servers_is_restarted_once`,
+  `a_side_threads_start_does_not_stand_for_the_teammates_own`,
+  `a_shared_web_server_is_asked_with_the_token_its_desk_holds_now`,
+  `space_mcp_v2_enforces_peer_capability_and_selected_local_policy`,
   `a_lost_reply_reads_outcome_unknown_and_the_call_runs_once`,
   `a_removed_desk_loses_its_teammates_grants_for_good` and
   `a_teammate_with_its_mcp_servers_off_starts_without_shared_ones`.

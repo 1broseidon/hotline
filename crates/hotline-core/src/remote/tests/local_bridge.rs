@@ -601,3 +601,29 @@ async fn a_windows_hello_while_the_desk_is_away_waits_for_it_and_the_desk_is_sai
     drop(bridge);
     h.remote.configure(false, network::ALL).await.unwrap();
 }
+
+/// A window that closed on an older desk, and opened once that desk was
+/// updated, was still shown it as needing the update: each window's own
+/// connection starts as current and said only a change from that.
+#[tokio::test]
+async fn a_desk_updated_while_the_window_was_closed_is_not_shown_as_outdated() {
+    let h = Harness::new().await;
+    let client = client::Client::new(Arc::new(MemoryStore::default()));
+    let invitation = h.remote.pairing_v2(DeviceRole::Owner).unwrap();
+    let desk = client.pair(&invitation.payload, "Laptop").await.unwrap();
+    h.remote.speak_as(52);
+    let mut bridge = bridge::Bridge::with_client(&desk, client).await.unwrap();
+    let window = window_on(&bridge).await;
+    tokio::time::timeout(ANSWER, bridge.outdated.wait_for(|old| *old))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(window);
+
+    h.remote.speak_as(crate::remote::floor::GENERATION);
+    let _window = window_on(&bridge).await;
+    tokio::time::timeout(ANSWER, bridge.outdated.wait_for(|old| !*old))
+        .await
+        .expect("the updated desk is still shown as outdated")
+        .unwrap();
+}

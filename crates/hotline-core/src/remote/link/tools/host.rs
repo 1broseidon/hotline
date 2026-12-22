@@ -7,11 +7,8 @@ use crate::hands::journal::{Journal, Record};
 use crate::mcp::{CallError, Connections, HttpAuth, McpTransport};
 use rmcp::transport::auth::CredentialStore;
 
-/// The most tools one shared server lists across the link, and how much of
-/// each: a schema past this is left out rather than cut.
+/// The most tools one shared server lists across the link.
 const MOST_TOOLS: usize = 64;
-const DESCRIPTION: usize = 1024;
-const SCHEMA: usize = 16 * 1024;
 /// What one answer may carry, inside a link's one-mebibyte frame.
 const TEXT: usize = 256 * 1024;
 const IMAGES: usize = 512 * 1024;
@@ -22,7 +19,8 @@ const RUNNING: usize = 16;
 const CALL_WITHIN: Duration = Duration::from_secs(110);
 
 /// One live connection per shared server, made on first use and dropped
-/// when its server stops answering, stops being shared or changes.
+/// when its server stops answering, stops being shared or changes, or when
+/// what it signs in with is replaced or removed.
 #[derive(Default)]
 pub(super) struct Upstreams {
     slots: Mutex<HashMap<String, Arc<AsyncMutex<Option<Live>>>>>,
@@ -31,6 +29,8 @@ pub(super) struct Upstreams {
 struct Live {
     server: String,
     revision: u64,
+    /// Which sign-in it was made with ([`crate::vault::Vault::mcp_sign_in_changes`]).
+    sign_in: u64,
     connections: Arc<Connections>,
 }
 
@@ -158,8 +158,13 @@ impl Remote {
     async fn upstream(&self, share: &Shared) -> Result<Arc<Connections>, String> {
         let slot = self.shares.upstream.slot(&share.id);
         let mut held = slot.lock().await;
+        // Read before connecting: a sign-in changed meanwhile is another one.
+        let sign_in = self
+            .vault()
+            .map_or(0, |vault| vault.mcp_sign_in_changes(&share.server));
         if let Some(live) = held.as_ref()
             && live.revision == share.revision
+            && live.sign_in == sign_in
         {
             return Ok(live.connections.clone());
         }
@@ -187,6 +192,7 @@ impl Remote {
         *held = Some(Live {
             server: share.server.clone(),
             revision: share.revision,
+            sign_in,
             connections: connections.clone(),
         });
         Ok(connections)
@@ -209,16 +215,16 @@ impl Remote {
         let tools: Vec<Value> = connections
             .tools
             .iter()
-            .filter_map(|tool| {
-                let schema = serde_json::to_string(&tool.parameters).ok()?;
-                (schema.len() <= SCHEMA && tool.parameters.is_object()).then(|| {
-                    json!({
-                        "name": tool.remote_name(),
-                        "description": clip(&tool.description, DESCRIPTION),
-                        "inputSchema": tool.parameters,
-                    })
+            .map(|tool| {
+                json!({
+                    "name": tool.remote_name(),
+                    "description": clip(&tool.description, super::gateway::DESCRIPTION),
+                    "inputSchema": tool.parameters,
                 })
             })
+            // The asking desk refuses the whole answer for one tool it
+            // cannot show an agent, so that tool is left out here.
+            .filter(super::gateway::fits)
             .take(MOST_TOOLS)
             .collect();
         // Checked again after the connection, which can take a while.

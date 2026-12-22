@@ -93,7 +93,9 @@ const CLEARED: &[&str] = &[
 /// keeps ride in it), the root this desk pinned and its signed snapshot. A
 /// restore that put an older one back would roll the Space back on this
 /// desk, its settings' counters included, so neither a backup nor a file
-/// from another desk carries them, and a restore keeps this desk's own.
+/// from another desk carries them, and a restore keeps this desk's own. So
+/// too which computers its person chose to bring into the Space, and which
+/// desktops asked this one into theirs.
 const DESK_KINDS: &[&str] = &[
     "credential",
     "desk_link",
@@ -101,6 +103,8 @@ const DESK_KINDS: &[&str] = &[
     "space_member",
     "space_root",
     "space_snapshot",
+    "space_coming",
+    "space_ask",
     "cookie_lend",
     "cookie_sources",
     "cookie-imports",

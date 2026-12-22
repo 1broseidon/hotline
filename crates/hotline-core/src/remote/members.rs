@@ -377,8 +377,11 @@ impl Remote {
         ack: Option<&str>,
     ) -> Result<Value, String> {
         let log = &self.agents()?.log;
-        let out = crate::spaces::setup(log, name, ack)?;
+        let mut out = crate::spaces::setup(log, name, ack)?;
         self.ensure_solo_root()?;
+        let (coming, asks) = self.coming_and_asks()?;
+        out["coming"] = json!(coming);
+        out["asks"] = json!(asks);
         Ok(out)
     }
 

@@ -1691,6 +1691,20 @@ its own chats and teammates. It rejoins only by being added again.
 relay and addresses, the signed change history with key codes, and Leave.
 The messaging switch never answers a teammate's first-contact card.
 
+Hotline had no Spaces before 0.53. The first start after the update gives
+each desk a Space of its own, and on a desktop one page lists the computers
+paired with it, ticked, and **Continue** brings them into that Space. Each
+joins by itself when it can: a server on this version at once, an older one
+when it is updated, one that is off when it is back. Another desktop asks on
+its own screen first, because joining gives the others full access to it and
+nobody but the person there can say yes. Until a computer is in, its row in
+**Settings → Space** says what it waits for: the version it last ran, and
+for a server the command that updates it. Nothing is counted or scored,
+because the rows are the state. A link made before Spaces is ended and made
+again over the same pairing rather than converted: it never said which Space
+it was for, so what was allowed over it is asked about again. Two Spaces that
+each hold several computers are still never merged.
+
 A Space whose desks were linked one at a time before 0.53.0-beta.4 has no
 list until the person says so once. On a desktop that is linked with other
 desks of its Space and also paired with them as owner, Desks offers **Bring
@@ -2420,12 +2434,11 @@ after the transfer. Never start a second copy from an old backup.
 ### Sharing an MCP server with the Space
 
 A desk can share one of its own MCP servers with its Space in Settings →
-Tools. Sharing only shows the server to the other desks. Nobody can use
-it until the desk adds a teammate from another desk by name. Each
-server gets a new id in the Space. Its revision advances when its name
-or settings change. The desk's whole list has a revision too, which
-also advances when a teammate is added or removed or a server stops
-being shared. Two desks can share servers with the same name.
+Tools. Sharing offers the server to every desk. Which teammates get it is
+each teammate's own setting on its own desk: All, the ones ticked, or
+None. Each server gets a new id in the Space. Its revision advances when
+its name or settings change. The desk's whole list has a revision too,
+which also advances when a server stops being shared. Two desks can share servers with the same name.
 The name then carries its desk's name in the teammate's session.
 
 The desk that runs a server keeps it. Its command, address, variables,
@@ -2434,13 +2447,13 @@ each granted server through a loopback door of its own, with a bearer
 for that one session. Both the native Hotline Agent and ACP agents use
 that door the way they use the computer gate. Each request crosses the
 existing encrypted link as a `hotline/tools` request under the
-separate `space-mcp-v1` capability. Project tools keep their own
-handler. The host checks the grant, the Space root, both admissions,
+separate `space-mcp-v2` capability. Project tools keep their own
+handler. The host checks the share, the Space root, both admissions,
 communications and the live link on every list and call.
 
 Each desk asks the others for their shared servers when a link opens,
 when a host says its list changed, and once a minute. The last answer
-and each granted teammate's tool list are kept, so a session can start
+and each server's tool list are kept, so a session can start
 while the host is asleep. Calls then say the server is offline and
 nothing ran. A teammate restarts only when the servers it was started
 with no longer match what it is granted. A host going to sleep does

@@ -171,7 +171,7 @@ impl Remote {
             .collect())
     }
 
-    fn desk_link(&self, desk_id: &str) -> Result<DeskLink, String> {
+    pub(super) fn desk_link(&self, desk_id: &str) -> Result<DeskLink, String> {
         self.desk_links()?
             .into_iter()
             .find(|link| link.desk_id == desk_id)
@@ -689,6 +689,13 @@ impl Remote {
         };
         for record in linked::records(&agents.log) {
             self.dial(record.desk_id);
+        }
+        // Every desk of the Space is linked with. One whose old link could
+        // not be ended when it joined, or was cut short in that, is now.
+        if let (Some((space, members, me)), Ok(links)) = (self.membership(), self.link_registry()) {
+            for desk in members.desks.iter().filter(|desk| desk.subject.key != me) {
+                self.link_admitted(desk, &space, &members, &links);
+            }
         }
     }
 
@@ -1362,10 +1369,10 @@ where
             Seat::Relayed { .. } => Some(remote.admission.seat(&admitted)?),
         };
         let key = URL_SAFE_NO_PAD.encode(&public);
-        let (channel, members_root) =
-            space::agree(&remote, channel, &binding.desk_id, &key, &link, false)
-                .await
-                .ok()?;
+        // As long as the desk that dials gives it: one that stops half-way
+        // holds nothing open here.
+        let agreed = space::agree(&remote, channel, &binding.desk_id, &key, &link, false);
+        let (channel, members_root) = tokio::time::timeout(STEP_WITHIN, agreed).await.ok()?.ok()?;
         let peer = Peer {
             desk_id: binding.desk_id,
             key,

@@ -1,9 +1,9 @@
-//! The MCP servers other desks in the Space share with a teammate, added
-//! to a start beside its own (`remote/link/tools.rs`). They are not part of
-//! its `mcpPolicy`: the host chose this teammate, and a policy of none, as
-//! a job without MCP has, still keeps them out.
+//! The MCP servers other desks in the Space share, added to a start beside
+//! the desk's own (`remote/link/tools.rs`). The host shares with the whole
+//! Space; the teammate's own `mcpPolicy` says which of them it gets, and a
+//! policy of none, as a job without MCP has, keeps them all out.
 use super::*;
-use crate::contract::PolicyMode;
+use crate::contract::ThreadKind;
 
 impl Room {
     /// The vault the desk's own MCP servers sign in from. A shared server
@@ -16,8 +16,9 @@ impl Room {
         &self,
         view: &Persona,
         lease: &CapabilityLease,
+        kind: ThreadKind,
     ) -> Vec<mcp::McpServer> {
-        if view.mcp_policy.mode == PolicyMode::None || lease.check().is_err() {
+        if lease.check().is_err() {
             return Vec::new();
         }
         let Some(remote) = lock(&self.space_controller).upgrade() else {
@@ -28,7 +29,13 @@ impl Room {
             .map(|server| server.name)
             .collect();
         remote
-            .space_tool_servers(&view.id, &view.mcp_policy, lease, &local)
+            .space_tool_servers(
+                &view.id,
+                &view.mcp_policy,
+                lease,
+                &local,
+                kind == ThreadKind::Dm,
+            )
             .await
     }
 }

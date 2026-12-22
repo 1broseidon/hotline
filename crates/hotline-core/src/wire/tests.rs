@@ -1377,6 +1377,7 @@ async fn remote_control_answer_from(
         work_owner: None,
         client_desk: None,
         call_owner: owner.into(),
+        call_writer: super::socket::writer_on(seat, None),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
         backend_auth: Arc::default(),

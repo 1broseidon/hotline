@@ -81,6 +81,7 @@ pub(super) fn subscribe(
                 voice.bind_connection(
                     call_id.clone(),
                     &sender.call_owner,
+                    std::sync::Arc::new(sender.call_writer.clone()),
                     sender.cancel.clone(),
                     sender.pairing_cancel.clone(),
                 )?;

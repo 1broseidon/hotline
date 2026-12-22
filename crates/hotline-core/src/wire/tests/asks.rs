@@ -60,6 +60,7 @@ pub(super) async fn seat_snapshot(
         work_owner: None,
         client_desk: None,
         call_owner: "desk".into(),
+        call_writer: crate::remote::space_settings::Writer::Seat(None),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
         backend_auth: Arc::default(),

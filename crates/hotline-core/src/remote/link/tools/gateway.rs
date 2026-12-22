@@ -36,7 +36,13 @@ const NOT_RUN: [&str; 7] = [
     linked::COMMS_OFF,
 ];
 
-/// What a tool from another desk may look like before an agent sees it.
+/// The most of a shared tool's description a link carries: the host cuts it
+/// there. A schema past `SCHEMA` leaves its tool out instead.
+pub(super) const DESCRIPTION: usize = 1024;
+const SCHEMA: usize = 16 * 1024;
+
+/// What a tool from another desk may look like before an agent sees it. The
+/// host offers no other, and the asking desk takes no other.
 pub(super) fn fits(tool: &Value) -> bool {
     let name = tool["name"].as_str().unwrap_or_default();
     !name.is_empty()
@@ -46,9 +52,9 @@ pub(super) fn fits(tool: &Value) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         && tool["description"]
             .as_str()
-            .is_some_and(|d| d.len() <= 1024)
+            .is_some_and(|d| d.len() <= DESCRIPTION)
         && tool["inputSchema"].is_object()
-        && tool["inputSchema"].to_string().len() <= 16 * 1024
+        && tool["inputSchema"].to_string().len() <= SCHEMA
 }
 
 #[derive(Clone)]
@@ -101,19 +107,21 @@ impl Remote {
     /// Doors for the servers other desks share with this teammate, open for
     /// as long as `lease`. Filtered against `policy` before capping or
     /// starting gateways. A name another of its servers has takes its host's
-    /// name too, so two hosts' Search read apart.
+    /// name too, so two hosts' Search read apart. `main` says this is the
+    /// teammate's own agent: what that one was given is what a later change
+    /// restarts it for, and a thread's or a job's agent never stands for it.
     pub(crate) async fn space_tool_servers(
         self: &Arc<Self>,
         persona: &str,
         policy: &crate::contract::McpPolicy,
         lease: &CapabilityLease,
         local: &[String],
+        main: bool,
     ) -> Vec<McpServer> {
-        if policy.mode == crate::contract::PolicyMode::None {
-            return Vec::new();
-        }
         let entries = filter_entries(self.granted_here(persona), policy);
-        self.started_with(persona, entries.clone());
+        if main {
+            self.started_with(persona, entries.clone());
+        }
         let same = |name: &str| {
             local
                 .iter()

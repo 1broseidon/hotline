@@ -736,6 +736,36 @@ impl Room {
         Ok(())
     }
 
+    /// [`Self::reattach`] for a restart nobody asked for by name, made only
+    /// if `still` says it is wanted once the start gate is held: the change
+    /// that called for it may have restarted the teammate itself while this
+    /// waited, and a second restart would cut off what it has begun since.
+    /// A restart that fails is told where [`Self::reattach_soon`]'s is.
+    pub(crate) async fn reattach_if(
+        self: &Arc<Self>,
+        persona_id: &str,
+        still: impl FnOnce() -> bool + Send,
+    ) -> Result<(), String> {
+        let _working = self.working()?;
+        let gate = self.start_gate(persona_id);
+        let _held = gate.lock().await;
+        if !still() {
+            return Ok(());
+        }
+        send_trace::holding(persona_id, "restart after a change elsewhere");
+        let settled = match self.reattach_open(persona_id).await {
+            Ok(capability) => self.reattach_finish(persona_id, capability).await,
+            Err(error) => Err(NotBack {
+                error,
+                superseded: false,
+            }),
+        };
+        if let Err(not_back) = settled {
+            self.say_restart_failed(persona_id, &not_back);
+        }
+        Ok(())
+    }
+
     /// The first half of a reattach, behind the start gate: the old session
     /// out and the teammate's authority opened again on the record as it is
     /// now. Answers the authority to start the teammate again on, when it was

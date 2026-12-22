@@ -181,9 +181,9 @@ impl Room {
                 .map(|question| question.capability.clone())
                 .ok_or("This question no longer has a live session.")?;
             capability.check()?;
-            // A yes on the call is the yes of the seat that started it, and
+            // A yes on the call is the yes of the seat on it, and
             // what it changes of the Space is checked as that seat's.
-            let writer = crate::remote::space_settings::call_writer(call);
+            let writer = crate::remote::space_settings::call_writer(&calls, call);
             crate::remote::space_settings::as_writer_now(writer, || {
                 self.answer_human(
                     &card.persona,

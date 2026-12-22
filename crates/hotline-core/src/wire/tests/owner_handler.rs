@@ -119,6 +119,7 @@ async fn voice_is_owner_only_through_the_real_handler() {
     // owner check and binds nothing; a call no seat bound is no one's.
     {
         use crate::remote::space_settings::{Writer, call_writer};
+        let calls = desk.parts().voice.unwrap();
         let owned = uuid::Uuid::new_v4().to_string();
         let started = remote_control_answer(
             Seat::Desk,
@@ -129,7 +130,7 @@ async fn voice_is_owner_only_through_the_real_handler() {
         )
         .await;
         assert_eq!(started["ok"], true, "{started}");
-        assert!(matches!(call_writer(&owned), Writer::Here));
+        assert!(matches!(call_writer(&calls, &owned), Writer::Here));
         let duplicate = super::remote_control_answer_from(
             Seat::Owner,
             "another-phone",
@@ -145,11 +146,11 @@ async fn voice_is_owner_only_through_the_real_handler() {
             "Only the device that started this call can resume it."
         );
         assert!(
-            matches!(call_writer(&owned), Writer::Here),
+            matches!(call_writer(&calls, &owned), Writer::Here),
             "the refused start did not take the call's writer"
         );
         assert!(matches!(
-            call_writer("a-call-nobody-started"),
+            call_writer(&calls, "a-call-nobody-started"),
             Writer::Seat(None)
         ));
     }
@@ -506,6 +507,7 @@ async fn a_call_subscription_cannot_resume_another_devices_transport() {
         .bind_connection(
             id.clone(),
             "another-device",
+            Arc::new(()),
             socket.clone(),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -535,6 +537,7 @@ async fn a_call_subscription_cannot_resume_another_devices_transport() {
         .bind_connection(
             id.clone(),
             "desk",
+            Arc::new(crate::remote::space_settings::Writer::Here),
             socket.clone(),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -549,6 +552,12 @@ async fn a_call_subscription_cannot_resume_another_devices_transport() {
     )
     .await;
     assert_eq!(resumed["ok"], true);
+    // A yes on the call is now the yes of the seat that came back to it, not
+    // of the socket that was lost.
+    assert!(matches!(
+        crate::remote::space_settings::call_writer(calls, &id),
+        crate::remote::space_settings::Writer::Seat(None)
+    ));
     calls.end(&id).unwrap();
 }
 

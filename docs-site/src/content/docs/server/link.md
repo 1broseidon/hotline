@@ -3,10 +3,26 @@ title: Link with your desktop
 description: Add a server or another desktop to your Space, and choose what teammates share across desks.
 ---
 
-In **Settings → Devices**, find the server under your Space (or under **Other
-desks**). If it says **Finish setup**, the teams are linked without direct
-owner access: choose **Finish setup** and pair with that server. Don't unlink
-first.
+## Coming from 0.52
+
+Update your desktop first. When it opens, **Your Space is ready** lists the
+computers you already paired with it. Leave the ones you want ticked and
+choose **Continue**. You don't pair anything again.
+
+Each computer joins by itself. A server still on 0.52 joins once you update it:
+
+```sh
+sudo hotline update
+```
+
+Another desktop joins once it is updated and you choose **Join** on its own
+screen. Until a computer is in, its row in **Settings → Space** says what it
+is waiting for. To bring one in later, choose **Add to *Space*** on its row
+under **Other desks**. If a server says it is already in another Space, run
+`hotline space leave` on it, then add it.
+
+Teammates on different desks can message each other again once both desks are
+in the Space. You're asked again the first time they do.
 
 ## Link
 
@@ -27,13 +43,13 @@ and computers when allowed, and accepts connections from the Space's desktops
 and phones, without opening other desks as owner.
 
 Nearby discovery and **Link teammates only** (under **Invite from this desk**)
-connect the teams without owner access. Choose **Add to *Space*** or **Finish
-setup** in **Settings → Devices** for direct access later.
+connect the teams without owner access. Choose **Add to *Space*** in
+**Settings → Space** for direct access later.
 
-Both desks need Hotline 0.53 or newer. A desktop on 0.53 does not add, open
-or link a desk on 0.52 or older: the row says **Needs update**, the link and
-its addresses are kept, and it comes back by itself once that desk is
-updated. A phone or a desktop on 0.52 still opens a desk on 0.53.
+Both desks need Hotline 0.53 or newer to be in a Space or exchange messages.
+A desktop on 0.53 still opens a server or desktop on 0.52 that it was already
+paired with, so you can update it. A phone or a desktop on 0.52 still opens a
+desk on 0.53.
 
 From then on, each desk's teammates see the other desk's in their list of
 teammates, with the desk's name beside them, and message them by name. If two

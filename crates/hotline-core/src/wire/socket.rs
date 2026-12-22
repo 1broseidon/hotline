@@ -23,6 +23,8 @@ pub(super) struct Outbox {
     pub(super) work_owner: Option<crate::remote::Phone>,
     pub(super) client_desk: Option<String>,
     pub(super) call_owner: String,
+    /// Whose yes a yes said on a call from this socket is.
+    pub(super) call_writer: crate::remote::space_settings::Writer,
     pub(super) pairing_cancel: tokio_util::sync::CancellationToken,
     pub(super) sender: Outgoing,
     pub(super) cancel: tokio_util::sync::CancellationToken,
@@ -47,6 +49,20 @@ pub(super) struct Outbox {
     /// The client retains omitted roster catalogs between rows.
     pub(super) roster_options: Arc<std::sync::atomic::AtomicBool>,
 }
+/// Who a command, or a yes said on a call, from this socket is: the desk
+/// itself for its own seat, and any other seat's device, checked against the Space as it stands.
+pub(super) fn writer_on(
+    seat: Seat,
+    phone: Option<&crate::remote::Phone>,
+) -> crate::remote::space_settings::Writer {
+    use crate::remote::space_settings::Writer;
+    if seat == Seat::Desk {
+        Writer::Here
+    } else {
+        Writer::Seat(phone.cloned())
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Outgoing {
     Desk(mpsc::UnboundedSender<String>),
@@ -218,6 +234,7 @@ where
         call_owner: phone
             .as_ref()
             .map_or_else(|| "desk".into(), crate::remote::Phone::call_owner),
+        call_writer: writer_on(seat, phone.as_ref()),
         pairing_cancel: phone
             .as_ref()
             .map(crate::remote::Phone::pairing_cancel)
@@ -779,10 +796,10 @@ async fn command(
     let _ = sender.send(answer.to_string());
 }
 
-/// A command frame's answer, as the frame that says it. A seat from another
-/// device runs its command as that seat (A2): whatever it would change of
-/// the Space this desk is in is checked against the seat, live, at the
-/// moment of signing, never against its grant alone.
+/// A command frame's answer, as the frame that says it, run as the seat that
+/// sent it (A2): whatever a seat from another device would change of the
+/// Space this desk is in is checked against the seat, live, at the moment of
+/// signing, never against its grant alone.
 async fn answered(
     id: i64,
     frame: &Value,
@@ -791,14 +808,11 @@ async fn answered(
     sender: &Outbox,
     phone: Option<&crate::remote::Phone>,
 ) -> Value {
-    use crate::remote::space_settings::{Writer, as_writer};
+    use crate::remote::space_settings::as_writer;
     // On the heap: the handler's future is large, and the scope around it
     // would otherwise hold a second copy on the worker's stack.
     let work = Box::pin(answered_as(id, frame, seat, desk, sender, phone));
-    if seat == Seat::Desk {
-        return work.await;
-    }
-    as_writer(Writer::Seat(phone.cloned()), work).await
+    as_writer(writer_on(seat, phone), work).await
 }
 
 async fn answered_as(
@@ -1147,6 +1161,11 @@ async fn answered_as(
                 {
                     crate::spaces::release_starter(log, id).map(|()| Value::Null)
                 }
+                (Command::SpacesJoin { from, generation }, Some(phone))
+                    if matches!(seat, Seat::Owner | Seat::DesktopOwner) =>
+                {
+                    phone.join_space(from, *generation).await
+                }
                 // An owner's answer and setting are recorded under the
                 // device its seat proved, a phone's or a desktop's.
                 (Command::DesksAnswer { ask, answer }, Some(phone)) if seat.is_owner() => {
@@ -1268,34 +1287,20 @@ async fn answered_as(
                     let result = commands::run(command, log, room, parts).await;
                     // The call is this seat's only once the call takes this
                     // connection as its owner's: a start of a call another
-                    // device owns is refused here, and binds nothing.
-                    let result = match (result, &parts.voice) {
+                    // device owns is refused here, and binds nothing. A yes
+                    // said on the call is then the seat's on its connection.
+                    match (result, &parts.voice) {
                         (Ok(started), Some(voice)) => voice
                             .bind_connection(
                                 call_id.clone(),
                                 &sender.call_owner,
+                                Arc::new(sender.call_writer.clone()),
                                 sender.cancel.clone(),
                                 sender.pairing_cancel.clone(),
                             )
                             .map(|()| started),
                         (result, _) => result,
-                    };
-                    // A yes said on this call is this seat's yes: the desk's
-                    // own for its own seat, a seat from another device's
-                    // checked as that seat's.
-                    result.and_then(|started| {
-                        let writer = if seat == Seat::Desk {
-                            crate::remote::space_settings::Writer::Here
-                        } else {
-                            crate::remote::space_settings::Writer::Seat(phone.cloned())
-                        };
-                        crate::remote::space_settings::bind_call(
-                            &call_id,
-                            &sender.call_owner,
-                            writer,
-                        )?;
-                        Ok(started)
-                    })
+                    }
                 }
                 // A Space's settings: a refusal by one of the desk's rules
                 // says so, for the window to show its sentence as it stands.

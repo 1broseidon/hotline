@@ -1591,3 +1591,143 @@ fn a_change_checked_at_commit_is_judged_by_the_list_it_is_committed_into() {
     let taken = merge_if(&held_log, me, vec![change], &verify, &holds_phone).unwrap();
     assert!(taken.stored);
 }
+
+/// A removal keeps one change a setting of the desk it removes, however many
+/// it names: a desk holds that one and the signer's newest, so a removal
+/// cannot be used to fill the list. A change only some of the removals of a
+/// desk keep holds nothing, whichever order a desk hears them in.
+#[test]
+fn what_removals_keep_of_a_desk_is_one_change_a_setting_in_every_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = spaces::ensure(&Log::open(dir.path().join("studio"))).unwrap();
+    let (world, root) = World::new(&space.id);
+    let (mini, mini_in) = world.admit(&world.founder, "mini", Desktop);
+    let (gone, gone_in) = world.admit(&world.founder, "gone", Desktop);
+    let me = world.founder.key();
+    let (ids, changes): (Vec<_>, Vec<_>) = (1..=20)
+        .map(|seq| world.set(&gone, SpaceSetting::ArchiveAfterDays, seq, Some(json!(seq))))
+        .unzip();
+    // One removal names all but the newest, the other two of the older ones.
+    let few = [ids[4].clone(), ids[6].clone()];
+    let (_, by_studio) = world.remove(&world.founder, &gone, &ids[..19]);
+    let (_, by_mini) = world.remove(&mini, &gone, &few);
+    let of_gone = |members: &Members| {
+        members
+            .records()
+            .iter()
+            .filter(|record| record.record_type == SpaceMemberType::Setting)
+            .count()
+    };
+    let orders: [Vec<SpaceMemberRecord>; 3] = [
+        [changes.clone(), vec![by_studio.clone(), by_mini.clone()]].concat(),
+        [
+            vec![by_studio.clone()],
+            changes.clone(),
+            vec![by_mini.clone()],
+        ]
+        .concat(),
+        [vec![by_mini, by_studio], changes].concat(),
+    ];
+    let logs: Vec<Log> = orders
+        .into_iter()
+        .enumerate()
+        .map(|(at, order)| {
+            let log = desk_log(dir.path(), &format!("desk-{at}"), &space);
+            found(&log, &root, &verify).unwrap();
+            merge(&log, me, vec![mini_in.clone(), gone_in.clone()], &verify).unwrap();
+            for record in order {
+                merge(&log, me, vec![record], &verify).unwrap();
+                assert!(of_gone(&super::members(&log, &verify).unwrap().unwrap()) <= 2);
+            }
+            log
+        })
+        .collect();
+    // Each desk sends the others what it holds, as their channels do.
+    for _ in 0..2 {
+        for from in &logs {
+            let held = super::members(from, &verify).unwrap().unwrap().records();
+            for to in &logs {
+                merge(to, me, held.clone(), &verify).unwrap();
+            }
+        }
+    }
+    let digests: BTreeSet<_> = logs.iter().map(|log| digest(log).unwrap()).collect();
+    assert_eq!(digests.len(), 1, "every desk holds the same records");
+    for log in &logs {
+        let members = super::members(log, &verify).unwrap().unwrap();
+        assert_eq!(
+            held(&members, SpaceSetting::ArchiveAfterDays),
+            Some(Some(json!(7))),
+            "the newest change both removals keep"
+        );
+    }
+}
+
+/// A list with no room for another setting refuses the new changes only: the
+/// change a desk already had taken stays, rather than going with the one
+/// that would have replaced it.
+#[test]
+fn a_full_settings_room_keeps_the_change_it_would_have_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Log::open(dir.path().join("studio"));
+    let space = spaces::ensure(&log).unwrap();
+    let (world, root) = World::new(&space.id);
+    found(&log, &root, &verify).unwrap();
+    let me = world.founder.key();
+    let value = |setting: SpaceSetting, first: bool| match setting {
+        SpaceSetting::Name => json!(if first { "Home" } else { "Away" }),
+        SpaceSetting::PersonName => json!("Sam"),
+        SpaceSetting::Accent => json!("teal"),
+        _ => crate::room::normalize_setting(setting.key(), &json!(5)).unwrap(),
+    };
+    // More desks than a list admits at once, as two that filled up apart
+    // can leave it holding.
+    let mut batch = Vec::new();
+    let mut desks = vec![world.founder.clone()];
+    for index in 0..DESKS_MAX {
+        let (desk, record) = world.admit(&world.founder, &format!("desk-{index}"), Desktop);
+        desks.push(desk);
+        batch.push(record);
+    }
+    for desk in &desks[..DESKS_MAX] {
+        for setting in SpaceSetting::ALL {
+            batch.push(world.set(desk, setting, 1, Some(value(setting, true))).1);
+        }
+    }
+    assert!(!merge(&log, me, batch, &verify).unwrap().full);
+    let newer = world
+        .set(
+            &world.founder,
+            SpaceSetting::Name,
+            2,
+            Some(value(SpaceSetting::Name, false)),
+        )
+        .1;
+    let one_more = world
+        .set(
+            &desks[DESKS_MAX],
+            SpaceSetting::Accent,
+            1,
+            Some(json!("iris")),
+        )
+        .1;
+    let change = merge(&log, me, vec![newer.clone(), one_more], &verify).unwrap();
+    assert!(change.full, "{change:?}");
+    let members = super::members(&log, &verify).unwrap().unwrap();
+    let mine = |members: &Members| {
+        members
+            .records()
+            .iter()
+            .filter(|record| {
+                record.subject.id == SpaceSetting::Name.key()
+                    && record.signer == world.founder.subject.id
+            })
+            .map(|record| record.seq)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(mine(&members), [1], "the held change stays");
+    // Alone, the same change takes its own place.
+    assert!(merge(&log, me, vec![newer], &verify).unwrap().stored);
+    let members = super::members(&log, &verify).unwrap().unwrap();
+    assert_eq!(mine(&members), [2]);
+}

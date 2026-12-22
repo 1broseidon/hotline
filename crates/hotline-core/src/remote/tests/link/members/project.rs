@@ -614,7 +614,20 @@ async fn closing_a_turn_or_reconnecting_drops_the_open_question() {
     .await;
     assert!(t.listed(&tools).await);
     assert!(t.answer(&old, DeskAnswer::Once).is_err());
-    let next = run();
+    // Both ends dial after a drop, and where both get through the link keeps
+    // one channel and closes the other: a read sent on that one is refused,
+    // and is asked again.
+    let next = loop {
+        let next = run();
+        until("a card is waiting, or the read was refused", || {
+            !t.cards().is_empty() || next.is_finished()
+        })
+        .await;
+        if !t.cards().is_empty() {
+            break next;
+        }
+        assert!(next.await.unwrap().is_err());
+    };
     let waiting = t.waiting().await;
     t.home.room.cancel("bob").unwrap();
     assert!(next.await.unwrap().is_err());

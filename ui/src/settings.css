@@ -281,13 +281,13 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* What else the label says (a count, where it is kept, a time): a step quieter, after a dot. */
+	/* What else the label says (a fact, where it is kept, a time): lighter than
+	 * the label, after a dot, in its ink, since it is there to be read. */
 	.set-group-aside {
 		flex-shrink: 0;
 		font-weight: 400;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
-		color: var(--ink-4);
 	}
 	.set-group-aside::before {
 		content: "·";

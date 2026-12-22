@@ -81,6 +81,7 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
         record.space,
         Some(
             linked::SpaceBinding::Owner(_)
+                | linked::SpaceBinding::Moving { .. }
                 | linked::SpaceBinding::Invited {
                     join_space: true,
                     ..
@@ -113,6 +114,13 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     if let Some(error) = record.space_error(here.as_ref()) {
         return Err(error.into());
     }
+    // A desk on its way into the other's Space says no other: its own, where
+    // it is alone, is kept until it moves, and is no answer to give.
+    let moving = match &record.space {
+        Some(linked::SpaceBinding::Moving { into, window, .. }) => Some((into, window.as_str())),
+        _ => None,
+    };
+    let here = here.filter(|here| moving.is_none_or(|(into, _)| here.id == *into));
     let offer = || json!({"space": here, "members": true, "membersV2": true});
     let frame = if let Some(frame) = first {
         frame
@@ -130,7 +138,7 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     // Simultaneous dials elect the same creator on both channels. Neither
     // side mints an id while the other already has one. A renamed label
     // never competes with a local one, and a different id always fails.
-    let create = here.is_none() && there.is_none();
+    let create = here.is_none() && there.is_none() && moving.is_none();
     let creator = create && remote.status_desktop_id().as_str() < desk_id;
     let created = if create && !creator {
         let space: Space =
@@ -143,7 +151,11 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
     } else {
         None
     };
-    let space = linked::choose_space(log, desk_id, key, there.as_ref(), created.as_ref(), ended)?;
+    let space = if let Some((_, window)) = moving {
+        remote.move_over(desk_id, key, window, there.as_ref(), ended)?
+    } else {
+        linked::choose_space(log, desk_id, key, there.as_ref(), created.as_ref(), ended)?
+    };
     if creator {
         send(channel, json!({"created": space})).await?;
     }
@@ -163,12 +175,17 @@ pub(super) async fn agree<S: AsyncRead + AsyncWrite + Unpin>(
             pairing,
             confirmed,
             speaks_members_v2,
+            moving.map(|(_, window)| window),
             ended,
         )
         .await?
     } else {
         None
     };
+    // It came to be in the list, and is bound only once it is.
+    if moving.is_some() && root.is_none() {
+        return Err(INVALID.into());
+    }
     room.bind_link(desk_id, key, &space, ended).await?;
     // A link the person just made was not bound when the Space's setting
     // was last applied here.

@@ -2,7 +2,9 @@ import { createContext, type ReactNode, useEffect, useRef, useState } from "reac
 import { LOCAL_DESK, useDesks, wireFor } from "../desks";
 import { linkDesk } from "../deskLinks";
 import type { Space } from "../generated/contract";
-import { refreshSpaces, useSpaces } from "../spaces";
+import { bring } from "../coming";
+import { remoteKind } from "../deskWords";
+import { onSpaceMembersPush, refreshSpaces, useSpaces } from "../spaces";
 import { platform } from "../native";
 import { Refusal } from "../ui/Refusal";
 import { Titlebar } from "../ui/Titlebar";
@@ -10,6 +12,7 @@ import { WindowEdges } from "../ui/WindowEdges";
 import { AddDesk } from "./AddDesk";
 import { ArrowRightIcon } from "../icons";
 import { LiveMark } from "./Hello";
+import { BringAlong } from "./SpaceComing";
 import { OWNER_NOTICE } from "./WorkConsent";
 import { visibleWords } from "./deskWords";
 
@@ -34,6 +37,8 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 	const [name, setName] = useState("Personal");
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string>();
+	/** The computers the person unticked, by id: the rest come along. */
+	const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
 	const request = useRef(0);
 	const input = useRef<HTMLInputElement>(null);
 	const peer = typeof step === "object" ? spaces.find((s) => s.deskIds.includes(step.deskId)) : undefined;
@@ -47,8 +52,10 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 		if (!line) return;
 		if (membership === null) setSetup((was) => was !== "legacy" && was?.space ? undefined : was);
 		let timer: ReturnType<typeof setInterval> | undefined;
+		let stop = () => {};
 		const off = line.onConnection((state) => {
 			clearInterval(timer);
+			stop();
 			if (state !== "open") return;
 			if (!line.can("spaceSetup")) {
 				setSetup("legacy");
@@ -70,11 +77,13 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 			};
 			if (!busy) {
 				read();
+				// This desk may move into another's Space while it waits here.
+				stop = onSpaceMembersPush(read);
 				// Invitation codes may be accepted on the other desk after Done.
 				if (waiting && step !== "choose" && step !== "start") timer = setInterval(read, 2000);
 			}
 		});
-		return () => { ++request.current; clearInterval(timer); off(); };
+		return () => { ++request.current; clearInterval(timer); stop(); off(); };
 	}, [line, busy, waiting, step, membership]);
 	useEffect(() => { if (step === "start") input.current?.select(); }, [step]);
 
@@ -102,13 +111,13 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 			<p className="wz-lead">This computer keeps its chats and teammates, disconnects from {current.name} and becomes visible on this network for two minutes.</p>
 			<div className="wz-nav">
 				<button type="button" className="set-key" disabled={busy} onClick={() => { setLeaving(undefined); setProblem(undefined); }}>Cancel</button>
-				<button type="button" className="control wz-cta" disabled={busy} onClick={() => void join()}>Leave and join</button>
+				<button type="button" className="control btn btn-primary wz-cta" disabled={busy} onClick={() => void join()}>Leave and join</button>
 			</div>
 			{problem && <Refusal message={problem} />}
 		</div></div>;
 	}
 	const go = (next: Step) => { setProblem(undefined); setStep(next); };
-	const submit = async (params: { name: string } | { ack: string } | { deskId: string; id: string; key: string }) => {
+	const submit = async (params: { name: string } | { ack: string; computers: typeof desks } | { deskId: string; id: string; key: string }) => {
 		setBusy(true);
 		++request.current;
 		setProblem(undefined);
@@ -116,6 +125,12 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 			if ("deskId" in params) {
 				await linkDesk(params.deskId, params.key, { local: null, peer: params.id });
 				setStep("waiting");
+			} else if ("ack" in params) {
+				const { ack, computers } = params;
+				// A computer that has not said what it is comes in as a server, which is granted less.
+				if (computers.length > 0) await bring(ack, computers.flatMap((desk) => (desk.key ? [{ deskId: desk.id, key: desk.key, kind: remoteKind(desk.id) ?? "server" }] : [])));
+				// Choosing them confirms the Space already, and it is confirmed once.
+				setSetup(await line.command("spaces.setup", computers.length > 0 ? {} : { ack }));
 			} else setSetup(await line.command("spaces.setup", params));
 			refreshSpaces();
 		} catch (error) {
@@ -131,24 +146,28 @@ export function SpaceSetup({ children }: { children: ReactNode }) {
 		if (!setup || (setup.space && !setup.upgraded)) return <p className="wz-lead">Checking this desk’s Space…</p>;
 		if (setup.space) {
 			const space = setup.space;
+			const paired = desks.filter((desk) => desk.kind === "remote" && desk.paired && desk.key && desk.state !== "revoked");
+			const computers = paired.filter((desk) => !left.has(desk.id));
 			return <>
 				<h1 className="wz-title">Your Space is ready</h1>
-				<p className="wz-lead">Hotline made a Space called <bdi>{space.name}</bdi> for this desk. Your teammates and conversations are still here.</p>
-				<button type="button" className="control wz-cta" disabled={busy} onClick={() => void submit({ ack: space.id })}>Got it</button>
+				<p className="wz-lead">Hotline made a Space called <bdi>{space.name}</bdi> for this computer. Your teammates and conversations are still here.{paired.length > 0 && " Your other computers can join it:"}</p>
+				{paired.length > 0 && <BringAlong computers={paired} left={left} onLeft={setLeft} />}
+				{computers.some((desk) => remoteKind(desk.id) === "desktop") && <p className="wz-lead wz-notice">{OWNER_NOTICE}</p>}
+				<div className="wz-nav wz-nav-end"><button type="button" className="control btn btn-primary wz-cta" disabled={busy} onClick={() => void submit({ ack: space.id, computers })}>{paired.length > 0 ? "Continue" : "Got it"}</button></div>
 			</>;
 		}
 		if (step === "start") return (
 			<form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !busy) void submit({ name }); }}>
 				<label className="wz-title" htmlFor="space-name">Name your Space</label>
 				<input ref={input} className="field" id="space-name" value={name} maxLength={48} disabled={busy} onChange={(event) => setName(event.target.value)} />
-				<div className="wz-nav">{back}<button type="submit" disabled={busy || !name.trim()} className="control wz-cta">Continue</button></div>
+				<div className="wz-nav">{back}<button type="submit" disabled={busy || !name.trim()} className="control btn btn-primary wz-cta">Continue</button></div>
 			</form>
 		);
 		if (typeof step === "object") return <>
 			<h1 className="wz-title">{peer && !peer.ungrouped ? <>Join <bdi>{visibleWords(peer.name)}</bdi>?</> : "Checking the other desk’s Space…"}</h1>
 			<p className="wz-lead">This computer joins as a desktop. It gets full access to the other desks, and they to it.</p>
 			<p className="wz-lead">{OWNER_NOTICE}</p>
-			<div className="wz-nav">{back}{ready && <button type="button" className="control wz-cta" disabled={busy} onClick={() => void submit({ deskId: step.deskId, key: step.key!, id: peer.id })}>Join Space</button>}</div>
+			<div className="wz-nav">{back}{ready && <button type="button" className="control btn btn-primary wz-cta" disabled={busy} onClick={() => void submit({ deskId: step.deskId, key: step.key!, id: peer.id })}>Join Space</button>}</div>
 		</>;
 		if (step === "waiting") return <>
 			<h1 className="wz-title">Waiting for the other desk</h1>

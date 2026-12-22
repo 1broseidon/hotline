@@ -152,7 +152,7 @@ function InviteActions({ wire, nearby, remote, showOnce }: { wire: Wire; nearby:
 			await wire.command("remote.confirm", code === undefined ? { id, yes } : { id, yes, code, ...(nearby && yes && claim.found ? { joinSpace: true } : {}) });
 			invitationId.current = null;
 			if (!yes) setAnswered("Nothing was added");
-			else if (invite.kind === "desktop") setAnswered("Desktop paired · Owner access granted");
+			else if (invite.kind === "desktop") setAnswered("Computer paired · Owner access granted");
 			else {
 				setAnswered(claim.found ? "Code accepted · Confirm on the other desk" : "Teammate link approved");
 				refreshSpaces();
@@ -177,7 +177,7 @@ function InviteActions({ wire, nearby, remote, showOnce }: { wire: Wire; nearby:
 				nearby ? <Row title="Show this computer nearby" detail={enabled ? "On the other computer, open Space and choose + Add." : "Turns on connections and shows this computer for two minutes."}>
 						<TextKey disabled={busy} onClick={() => void begin("desk")}>Make visible</TextKey>
 					</Row> : <>
-						<Row title="Invite another computer" detail={enabled ? "Copy a one-time link to give another desktop access to this desk." : "Turns on connections and copies a one-time invite link."}>
+						<Row title="Invite another computer" detail={enabled ? "Copy a one-time link to give another computer access to this desk." : "Turns on connections and copies a one-time invite link."}>
 							<TextKey disabled={busy} onClick={() => void begin("desktop")}>Copy invite</TextKey>
 						</Row>
 						<details><summary className="set-key">More options</summary>
@@ -203,7 +203,7 @@ function InviteActions({ wire, nearby, remote, showOnce }: { wire: Wire; nearby:
 							})}>{copied ? "Copied" : "Copy link"}</TextKey>
 						</Row>
 					)}
-					{nearby && claim?.found && <Footnote>Confirm only your own computer. Joining gives both desktops full access to each other and the Space.</Footnote>}
+					{nearby && claim?.found && <Footnote>Confirm only your own computer. Joining gives both computers full access to each other and the Space.</Footnote>}
 					<Footnote>{nearby ? "Enter the six digits shown on the other computer." : invite.kind === "desk" ? SPACE_JOIN_NOTICE : "Confirming gives the other computer owner access to this desk."}</Footnote>
 				</>
 			)}

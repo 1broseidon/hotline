@@ -9,6 +9,7 @@ mod browser_screen;
 pub mod certificate;
 mod channel;
 pub mod client;
+mod coming;
 pub mod floor;
 mod found;
 #[cfg(test)]
@@ -296,6 +297,9 @@ pub struct Remote {
     /// How many of the person's seats drive each teammate's browser through
     /// its live screen now (`browser_screen`).
     browser_drivers: Mutex<std::collections::HashMap<String, usize>>,
+    /// Ends the tries at bringing in the computers chosen before the last
+    /// choice (`coming.rs`).
+    bringing: Mutex<CancellationToken>,
     /// The generation this desk says it is ([`floor::GENERATION`]). Only a
     /// test lowers it, to stand a desk from before 0.53 on the same wire.
     generation: std::sync::atomic::AtomicU32,
@@ -839,6 +843,7 @@ impl Remote {
             agents,
             generation: std::sync::atomic::AtomicU32::new(floor::GENERATION),
             found: found::Found::new(),
+            bringing: Mutex::default(),
             #[cfg(test)]
             link_dials: Mutex::default(),
         });
@@ -1047,6 +1052,7 @@ impl Remote {
         // A desk dials the links it made whether or not its own listener is
         // on: the other desk is the one being reached.
         self.restore_links();
+        self.keep_bringing();
         self.keep_sweeping();
         self.keep_sharing_tools();
         if self.served.is_some() {

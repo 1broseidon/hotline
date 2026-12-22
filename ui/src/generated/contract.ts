@@ -814,7 +814,7 @@ joinSpace?: boolean, id: string, yes: boolean, code?: string, } } | { "cmd": "de
 /**
  * Explicit approval for full Space membership on a fresh nearby link.
  */
-joinSpace?: boolean, deskId: string, key: string, claimId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
+joinSpace?: boolean, deskId: string, key: string, claimId: string, yes?: boolean, } } | { "cmd": "spaces.status", "params": Record<symbol, never> } | { "cmd": "spaces.move", "params": { action: MoveAction, } } | { "cmd": "spaces.setup", "params": { name?: string, ack?: string, } } | { "cmd": "spaces.bring", "params": { id: string, desks: Array<SpaceBring>, } } | { "cmd": "spaces.join", "params": { generation: number, deskId: string, name: string, key: string, space: Space, } } | { "cmd": "spaces.answer", "params": { id: string, yes: boolean, deskId: string, key: string, } } | { "cmd": "spaces.releaseStarter", "params": { id: string, key: string, } } | { "cmd": "spaces.rename", "params": { name: string, } } | { "cmd": "spaces.leave", "params": { id: string, } } | { "cmd": "spaces.pair_phone", "params": { id: string, deskId: string, members: Array<SpacePhoneMember>, } } | { "cmd": "spaces.members", "params": Record<symbol, never> } | { "cmd": "spaces.chatMove", "params": { personaId: string, } } | { "cmd": "spaces.remove", "params": { id: string, 
 /**
  * Match the selected key as well. An id alone must be unique.
  */
@@ -1513,6 +1513,11 @@ export type DeskOutcome = { id: string, name: string, deskName: string, text: st
  * travelled with a request reached anywhere, and says `machine`.
  */
 reach: Reach, };
+
+/**
+ * A desk by its id and its key together: neither alone names one.
+ */
+export type DeskRef = { deskId: string, key: string, };
 
 export type DeskTagChange = { "tag": "teammates", enabled: boolean, } | { "tag": "computers", enabled: boolean, } | { "tag": "offerRelay", previous: string | null, base: string, } | { "tag": "chooseRelay", previous: string | null, route: SpaceRelayOffer | null, };
 
@@ -4096,6 +4101,39 @@ admission: string, };
  * A desk's Space. The display name is not an identity or a grant.
  */
 export type Space = { id: string, name: string, };
+
+/**
+ * A desktop asking this one to join its Space.
+ */
+export type SpaceAsk = { deskId: string, name: string, key: string, space: Space, };
+
+/**
+ * A computer to bring in, and as what: a desktop or a server. The kind is
+ * the grant, so it is the person's to say.
+ */
+export type SpaceBring = { kind: SpaceMemberKind, deskId: string, key: string, };
+
+/**
+ * A computer the person chose to bring into this Space, until it is in.
+ */
+export type SpaceComing = { deskId: string, name: string, key: string, 
+/**
+ * What it comes in as, which is what it is granted.
+ */
+kind: SpaceMemberKind, state: SpaceComingState, 
+/**
+ * Why it could not join, where it was refused.
+ */
+problem?: string, 
+/**
+ * The version it last said it runs.
+ */
+version?: string, };
+
+/**
+ * How far a computer from before Spaces is on its way into this one.
+ */
+export type SpaceComingState = "away" | "update" | "asked" | "asDesktop" | "joining" | "elsewhere" | "refused";
 
 export type SpaceComputers = { space: string, root: string, home: string | null, here: string, offering: boolean, hosts: Array<ComputeHost>, hosted: Array<HostedComputer>, };
 

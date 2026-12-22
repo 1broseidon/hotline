@@ -16,6 +16,7 @@ async fn dropped_call() -> (
         .bind_connection(
             id.clone(),
             "phone",
+            Arc::new(()),
             socket.clone(),
             CancellationToken::new(),
         )
@@ -64,6 +65,7 @@ async fn a_hold_taken_during_a_drop_survives_the_reconnect() {
         .bind_connection(
             id.clone(),
             "phone",
+            Arc::new(()),
             CancellationToken::new(),
             CancellationToken::new(),
         )
@@ -84,6 +86,7 @@ async fn a_hold_released_during_a_drop_wakes_on_the_reconnect() {
         .bind_connection(
             id.clone(),
             "phone",
+            Arc::new(()),
             CancellationToken::new(),
             CancellationToken::new(),
         )

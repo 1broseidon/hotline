@@ -83,11 +83,11 @@ actually attached at the last start.
 ### Share across Space
 
 In a Space, **Settings → Tools** also shows **Shared in *Space***. Switch a
-server on to offer it to the Space (sharing starts off and grants access to
-nobody), then use **Add teammate** under it to grant it by name to teammates
-on other desks. Shared servers run on the desk that owns them, with its
-sign-ins. **From other desks** lists servers other desks in the Space share
-with teammates here.
+server on to offer it to every desk in the Space (sharing starts off). A
+teammate set to **All** gets it, one set to **Selected** gets it once you tick
+it, and one set to **None** does not. Shared servers run on the desk that owns
+them, with its sign-ins. **From other desks** lists the servers other desks in
+the Space share.
 
 ## Skills
 

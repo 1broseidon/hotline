@@ -31,8 +31,14 @@ pub struct CallRequest {
     pub locale: Option<String>,
 }
 
+/// Who is on a call's connection, as the core knows them. The core puts it
+/// there and reads it back ([`Calls::seat`]); a call only carries it, since
+/// what a seat may do is not voice's to know.
+pub type CallSeat = Arc<dyn std::any::Any + Send + Sync>;
+
 pub(super) struct Connection {
     owner: String,
+    seat: CallSeat,
     replaced: CancellationToken,
     disconnected: CancellationToken,
 }
@@ -462,6 +468,7 @@ impl Calls {
         self: &Arc<Self>,
         id: String,
         owner: &str,
+        seat: CallSeat,
         disconnected: CancellationToken,
         revoked: CancellationToken,
     ) -> Result<(), String> {
@@ -492,6 +499,7 @@ impl Calls {
             let held = call.hold != Hold::Off;
             call.connection = Some(Connection {
                 owner: owner.into(),
+                seat,
                 replaced: generation.clone(),
                 disconnected: disconnected.clone(),
             });
@@ -568,6 +576,16 @@ impl Calls {
             }
         });
         Ok(())
+    }
+
+    /// The seat on the call `id`'s connection, or none for a call that has
+    /// ended or that nobody has connected to.
+    pub fn seat(&self, id: &str) -> Option<CallSeat> {
+        self.change(id, |call| {
+            Ok(call.connection.as_ref().map(|on| on.seat.clone()))
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn subscribe(

@@ -329,7 +329,7 @@ impl Room {
         };
         let has_computer = !extra_mcp.is_empty();
         let mut extra_mcp = extra_mcp;
-        extra_mcp.extend(self.space_tool_servers(&view, &lease).await);
+        extra_mcp.extend(self.space_tool_servers(&view, &lease, thread.kind).await);
         super::send_trace::step("computer");
         lease.check()?;
 

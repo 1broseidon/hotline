@@ -183,7 +183,13 @@ async fn canceled_text_is_not_dispatched_and_disconnect_ends_its_bound_call() {
         );
         let revoked = CancellationToken::new();
         calls
-            .bind_connection(id.clone(), "desk", revoked.clone(), revoked.clone())
+            .bind_connection(
+                id.clone(),
+                "desk",
+                Arc::new(()),
+                revoked.clone(),
+                revoked.clone(),
+            )
             .unwrap();
         revoked.cancel();
         event(&mut rx, |e| {
@@ -264,7 +270,13 @@ async fn transport_drop_resumes_but_twenty_seconds_detaches(desk_call: bool) {
     let revoked = CancellationToken::new();
     let first = CancellationToken::new();
     calls
-        .bind_connection(id.clone(), "phone", first.clone(), revoked.clone())
+        .bind_connection(
+            id.clone(),
+            "phone",
+            Arc::new(()),
+            first.clone(),
+            revoked.clone(),
+        )
         .unwrap();
     first.cancel();
     event(&mut events, |e| {
@@ -285,6 +297,7 @@ async fn transport_drop_resumes_but_twenty_seconds_detaches(desk_call: bool) {
             .bind_connection(
                 id.clone(),
                 "other-phone",
+                Arc::new(()),
                 CancellationToken::new(),
                 CancellationToken::new()
             )
@@ -292,7 +305,13 @@ async fn transport_drop_resumes_but_twenty_seconds_detaches(desk_call: bool) {
     );
     let second = CancellationToken::new();
     calls
-        .bind_connection(id.clone(), "phone", second.clone(), revoked.clone())
+        .bind_connection(
+            id.clone(),
+            "phone",
+            Arc::new(()),
+            second.clone(),
+            revoked.clone(),
+        )
         .unwrap();
     event(
         &mut events,
@@ -346,7 +365,13 @@ async fn pairing_revocation_during_a_drop_ends_without_the_grace_period() {
     let revoked = CancellationToken::new();
     let socket = CancellationToken::new();
     calls
-        .bind_connection(id.clone(), "phone", socket.clone(), revoked.clone())
+        .bind_connection(
+            id.clone(),
+            "phone",
+            Arc::new(()),
+            socket.clone(),
+            revoked.clone(),
+        )
         .unwrap();
     socket.cancel();
     event(&mut events, |e| {
@@ -372,7 +397,7 @@ async fn pairing_revocation_during_a_drop_ends_without_the_grace_period() {
     .await;
     assert!(
         calls
-            .bind_connection(id, "phone", CancellationToken::new(), revoked)
+            .bind_connection(id, "phone", Arc::new(()), CancellationToken::new(), revoked)
             .is_err()
     );
 }

@@ -19,6 +19,7 @@
 //! `linked`, `session::ledger`, `voice::ledger` and the rest, and
 //! `wire::RoomHandle`), so the core's callers did not move.
 
+pub mod coming;
 pub mod computer;
 pub mod inbound;
 pub mod linked;

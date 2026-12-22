@@ -106,12 +106,26 @@ async fn open_with(
     model: Arc<Fake>,
 ) -> Linked {
     let log = Log::open(root.path());
+    open_over(root, store, listener, model, log, None).await
+}
+
+/// [`open_with`], its room reading what its servers sign in with from
+/// `vault`.
+async fn open_over(
+    root: tempfile::TempDir,
+    store: Arc<MemoryStore>,
+    listener: std::net::TcpListener,
+    model: Arc<Fake>,
+    log: Log,
+    vault: Option<Arc<crate::vault::Vault>>,
+) -> Linked {
     // No test desk finds the container runtime of the machine it runs on.
-    let room = Room::with_agents_and_computers(
+    let room = Room::with_agents_computers_and_vault(
         log.clone(),
         Arc::new(DeskKeys),
         model,
         crate::computer::Computer::with_path(root.path().join("no-runtime")),
+        vault,
     );
     let desk = Arc::new(Desk::with_room(log.clone(), room.clone()));
     let remote = Remote::open_on(listener, root.path(), agents(&desk), store.clone()).unwrap();

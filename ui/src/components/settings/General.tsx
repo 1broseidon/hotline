@@ -3,7 +3,7 @@ import { putBackIfRefused, useCommitOnLeave } from "../../commitOnLeave";
 import { LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../../desks";
 import type { SpaceSetting } from "../../generated/contract";
 import { DEFAULT_IDLE_HOURS, DEFAULT_KEEP_DAYS, DEFAULT_QUIET_TURNS } from "../../room";
-import { useActiveSpace } from "../../spaces";
+import { useSpaces } from "../../spaces";
 import { Picker } from "../../ui/Menu";
 import { refused, type Refused } from "../../ui/Refusal";
 import { type Accent, ACCENTS, accentOf } from "../../accent";
@@ -64,7 +64,8 @@ const CAN = "spaceSettings";
 export function useGeneralDesk(): { deskId: string | undefined; space: boolean } {
 	const here = useActiveDesk();
 	const local = useDesks().some((desk) => desk.id === LOCAL_DESK);
-	const space = useActiveSpace();
+	// Who is in the Space, not who is shown with it: a computer on its way in keeps its own settings.
+	const space = useSpaces().find((one) => here && one.deskIds.includes(here.id));
 	const localInSpace = local && space !== undefined && !space.ungrouped && space.deskIds.includes(LOCAL_DESK);
 	const ids = [...new Set([...(localInSpace ? [LOCAL_DESK] : []), ...(here ? [here.id] : [])])].join("\n");
 	// A hello's grants change only as its connection does.

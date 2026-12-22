@@ -3,14 +3,14 @@ import { useWaitingDesks } from "../deskWatch";
 import { useDesks } from "../desks";
 import { UpDownIcon } from "../icons";
 import { postToast } from "../native";
-import { switchSpace, useActiveSpace, useSpaces } from "../spaces";
+import { switchSpace, useActiveSpace, useShownSpaces } from "../spaces";
 import { MenuButton } from "../ui/Menu";
 
 /** The light lives in the switcher, the toast in the window: closing the rail
  * or opening Settings must not silence a request or repeat one on return. */
 export function useSpaceNotices() {
 	const waiting = useWaitingDesks();
-	const spaces = useSpaces();
+	const spaces = useShownSpaces();
 	const active = useActiveSpace();
 	const notified = useRef<string[]>([]);
 	useEffect(() => {
@@ -24,7 +24,7 @@ export function useSpaceNotices() {
 }
 
 export function SpaceSwitcher({ compact }: { compact: boolean }) {
-	const spaces = useSpaces();
+	const spaces = useShownSpaces();
 	const active = useActiveSpace();
 	const desks = useDesks();
 	const waiting = useWaitingDesks();
@@ -39,13 +39,16 @@ export function SpaceSwitcher({ compact }: { compact: boolean }) {
 			entries={spaces.map((space) => {
 				const members = desks.filter((desk) => space.deskIds.includes(desk.id));
 				const duplicate = spaces.some((other) => space !== other && space.name === other.name);
-				const detail = duplicate || members.length === 1 ? members.map((desk) => desk.name).join(", ") : `${members.length} desks`;
+				const names = members.map((desk) => desk.name).join(", ");
+				const detail = duplicate || members.length === 1 ? names : `${members.length} desks`;
+				// A desk in no Space is listed by its own name, which is said once.
+				const says = [needs.includes(space) && "Needs you", detail !== space.name && detail].filter(Boolean).join(" · ");
 				return {
 					kind: "item",
 					id: space.id,
 					checked: space === active,
 					text: space.name,
-					detail: needs.includes(space) ? `Needs you · ${detail}` : detail,
+					...(says ? { detail: says } : {}),
 					onSelect: () => switchSpace(space.id),
 				};
 			})}

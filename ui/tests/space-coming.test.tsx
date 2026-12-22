@@ -234,3 +234,23 @@ test("a window open on a desk with no member list yet still hears of an ask", as
 	await press("Don’t join", dialog);
 	expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
+
+test("a computer still to come keeps its teammates with the Space's, and one that will not is on its own", async () => {
+	setup.coming = [waits("powerhouse", "Powerhouse", { state: "update" }), waits("mini", "Mini", { kind: "desktop", state: "refused" }), { ...waits("attic", "Attic", {}), key: "another-key" }];
+	const { act } = await open("ask");
+	const { spaceDesks, switchSpace } = await import("../src/spaces");
+	const { setActiveDesk } = await import("../src/desks");
+	const names = () => spaceDesks().map((desk) => desk.name);
+	expect(names()).toEqual(["Studio", "Powerhouse"]);
+	await act(async () => setActiveDesk("powerhouse"));
+	expect(names()).toEqual(["Studio", "Powerhouse"]);
+	await act(async () => switchSpace("desk:mini"));
+	expect(names()).toEqual(["Mini"]);
+});
+
+test("a desktop paired by 0.52 is listed as a desktop, not as a phone", async () => {
+	const { phoneRows } = await import("../src/components/Phones");
+	const device = (name: string, more: object = {}) => ({ id: name, name, pairedAt: 1, role: "owner" as const, publicKey: name, ...more }) as never;
+	const shown = phoneRows([device("Hotline on studio"), device("Hotline desktop"), device("iPhone"), device("Hotline on tour", { kind: "phone" })], []);
+	expect(shown.map((row) => row.paired?.name)).toEqual(["iPhone", "Hotline on tour"]);
+});

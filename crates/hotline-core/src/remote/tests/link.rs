@@ -1975,14 +1975,14 @@ async fn a_maker_from_before_spaces_must_relink_even_with_a_paired_key() {
     laptop.remote.restore_links();
     let old = laptop.remote.desk_links().unwrap().remove(0);
     assert_eq!(old.teammates.len(), 0);
-    assert_eq!(old.error.as_deref(), Some(crate::linked::RELINK));
+    assert_eq!(old.error.as_deref(), Some(crate::linked::BEFORE_SPACES));
     assert_eq!(
         laptop
             .remote
             .link(&grizzly_id, expected(&laptop, &grizzly))
             .await
             .unwrap_err(),
-        crate::linked::RELINK
+        crate::linked::BEFORE_SPACES
     );
     assert!(crate::spaces::current(&laptop.log).is_none());
     laptop.remote.unlink(&grizzly_id).await.unwrap();

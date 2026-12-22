@@ -1700,10 +1700,14 @@ its own screen first, because joining gives the others full access to it and
 nobody but the person there can say yes. Until a computer is in, its row in
 **Settings → Space** says what it waits for: the version it last ran, and
 for a server the command that updates it. Nothing is counted or scored,
-because the rows are the state. A link made before Spaces is ended and made
-again over the same pairing rather than converted: it never said which Space
-it was for, so what was allowed over it is asked about again. Two Spaces that
-each hold several computers are still never merged.
+because the rows are the state. Its teammates stay in the one team list
+meanwhile, as they were before Spaces, since this window still opens that
+computer: a list that emptied until the last computer was updated would read
+as teammates lost. That is what the window shows and no membership. A link
+made before Spaces is ended and made again over the same pairing rather than
+converted: it never said which Space it was for, so what was allowed over it
+is asked about again. Two Spaces that each hold several computers are still
+never merged.
 
 The same page lists the phones paired with that desktop, and the same
 **Continue** brings them in: nobody deletes a desk from a phone or scans a

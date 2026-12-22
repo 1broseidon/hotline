@@ -18,7 +18,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { Settings } = await import("../src/components/Settings");
 const { LOCAL_DESK, replaceDesks, setActiveDesk } = await import("../src/desks");
-const { refreshSpaces } = await import("../src/spaces");
+const { refreshSpaces, showJoining } = await import("../src/spaces");
 const { Refused, Wire } = await import("../src/wire");
 await boot.teardown();
 
@@ -36,6 +36,8 @@ let rooms: Record<string, Record<string, unknown>>;
 let keeping: Set<string>;
 /** What a desk says when it refuses `settings.update`, if it does. */
 let refusal: Error | null;
+/** The desks that say no Space. */
+let spaceless: Set<string>;
 let sent: { origin: string; cmd: string; params: Record<string, unknown> }[];
 
 type Self = { endpoint: { origin: string } };
@@ -49,6 +51,7 @@ beforeEach(async () => {
 	};
 	keeping = new Set([LOCAL.origin, PI.origin]);
 	refusal = null;
+	spaceless = new Set();
 	sent = [];
 	spyOn(Wire.prototype, "subscribe").mockImplementation(function (this: Self, target: unknown, handlers: Handlers<unknown, unknown>) {
 		if (target === "room") handlers.snapshot(Object.entries(rooms[this.endpoint.origin] ?? {}).map(([id, value]) => ({ kind: "setting", id, value })));
@@ -60,7 +63,7 @@ beforeEach(async () => {
 	});
 	spyOn(Wire.prototype, "command").mockImplementation(async function (this: Self, cmd: string, params: Record<string, unknown>) {
 		sent.push({ origin: this.endpoint.origin, cmd, params });
-		if (cmd === "spaces.status") return { ...SPACE };
+		if (cmd === "spaces.status") return spaceless.has(this.endpoint.origin) ? null : { ...SPACE };
 		if (cmd === "spaces.members" || cmd === "capabilities.options") return null;
 		if (cmd === "websearch.status") return { providers: [] };
 		if (cmd === "backends.list") return [
@@ -126,6 +129,18 @@ describe("General", () => {
 		await draw(<Settings key="again" section="general" />);
 		await type(nameField(), "Grace");
 		expect(updates()).toEqual([[LOCAL.origin, { personName: "Grace" }]]);
+	});
+
+	test("a computer still on its way into the Space keeps its own, though it is shown with the Space", async () => {
+		spaceless.add(PI.origin);
+		keeping = new Set([LOCAL.origin]);
+		await act(async () => refreshSpaces());
+		await act(async () => showJoining([{ deskId: PI.id, key: PI.key, name: PI.name, kind: "server", state: "update" }]));
+		await draw(<Settings section="general" />);
+		expect(nameField().value).toBe("Pi");
+		expect(kept()).toBe("Kept on pi4");
+		await type(nameField(), "Grace");
+		expect(updates()).toEqual([[PI.origin, { personName: "Grace" }]]);
 	});
 
 	test("where no desk keeps the Space's settings it is the chosen desk's, named as the desk", async () => {

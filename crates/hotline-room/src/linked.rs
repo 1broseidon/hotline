@@ -33,8 +33,8 @@ use tokio_util::sync::CancellationToken;
 
 mod binding;
 pub use binding::{
-    DIFFERENT_SPACES, RELINK, SpaceBinding, bind, choose_space, confirmed, confirmed_record,
-    move_space,
+    BEFORE_SPACES, DIFFERENT_SPACES, RELINK, SpaceBinding, bind, choose_space, confirmed,
+    confirmed_record, move_space,
 };
 
 /// The room stream's kind for a link. Not `link`: thread markers are.

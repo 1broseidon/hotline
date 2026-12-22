@@ -978,6 +978,12 @@ impl Remote {
         if !linked::valid_desk_id(id) || *id == self.status_desktop_id() {
             return Err("That is not another desk's id.".into());
         }
+        let name = member
+            .subject
+            .name
+            .as_deref()
+            .map(|name| linked::plain(name, 80))
+            .filter(|name| !name.is_empty());
         let records = linked::records(log);
         if let Some(record) = records.iter().find(|record| record.desk_id == *id) {
             // A link from before Spaces, or one this desk meant to move over
@@ -1002,6 +1008,13 @@ impl Remote {
             } else if record.key.as_ref() != Some(key) {
                 Err(linked::UNLINK_FIRST.into())
             } else if self.bound_to_admission(record) {
+                if let Some(name) = name.filter(|_| named_as_old_desktop(&record.name)) {
+                    linked::update(log, id, |record| {
+                        let changed = record.name != name;
+                        record.name.clone_from(&name);
+                        changed
+                    })?;
+                }
                 Ok(false)
             } else {
                 Err(EARLIER_ADMISSION.into())
@@ -1016,18 +1029,11 @@ impl Remote {
         if records.len() >= v2::LINKS_MAX {
             return Err(TOO_MANY.into());
         }
-        let name = member
-            .subject
-            .name
-            .as_deref()
-            .map(|name| linked::plain(name, 80))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| id.clone());
         linked::save(
             log,
             &Record {
                 desk_id: id.clone(),
-                name,
+                name: name.unwrap_or_else(|| id.clone()),
                 dials: false,
                 key: Some(key.clone()),
                 // Where another member said it is, until it says so itself.

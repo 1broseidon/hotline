@@ -683,7 +683,11 @@ impl Phone {
             return Err("Ask this from a desktop paired with this computer.".into());
         };
         let from = SpaceAsk {
-            name,
+            name: name
+                .strip_prefix(super::PAIRED_DESKTOP)
+                .filter(|host| !host.trim().is_empty())
+                .unwrap_or(&name)
+                .to_string(),
             ..from.clone()
         };
         let joins = self.remote.asked_to_join(from, &window, generation).await?;

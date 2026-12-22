@@ -89,6 +89,7 @@ impl Remote {
             .filter(|grant| {
                 grant.device.role == DeviceRole::Owner
                     && grant.device.kind != Some(PairKind::Desktop)
+                    && (grant.device.kind.is_some() || !named_as_old_desktop(&grant.device.name))
                     && grant.member.is_none()
                     && grant.device.public_key.as_ref().is_some_and(|key| {
                         !asked_over.contains(key)

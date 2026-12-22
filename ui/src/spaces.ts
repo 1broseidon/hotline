@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { chatWindow } from "./chatWindow";
 import { activeDeskId, allDesks, type Desk, LOCAL_DESK, setActiveDesk, useActiveDesk, useDesks, watchDesks, wireFor } from "./desks";
-import type { SpaceMemberKind, SpaceMembersAnswer } from "./generated/contract";
+import type { SpaceComing, SpaceMemberKind, SpaceMembersAnswer } from "./generated/contract";
 
 export type Space = { id: string; name: string; deskIds: string[]; ungrouped?: boolean; unverified?: boolean; needsPairing?: boolean };
 type Status = Pick<Space, "id" | "name">;
@@ -57,9 +57,47 @@ export function useSpaces(): Space[] {
 	return useSyncExternalStore(subscribe, spaces, spaces);
 }
 
+/* The computers this desk is bringing into its Space (coming.ts). Before
+ * Spaces the window listed every computer's teammates together, so one that
+ * has yet to update keeps its place with the Space it is joining. Only what
+ * is shown follows this: `useSpaces` still says it is not in. */
+let joining: readonly SpaceComing[] = [];
+let shownFrom: Space[] | undefined;
+let shown: Space[] = [];
+
+/** Says who is on the way in. One that was refused or is in another Space is not. */
+export function showJoining(coming: readonly SpaceComing[]): void {
+	const next = coming.filter((one) => one.state !== "refused" && one.state !== "elsewhere");
+	const ids = (all: readonly SpaceComing[]) => JSON.stringify(all.map((one) => [one.deskId, one.key]));
+	if (ids(next) === ids(joining)) return;
+	joining = next;
+	shownFrom = undefined;
+	for (const listener of listeners) listener();
+}
+
+function shownSpaces(): Space[] {
+	const all = spaces();
+	if (all === shownFrom) return shown;
+	shownFrom = all;
+	const home = all.find((space) => space.deskIds.includes(LOCAL_DESK));
+	const arriving = allDesks().filter((desk) => desk.kind === "remote" && !home?.deskIds.includes(desk.id)
+		&& joining.some((one) => one.deskId === desk.id && one.key === desk.key)).map((desk) => desk.id);
+	shown = !home || home.ungrouped || arriving.length === 0 ? all : all.flatMap((space) => {
+		if (space === home) return [{ ...space, deskIds: [...space.deskIds, ...arriving] }];
+		const deskIds = space.deskIds.filter((id) => !arriving.includes(id));
+		return deskIds.length === 0 ? [] : [{ ...space, deskIds }];
+	});
+	return shown;
+}
+
+/** The Spaces as the window lists them, each with the computers on their way into it. */
+export function useShownSpaces(): Space[] {
+	return useSyncExternalStore(subscribe, shownSpaces, shownSpaces);
+}
+
 export function useActiveSpace(): Space | undefined {
 	const desk = useActiveDesk();
-	return useSpaces().find((space) => desk && space.deskIds.includes(desk.id));
+	return useShownSpaces().find((space) => desk && space.deskIds.includes(desk.id));
 }
 
 /** Only the active Space feeds the team, its shortcuts, pickers and cards. */
@@ -71,7 +109,7 @@ export function useSpaceDesks(): Desk[] {
 
 export function spaceDesks(): Desk[] {
 	const here = activeDeskId();
-	const space = spaces().find((one) => here !== null && one.deskIds.includes(here));
+	const space = shownSpaces().find((one) => here !== null && one.deskIds.includes(here));
 	return allDesks().filter((desk) => space?.deskIds.includes(desk.id));
 }
 
@@ -88,6 +126,7 @@ watchDesks(() => {
 			status.delete(before.id);
 			requests.delete(before.id);
 			if (before.id === LOCAL_DESK) {
+				showJoining([]);
 				publishList(null);
 				rebindListWatch();
 			}
@@ -136,7 +175,7 @@ const last = new Map<string, string>();
 
 /** Membership follows the active desk. A saved selection can never add a member. */
 export function switchSpace(id: string) {
-	const target = spaces().find((space) => space.id === id);
+	const target = shownSpaces().find((space) => space.id === id);
 	if (!target || chatWindow !== null) return;
 	let wanted = last.get(id);
 	try {

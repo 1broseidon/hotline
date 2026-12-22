@@ -21,6 +21,7 @@ async fn paired_on_052(maker: &Linked, other: &Linked) {
     let mut state = lock(&other.remote.state);
     for grant in &mut state.saved.grants {
         grant.device.kind = None;
+        grant.device.name = format!("Hotline on {}", grant.device.name);
     }
 }
 
@@ -196,6 +197,48 @@ async fn a_desktop_goes_nowhere_until_its_own_person_says_yes() {
         .await
         .unwrap();
     all_in(&[&studio, &mini]).await;
+}
+
+/// A desktop app before 0.53 named itself "Hotline on <host>" where it
+/// paired, and on a Mac and on Windows only "Hotline desktop".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_desktop_that_asked_goes_by_its_own_name_once_it_is_in() {
+    let host = crate::remote::desktop_name();
+    for (paired_as, asks_as, goes_by) in [
+        ("Hotline on Laptop", "Laptop", "Laptop"),
+        ("Hotline desktop", "Hotline desktop", host.as_str()),
+    ] {
+        let studio = desk("ada", "Ada").await;
+        let mini = desk("bob", "Bob").await;
+        paired_on_052(&studio, &mini).await;
+        lock(&mini.remote.state).saved.grants[0].device.name = paired_as.into();
+        let space = updated(&studio, false, "Studio");
+        updated(&mini, false, "Mini");
+        assert!(
+            mini.remote.phones_to_bring().unwrap().is_empty(),
+            "{paired_as} is offered as a phone"
+        );
+        studio
+            .remote
+            .space_bring(&space.id, &[as_a(Desktop, &mini)])
+            .unwrap();
+        until("the mini shows the ask", || asks(&mini).len() == 1).await;
+        let ask = asks(&mini).remove(0);
+        assert_eq!(ask.name, asks_as);
+        let from = DeskRef {
+            desk_id: ask.desk_id,
+            key: ask.key,
+        };
+        mini.remote
+            .space_answer(&from, &space.id, true, &[])
+            .await
+            .unwrap();
+        all_in(&[&studio, &mini]).await;
+        until("the mini calls the studio by its own name", || {
+            linked::record(&mini.log, &id(&studio)).is_some_and(|link| link.name == goes_by)
+        })
+        .await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

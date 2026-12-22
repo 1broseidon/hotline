@@ -2,7 +2,7 @@ import { JoinAsk } from "./components/SpaceComing";
 import { SpaceSetup } from "./components/SpaceSetup";
 import { ComputerActivity } from "./components/ComputerAccess";
 import { useSpaceNotices } from "./components/SpaceSwitcher";
-import { spaceDesks, switchSpace, useActiveSpace, useSpaces, useSpaceWatch } from "./spaces";
+import { spaceDesks, switchSpace, useActiveSpace, useShownSpaces, useSpaceWatch } from "./spaces";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNarrow } from "./narrow";
 import { chordKeys } from "./chords";
@@ -70,7 +70,7 @@ export function DeskRoot() {
 	const desk = useActiveDesk();
 	useSpaceWatch();
 	useSpaceNotices();
-	const spaces = useSpaces();
+	const spaces = useShownSpaces();
 	const call = useCall();
 	const active = useActiveSpace();
 	// Do not leave a microphone open to a Space the person has left.
@@ -92,7 +92,7 @@ export function DeskRoot() {
 export function App() {
 	const desk = useActiveDesk();
 	const space = useActiveSpace();
-	const multiple = useSpaces().length > 1;
+	const multiple = useShownSpaces().length > 1;
 	const [connection, setConnection] = useState<Connection>("connecting");
 	// What the window shows of it: nothing for a blip (calm.ts).
 	const calm = useCalm(`wire:${desk?.id ?? ""}`, windowUp(connection, desk));

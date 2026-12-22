@@ -1290,7 +1290,7 @@ pub(super) fn refreshed_endpoints(
 /// What this desk calls itself to a phone: the machine's name, as the person
 /// named it, with the local-network suffix taken off. Two desks paired to one
 /// phone were both "Hotline desktop" before, which told the person nothing.
-pub(crate) fn desktop_name() -> String {
+pub fn desktop_name() -> String {
     let host = gethostname::gethostname().to_string_lossy().into_owned();
     let name = host.trim_end_matches(".local").trim();
     if name.is_empty() {
@@ -1298,6 +1298,17 @@ pub(crate) fn desktop_name() -> String {
     } else {
         name.to_string()
     }
+}
+
+/// How a desktop app before 0.53 named itself where it paired: by its host
+/// after these words, or, on a Mac and on Windows, by none.
+const PAIRED_DESKTOP: &str = "Hotline on ";
+const PAIRED_DESKTOP_UNNAMED: &str = "Hotline desktop";
+
+/// Whether a pairing's name is one only those desktop apps gave. It chooses
+/// how the pairing is shown and grants nothing.
+fn named_as_old_desktop(name: &str) -> bool {
+    name.starts_with(PAIRED_DESKTOP) || name == PAIRED_DESKTOP_UNNAMED
 }
 
 #[cfg(test)]

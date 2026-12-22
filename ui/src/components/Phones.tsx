@@ -50,9 +50,17 @@ function phoneKey({ paired, member }: PhoneRow): string {
 	return paired ? JSON.stringify(["paired", paired.id, paired.publicKey]) : `member:${member?.key}`;
 }
 
+/**
+ * Whether a pairing is a desktop's. One made before 0.53 does not say what it
+ * is for, but the desktop app of then named itself, as no phone did.
+ */
+function isDesktop({ kind, name }: RemoteDevice): boolean {
+	return kind === "desktop" || (kind === undefined && (name === "Hotline desktop" || name.startsWith("Hotline on ")));
+}
+
 /** The phones as the page lists them: each once, the ones paired with this desk first. */
 export function phoneRows(devices: readonly RemoteDevice[], inSpace: readonly SpaceDevice[]): PhoneRow[] {
-	const paired = devices.filter((device) => device.kind !== "desktop").sort((a, b) => Number(!b.publicKey) - Number(!a.publicKey));
+	const paired = devices.filter((device) => !isDesktop(device)).sort((a, b) => Number(!b.publicKey) - Number(!a.publicKey));
 	return [
 		...paired.map((device) => ({ paired: device, member: inSpace.find((member) => samePhone(device, member)) })),
 		...inSpace.filter((member) => !paired.some((device) => samePhone(device, member))).map((member) => ({ member })),
@@ -314,7 +322,7 @@ export function PairedDesktops({ remote }: { remote: RemoteAccess }) {
 	const { wire, status, setStatus, busy, run } = remote;
 	const [open, setOpen] = useState(false);
 	const [revoking, setRevoking] = useState<string | null>(null);
-	const desktops = (status?.devices ?? []).filter((device) => device.kind === "desktop");
+	const desktops = (status?.devices ?? []).filter(isDesktop);
 	if (!wire || desktops.length === 0) return null;
 	return (
 		<>

@@ -4270,8 +4270,11 @@ over the owner pairing it holds there (`spaces.join`).
   again, and is refused at admission if it says so only there. One that turns
   out to be less than was chosen is let in as what it is. On the computer
   brought in, a desktop's own person answers (`spaces.answer`), shown the name
-  this desk gave the pairing and never one the asker sends. A server has
-  nobody at it: an owner pairing made for a computer, or before pairings said what for,
+  the pairing was made under and never one the asker sends with the ask. A
+  desktop app before 0.53 paired as "Hotline on <host>", or as "Hotline
+  desktop" where it found no host name: the ask says the host alone, and once
+  the desk is in, a link still under either label takes the name the signed
+  list holds. A server has nobody at it: an owner pairing made for a computer, or before pairings said what for,
   agrees for it, once, and only while it is alone in the Space its update gave
   it, or once someone at the server has taken it out of every Space and until
   it starts again, which gives it one of its own. That owner already
@@ -4308,6 +4311,7 @@ over the owner pairing it holds there (`spaces.join`).
 - **Tests**, through the real listeners:
   `one_yes_brings_in_used_servers_and_their_old_links_work_again`,
   `a_desktop_goes_nowhere_until_its_own_person_says_yes`,
+  `a_desktop_that_asked_goes_by_its_own_name_once_it_is_in`,
   `two_desktops_told_to_bring_each_other_ask_once_and_meet`,
   `a_computer_on_an_older_version_is_waited_for_and_joins_once_updated`,
   `a_pairing_ended_after_it_asked_moves_nothing`,
@@ -4335,7 +4339,9 @@ of `spaces.answer`), and that desktop signs those keys into the Space's list
   whether it is a phone's or a computer's, so it is never taken for a phone by
   itself. One that was paired as a phone, or gave an address for
   notifications, which only phones do, is ticked on the page the person
-  confirms; any other is not.
+  confirms; any other is not. One under the label only a desktop app gave
+  itself then is not offered as a phone. The label takes an offer away and
+  gives nothing.
 - **Grant source:** the person at this desktop, by name. Each choice replaces
   the last and is for the Space that was shown. A desk alone in its Space
   keeps the choice on the pairing until another desk is in, because a Space

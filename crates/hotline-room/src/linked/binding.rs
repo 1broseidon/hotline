@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 pub const RELINK: &str = "Unlink this desk and link it again to confirm its Space.";
+/// A link that never said which Space it was for. Nobody has to end it: it is
+/// made again by itself once the two desks are in one.
+pub const BEFORE_SPACES: &str =
+    "Linked before Spaces. Works again once both desks are in the same Space.";
 /// How long an ask to move is good for. The desktop that asked opens the
 /// link at once, and asks again before each later try.
 pub const MOVES_WITHIN_MS: i64 = 2 * 60 * 1000;
@@ -89,6 +93,7 @@ impl Record {
                 None
             }
             Some(SpaceBinding::Conflict) => Some(DIFFERENT_SPACES),
+            None => Some(BEFORE_SPACES),
             _ => Some(RELINK),
         }
     }

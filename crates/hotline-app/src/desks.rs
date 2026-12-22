@@ -679,10 +679,21 @@ impl Host {
         let invited = match expected_desk_id {
             Some(id) => {
                 Client::default()
-                    .claim_linked_desktop(&desk.log, id, &payload, &device_name())
+                    .claim_linked_desktop(
+                        &desk.log,
+                        id,
+                        &payload,
+                        &hotline_core::remote::desktop_name(),
+                    )
                     .await?
             }
-            None => hotline_core::remote::client::invited(&payload, &device_name()).await?,
+            None => {
+                hotline_core::remote::client::invited(
+                    &payload,
+                    &hotline_core::remote::desktop_name(),
+                )
+                .await?
+            }
         };
         let code = invited.code;
         let desk_id = match invited.paired {
@@ -962,19 +973,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         options.mode(0o600);
     }
     options.open(path)?.write_all(bytes)
-}
-
-/// What the server lists this computer as among its devices.
-fn device_name() -> String {
-    let named = std::env::var("HOSTNAME")
-        .ok()
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty() && name.len() <= 60);
-    match named {
-        Some(host) => format!("Hotline on {host}"),
-        None => "Hotline desktop".to_string(),
-    }
 }
 
 /// Desks from `HOTLINE_EXTRA_DESKS`. A malformed entry is skipped and said,

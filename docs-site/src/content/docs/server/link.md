@@ -17,7 +17,7 @@ sudo hotline update
 
 Another desktop joins once it is updated and you choose **Join** on its own
 screen. Until a computer is in, its row in **Settings → Space** says what it
-is waiting for. To bring one in later, choose **Add to *Space*** on its row
+is waiting for, and its teammates stay in your team list. To bring one in later, choose **Add to *Space*** on its row
 under **Other desks**. If a server says it is already in another Space, run
 `hotline space leave` on it, then add it.
 

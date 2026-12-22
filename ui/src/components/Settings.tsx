@@ -34,7 +34,7 @@ import { useRemoteAccess } from "./remoteAccess";
 import { DesksSection } from "./DesksSection";
 import { AddDesk } from "./AddDesk";
 import { type Desk, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
-import { switchSpace, useActiveSpace, useSpaceDesks, useSpaceMembers, useSpaces } from "../spaces";
+import { switchSpace, useActiveSpace, useSpaceDesks, useSpaceMembers, useShownSpaces } from "../spaces";
 import { deskTagName, shortDeskName, useLinkNames } from "../deskLinks";
 import { remoteKind, useRemoteKind } from "../deskWords";
 import { Group, type Scope } from "./settings/Group";
@@ -257,7 +257,7 @@ function initial(name: string): string | undefined {
  * choosing another moves the window there. With one it is only its name.
  */
 function RailSpace({ spaceName }: { spaceName: string }) {
-	const spaces = useSpaces();
+	const spaces = useShownSpaces();
 	const active = useActiveSpace();
 	const face = (
 		<>

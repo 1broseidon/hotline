@@ -299,6 +299,16 @@ where
                         let Ok(frame) = serde_json::from_str::<Value>(&text) else {
                             continue;
                         };
+                        // An answer an agent waits on goes ahead of every line: the
+                        // command in front of it may be waiting on that agent.
+                        if answers_an_agent(&frame) {
+                            let (desk, sender, phone) =
+                                (desk.clone(), sender.clone(), phone.clone());
+                            tokio::spawn(async move {
+                                run_command(&frame, seat, &desk, &sender, phone.as_ref()).await;
+                            });
+                            continue;
+                        }
                         // A command about one teammate waits behind that teammate's
                         // earlier commands and nobody else's: an agent that never
                         // finishes starting holds up its own lane, not the desk.
@@ -360,6 +370,27 @@ where
     }
     closed?;
     result
+}
+
+/// Whether a frame is the person's answer to a card an agent has stopped to
+/// wait on. The first answer to a card is the one taken, whichever line it
+/// came down, so nothing is lost by its going ahead. A `request_human` card is
+/// not one: its agent went on, and its answer is a message, which keeps its
+/// place among the teammate's others.
+fn answers_an_agent(frame: &Value) -> bool {
+    match frame.get("cmd").and_then(Value::as_str) {
+        Some(
+            "session.answer_permission"
+            | "side.answer_permission"
+            | "desks.answer"
+            | "computer.cookies.answer"
+            | "secrets.capture.answer"
+            | "secrets.passkey.answer"
+            | "secrets.use.answer",
+        ) => true,
+        Some("thread.answer") => frame["params"]["answer"]["kind"] != "human",
+        _ => false,
+    }
 }
 
 /// The teammate a command frame is about, when it names one: by `personaId`,
@@ -482,11 +513,15 @@ fn open_ordered(
 
 /// These commands do not order room writes or subscription controls. A read
 /// sees committed state when it runs; callers needing a preceding write must
-/// await that write's reply (or the ordered `ping`) before asking.
+/// await that write's reply before asking. `ping` is among them because it
+/// asks whether the desk is there, not whether it has finished: a phone that
+/// hears nothing for ten seconds takes the desk for gone, and a sign-in or a
+/// slow desk ahead of it in the line can take longer.
 fn independent(frame: &Value) -> bool {
     matches!(
         read_command(frame),
-        Ok(Command::LinkPreview { .. }
+        Ok(Command::Ping {}
+            | Command::LinkPreview { .. }
             | Command::LinkIcon { .. }
             | Command::DesksLink { .. }
             | Command::DesksLinkWith { .. }

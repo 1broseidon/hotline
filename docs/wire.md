@@ -12,7 +12,7 @@ because returning here kills the wire for the life of the process.
 
 One writer task per socket queues whole frames in the order they were
 produced, so answers, snapshots and events never interleave. The reader
-dispatches work without awaiting a command. Global mutations, `ping`, and
+dispatches work without awaiting a command. Global mutations and
 subscription controls share an ordered worker: a client that creates a
 teammate and then subscribes sees the create. `client.hello` is applied on
 the reader before dispatching the next frame, so capability negotiation and
@@ -26,12 +26,23 @@ and may arrive out of order across lanes. `browser.snapshot` names a
 teammate but is an independent read (below), so a seat driving a desk
 browser has its picture while a `browser.go` on the lane waits on a load.
 
+The person's answer to a card an agent has stopped to wait on goes ahead of
+every line, its teammate's included, because what is ahead may be waiting on
+that agent: `session.answer_permission`, `side.answer_permission`,
+`desks.answer`, `secrets.use.answer`, `secrets.passkey.answer`,
+`secrets.capture.answer`, `computer.cookies.answer`, and `thread.answer` with
+anything but a `human` answer. It may so run before a command the same socket
+sent earlier; a change to a teammate's reach still revokes what its agent was
+asking for. The first answer to a card is the one taken. A
+`request_human` card's answer is a message to the teammate and keeps its place.
+
 Independent reads, including provider/model discovery, search, file reads,
 status and catalog queries, run concurrently with global mutations. Link
 previews and desk link/unlink requests also run independently. A read sees
 committed state when it runs; a client needing a preceding mutation must
-await its reply, or an ordered `ping`, before sending that read. `ping`
-orders global writes only; it is not a barrier for teammate lanes or reads.
+await its reply before sending that read. `ping` runs independently too: it
+asks whether the desk is there, so a slow command ahead of it does not make
+the desk look gone. It is a barrier for nothing.
 
 The reader continues observing cancellation and the lean silence deadline
 while commands wait. Accepted desktop mutations finish after disconnect. A

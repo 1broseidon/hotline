@@ -45,6 +45,14 @@ fail-fast = false
 filter = "test(threads::together) | test(every_line_the_room_hands_the_driver) | test(schedule::) | test(backup::tests::putting_the_room_back) | test(remote::tests::phone) | test(remote::tests::relay) | test(session::avatar::face)"
 priority = 50
 
+# Each of these three tests races call starts against a busy reader. Running
+# all three races together on Windows can exhaust their 10 s hang detector.
+# Isolate the processes, not the threads racing inside each test.
+[[profile.ci.overrides]]
+platform = 'cfg(windows)'
+filter = "package(=hotline-core) & test(voice::room::tests::lock_order::calls_started_)"
+threads-required = "num-test-threads"
+
 [profile.ci.junit]
 # target/nextest/ci/junit.xml
 path = "junit.xml"

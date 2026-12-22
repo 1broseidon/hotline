@@ -278,7 +278,10 @@ time limit. The SVG face rasteriser crates (`resvg`, `usvg`, `tiny-skia`) build
 optimised in dev alongside the image and audio codecs so `session::avatar::face`
 finishes in a few seconds instead of tens of seconds, and the `ci` profile
 starts the slowest test families first (`priority = 50`) with
-`NEXTEST_TEST_THREADS=6` on hosted runners.
+`NEXTEST_TEST_THREADS=6` on hosted runners. On Windows, each of the three
+`voice::room::tests::lock_order::calls_started_` tests takes all the slots
+while it runs. The threads inside each test still race, with the same ten-second
+limit, without competing with two other busy readers.
 
 Two things stay on `cargo test`. The contract crate's export tests write
 `ui/src/generated/contract.ts`, and ts-rs starts that file afresh in each

@@ -678,6 +678,18 @@ impl Members {
         self.records.values().cloned().collect()
     }
 
+    /// The Space's desks in the order every client lists them: as they came
+    /// in, by the time each signed admission carries. It is the same on every
+    /// desk, so a list does not reshuffle with the desk that answered.
+    pub fn listed_desks(&self) -> Vec<&Member> {
+        let mut desks: Vec<&Member> = self.desks.iter().collect();
+        desks.sort_by_key(|desk| {
+            let since = self.records.get(&desk.admission).map(|record| record.ts);
+            (since, &desk.subject.key)
+        });
+        desks
+    }
+
     /// The member holding this Noise key, if it is in the Space now.
     pub fn trusts(&self, key: &str) -> Option<&Member> {
         self.desks

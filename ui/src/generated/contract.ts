@@ -4299,7 +4299,12 @@ export type SpaceMembersAnswer = {
  * Retired identities whose removal is not fully represented in the
  * bounded history. These can only take access away.
  */
-retired?: Array<SpaceRetired>, records: Array<SpaceMemberRecord>, 
+retired?: Array<SpaceRetired>, 
+/**
+ * The computers from before Spaces that this desk is bringing in and
+ * that are shown with the Space meanwhile. None is a member yet.
+ */
+joining?: Array<DeskRef>, records: Array<SpaceMemberRecord>, 
 /**
  * Compact signed SpaceState v2 snapshot, when available.
  */

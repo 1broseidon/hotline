@@ -1637,6 +1637,15 @@ or removes a member. Teammates gain nothing from the list: a message from
 another desk still enters under the receiving teammate's own grants, with
 the first-contact card.
 
+What a Space is drawn as is the desk's to say, not each client's to work
+out. The member list a desk serves has the Space's name, its desks in the
+order they came in, and the computers on their way in; every desk of the
+Space serves the same members in the same order. The desk window draws its
+own desk's. The phone draws the last one it verified from any desk of the
+Space, and keeps it, so a desk that is off or slow stays in its place. Each
+client says for itself which desks it reaches, since a phone can reach one
+this window cannot. Drawing a desk in a Space grants nothing.
+
 A fresh desktop starts in a rooted **Personal** Space. Welcome offers
 **Join your Space** on a second computer. Leaving first takes explicit
 confirmation. A desk that already left stays ungrouped, and an upgrade

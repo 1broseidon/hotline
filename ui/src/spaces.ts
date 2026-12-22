@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { chatWindow } from "./chatWindow";
 import { activeDeskId, allDesks, type Desk, LOCAL_DESK, setActiveDesk, useActiveDesk, useDesks, watchDesks, wireFor } from "./desks";
-import type { SpaceComing, SpaceMemberKind, SpaceMembersAnswer } from "./generated/contract";
+import type { SpaceMemberKind, SpaceMembersAnswer } from "./generated/contract";
 
 export type Space = { id: string; name: string; deskIds: string[]; ungrouped?: boolean; unverified?: boolean; needsPairing?: boolean };
 type Status = Pick<Space, "id" | "name">;
@@ -26,8 +26,11 @@ function spaces(): Space[] {
 	registry = desks;
 	const byId = new Map<string, Space>();
 	const listed = list?.desks ?? [];
-	for (const desk of desks) {
-		const member = listed.some((one) => memberSeat(listed, one, desks) === desk.id) ? list?.space : undefined;
+	// The computers in the Space go in the list's order, which every desk and phone shares.
+	const seats = listed.flatMap((one) => memberSeat(listed, one, desks) ?? []);
+	const ordered = [...seats.flatMap((id) => desks.find((desk) => desk.id === id) ?? []), ...desks.filter((desk) => !seats.includes(desk.id))];
+	for (const desk of ordered) {
+		const member = seats.includes(desk.id) ? list?.space : undefined;
 		const result = member ?? status.get(desk.id);
 		const known = result === NEEDS_PAIRING ? undefined : result;
 		const id = known?.id ?? `desk:${desk.id}`;
@@ -57,23 +60,11 @@ export function useSpaces(): Space[] {
 	return useSyncExternalStore(subscribe, spaces, spaces);
 }
 
-/* The computers this desk is bringing into its Space (coming.ts). Before
- * Spaces the window listed every computer's teammates together, so one that
- * has yet to update keeps its place with the Space it is joining. Only what
- * is shown follows this: `useSpaces` still says it is not in. */
-let joining: readonly SpaceComing[] = [];
+/* Before Spaces the window listed every computer's teammates together, so one
+ * the list says is on its way in keeps its place with the Space it is
+ * joining. Only what is shown follows this: `useSpaces` still says it is not in. */
 let shownFrom: Space[] | undefined;
 let shown: Space[] = [];
-
-/** Says who is on the way in. One that was refused or is in another Space is not. */
-export function showJoining(coming: readonly SpaceComing[]): void {
-	const next = coming.filter((one) => one.state !== "refused" && one.state !== "elsewhere");
-	const ids = (all: readonly SpaceComing[]) => JSON.stringify(all.map((one) => [one.deskId, one.key]));
-	if (ids(next) === ids(joining)) return;
-	joining = next;
-	shownFrom = undefined;
-	for (const listener of listeners) listener();
-}
 
 function shownSpaces(): Space[] {
 	const all = spaces();
@@ -81,7 +72,7 @@ function shownSpaces(): Space[] {
 	shownFrom = all;
 	const home = all.find((space) => space.deskIds.includes(LOCAL_DESK));
 	const arriving = allDesks().filter((desk) => desk.kind === "remote" && !home?.deskIds.includes(desk.id)
-		&& joining.some((one) => one.deskId === desk.id && one.key === desk.key)).map((desk) => desk.id);
+		&& list?.joining?.some((one) => one.deskId === desk.id && one.key === desk.key)).map((desk) => desk.id);
 	shown = !home || home.ungrouped || arriving.length === 0 ? all : all.flatMap((space) => {
 		if (space === home) return [{ ...space, deskIds: [...space.deskIds, ...arriving] }];
 		const deskIds = space.deskIds.filter((id) => !arriving.includes(id));
@@ -104,13 +95,16 @@ export function useActiveSpace(): Space | undefined {
 export function useSpaceDesks(): Desk[] {
 	const space = useActiveSpace();
 	const desks = useDesks();
-	return useMemo(() => desks.filter((desk) => space?.deskIds.includes(desk.id)), [desks, space]);
+	return useMemo(() => inSpace(desks, space), [desks, space]);
 }
+
+const inSpace = (desks: readonly Desk[], space: Space | undefined) =>
+	space?.deskIds.flatMap((id) => desks.find((desk) => desk.id === id) ?? []) ?? [];
 
 export function spaceDesks(): Desk[] {
 	const here = activeDeskId();
 	const space = shownSpaces().find((one) => here !== null && one.deskIds.includes(here));
-	return allDesks().filter((desk) => space?.deskIds.includes(desk.id));
+	return inSpace(allDesks(), space);
 }
 
 // Invalidate synchronously on replacement, before a new endpoint can
@@ -126,7 +120,6 @@ watchDesks(() => {
 			status.delete(before.id);
 			requests.delete(before.id);
 			if (before.id === LOCAL_DESK) {
-				showJoining([]);
 				publishList(null);
 				rebindListWatch();
 			}
@@ -181,7 +174,7 @@ export function switchSpace(id: string) {
 	try {
 		wanted ??= localStorage.getItem(LAST + id) ?? undefined;
 	} catch { /* The in-memory selection still works. */ }
-	const desk = wanted && target.deskIds.includes(wanted) ? wanted : target.deskIds[0];
+	const desk = [wanted, LOCAL_DESK].find((one) => one && target.deskIds.includes(one)) ?? target.deskIds[0];
 	if (desk) setActiveDesk(desk);
 }
 
@@ -367,9 +360,9 @@ export function memberKind(from: SpaceList, desk: ListedDesk): SpaceMemberKind |
 
 function validList(answer: unknown): answer is SpaceList {
 	if (typeof answer !== "object" || answer === null) return false;
-	const { space, desks, devices, log, records, comms } = answer as Partial<SpaceList>;
+	const { space, desks, devices, log, records, comms, joining = [] } = answer as Partial<SpaceList>;
 	if (!validStatus(space) || typeof comms !== "boolean") return false;
-	if (![desks, devices, log, records].every(Array.isArray)) return false;
+	if (![desks, devices, log, records, joining].every(Array.isArray)) return false;
 	const named = (one: { name?: unknown }) => typeof one?.name === "string";
 	return desks!.filter((desk) => desk?.self === true).length === 1
 		&& desks!.every((desk) => named(desk) && typeof desk.deskId === "string" && typeof desk.key === "string")

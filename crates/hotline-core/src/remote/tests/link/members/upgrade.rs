@@ -300,6 +300,10 @@ async fn a_computer_on_an_older_version_is_waited_for_and_joins_once_updated() {
     })
     .await;
     assert_eq!(space_of(&powerhouse), own);
+    // The Space's own list says it is on its way, and holds it as no member.
+    let list = studio.remote.space_members_served().unwrap();
+    assert_eq!(list.joining, [as_a(Server, &powerhouse).desk]);
+    assert_eq!(list.members.desks.len(), 1);
     // It updates, which ends the seat this was heard on.
     powerhouse.remote.speak_as(now);
     {
@@ -310,6 +314,17 @@ async fn a_computer_on_an_older_version_is_waited_for_and_joins_once_updated() {
         }
     }
     all_in(&[&studio, &powerhouse]).await;
+    until("it is a member and no longer on its way", || {
+        let list = studio.remote.space_members_served().unwrap();
+        list.joining.is_empty() && list.members.desks.len() == 2
+    })
+    .await;
+    // Both desks give the one order: as each came in.
+    for desk in [&studio, &powerhouse] {
+        let desks = desk.remote.space_members_served().unwrap().members.desks;
+        let ids: Vec<_> = desks.into_iter().map(|desk| desk.desk_id).collect();
+        assert_eq!(ids, [id(&studio), id(&powerhouse)]);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -477,6 +492,11 @@ async fn a_computer_that_cannot_join_says_why() {
     })
     .await;
     assert_eq!(space_of(&powerhouse), own);
+    let list = studio.remote.space_members_served().unwrap();
+    assert!(
+        list.joining.is_empty(),
+        "one that was refused is on no way in"
+    );
     lock(&powerhouse.remote.state).saved.links_relay_only = false;
     all_in(&[&studio, &powerhouse]).await;
 }

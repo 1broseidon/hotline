@@ -55,6 +55,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 ### Fixed
 
 - A question a scheduled job asks shows in the run that asked it, with its answer keys. The run says it needs you and stands open until you answer. Before, the job's page said it needed you and showed nothing to answer.
+- A Space lists its computers in one order, the order they joined, on every desk and phone.
 - A desk that is slow to answer opens on the first try. Before, a Linux desk with a slow keyring was hung up on after five seconds and shown as unreachable for up to five minutes at a time, while phones could still reach it. A desk whose link comes back is opened again within seconds.
 - Reading saved keys no longer holds up a desk's other connections.
 - The server installer can finish and explain how to fix the service’s PATH if Node.js was installed but the service still cannot find it.

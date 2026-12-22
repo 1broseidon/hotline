@@ -99,6 +99,12 @@ the Space, including a desk added later, with no pairing on that desk.
   carries an optional signed `snapshot` (`SpaceSnapshot` v2) alongside the
   v1 `records` projection for Beta 5–8 phones. The answer is
   `null` on a desk with no list.
+- `desks` come in the order they came into the Space, the same from every
+  desk of it on this version (an older 0.53 beta puts itself first). The phone keeps the last list it verified, for its name and
+  order alone, and draws the Space from it, whichever desks answer. A desk
+  whose own answer is another Space or none is drawn where it says.
+  `joining` names computers the answering desk is bringing in; the phone
+  reads none of it.
 - On v2 the phone saves the signed roster epoch and signer set, the Relay
   revision and sequence, and the communications value and sequence. A newer
   roster cannot roll either sequence back or change a value at its current

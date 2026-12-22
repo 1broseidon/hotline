@@ -410,6 +410,11 @@ pub struct SpaceMembersAnswer {
     pub retired: Option<Vec<SpaceRetired>>,
     #[serde(flatten)]
     pub members: SpaceMembers,
+    /// The computers from before Spaces that this desk is bringing in and
+    /// that are shown with the Space meanwhile. None is a member yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<DeskRef>>", optional)]
+    pub joining: Vec<DeskRef>,
     pub records: Vec<SpaceMemberRecord>,
     /// Compact signed SpaceState v2 snapshot, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]

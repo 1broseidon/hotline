@@ -334,8 +334,11 @@ impl Remote {
         }
         // This desk's own row is kept whatever is cut, and the history
         // names only records the copy carries.
-        answer.members.desks.sort_by_key(|desk| !desk.is_self);
-        answer.members.desks.truncate(SERVED_DESKS);
+        let mut others = 0;
+        answer.members.desks.retain(|desk| {
+            others += usize::from(!desk.is_self);
+            desk.is_self || others < SERVED_DESKS
+        });
         let carried: std::collections::HashSet<&str> = answer
             .records
             .iter()

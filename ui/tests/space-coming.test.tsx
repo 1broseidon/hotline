@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { SpaceAsk, SpaceComing, SpacePhoneComing } from "../src/generated/contract";
+import type { DeskRef, SpaceAsk, SpaceComing, SpacePhoneComing } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 /*
@@ -15,7 +15,11 @@ let restores: (() => void | Promise<void>)[];
 let sent: { cmd: string; params: unknown }[];
 let setup: { space: typeof SPACE; upgraded: boolean; coming: SpaceComing[]; asks: SpaceAsk[]; phones: SpacePhoneComing[] };
 
+/** The computers the Space's list says are on their way in. */
+let joining: DeskRef[];
+
 beforeEach(() => {
+	joining = [];
 	({ teardown } = installDom());
 	restores = [];
 	sent = [];
@@ -46,6 +50,10 @@ async function open(what: "setup" | "settings" | "ask") {
 		spyOn(line, "can").mockImplementation((cap) => cap === "spaceSetup"),
 		spyOn(line, "command").mockImplementation((async (cmd: string, params: { ack?: string }) => {
 			if (cmd === "spaces.status") return SPACE;
+			if (cmd === "spaces.members" && joining.length > 0) return {
+				space: SPACE, devices: [], log: [], records: [], comms: true, joining,
+				desks: [{ deskId: "studio", key: "key-studio", name: "Studio", state: "inSpace", self: true, kind: "desktop" }],
+			};
 			if (cmd !== "spaces.setup") sent.push({ cmd, params });
 			if (cmd === "spaces.answer") setup = { ...setup, asks: [] };
 			if (cmd === "spaces.bring") setup = { ...setup, upgraded: false };
@@ -236,7 +244,7 @@ test("a window open on a desk with no member list yet still hears of an ask", as
 });
 
 test("a computer still to come keeps its teammates with the Space's, and one that will not is on its own", async () => {
-	setup.coming = [waits("powerhouse", "Powerhouse", { state: "update" }), waits("mini", "Mini", { kind: "desktop", state: "refused" }), { ...waits("attic", "Attic", {}), key: "another-key" }];
+	joining = [{ deskId: "powerhouse", key: "key-powerhouse" }, { deskId: "attic", key: "another-key" }];
 	const { act } = await open("ask");
 	const { spaceDesks, switchSpace } = await import("../src/spaces");
 	const { setActiveDesk } = await import("../src/desks");

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { type Desk, LOCAL_DESK, useDesks, wireFor } from "./desks";
 import type { SpaceAsk, SpaceBring, SpaceComing, SpacePhoneComing } from "./generated/contract";
-import { onSpaceMembersPush, showJoining } from "./spaces";
+import { onSpaceMembersPush } from "./spaces";
 
 /*
  * The computers of a person who used Hotline before it had Spaces (0.52 and
@@ -28,7 +28,6 @@ export function useComing(): Coming {
 			line.command("spaces.setup", {}).then(
 				({ coming, asks, phones }) => {
 					if (mine !== latest) return;
-					showJoining(coming);
 					setNow({ coming, asks, phones });
 				},
 				() => { /* Reconnecting: what it last said stands. */ },

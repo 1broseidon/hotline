@@ -956,9 +956,10 @@ impl Remote {
         let me = self.noise_key().ok()?;
         // A desk removed from the list has no list to show.
         members.trusts(&me)?;
+        let joining = self.joining(&space.id);
         let desks = members
-            .desks
-            .iter()
+            .listed_desks()
+            .into_iter()
             .map(|desk| {
                 let is_self = desk.subject.key == me;
                 SpaceDesk {
@@ -993,6 +994,7 @@ impl Remote {
         let comms = snapshot.as_ref().map_or(members.comms, |snap| snap.comms);
         Some(SpaceMembersAnswer {
             retired: None,
+            joining,
             members: SpaceMembers {
                 space,
                 desks,

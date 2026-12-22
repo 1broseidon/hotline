@@ -119,6 +119,28 @@ impl Remote {
         Ok(Value::Null)
     }
 
+    /// The computers on their way into the Space `space`, as its list shows
+    /// them beside its members. One that was refused, or is in another Space,
+    /// is not on its way.
+    pub(super) fn joining(&self, space: &str) -> Vec<DeskRef> {
+        let Ok(agents) = self.agents() else {
+            return Vec::new();
+        };
+        coming::coming(&agents.log, space)
+            .into_iter()
+            .filter(|one| {
+                !matches!(
+                    one.desk.state,
+                    SpaceComingState::Refused | SpaceComingState::Elsewhere
+                )
+            })
+            .map(|one| DeskRef {
+                desk_id: one.desk.desk_id,
+                key: one.desk.key,
+            })
+            .collect()
+    }
+
     /// `spaces.setup`'s part: who is still to come, and who asks this desk.
     pub(super) fn coming_and_asks(&self) -> Result<(Vec<SpaceComing>, Vec<SpaceAsk>), String> {
         let log = &self.agents()?.log;

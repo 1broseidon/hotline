@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Window } from "happy-dom";
 import type { Root } from "react-dom/client";
+import type { SpaceMembersAnswer } from "../src/generated/contract";
 import type { Handlers } from "../src/wire";
 import { installDom } from "./dom";
 
@@ -18,7 +19,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { Settings } = await import("../src/components/Settings");
 const { LOCAL_DESK, replaceDesks, setActiveDesk } = await import("../src/desks");
-const { refreshSpaces, showJoining } = await import("../src/spaces");
+const { refreshSpaces } = await import("../src/spaces");
 const { Refused, Wire } = await import("../src/wire");
 await boot.teardown();
 
@@ -38,6 +39,8 @@ let keeping: Set<string>;
 let refusal: Error | null;
 /** The desks that say no Space. */
 let spaceless: Set<string>;
+/** What this computer's desk answers for the Space's list. */
+let members: SpaceMembersAnswer | null;
 let sent: { origin: string; cmd: string; params: Record<string, unknown> }[];
 
 type Self = { endpoint: { origin: string } };
@@ -52,6 +55,7 @@ beforeEach(async () => {
 	keeping = new Set([LOCAL.origin, PI.origin]);
 	refusal = null;
 	spaceless = new Set();
+	members = null;
 	sent = [];
 	spyOn(Wire.prototype, "subscribe").mockImplementation(function (this: Self, target: unknown, handlers: Handlers<unknown, unknown>) {
 		if (target === "room") handlers.snapshot(Object.entries(rooms[this.endpoint.origin] ?? {}).map(([id, value]) => ({ kind: "setting", id, value })));
@@ -64,7 +68,8 @@ beforeEach(async () => {
 	spyOn(Wire.prototype, "command").mockImplementation(async function (this: Self, cmd: string, params: Record<string, unknown>) {
 		sent.push({ origin: this.endpoint.origin, cmd, params });
 		if (cmd === "spaces.status") return spaceless.has(this.endpoint.origin) ? null : { ...SPACE };
-		if (cmd === "spaces.members" || cmd === "capabilities.options") return null;
+		if (cmd === "spaces.members") return this.endpoint.origin === LOCAL.origin ? members : null;
+		if (cmd === "capabilities.options") return null;
 		if (cmd === "websearch.status") return { providers: [] };
 		if (cmd === "backends.list") return [
 			{ id: "hotline", name: "Hotline Agent", kind: "hotline", available: true },
@@ -134,8 +139,13 @@ describe("General", () => {
 	test("a computer still on its way into the Space keeps its own, though it is shown with the Space", async () => {
 		spaceless.add(PI.origin);
 		keeping = new Set([LOCAL.origin]);
+		members = {
+			space: SPACE, devices: [], log: [], records: [], comms: true,
+			desks: [{ deskId: "studio", key: "studio-key", name: "Studio", state: "inSpace", self: true, kind: "desktop" }],
+			joining: [{ deskId: PI.id, key: PI.key }],
+		};
 		await act(async () => refreshSpaces());
-		await act(async () => showJoining([{ deskId: PI.id, key: PI.key, name: PI.name, kind: "server", state: "update" }]));
+		await settle();
 		await draw(<Settings section="general" />);
 		expect(nameField().value).toBe("Pi");
 		expect(kept()).toBe("Kept on pi4");

@@ -68,6 +68,32 @@ describe("a menu grows from its key (design.md, Motion: menus grow from their ke
 		expect(menuOrigin({ top: 700, left: 500, width: 28 }, { top: 560, left: 328, width: 200 })).toBe("bottom right");
 	});
 
+	test("a split key's menu stands on the whole key, edge to edge, though there is room below; under it only when the top is too near", async () => {
+		const { MenuButton } = await import("../src/ui/Menu");
+		const { HTMLElement } = window;
+		const offset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+		Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 140 });
+		try {
+			for (const [top, placed] of [[300, 156], [60, 92]] as const) {
+				const on = { current: document.createElement("span") };
+				on.current.getBoundingClientRect = () => ({ left: 40, right: 170, top, bottom: top + 28, width: 130, height: 28, x: 40, y: top }) as DOMRect;
+				await act(async () =>
+					root.render(
+						<MenuButton key={top} on={on} align="start" entries={[{ kind: "item", id: "once", text: "Once", onSelect: () => {} }]} className="control" label="Times">
+							…
+						</MenuButton>,
+					),
+				);
+				await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Times"]')!.click());
+				const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+				expect([menu.style.left, menu.style.width, menu.style.top]).toEqual(["40px", "130px", `${placed}px`]);
+			}
+		} finally {
+			if (offset) Object.defineProperty(HTMLElement.prototype, "offsetHeight", offset);
+			else delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+		}
+	});
+
 	test("the menu is placed with that origin, and closing keeps it for the time it takes to shrink, giving focus back to its key at once", async () => {
 		document.documentElement.style.setProperty("--dur-press", "30ms");
 		const { MenuButton } = await import("../src/ui/Menu");

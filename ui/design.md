@@ -496,7 +496,12 @@ for), a liquid heart (Hotline has nothing to like), a skeleton hand-off
 ## Component voice
 
 - Primary: accent fill, on-accent ink, 26px, radius 6. One per screen.
-- Key: pop plane, top-light, one hairline. Hover goes to pressed.
+- Key: pop plane, top-light, one hairline. Hover goes to pressed. On a
+  request card the keys beside the accent one are soft fills with no edge
+  (`--fill-active`, `--fill-press` under the pointer).
+- Split key: one key, its usual answer and at its right end a caret, a
+  1px seam between them. The caret's menu stands on the whole key, edge
+  to edge, and opens upward; below only where there is no room above.
 - Quiet: text, hover fill only. Icon buttons are 26px squares.
 - Destructive: danger ink, no fill, and held to confirm before anything
   goes (Motion, the five transitions). The system dialog is only for a
@@ -765,10 +770,10 @@ there is one, and never in the row.
   Always allow sentence is the one use.
   The card is the linked desk's ask card (`data-kind="desk-ask"` shares
   its rules): the headline with both names bold, the command well, and
-  its keys, equal in height and weight: Allow for 15m, whose caret opens
-  the times (Once, 15 minutes, 1 hour, 8 hours, 1 day; picking one
-  answers), then Always and Deny. The key and its caret are one control in
-  two parts (`.split-key`). A teammate allowed for a time is a row under
+  its keys, equal in height: Allow for 15m, the accent key and a split
+  one (`.split-key`), whose caret opens the times (Once, 15 minutes,
+  1 hour, 8 hours, 1 day; picking one answers), then Always and Deny as
+  soft fills. A teammate allowed for a time is a row under
   the desk's picker in Settings, "Laszlo on Studio", its reach, end and
   who gave it on the detail line, with End. The Needs you line also
   carries the cards of every other conversation on every computer: the

@@ -7,6 +7,7 @@ import {
 	type CSSProperties,
 	type KeyboardEvent,
 	type ReactNode,
+	type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon, ChevronDownIcon, UpDownIcon } from "../icons";
@@ -14,8 +15,8 @@ import { motionMs } from "../motion";
 
 /**
  * The window's one popover: a pull-down's list, the overflow menu, a form's
- * choice. It hangs under its anchor, flips above when the window is short,
- * and is driven by the keyboard the way a native menu is — arrows, Home and
+ * choice. It hangs under its anchor, flips above when the window is short
+ * (a split key's stands on the key, and flips below), and is driven by the keyboard the way a native menu is — arrows, Home and
  * End, Enter, Escape, and typing a letter to jump. Click-away closes it.
  * It grows from the corner nearest its key and shrinks back there, faster,
  * as it closes (design.md, Motion: menus grow from their key).
@@ -78,6 +79,7 @@ function useMenuOpen() {
 
 function Menu({
 	anchor,
+	on,
 	entries,
 	align = "start",
 	highlightChecked = false,
@@ -86,6 +88,8 @@ function Menu({
 	onClose,
 }: {
 	anchor: HTMLElement;
+	/** The whole key the anchor is one end of: the menu stands on it, edge to edge, and opens upward. */
+	on?: HTMLElement | null;
 	entries: MenuEntry[];
 	align?: "start" | "end";
 	/** As wide as the key it hangs from at least, its edges on the key's: a pull-down standing for a whole header. */
@@ -109,7 +113,7 @@ function Menu({
 	useLayoutEffect(() => {
 		const el = root.current;
 		if (!el) return;
-		const at = anchor.getBoundingClientRect();
+		const at = (on ?? anchor).getBoundingClientRect();
 		if (style.visibility !== "hidden") {
 			const height = el.offsetHeight;
 			const width = el.offsetWidth;
@@ -124,16 +128,17 @@ function Menu({
 		const height = el.offsetHeight;
 		const gap = 4;
 		const roomBelow = window.innerHeight - at.bottom - gap - 8;
-		const above = height > roomBelow && at.top - gap - 8 > roomBelow;
+		const roomAbove = at.top - gap - 8;
+		const above = on ? height <= roomAbove || roomAbove > roomBelow : height > roomBelow && roomAbove > roomBelow;
 		const top = above ? Math.max(8, at.top - gap - height) : at.bottom + gap;
-		const maxHeight = above ? at.top - gap - 8 : roomBelow;
+		const maxHeight = above ? roomAbove : roomBelow;
 		// The height is capped before the width is read. A list taller than
 		// its room gets a scrollbar, and WebKit sizes a shrink-to-fit box to
 		// its content first and adds the bar's width on the next layout — so
 		// a width read before the cap is one the menu will not keep. Read it
 		// with the bar in place, then pin it, so no later layout can move it.
 		el.style.maxHeight = `${maxHeight}px`;
-		const width = Math.max(el.offsetWidth, fit ? at.width : 0);
+		const width = Math.max(el.offsetWidth, fit || on ? at.width : 0);
 		let left = align === "end" ? at.right - width : at.left;
 		left = Math.min(Math.max(8, left), window.innerWidth - width - 8);
 		setStyle({ top, left, width, maxHeight, transformOrigin: menuOrigin(at, { top, left, width }) });
@@ -252,6 +257,7 @@ function Menu({
 			role="menu"
 			tabIndex={-1}
 			className="menu"
+			data-on={on ? "" : undefined}
 			data-closing={closing || undefined}
 			style={style}
 			onKeyDown={onKey}
@@ -395,12 +401,15 @@ export function MenuButton({
 	disabled = false,
 	onOpenChange,
 	fit = false,
+	on,
 	children,
 }: {
 	entries: MenuEntry[];
 	align?: "start" | "end";
 	/** The menu is as wide as the key at least (Menu's `fit`). */
 	fit?: boolean;
+	/** The split key this button is the caret of (Menu's `on`). */
+	on?: RefObject<HTMLElement | null>;
 	className: string;
 	label: string;
 	title?: string;
@@ -433,7 +442,7 @@ export function MenuButton({
 				{children}
 			</button>
 			{shown && button.current && (
-				<Menu anchor={button.current} entries={entries} align={align} fit={fit} closing={closing} onClose={() => setOpen(false)} />
+				<Menu anchor={button.current} on={on?.current ?? null} entries={entries} align={align} fit={fit} closing={closing} onClose={() => setOpen(false)} />
 			)}
 		</>
 	);

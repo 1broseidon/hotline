@@ -1087,6 +1087,10 @@
 		 * their key). */
 		animation: menu-grow var(--dur-open) var(--ease-out) both;
 	}
+	/* Standing on a split key, it is as wide as the key. */
+	.menu[data-on] {
+		min-width: 0;
+	}
 	.menu[data-closing] {
 		pointer-events: none;
 		animation: menu-shrink var(--dur-press) var(--ease-out) both;
@@ -2594,8 +2598,19 @@
 		overflow-wrap: anywhere;
 		line-height: 16px;
 	}
-	/* One key in two parts: its usual answer, and the caret that opens the
-	 * others. They share the hairline between them. */
+	/* On a card the other answers are soft fills with no edge, so the one
+	 * accent key is the only thing that stands out of it. */
+	.card-actions > .btn,
+	.card-actions > .btn:active:not(:disabled) {
+		background: var(--fill-active);
+		box-shadow: none;
+	}
+	.card-actions > .btn:hover:not(:disabled),
+	:root:not([data-input="pointer"]) .card-actions > .btn:focus-visible {
+		background: var(--fill-press);
+	}
+	/* One key in two parts: its usual answer, and at its right end the caret
+	 * that opens the others, a thin seam between them. */
 	.split-key {
 		display: inline-flex;
 		flex-shrink: 0;
@@ -2608,11 +2623,23 @@
 		border-bottom-right-radius: 0;
 	}
 	.split-key > .control:last-child {
-		width: 24px;
-		margin-left: var(--hairline);
+		position: relative;
+		width: 26px;
 		padding: 0;
 		border-top-left-radius: 0;
 		border-bottom-left-radius: 0;
+	}
+	.split-key > .control:last-child::before {
+		position: absolute;
+		inset: 6px auto 6px 0;
+		width: 1px;
+		background: var(--on-accent);
+		opacity: 0.25;
+		content: "";
+	}
+	.split-key > .control[aria-expanded="true"],
+	:root:not([data-input="pointer"]) .split-key > .control:focus-visible {
+		background: var(--accent-hover);
 	}
 	/* A card's kind, and the rail's heading: the instrument voice, in
 	 * sentence case. Not a label shouting over every section. */

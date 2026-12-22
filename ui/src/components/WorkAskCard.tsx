@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useAnswer } from "../answering";
 import { LOCAL_DESK } from "../desks";
 import { ALLOW_CHOICES, ALLOW_FOR, answeredWords, answerWork, type WorkAsk } from "../deskWork";
@@ -121,6 +121,7 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 	const send = (choice: DeskAnswer) => answer(() => answerWork(on, ask.id, choice));
 	const here = on === LOCAL_DESK;
 	const [confirming, setConfirming] = useState<string | null>(null);
+	const allowKey = useRef<HTMLSpanElement>(null);
 	if (!desk.trim()) return <p className="ask-why" role="status">This desk is no longer available.</p>;
 	return (
 		<div className="ask-card" data-kind="desk-ask">
@@ -150,12 +151,13 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 				}} />
 			) : (
 				<div className="card-actions">
-					<span className="split-key">
-						<button type="button" disabled={answering} className="control btn" onClick={() => send(ALLOW_FOR)}>
+					<span ref={allowKey} className="split-key">
+						<button type="button" disabled={answering} className="control btn-primary" onClick={() => send(ALLOW_FOR)}>
 							Allow for 15m
 						</button>
 						<MenuButton
-							className="control btn"
+							className="control btn-primary"
+							on={allowKey}
 							label="Allow for how long"
 							align="start"
 							disabled={answering}

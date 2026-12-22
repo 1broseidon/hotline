@@ -52,6 +52,7 @@
 	/* Fills are alpha, so the same rule reads right on every plane. */
 	--fill-hover: oklch(100% 0 0 / 0.05);
 	--fill-active: oklch(100% 0 0 / 0.09);
+	--fill-press: oklch(100% 0 0 / 0.14); /* a soft key on a card, under the pointer */
 	--fill-selected: oklch(100% 0 0 / 0.08);
 	--fill-code: oklch(100% 0 0 / 0.05);
 
@@ -217,6 +218,7 @@
 
 	--fill-hover: oklch(20% 0.01 250 / 0.06);
 	--fill-active: oklch(20% 0.01 250 / 0.1);
+	--fill-press: oklch(20% 0.01 250 / 0.15);
 	--fill-selected: oklch(20% 0.01 250 / 0.08);
 	--fill-code: oklch(20% 0.01 250 / 0.05);
 

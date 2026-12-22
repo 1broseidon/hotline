@@ -207,9 +207,10 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `agent.auth.poll` | `{personaId, id}` | `{state: "running"\|"succeeded"\|"failed", output, error?}`, what the sign-in has printed so far |
 | `agent.auth.input` | `{personaId, id, input}` | none; a line typed into the sign-in |
 | `agent.auth.cancel` | `{personaId, id}` | none |
-| `backend.auth.start` | `{backendId, cols?, rows?}` | `{id}`; `cols` and `rows` are the size of the sheet's terminal, which a terminal login's PTY takes (kept within 40–120 by 10–50; 80 by 24 when unsaid); signs an agent in from its row in the switcher, with no teammate on it (`driver/acp/signin.rs`). The desk's own seat only: both phones are refused with "Sign in at the desk." Only an agent already found wanting sign-in (the rows with the key); anything else is refused before it runs. The method is chosen by kind, the agent's order within each: its own sign-in (an ACP Agent method, in the browser) first, its terminal login next, a method that only takes an API key last and only when the key it names (`<PROVIDER>_API_KEY` from `_meta["api-key"].provider`) is set. Only the id crosses the wire; the agent starts from its registry launch, with the desk's environment plus that launch's variables and no teammate's, in its empty look folder. One attempt per agent; this socket's, ended when it closes |
-| `backend.auth.poll` | `{backendId, id}` | `{state, output, error?, method?}`, `method` being `"agent"` (the agent's own login, in the browser), `"api-key"` (an API key that is set, which bills the key; the row says "Signed in with API key") or `"terminal"` once chosen. Succeeded, the agent no longer reads as wanting sign-in in `backends.list` |
+| `backend.auth.start` | `{backendId, cols?, rows?, withoutCode?}` | `{id}`; `cols` and `rows` are the size of the sheet's terminal, which a terminal login's PTY takes (kept within 40–120 by 10–50; 80 by 24 when unsaid); signs an agent in from its row in the switcher or on Settings › Agents, with no teammate on it (`driver/acp/signin.rs`). The desk's own seat and a paired desktop's: phones, and a grant that does not say what it is, are refused with "Sign in at the desk.", and so is a paired desktop by a desk on Windows Only an agent already found wanting sign-in (the rows with the key); anything else is refused before it runs. The method is chosen by kind, the agent's order within each: its own sign-in (an ACP Agent method, in the browser) first, its terminal login next, a method that only takes an API key last and only when the key it names (`<PROVIDER>_API_KEY` from `_meta["api-key"].provider`) is set. Only the id crosses the wire; the agent starts from its registry launch, with the desk's environment plus that launch's variables and no teammate's, in its empty look folder. For a paired desktop, a login by a code comes before all of those where the agent has one (Codex), unless `withoutCode`. One attempt per agent; this socket's, ended when it closes. One asked for at the desk takes over from one asked for elsewhere |
+| `backend.auth.poll` | `{backendId, id}` | `{state, output, error?, method?, open?, code?}`, `open` said once and only to a paired desktop: the https address the login asked a browser to open, for that computer's own; `code` with it when the login goes by one, to type on that page, and then nothing comes back; `method` being `"agent"` (the agent's own login, in the browser), `"api-key"` (an API key that is set, which bills the key; the row says "Signed in with API key") or `"terminal"` once chosen. Succeeded, the agent no longer reads as wanting sign-in in `backends.list` |
 | `backend.auth.input` | `{backendId, id, input}` | none; terminal input |
+| `backend.auth.return` | `{backendId, id, callbackUrl}` | none; the address that browser came back to. The desk takes it once, only when it is the return the login's own address asked for (host, port, path and `state`), and gives the login `code`, `state`, `iss` and `error` from it over its own loopback. How the sign-in then went is the next poll's |
 | `backend.auth.cancel` | `{backendId, id}` | none; ends the attempt and the agent's process group |
 | `process.output` | `{personaId, id}` | `ProcessOutput` `{command, tail}`: a command the teammate left running, whole, and the latest of its output; `id` is a running process's job id or a running `shell` run's id ([sessions.md](sessions.md#running-processes)) |
 | `process.stop` | `{personaId, id}` | none; stops that command, without waking the teammate on its end |
@@ -386,7 +387,7 @@ knows of but cannot, with the reason. Hotline Agent (`id` `"hotline"`) is always
 first. `unavailable` is absent when the row can be started here and a
 sentence naming what is missing when it cannot. Besides `id`, `name`,
 `description` and `unavailable` it may carry `models` (what the agent last
-offered here), `signIn` (its last look or session found it wanting sign-in)
+offered here), `signIn` (its last look or session found it wanting sign-in: it refused the session, or said so in answer to ACP's `auth/status`)
 and `checking` (installed, never looked at on this desk, and its first look is
 under way: signed in or not is not known yet, so the switcher says "Checking"
 and offers no press until a later read settles it). Nothing in it needs a
@@ -932,7 +933,8 @@ and the window sends what it caught, the redirect with only `code`, `state`,
 `iss` and `error`; when the port is in use on the laptop, or the app stops
 listening, the page fails to load and the person pastes the address it ends
 on. The desk cannot tell the two apart, and checks the state in constant
-time. Only that login's own callback finishes it: the
+time. An agent's own sign-in on such a desk comes back the same way, through
+`backend.auth.return`. Only that login's own callback finishes it: the
 redirect's scheme, host, port and path, no userinfo or fragment, and the
 login's `state`. A wrong address leaves the sign-in waiting for the right one,
 and no answer repeats the address, which carries the code. `mcp.auth_status` reports `signed_out`, `pending`, `signed_in` or

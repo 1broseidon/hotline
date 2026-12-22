@@ -6456,6 +6456,22 @@
 		justify-content: space-between;
 		gap: 12px;
 	}
+	.signin-sheet-end {
+		justify-content: flex-end;
+	}
+	.signin-sheet-code {
+		font-family: var(--font-mono);
+		font-size: var(--text-xl);
+		line-height: var(--text-xl--line-height);
+		text-align: center;
+		padding-block: 8px;
+	}
+	/* The address a sign-in on another computer ended on, pasted: a sentence, its field and one key. */
+	.signin-sheet-return {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
 	.signin-sheet-note {
 		flex: none;
 		font-size: var(--text-sm);

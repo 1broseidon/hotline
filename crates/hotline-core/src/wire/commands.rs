@@ -460,6 +460,7 @@ pub(crate) async fn run(
         | Command::BackendAuthStart { .. }
         | Command::BackendAuthPoll { .. }
         | Command::BackendAuthInput { .. }
+        | Command::BackendAuthReturn { .. }
         | Command::BackendAuthCancel { .. } => {
             Err("Sign-in requires its owning desktop connection.".into())
         }

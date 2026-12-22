@@ -370,12 +370,12 @@ describe("the rail", () => {
 		replaceDesks([LOCAL]);
 		await draw(<SettingsRail section="about" onSection={(one) => opened.push(one)} onBack={() => {}} />);
 		// What is the Space's stands first (its desks, and General, which it keeps for every desk), then what this desk keeps, then the app.
-		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Appearance", "Updates", "Backup", "About"]);
+		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Agents", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Appearance", "Updates", "Backup", "About"]);
 		expect(items().every((one) => one.querySelector("svg") !== null)).toBe(true);
 		// The Space's pages stand first, the desk's are boxed under the desk key, and this computer's are under its word.
 		const groups = [...container.querySelectorAll<HTMLElement>(".set-rail-group")];
 		const pages = (group: HTMLElement | undefined) => [...(group?.querySelectorAll(".set-rail-item > span") ?? [])].map((one) => one.textContent);
-		expect(groups.map((one) => pages(one))).toEqual([["Space", "General"], ["Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound"], ["Appearance", "Updates", "Backup", "About"]]);
+		expect(groups.map((one) => pages(one))).toEqual([["Space", "General"], ["Agents", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound"], ["Appearance", "Updates", "Backup", "About"]]);
 		expect(groups[1]?.classList.contains("set-desk-box")).toBe(true);
 		expect(groups[1]?.firstElementChild?.classList.contains("set-desk-key")).toBe(true);
 		// Only this computer's group carries a label, the computer's word, and the group is named by it.
@@ -387,7 +387,7 @@ describe("the rail", () => {
 		expect(container.textContent).not.toMatch(/Remote|Room/);
 		expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("About");
 		// The ids are the ones links, hotkeys and the menu open: Space is `desks`, Connection `remote`, Tools `tools`.
-		for (const index of [0, 1, 4]) await act(async () => items()[index]!.click());
+		for (const index of [0, 1, 5]) await act(async () => items()[index]!.click());
 		expect(opened).toEqual(["desks", "general", "tools"]);
 	});
 
@@ -449,7 +449,7 @@ describe("the desk key", () => {
 		replaceDesks([LOCAL]);
 		await mount();
 		expect(container.querySelectorAll(".set-desk-key")).toHaveLength(1);
-		expect(key().closest(".set-desk-box")?.querySelector(".set-rail-item > span")?.textContent).toBe("Providers");
+		expect(key().closest(".set-desk-box")?.querySelector(".set-rail-item > span")?.textContent).toBe("Agents");
 		expect(key().querySelector(".set-desk-name")?.textContent).toBe("This Mac");
 		// The kind is said only when it says more than the name.
 		expect(key().querySelector(".set-desk-kind")).toBeNull();

@@ -1,6 +1,8 @@
 //! Desktop-owned, ephemeral harness sign-in. Nothing here is a transcript update.
 use crate::wire::AuthStatus;
+use hotline_room::loopback_return::LoopbackReturn;
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -28,6 +30,12 @@ pub(crate) struct Attempt {
     pub owner: CancellationToken,
     status: Mutex<AuthStatus>,
     input: Mutex<Option<mpsc::SyncSender<String>>>,
+    /// Whether the login's one page has been asked for.
+    paged: AtomicBool,
+    /// The return the login waits for, until it is given.
+    back: Mutex<Option<LoopbackReturn>>,
+    /// Why the browser's part cannot be done, which ends the attempt.
+    lost: tokio::sync::watch::Sender<Option<&'static str>>,
 }
 
 impl Attempt {
@@ -41,8 +49,13 @@ impl Attempt {
                 output: String::new(),
                 error: None,
                 method: None,
+                open: None,
+                code: None,
             }),
             input: Mutex::new(None),
+            paged: AtomicBool::new(false),
+            back: Mutex::new(None),
+            lost: tokio::sync::watch::Sender::new(None),
         })
     }
     pub fn running(&self) -> bool {
@@ -69,16 +82,71 @@ impl Attempt {
             output: std::mem::take(&mut status.output),
             error: status.error.clone(),
             method: status.method,
+            open: status.open.take(),
+            code: status.code.take(),
         };
         if self.owner.is_cancelled() || self.cancel.is_cancelled() {
             answer.output = String::new();
+            answer.open = None;
+            answer.code = None;
         }
         answer
+    }
+    /// The login asked for `url` in a browser: to come `back` from, or to
+    /// type `code` on. The first alone, since a login has one page and none
+    /// after it may take its place; whether this was it.
+    pub fn open(&self, url: String, back: Option<LoopbackReturn>, code: Option<String>) -> bool {
+        let mut status = lock(&self.status);
+        if status.state != "running" || self.paged.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        status.open = Some(url);
+        status.code = code;
+        *lock(&self.back) = back;
+        true
+    }
+    pub fn paged(&self) -> bool {
+        self.paged.load(Ordering::SeqCst)
+    }
+    /// The return the login waits for and the address to give it, when
+    /// `address` is that return. Taken once: a login has one browser.
+    pub fn returned(&self, address: &str) -> Result<(LoopbackReturn, String), String> {
+        if !self.running() || self.cancel.is_cancelled() || self.owner.is_cancelled() {
+            return Err("That sign-in has ended.".into());
+        }
+        let mut waiting = lock(&self.back);
+        let address = waiting
+            .as_ref()
+            .and_then(|back| back.accept_address(address))
+            .ok_or("That address is not this sign-in's.")?;
+        waiting
+            .take()
+            .map(|back| (back, address))
+            .ok_or_else(|| "That address is not this sign-in's.".into())
+    }
+    /// The browser's part cannot be done, for a reason said in `words`.
+    pub fn lose(&self, words: &'static str) {
+        self.lost.send_replace(Some(words));
+    }
+    /// Waits until [`Self::lose`] says why; for ever when it never does.
+    pub async fn lost(&self) -> &'static str {
+        let mut lost = self.lost.subscribe();
+        loop {
+            if let Some(words) = *lost.borrow_and_update() {
+                return words;
+            }
+            if lost.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
     /// Which kind of method the sign-in went on with, `agent` or `terminal`,
     /// for the switcher's row to say.
     pub fn chose(&self, method: &'static str) {
         lock(&self.status).method = Some(method);
+    }
+    pub fn method(&self) -> Option<&'static str> {
+        lock(&self.status).method
     }
     /// The attempt's end. Output not yet drained goes with it, however it
     /// ended: it can hold a login address or code, and the attempt is kept
@@ -86,6 +154,9 @@ impl Attempt {
     pub fn finish(&self, result: Result<(), String>) {
         lock(&self.input).take();
         let mut status = lock(&self.status);
+        lock(&self.back).take();
+        status.open = None;
+        status.code = None;
         status.state = if result.is_ok() {
             "succeeded"
         } else {
@@ -340,6 +411,29 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// The page a login opened, and its return, go with the attempt.
+    #[test]
+    fn a_finished_attempt_keeps_neither_its_page_nor_its_return() {
+        let page = "https://login.example/?redirect_uri=http://127.0.0.1:4010/callback\
+                    &state=Z0uCnKi2mD4n0s7aYw3kq1Xb9Rt5Ve8L";
+        let attempt = Attempt::new(CancellationToken::new());
+        attempt.open(
+            page.into(),
+            LoopbackReturn::asked_by(page),
+            Some("ABCD-EFGH".into()),
+        );
+        attempt.finish(Err("failed".into()));
+        let said = attempt.poll();
+        assert_eq!((said.open, said.code), (None, None));
+        assert!(lock(&attempt.back).is_none());
+        attempt.open(
+            page.into(),
+            LoopbackReturn::asked_by(page),
+            Some("ABCD-EFGH".into()),
+        );
+        assert_eq!(attempt.poll().open, None, "nor takes another");
     }
 
     /// The login's terminal is counted for the desk's exit while it runs and

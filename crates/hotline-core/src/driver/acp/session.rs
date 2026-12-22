@@ -291,6 +291,8 @@ impl ChildAgent {
 
         lock(&self.live.auth_methods).clone_from(&initialized.auth_methods);
         self.live.initialized();
+        let says_who = super::models::says_who(&initialized);
+        self.live.says_who.store(says_who, Ordering::SeqCst);
         let steering = Steering::offered(&self.backend_id, &initialized);
         *lock(&self.live.steerable) = steering;
         let capabilities = capabilities_of(&initialized, steering);
@@ -342,6 +344,9 @@ impl ChildAgent {
             return Err(error);
         }
         self.check_capability()?;
+        if says_who {
+            super::models::ask_who(&self.root, &self.backend_id, connection.clone());
+        }
         self.adopt_disposition(persona).await;
         self.check_capability()?;
         self.live.session_opened();
@@ -732,7 +737,12 @@ impl ChildAgent {
         }
         // Kept for the agent at Auto: the level is this teammate's launch's.
         super::efforts::add(&self.backend_id, &mut disposition.configs, None);
-        super::models::remember(&self.root, &self.backend_id, &disposition.offer());
+        super::models::remember(
+            &self.root,
+            &self.backend_id,
+            &disposition.offer(),
+            self.live.says_who.load(Ordering::SeqCst),
+        );
         if let Some(launched) =
             super::efforts::launched_at(&self.backend_id, lock(&self.launch).as_ref())
             && let Some(config) = disposition

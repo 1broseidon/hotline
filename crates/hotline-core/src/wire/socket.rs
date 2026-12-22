@@ -730,6 +730,7 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::BackendAuthStart { .. }
                 | Command::BackendAuthPoll { .. }
                 | Command::BackendAuthInput { .. }
+                | Command::BackendAuthReturn { .. }
                 | Command::BackendAuthCancel { .. }
                 | Command::RemotePairing { .. }
                 | Command::SpacesPairPhone { .. }
@@ -1072,10 +1073,22 @@ async fn answered_as(
                         backend_id,
                         cols,
                         rows,
+                        without_code,
                     },
                     _,
                 ) => room
-                    .backend_auth_start(backend_id, (*cols, *rows), sender.cancel.clone())
+                    .backend_auth_start(
+                        backend_id,
+                        (*cols, *rows),
+                        if seat == Seat::Desk {
+                            crate::wire::SigningFrom::TheDesk
+                        } else {
+                            crate::wire::SigningFrom::Away {
+                                code: *without_code != Some(true),
+                            }
+                        },
+                        sender.cancel.clone(),
+                    )
                     .map(|id| {
                         sender
                             .backend_auth
@@ -1090,6 +1103,11 @@ async fn answered_as(
                         id: attempt_id,
                     }
                     | Command::BackendAuthInput {
+                        backend_id,
+                        id: attempt_id,
+                        ..
+                    }
+                    | Command::BackendAuthReturn {
                         backend_id,
                         id: attempt_id,
                         ..
@@ -1119,12 +1137,15 @@ async fn answered_as(
                             Command::BackendAuthInput { input, .. } => room
                                 .backend_auth_input(backend_id, attempt_id, input)
                                 .map(|()| Value::Null),
+                            Command::BackendAuthReturn { callback_url, .. } => room
+                                .backend_auth_return(backend_id, attempt_id, callback_url)
+                                .map(|()| Value::Null),
                             Command::BackendAuthCancel { .. } => room
                                 .backend_auth_cancel(backend_id, attempt_id)
                                 .map(|()| Value::Null),
-                            _ => unreachable!(
-                                "the arm above matched only the three sign-in commands"
-                            ),
+                            _ => {
+                                unreachable!("the arm above matched only the four sign-in commands")
+                            }
                         }
                     }
                 }

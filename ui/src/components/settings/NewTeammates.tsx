@@ -11,7 +11,7 @@ import { EmptyRow, OpenRow, Row } from "./Rows";
 /**
  * The agent and model a new teammate starts with. Which a desk can offer
  * depends on what is installed and signed in there, so each desk keeps its
- * own (`defaultBackendId`, `defaultModelId`), on its Providers page.
+ * own (`defaultBackendId`, `defaultModelId`), on its Agents page.
  */
 export type NewTeammates = {
 	backendId: string;

@@ -1,23 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { activeDeskId } from "../desks";
-import type { HarnessUpdate } from "../generated/contract";
+import { useEffect, useState } from "react";
 import { appVersion, cancelUpdate, checkUpdate, installUpdate, openLink, restartUpdate, setUpdateTrack, updateStatus, watchUpdates, type UpdateStatus, type UpdateTrack } from "../native";
 import { Segmented } from "../ui/Segmented";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
-import {
-	cancelHarnessWait,
-	checkHarnesses,
-	readHarnesses,
-	requestHarnessUpdate,
-	useHarnesses,
-	usersOf,
-	whenIdle,
-	workingNames,
-} from "../updates";
 import { clockTime } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
-import { EmptyRow, Footnote, Glyph, OpenRow, PrimaryButton, Row, TextKey, Value } from "./settings/Rows";
+import { Glyph, OpenRow, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
 const RELEASES = "https://github.com/1Broseidon/hotline/releases/latest";
 /**
@@ -64,8 +52,6 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 	const [status, setStatus] = useState<UpdateStatus | null>(null);
 	const [error, setError] = useState<Refused | null>(null);
 	const [pending, setPending] = useState(false);
-	// The agents' own check, so one Check now looks for both.
-	const checkAgents = useRef<{ check: () => Promise<void>; busy: boolean } | null>(null);
 	useEffect(() => watchUpdates(setStatus, (error) => setError(refusal(STATUS_UNREAD, error))), []);
 
 	const run = async (label: string, action: () => Promise<void>) => {
@@ -108,13 +94,8 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 				? "Restarts when teammates are idle"
 				: "Waits for idle teammates";
 
-	const checkAll = () => {
-		if (appCheckable) void run("Update check failed", checkUpdate);
-		if (checkAgents.current !== null && !checkAgents.current.busy) void checkAgents.current.check();
-	};
-
-	// This app's own updates are this computer's (the shell's updater); the
-	// agents under them are the active desk's (`harness.updates`).
+	// This app's own updates are this computer's (the shell's updater); a
+	// desk's agents are updated on its Agents page.
 	return (
 		<SettingsPage
 			title="Updates"
@@ -135,8 +116,8 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 					title="App"
 					where={scope?.computer}
 					action={
-						<TextKey disabled={phase === "checking"} onClick={checkAll}>
-							{phase === "checking" ? "Checking…" : "Check all"}
+						<TextKey disabled={!appCheckable} onClick={() => void run("Update check failed", checkUpdate)}>
+							{phase === "checking" ? "Checking…" : "Check now"}
 						</TextKey>
 					}
 				>
@@ -186,162 +167,6 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 					{problem && <Refusal {...problem} />}
 				</Group>
 			</section>
-			<HarnessSection
-				where={scope?.desk}
-				onCheck={(check, agentsBusy) => {
-					checkAgents.current = { check, busy: agentsBusy };
-				}}
-			/>
 		</SettingsPage>
-	);
-}
-
-const HARNESSES_UNREAD = "Couldn't check agent harnesses";
-
-/** What a harness row says of where it stands, from the desk's one state. */
-export function harnessValue(harness: HarnessUpdate): string {
-	switch (harness.state) {
-		case "checking":
-			return "Checking…";
-		case "upToDate":
-			return "Up to date";
-		case "available":
-			// Another program with its own sign-in, not a newer version: a switch.
-			if (harness.switchTo) return `Switch to ${harness.switchTo}`;
-			// Behind, with no way to update it here: it is updated outside Hotline.
-			if (!harness.canUpdate) return harness.latest ? `Update to ${harness.latest} outside Hotline` : "Update outside Hotline";
-			return harness.latest ? `${harness.latest} is available` : "Update available";
-		case "unknown":
-			return "Can't tell if it's current";
-		case "updating":
-			return "Updating…";
-		case "updated":
-			return "Updated";
-		case "failed":
-			return "Update failed";
-	}
-}
-
-/** Where the list stands: whether it has arrived. Each harness's own state is the desk's (`HarnessUpdate.state`). */
-type Listing = { k: "loading" } | { k: "ready" } | { k: "refused"; refusal: Refused };
-
-/**
- * The agent harnesses this desk runs, one row each, whether the CLI, the
- * adapter that speaks ACP for it, or both are what is behind, and which
- * teammates use it. Update runs on the desk once those teammates are idle;
- * a teammate on the harness gets it at its next start. The rows are the
- * rail's too (updates.ts), so an update started there shows here.
- */
-export function HarnessSection({
-	where,
-	onCheck,
-}: {
-	where?: string | undefined;
-	/** The page's one Check now looks for these too: told how, and whether it may now. Without it the group has its own key. */
-	onCheck?: ((check: () => Promise<void>, busy: boolean) => void) | undefined;
-} = {}) {
-	const deskId = activeDeskId() ?? "";
-	const { updates, waiting, roster, outcomes } = useHarnesses(deskId);
-	const [listing, setListing] = useState<Listing>({ k: "loading" });
-	const [checking, setChecking] = useState(false);
-
-	const check = async () => {
-		setChecking(true);
-		try {
-			await checkHarnesses(deskId);
-			setListing({ k: "ready" });
-		} catch (error) {
-			setListing({ k: "refused", refusal: refused(HARNESSES_UNREAD, error) });
-		} finally {
-			setChecking(false);
-		}
-	};
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: read once, when the screen opens.
-	useEffect(() => {
-		let gone = false;
-		void readHarnesses(deskId)
-			.then((read) => {
-				if (gone) return;
-				setListing({ k: "ready" });
-				// Never looked at yet: look now rather than show an empty list.
-				if (read.checkedAt === undefined) void check();
-			})
-			.catch((error) => !gone && setListing({ k: "refused", refusal: refused(HARNESSES_UNREAD, error) }));
-		return () => {
-			gone = true;
-		};
-	}, []);
-
-	const shown = listing.k === "ready" ? updates : null;
-	const busy = checking || shown?.harnesses.some((one) => one.state === "updating" || one.state === "checking") === true;
-	onCheck?.(check, busy || listing.k === "loading");
-	const checkedWords = checking || listing.k === "loading" ? "checking…" : shown?.checkedAt !== undefined ? clockTime(shown.checkedAt) : "not checked";
-	// One that waits on the person (behind, or failed) stands first.
-	const behind = (harness: HarnessUpdate) => harness.state === "available" || harness.state === "failed";
-	const harnesses = [...(shown?.harnesses ?? [])].sort((a, b) => Number(behind(b)) - Number(behind(a)));
-	return (
-		<section aria-label="Agent updates">
-			<Group
-				title="Agents"
-				where={where}
-				aside={checkedWords}
-				action={
-					onCheck === undefined ? (
-						<TextKey disabled={busy || listing.k === "loading"} onClick={() => void check()}>
-							Check now
-						</TextKey>
-					) : undefined
-				}
-			>
-				{harnesses.map((harness) => {
-					const on = usersOf(roster, harness.backendId);
-					const held = waiting.includes(harness.backendId);
-					const outcome = outcomes[harness.backendId];
-					const stale = outcome?.kind === "stale" ? outcome.before : null;
-					// Update is offered only where there is one to have: behind, failed, unknown, or still stale after one.
-					const offered = harness.canUpdate && (harness.state === "available" || harness.state === "failed" || harness.state === "unknown" || stale !== null);
-					const versions =
-						harness.state === "available" && harness.latest && harness.version ? `${harness.version} → ${harness.latest}` : (harness.version ?? "");
-					const users = on.length > 0 ? `Used by ${on.map((entry) => entry.persona.name).join(", ")}` : undefined;
-					return (
-						<section key={harness.backendId} className="set-unit" aria-label={harness.name}>
-							<Row
-								glyph={behind(harness) ? <Glyph state={harness.state === "failed" ? "broken" : "on"} label={harnessValue(harness)} /> : undefined}
-								title={harness.name}
-								detail={
-									<>
-										{versions !== "" && <span className="set-mono">{versions}</span>}
-										{versions !== "" && users !== undefined && " · "}
-										{users}
-									</>
-								}
-								tip={[versions, users].filter(Boolean).join(" · ")}
-							>
-								{held ? (
-									<>
-										<Value tone="quiet">{whenIdle("Updates", workingNames(on))}</Value>
-										<TextKey onClick={() => cancelHarnessWait(deskId, harness.backendId)}>Cancel</TextKey>
-									</>
-								) : offered ? (
-									<>
-										{stale !== null && <Value tone="warn">{`Still ${stale} after updating`}</Value>}
-										<TextKey disabled={busy} onClick={() => requestHarnessUpdate(deskId, harness)}>
-											{stale !== null ? "Retry" : harness.switchTo ? "Switch" : "Update"}
-										</TextKey>
-									</>
-								) : (
-									<Value tone="quiet">{harnessValue(harness)}</Value>
-								)}
-							</Row>
-							{harness.state === "failed" && harness.detail && <Refusal message="Update failed" detail={harness.detail} />}
-							{harness.state === "updated" && stale === null && harness.detail && <Footnote tone="accent">{harness.detail}</Footnote>}
-						</section>
-					);
-				})}
-				{shown !== null && shown.harnesses.length === 0 && shown.checkedAt !== undefined && <EmptyRow>No agents installed</EmptyRow>}
-				{listing.k === "refused" && <Refusal {...listing.refusal} />}
-			</Group>
-		</section>
 	);
 }

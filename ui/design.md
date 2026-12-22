@@ -165,12 +165,17 @@ or a URL) and opens the thing's own page, with its fields and the way out
 (Remove, Sign out) at the foot. Nothing is edited on the row.
 
 Settings' rail asks one question of every page: is it about the Space, or
-about this desk? The first group goes by the Space's own name (Space, for
-a desk in none) and holds Devices, Computers, Tools and Connection; This
-desk holds General, Providers, Voice, Skills, Secrets and Inbound; App
-holds Updates, Backup and About. A thing has one place: every desk and
-phone is on Devices, a phone once however it got there; who is paired
-with this desk is there too, and how they reach it is Connection.
+about this desk? The first group goes by the Space's own name and holds
+Space and General; the desk box holds Agents, Providers, Voice, Tools,
+Computers, Skills, Secrets and Inbound, for whichever desk it has chosen;
+this computer's own are Appearance, Updates, Backup and About. A thing has
+one place: every desk and phone is on Space, a phone once however it got
+there; who is paired with this desk is there too, and how they reach it is
+Connection, under it.
+Agents is the desk's agents, one row each, with the one thing each needs
+next at its right (Sign in, Update, Set up, or nothing), in the order the
+agent strip has them; then what a new teammate starts with. Updates is
+only this app's.
 "Computer" means only a teammate's isolated computer; a teammate working
 in a folder on this Mac is Project folders, under Tools. No page or label
 says Room or Remote.

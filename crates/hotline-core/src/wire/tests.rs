@@ -100,6 +100,8 @@ struct Quiet {
     auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
     /// The socket token an agent's sign-in from the switcher was started under.
     backend_auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
+    /// Whether the last sign-in was asked for from another computer.
+    backend_auth_from: Mutex<Option<crate::wire::SigningFrom>>,
     infos: broadcast::Sender<SessionInfo>,
     deltas: broadcast::Sender<StreamDelta>,
     states: Mutex<HashMap<String, SessionInfo>>,
@@ -129,6 +131,7 @@ impl Quiet {
             slow_read: None,
             auth_owner: Mutex::new(None),
             backend_auth_owner: Mutex::new(None),
+            backend_auth_from: Mutex::new(None),
             infos: broadcast::channel(16).0,
             deltas: broadcast::channel(16).0,
             states: Mutex::new(HashMap::new()),
@@ -681,6 +684,8 @@ impl RoomHandle for Quiet {
             output: "ephemeral fixture output".into(),
             error: None,
             method: None,
+            open: None,
+            code: None,
         })
     }
     fn agent_auth_input(&self, persona_id: &str, id: &str, input: &str) -> Result<(), String> {
@@ -699,6 +704,7 @@ impl RoomHandle for Quiet {
         &self,
         backend_id: &str,
         size: (Option<u16>, Option<u16>),
+        from: crate::wire::SigningFrom,
         owner: tokio_util::sync::CancellationToken,
     ) -> Result<String, String> {
         assert_eq!(backend_id, "codex-acp");
@@ -708,6 +714,7 @@ impl RoomHandle for Quiet {
             "the window's size reaches the desk"
         );
         *self.backend_auth_owner.lock().unwrap() = Some(owner);
+        *self.backend_auth_from.lock().unwrap() = Some(from);
         Ok("fixture-sign-in".into())
     }
     fn backend_auth_poll(
@@ -721,12 +728,26 @@ impl RoomHandle for Quiet {
             output: "ephemeral login output".into(),
             error: None,
             method: Some("terminal"),
+            open: None,
+            code: None,
         })
     }
     fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {
         assert_eq!(
             (backend_id, id, input),
             ("codex-acp", "fixture-sign-in", "fixture input")
+        );
+        Ok(())
+    }
+    fn backend_auth_return(
+        &self,
+        backend_id: &str,
+        id: &str,
+        callback_url: &str,
+    ) -> Result<(), String> {
+        assert_eq!(
+            (backend_id, id, callback_url),
+            ("codex-acp", "fixture-sign-in", "fixture return")
         );
         Ok(())
     }

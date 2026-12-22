@@ -1064,8 +1064,9 @@ pub enum Command {
     #[serde(rename = "agent.auth.cancel")]
     AgentAuthCancel { persona_id: String, id: String },
     /// Signs an agent in from its row in the switcher, with no teammate on
-    /// it (`driver/acp/signin.rs`). The desk's own seat only; only the
-    /// agent's id crosses this wire, and the attempt is the asking socket's.
+    /// it (`driver/acp/signin.rs`). The desk's own seat and a paired
+    /// desktop's; only the agent's id crosses this wire, and the attempt is
+    /// the asking socket's.
     #[serde(rename = "backend.auth.start")]
     BackendAuthStart {
         backend_id: String,
@@ -1075,6 +1076,10 @@ pub enum Command {
         cols: Option<u16>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rows: Option<u16>,
+        /// From a paired desktop: the login in the browser, not one by a
+        /// code, for an account that does not take codes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        without_code: Option<bool>,
     },
     #[serde(rename = "backend.auth.poll")]
     BackendAuthPoll { backend_id: String, id: String },
@@ -1083,6 +1088,15 @@ pub enum Command {
         backend_id: String,
         id: String,
         input: String,
+    },
+    /// The address the browser came back to, for a login asked for from
+    /// another computer: the desk checks it is the return that login waits
+    /// for and hands it on over its own loopback.
+    #[serde(rename = "backend.auth.return")]
+    BackendAuthReturn {
+        backend_id: String,
+        id: String,
+        callback_url: String,
     },
     #[serde(rename = "backend.auth.cancel")]
     BackendAuthCancel { backend_id: String, id: String },

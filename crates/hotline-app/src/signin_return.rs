@@ -9,22 +9,30 @@
 //! desk through the same `mcp.auth_callback` a paste uses. The desk checks
 //! it exactly as it checks a paste; nothing new is trusted.
 //!
+//! An agent's own login on such a desk (Claude Code's, Codex's) waits on the
+//! desk's loopback the same way, and its return is caught the same way and
+//! handed over through `backend.auth.return`.
+//!
 //! The catcher is native, in the app and never the page, and it is narrow on
 //! purpose, because a desk names the port and path it opens:
 //!
-//! - It opens only for a redirect shaped like Hotline's own callback, on
-//!   `127.0.0.1`, an unprivileged port and a path under `/oauth/callback/`,
-//!   and only for an authorization address that sends the browser back to
-//!   exactly that redirect with a state of its own. So a desk cannot make
-//!   the app listen for another program's sign-in.
-//! - It binds `127.0.0.1` alone, never shares a port another program or this
-//!   one already holds (no `SO_REUSEADDR`; `SO_EXCLUSIVEADDRUSE` on
-//!   Windows, where that alone does not stop a second bind), and holds the
-//!   port against the local desk's browser while it listens (`listening`).
+//! - It opens only for an https authorization address that sends the browser
+//!   back to this computer's loopback, on an unprivileged port, with a state
+//!   of its own (`hotline_room::loopback_return`). For an MCP server that
+//!   return is Hotline's own callback, on `127.0.0.1` under
+//!   `/oauth/callback/`; for an agent it is that agent's own, from its own
+//!   site, as listed. So a desk cannot have the app catch the return of
+//!   another program's sign-in, which it wrote the address of itself.
+//! - It binds `127.0.0.1`, and `[::1]` with it for a return to `localhost`,
+//!   which a browser may take either way: both or neither. It never shares a
+//!   port another program or this one already holds (no `SO_REUSEADDR`;
+//!   `SO_EXCLUSIVEADDRUSE` on Windows, where that alone does not stop a
+//!   second bind), and holds the port against the local desk's browser while
+//!   it listens (`listening`).
 //! - One at a time, for one sign-in, until one valid return, a cancel, the
 //!   window that began it going away, 20 bad requests or ten minutes.
-//! - A valid return is a `GET` of exactly the redirect's path, to
-//!   `Host: 127.0.0.1:<port>`, from a top-level page (no `Origin`), with
+//! - A valid return is a `GET` of exactly the redirect's path, to the
+//!   redirect's own host and port, from a top-level page (no `Origin`), with
 //!   this sign-in's state, compared in constant time. Only `code`, `state`,
 //!   `iss` and `error` are handed on, re-encoded.
 //!
@@ -39,9 +47,9 @@
 
 use crate::desks::Host;
 use hotline_core::listening;
-use hotline_room::secret::same_secret;
+use hotline_room::loopback_return::LoopbackReturn;
 use serde::Serialize;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -50,7 +58,6 @@ use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 /// As long as the desk keeps the sign-in waiting (`CALLBACK_DEADLINE` in
 /// `hotline-mcp`'s `oauth.rs`).
@@ -68,9 +75,6 @@ const WRITE_TIME: Duration = Duration::from_secs(5);
 /// so the port is not left in `TIME_WAIT` on this side.
 const LINGER: Duration = Duration::from_secs(1);
 const CALLBACK_PATH: &str = "/oauth/callback/";
-const SHORTEST_STATE: usize = 16;
-/// The only parts of a return the desk is handed, in this order.
-const FORWARDED: [&str; 4] = ["code", "state", "iss", "error"];
 
 /// What the window hears back from `signin_return_begin`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -128,68 +132,36 @@ fn say(said: Said) {
         .push(said.word());
 }
 
-/// The one return a sign-in waits for, read from what its desk answered.
-/// Not `Debug`: it holds the state.
-struct Expected {
-    port: u16,
-    path: String,
-    redirect: String,
-    state: String,
+/// Whose sign-in a return is caught for, which says what it may ask for.
+#[derive(serde::Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum Whose {
+    /// The desk's own, for an MCP server, which says where it returns: that
+    /// must be Hotline's callback on `127.0.0.1`, and the address must send
+    /// the browser to exactly it.
+    Desk { redirect_uri: String },
+    /// An agent's own login on that desk: its own site and its own return,
+    /// as listed (`LoopbackReturn::asked_by_agent`).
+    Agent { backend_id: String },
 }
 
-/// Whether `authorization_url` and `redirect_uri` are a sign-in Hotline's
-/// desk started, and if so the return to wait for. Every refusal is a fixed
-/// sentence that names nothing it was given.
-fn expected(authorization_url: &str, redirect_uri: &str) -> Result<Expected, &'static str> {
-    const NOT_OURS: &str = "That sign-in does not return to a Hotline desk.";
-    let redirect = Url::parse(redirect_uri).map_err(|_| NOT_OURS)?;
-    // As the desk writes it, byte for byte: no other spelling of the host,
-    // no default port dropped, nothing the parser had to tidy.
-    if redirect.as_str() != redirect_uri
-        || redirect.scheme() != "http"
-        || redirect.host() != Some(url::Host::Ipv4(Ipv4Addr::LOCALHOST))
-        || !redirect.username().is_empty()
-        || redirect.password().is_some()
-        || redirect.query().is_some()
-        || redirect.fragment().is_some()
-    {
-        return Err(NOT_OURS);
-    }
-    let port = redirect
-        .port()
-        .filter(|port| *port >= 1024)
-        .ok_or(NOT_OURS)?;
-    let path = redirect.path();
-    if !path.starts_with(CALLBACK_PATH) || path.len() == CALLBACK_PATH.len() {
-        return Err(NOT_OURS);
-    }
-
-    let authorization = Url::parse(authorization_url).map_err(|_| NOT_OURS)?;
-    if authorization.scheme() != "https" || authorization.host().is_none() {
-        return Err(NOT_OURS);
-    }
-    let only = |name: &str| {
-        let mut values = authorization
-            .query_pairs()
-            .filter(|(key, _)| key == name)
-            .map(|(_, value)| value.into_owned());
-        match (values.next(), values.next()) {
-            (Some(value), None) => Some(value),
-            _ => None,
+/// The return `authorization_url` asks for, when `whose` sign-in may ask for
+/// it. Every refusal is a fixed sentence that names nothing it was given.
+fn expected(authorization_url: &str, whose: &Whose) -> Result<LoopbackReturn, &'static str> {
+    match whose {
+        Whose::Desk { redirect_uri } => {
+            LoopbackReturn::asked_by(authorization_url).filter(|asked| {
+                asked.redirect() == *redirect_uri
+                    && asked.host == "127.0.0.1"
+                    && asked.path.starts_with(CALLBACK_PATH)
+                    && asked.path.len() > CALLBACK_PATH.len()
+            })
         }
-    };
-    if only("redirect_uri").as_deref() != Some(redirect_uri) {
-        return Err(NOT_OURS);
+        Whose::Agent { backend_id } => {
+            LoopbackReturn::asked_by_agent(authorization_url, backend_id)
+        }
     }
-    let state = only("state")
-        .filter(|state| state.chars().count() >= SHORTEST_STATE)
-        .ok_or(NOT_OURS)?;
-    Ok(Expected {
-        port,
-        path: path.to_string(),
-        redirect: redirect_uri.to_string(),
-        state,
-    })
+    .ok_or("That sign-in does not return to this computer.")
 }
 
 /// Only a desk this computer paired with, kept in `desks.json`, signs in
@@ -206,12 +178,62 @@ fn may_begin(host: &Host, desk_id: &str) -> Result<(), &'static str> {
 /// there: without `SO_REUSEADDR` a port another program holds on any address
 /// is refused rather than shared.
 fn bind_loopback(port: u16) -> std::io::Result<TcpListener> {
-    let socket = TcpSocket::new_v4()?;
+    bind_alone(TcpSocket::new_v4()?, (Ipv4Addr::LOCALHOST, port).into())
+}
+
+/// `[::1]:port`, the other address `localhost` is, as [`bind_loopback`]
+/// binds the first. `None` on a computer with no IPv6, where no browser
+/// goes there either.
+fn bind_loopback_v6(port: u16) -> std::io::Result<Option<TcpListener>> {
+    let Ok(socket) = TcpSocket::new_v6() else {
+        return Ok(None);
+    };
+    match bind_alone(socket, (Ipv6Addr::LOCALHOST, port).into()) {
+        Ok(listener) => Ok(Some(listener)),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrNotAvailable => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn bind_alone(socket: TcpSocket, address: SocketAddr) -> std::io::Result<TcpListener> {
     socket.set_reuseaddr(false)?;
     #[cfg(windows)]
     exclusive(&socket)?;
-    socket.bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port).into())?;
+    socket.bind(address)?;
     socket.listen(16)
+}
+
+/// Every address the browser may take the return to, or nothing when any is
+/// held by another program.
+fn bind(expected: &LoopbackReturn) -> std::io::Result<Listeners> {
+    let v4 = bind_loopback(expected.port)?;
+    let v6 = if expected.host == "localhost" {
+        bind_loopback_v6(expected.port)?
+    } else {
+        None
+    };
+    Ok(Listeners { v4, v6 })
+}
+
+struct Listeners {
+    v4: TcpListener,
+    v6: Option<TcpListener>,
+}
+
+impl Listeners {
+    async fn accept(&self) -> std::io::Result<TcpStream> {
+        let v6 = async {
+            match &self.v6 {
+                Some(v6) => v6.accept().await,
+                None => std::future::pending().await,
+            }
+        };
+        let (socket, _) = tokio::select! {
+            accepted = self.v4.accept() => accepted,
+            accepted = v6 => accepted,
+        }?;
+        Ok(socket)
+    }
 }
 
 /// Windows lets another program of the same user bind an address and port
@@ -264,9 +286,9 @@ impl Catcher {
         window: &str,
         login_id: &str,
         authorization_url: &str,
-        redirect_uri: &str,
+        whose: &Whose,
     ) -> Result<Began, &'static str> {
-        let expected = expected(authorization_url, redirect_uri)?;
+        let expected = expected(authorization_url, whose)?;
         let _beginning = self.beginning.lock().await;
         self.end().await;
         // One of this app's own listeners, which another program could not
@@ -275,7 +297,7 @@ impl Catcher {
             say(Said::Taken);
             return Ok(Began::Taken);
         }
-        let Ok(listener) = bind_loopback(expected.port) else {
+        let Ok(listener) = bind(&expected) else {
             say(Said::Taken);
             return Ok(Began::Taken);
         };
@@ -294,7 +316,7 @@ impl Catcher {
         }
     }
 
-    fn listen(&self, listener: TcpListener, expected: Expected, window: &str, login_id: &str) {
+    fn listen(&self, listener: Listeners, expected: LoopbackReturn, window: &str, login_id: &str) {
         let held = listening::hold(expected.port);
         say(Said::Bound);
         let stop = CancellationToken::new();
@@ -352,9 +374,9 @@ impl Catcher {
 /// too many bad requests, then closes the port before answering the return,
 /// so a second request is refused at connect.
 async fn serve(
-    listener: TcpListener,
+    listener: Listeners,
     held: listening::Held,
-    expected: Arc<Expected>,
+    expected: Arc<LoopbackReturn>,
     stop: CancellationToken,
     sender: oneshot::Sender<Outcome>,
 ) {
@@ -366,7 +388,7 @@ async fn serve(
             () = tokio::time::sleep_until(deadline) => break Err(Said::Timeout),
             () = stop.cancelled() => break Err(Said::Closed),
             accepted = listener.accept() => match accepted {
-                Ok((socket, _)) if readers.len() < OPEN_AT_ONCE => {
+                Ok(socket) if readers.len() < OPEN_AT_ONCE => {
                     readers.spawn(read_return(socket, expected.clone()));
                 }
                 _ => bad += 1,
@@ -404,7 +426,7 @@ async fn serve(
 /// One connection: the valid return, kept open for its page, or a bare 404.
 async fn read_return(
     mut socket: TcpStream,
-    expected: Arc<Expected>,
+    expected: Arc<LoopbackReturn>,
 ) -> Option<(TcpStream, String)> {
     let head = tokio::time::timeout(HEAD_TIME, read_head(&mut socket)).await;
     let caught = match head {
@@ -444,7 +466,7 @@ async fn read_head(socket: &mut TcpStream) -> Option<Vec<u8>> {
 }
 
 /// The address to hand the desk, if `head` is this sign-in's return.
-fn valid_return(head: &[u8], expected: &Expected) -> Option<String> {
+fn valid_return(head: &[u8], expected: &LoopbackReturn) -> Option<String> {
     let head = std::str::from_utf8(head).ok()?;
     let mut lines = head.split("\r\n");
     let mut request = lines.next()?.split(' ');
@@ -458,7 +480,7 @@ fn valid_return(head: &[u8], expected: &Expected) -> Option<String> {
         let value = value.trim();
         if name.eq_ignore_ascii_case("host") {
             hosts += 1;
-            if value != format!("127.0.0.1:{}", expected.port) {
+            if value != format!("{}:{}", expected.host, expected.port) {
                 return None;
             }
         } else if name.eq_ignore_ascii_case("origin")
@@ -471,38 +493,7 @@ fn valid_return(head: &[u8], expected: &Expected) -> Option<String> {
         return None;
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if !same_secret(path, &expected.path) {
-        return None;
-    }
-
-    let mut kept: Vec<(&str, String)> = Vec::new();
-    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-        let Some(name) = FORWARDED.iter().find(|name| **name == key) else {
-            continue;
-        };
-        if kept.iter().any(|(seen, _)| seen == name) {
-            return None;
-        }
-        kept.push((name, value.into_owned()));
-    }
-    let value = |name: &str| {
-        kept.iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.as_str())
-    };
-    if !value("state").is_some_and(|state| same_secret(state, &expected.state)) {
-        return None;
-    }
-    if value("code").is_none() && value("error").is_none() {
-        return None;
-    }
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    for name in FORWARDED {
-        if let Some(value) = value(name) {
-            query.append_pair(name, value);
-        }
-    }
-    Some(format!("{}?{}", expected.redirect, query.finish()))
+    expected.accept(path, query)
 }
 
 /// The page the browser shows once the return is caught: fixed, with no
@@ -540,11 +531,11 @@ pub async fn signin_return_begin(
     desk_id: String,
     login_id: String,
     authorization_url: String,
-    redirect_uri: String,
+    whose: Whose,
 ) -> Result<Began, String> {
     may_begin(&host, &desk_id)?;
     catcher
-        .begin(window.label(), &login_id, &authorization_url, &redirect_uri)
+        .begin(window.label(), &login_id, &authorization_url, &whose)
         .await
         .map_err(str::to_string)
 }

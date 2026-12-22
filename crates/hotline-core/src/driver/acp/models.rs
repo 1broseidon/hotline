@@ -40,7 +40,10 @@ use super::{end_group, lock, registry};
 use crate::contract::{BackendOffer, ConfigChoice, SessionConfig};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::v1::schema::{ClientCapabilities, InitializeRequest, NewSessionRequest};
+use agent_client_protocol::v1::schema::{
+    AuthState, AuthStatusRequest, ClientCapabilities, InitializeRequest, InitializeResponse,
+    NewSessionRequest,
+};
 use agent_client_protocol::{Agent, ByteStreams, Client};
 use hotline_support::paths;
 use std::collections::BTreeMap;
@@ -55,8 +58,11 @@ const FRESH_MS: i64 = 24 * 60 * 60 * 1000;
 /// What an offer kept holds, raised when it starts to hold more: an offer
 /// kept before is looked at again rather than waiting out its day. 1: fast
 /// mode; 2: effort levels least first, by the desk's names; 3: Cursor's
-/// base models, with context and fast as settings of their own.
-const SHAPE: u32 = 3;
+/// base models, with context and fast as settings of their own; 4: signed
+/// out as the agent says it, not only as its session refuses it.
+const SHAPE: u32 = 4;
+/// How long an agent has to say whether it is signed in.
+const STATUS_BOUND: Duration = Duration::from_secs(10);
 /// How long one look may take from spawn to the session's answer.
 const LOOK_BOUND: Duration = Duration::from_secs(60);
 /// The first look at an agent may be fetching its adapter package.
@@ -70,8 +76,12 @@ static LOOKING: AtomicBool = AtomicBool::new(false);
 
 /// The agents being looked at now: one look at an agent at a time, whether
 /// the sweep or a teammate's menu asked for it.
-static LOOKING_AT: std::sync::Mutex<std::collections::BTreeSet<String>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static LOOKING_AT: std::sync::Mutex<BTreeMap<String, usize>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Held from the read to the write of what the agents offered, which looks,
+/// sessions and sign-ins all change.
+static KEEPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,8 +176,10 @@ impl Seen {
 
 /// How a look ended without a list.
 pub(super) enum Missed {
-    /// The agent wants its own sign-in first.
-    SignIn,
+    /// The agent wants its own sign-in first. What it offered is here when
+    /// it opened a session all the same: Claude Code does, signed out, and
+    /// refuses the first message instead.
+    SignIn(Box<BackendOffer>),
     Failed(String),
 }
 
@@ -204,7 +216,12 @@ fn write(root: &Path, seen: &BTreeMap<String, Seen>) {
     let written = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, serde_json::to_vec(seen).unwrap_or_default()));
+        .and_then(|()| {
+            // Whole or not at all, for the readers, which take no lock.
+            let whole = path.with_extension("json.new");
+            std::fs::write(&whole, serde_json::to_vec(seen).unwrap_or_default())?;
+            std::fs::rename(whole, &path)
+        });
     if let Err(error) = written {
         eprintln!("[acp] {} could not be written: {error}", path.display());
     }
@@ -240,6 +257,7 @@ pub fn offer(root: &Path, backend_id: &str) -> Option<BackendOffer> {
 /// read, so a harness that does not list its models is not started again
 /// each time the picker opens. Whether the catalogue kept has changed.
 pub fn take_catalog(root: &Path, backend_id: &str, catalog: Option<Catalog>) -> bool {
+    let _keeping = lock(&KEEPING);
     let mut seen = read(root);
     let entry = seen.entry(backend_id.to_string()).or_default();
     let changed = catalog.is_some() && catalog != entry.catalog;
@@ -286,36 +304,47 @@ pub fn needing_sign_in(root: &Path) -> std::collections::BTreeSet<String> {
 /// A session of this agent asked to be signed in first: the picker says so
 /// until one opens. The list it had stays.
 pub fn mark_sign_in(root: &Path, backend_id: &str) {
+    keep_sign_in(root, backend_id, true);
+}
+
+fn keep_sign_in(root: &Path, backend_id: &str, wanted: bool) {
+    let _keeping = lock(&KEEPING);
     let mut seen = read(root);
     let entry = seen.entry(backend_id.to_string()).or_default();
-    if entry.sign_in {
+    if entry.sign_in == wanted {
         return;
     }
-    entry.sign_in = true;
+    entry.sign_in = wanted;
     write(root, &seen);
 }
 
 /// Records what an agent offered as a session opened, which also says it is
-/// signed in. An empty part is not a part: an agent that names no models
-/// keeps the ones it had, and the same for its modes and settings.
-pub fn remember(root: &Path, backend_id: &str, offer: &BackendOffer) {
+/// signed in, unless the agent `says` that itself ([`ask_who`]): then what is
+/// known of it stands until it has. An empty part is not a part: an agent
+/// that names no models keeps the ones it had, and the same for its modes and
+/// settings.
+pub fn remember(root: &Path, backend_id: &str, offer: &BackendOffer, says: bool) {
+    let _keeping = lock(&KEEPING);
     let mut seen = read(root);
     let now = now_ms();
     let was = seen.get(backend_id).cloned().unwrap_or_default();
     let mut now_seen = Seen {
-        sign_in: false,
+        sign_in: says && was.sign_in,
         ..was.clone()
     };
     now_seen.take(offer);
     if offer.models.is_empty() {
         // Not a list, so not a reading: the day's look still comes.
-        if was.sign_in || now_seen.offer() != was.offer() {
+        if was.sign_in != now_seen.sign_in || now_seen.offer() != was.offer() {
             seen.insert(backend_id.to_string(), now_seen);
             write(root, &seen);
         }
         return;
     }
-    if !was.sign_in && was.offer() == now_seen.offer() && now - was.at < FRESH_MS / 2 {
+    if was.sign_in == now_seen.sign_in
+        && was.offer() == now_seen.offer()
+        && now - was.at < FRESH_MS / 2
+    {
         return;
     }
     now_seen.at = now;
@@ -362,20 +391,36 @@ pub fn refresh_in_background(root: &Path, changed: impl Fn(&str) + Send + 'stati
 
 /// The look at one agent under way: the next one waits for none, it skips.
 /// A sign-in from the switcher holds it too ([`super::signin`]), so no look
-/// that began before the login lands writes "sign in first" after it.
+/// that began before the login lands writes "sign in first" after it. It
+/// waits for no other holder, and one it follows, ending later, does not let
+/// go for it.
 pub(super) struct Looking(String);
 
 impl Looking {
     pub(super) fn begin(backend_id: &str) -> Option<Self> {
-        lock(&LOOKING_AT)
-            .insert(backend_id.to_string())
-            .then(|| Self(backend_id.to_string()))
+        let mut looking = lock(&LOOKING_AT);
+        if looking.contains_key(backend_id) {
+            return None;
+        }
+        looking.insert(backend_id.to_string(), 1);
+        Some(Self(backend_id.to_string()))
+    }
+
+    pub(super) fn hold(backend_id: &str) -> Self {
+        *lock(&LOOKING_AT).entry(backend_id.to_string()).or_default() += 1;
+        Self(backend_id.to_string())
     }
 }
 
 impl Drop for Looking {
     fn drop(&mut self) {
-        lock(&LOOKING_AT).remove(&self.0);
+        let mut looking = lock(&LOOKING_AT);
+        if let Some(holders) = looking.get_mut(&self.0) {
+            *holders -= 1;
+            if *holders == 0 {
+                looking.remove(&self.0);
+            }
+        }
     }
 }
 
@@ -519,12 +564,13 @@ fn keep_look(
 ) -> bool {
     let (offer, sign_in) = match looked {
         Ok(offer) => (offer, false),
-        Err(Missed::SignIn) => (BackendOffer::default(), true),
+        Err(Missed::SignIn(offer)) => (completed(backend_id, *offer), true),
         Err(Missed::Failed(error)) => {
             eprintln!("[acp] a look at {backend_id}'s models failed: {error}");
             (BackendOffer::default(), false)
         }
     };
+    let _keeping = lock(&KEEPING);
     let mut seen = read(root);
     let entry = seen.entry(backend_id.to_string()).or_default();
     let was = (entry.offer(), entry.sign_in);
@@ -725,7 +771,7 @@ async fn ask(
         let connection = started
             .await
             .map_err(|_| Missed::Failed("the connection ended before it opened".to_string()))?;
-        connection
+        let initialized = connection
             .send_request(
                 InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
                     ClientCapabilities::new().meta(super::session::client_meta()),
@@ -734,7 +780,7 @@ async fn ask(
             .block_task()
             .await
             .map_err(|error| Missed::Failed(error.to_string()))?;
-        open(&connection, folder).await
+        open(&connection, folder, says_who(&initialized)).await
     }
     .await;
     let _ = done.send(());
@@ -744,10 +790,12 @@ async fn ask(
 
 /// `session/new` in the agent's look folder with no servers, and its
 /// pickers; a refusal a teammate's start would read as "sign in first" is
-/// [`Missed::SignIn`].
+/// [`Missed::SignIn`], and so is a session opened by an agent that `says`
+/// (`auth/status`) it is signed out.
 pub(super) async fn open(
     connection: &ConnectionTo<Agent>,
     folder: std::path::PathBuf,
+    says: bool,
 ) -> Result<BackendOffer, Missed> {
     let opened = connection
         .send_request(NewSessionRequest::new(folder))
@@ -758,12 +806,54 @@ pub(super) async fn open(
             let said = format!("The agent would not open a session: {error}");
             let failure = crate::driver::failure::Failure::classify(&said, None, "acp_start");
             if failure.kind == crate::driver::failure::Kind::AgentAuth {
-                Missed::SignIn
+                Missed::SignIn(Box::default())
             } else {
                 Missed::Failed(error.to_string())
             }
         })?;
-    Ok(Disposition::of(opened.modes.as_ref(), opened.config_options.as_deref()).offer())
+    let offer = Disposition::of(opened.modes.as_ref(), opened.config_options.as_deref()).offer();
+    if says && signed_in(connection).await == Some(false) {
+        return Err(Missed::SignIn(Box::new(offer)));
+    }
+    Ok(offer)
+}
+
+/// Whether the agent answers `auth/status`.
+pub(super) fn says_who(initialized: &InitializeResponse) -> bool {
+    initialized.agent_capabilities.auth.status.is_some()
+}
+
+/// Asks a teammate's agent whether it is signed in and keeps its answer,
+/// once its session has opened: Claude Code opens one signed out. Asked
+/// beside the session, which waits on nothing it may be slow to answer; not
+/// while the agent is being signed in, whose own end says it.
+pub(super) fn ask_who(root: &Path, backend_id: &str, connection: ConnectionTo<Agent>) {
+    let root = root.to_path_buf();
+    let backend_id = backend_id.to_string();
+    tokio::spawn(async move {
+        let Some(_looking) = Looking::begin(&backend_id) else {
+            return;
+        };
+        if let Some(signed_in) = signed_in(&connection).await {
+            keep_sign_in(&root, &backend_id, !signed_in);
+        }
+    });
+}
+
+/// Whether the agent says it is signed in: by a login, or by a key it was
+/// started with. `None` when it does not know, or does not answer.
+async fn signed_in(connection: &ConnectionTo<Agent>) -> Option<bool> {
+    let asked = connection
+        .send_request(AuthStatusRequest::new())
+        .block_task();
+    match tokio::time::timeout(STATUS_BOUND, asked).await {
+        Ok(Ok(status)) => match status.state {
+            AuthState::Authenticated => Some(true),
+            AuthState::Unauthenticated => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn now_ms() -> i64 {
@@ -797,6 +887,16 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_begun_as_another_ends_still_keeps_looks_away() {
+        let first = Looking::hold("held-twice");
+        let next = Looking::hold("held-twice");
+        drop(first);
+        assert!(Looking::begin("held-twice").is_none());
+        drop(next);
+        assert!(Looking::begin("held-twice").is_some());
+    }
+
+    #[test]
     fn an_agents_reported_models_are_kept_and_an_empty_report_keeps_them() {
         let root = tempfile::tempdir().unwrap();
         assert!(cached(root.path()).is_empty());
@@ -804,8 +904,9 @@ mod tests {
             root.path(),
             "claude-acp",
             &offered(&[choice("opus"), choice("sonnet")]),
+            false,
         );
-        remember(root.path(), "claude-acp", &offered(&[]));
+        remember(root.path(), "claude-acp", &offered(&[]), false);
         let cached = cached(root.path());
         assert_eq!(cached["claude-acp"], vec![choice("opus"), choice("sonnet")]);
         assert!(!cached.contains_key("codex-acp"));
@@ -835,11 +936,12 @@ mod tests {
             configs: vec![effort],
         };
         assert_eq!(offer_of(root.path()), None);
-        remember(root.path(), "claude-acp", &offer);
+        remember(root.path(), "claude-acp", &offer, false);
         remember(
             root.path(),
             "claude-acp",
             &offered(&[choice("opus"), choice("sonnet")]),
+            false,
         );
         let written = std::fs::read(paths::acp_models_path(root.path())).unwrap();
         let read_back: BTreeMap<String, Seen> = serde_json::from_slice(&written).unwrap();
@@ -895,6 +997,7 @@ mod tests {
             root.path(),
             "claude-acp",
             &offered(&[choice("opus"), choice("sonnet")]),
+            false,
         );
         let listed = offer_of(root.path()).unwrap();
         assert_eq!(listed.models[0], opus);
@@ -1106,7 +1209,7 @@ mod tests {
 
         // A look that finds nothing new still counts, and changes nothing.
         let root = tempfile::tempdir().unwrap();
-        remember(root.path(), "cursor", &offered(&[choice("auto")]));
+        remember(root.path(), "cursor", &offered(&[choice("auto")]), false);
         assert!(due(read(root.path()).get("cursor"), now_ms(), line));
         assert!(!keep_look(
             root.path(),
@@ -1126,7 +1229,7 @@ mod tests {
             root.path(),
             "cursor",
             Some(line.into()),
-            Err(Missed::SignIn)
+            Err(Missed::SignIn(Box::default()))
         ));
     }
 
@@ -1216,19 +1319,42 @@ mod tests {
             folder.path().to_path_buf(),
         )
         .await;
-        assert!(matches!(looked, Err(Missed::SignIn)));
+        assert!(matches!(looked, Err(Missed::SignIn(_))));
+
+        // One that says for itself is not taken to be signed in for having
+        // opened a session: what is known stands until it has said.
+        let root = tempfile::tempdir().unwrap();
+        mark_sign_in(root.path(), "claude-acp");
+        remember(root.path(), "claude-acp", &offered(&[choice("opus")]), true);
+        assert!(needing_sign_in(root.path()).contains("claude-acp"));
+        assert_eq!(cached(root.path())["claude-acp"], vec![choice("opus")]);
+        keep_sign_in(root.path(), "claude-acp", false);
+        remember(
+            root.path(),
+            "claude-acp",
+            &offered(&[choice("fable")]),
+            true,
+        );
+        assert!(needing_sign_in(root.path()).is_empty());
+
+        // One that opened a session signed out offered its list all the same.
+        let root = tempfile::tempdir().unwrap();
+        let signed_out = Err(Missed::SignIn(Box::new(offered(&[choice("opus")]))));
+        assert!(keep_look(root.path(), "claude-acp", None, signed_out));
+        assert!(needing_sign_in(root.path()).contains("claude-acp"));
+        assert_eq!(cached(root.path())["claude-acp"], vec![choice("opus")]);
 
         let root = tempfile::tempdir().unwrap();
-        remember(root.path(), "cursor", &offered(&[choice("auto")]));
+        remember(root.path(), "cursor", &offered(&[choice("auto")]), false);
         mark_sign_in(root.path(), "cursor");
         assert!(needing_sign_in(root.path()).contains("cursor"));
         // Re-signed in: the list it had stays the whole time.
         assert_eq!(cached(root.path())["cursor"], vec![choice("auto")]);
-        remember(root.path(), "cursor", &offered(&[choice("auto")]));
+        remember(root.path(), "cursor", &offered(&[choice("auto")]), false);
         assert!(needing_sign_in(root.path()).is_empty());
         // A session that names no models still says it signed in.
         mark_sign_in(root.path(), "grok-build");
-        remember(root.path(), "grok-build", &offered(&[]));
+        remember(root.path(), "grok-build", &offered(&[]), false);
         assert!(needing_sign_in(root.path()).is_empty());
     }
 

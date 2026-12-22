@@ -3615,27 +3615,36 @@ directory, granted to it as one more read-only extra folder.
 
 ### Signing an agent in from the switcher
 
-A **Sign in** on an agent's row in the switcher signs that agent in without
-moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
+A **Sign in** on an agent's row, in the switcher or on Settings › Agents,
+signs that agent in without moving any teammate onto it
+(`driver/acp/signin.rs`, `backend.auth.*`). On a desk on another computer its
+page opens in the browser of the computer the person is at.
 
-- **Seat:** the desk's own seat only. A companion and an owner phone are both
-  refused ("Sign in at the desk."): the flow runs the agent's own login on the
-  desk's screen. Poll, input and cancel also need the socket that started it.
+- **Default:** nothing is signed in until the person presses Sign in on an
+  agent that is signed out. It can fill an empty login, never replace one.
+- **Seat:** the desk's own seat and a paired desktop's (`Seat::DesktopOwner`),
+  by the pairing the person approved. Every phone, and an owner grant that
+  does not say what it is, is refused ("Sign in at the desk."). Poll, input,
+  return and cancel also need the socket that started it. A paired desktop
+  already makes whole-machine teammates on that desk and gives them shells,
+  so typing into the login's terminal reaches nothing new.
 - **Process:** the agent's captured registry launch, in its empty look folder
   (`cache/acp-look/<id>`), in a process group of its own registered for the
   desk's exit. A terminal login's PTY is its own session and process group,
   registered the same way (`driver/auth.rs`). Its environment is the desk's
   own, which every child of the desk inherits, plus that launch's variables:
   no teammate's granted variables, keys, MCP servers or workspace. The wire
-  carries only the agent's id and the size of the terminal a terminal login
-  is shown in (two numbers, clamped to 40–120 columns and 10–50 rows); no
-  command, argument, environment or path is accepted from it.
+  carries only the agent's id, the size of the terminal a terminal login is
+  shown in (two numbers, clamped to 40–120 columns and 10–50 rows) and the
+  return below; no command, argument, environment or path is accepted from it.
 - **Which agents:** only one this desk has already run and found wanting
   sign-in (the "sign in first" mark in `cache/acp-models.json`), which is the
   only row that shows the key, and that is a plain id of an installed agent.
   Sign-in is never the first thing to run an agent: a catalogue agent's first
   run (`npx` or `uvx` of the package the catalogue names) comes from a look
-  or a teammate's start, as before.
+  or a teammate's start, as before. An agent wants sign-in when it refuses a
+  session, or when it opens one and answers ACP's `auth/status` that it is
+  signed out, as Claude Code does.
 - **Method:** of the methods the agent lists that Hotline runs, by kind, the
   agent's order within each (`signin::chosen`): its own sign-in (ACP
   `authenticate` for an Agent method, in the browser) first, the existing PTY
@@ -3644,22 +3653,85 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   names is set. Only whether it is set is read, never its value; the row
   takes no key. A session
   in the look folder confirms it.
-- **Stored:** nothing new. The confirmed offer and the cleared "sign in first"
+- **By a code, away from the desk:** an agent with a login by code is asked
+  for that first (`signin::BY_CODE`, codex-acp's), by offering it ACP's URL
+  elicitation, which nothing else here offers. The page and the code it asks
+  to have shown go to the asking window with its next poll, once; only an
+  https page with a code is shown, and every other request is cancelled.
+  Nothing listens and nothing comes back. A code approves whoever asked for
+  it, so the window shows one only for the agent's own page
+  (`CODE_PAGES` in `ui/src/agents.ts`). For any other page, an account with no
+  codes, or a person who chooses the other way, the login goes by the browser
+  as below; a code shown and then turned down ends the sign-in.
+- **The page, away from the desk** (`signin/browser.rs`): the login is started
+  with a browser of Hotline's, first on `PATH` as `xdg-open` and `open` and
+  named by `BROWSER`, which opens nothing and writes the address in a folder
+  only the desk's account reads, gone with the sign-in. The first https
+  address goes to the asking window with its next poll, once; anything else it
+  is asked to open is passed over. The window opens https alone. Whether the person is
+  away is the desk's own reading of the seat, never the window's word.
+- **The return:** the address names where the login listens on its own
+  loopback. The app listens at the same port on the person's computer for one
+  return (`signin_return.rs`), on `127.0.0.1`, and on `[::1]` too when the
+  address says `localhost`: both or neither. It does so only for the logins it
+  knows, each by its provider's site, host, port and path
+  (`LoopbackReturn::asked_by_agent`: Codex and Claude Code). The desk writes
+  the address, so without that list a compromised desk could have the person
+  approve another program's sign-in and be sent what it returned. Any other
+  agent's return, or one whose port is in use, is pasted by the person. The
+  desk takes a return only for the running attempt, only at the host, port and
+  path that login asked for and with its `state`, once, and rebuilds it with
+  `code`, `state`, `iss` and `error` alone.
+- **Stored:** nothing new. The confirmed offer and the "sign in first"
   mark go in `cache/acp-models.json`, which a look already writes. The agent
-  keeps its own login where it always does; Hotline does not read it.
-- **Network:** no new listener and no new outbound call from Hotline.
-- **Lifetime:** one attempt per agent. Cancel, the owning socket closing, five
+  keeps its own login where it always does; Hotline does not read it. The
+  code crosses the sealed wire once, is held only in memory, and is useless
+  without the verifier, which stays in the agent.
+- **Network:** at the desk, no new listener and no new outbound call from
+  Hotline. Away from it, the app's one-return listener on the person's
+  loopback, and one `GET` from the desk to its own loopback, at the port the
+  login named, through no proxy and following no redirect.
+- **Lifetime:** one attempt per agent; one asked for at the desk ends one
+  asked for elsewhere. Cancel, the owning socket closing, five
   minutes, or the desk's exit end it and the agent's whole process group.
-  Output nobody drained is cleared when the attempt ends, however it ended
+  Output nobody drained, the page's address and the return it waits for are
+  cleared when the attempt ends, however it ended
   (it can hold a login address or code). Errors are fixed words, never the
   agent's.
-- **Tests:** `driver::acp::signin::tests` (already signed in, first supported
+- **Tests:** `driver::acp::signin::tests` (already signed in, signed out with a
+  session open, first supported
   method, fixed failure words, terminal hand-off, no method, cancel /
   disconnect / bound drop the work, plain ids only, only an agent found
-  wanting sign-in, a dropped agent's group ends);
+  wanting sign-in, a dropped agent's group ends, a code only for a person away
+  and only from an agent with one, only a web page with a code shown and once,
+  the page said once and the
+  first alone, a return given to its own login once, the desk before one
+  away); `driver::acp::signin::browser::tests` (every way to open a browser,
+  private and gone, https alone, first over the agent's own variables, the
+  return on either loopback and no further);
   `driver::auth::tests::a_logins_terminal_is_ended_by_the_desks_exit_while_it_runs`,
-  `driver::auth::tests::a_finished_attempt_keeps_no_undrained_output`;
-  `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
+  `driver::auth::tests::a_finished_attempt_keeps_no_undrained_output`,
+  `driver::auth::tests::a_finished_attempt_keeps_neither_its_page_nor_its_return`;
+  `hotline-room` `loopback_return::tests` (an agent's return only for its own
+  login, any other address asks for none);
+  `hotline-app` `signin_return::tests::an_agents_own_return_is_caught_at_its_own_path_on_both_loopbacks`;
+  `ui/tests/agent-remote-sign-in.test.tsx` (a code only for the agent's own page);
+  `wire::tests::seats::an_agents_sign_in_is_a_desktops_and_ends_with_its_socket`
+  (refused to phones and a kindless owner, allowed to a paired desktop, who is
+  said to be away).
+- **Residual risk:** a compromised paired desktop can sign a signed-out agent
+  in to an account of its own, and that desk's teammates then talk to it. A
+  compromised desk can answer a sign-in with any https page, a real provider's
+  among them, and the person's browser opens it: the list of logins bounds
+  what the app catches, not what it shows. A code the person approves signs
+  in whichever computer asked for it, so a compromised desk can pass on one
+  that another computer asked Codex for: it gains that account's Codex
+  login, as it would from an honest sign-in there. An agent that opens a browser without
+  `PATH` or `BROWSER` opens it on the desk's own screen, and the sign-in then
+  ends with "Sign in at the desk." after 45 seconds. A desk that dies during a
+  sign-in leaves that browser's folder behind, which holds no code and at most
+  the address it had yet to read. A desk on Windows refuses a sign-in from
+  elsewhere.
 
 
 ### Native Antigravity approval

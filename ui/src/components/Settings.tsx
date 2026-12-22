@@ -3,6 +3,7 @@ import type { DeskSetup, DeskTarget } from "../useNavigation";
 import { appVersion, watchUpdates } from "../native";
 import { chordKeys } from "../chords";
 import {
+	AgentsIcon,
 	ArrowLeftIcon,
 	BackupIcon,
 	ComputerIcon,
@@ -44,6 +45,7 @@ import { Row } from "./settings/Rows";
 import { ComputerWord, computerWord, count } from "./settings/format";
 import { ComputerSection } from "./settings/Computer";
 import { type GeneralKey, GeneralSection, generalRefused, useGeneralDesk } from "./settings/General";
+import { AgentsSection } from "./settings/Agents";
 import { AppearanceSection } from "./settings/Appearance";
 import { BackupSection, backsUpHere } from "./settings/Backup";
 import { InboundSection } from "./settings/Inbound";
@@ -56,6 +58,7 @@ export { McpOAuthControls } from "./settings/Tools";
 export type SettingsSection =
 	| "general"
 	| "desks"
+	| "agents"
 	| "providers"
 	| "voice"
 	| "tools"
@@ -87,6 +90,7 @@ const SPACE_PAGES: readonly RailPage[] = [
 
 /** What the desk chosen in the desk box keeps: they follow the desk key above them. */
 const DESK_PAGES: readonly RailPage[] = [
+	{ id: "agents", title: "Agents", glyph: AgentsIcon },
 	{ id: "providers", title: "Providers", glyph: SparkleIcon },
 	{ id: "voice", title: "Voice", glyph: VoiceIcon },
 	{ id: "tools", title: "Tools", glyph: ToolsIcon },
@@ -98,8 +102,7 @@ const DESK_PAGES: readonly RailPage[] = [
 
 /**
  * This computer's, whichever desk the box has chosen: how the window looks,
- * the app's updates, this computer's desk's backups, the app. Updates also
- * lists the chosen desk's agents, in a group that names that desk.
+ * the app's updates, this computer's desk's backups, the app.
  */
 const COMPUTER_PAGES: readonly RailPage[] = [
 	{ id: "appearance", title: "Appearance", glyph: EyeIcon },
@@ -556,16 +559,11 @@ function SettingsSection({
 			) : (
 				<DesksSection key="desks" review={addingDesk ? addingDesk.review : undefined} onAddDesk={onAddDesk ?? (() => {})} scope={scope} onBack={onBack} />
 			);
+		case "agents":
+			// One desk's: another chosen in the rail is another page, and leaving this one ends a sign-in under way on it.
+			return <AgentsSection key={here?.id} defaultBackendId={settings.defaultBackendId} defaultModelId={settings.defaultModelId} onBack={onBack} scope={scope} />;
 		case "providers":
-			return (
-				<ProvidersSection
-					enabledModels={settings.enabledModels}
-					defaultBackendId={settings.defaultBackendId}
-					defaultModelId={settings.defaultModelId}
-					onBack={onBack}
-					scope={scope}
-				/>
-			);
+			return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} scope={scope} />;
 		case "voice":
 			return <VoiceSection onBack={onBack} scope={scope} />;
 		case "tools":

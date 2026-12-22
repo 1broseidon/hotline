@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::net::IpAddr;
+use url::Url;
 
 /// One test here at a time: each asks whether a port it let go is still
 /// held, which is a question about the whole process, and a port one test
@@ -32,15 +33,34 @@ fn catching(catcher: &Catcher, login: &str, state: &str) -> u16 {
     let listener = bind_loopback(0).expect("a loopback port");
     let port = listener.local_addr().expect("its address").port();
     let redirect = redirect(port);
-    let expected = expected(&authorization(&redirect, state), &redirect).expect("Hotline's shape");
-    catcher.listen(listener, expected, "main", login);
+    let expected = expected(
+        &authorization(&redirect, state),
+        &Whose::Desk {
+            redirect_uri: redirect.clone(),
+        },
+    )
+    .expect("Hotline's shape");
+    catcher.listen(
+        Listeners {
+            v4: listener,
+            v6: None,
+        },
+        expected,
+        "main",
+        login,
+    );
     port
 }
 
 /// Sends `head` as a browser would, reads the whole answer by its length,
 /// and closes first, as a browser does.
 async fn send(port: u16, head: &str) -> String {
-    let mut socket = TcpStream::connect(("127.0.0.1", port))
+    send_to("127.0.0.1", port, head).await
+}
+
+/// [`send`], to either loopback address.
+async fn send_to(address: &str, port: u16, head: &str) -> String {
+    let mut socket = TcpStream::connect((address, port))
         .await
         .expect("the catcher is listening");
     socket.write_all(head.as_bytes()).await.expect("sent");
@@ -159,7 +179,14 @@ async fn taken_port_answers_taken_and_binds_nothing() {
     let catcher = Catcher::default();
     let back = redirect(port);
     let began = catcher
-        .begin("main", "login-1", &authorization(&back, STATE), &back)
+        .begin(
+            "main",
+            "login-1",
+            &authorization(&back, STATE),
+            &Whose::Desk {
+                redirect_uri: back.clone(),
+            },
+        )
         .await;
     assert_eq!(began, Ok(Began::Taken));
     assert!(catcher.lock().is_none());
@@ -176,7 +203,14 @@ async fn taken_port_answers_taken_and_binds_nothing() {
     let ours = listening::hold(port);
     let back = redirect(port);
     let began = catcher
-        .begin("main", "login-2", &authorization(&back, STATE), &back)
+        .begin(
+            "main",
+            "login-2",
+            &authorization(&back, STATE),
+            &Whose::Desk {
+                redirect_uri: back.clone(),
+            },
+        )
         .await;
     assert_eq!(began, Ok(Began::Taken));
     assert!(catcher.lock().is_none());
@@ -223,7 +257,14 @@ async fn refuses_a_redirect_that_is_not_hotlines_callback_shape() {
         "not an address",
     ] {
         let began = catcher
-            .begin("main", "login-1", &authorization(redirect, STATE), redirect)
+            .begin(
+                "main",
+                "login-1",
+                &authorization(redirect, STATE),
+                &Whose::Desk {
+                    redirect_uri: redirect.to_string(),
+                },
+            )
             .await;
         assert!(began.is_err(), "{redirect}");
         assert!(catcher.lock().is_none(), "{redirect} bound something");
@@ -235,7 +276,15 @@ async fn refuses_an_authorization_address_that_is_not_https_or_names_another_red
     let _ports = PORTS.lock().await;
     let back = redirect(41777);
     let good = authorization(&back, STATE);
-    assert!(expected(&good, &back).is_ok());
+    assert!(
+        expected(
+            &good,
+            &Whose::Desk {
+                redirect_uri: back.clone()
+            }
+        )
+        .is_ok()
+    );
     let twice = |name: &str, value: &str| {
         let mut url = Url::parse(&good).expect("a URL");
         url.query_pairs_mut().append_pair(name, value);
@@ -255,9 +304,83 @@ async fn refuses_an_authorization_address_that_is_not_https_or_names_another_red
         good.replace("&redirect_uri=", "&elsewhere="),
         "not an address".to_string(),
     ] {
-        let began = catcher.begin("main", "login-1", &address, &back).await;
+        let began = catcher
+            .begin(
+                "main",
+                "login-1",
+                &address,
+                &Whose::Desk {
+                    redirect_uri: back.clone(),
+                },
+            )
+            .await;
         assert!(began.is_err(), "{address}");
         assert!(catcher.lock().is_none());
+    }
+}
+
+/// An agent's login on a desk elsewhere waits at a port and path of its own,
+/// `localhost` for Claude Code; its return is caught on both addresses that
+/// name is, by the same rules, and its Host is the one its address named.
+#[tokio::test]
+async fn an_agents_own_return_is_caught_at_its_own_path_on_both_loopbacks() {
+    let _ports = PORTS.lock().await;
+    let claude = |back: &str| {
+        authorization(back, STATE).replacen("https://auth.example", "https://claude.com", 1)
+    };
+    let whose = &Whose::Agent {
+        backend_id: "claude-acp".to_string(),
+    };
+    for address in ["127.0.0.1", "::1"] {
+        let catcher = Catcher::default();
+        let port = free_on_both();
+        let back = format!("http://localhost:{port}/callback");
+        let desk = &Whose::Desk {
+            redirect_uri: back.clone(),
+        };
+        assert!(expected(&claude(&back), desk).is_err(), "no MCP server's");
+        let began = catcher
+            .begin("main", "login-1", &claude(&back), whose)
+            .await;
+        assert_eq!(began, Ok(Began::Ready));
+
+        let target = format!("/callback?code={CODE}&state={STATE}");
+        let elsewhere = visit(port, &target).await;
+        assert!(elsewhere.starts_with("HTTP/1.1 404"), "Host: 127.0.0.1");
+        let head = format!("GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+        let page = send_to(address, port, &head).await;
+        assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+        assert_eq!(
+            caught(catcher.wait("login-1").await),
+            format!("{back}?code={CODE}&state={STATE}")
+        );
+    }
+
+    // Another program on either address would be sent the return: taken.
+    let other = std::net::TcpListener::bind("[::1]:0").expect("a port");
+    let port = other.local_addr().expect("its address").port();
+    let catcher = Catcher::default();
+    let back = format!("http://localhost:{port}/callback");
+    let began = catcher
+        .begin("main", "login-2", &claude(&back), whose)
+        .await;
+    assert_eq!(began, Ok(Began::Taken));
+    // Another program's sign-in, though it returns to the same place.
+    let began = catcher
+        .begin("main", "login-3", &authorization(&back, STATE), whose)
+        .await;
+    assert!(began.is_err());
+    assert!(catcher.lock().is_none());
+}
+
+/// A port nothing holds on either loopback address.
+fn free_on_both() -> u16 {
+    loop {
+        let v4 = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = v4.local_addr().expect("its address").port();
+        if std::net::TcpListener::bind(("::1", port)).is_ok() {
+            return port;
+        }
     }
 }
 
@@ -423,7 +546,14 @@ async fn second_begin_ends_the_first() {
     let state = "the-second-state-0123456789";
     let back = redirect(port);
     let began = catcher
-        .begin("main", "login-2", &authorization(&back, state), &back)
+        .begin(
+            "main",
+            "login-2",
+            &authorization(&back, state),
+            &Whose::Desk {
+                redirect_uri: back.clone(),
+            },
+        )
         .await;
     assert!(closed(&first.await.expect("the first wait")));
     // As for `refused_at_connect`: a fork elsewhere in this binary may hold
@@ -433,7 +563,14 @@ async fn second_begin_ends_the_first() {
     while began == Ok(Began::Taken) && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
         began = catcher
-            .begin("main", "login-2", &authorization(&back, state), &back)
+            .begin(
+                "main",
+                "login-2",
+                &authorization(&back, state),
+                &Whose::Desk {
+                    redirect_uri: back.clone(),
+                },
+            )
             .await;
     }
     assert_eq!(began, Ok(Began::Ready));
@@ -509,7 +646,14 @@ async fn logs_and_errors_hold_no_address_code_or_state() {
     let taken = other.local_addr().expect("its address").port();
     let back = redirect(taken);
     let _ = catcher
-        .begin("main", "login-2", &authorization(&back, STATE), &back)
+        .begin(
+            "main",
+            "login-2",
+            &authorization(&back, STATE),
+            &Whose::Desk {
+                redirect_uri: back.clone(),
+            },
+        )
         .await;
     said_about.push(taken.to_string());
 
@@ -524,7 +668,14 @@ async fn logs_and_errors_hold_no_address_code_or_state() {
     ] {
         errors.push(
             catcher
-                .begin("main", "login-3", &address, &to)
+                .begin(
+                    "main",
+                    "login-3",
+                    &address,
+                    &Whose::Desk {
+                        redirect_uri: to.clone(),
+                    },
+                )
                 .await
                 .expect_err("refused"),
         );
@@ -567,12 +718,7 @@ async fn logs_and_errors_hold_no_address_code_or_state() {
     for other in ["dbg!(", "tracing::", "log::", "{:?}", ":?}"] {
         assert!(!source.contains(other), "{other}");
     }
-    for item in [
-        "struct Expected",
-        "enum Outcome",
-        "struct Live",
-        "struct Catcher",
-    ] {
+    for item in ["enum Outcome", "struct Live", "struct Catcher"] {
         let (before, _) = source.split_once(item).expect("the item");
         let attributes = before.rsplit_once("\n\n").map_or(before, |(_, last)| last);
         let derives = attributes

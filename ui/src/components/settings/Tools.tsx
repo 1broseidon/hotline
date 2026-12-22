@@ -542,7 +542,7 @@ export function McpOAuthControls({ server }: { server: Extract<McpServer, { type
 		if (!onServer() || deskId === null || next.loginId === undefined || next.authorizationUrl === undefined || next.redirectUri === undefined) return;
 		stopListening();
 		const loginId = next.loginId;
-		const began = await beginReturn(deskId, loginId, next.authorizationUrl, next.redirectUri);
+		const began = await beginReturn(deskId, loginId, next.authorizationUrl, { redirectUri: next.redirectUri });
 		setPasting(false);
 		setCaughtRefused(null);
 		setReturning({ loginId, port: portOf(next.redirectUri), way: began === "ready" ? "listening" : began === "taken" ? "taken" : "ended" });

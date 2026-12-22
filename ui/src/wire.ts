@@ -230,10 +230,17 @@ type Results = {
     "agent.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string };
     "agent.auth.input": null;
     "agent.auth.cancel": null;
-	/** An agent signed in from its row in the switcher, no teammate on it; the desk's own seat only. */
+	/** An agent signed in from its row in the switcher, no teammate on it. */
 	"backend.auth.start": { id: string };
-	/** `method` once chosen: the agent's own login in the browser, or in the private terminal. */
-	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key" };
+	/**
+	 * `method` once chosen: the agent's own login in the browser, or in the
+	 * private terminal. `open`, said once and only by a desk on another
+	 * computer: the address the login asked a browser to open, for this one's.
+	 * `code`, with it: what to type there, when nothing has to come back.
+	 */
+	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key"; open?: string; code?: string };
+	/** The address that browser came back to, for the login to take. */
+	"backend.auth.return": null;
 	"backend.auth.input": null;
 	"backend.auth.cancel": null;
 	"persona.create": Persona;

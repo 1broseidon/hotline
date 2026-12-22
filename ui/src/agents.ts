@@ -40,6 +40,8 @@ export type Agent = {
 	name: string;
 	/** Why it cannot start here: not installed, or out of the desk's sight. */
 	unavailable?: string | undefined;
+	/** Its own program is on the desk. */
+	installed?: boolean | undefined;
 	/** It last asked to be signed in before it would open a session. */
 	signIn?: boolean | undefined;
 	/** Never looked at on this desk, and being looked at now: signed in or not is not known yet. */
@@ -98,7 +100,7 @@ export type AgentRow = Agent & { state: RowState };
  * runtime an installed agent still needs (the desk's "… is installed, but it
  * needs Node.js, which is not on this computer."), or where to look.
  */
-function missingWords(unavailable: string): string {
+export function missingWords(unavailable: string): string {
 	const reason = unavailable.trim();
 	if (/^not installed\.?$/i.test(reason)) return "Not installed";
 	const runtime = /^.+ is installed, but it needs (.+), which is not on this computer\.?$/.exec(reason)?.[1];
@@ -297,6 +299,31 @@ export function linkHost(link: string): string {
 		return "link";
 	}
 }
+
+/**
+ * Whether a sign-in address sends the browser back to a page on the
+ * computer it is open on, where an agent on this one would be listening. A
+ * page that shows a code instead comes back to nothing.
+ */
+export function returnsHere(address: string): boolean {
+	try {
+		const back = new URL(address).searchParams.get("redirect_uri");
+		return back !== null && ["127.0.0.1", "localhost"].includes(new URL(back).hostname);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The page an agent's login by code is on. A code approves whoever asked for
+ * it, so one is shown only for the agent's own page, whatever its desk says.
+ */
+const CODE_PAGES: Record<string, string> = { "codex-acp": "https://auth.openai.com/" };
+
+export const isCodePage = (backendId: string, address: string): boolean => {
+	const page = CODE_PAGES[backendId];
+	return page !== undefined && address.startsWith(page);
+};
 
 /** The address an OSC 8 hyperlink names (`params;uri`), when it is https. */
 export function osc8Link(data: string): string | null {

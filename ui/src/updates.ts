@@ -8,7 +8,7 @@ import type { RosterEntry } from "./wire";
 /**
  * What the window knows of updates: Hotline's own (the shell's updater,
  * `native.ts`) and the agent harnesses each desk runs (the desk's
- * `harness.updates`). The rail's notice and Settings › Updates read the same
+ * `harness.updates`). The rail's notice and Settings › Agents read the same
  * harness rows from here, so an update started in one shows in the other.
  *
  * The desk checks the registries itself, at most once in six hours: asking

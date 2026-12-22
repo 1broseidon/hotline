@@ -1,9 +1,7 @@
-import type { Terminal } from "@xterm/xterm";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import type { ConfigChoice } from "../generated/contract";
-import { type Agent, type AgentRow, agentPage, anyChecking, atTheDesk, canonicalAgent, FIRST_CLASS, HOTLINE, keepPlaces, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETUP_DOCS, signInTerminal, type Switching, wholeLink } from "../agents";
-import { CheckIcon, ChevronDownIcon, CloseIcon } from "../icons";
+import { type Agent, type AgentRow, agentPage, anyChecking, canonicalAgent, FIRST_CLASS, HOTLINE, keepPlaces, modelFor, otherGroups, type RowKey, SETUP_DOCS, type Switching } from "../agents";
+import { CheckIcon, ChevronDownIcon } from "../icons";
 import { openLink } from "../native";
 import { refreshRoomRead, useRoomRead } from "../roomReads";
 import { useRoomSettings } from "../room";
@@ -11,7 +9,7 @@ import { HotlineMark } from "../ui/HotlineMark";
 import { onTablistKey } from "../ui/Menu";
 import { harnessMark, Mark } from "../ui/Mark";
 import { wire, type RosterEntry } from "../wire";
-import { monoCell, monoFace, openPrivateTerminal } from "./AgentSignIn";
+import { Line, placeKey, SignInRow } from "./AgentRowSignIn";
 import { ModelPage, type ModelChoices, type Shown } from "./ModelPicker";
 import { hotlineModel } from "./Pickers";
 
@@ -35,6 +33,7 @@ export function useDeskAgents(models: ConfigChoice[], own?: (backendId: string) 
 		id: backend.id,
 		name: backend.name,
 		unavailable: backend.unavailable ?? undefined,
+		installed: backend.installed ?? undefined,
 		signIn: backend.signIn ?? undefined,
 		checking: backend.checking ?? undefined,
 		link: backend.link ?? undefined,
@@ -380,32 +379,6 @@ export function NeedKey({ which, stand = false, lead = false, onPress }: { which
 	);
 }
 
-/** A key on its own under the page's state line, flush left, or the quiet key at a row's right. */
-function placeKey(stand: boolean, key: ReactNode) {
-	return stand ? <div className="agent-need-key">{key}</div> : key;
-}
-
-/**
- * Where an agent stands, in words: the line under its name on a row, or
- * the page's state line under the agent looked at (`stand`). A line that
- * says what went wrong is in the danger tone, the desk's words its tooltip.
- */
-function Line({ stand, text, tone, said, status = false }: { stand: boolean; text: string; tone?: "moving" | "danger" | undefined; said?: string | undefined; status?: boolean }) {
-	const role = status ? "status" : undefined;
-	if (stand)
-		return (
-			<p className="state-line" data-tone={tone} title={said} role={role}>
-				{text}
-			</p>
-		);
-	return (
-		<span className="menu-row-under" data-tone={tone} title={said} role={role}>
-			{tone === "danger" && <CloseIcon />}
-			{tone === "danger" ? <span>{text}</span> : text}
-		</span>
-	);
-}
-
 /**
  * A first-class agent that needs something before the teammate can move
  * there, looked at: its state line, and the one key that does it, on its
@@ -573,273 +546,4 @@ function AgentRowView({
 			);
 		}
 	}
-}
-
-/** The sheet's terminal, and the login's PTY: as measured when Sign in was pressed. */
-type TerminalSize = { cols: number; rows: number; fontFamily: string };
-
-type SignInFlow =
-	| { k: "idle" }
-	| { k: "starting" }
-	| { k: "running"; id: string; method?: "agent" | "terminal" | "api-key" | undefined; size: TerminalSize }
-	| { k: "landed"; withKey: boolean }
-	| { k: "failed"; said: string };
-
-/**
- * Signs an agent in from its row (`backend.auth.*`, the desk's own seat),
- * with no teammate moved onto it. Its terminal output, when its login is a
- * terminal one, goes to `toTerminal` and nowhere else. Leaving the row (the
- * page or the pane closing) cancels a sign-in still under way.
- */
-function useRowSignIn(backendId: string, onLanded: (withKey: boolean) => void, toTerminal: (output: string) => void) {
-	const [flow, setFlow] = useState<SignInFlow>({ k: "idle" });
-	const live = useRef<{ id: string | null; timer?: ReturnType<typeof setTimeout>; gone: boolean }>({ id: null, gone: false });
-	const told = useRef({ onLanded, toTerminal });
-	told.current = { onLanded, toTerminal };
-	const end = () => {
-		const { id } = live.current;
-		clearTimeout(live.current.timer);
-		live.current.id = null;
-		if (id !== null) void wire.command("backend.auth.cancel", { backendId, id }).catch(() => {});
-	};
-	useEffect(() => {
-		const state = live.current;
-		// Here again: React mounts twice in development, and the first
-		// leaving must not end every sign-in pressed after it.
-		state.gone = false;
-		return () => {
-			state.gone = true;
-			clearTimeout(state.timer);
-			const { id } = state;
-			state.id = null;
-			if (id !== null) void wire.command("backend.auth.cancel", { backendId, id }).catch(() => {});
-		};
-	}, [backendId]);
-	const failed = (said: string) => {
-		end();
-		if (!live.current.gone) setFlow({ k: "failed", said });
-	};
-	const poll = (id: string, size: TerminalSize) => {
-		if (live.current.gone || live.current.id !== id) return;
-		wire.command("backend.auth.poll", { backendId, id }).then(
-			(status) => {
-				if (live.current.gone || live.current.id !== id) return;
-				if (status.output) told.current.toTerminal(status.output);
-				if (status.state === "succeeded") {
-					live.current.id = null;
-					const withKey = status.method === "api-key";
-					setFlow({ k: "landed", withKey });
-					told.current.onLanded(withKey);
-				} else if (status.state === "failed") {
-					failed(status.error ?? "Sign-in did not finish.");
-				} else {
-					setFlow({ k: "running", id, method: status.method, size });
-					live.current.timer = setTimeout(() => poll(id, size), 200);
-				}
-			},
-			(error: Error) => failed(error.message),
-		);
-	};
-	const start = () => {
-		end();
-		setFlow({ k: "starting" });
-		// The size the sheet will show a terminal login at, which the desk gives its PTY.
-		const fontFamily = monoFace();
-		const size = { ...signInTerminal(window.innerWidth || 1280, monoCell(fontFamily)), fontFamily };
-		wire.command("backend.auth.start", { backendId, cols: size.cols, rows: size.rows }).then(
-			({ id }) => {
-				if (live.current.gone) {
-					void wire.command("backend.auth.cancel", { backendId, id }).catch(() => {});
-					return;
-				}
-				live.current.id = id;
-				setFlow({ k: "running", id, size });
-				poll(id, size);
-			},
-			(error: Error) => failed(error.message),
-		);
-	};
-	const cancel = () => {
-		end();
-		setFlow({ k: "idle" });
-	};
-	const input = (text: string) => {
-		const { id } = live.current;
-		if (id !== null) void wire.command("backend.auth.input", { backendId, id, input: text }).catch((error: Error) => failed(error.message));
-	};
-	return { flow, start, cancel, input };
-}
-
-/**
- * An agent that wants a sign-in, on its row or looked at on the page
- * (`stand`): Sign in runs the agent's own login right here, the line saying
- * where it has got, Cancel ending it. A terminal login opens in a sheet over
- * the window; the page stays as it is. Signed in, it says so where it
- * stands, its models a press away once the desk's list says so; the
- * teammate stays on the agent it is on.
- */
-export function SignInRow({
-	stand = false,
-	backendId,
-	name,
-	mark,
-	title,
-	idle,
-	onLanded,
-}: {
-	stand?: boolean;
-	backendId: string;
-	name: string;
-	mark?: ReactNode;
-	title?: ReactNode;
-	idle: ReactNode;
-	onLanded(withKey: boolean): void;
-}) {
-	const terminal = useRef<{ term: Terminal | null; held: string[] }>({ term: null, held: [] });
-	const toTerminal = (output: string) => {
-		const { term } = terminal.current;
-		if (term === null) terminal.current.held.push(output);
-		else term.write(output);
-	};
-	const signIn = useRowSignIn(backendId, onLanded, toTerminal);
-	const { flow } = signIn;
-	const line = (text: string, tone?: "moving" | "danger", said?: string) => <Line stand={stand} text={text} tone={tone} said={said} status={tone !== "danger"} />;
-	const desk = flow.k === "failed" ? atTheDesk(flow.said) : null;
-	const under =
-		flow.k === "idle"
-			? idle
-			: desk !== null
-				? line(desk)
-				: flow.k === "failed"
-					? line("Sign-in didn't finish", "danger", flow.said)
-				: flow.k === "landed"
-					? line(flow.withKey ? "Signed in with API key" : "Signed in", "moving")
-					: flow.k === "running" && flow.method === "agent"
-						? line("Finish in your browser", "moving")
-						: flow.k === "running" && flow.method === "terminal"
-							? line("Finish in the terminal", "moving")
-							: line("Signing in", "moving");
-	const going = flow.k === "starting" || flow.k === "running";
-	const keyClass = stand ? "set-key agent-key" : "set-key";
-	const key = going ? (
-		<button type="button" className={keyClass} onClick={signIn.cancel} aria-label={`Cancel signing in to ${name}`}>
-			Cancel
-		</button>
-	) : flow.k === "landed" || desk !== null ? null : (
-		<button type="button" className={keyClass} onClick={signIn.start}>
-			{flow.k === "failed" ? "Try again" : "Sign in"}
-		</button>
-	);
-	const sheet = flow.k === "running" && flow.method === "terminal" && <SignInSheet name={name} size={flow.size} terminal={terminal} onInput={signIn.input} onClose={signIn.cancel} />;
-	if (stand)
-		return (
-			<>
-				{under}
-				{key !== null && placeKey(true, key)}
-				{sheet}
-			</>
-		);
-	return (
-		<>
-			<div className="menu-row agent-row" data-plain="">
-				{mark}
-				<span className="menu-row-words">
-					{title}
-					{under}
-				</span>
-				{key}
-			</div>
-			{sheet}
-		</>
-	);
-}
-
-/**
- * A terminal login, in a sheet over the window: the pane is too narrow for
- * one. Titled with the agent, its terminal sized when Sign in was pressed
- * (the login's PTY is the same size), output held before it opened written
- * first. Closing it is Cancel, as leaving every sign-in here is (the card's
- * terminal, a provider's login): the close key, or Escape outside the
- * terminal. A press beside it does not close it, since coming back from the
- * browser with a click must not end the login.
- */
-function SignInSheet({ name, size, terminal, onInput, onClose }: { name: string; size: TerminalSize; terminal: { current: { term: Terminal | null; held: string[] } }; onInput(input: string): void; onClose(): void }) {
-	const host = useRef<HTMLDivElement>(null);
-	const typed = useRef(onInput);
-	typed.current = onInput;
-	// The sign-in address, once the terminal shows one whole (agents.ts
-	// `wholeLink`), or names one as a link of its own (OSC 8).
-	const [link, setLink] = useState<string | null>(null);
-	useEffect(() => {
-		let gone = false;
-		let opened: Terminal | null = null;
-		if (host.current !== null)
-			void openPrivateTerminal(host.current, (input) => typed.current(input), size).then(
-				(term) => {
-					if (gone) {
-						term.dispose();
-						return;
-					}
-					opened = term;
-					let named: string | null = null;
-					term.parser.registerOscHandler(8, (data) => {
-						named = osc8Link(data) ?? named;
-						return false;
-					});
-					term.onWriteParsed(() => {
-						const buffer = term.buffer.active;
-						const rows = [];
-						for (let at = 0; at < buffer.length; at++) {
-							const row = buffer.getLine(at);
-							if (row !== undefined) rows.push({ text: row.translateToString(true), wrapped: row.isWrapped });
-						}
-						setLink(named ?? wholeLink(rows, term.cols));
-					});
-					for (const output of terminal.current.held.splice(0)) term.write(output);
-					terminal.current.term = term;
-					term.focus();
-				},
-				() => {},
-			);
-		return () => {
-			gone = true;
-			terminal.current.term = null;
-			opened?.dispose();
-		};
-	}, [terminal, size]);
-	return createPortal(
-		<div className="signin-sheet-scrim">
-			<div
-				className="signin-sheet"
-				role="dialog"
-				aria-modal="true"
-				aria-label={`Sign in to ${name}`}
-				onKeyDown={(event) => {
-					if (event.key !== "Escape") return;
-					event.stopPropagation();
-					onClose();
-				}}
-			>
-				<div className="signin-sheet-head">
-					<h2 className="signin-sheet-title">Sign in to {name}</h2>
-					<button type="button" className="control btn-icon" title="Close" aria-label="Close" onClick={onClose}>
-						<CloseIcon />
-					</button>
-				</div>
-				<div className="signin-sheet-well">
-					{/* biome-ignore lint/a11y/noStaticElementInteractions: the terminal inside takes the keys; this only keeps the window's shortcuts from firing as they pass. */}
-					<div ref={host} data-private-terminal onKeyDown={(event) => event.stopPropagation()} />
-				</div>
-				<div className="signin-sheet-foot">
-					<p className="signin-sheet-note">Stays out of the conversation</p>
-					{link !== null && (
-						<button type="button" className="set-key signin-sheet-open" title={link} onClick={() => void openLink(link).catch(() => {})}>
-							<span>Open {linkHost(link)}</span>
-						</button>
-					)}
-				</div>
-			</div>
-		</div>,
-		document.body,
-	);
 }

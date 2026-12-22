@@ -71,6 +71,7 @@ beforeEach(async () => {
 		if (cmd === "spaces.members") return this.endpoint.origin === LOCAL.origin ? members : null;
 		if (cmd === "capabilities.options") return null;
 		if (cmd === "websearch.status") return { providers: [] };
+		if (cmd === "harness.updates") return { harnesses: [], checkedAt: 1 };
 		if (cmd === "backends.list") return [
 			{ id: "hotline", name: "Hotline Agent", kind: "hotline", available: true },
 			{ id: "claude", name: "Claude Code", kind: "acp", available: true },
@@ -212,16 +213,16 @@ describe("General", () => {
 });
 
 describe("what stays each desk's own", () => {
-	test("New teammates is on the chosen desk's Providers, and its agent is set there", async () => {
+	test("New teammates is on the chosen desk's Agents, and its agent is set there", async () => {
 		for (const desk of [PI, LOCAL]) {
 			sent = [];
 			await act(async () => setActiveDesk(desk.id));
-			await draw(<Settings key={desk.id} section="providers" />);
+			await draw(<Settings key={desk.id} section="agents" />);
 			const titles = [...container.querySelectorAll("section.set-group .set-group-title")].map((one) => one.textContent);
 			expect(titles, desk.id).toContain("New teammates");
-			await press([...container.querySelectorAll(".set-open")].find((one) => one.textContent?.includes("Agent")));
+			await press([...container.querySelectorAll(".set-open")].find((one) => one.getAttribute("aria-label")?.startsWith("Agent:")));
 			expect(container.querySelector("h2.set-title")?.textContent, desk.id).toBe("Agent");
-			expect(container.querySelector(".set-back")?.textContent, desk.id).toBe("Providers");
+			expect(container.querySelector(".set-back")?.textContent, desk.id).toBe("Agents");
 			await press([...container.querySelectorAll("button")].find((one) => one.textContent?.startsWith("More agents")));
 			await press(container.querySelector('input[data-backend-id="claude"]'));
 			expect(updates(), desk.id).toEqual([[desk.origin, { defaultBackendId: "claude" }]]);

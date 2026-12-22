@@ -101,10 +101,9 @@ describe("a refusal in settings is a few words, with the detail behind a disclos
 		];
 		restores.push(() => { for (const spy of spies) spy.mockRestore(); });
 		await mount(<UpdatesSection />);
-		// One key checks the app and its agents.
-		await click("Check all");
+		await click("Check now");
 		await expectDisclosed("Update check failed", "dns error: no such host");
-		expect(button("Check all").disabled).toBe(false);
+		expect(button("Check now").disabled).toBe(false);
 	});
 
 	test("the skills list", async () => {

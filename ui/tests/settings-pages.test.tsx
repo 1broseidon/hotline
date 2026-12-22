@@ -34,7 +34,13 @@ const SERVER = { id: "sp-server", key: "sp-pin", name: "s223265.wholesaleinterne
 
 /** What a desk answers, enough for every page to draw its lists. */
 const ANSWERS: Record<string, unknown> = {
-	"backends.list": [{ id: "hotline", name: "Hotline Agent", kind: "hotline", available: true }],
+	"backends.list": [
+		{ id: "hotline", name: "Hotline Agent", description: "" },
+		{ id: "claude", name: "Claude Code", description: "", installed: true },
+		{ id: "codex", name: "Codex", description: "", installed: true },
+		{ id: "antigravity-acp", name: "Google Antigravity", description: "", installed: true, signIn: true },
+		{ id: "grok-build", name: "Grok Build", description: "", unavailable: "Not installed" },
+	],
 	"models.list": [],
 	"providers.list": [{ id: "anthropic", name: "Anthropic", credentialKinds: ["api_key"], modelDiscovery: true, does: ["chat"] }],
 	"credential.list": [
@@ -142,7 +148,7 @@ async function press(selector: string, text?: string) {
 	});
 }
 
-const PAGES = ["general", "desks", "providers", "voice", "tools", "skills", "computer", "secrets", "inbound", "remote", "appearance", "updates", "backup", "about", "shortcuts"] as const;
+const PAGES = ["general", "desks", "agents", "providers", "voice", "tools", "skills", "computer", "secrets", "inbound", "remote", "appearance", "updates", "backup", "about", "shortcuts"] as const;
 
 /** The controls a row shows at rest: what is only there under the pointer is not counted, nor a question asked in place. */
 function controlsAtRest(row: Element): Element[] {
@@ -173,7 +179,7 @@ async function eachScreen(check: (name: string) => void) {
 		["computer", "runtime", ".set-open", "Runtime"],
 		["remote", "public address", ".set-open", "Public address"],
 		["remote", "relay", ".set-group-head .set-key", "Pair a relay"],
-		["providers", "agent", ".set-open", "Agent"],
+		["agents", "agent", ".set-open", "AgentHotline"],
 		["voice", "models", ".set-open", "model"],
 	];
 	for (const [section, sub, selector, text] of subs) {
@@ -293,13 +299,14 @@ describe("the scope is said once per page", () => {
 		expect(container.textContent).not.toContain("Set in General");
 	});
 
-	test("Updates is this Mac's, its agents the desk's", async () => {
+	test("Updates is this Mac's, Agents the desk's", async () => {
 		replaceDesks([LOCAL, SERVER]);
 		setActiveDesk(SERVER.id);
 		await draw(<Settings section="updates" />);
 		expect(container.querySelector(".set-scope")?.textContent).toBe("Kept on this Mac");
-		const agents = [...container.querySelectorAll("section.set-group")].find((group) => group.querySelector(".set-group-title")?.textContent === "Agents")!;
-		expect(agents.querySelector(".set-where")?.textContent).toBe(", kept on s223265");
+		expect(container.textContent).not.toContain("Claude Code");
+		await draw(<Settings section="agents" />);
+		expect(container.querySelector(".set-scope")?.textContent).toBe("Kept on s223265");
 	});
 
 	test("with one desk in the window, no page says where anything is kept", async () => {
@@ -424,14 +431,46 @@ describe("state that needs the person stands first, on the warn glyph", () => {
 		expect(first.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");
 	});
 
-	test("an agent behind leads its list on the ready glyph and is the only one offered Update; one up to date says so with no key", async () => {
+	test("each agent has the one thing it needs: a sign-in, an update, setting up, or nothing", async () => {
 		replaceDesks([LOCAL]);
-		await draw(<Settings section="updates" />);
-		const claude = container.querySelector('[aria-label="Claude Code"] .set-row')!;
-		expect(claude.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("on");
-		expect(claude.querySelector(".set-key")?.textContent).toBe("Update");
-		const codex = container.querySelector('[aria-label="Codex"] .set-row')!;
-		expect(codex.querySelector("button")).toBeNull();
-		expect(codex.querySelector(".set-value")?.textContent).toBe("Up to date");
+		await draw(<Settings section="agents" />);
+		const row = (name: string) => container.querySelector(`[aria-label="${name}"] .set-row`)!;
+		expect(row("Google Antigravity").textContent).toContain("Signed out");
+		expect(row("Google Antigravity").querySelector("button")?.textContent).toBe("Sign in");
+		expect(row("Claude Code").querySelector("button")?.textContent).toBe("Update");
+		expect(row("Codex").querySelector("button")).toBeNull();
+		expect(row("Codex").querySelector(".set-value")?.textContent).toBe("Up to date");
+		const missing = container.querySelector('section[aria-label="Not installed"]')!;
+		expect([...missing.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Grok Build", "Other agents"]);
+		expect(missing.querySelector(".set-key")?.textContent).toContain("Set up");
+	});
+
+	test("another desk's agents are another page: a sign-in under way ends on the desk it was for, and shows on no other", async () => {
+		replaceDesks([LOCAL, SERVER]);
+		setActiveDesk(SERVER.id);
+		ANSWERS["backend.auth.start"] = { id: "one" };
+		ANSWERS["backend.auth.poll"] = { state: "running", output: "", method: "agent" };
+		await draw(<Settings section="agents" />);
+		const row = () => container.querySelector('[aria-label="Google Antigravity"] .set-row')!;
+		await press('[aria-label="Google Antigravity"] .set-key');
+		expect(row().textContent).toContain("Finish in your browser");
+		asked = [];
+		await act(async () => setActiveDesk(LOCAL.id));
+		await draw(<Settings section="agents" />);
+		expect(asked).toContain("backend.auth.cancel");
+		expect(asked).toContain("harness.updates");
+		expect(row().textContent).toContain("Signed out");
+		expect(row().querySelector("button")?.textContent).toBe("Sign in");
+
+		// Gone wrong, with an update to have: both, the older agent perhaps the reason.
+		ANSWERS["backend.auth.poll"] = { state: "failed", output: "", error: "The agent could not finish signing in." };
+		const updates = ANSWERS["harness.updates"] as { harnesses: unknown[] };
+		updates.harnesses.push({ backendId: "antigravity-acp", name: "Google Antigravity", state: "available", version: "1.5.0", latest: "1.5.27", canUpdate: true });
+		await act(async () => setActiveDesk(SERVER.id));
+		await draw(<Settings section="agents" />);
+		expect([...row().querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Sign in"]);
+		await press('[aria-label="Google Antigravity"] .set-key');
+		expect([...row().querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Update", "Try again"]);
+		updates.harnesses.pop();
 	});
 });

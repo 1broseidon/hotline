@@ -211,7 +211,7 @@ describe("The sign-in return", () => {
 	test("remote_desk_begins_the_catcher_before_opening_the_browser", async () => {
 		await signIn("server");
 		expect(order()).toEqual(["signin_return_begin", "plugin:opener|open_url"]);
-		expect(asked("signin_return_begin")[0]?.args).toEqual({ deskId: "server-1", loginId: "login-1", authorizationUrl: pending.authorizationUrl, redirectUri: pending.redirectUri });
+		expect(asked("signin_return_begin")[0]?.args).toEqual({ deskId: "server-1", loginId: "login-1", authorizationUrl: pending.authorizationUrl, whose: { redirectUri: pending.redirectUri } });
 		// Nothing new while it listens: the status line, and the way to the paste prompt.
 		expect(text()).toContain("Finish in your browser");
 		expect(text()).toContain("Did not come back?");

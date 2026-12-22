@@ -484,7 +484,7 @@ or resume after cancellation/failure. Installation replaces application files;
 it does not migrate, reset or overwrite the data directory, vault, discovered
 models, manual model entries or conversations.
 
-Settings → Updates also lists the agent harnesses the desk runs, one row
+Settings → Agents lists the agent harnesses the desk runs, one row
 each (`driver/acp/updates.rs`, `harness.updates`, `harness.updates.check`,
 `harness.update`). A harness can be up to three parts: its CLI, the npm
 adapter that speaks ACP for it, and a release fetched from the ACP registry.

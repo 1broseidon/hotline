@@ -790,7 +790,7 @@ test("the sheet's key names where the link goes, and a long host is cut short of
 	expect(rule(".signin-sheet-open")).toContain("flex-shrink: 1");
 	expect(rule(".signin-sheet-open > span")).toContain("text-overflow: ellipsis");
 	expect(rule(".signin-sheet-open > span")).toContain("overflow: hidden");
-	const source = await Bun.file(new URL("../src/components/AgentSwitcher.tsx", import.meta.url)).text();
+	const source = await Bun.file(new URL("../src/components/AgentRowSignIn.tsx", import.meta.url)).text();
 	expect(source).toContain('className="set-key signin-sheet-open" title={link}');
 });
 

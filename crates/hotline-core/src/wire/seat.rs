@@ -156,9 +156,10 @@ impl Seat {
             // names a file on the desk's own disk and a restore restarts the
             // desk: both are the desk's, or `hotline backup` on its computer.
             //
-            // Signing an agent in from the switcher runs that agent's own
-            // login on the desk's screen, its browser or its terminal: it is
-            // the desk's too, and an owner's phone is told to sign in there.
+            // Signing an agent in runs that agent's own login: the desk's,
+            // and a paired desktop's, whose own browser opens the page. No
+            // phone catches the return, so an owner's phone is told to sign
+            // in at the desk, and so is a grant that may be one.
             //
             // The desk-only set is the desk's and a paired desktop's: a phone
             // that could make a desktop invitation could mint itself a
@@ -172,7 +173,8 @@ impl Seat {
             Seat::Owner => owner_command(command) && !new_in_053(command),
             Seat::PhoneOwner => owner_command(command) && !desk_only(command),
             Seat::DesktopOwner => {
-                owner_command(command) && !matches!(command, Command::MobilePushRegister { .. })
+                (owner_command(command) || agent_sign_in(command))
+                    && !matches!(command, Command::MobilePushRegister { .. })
             }
             Seat::Link => matches!(command, Command::Ping {}) || federation_command(command),
             // A phone answers for the person: a permission card, a
@@ -625,7 +627,8 @@ pub(super) fn local_desk_only(command: &Command) -> bool {
 }
 
 /// An owner's command set, before the desk-only set: the desk's, but for
-/// what only a linked desk sends, a backup and an agent's sign-in.
+/// what only a linked desk sends, a backup and an agent's sign-in, which a
+/// paired desktop alone is given back.
 fn owner_command(command: &Command) -> bool {
     !federation_command(command) && !backup_command(command) && !agent_sign_in(command)
 }
@@ -709,14 +712,15 @@ pub(super) fn desk_only(command: &Command) -> bool {
 /// What a phone is told when it asks to sign an agent in.
 pub(super) const SIGN_IN_AT_THE_DESK: &str = "Sign in at the desk.";
 
-/// An agent's sign-in from the switcher (`driver/acp/signin.rs`), which only
-/// the desk's own seat runs.
+/// An agent's sign-in with no teammate on it (`driver/acp/signin.rs`), which
+/// the desk's own seat and a paired desktop's run.
 fn agent_sign_in(command: &Command) -> bool {
     matches!(
         command,
         Command::BackendAuthStart { .. }
             | Command::BackendAuthPoll { .. }
             | Command::BackendAuthInput { .. }
+            | Command::BackendAuthReturn { .. }
             | Command::BackendAuthCancel { .. }
     )
 }

@@ -180,7 +180,7 @@ test("download, cancel and remove work from the models page, and the row follows
 test("Providers keeps its accounts, what new teammates start with, Images and Budgets, and nothing about calls or the desk's models", async () => {
 	await draw(<Settings section="providers" />);
 	expect(heading()).toBe("Providers");
-	expect(groupTitles()).toEqual(["Accounts", "New teammates", "Use and spending"]);
+	expect(groupTitles()).toEqual(["Accounts", "Use and spending"]);
 	expect(rows()).toContain("OpenAI");
 	expect(rows()).toContain("Image model");
 	for (const gone of ["Calls", "Transcription", "Speech", "Call assistant", "Fill the pause", "Words to listen for", "Models on the desk", "Voice models"]) {

@@ -226,6 +226,7 @@ fn owner_in_052(command: &Command) -> bool {
             | Command::BackendAuthStart { .. }
             | Command::BackendAuthPoll { .. }
             | Command::BackendAuthInput { .. }
+            | Command::BackendAuthReturn { .. }
             | Command::BackendAuthCancel { .. }
     )
 }

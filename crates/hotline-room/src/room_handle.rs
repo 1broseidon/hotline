@@ -44,6 +44,27 @@ pub struct AuthStatus {
     /// before, and for a teammate's sign-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<&'static str>,
+    /// An address the login asked a browser to open, said once, for the
+    /// window's own computer to open. Only in a sign-in asked for from
+    /// another computer than the desk's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+    /// The code to type on the page at `open`, for a login that goes by one:
+    /// said with it, and nothing comes back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+/// Where the person signing an agent in is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SigningFrom {
+    TheDesk,
+    /// Another computer, whose browser the login must use: by a `code` typed
+    /// there where the agent has such a login, unless the person asked for
+    /// the other.
+    Away {
+        code: bool,
+    },
 }
 
 /// The live half of the room, which the wire calls but does not own: the
@@ -217,6 +238,7 @@ pub trait RoomHandle: Send + Sync + 'static {
         &self,
         _backend_id: &str,
         _size: (Option<u16>, Option<u16>),
+        _from: SigningFrom,
         _owner: tokio_util::sync::CancellationToken,
     ) -> Result<String, String> {
         Err("This room does not offer agent sign-in.".into())
@@ -225,6 +247,15 @@ pub trait RoomHandle: Send + Sync + 'static {
         Err("That sign-in is no longer available.".into())
     }
     fn backend_auth_input(&self, _backend_id: &str, _id: &str, _input: &str) -> Result<(), String> {
+        Err("That sign-in is no longer available.".into())
+    }
+    /// Hands the login the address the person's browser came back to.
+    fn backend_auth_return(
+        &self,
+        _backend_id: &str,
+        _id: &str,
+        _callback_url: &str,
+    ) -> Result<(), String> {
         Err("That sign-in is no longer available.".into())
     }
     fn backend_auth_cancel(&self, _backend_id: &str, _id: &str) -> Result<(), String> {

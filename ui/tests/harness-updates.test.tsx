@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
-import type { HarnessUpdate, HarnessUpdates } from "../src/generated/contract";
+import type { BackendChoice, HarnessUpdate, HarnessUpdates } from "../src/generated/contract";
 import type { Wire } from "../src/wire";
 import { installDom } from "./dom";
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { HarnessSection, harnessValue } = await import("../src/components/UpdatesSection");
+const { DeskAgents, harnessValue } = await import("../src/components/settings/Agents");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { forgetHarnesses, noteHarnessRoster } = await import("../src/updates");
 
@@ -16,6 +16,7 @@ let teardown: () => Promise<void>;
 let restore: () => void;
 let sent: { cmd: string; params: unknown }[];
 let listed: HarnessUpdates;
+let backends: BackendChoice[];
 let answer: (backendId: string) => Promise<HarnessUpdate>;
 
 const claude: HarnessUpdate = { backendId: "claude-acp", name: "Claude Code", state: "available", version: "2.1.3", latest: "2.1.5", canUpdate: true };
@@ -27,9 +28,15 @@ beforeEach(async () => {
 	forgetHarnesses();
 	sent = [];
 	listed = { harnesses: [claude, codex], checkedAt: 1_793_000_000_000 };
+	backends = [
+		{ id: "hotline", name: "Hotline Agent", description: "" },
+		{ id: "codex-acp", name: "Codex", description: "", installed: true },
+		{ id: "claude-acp", name: "Claude Code", description: "", installed: true },
+	];
 	answer = async () => ({ ...claude, state: "updated", version: "2.1.5", canUpdate: false, detail: "Claude Code is 2.1.5. A teammate on it gets it at its next start." });
 	const command = spyOn(wireFor("local"), "command").mockImplementation((async (cmd: string, params: { backendId: string }) => {
 		sent.push({ cmd, params });
+		if (cmd === "backends.list") return backends;
 		if (cmd === "harness.updates" || cmd === "harness.updates.check") return listed;
 		if (cmd === "harness.update") {
 			// As the desk does: its list holds the row its update answered with.
@@ -55,7 +62,7 @@ afterEach(async () => {
 });
 
 const mount = async () => {
-	await act(async () => root.render(<HarnessSection />));
+	await act(async () => root.render(<DeskAgents />));
 	await act(async () => {});
 };
 const row = (name: string) => container.querySelector(`[aria-label="${name}"]`) as HTMLElement;
@@ -70,7 +77,7 @@ test("each harness is one row, and only one that is behind offers Update", async
 	expect(buttonIn(row("Claude Code"), "Update")).toBeDefined();
 	expect(row("Codex").textContent).toContain("Up to date");
 	expect(buttonIn(row("Codex"), "Update")).toBeUndefined();
-	expect(sent.map((one) => one.cmd)).toEqual(["harness.updates"]);
+	expect(sent.map((one) => one.cmd).filter((cmd) => cmd !== "backends.list")).toEqual(["harness.updates"]);
 });
 
 test("Update runs on the desk, shows it is running, and then says when it takes effect", async () => {

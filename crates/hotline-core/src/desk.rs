@@ -617,12 +617,13 @@ impl RoomHandle for Desk {
         &self,
         backend_id: &str,
         size: (Option<u16>, Option<u16>),
+        from: crate::wire::SigningFrom,
         owner: tokio_util::sync::CancellationToken,
     ) -> Result<String, String> {
         let room = Arc::downgrade(&self.room);
         let landed = backend_id.to_string();
         let size = acp::signin::terminal_size(size);
-        acp::signin::start(self.log.root(), backend_id, size, owner, move || {
+        acp::signin::start(self.log.root(), backend_id, size, from, owner, move || {
             if let Some(room) = room.upgrade() {
                 room.redraw_resting(&landed);
             }
@@ -637,6 +638,14 @@ impl RoomHandle for Desk {
     }
     fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {
         acp::signin::input(backend_id, id, input)
+    }
+    fn backend_auth_return(
+        &self,
+        backend_id: &str,
+        id: &str,
+        callback_url: &str,
+    ) -> Result<(), String> {
+        acp::signin::returned(backend_id, id, callback_url)
     }
     fn backend_auth_cancel(&self, backend_id: &str, id: &str) -> Result<(), String> {
         acp::signin::cancel(backend_id, id)

@@ -47,10 +47,10 @@ test("a connected provider can be added again, each account is its own row, and 
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	// The accounts' rows: New teammates follows them on the page.
+	// The accounts' rows.
 	const titles = () => [...(container.querySelector("section.set-group")?.querySelectorAll(".set-row-name") ?? [])].map((title) => title.textContent);
 	try {
-		await act(async () => root.render(<ProvidersSection defaultBackendId="hotline" defaultModelId={null} enabledModels={{}} />));
+		await act(async () => root.render(<ProvidersSection enabledModels={{}} />));
 		expect(titles()).toEqual(["Anthropic", "Anthropic · Work"]);
 		const add = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Add provider"))!;
 		await act(async () => add.click());

@@ -116,6 +116,8 @@ pub(super) struct Live {
     /// check), as it would on any Codex, so it never falls back
     /// (`codex_path::start_falling_back`). Cleared as each start begins.
     pub(super) reached_child: AtomicBool,
+    /// Whether the agent says for itself if it is signed in (`auth/status`).
+    pub(super) says_who: AtomicBool,
     /// Whether the agent takes a line into a running turn. Offered at
     /// `initialize`, and withdrawn if the agent then refuses the method.
     pub(super) steerable: Mutex<Option<Steering>>,

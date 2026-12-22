@@ -459,6 +459,14 @@ export const LeadIcon = ({ className }: IconProps) => (
  * and 1.5 stroke as the rest, round caps and joins.
  */
 
+/* Agents: a program at its prompt. */
+export const AgentsIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<rect x="2.5" y="3" width="11" height="10" rx="2" />
+		<path d="M5.25 6.25L7 8l-1.75 1.75M8.75 9.75h2" />
+	</Icon>
+);
+
 /* Desks: two machines stacked, as a rack draws them. */
 export const DesksIcon = ({ className }: IconProps) => (
 	<Icon className={className}>

@@ -23,6 +23,7 @@ pub mod coming;
 pub mod computer;
 pub mod inbound;
 pub mod linked;
+pub mod loopback_return;
 pub mod mcp_servers;
 pub mod members;
 pub mod provider_auth;

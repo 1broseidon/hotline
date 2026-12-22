@@ -307,7 +307,7 @@ fn listed(agent: &str) -> Vec<AuthMethod> {
 fn the_row_signs_in_by_the_agents_own_sign_in_before_a_terminal_and_a_key_last() {
     let none_set = |_: &str| false;
     let id = |methods: &[AuthMethod], key_set: &(dyn Fn(&str) -> bool + Sync)| {
-        chosen(methods, key_set).map(|method| method.id().to_string())
+        chosen(methods, false, key_set).map(|method| method.id().to_string())
     };
     // Codex lists its API key first; the row signs in with ChatGPT.
     assert_eq!(id(&listed("codex"), &none_set).as_deref(), Some("chat-gpt"));
@@ -671,6 +671,23 @@ async fn a_person_away_signs_in_by_a_code_where_the_agent_has_one() {
     let (reached, attempt, _) = talk(&[BY_CODE, "login"], false).await;
     assert!(matches!(reached, Ok(Reached::Opened(_))), "{reached:?}");
     assert_eq!(attempt.poll().code, None, "at the desk, its own browser");
+}
+
+/// Antigravity's own sign-in needs its computer's screen; its terminal login
+/// is shown wherever the person is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_person_away_is_shown_a_terminal_login_before_an_agents_own() {
+    for code in [true, false] {
+        let from = SigningFrom::Away { code };
+        let (reached, attempt, _) = talk_with(&["fail", "terminal"], false, from, &|_| false).await;
+        assert!(matches!(reached, Ok(Reached::Terminal(_))), "{reached:?}");
+        assert_eq!(attempt.poll().state, "running");
+    }
+    let from = SigningFrom::Away { code: true };
+    let (reached, attempt, _) = talk_with(&["terminal", BY_CODE], false, from, &|_| false).await;
+    assert!(matches!(reached, Ok(Reached::Opened(_))), "{reached:?}");
+    assert!(attempt.poll().code.is_some(), "a code goes before both");
 }
 
 /// Once a code is on the person's screen, its end is the sign-in's: no

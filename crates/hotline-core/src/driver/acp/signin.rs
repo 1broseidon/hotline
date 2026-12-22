@@ -336,12 +336,18 @@ enum Reached {
 ///    names is set (`key_set`): the row takes no key, so one that is not set
 ///    could only fail.
 ///
+/// `away`, for a person at another computer, 2 goes before 1: a terminal is
+/// shown to them wherever they are, while an agent's own sign-in may need
+/// this computer's screen. Antigravity's refuses at once without one, and
+/// with one opens a page only this computer can.
+///
 /// ACP v1 says only Agent or Terminal, so an API-key method is known by what
 /// it says of itself: `_meta["api-key"]` (codex-acp's, with its provider),
 /// or an id or name that says "API key". The key it names is its provider's
 /// `<PROVIDER>_API_KEY`; one that names no provider names no key.
 pub(super) fn chosen(
     methods: &[AuthMethod],
+    away: bool,
     key_set: &(dyn Fn(&str) -> bool + Sync),
 ) -> Option<AuthMethod> {
     methods
@@ -349,10 +355,11 @@ pub(super) fn chosen(
         .filter(|method| super::auth::supported(method))
         .filter_map(|method| {
             let rank = match method {
-                AuthMethod::Terminal(_) => 1,
+                AuthMethod::Terminal(_) if away => 0,
+                AuthMethod::Terminal(_) => 2,
                 AuthMethod::Agent(agent) => match api_key(agent) {
-                    None => 0,
-                    Some(Some(name)) if key_set(&name) => 2,
+                    None => 1,
+                    Some(Some(name)) if key_set(&name) => 3,
                     Some(_) => return None,
                 },
                 _ => return None,
@@ -508,7 +515,8 @@ async fn converse(
                 Err(_) => {}
             }
         }
-        let method = chosen(&methods, key_set).ok_or("This agent offers no sign-in here.")?;
+        let method = chosen(&methods, from != SigningFrom::TheDesk, key_set)
+            .ok_or("This agent offers no sign-in here.")?;
         match method {
             AuthMethod::Agent(method) => {
                 // An API key bills the key, not a subscription: the row says

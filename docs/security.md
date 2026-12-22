@@ -3663,6 +3663,10 @@ page opens in the browser of the computer the person is at.
   (`CODE_PAGES` in `ui/src/agents.ts`). For any other page, an account with no
   codes, or a person who chooses the other way, the login goes by the browser
   as below; a code shown and then turned down ends the sign-in.
+- **By a terminal, away from the desk:** an agent's terminal login goes
+  before its own sign-in, which may need this computer's screen
+  (`signin::chosen`). It is the private terminal of a sign-in at the desk,
+  its text and what is typed carried on the asking socket alone.
 - **The page, away from the desk** (`signin/browser.rs`): the login is started
   with a browser of Hotline's, first on `PATH` as `xdg-open` and `open` and
   named by `BROWSER`, which opens nothing and writes the address in a folder

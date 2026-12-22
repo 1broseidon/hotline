@@ -127,7 +127,7 @@ section { margin-top: 40px; }
 	line-height: 16px;
 }
 
-/* ============================================ 1 keys change in place */
+/* ======================================= 1 the keys merge and split */
 .convo {
 	display: flex;
 	flex-direction: column;
@@ -181,32 +181,41 @@ section { margin-top: 40px; }
 }
 .composer .field.empty { color: var(--ink-4); }
 
-/* Two places right of the field. A key never travels between them: a
-   change of key crosses fill and glyph where it stands, and a place that
-   opens or closes takes its width from the field, or gives it back. */
-.place {
-	display: flex;
-	justify-content: flex-end;
-	width: 0;
-	margin-left: -8px;
-	flex-shrink: 0;
-	transition: width var(--dur-open) var(--ease-out);
-}
-.place.open { width: calc(var(--key) + 8px); }
-.key {
+/* The keys are one material: two discs drawn through the goo filter, so
+   they join like liquid as they meet, and the glyphs on a layer above them,
+   unfiltered. The outer key never moves; the inner one stands a key and a
+   gap to its left when there are two, and folds into the outer one when
+   there is one. The cluster's width follows, so the field gives up or takes
+   back the room in the same move. */
+.cluster {
+	--gap: 8px;
 	position: relative;
+	flex-shrink: 0;
 	width: var(--key);
 	height: var(--key);
-	flex-shrink: 0;
+	transition: width var(--dur-move) var(--ease-out);
+}
+.cluster.two { width: calc(var(--key) * 2 + var(--gap)); }
+.blobs { position: absolute; inset: -12px; filter: url(#goo); pointer-events: none; }
+.blob, .key {
+	position: absolute;
+	top: 0; right: 0;
+	width: var(--key);
+	height: var(--key);
 	border-radius: 50%;
 	transition:
+		translate var(--dur-move) var(--ease-out),
+		scale var(--dur-move) var(--ease-out),
 		background-color var(--dur-open) var(--ease-out),
-		color var(--dur-open) var(--ease-out),
 		opacity var(--dur-open) var(--ease-out),
-		transform var(--dur-open) var(--ease-out);
+		transform var(--dur-press) var(--ease-out);
 }
+.blob { top: 12px; right: 12px; }
 .key:active { transform: scale(0.94); }
-.place:not(.open) .key { opacity: 0; transform: scale(0.5); pointer-events: none; }
+.b1, .k1 { translate: 0 0; scale: 0.6; }
+.cluster.two .b1, .cluster.two .k1 { translate: calc(-1 * (var(--key) + var(--gap))) 0; scale: 1; }
+.k1 { opacity: 0; pointer-events: none; }
+.cluster.two .k1 { opacity: 1; pointer-events: auto; }
 .key .glyph {
 	position: absolute; inset: 0;
 	display: grid; place-items: center;
@@ -214,14 +223,17 @@ section { margin-top: 40px; }
 	transform: scale(0.5);
 	transition: opacity var(--dur-open) var(--ease-out), transform var(--dur-open) var(--ease-out);
 }
-.key[data-key="dictate"] { background: transparent; color: var(--ink-2); }
-.key[data-key="stop"] { background: var(--raised); color: var(--ink); }
-.key[data-key="call"] { background: var(--ink); color: var(--canvas); }
-.key[data-key="send"] { background: var(--accent); color: var(--on-accent); }
-.key[data-key="dictate"] .g-mic,
-.key[data-key="stop"] .g-stop,
-.key[data-key="call"] .g-call,
-.key[data-key="send"] .g-send { opacity: 1; transform: none; }
+.key .glyph.on { opacity: 1; transform: none; }
+.g-mic, .g-stop { color: var(--ink); }
+.g-call { color: var(--canvas); }
+.g-send { color: var(--on-accent); }
+/* Fills by state: the quiet raised disc for Dictate and Stop, ink for Call, the accent for Send. */
+[data-state="empty"] .b1 { background: var(--raised); }
+[data-state="empty"] .b2 { background: var(--ink); }
+[data-state="typing"] .b1, [data-state="typing"] .b2 { background: var(--accent); }
+[data-state="running"] .b1, [data-state="running"] .b2 { background: var(--raised); }
+[data-state="both"] .b1 { background: var(--raised); }
+[data-state="both"] .b2 { background: var(--accent); }
 
 /* ================================================== 2 hold to confirm */
 .group {
@@ -414,6 +426,14 @@ section { margin-top: 40px; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<defs>
+		<filter id="goo" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+			<feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur"/>
+			<feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10"/>
+		</filter>
+	</defs>
+</svg>
 <main class="page">
 
 	<header class="head">
@@ -430,8 +450,8 @@ section { margin-top: 40px; }
 	<section>
 		<div class="s-head">
 			<span class="s-num">01</span>
-			<h2 class="s-title">Keys change in place</h2>
-			<p class="s-where">The composer, desk and phone. Two keys stand right of the field. The inner one is Stop while the agent works, Dictate when nothing is typed, and gone while you type. The outer one is Send when there are words and Call when the field is empty. Every change happens at once, in its own place.</p>
+			<h2 class="s-title">The keys merge and split</h2>
+			<p class="s-where">The composer, desk and phone. With an empty field there are two keys, Dictate and Call. Typing pulls them together into Send. Sending turns it into Stop, which stands alone while the agent works. Typing during the work brings Send out beside Stop. When the work ends, Stop splits back into Dictate and Call.</p>
 		</div>
 		<div class="stage">
 			<div class="convo" id="convo">
@@ -439,21 +459,21 @@ section { margin-top: 40px; }
 			</div>
 			<div class="composer">
 				<span class="field" id="field">Tidy the Phones page too</span>
-				<span class="place" id="innerPlace">
-					<button class="key" id="innerKey" data-key="dictate" aria-label="Dictate">
+				<div class="cluster" id="cluster" data-state="typing">
+					<div class="blobs"><span class="blob b1"></span><span class="blob b2"></span></div>
+					<button class="key k1" id="innerKey" aria-label="Dictate" tabindex="-1">
 						<span class="glyph g-mic"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25"/></svg></span>
 						<span class="glyph g-stop"><svg width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="currentColor"/></svg></span>
 					</button>
-				</span>
-				<span class="place open" id="outerPlace">
-					<button class="key" id="outerKey" data-key="send" aria-label="Send">
+					<button class="key k2" id="outerKey" aria-label="Send">
 						<span class="glyph g-call"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 6v4M5.25 3.5v9M8 5v6M10.75 2.5v11M13.5 6v4"/></svg></span>
-						<span class="glyph g-send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5V2.5M3 6.5 7 2.5l4 4"/></svg></span>
+						<span class="glyph g-send on"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5V2.5M3 6.5 7 2.5l4 4"/></svg></span>
+						<span class="glyph g-stop"><svg width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="currentColor"/></svg></span>
 					</button>
-				</span>
+				</div>
 			</div>
 		</div>
-		<p class="hint">Send, then press Stop, or let it finish. Tap the field to type again, even while it works.</p>
+		<p class="hint">Send, then press Stop, or let it finish. Tap the field to type again, even while it works. Slow motion shows the keys joining.</p>
 	</section>
 
 	<!-- 2 -->
@@ -594,10 +614,10 @@ document.querySelectorAll('.switch').forEach((sw) => {
 	});
 });
 
-/* ---------------------------------------------------- 01 keys in place */
+/* ------------------------------------------------- 01 merge and split */
 const field = document.getElementById('field');
 const convo = document.getElementById('convo');
-const innerPlace = document.getElementById('innerPlace');
+const cluster = document.getElementById('cluster');
 const innerKey = document.getElementById('innerKey');
 const outerKey = document.getElementById('outerKey');
 const asks = ['Tidy the Phones page too', 'Check light mode on the phone', 'Run the Rust tests'];
@@ -610,18 +630,28 @@ function add(cls, text) {
 	convo.append(el);
 	while (convo.children.length > 3) convo.firstElementChild.remove();
 }
-/* One state, both places, the same frame. */
+/* What each key shows in each state: [inner glyph or null, outer glyph]. */
+const KEYS = { empty: ['mic', 'call'], typing: [null, 'send'], running: [null, 'stop'], both: ['stop', 'send'] };
+const LABELS = { mic: 'Dictate', call: 'Call', send: 'Send', stop: 'Stop' };
+/* One state, every key, the same frame. */
 function draw() {
 	field.textContent = words || 'Message';
 	field.classList.toggle('empty', !words);
-	const inner = run ? 'stop' : words ? null : 'dictate';
-	innerPlace.classList.toggle('open', inner !== null);
-	if (inner) {
-		innerKey.dataset.key = inner;
-		innerKey.setAttribute('aria-label', inner === 'stop' ? 'Stop' : 'Dictate');
-	}
-	outerKey.dataset.key = words ? 'send' : 'call';
-	outerKey.setAttribute('aria-label', words ? 'Send' : 'Call');
+	const state = run ? (words ? 'both' : 'running') : words ? 'typing' : 'empty';
+	const [inner, outer] = KEYS[state];
+	cluster.dataset.state = state;
+	cluster.classList.toggle('two', inner !== null);
+	innerKey.querySelectorAll('.glyph').forEach((g) => g.classList.toggle('on', inner !== null && g.classList.contains('g-' + inner)));
+	outerKey.querySelectorAll('.glyph').forEach((g) => g.classList.toggle('on', g.classList.contains('g-' + outer)));
+	innerKey.tabIndex = inner ? 0 : -1;
+	if (inner) innerKey.setAttribute('aria-label', LABELS[inner]);
+	outerKey.setAttribute('aria-label', LABELS[outer]);
+}
+function stop() {
+	run.stopped = true;
+	run = null;
+	add('note', 'Stopped');
+	draw();
 }
 field.addEventListener('click', () => {
 	if (words) return;
@@ -629,14 +659,13 @@ field.addEventListener('click', () => {
 	draw();
 });
 innerKey.addEventListener('click', () => {
-	if (!run) return;
-	run.stopped = true;
-	run = null;
-	add('note', 'Stopped');
-	draw();
+	if (run && words) stop();
 });
 outerKey.addEventListener('click', async () => {
-	if (!words) return;
+	if (!words) {
+		if (run) stop();
+		return;
+	}
 	add('bubble me', words);
 	ask++;
 	words = '';
